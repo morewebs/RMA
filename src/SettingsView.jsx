@@ -20,7 +20,10 @@ import {
   X,
 } from '@phosphor-icons/react'
 import AboutModal from './AboutModal.jsx'
+import CloudLegalSettings from './CloudLegalSettings.jsx'
 import UpdatesRow from './UpdatesRow.jsx'
+import PlayStoreUpdateButton from './PlayStoreUpdateButton.jsx'
+import { playAndroidUpdates } from './android-updates.js'
 import { subscribeUpdates, updateState } from './updates.js'
 import McpServersSection from './McpServersSection.jsx'
 import PluginSettings from './PluginSettings.jsx'
@@ -72,6 +75,13 @@ import './settings.css'
 import './keyboard.css'
 import { useKeyboard, isMac } from './keyboard.jsx'
 import { BROWSER_ACTIONS, CATALOG, GROUPS, captureRefusal, comboFromEvent, comboLabel, isOverridden, shownActions } from './shortcuts.js'
+
+const distribution = import.meta.env.VITE_ANDROID_DISTRIBUTION
+const playUpdates = distribution === 'play' && playAndroidUpdates({
+  native: hasTauri,
+  mobile: isMobile,
+  distribution,
+})
 
 // The harnesses whose own login command the daemon can relay - the
 // Sign-in action renders only there (no dead UI elsewhere).
@@ -763,6 +773,7 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
       keys.add('install-updates')
       keys.add('install-updates-auto')
     }
+    if (!playUpdates) keys.add('install-updates-play')
     // A build that cannot update itself hides the automatic-look row.
     if (!updates.enabled) keys.add('install-updates-auto')
     if (isMobile) {
@@ -1711,6 +1722,7 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
               </button>
             ))}
             </div>
+            <CloudLegalSettings />
           </div>
         </section>
 
@@ -2355,8 +2367,15 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
               </div>
               <button type="button" className="pn-btn" onClick={() => setAbout(true)}>About</button>
             </div>
-            {/* Updates arrive through the desktop shell's updater: a phone
-                updates from its store, and a browser tab has no shell. */}
+            {playUpdates && (
+              <div className="pn-row" data-stg="install-updates-play">
+                <div>
+                  <div className="pn-name">Updates</div>
+                  <div className="pn-detail">Google Play handles updates for this build.</div>
+                </div>
+                <PlayStoreUpdateButton className="pn-btn" />
+              </div>
+            )}
             {!isMobile && hasTauri && <UpdatesRow />}
             {/* The daemon is this install's own process, not a tab of its own:
                 its rows read here, beside the build they belong to. All of

@@ -1,6 +1,15 @@
-// GitHub APK builds opt in explicitly. Store builds leave this feature out.
+// Only GitHub APK builds use the sideload updater.
 export function githubAndroidUpdates({ native, mobile, distribution }) {
   return native === true && mobile === true && (distribution === 'github' || distribution === 'github-nightly')
+}
+
+export function playAndroidUpdates({ native, mobile, distribution }) {
+  return native === true && mobile === true && distribution === 'play'
+}
+
+export async function openPlayStoreForUpdate(openUrl) {
+  const opened = await openUrl('https://play.google.com/store/apps/details?id=space.moreweb.openremote')
+  if (!opened) throw new Error('Could not open Google Play')
 }
 
 export function androidUpdateActions(distribution, { invoke, openUrl }) {

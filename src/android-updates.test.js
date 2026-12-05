@@ -1,10 +1,33 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { checkAndroidUpdate, githubAndroidUpdates } from './android-updates.js'
+import { checkAndroidUpdate, githubAndroidUpdates, playAndroidUpdates, openPlayStoreForUpdate } from './android-updates.js'
 
 const url = 'https://github.com/morewebs/OpenRemote/releases/download/v0.7.0/OpenRemote-universal.apk'
 const release = (tag = 'v0.7.0') => ({ tag_name: tag, draft: false, prerelease: false, assets: [{ name: 'OpenRemote-universal.apk', state: 'uploaded', browser_download_url: url }] })
 const fetchRelease = (data) => async () => ({ ok: true, json: async () => data })
+
+test('only the native Android Play build gets a Play Store update action', () => {
+  for (const [native, mobile, distribution, expected] of [
+    [true, true, 'play', true],
+    [true, true, 'github', false],
+    [true, true, 'github-nightly', false],
+    [true, true, undefined, false],
+    [false, true, 'play', false],
+    [true, false, 'play', false],
+  ]) {
+    assert.equal(playAndroidUpdates({ native, mobile, distribution }), expected)
+  }
+})
+
+test('Play updates open only the stable package listing and surface launch failures', async () => {
+  const opened = []
+  await openPlayStoreForUpdate(async (target) => {
+    opened.push(target)
+    return true
+  })
+  assert.deepEqual(opened, ['https://play.google.com/store/apps/details?id=space.moreweb.openremote'])
+  await assert.rejects(openPlayStoreForUpdate(async () => false), /Google Play/)
+})
 
 test('only native Android GitHub builds get the updater, never Play, web, or desktop', () => {
   assert.equal(githubAndroidUpdates({ native: true, mobile: true, distribution: 'github' }), true)

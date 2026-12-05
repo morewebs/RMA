@@ -7,12 +7,14 @@ import { hasTauri, isMobile } from './platform.js'
 import { SplashMark } from './Splash.jsx'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
-import { githubAndroidUpdates } from './android-updates.js'
+import { githubAndroidUpdates, playAndroidUpdates } from './android-updates.js'
 import DesktopUpdateBadge from './DesktopUpdateBadge.jsx'
+import PlayStoreUpdateButton from './PlayStoreUpdateButton.jsx'
 
 // This dynamic chunk is omitted entirely unless the APK pipeline opts in.
-// A future Play build uses its own distribution value and has no checker.
+// A Play build links to Google Play instead of running this checker.
 const distribution = import.meta.env.VITE_ANDROID_DISTRIBUTION
+const playUpdates = distribution === 'play' && playAndroidUpdates({ native: hasTauri, mobile: isMobile, distribution })
 const AndroidUpdateBadge = (distribution === 'github' || distribution === 'github-nightly')
   ? lazy(() => import('./AndroidUpdateBadge.jsx'))
   : null
@@ -164,6 +166,7 @@ function AboutScreen({
               <span className="ab-row-label">Version</span>
               <div className="ab-version-line">
                 <span className="ab-row-value">{version ?? '…'}</span>
+                {playUpdates && <PlayStoreUpdateButton className="ab-update-badge" />}
                 {version && githubAndroidUpdates({ native: hasTauri, mobile: isMobile, distribution }) && AndroidUpdateBadge && (
                   <Suspense fallback={<span className="ab-update-badge" role="status"><CircleNotch className="ab-update-spinner" size={16} aria-hidden="true" /> Checking…</span>}>
                     <AndroidUpdateBadge version={version} />
