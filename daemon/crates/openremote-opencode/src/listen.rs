@@ -13,6 +13,21 @@ pub(crate) enum Wire {
     V2,
 }
 
+impl Wire {
+    /// Route prefix for this serve generation: v1 exposes `/session`, `/event`,
+    /// `/command`; v2 prefixes the HTTP surface with `/api`.
+    pub(crate) fn prefix(self) -> &'static str {
+        match self {
+            Wire::V1 => "",
+            Wire::V2 => "/api",
+        }
+    }
+
+    pub(crate) fn path(self, suffix: &str) -> String {
+        format!("{}{}", self.prefix(), suffix)
+    }
+}
+
 pub(crate) fn parse_listen_line(line: &str) -> Option<(Wire, u16)> {
     let line = line.trim();
     // The v1 prefix first: it ends with the v2 one, so a test that only

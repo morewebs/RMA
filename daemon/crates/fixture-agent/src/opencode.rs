@@ -41,7 +41,7 @@ pub fn main_opencode() {
         }
     };
     let port = listener.local_addr().expect("local addr").port();
-    if server.scenario == "images-v2" {
+    if is_v2_scenario(&server.scenario) {
         println!("server listening on http://127.0.0.1:{port}");
     } else {
         println!("opencode server listening on http://127.0.0.1:{port}");
@@ -67,16 +67,31 @@ struct Server {
 }
 
 impl Server {
+    fn is_v2(&self) -> bool {
+        is_v2_scenario(&self.scenario)
+    }
+
     fn handle(&self, mut stream: TcpStream) -> std::io::Result<()> {
+        let prefix = if self.is_v2() { "/api" } else { "" };
         loop {
             let request = match read_request(&mut stream)? {
                 Some(r) => r,
                 None => return Ok(()),
             };
             let (method, path, body) = request;
-            let _ = (&path, &method);
-            match (method.as_str(), path.as_str()) {
-                ("POST", "/api/session") => {
+            let Some(stripped) = path.strip_prefix(prefix) else {
+                respond_json(
+                    &mut stream,
+                    404,
+                    json!({"error": format!("wrong wire prefix for {path}")}),
+                )?;
+                continue;
+            };
+            match (method.as_str(), stripped) {
+                ("POST", "/session") => {
+                    if let Ok(cfg) = std::env::var("OPENCODE_CONFIG_CONTENT") {
+                        let _ = std::fs::write("fixture-opencode-config", cfg);
+                    }
                     let id = body
                         .get("id")
                         .and_then(Value::as_str)
@@ -85,35 +100,42 @@ impl Server {
                     if let Some(model) = body.get("model") {
                         *self.model.lock().unwrap() = model.clone();
                     }
-                    respond_json(&mut stream, 200, json!({"data": {"id": id}}))?;
+                    let payload = if self.is_v2() {
+                        json!({"data": {"id": id}})
+                    } else {
+                        json!({"id": id})
+                    };
+                    respond_json(&mut stream, 200, payload)?;
                 }
-                ("POST", p) if p.ends_with("/model") && self.scenario == "images-v2" => {
+                ("POST", p) if p.ends_with("/model") && self.is_v2() => {
                     *self.model.lock().unwrap() = body["model"].clone();
                     respond_json(&mut stream, 200, json!({}))?;
                 }
-                ("POST", p) if p.ends_with("/prompt") => {
+                ("POST", p) if p.starts_with("/session/") && p.ends_with("/prompt") => {
                     let session = session_of(p);
-                    let text = if self.scenario == "images-v2" {
-                        std::fs::write("fixture-opencode-input", body.to_string())?;
-                        let model = self.model.lock().unwrap().clone();
-                        // Only the exact provider/model pair can deliver pictures.
-                        // Unpinned chats still exercise the ordinary attachment wire.
-                        if !model.is_null()
-                            && body.get("files").is_some()
-                            && model != json!({"providerID": "fixture", "id": "vendor/vision"})
-                        {
-                            respond_json(
-                                &mut stream,
-                                400,
-                                json!({"message": "model cannot accept this image"}),
-                            )?;
-                            continue;
-                        }
-                        if !model.is_null() {
-                            self.broadcast(json!({
-                                "id": evt(), "type": "session.step.started",
-                                "data": {"sessionID": session, "model": model}
-                            }));
+                    let text = if self.is_v2() {
+                        if self.scenario == "images-v2" {
+                            std::fs::write("fixture-opencode-input", body.to_string())?;
+                            let model = self.model.lock().unwrap().clone();
+                            // Only the exact provider/model pair can deliver pictures.
+                            // Unpinned chats still exercise the ordinary attachment wire.
+                            if !model.is_null()
+                                && body.get("files").is_some()
+                                && model != json!({"providerID": "fixture", "id": "vendor/vision"})
+                            {
+                                respond_json(
+                                    &mut stream,
+                                    400,
+                                    json!({"message": "model cannot accept this image"}),
+                                )?;
+                                continue;
+                            }
+                            if !model.is_null() {
+                                self.broadcast(json!({
+                                    "id": evt(), "type": "session.step.started",
+                                    "data": {"sessionID": session, "model": model}
+                                }));
+                            }
                         }
                         body.get("text")
                     } else {
@@ -129,27 +151,43 @@ impl Server {
                     )?;
                     self.run_turn(&session, &text);
                 }
-                ("POST", p) if p.ends_with("/interrupt") => {
+                ("POST", p) if p.starts_with("/session/") && p.ends_with("/interrupt") => {
                     let session = session_of(p);
                     respond_json(&mut stream, 200, json!({}))?;
-                    self.broadcast(json!({
-                        "id": evt(), "type": "session.next.step.ended",
-                        "properties": {"sessionID": session, "finish": "aborted"}
-                    }));
+                    if self.is_v2() {
+                        self.broadcast(json!({
+                            "id": evt(), "type": "session.execution.interrupted",
+                            "data": {"sessionID": session}
+                        }));
+                    } else {
+                        self.broadcast(json!({
+                            "id": evt(), "type": "session.next.step.ended",
+                            "properties": {"sessionID": session, "finish": "aborted"}
+                        }));
+                    }
                     // Wake any parked turn: the abort already ended it.
                     self.resolve_pending("permission", "interrupted".into());
                     self.resolve_pending("question", "interrupted".into());
                 }
-                ("POST", p) if p.contains("/permission/") && p.ends_with("/reply") => {
+                ("POST", p)
+                    if p.starts_with("/session/")
+                        && p.contains("/permission/")
+                        && p.ends_with("/reply") =>
+                {
+                    let key = if self.is_v2() { "decision" } else { "reply" };
                     let choice = body
-                        .get("reply")
+                        .get(key)
                         .and_then(Value::as_str)
                         .unwrap_or("reject")
                         .to_string();
                     respond_json(&mut stream, 200, json!({}))?;
                     self.resolve_pending("permission", choice);
                 }
-                ("POST", p) if p.contains("/question/") && p.ends_with("/reply") => {
+                ("POST", p)
+                    if p.starts_with("/session/")
+                        && p.contains("/question/")
+                        && p.ends_with("/reply") =>
+                {
                     let choice = body
                         .pointer("/answers/0/0")
                         .and_then(Value::as_str)
@@ -158,7 +196,7 @@ impl Server {
                     respond_json(&mut stream, 200, json!({}))?;
                     self.resolve_pending("question", choice);
                 }
-                ("GET", "/api/event") => {
+                ("GET", "/event") => {
                     let (tx, rx) = channel::<Value>();
                     self.subscribers.lock().unwrap().push(tx);
                     stream_sse(stream, rx);
@@ -244,6 +282,51 @@ impl Server {
             // The pause before the close is the idle interval a real
             // keep-alive close sits behind, and it keeps the delta clear
             // of the EOF race in the driver's event forwarder.
+            "stats-v2" => {
+                self.broadcast(json!({
+                    "id": evt(), "type": "session.text.ended",
+                    "data": {"sessionID": session, "text": format!("done: {text}")}
+                }));
+                self.broadcast(json!({
+                    "id": evt(), "type": "session.step.ended",
+                    "data": {
+                        "sessionID": session,
+                        "finish": "stop",
+                        "tokens": {
+                            "input": 900,
+                            "output": 120,
+                            "reasoning": 40,
+                            "cache": {"read": 300, "write": 50}
+                        },
+                        "contextWindow": 128000,
+                        "cost": 0.025
+                    }
+                }));
+            }
+            "ask-v2" => {
+                self.broadcast(json!({
+                    "id": evt(), "type": "permission.asked",
+                    "data": {
+                        "id": "per_v2_1", "sessionID": session,
+                        "action": "bash", "resources": ["echo v2"]
+                    }
+                }));
+                let choice = self
+                    .wait_for_reply("permission")
+                    .unwrap_or_else(|| "reject".into());
+                if choice == "interrupted" {
+                    return;
+                }
+                let allowed = choice == "once" || choice == "always";
+                self.broadcast(json!({
+                    "id": evt(), "type": "session.text.ended",
+                    "data": {"sessionID": session, "text": format!("v2:{choice}:{text}")}
+                }));
+                self.broadcast(json!({
+                    "id": evt(), "type": "session.step.ended",
+                    "data": {"sessionID": session, "finish": if allowed { "stop" } else { "error" }}
+                }));
+            }
             "drop" => {
                 std::thread::sleep(std::time::Duration::from_millis(300));
                 self.close_streams();
@@ -319,8 +402,13 @@ fn evt() -> String {
     format!("evt_{}", std::process::id())
 }
 
+fn is_v2_scenario(scenario: &str) -> bool {
+    matches!(scenario, "images-v2" | "stats-v2" | "ask-v2")
+}
+
 fn session_of(path: &str) -> String {
-    path.trim_start_matches("/api/session/")
+    path.trim_start_matches("/api")
+        .trim_start_matches("/session/")
         .split('/')
         .next()
         .unwrap_or("ses_fixture_1")

@@ -554,6 +554,95 @@ async fn grok_commands_reach_the_composer_once_a_chat_lists_them() {
     );
 }
 
+#[tokio::test]
+async fn grok_and_agy_drivers_deliver_base64_image_blocks_without_argv() {
+    use openremote_harness::{DriverEvent, Image, Prompt, Resolution, SpawnOptions};
+
+    let png_b64 = "iVBORw0KGgoAAAANSUhEUg==";
+    let prompt = Prompt {
+        text: "describe this screenshot".to_string(),
+        images: vec![Image {
+            mime: "image/png".to_string(),
+            data: png_b64.to_string(),
+            path: None,
+        }],
+    };
+    let bad_prompt = Prompt {
+        text: "bad".to_string(),
+        images: vec![Image {
+            mime: "application/pdf".to_string(),
+            data: "JVBERi0=".to_string(),
+            path: None,
+        }],
+    };
+
+    // 1. Grok driver writes Anthropic JSON blocks to a temp file and passes --prompt-json.
+    let grok_ws = workspace(Some("plain"));
+    let (mut grok, mut grok_rx) = openremote_grok::Driver::spawn(
+        &Resolution::Executable(fixture_agent()),
+        SpawnOptions {
+            cwd: grok_ws.path().to_path_buf(),
+            ..Default::default()
+        },
+    )
+    .expect("grok spawn");
+    assert!(grok.send_prompt(&bad_prompt).await.is_err());
+    grok.send_prompt(&prompt).await.expect("grok image prompt");
+    while let Some(ev) = grok_rx.recv().await {
+        if matches!(ev, DriverEvent::TurnCompleted { .. }) {
+            break;
+        }
+    }
+    let grok_raw = std::fs::read_to_string(grok_ws.path().join("fixture-grok-input"))
+        .expect("fixture-grok-input recorded");
+    let grok_blocks: serde_json::Value = serde_json::from_str(&grok_raw).unwrap();
+    assert_eq!(
+        grok_blocks[0],
+        json!({"type": "text", "text": "describe this screenshot"})
+    );
+    assert_eq!(
+        grok_blocks[1],
+        json!({
+            "type": "image",
+            "source": {"type": "base64", "media_type": "image/png", "data": png_b64}
+        })
+    );
+    let _ = grok.shutdown().await;
+
+    // 2. Antigravity driver streams Anthropic JSON blocks over stdin (--input-format stream-json).
+    let agy_ws = workspace(Some("plain"));
+    let (mut agy, mut agy_rx) = openremote_agy::Driver::spawn(
+        &Resolution::Executable(fixture_agent()),
+        SpawnOptions {
+            cwd: agy_ws.path().to_path_buf(),
+            ..Default::default()
+        },
+    )
+    .expect("agy spawn");
+    assert!(agy.send_prompt(&bad_prompt).await.is_err());
+    agy.send_prompt(&prompt).await.expect("agy image prompt");
+    while let Some(ev) = agy_rx.recv().await {
+        if matches!(ev, DriverEvent::TurnCompleted { .. }) {
+            break;
+        }
+    }
+    let agy_raw = std::fs::read_to_string(agy_ws.path().join("fixture-agy-input"))
+        .expect("fixture-agy-input recorded");
+    let agy_blocks: serde_json::Value = serde_json::from_str(&agy_raw).unwrap();
+    assert_eq!(
+        agy_blocks[0],
+        json!({"type": "text", "text": "describe this screenshot"})
+    );
+    assert_eq!(
+        agy_blocks[1],
+        json!({
+            "type": "image",
+            "source": {"type": "base64", "media_type": "image/png", "data": png_b64}
+        })
+    );
+    let _ = agy.shutdown().await;
+}
+
 fn command_names(view: &serde_json::Value) -> Vec<String> {
     view["commands"]
         .as_array()

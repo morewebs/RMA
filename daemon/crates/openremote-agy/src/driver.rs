@@ -9,11 +9,19 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use openremote_core::TurnOutcome;
-use openremote_harness::{DriverError, DriverEvent, Prompt, Resolution, SpawnOptions, kill_tree};
-use serde_json::Value;
+use openremote_harness::{
+    DriverError, DriverEvent, Image, Prompt, Resolution, SpawnOptions, kill_tree,
+};
+use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
+
+/// Maximum pictures accepted per Antigravity prompt (matching composer limits).
+const MAX_PROMPT_IMAGES: usize = 10;
+
+/// Base64 length ceiling corresponding to a 5 MiB raw image attachment.
+const MAX_IMAGE_BASE64_BYTES: usize = (5 * 1024 * 1024_usize).div_ceil(3) * 4;
 
 /// Why a prompt process ended without a result frame.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,13 +78,11 @@ impl Driver {
 
     /// Run one prompt as its own agy process.
     ///
-    /// The prompt enters on stdin as one NDJSON message and never touches
-    /// argv: chat text is arbitrary, and a word a chat typed must not stand
-    /// anywhere the CLI's parser could read it as a flag.
+    /// The prompt (words and any base64 pictures) enters on stdin as one
+    /// NDJSON message and never touches argv: chat text and attachments stay
+    /// clear of the CLI's option parser.
     pub async fn send_prompt(&mut self, prompt: &Prompt) -> Result<(), DriverError> {
-        // Antigravity's print mode reads words alone: a picture is refused
-        // here, before anything is spawned.
-        let text = prompt.text_only("Antigravity")?;
+        let frame = prompt_frame(prompt)?;
         let program = match &self.resolution {
             Resolution::Executable(path) => path.clone(),
             Resolution::NodeScript { .. } => {
@@ -126,7 +132,6 @@ impl Driver {
         // One message for one prompt, then the pipe closes. Print mode runs a
         // turn per message and ends the run at stdin EOF, so closing the pipe
         // is what tells the CLI this prompt is complete.
-        let frame = prompt_frame(text);
         if let Err(e) = stdin.write_all(frame.as_bytes()).await {
             return Err(DriverError::Spawn(format!("agy stdin: {e}")));
         }
@@ -213,24 +218,78 @@ fn build_args(
     Ok(args)
 }
 
-/// The one line that carries a prompt.
+/// The one line that carries a prompt and any attached pictures.
 ///
 /// Antigravity's stream input names each message `event`, and a user turn is a
-/// `user` event holding an Anthropic-shaped message body (agy 1.4.7 refuses a
-/// line whose `event` or `message` field is missing before any turn starts).
-/// Building it as JSON is the whole point: the prompt is a string value, so no
-/// word in it can be read as an option.
-fn prompt_frame(text: &str) -> String {
-    let mut frame = serde_json::json!({
+/// `user` event holding an Anthropic-shaped message body whose `content` array
+/// carries `text` and base64 `image` blocks.
+fn prompt_frame(prompt: &Prompt) -> Result<String, DriverError> {
+    validate_images(&prompt.images)?;
+    let mut content = Vec::with_capacity(prompt.images.len() + 1);
+    if !prompt.text.is_empty() || prompt.images.is_empty() {
+        content.push(json!({"type": "text", "text": prompt.text}));
+    }
+    for image in &prompt.images {
+        content.push(json!({
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": image.mime,
+                "data": image.data,
+            }
+        }));
+    }
+    let mut frame = json!({
         "event": "user",
         "message": {
             "role": "user",
-            "content": [{"type": "text", "text": text}],
+            "content": content,
         },
     })
     .to_string();
     frame.push('\n');
-    frame
+    Ok(frame)
+}
+
+fn validate_images(images: &[Image]) -> Result<(), DriverError> {
+    if images.len() > MAX_PROMPT_IMAGES {
+        return Err(DriverError::Harness(format!(
+            "Antigravity accepts at most {MAX_PROMPT_IMAGES} pictures per message"
+        )));
+    }
+    for (idx, image) in images.iter().enumerate() {
+        let n = idx + 1;
+        if !matches!(
+            image.mime.as_str(),
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+        ) {
+            return Err(DriverError::Harness(format!(
+                "Antigravity attachment {n} has unsupported media type '{}' - only PNG, JPEG, GIF, and WebP pictures are accepted",
+                image.mime
+            )));
+        }
+        if !is_valid_base64(&image.data) {
+            return Err(DriverError::Harness(format!(
+                "Antigravity picture {n} does not carry valid base64 data"
+            )));
+        }
+        if image.data.len() > MAX_IMAGE_BASE64_BYTES {
+            return Err(DriverError::Harness(format!(
+                "Antigravity picture {n} exceeds the 5 MB attachment limit"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn is_valid_base64(data: &str) -> bool {
+    let trimmed = data.trim_end_matches('=');
+    let pad = data.len() - trimmed.len();
+    !trimmed.is_empty()
+        && pad <= 2
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
 }
 
 /// One flag and its value, refused when the value could be read as grammar
@@ -523,7 +582,7 @@ mod tests {
         }
 
         // The prompt itself is one JSON line on stdin.
-        let frame = prompt_frame(exploit);
+        let frame = prompt_frame(&Prompt::text(exploit)).expect("valid prompt");
         assert_eq!(
             frame.matches('\n').count(),
             1,
@@ -534,6 +593,77 @@ mod tests {
         assert_eq!(value["message"]["role"], "user");
         assert_eq!(value["message"]["content"][0]["type"], "text");
         assert_eq!(value["message"]["content"][0]["text"], exploit);
+    }
+
+    #[test]
+    fn image_prompts_encode_base64_blocks_and_refuse_invalid_attachments() {
+        let prompt = Prompt {
+            text: "check layout".into(),
+            images: vec![Image {
+                mime: "image/png".into(),
+                data: "iVBORw0KGgo=".into(),
+                path: None,
+            }],
+        };
+        let frame = prompt_frame(&prompt).expect("valid image frame");
+        assert_eq!(frame.matches('\n').count(), 1);
+        let value: Value = serde_json::from_str(frame.trim_end()).unwrap();
+        assert_eq!(value["message"]["content"][0]["text"], "check layout");
+        assert_eq!(
+            value["message"]["content"][1],
+            json!({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "iVBORw0KGgo="
+                }
+            })
+        );
+
+        let image_only = Prompt {
+            text: String::new(),
+            images: vec![Image {
+                mime: "image/jpeg".into(),
+                data: "/9j/4AAQ".into(),
+                path: None,
+            }],
+        };
+        let frame = prompt_frame(&image_only).expect("image-only frame");
+        let value: Value = serde_json::from_str(frame.trim_end()).unwrap();
+        assert_eq!(value["message"]["content"].as_array().unwrap().len(), 1);
+        assert_eq!(value["message"]["content"][0]["type"], "image");
+
+        // Unsupported MIME and oversized attachments fail honestly.
+        let bad_mime = Prompt {
+            text: "hi".into(),
+            images: vec![Image {
+                mime: "application/pdf".into(),
+                data: "JVBERi0=".into(),
+                path: None,
+            }],
+        };
+        assert!(prompt_frame(&bad_mime).is_err());
+
+        let too_big = Prompt {
+            text: "hi".into(),
+            images: vec![Image {
+                mime: "image/png".into(),
+                data: "A".repeat(MAX_IMAGE_BASE64_BYTES + 4),
+                path: None,
+            }],
+        };
+        assert!(prompt_frame(&too_big).is_err());
+
+        let bad_b64 = Prompt {
+            text: "hi".into(),
+            images: vec![Image {
+                mime: "image/png".into(),
+                data: "not!valid@base64".into(),
+                path: None,
+            }],
+        };
+        assert!(prompt_frame(&bad_b64).is_err());
     }
 
     #[test]

@@ -2,12 +2,11 @@
 //!
 //! Flow: spawn `opencode serve --port 0` (password generated for the
 //! child, read back from `OPENCODE_SERVER_PASSWORD`), parse its listening
-//! line, create the session (`POST /api/session`, body `{id}` resumes),
-//! then subscribe to `GET /api/event` and filter by session id. The
-//! turn boundary is `session.next.step.ended` with OpenCode's own
-//! `finish` word; permissions (`permission.v2.asked`) and questions
-//! (`question.v2.asked`) arrive as events answered over HTTP with
-//! OpenCode's own words.
+//! line to detect `Wire::V1` (`/session`, `/event`) vs `Wire::V2`
+//! (`/api/session`, `/api/event`), create or resume the session, then
+//! subscribe to the SSE event bus and filter by session id. Permissions
+//! and questions arrive as events answered over HTTP with OpenCode's own
+//! words, and step/usage frames surface context and cost stats.
 
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -88,7 +87,7 @@ impl Driver {
                 command_call(self.wire, &self.session_id, &name, &arguments)
             } else {
                 (
-                    format!("/api/session/{}/prompt", self.session_id),
+                    session_prompt_path(self.wire, &self.session_id),
                     prompt_body(self.wire, &prompt.text),
                 )
             };
@@ -123,17 +122,14 @@ impl Driver {
                     ));
                 }
                 self.client
-                    .post(
-                        &format!("/api/session/{session}/compact"),
-                        serde_json::json!({}),
-                    )
+                    .post(&session_compact_path(self.wire, &session), json!({}))
                     .await?;
                 Ok(CommandRun::Done(Some("This session was compacted.".into())))
             }
             "undo" => {
                 let messages = self
                     .client
-                    .get(&format!("/session/{session}/message"))
+                    .get(&session_messages_path(self.wire, &session))
                     .await?;
                 let Some(last) = last_user_message(&messages) else {
                     return Ok(CommandRun::Done(Some(
@@ -142,8 +138,8 @@ impl Driver {
                 };
                 self.client
                     .post(
-                        &format!("/session/{session}/revert"),
-                        serde_json::json!({"messageID": last}),
+                        &session_revert_path(self.wire, &session),
+                        json!({"messageID": last}),
                     )
                     .await?;
                 Ok(CommandRun::Done(Some(
@@ -153,10 +149,7 @@ impl Driver {
             }
             "redo" => {
                 self.client
-                    .post(
-                        &format!("/session/{session}/unrevert"),
-                        serde_json::json!({}),
-                    )
+                    .post(&session_unrevert_path(self.wire, &session), json!({}))
                     .await?;
                 Ok(CommandRun::Done(Some(
                     "OpenCode brought back what /undo took away.".into(),
@@ -176,12 +169,8 @@ impl Driver {
             .map(|(n, a)| (n, a.trim()))
             .unwrap_or((rest.trim(), ""));
         if self.commands.is_none() {
-            let path = if self.wire == Wire::V2 {
-                "/api/command"
-            } else {
-                "/command"
-            };
-            let listed = self.client.get(path).await.ok()?;
+            let path = self.wire.path("/command");
+            let listed = self.client.get(&path).await.ok()?;
             self.commands = Some(
                 command_list(&listed)
                     .into_iter()
@@ -228,7 +217,7 @@ impl Driver {
     pub async fn interrupt(&mut self) -> Result<(), DriverError> {
         self.client
             .post(
-                &format!("/api/session/{}/interrupt", self.session_id),
+                &session_interrupt_path(self.wire, &self.session_id),
                 json!({}),
             )
             .await?;
@@ -251,10 +240,7 @@ impl Driver {
             "question" => {
                 self.client
                     .post(
-                        &format!(
-                            "/api/session/{}/question/{}/reply",
-                            self.session_id, harness_ref
-                        ),
+                        &question_reply_path(self.wire, &self.session_id, harness_ref),
                         json!({"answers": [[choice]]}),
                     )
                     .await?;
@@ -271,10 +257,7 @@ impl Driver {
                 };
                 self.client
                     .post(
-                        &format!(
-                            "/api/session/{}/form/{}/reply",
-                            self.session_id, harness_ref
-                        ),
+                        &form_reply_path(self.wire, &self.session_id, harness_ref),
                         json!({"answer": {field: value}}),
                     )
                     .await?;
@@ -288,10 +271,7 @@ impl Driver {
                 };
                 self.client
                     .post(
-                        &format!(
-                            "/api/session/{}/permission/{}/reply",
-                            self.session_id, harness_ref
-                        ),
+                        &permission_reply_path(self.wire, &self.session_id, harness_ref),
                         body,
                     )
                     .await?;
@@ -324,7 +304,10 @@ impl Driver {
 /// so a word outside that schema refuses to start rather than run on rules
 /// nobody chose. A chat with no word has the variable removed, so one set in
 /// the daemon's own environment never stands in for the chat's choice.
-fn apply_permission(command: &mut Command, opts: &SpawnOptions) -> Result<(), DriverError> {
+fn apply_permission(
+    command: &mut Command,
+    opts: &SpawnOptions,
+) -> Result<Option<String>, DriverError> {
     let Some(word) = opts
         .permission_mode
         .as_deref()
@@ -332,7 +315,7 @@ fn apply_permission(command: &mut Command, opts: &SpawnOptions) -> Result<(), Dr
         .filter(|w| !w.is_empty())
     else {
         command.env_remove("OPENCODE_PERMISSION");
-        return Ok(());
+        return Ok(None);
     };
     if !serde_json::from_str::<Value>(word).is_ok_and(|v| is_permission_config(&v)) {
         return Err(DriverError::Spawn(
@@ -343,6 +326,71 @@ fn apply_permission(command: &mut Command, opts: &SpawnOptions) -> Result<(), Dr
         ));
     }
     command.env("OPENCODE_PERMISSION", word);
+    Ok(Some(word.to_string()))
+}
+
+/// Forward the chat's MCP servers into OpenCode via `OPENCODE_CONFIG_CONTENT`,
+/// matching OpenCode's `opencode.ai/config.json` `mcp.<id>` local server schema.
+///
+/// When the session carries no MCP servers, the variable is explicitly removed
+/// so an ambient `OPENCODE_CONFIG_CONTENT` in the daemon's environment never
+/// leaks into the child process.
+fn apply_mcp_servers(command: &mut Command, opts: &SpawnOptions) -> Result<(), DriverError> {
+    if opts.mcp_servers.is_empty() {
+        command.env_remove("OPENCODE_CONFIG_CONTENT");
+        return Ok(());
+    }
+    let mut mcp = serde_json::Map::new();
+    for server in &opts.mcp_servers {
+        validate_mcp_server(server)?;
+        let mut argv = Vec::with_capacity(1 + server.args.len());
+        argv.push(server.command.clone());
+        argv.extend(server.args.iter().cloned());
+        mcp.insert(
+            server.id.clone(),
+            json!({
+                "type": "local",
+                "command": argv,
+                "enabled": true,
+            }),
+        );
+    }
+    let payload = json!({ "mcp": mcp }).to_string();
+    command.env("OPENCODE_CONFIG_CONTENT", payload);
+    Ok(())
+}
+
+fn validate_mcp_server(server: &openremote_harness::McpServer) -> Result<(), DriverError> {
+    if server.id.trim().is_empty()
+        || server.id != server.id.trim()
+        || server
+            .id
+            .chars()
+            .any(|c| c == '\0' || c.is_control() || c.is_whitespace())
+    {
+        return Err(DriverError::Spawn(format!(
+            "opencode MCP server id {:?} is invalid",
+            server.id
+        )));
+    }
+    if server.command.trim().is_empty()
+        || server.command != server.command.trim()
+        || server.command.starts_with('-')
+        || server.command.chars().any(|c| c == '\0' || c.is_control())
+    {
+        return Err(DriverError::Spawn(format!(
+            "opencode MCP server '{}' has an invalid command",
+            server.id
+        )));
+    }
+    for (index, arg) in server.args.iter().enumerate() {
+        if arg.chars().any(|c| matches!(c, '\0' | '\r' | '\n')) {
+            return Err(DriverError::Spawn(format!(
+                "opencode MCP server '{}' arg[{index}] contains NUL or line breaks",
+                server.id
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -378,7 +426,8 @@ async fn spawn_serve(
     mut command: Command,
     opts: SpawnOptions,
 ) -> Result<(Driver, mpsc::Receiver<DriverEvent>), DriverError> {
-    apply_permission(&mut command, &opts)?;
+    let permission_mode = apply_permission(&mut command, &opts)?;
+    apply_mcp_servers(&mut command, &opts)?;
     let password = Uuid::new_v4().to_string();
     command
         .args(["serve", "--port", "0", "--hostname", "127.0.0.1"])
@@ -455,9 +504,10 @@ async fn spawn_serve(
     if let Some(resume) = &opts.resume {
         body["id"] = json!(resume);
     }
-    let created = client.post("/api/session", body).await?;
+    let created = client.post(&session_create_path(wire), body).await?;
     let session_id = created
         .pointer("/data/id")
+        .or_else(|| created.get("id"))
         .and_then(Value::as_str)
         .ok_or_else(|| DriverError::Protocol("opencode session id missing".into()))?
         .to_string();
@@ -472,7 +522,7 @@ async fn spawn_serve(
         .send(DriverEvent::Initialized {
             session_ref: session_id.clone(),
             model: opts.model.clone(),
-            permission_mode: None,
+            permission_mode,
         })
         .await;
 
@@ -499,39 +549,41 @@ async fn spawn_serve(
     let end_tx = tx.clone();
     let watch_session = session_id.clone();
     let tool_names = Arc::new(Mutex::new(HashMap::<String, String>::new()));
+    let event_path = event_stream_path(wire);
     tokio::spawn(async move {
         let mut backoff = SSE_RETRY_PAUSE;
         for attempt in 0..SSE_RETRY_LIMIT {
-            let attempt_tx = event_tx.clone();
-            let attempt_session = watch_session.clone();
-            let attempt_tools = Arc::clone(&tool_names);
-            let attempt_open = Arc::clone(&turn_open);
-            let result = watch_client
-                .sse("/api/event", move |event| {
-                    remember_tool(&attempt_tools, &event);
-                    let event = with_remembered_tool(&attempt_tools, event);
-                    let Some(event) = map_event(&event, &attempt_session) else {
-                        return;
-                    };
-                    if matches!(event, DriverEvent::TurnCompleted { .. })
-                        && !attempt_open.swap(false, Ordering::SeqCst)
-                    {
-                        return;
+            // Route SSE payloads through one sequential forwarder task so
+            // multi-event translations (e.g. ContextUsed + TurnCost before
+            // TurnCompleted) and stream EOF always preserve strict FIFO order.
+            let (raw_tx, mut raw_rx) = mpsc::unbounded_channel::<Value>();
+            let forward_tx = event_tx.clone();
+            let forward_session = watch_session.clone();
+            let forward_tools = Arc::clone(&tool_names);
+            let forward_open = Arc::clone(&turn_open);
+            let forwarder = tokio::spawn(async move {
+                while let Some(event) = raw_rx.recv().await {
+                    remember_tool(&forward_tools, &event);
+                    let event = with_remembered_tool(&forward_tools, event);
+                    for mapped in map_events(&event, &forward_session) {
+                        if matches!(mapped, DriverEvent::TurnCompleted { .. })
+                            && !forward_open.swap(false, Ordering::SeqCst)
+                        {
+                            continue;
+                        }
+                        if forward_tx.send(mapped).await.is_err() {
+                            return;
+                        }
                     }
-                    let tx = attempt_tx.clone();
-                    tokio::spawn(async move {
-                        let _ = tx.send(event).await;
-                    });
+                }
+            });
+            let result = watch_client
+                .sse(&event_path, move |event| {
+                    let _ = raw_tx.send(event);
                 })
                 .await;
+            let _ = forwarder.await;
             match result {
-                // Clean EOF: the server closed the stream. Reconnecting
-                // here would paper over a serve that stopped serving
-                // events for this session; a reconnect belongs on the
-                // error path, where the child is healthy and the drop is
-                // momentary. Future work: reestablish the subscription
-                // with a Last-Event-ID replay when the console can
-                // absorb the gap.
                 Ok(()) => break,
                 Err(_)
                     if attempt + 1 < SSE_RETRY_LIMIT && watch_child_alive(&watch_child).await =>
@@ -559,96 +611,120 @@ async fn watch_child_alive(child: &Arc<AsyncMutex<Child>>) -> bool {
         .unwrap_or(false)
 }
 
-/// Map one bus event for our session onto a driver event.
-fn map_event(event: &Value, session_id: &str) -> Option<DriverEvent> {
+/// Map one bus event for our session onto zero or more driver events.
+///
+/// Step completion and usage/message events can report context usage,
+/// thinking tokens, and USD spend alongside the turn boundary; returning a
+/// list keeps usage events strictly ordered ahead of `TurnCompleted`.
+fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
     // v2 frames the payload as `data`; v1 and the fixture used `properties`.
-    let properties = event.get("data").or_else(|| event.get("properties"))?;
+    let Some(properties) = event.get("data").or_else(|| event.get("properties")) else {
+        return Vec::new();
+    };
     if event_session(properties) != Some(session_id) {
-        return None;
+        return Vec::new();
     }
-    let kind = event.get("type").and_then(Value::as_str)?;
+    let Some(kind) = event.get("type").and_then(Value::as_str) else {
+        return Vec::new();
+    };
     match kind {
-        // OpenCode only names its model when a turn runs - the step-start
-        // carries it (`model: {id, providerID}`, observed live). The
-        // first one lights the chat's model chip before the reply lands.
         "session.next.step.started" | "session.step.started" => properties
             .pointer("/model/id")
             .and_then(Value::as_str)
-            .map(|model| DriverEvent::ModelReported {
-                model: properties
-                    .pointer("/model/providerID")
-                    .and_then(Value::as_str)
-                    .filter(|provider| !provider.is_empty())
-                    .map_or_else(
-                        || model.to_string(),
-                        |provider| crate::model_key(provider, model),
-                    ),
-            }),
+            .map(|model| {
+                vec![DriverEvent::ModelReported {
+                    model: properties
+                        .pointer("/model/providerID")
+                        .and_then(Value::as_str)
+                        .filter(|provider| !provider.is_empty())
+                        .map_or_else(
+                            || model.to_string(),
+                            |provider| crate::model_key(provider, model),
+                        ),
+                }]
+            })
+            .unwrap_or_default(),
         "session.next.text.delta" | "session.text.delta" => properties
             .get("delta")
             .and_then(Value::as_str)
-            .map(|text| DriverEvent::TextDelta {
-                text: text.to_string(),
-            }),
+            .map(|text| {
+                vec![DriverEvent::TextDelta {
+                    text: text.to_string(),
+                }]
+            })
+            .unwrap_or_default(),
         "session.next.text.ended" | "session.text.ended" => properties
             .get("text")
             .and_then(Value::as_str)
-            .map(|text| DriverEvent::AssistantText {
-                text: text.to_string(),
-            }),
-        "session.next.tool.called" | "session.tool.called" => Some(DriverEvent::ToolStarted {
+            .map(|text| {
+                vec![DriverEvent::AssistantText {
+                    text: text.to_string(),
+                }]
+            })
+            .unwrap_or_default(),
+        "session.next.tool.called" | "session.tool.called" => vec![DriverEvent::ToolStarted {
             tool_use_id: tool_id(properties),
             name: tool_name(properties),
             input: properties.get("input").cloned().unwrap_or(Value::Null),
-        }),
+        }],
         "session.next.tool.success"
         | "session.next.tool.failed"
         | "session.tool.success"
         | "session.tool.failed" => {
             let failed = kind.ends_with("failed");
-            Some(DriverEvent::ToolResult {
+            vec![DriverEvent::ToolResult {
                 tool_use_id: tool_id(properties),
                 name: tool_name(properties),
                 text: tool_text(properties),
                 is_error: failed,
                 images: Vec::new(),
-            })
+            }]
         }
-        "session.reasoning.delta" => properties.get("delta").and_then(Value::as_str).map(|text| {
-            DriverEvent::ReasoningDelta {
-                text: text.to_string(),
+        "session.reasoning.delta" => properties
+            .get("delta")
+            .and_then(Value::as_str)
+            .map(|text| {
+                vec![DriverEvent::ReasoningDelta {
+                    text: text.to_string(),
+                }]
+            })
+            .unwrap_or_default(),
+        "session.usage.updated" | "message.updated" => usage_events(properties),
+        "message.part.updated" => {
+            if properties.pointer("/part/type").and_then(Value::as_str) == Some("step-finish") {
+                usage_events(properties)
+            } else {
+                Vec::new()
             }
-        }),
-        // A failed step ends the turn on its own - no `step.ended`
-        // follows (observed live) - with OpenCode's own error words.
+        }
         "session.next.step.failed" | "session.step.failed" | "session.execution.failed" => {
+            let mut out = usage_events(properties);
             let error = properties
                 .pointer("/error/message")
                 .and_then(Value::as_str)
                 .unwrap_or("step failed");
-            Some(DriverEvent::TurnCompleted {
+            out.push(DriverEvent::TurnCompleted {
                 subtype: "error".to_string(),
                 coarse: TurnOutcome::Failed,
                 is_error: true,
                 error_message: Some(error.to_string()),
-            })
+            });
+            out
         }
-        // v2's step end is not the turn end when the model called tools.
-        // `tool-calls` means another step follows. `stop` is the model's
-        // own finish word for the turn.
         "session.step.ended" => {
+            let mut out = usage_events(properties);
             let finish = properties
                 .get("finish")
                 .and_then(Value::as_str)
                 .unwrap_or("error");
             if finish == "tool-calls" {
-                return None;
+                return out;
             }
             let coarse = match finish {
                 "stop" => TurnOutcome::Completed,
                 _ => TurnOutcome::Failed,
             };
-            Some(DriverEvent::TurnCompleted {
+            out.push(DriverEvent::TurnCompleted {
                 subtype: finish.to_string(),
                 coarse,
                 is_error: coarse == TurnOutcome::Failed,
@@ -656,21 +732,27 @@ fn map_event(event: &Value, session_id: &str) -> Option<DriverEvent> {
                     .pointer("/error/message")
                     .and_then(Value::as_str)
                     .map(String::from),
-            })
+            });
+            out
         }
-        "session.execution.succeeded" => Some(DriverEvent::TurnCompleted {
-            subtype: "stop".to_string(),
-            coarse: TurnOutcome::Completed,
-            is_error: false,
-            error_message: None,
-        }),
-        "session.execution.interrupted" => Some(DriverEvent::TurnCompleted {
+        "session.execution.succeeded" => {
+            let mut out = usage_events(properties);
+            out.push(DriverEvent::TurnCompleted {
+                subtype: "stop".to_string(),
+                coarse: TurnOutcome::Completed,
+                is_error: false,
+                error_message: None,
+            });
+            out
+        }
+        "session.execution.interrupted" => vec![DriverEvent::TurnCompleted {
             subtype: "aborted".to_string(),
             coarse: TurnOutcome::Interrupted,
             is_error: false,
             error_message: None,
-        }),
+        }],
         "session.next.step.ended" => {
+            let mut out = usage_events(properties);
             let finish = properties
                 .get("finish")
                 .and_then(Value::as_str)
@@ -680,7 +762,7 @@ fn map_event(event: &Value, session_id: &str) -> Option<DriverEvent> {
                 "aborted" => TurnOutcome::Interrupted,
                 _ => TurnOutcome::Failed,
             };
-            Some(DriverEvent::TurnCompleted {
+            out.push(DriverEvent::TurnCompleted {
                 subtype: finish.to_string(),
                 coarse,
                 is_error: coarse == TurnOutcome::Failed,
@@ -688,10 +770,13 @@ fn map_event(event: &Value, session_id: &str) -> Option<DriverEvent> {
                     .get("error")
                     .and_then(Value::as_str)
                     .map(String::from),
-            })
+            });
+            out
         }
         "permission.v2.asked" | "permission.asked" => {
-            let id = properties.get("id").and_then(Value::as_str)?.to_string();
+            let Some(id) = properties.get("id").and_then(Value::as_str) else {
+                return Vec::new();
+            };
             let action = properties
                 .get("action")
                 .and_then(Value::as_str)
@@ -707,12 +792,11 @@ fn map_event(event: &Value, session_id: &str) -> Option<DriverEvent> {
                 });
             let mut request = properties.clone();
             request["kind"] = json!("permission");
-            Some(DriverEvent::ApprovalRequested {
+            vec![DriverEvent::ApprovalRequested {
                 approval: ApprovalRequest {
-                    harness_ref: id,
+                    harness_ref: id.to_string(),
                     spec: DecisionSpec {
                         kind: DecisionKind::Approval,
-                        // OpenCode's own reply words.
                         options: vec![
                             DecisionOption {
                                 id: "once".into(),
@@ -733,11 +817,13 @@ fn map_event(event: &Value, session_id: &str) -> Option<DriverEvent> {
                     },
                     request,
                 },
-            })
+            }]
         }
-        "form.created" => map_form(properties),
+        "form.created" => map_form(properties).into_iter().collect(),
         "question.v2.asked" => {
-            let id = properties.get("id").and_then(Value::as_str)?.to_string();
+            let Some(id) = properties.get("id").and_then(Value::as_str) else {
+                return Vec::new();
+            };
             let question = properties
                 .pointer("/questions/0")
                 .cloned()
@@ -759,9 +845,9 @@ fn map_event(event: &Value, session_id: &str) -> Option<DriverEvent> {
                 .unwrap_or_default();
             let mut request = properties.clone();
             request["kind"] = json!("question");
-            Some(DriverEvent::ApprovalRequested {
+            vec![DriverEvent::ApprovalRequested {
                 approval: ApprovalRequest {
-                    harness_ref: id,
+                    harness_ref: id.to_string(),
                     spec: DecisionSpec {
                         kind: DecisionKind::Question,
                         options,
@@ -777,16 +863,92 @@ fn map_event(event: &Value, session_id: &str) -> Option<DriverEvent> {
                     },
                     request,
                 },
-            })
+            }]
         }
-        _ => None,
+        _ => Vec::new(),
     }
+}
+
+/// Extract context token usage, thinking tokens, and USD cost from OpenCode
+/// step-end, `message.updated`, `message.part.updated` (`step-finish`), or
+/// `session.usage.updated` payloads.
+fn usage_events(properties: &Value) -> Vec<DriverEvent> {
+    let mut events = Vec::new();
+    let tokens = properties
+        .get("tokens")
+        .or_else(|| properties.get("usage"))
+        .or_else(|| properties.pointer("/info/tokens"))
+        .or_else(|| properties.pointer("/part/tokens"));
+    if let Some(tokens) = tokens {
+        let field = |names: &[&str]| -> u64 {
+            names
+                .iter()
+                .find_map(|name| tokens.get(*name).and_then(Value::as_u64))
+                .unwrap_or(0)
+        };
+        let input = field(&["input", "inputTokens", "input_tokens"]);
+        let cache_read = tokens
+            .pointer("/cache/read")
+            .and_then(Value::as_u64)
+            .unwrap_or_else(|| field(&["cacheRead", "cache_read_input_tokens"]));
+        let cache_write = tokens
+            .pointer("/cache/write")
+            .and_then(Value::as_u64)
+            .unwrap_or_else(|| field(&["cacheWrite", "cache_creation_input_tokens"]));
+        let reasoning = field(&["reasoning", "reasoningTokens", "thinking_tokens"]);
+        let window = properties
+            .get("contextWindow")
+            .and_then(Value::as_u64)
+            .or_else(|| {
+                tokens
+                    .get("contextWindow")
+                    .or_else(|| tokens.get("limit"))
+                    .and_then(Value::as_u64)
+            })
+            .filter(|&w| w > 0);
+        let used = input.saturating_add(cache_read).saturating_add(cache_write);
+        let used = if used > 0 {
+            used
+        } else {
+            field(&["total", "totalTokens"])
+        };
+        if used > 0 {
+            events.push(DriverEvent::ContextUsed { used, window });
+        }
+        if reasoning > 0 {
+            events.push(DriverEvent::ThinkingTokens { tokens: reasoning });
+        }
+    }
+    let cost = properties
+        .get("cost")
+        .or_else(|| properties.pointer("/info/cost"))
+        .or_else(|| properties.pointer("/part/cost"))
+        .or_else(|| properties.pointer("/usage/cost"))
+        .and_then(|c| {
+            c.as_f64()
+                .or_else(|| c.get("total").and_then(Value::as_f64))
+                .or_else(|| c.get("usd").and_then(Value::as_f64))
+        });
+    if let Some(cost_usd) = cost.filter(|&c| c.is_finite() && c > 0.0) {
+        events.push(DriverEvent::TurnCost { cost_usd });
+    }
+    events
 }
 
 fn event_session(properties: &Value) -> Option<&str> {
     properties
         .get("sessionID")
         .and_then(Value::as_str)
+        .or_else(|| {
+            properties
+                .pointer("/info/sessionID")
+                .and_then(Value::as_str)
+        })
+        .or_else(|| {
+            properties
+                .pointer("/part/sessionID")
+                .and_then(Value::as_str)
+        })
         .or_else(|| {
             properties
                 .pointer("/form/sessionID")
@@ -955,14 +1117,62 @@ fn prompt_body(wire: Wire, text: &str) -> Value {
     }
 }
 
+fn session_create_path(wire: Wire) -> String {
+    wire.path("/session")
+}
+
+fn event_stream_path(wire: Wire) -> String {
+    wire.path("/event")
+}
+
+fn session_prompt_path(wire: Wire, session_id: &str) -> String {
+    wire.path(&format!("/session/{session_id}/prompt"))
+}
+
+fn session_interrupt_path(wire: Wire, session_id: &str) -> String {
+    wire.path(&format!("/session/{session_id}/interrupt"))
+}
+
+fn session_compact_path(wire: Wire, session_id: &str) -> String {
+    wire.path(&format!("/session/{session_id}/compact"))
+}
+
+fn session_messages_path(wire: Wire, session_id: &str) -> String {
+    wire.path(&format!("/session/{session_id}/message"))
+}
+
+fn session_revert_path(wire: Wire, session_id: &str) -> String {
+    wire.path(&format!("/session/{session_id}/revert"))
+}
+
+fn session_unrevert_path(wire: Wire, session_id: &str) -> String {
+    wire.path(&format!("/session/{session_id}/unrevert"))
+}
+
+fn permission_reply_path(wire: Wire, session_id: &str, harness_ref: &str) -> String {
+    wire.path(&format!(
+        "/session/{session_id}/permission/{harness_ref}/reply"
+    ))
+}
+
+fn question_reply_path(wire: Wire, session_id: &str, harness_ref: &str) -> String {
+    wire.path(&format!(
+        "/session/{session_id}/question/{harness_ref}/reply"
+    ))
+}
+
+fn form_reply_path(wire: Wire, session_id: &str, harness_ref: &str) -> String {
+    wire.path(&format!("/session/{session_id}/form/{harness_ref}/reply"))
+}
+
 fn command_call(wire: Wire, session_id: &str, name: &str, arguments: &str) -> (String, Value) {
     match wire {
         Wire::V1 => (
-            format!("/session/{session_id}/command"),
+            wire.path(&format!("/session/{session_id}/command")),
             json!({"command": name, "arguments": arguments}),
         ),
         Wire::V2 => (
-            format!("/api/session/{session_id}/command"),
+            wire.path(&format!("/session/{session_id}/command")),
             json!({"name": name, "text": arguments}),
         ),
     }
@@ -1028,10 +1238,9 @@ async fn drain_stderr(
 }
 
 /// The id of the newest message the user sent, from OpenCode's message
-/// list (each entry `{info: {id, role}, parts}`).
+/// list (v1 returns `[...]`, v2 wraps `{data: [...]}`).
 fn last_user_message(messages: &Value) -> Option<String> {
-    messages
-        .as_array()?
+    command_list(messages)?
         .iter()
         .rev()
         .filter_map(|m| m.get("info"))
@@ -1168,6 +1377,212 @@ mod tests {
 
     fn event(kind: &str, data: Value) -> Value {
         json!({"id": "evt_1", "type": kind, "data": data})
+    }
+
+    fn map_event(event: &Value, session_id: &str) -> Option<DriverEvent> {
+        map_events(event, session_id).into_iter().next()
+    }
+
+    fn config_env(command: &Command) -> Option<Option<String>> {
+        command
+            .as_std()
+            .get_envs()
+            .find(|(key, _)| *key == "OPENCODE_CONFIG_CONTENT")
+            .map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    #[test]
+    fn mcp_servers_ride_opencode_config_content_and_empty_removes_inherited_env() {
+        let mut empty_cmd = Command::new("opencode");
+        apply_mcp_servers(&mut empty_cmd, &opts_with(None)).expect("empty mcp passes");
+        assert_eq!(config_env(&empty_cmd), Some(None));
+
+        let mut opts = opts_with(None);
+        opts.mcp_servers.push(openremote_harness::McpServer {
+            id: "openremote".into(),
+            command: "/usr/bin/openremote-daemon".into(),
+            args: vec!["mcp-chat".into(), "--session".into(), "s1".into()],
+        });
+        let mut cmd = Command::new("opencode");
+        apply_mcp_servers(&mut cmd, &opts).expect("valid mcp passes");
+        let raw = config_env(&cmd)
+            .flatten()
+            .expect("OPENCODE_CONFIG_CONTENT set");
+        let parsed: Value = serde_json::from_str(&raw).expect("valid json");
+        assert_eq!(parsed["mcp"]["openremote"]["type"], "local");
+        assert_eq!(parsed["mcp"]["openremote"]["enabled"], true);
+        assert_eq!(
+            parsed["mcp"]["openremote"]["command"],
+            json!(["/usr/bin/openremote-daemon", "mcp-chat", "--session", "s1"])
+        );
+
+        // Invalid command or id refuses cleanly before spawn.
+        for bad in [
+            openremote_harness::McpServer {
+                id: "bad id".into(),
+                command: "ok".into(),
+                args: vec![],
+            },
+            openremote_harness::McpServer {
+                id: "ok".into(),
+                command: "-flag".into(),
+                args: vec![],
+            },
+            openremote_harness::McpServer {
+                id: "ok".into(),
+                command: "bin".into(),
+                args: vec!["line\nbreak".into()],
+            },
+        ] {
+            let mut bad_opts = opts_with(None);
+            bad_opts.mcp_servers.push(bad);
+            let mut bad_cmd = Command::new("opencode");
+            assert!(apply_mcp_servers(&mut bad_cmd, &bad_opts).is_err());
+        }
+    }
+
+    #[test]
+    fn wire_v1_and_v2_routes_stay_consistent_across_all_endpoints() {
+        assert_eq!(session_create_path(Wire::V1), "/session");
+        assert_eq!(session_create_path(Wire::V2), "/api/session");
+        assert_eq!(event_stream_path(Wire::V1), "/event");
+        assert_eq!(event_stream_path(Wire::V2), "/api/event");
+        assert_eq!(session_prompt_path(Wire::V1, "s1"), "/session/s1/prompt");
+        assert_eq!(
+            session_prompt_path(Wire::V2, "s1"),
+            "/api/session/s1/prompt"
+        );
+        assert_eq!(
+            session_interrupt_path(Wire::V1, "s1"),
+            "/session/s1/interrupt"
+        );
+        assert_eq!(
+            session_interrupt_path(Wire::V2, "s1"),
+            "/api/session/s1/interrupt"
+        );
+        assert_eq!(
+            permission_reply_path(Wire::V1, "s1", "p1"),
+            "/session/s1/permission/p1/reply"
+        );
+        assert_eq!(
+            permission_reply_path(Wire::V2, "s1", "p1"),
+            "/api/session/s1/permission/p1/reply"
+        );
+        assert_eq!(
+            question_reply_path(Wire::V1, "s1", "q1"),
+            "/session/s1/question/q1/reply"
+        );
+        assert_eq!(
+            question_reply_path(Wire::V2, "s1", "q1"),
+            "/api/session/s1/question/q1/reply"
+        );
+        assert_eq!(
+            form_reply_path(Wire::V1, "s1", "f1"),
+            "/session/s1/form/f1/reply"
+        );
+        assert_eq!(
+            form_reply_path(Wire::V2, "s1", "f1"),
+            "/api/session/s1/form/f1/reply"
+        );
+        assert_eq!(session_messages_path(Wire::V1, "s1"), "/session/s1/message");
+        assert_eq!(
+            session_messages_path(Wire::V2, "s1"),
+            "/api/session/s1/message"
+        );
+        assert_eq!(session_revert_path(Wire::V1, "s1"), "/session/s1/revert");
+        assert_eq!(
+            session_revert_path(Wire::V2, "s1"),
+            "/api/session/s1/revert"
+        );
+        assert_eq!(
+            session_unrevert_path(Wire::V1, "s1"),
+            "/session/s1/unrevert"
+        );
+        assert_eq!(
+            session_unrevert_path(Wire::V2, "s1"),
+            "/api/session/s1/unrevert"
+        );
+        // v2 wrapped message list still finds the last user message for /undo.
+        let wrapped = json!({"data": [{"info": {"id": "u1", "role": "user"}}]});
+        assert_eq!(last_user_message(&wrapped).as_deref(), Some("u1"));
+    }
+
+    #[test]
+    fn step_end_and_message_updates_report_context_thinking_and_cost() {
+        let evs = map_events(
+            &event(
+                "session.step.ended",
+                json!({
+                    "sessionID": "ses_1",
+                    "finish": "stop",
+                    "tokens": {
+                        "input": 1200,
+                        "output": 300,
+                        "reasoning": 150,
+                        "cache": { "read": 400, "write": 100 }
+                    },
+                    "contextWindow": 200000,
+                    "cost": 0.035
+                }),
+            ),
+            "ses_1",
+        );
+        assert!(matches!(
+            evs.as_slice(),
+            [
+                DriverEvent::ContextUsed { used: 1700, window: Some(200000) },
+                DriverEvent::ThinkingTokens { tokens: 150 },
+                DriverEvent::TurnCost { cost_usd },
+                DriverEvent::TurnCompleted { coarse: TurnOutcome::Completed, .. }
+            ] if (*cost_usd - 0.035).abs() < 1e-9
+        ));
+
+        // Mid-turn tool-calls step emits usage without ending the turn.
+        let mid = map_events(
+            &event(
+                "session.step.ended",
+                json!({
+                    "sessionID": "ses_1",
+                    "finish": "tool-calls",
+                    "tokens": { "input": 500, "output": 50 },
+                    "cost": 0.0
+                }),
+            ),
+            "ses_1",
+        );
+        assert!(matches!(
+            mid.as_slice(),
+            [DriverEvent::ContextUsed {
+                used: 500,
+                window: None
+            }]
+        ));
+
+        // message.updated with nested info.tokens + info.cost also maps cleanly.
+        let msg = map_events(
+            &json!({
+                "type": "message.updated",
+                "properties": {
+                    "info": {
+                        "sessionID": "ses_1",
+                        "tokens": { "input": 800, "cache": { "read": 200, "write": 0 } },
+                        "cost": 0.012
+                    }
+                }
+            }),
+            "ses_1",
+        );
+        assert_eq!(msg.len(), 2);
+        assert!(matches!(
+            msg[0],
+            DriverEvent::ContextUsed {
+                used: 1000,
+                window: None
+            }
+        ));
+        assert!(
+            matches!(msg[1], DriverEvent::TurnCost { cost_usd } if (cost_usd - 0.012).abs() < 1e-9)
+        );
     }
 
     #[test]
