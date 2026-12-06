@@ -494,7 +494,7 @@ pub fn verify_session_file(
             resume_clean,
             None,
             None,
-            "harness session file location cannot be verified on disk",
+            "native session file location cannot be verified on disk",
         );
     };
 
@@ -609,7 +609,17 @@ fn verify_json(
     path: Option<PathBuf>,
     size_bytes: u64,
 ) -> RecoveryPreflight {
-    if size_bytes > MAX_PREFLIGHT_JSON_BYTES {
+    verify_json_bounded(file, resume_id, path, size_bytes, MAX_PREFLIGHT_JSON_BYTES)
+}
+
+fn verify_json_bounded(
+    reader: impl Read,
+    resume_id: Option<String>,
+    path: Option<PathBuf>,
+    size_bytes: u64,
+    max_bytes: u64,
+) -> RecoveryPreflight {
+    if size_bytes > max_bytes {
         return RecoveryPreflight::unavailable(
             resume_id,
             path,
@@ -617,16 +627,36 @@ fn verify_json(
             "native session file exceeds preflight verification limit",
         );
     }
-    let mut content = String::new();
-    let mut limited = file.take(MAX_PREFLIGHT_JSON_BYTES.saturating_add(1));
-    if let Err(err) = limited.read_to_string(&mut content) {
+    let mut raw = Vec::new();
+    let mut limited = reader.take(max_bytes.saturating_add(1));
+    if let Err(err) = limited.read_to_end(&mut raw) {
         return RecoveryPreflight::unavailable(
             resume_id,
             path,
             Some(size_bytes),
-            format!("native session file is not readable UTF-8: {err}"),
+            format!("could not read native session file: {err}"),
         );
     }
+    let read_bytes = raw.len() as u64;
+    if read_bytes > max_bytes {
+        return RecoveryPreflight::unavailable(
+            resume_id,
+            path,
+            Some(size_bytes.max(read_bytes)),
+            "native session file exceeds preflight verification limit",
+        );
+    }
+    let content = match String::from_utf8(raw) {
+        Ok(text) => text,
+        Err(err) => {
+            return RecoveryPreflight::unavailable(
+                resume_id,
+                path,
+                Some(size_bytes.max(read_bytes)),
+                format!("native session file is not readable UTF-8: {err}"),
+            );
+        }
+    };
     let trimmed = content.trim();
     if trimmed.is_empty() {
         return RecoveryPreflight {
@@ -645,7 +675,7 @@ fn verify_json(
             status: RecoveryStatus::Ready,
             resume_id,
             path,
-            size_bytes: Some(size_bytes),
+            size_bytes: Some(size_bytes.max(read_bytes)),
             valid_records: Some(1),
             truncated_tail: false,
             reason: "native session JSON parsed cleanly".into(),
@@ -654,7 +684,7 @@ fn verify_json(
         Err(err) => RecoveryPreflight::unavailable(
             resume_id,
             path,
-            Some(size_bytes),
+            Some(size_bytes.max(read_bytes)),
             format!("native session JSON is malformed: {err}"),
         ),
     }
@@ -666,7 +696,25 @@ fn verify_json_lines(
     path: Option<PathBuf>,
     size_bytes: u64,
 ) -> RecoveryPreflight {
-    if size_bytes > MAX_PREFLIGHT_SCAN_BYTES {
+    verify_json_lines_bounded(
+        file,
+        resume_id,
+        path,
+        size_bytes,
+        MAX_PREFLIGHT_LINE_BYTES,
+        MAX_PREFLIGHT_SCAN_BYTES,
+    )
+}
+
+fn verify_json_lines_bounded(
+    reader: impl Read,
+    resume_id: Option<String>,
+    path: Option<PathBuf>,
+    size_bytes: u64,
+    max_line_bytes: usize,
+    max_scan_bytes: u64,
+) -> RecoveryPreflight {
+    if size_bytes > max_scan_bytes {
         return RecoveryPreflight::unavailable(
             resume_id,
             path,
@@ -674,35 +722,55 @@ fn verify_json_lines(
             "native session transcript exceeds preflight scan limit",
         );
     }
-    let mut reader = BufReader::new(file);
+    let mut reader = BufReader::new(reader);
     let mut buf = Vec::new();
+    let mut scanned_bytes: u64 = 0;
     let mut valid_records: usize = 0;
     let mut pending_bad_line = false;
     let mut saw_non_empty = false;
 
     loop {
         buf.clear();
-        let read = match read_bounded_line(&mut reader, &mut buf, MAX_PREFLIGHT_LINE_BYTES) {
+        let remaining = max_scan_bytes.saturating_sub(scanned_bytes);
+        let line_cap = usize::try_from(remaining)
+            .map(|rem| rem.min(max_line_bytes))
+            .unwrap_or(max_line_bytes);
+        let read = match read_bounded_line(&mut reader, &mut buf, line_cap) {
             Ok(Some(n)) => n,
             Ok(None) => {
+                let hit_scan_cap = remaining < (max_line_bytes as u64);
+                let msg = if hit_scan_cap {
+                    "native session transcript exceeds preflight scan limit"
+                } else {
+                    "native session transcript contains an oversized line"
+                };
                 return RecoveryPreflight::unavailable(
                     resume_id,
                     path,
-                    Some(size_bytes),
-                    "native session transcript contains an oversized line",
+                    Some(size_bytes.max(scanned_bytes)),
+                    msg,
                 );
             }
             Err(err) => {
                 return RecoveryPreflight::unavailable(
                     resume_id,
                     path,
-                    Some(size_bytes),
+                    Some(size_bytes.max(scanned_bytes)),
                     format!("could not read native session transcript: {err}"),
                 );
             }
         };
         if read == 0 {
             break;
+        }
+        scanned_bytes = scanned_bytes.saturating_add(read as u64);
+        if scanned_bytes > max_scan_bytes {
+            return RecoveryPreflight::unavailable(
+                resume_id,
+                path,
+                Some(size_bytes.max(scanned_bytes)),
+                "native session transcript exceeds preflight scan limit",
+            );
         }
         let line_bytes = trim_ascii_whitespace(&buf);
         if line_bytes.is_empty() {
@@ -712,7 +780,7 @@ fn verify_json_lines(
             return RecoveryPreflight::unavailable(
                 resume_id,
                 path,
-                Some(size_bytes),
+                Some(size_bytes.max(scanned_bytes)),
                 "native session transcript has a corrupt line before end of file",
             );
         }
@@ -951,5 +1019,73 @@ mod tests {
         let opaque_ok =
             verify_session_file(Some("s1"), Some(&opaque_path), SessionFileFormat::Opaque);
         assert_eq!(opaque_ok.status, RecoveryStatus::Ready);
+
+        let no_path = verify_session_file(Some("s1"), None, SessionFileFormat::JsonLines);
+        assert_eq!(no_path.status, RecoveryStatus::Unavailable);
+        assert!(!no_path.reason.to_ascii_lowercase().contains("harness"));
+    }
+
+    #[test]
+    fn preflight_enforces_byte_caps_when_files_grow_mid_read() {
+        let exact_json = b"{\"id\":1}";
+        let ok_json = verify_json_bounded(
+            std::io::Cursor::new(exact_json),
+            Some("r1".into()),
+            None,
+            4,
+            exact_json.len() as u64,
+        );
+        assert_eq!(ok_json.status, RecoveryStatus::Ready);
+
+        // Metadata claimed 4 bytes, but stream holds more than max_bytes (8).
+        let grown_json = b"{\"id\":123456789}";
+        let over_json = verify_json_bounded(
+            std::io::Cursor::new(grown_json),
+            Some("r1".into()),
+            None,
+            4,
+            8,
+        );
+        assert_eq!(over_json.status, RecoveryStatus::Unavailable);
+        assert!(over_json.reason.contains("preflight verification limit"));
+
+        // Exact cumulative scan limit passes.
+        let exact_jsonl = b"{\"a\":1}\n{\"b\":2}\n";
+        let ok_jsonl = verify_json_lines_bounded(
+            std::io::Cursor::new(exact_jsonl),
+            Some("r1".into()),
+            None,
+            8,
+            32,
+            exact_jsonl.len() as u64,
+        );
+        assert_eq!(ok_jsonl.status, RecoveryStatus::Ready);
+        assert_eq!(ok_jsonl.valid_records, Some(2));
+
+        // Stream grows past max_scan_bytes (16) even though initial metadata was 8.
+        let grown_jsonl = b"{\"a\":1}\n{\"b\":2}\n{\"c\":3}\n";
+        let over_scan = verify_json_lines_bounded(
+            std::io::Cursor::new(grown_jsonl),
+            Some("r1".into()),
+            None,
+            8,
+            32,
+            16,
+        );
+        assert_eq!(over_scan.status, RecoveryStatus::Unavailable);
+        assert!(over_scan.reason.contains("preflight scan limit"));
+
+        // Single line exceeding max_line_bytes (10) under a larger scan cap (64).
+        let long_line = b"{\"key\":\"value_too_long\"}\n";
+        let over_line = verify_json_lines_bounded(
+            std::io::Cursor::new(long_line),
+            Some("r1".into()),
+            None,
+            8,
+            10,
+            64,
+        );
+        assert_eq!(over_line.status, RecoveryStatus::Unavailable);
+        assert!(over_line.reason.contains("oversized line"));
     }
 }
