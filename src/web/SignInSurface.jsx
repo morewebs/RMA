@@ -313,26 +313,31 @@ export default function SignInSurface({ onLinked, onSignOut, embeddedAccount, op
     else void pick(requested)
   }, [requestedMachine, step, requested, pick])
 
+  const isDoor = step !== 'devices'
+
   return (
-    <div className="web-signin">
-      <aside className="web-signin-sidebar">
-        <div className="web-signin-brand">
-          <SplashMark className="web-signin-mark" />
-          <span>OpenRemote</span>
-        </div>
-        <nav className="web-signin-nav" aria-label="Main navigation">
-          <button type="button" aria-current={!openDevices && view === 'machines' ? 'page' : undefined} onClick={openDevices || (() => setView('machines'))}>
-            <Desktop size={18} aria-hidden="true" />{openDevices ? 'Devices' : 'Machines'}
-          </button>
-          <button type="button" aria-current={view === 'account' ? 'page' : undefined} onClick={() => setView('account')}>
-            <UserCircle size={18} aria-hidden="true" />Account
-          </button>
-          {step === 'devices' && <button type="button" aria-current={view === 'teams' ? 'page' : undefined} onClick={() => setView('teams')}>
-            <UsersThree size={18} aria-hidden="true" />Teams
-          </button>}
-        </nav>
-        <button type="button" className="web-signin-link web-signin-site" onClick={() => openExternal('https://moreweb.space').catch(() => {})}>moreweb.space</button>
-      </aside>
+    <div className={`web-signin${isDoor ? ' is-door' : ''}${embeddedAccount ? ' is-embedded' : ''}`}>
+      {!isDoor && (
+        <header className="web-signin-topbar">
+          <div className="web-signin-topbar-inner">
+            <div className="web-signin-brand">
+              <SplashMark className="web-signin-mark" />
+              <span>OpenRemote</span>
+            </div>
+            <nav className="web-signin-nav" aria-label="Main navigation">
+              <button type="button" aria-current={!openDevices && view === 'machines' ? 'page' : undefined} onClick={openDevices || (() => setView('machines'))}>
+                <Desktop size={16} aria-hidden="true" />{openDevices ? 'Devices' : 'Machines'}
+              </button>
+              <button type="button" aria-current={view === 'teams' ? 'page' : undefined} onClick={() => setView('teams')}>
+                <UsersThree size={16} aria-hidden="true" />Teams
+              </button>
+              <button type="button" aria-current={view === 'account' ? 'page' : undefined} onClick={() => setView('account')}>
+                <UserCircle size={16} aria-hidden="true" />Account
+              </button>
+            </nav>
+          </div>
+        </header>
+      )}
 
       <div className="web-signin-content">
       <main className="web-signin-main">
@@ -345,7 +350,7 @@ export default function SignInSurface({ onLinked, onSignOut, embeddedAccount, op
               <p>Manage your sign-in on this browser.</p>
               <div className="web-signin-account-surface">
                 <div className="web-signin-identity">
-                  <span className="web-signin-avatar" aria-hidden="true"><UserCircle size={30} weight="light" /></span>
+                  <span className="web-signin-avatar" aria-hidden="true"><UserCircle size={28} weight="light" /></span>
                   <div>
                     <h2>{typeof account?.email === 'string' ? account.email : 'moreweb account'}</h2>
                     <p>Signed in with moreweb</p>
@@ -358,12 +363,17 @@ export default function SignInSurface({ onLinked, onSignOut, embeddedAccount, op
               </div>
             </div>
           ) : step === 'devices' && openDevices ? (
-            <div className="web-signin-panel-heading">
-              <div>
-                <h1 id="web-signin-heading">OpenRemote workspace</h1>
-                {!requestedMachine && <p>Choose a cloud machine from Devices to open its workspace.</p>}
-              </div>
-              {problem && linking && requested?.online && !connecting && <button type="button" className="web-signin-secondary" onClick={() => pick(requested)}>Try again</button>}
+            <div className="web-signin-door">
+              <MachineDisplay />
+              <h1 id="web-signin-heading">OpenRemote workspace</h1>
+              <p>{requestedMachine ? 'Connecting to the selected cloud machine.' : 'Choose a cloud machine from Devices to open its workspace.'}</p>
+              {!requestedMachine && !connecting && (
+                <button type="button" className="web-signin-primary" onClick={openDevices}>Open Devices</button>
+              )}
+              {problem && linking && requested?.online && !connecting && (
+                <button type="button" className="web-signin-primary" onClick={() => pick(requested)}>Try again</button>
+              )}
+              {connecting && <LoadingStatus>Connecting to your computer...</LoadingStatus>}
             </div>
           ) : step === 'devices' ? (
             <>
@@ -405,41 +415,58 @@ export default function SignInSurface({ onLinked, onSignOut, embeddedAccount, op
               )}
             </>
           ) : (
-            <div className="web-signin-door">
-              <MachineDisplay />
-              <h1 id="web-signin-heading">{embeddedAccount ? 'Connect OpenRemote' : 'Sign in to OpenRemote'}</h1>
-              {step === 'checking' ? (
-                <LoadingStatus>Checking your sign-in...</LoadingStatus>
-              ) : step === 'intro' ? (
-                <>
-                  <p>{embeddedAccount ? 'Connect your dashboard account to your OpenRemote computers.' : 'Connect to your computers with your moreweb account.'}</p>
-                  <button type="button" className="web-signin-primary" onClick={signIn} disabled={starting}>
-                    {starting ? 'Connecting...' : embeddedAccount ? 'Connect console' : 'Continue with moreweb'}
-                  </button>
-                  {embeddedAccount && starting && <button type="button" className="web-signin-cancel" onClick={() => signInPopup.current?.close()}>Cancel connection</button>}
-                  {embeddedAccount && problem && !starting && (
-                    <a className="web-signin-management" href={redirect} target="_blank" rel="noopener noreferrer">Open console in new tab</a>
-                  )}
-                  <p className="web-signin-door-note">Your chats and files stay on your computers.</p>
-                </>
-              ) : (
-                <>
-                  <p>Your computers could not be loaded. You can try again without signing out.</p>
-                  <button type="button" className="web-signin-primary" onClick={async () => {
-                    setProblem(null)
-                    setStep('checking')
-                    await listMachines(loadTokens(), await loadPeer())
-                  }}>Try again</button>
-                </>
+            <div className="web-signin-door-wrap">
+              <div className="web-signin-brand is-centered">
+                <SplashMark className="web-signin-mark" />
+                <span>OpenRemote</span>
+              </div>
+              <div className="web-signin-door">
+                <h1 id="web-signin-heading">{embeddedAccount ? 'Connect OpenRemote' : 'Sign in to OpenRemote'}</h1>
+                {step === 'checking' ? (
+                  <LoadingStatus>Checking your sign-in...</LoadingStatus>
+                ) : step === 'intro' ? (
+                  <>
+                    <p>{embeddedAccount ? 'Connect your dashboard account to your OpenRemote computers.' : 'Connect to your computers with your moreweb account.'}</p>
+                    <button type="button" className="web-signin-primary" onClick={signIn} disabled={starting}>
+                      {starting ? 'Connecting...' : embeddedAccount ? 'Connect console' : 'Continue with moreweb'}
+                    </button>
+                    {embeddedAccount && starting && <button type="button" className="web-signin-cancel" onClick={() => signInPopup.current?.close()}>Cancel connection</button>}
+                    {embeddedAccount && problem && !starting && (
+                      <a className="web-signin-management" href={redirect} target="_blank" rel="noopener noreferrer">Open console in new tab</a>
+                    )}
+                    <p className="web-signin-door-note"><LockKey size={14} aria-hidden="true" />Your chats and files stay on your computers.</p>
+                  </>
+                ) : (
+                  <>
+                    <p>Your computers could not be loaded. You can try again without signing out.</p>
+                    <button type="button" className="web-signin-primary" onClick={async () => {
+                      setProblem(null)
+                      setStep('checking')
+                      await listMachines(loadTokens(), await loadPeer())
+                    }}>Try again</button>
+                  </>
+                )}
+              </div>
+              {!embeddedAccount && (
+                <div className="web-signin-foot">
+                  <button type="button" className="web-signin-site" onClick={() => openExternal('https://openremote.moreweb.space').catch(() => {})}>openremote.moreweb.space</button>
+                  <span aria-hidden="true">·</span>
+                  <button type="button" className="web-signin-site" onClick={() => openExternal('https://moreweb.space').catch(() => {})}>moreweb.space</button>
+                </div>
               )}
             </div>
           )}
-          {connecting && <LoadingStatus>Connecting to your computer...</LoadingStatus>}
+          {connecting && !openDevices && <LoadingStatus>Connecting to your computer...</LoadingStatus>}
           {problem && (
-            <p className="web-signin-problem"><WarningCircle size={17} aria-hidden="true" /> <span>{problem}</span></p>
+            <p className={`web-signin-problem${isDoor ? ' is-door' : ''}`}><WarningCircle size={17} aria-hidden="true" /> <span>{problem}</span></p>
           )}
         </section>
-        {step === 'devices' && view === 'machines' && <p className="web-signin-ownership"><LockKey size={15} aria-hidden="true" />Your chats and files stay on your computers.</p>}
+        {step === 'devices' && !openDevices && view === 'machines' && (
+          <div className="web-signin-meta-row">
+            <p className="web-signin-ownership"><LockKey size={15} aria-hidden="true" />Your chats and files stay on your computers.</p>
+            <button type="button" className="web-signin-site" onClick={() => openExternal('https://moreweb.space').catch(() => {})}>moreweb.space</button>
+          </div>
+        )}
       </main>
       </div>
     </div>

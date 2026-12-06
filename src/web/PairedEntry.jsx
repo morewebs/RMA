@@ -41,24 +41,27 @@ export default function PairedEntry({ pairing }) {
   }
   const canConnect = Boolean(invite || link.saved)
   return (
-    <div className="web-signin">
-      <div className="web-signin-sidebar">
-        <div className="web-signin-brand"><SplashMark className="web-signin-mark" />OpenRemote</div>
+    <div className="web-signin is-door">
+      <div className="web-signin-content">
+        <main className="web-signin-main web-signin-panel">
+          <div className="web-signin-door-wrap">
+            <div className="web-signin-brand is-centered">
+              <SplashMark className="web-signin-mark" />
+              <span>OpenRemote</span>
+            </div>
+            <section className="web-signin-door">
+              <h1>Connect to OpenRemote</h1>
+              <p>{canConnect
+                ? 'Open this computer’s chats and Apps on your phone. No account needed.'
+                : 'Open Mobile in OpenRemote on your computer and scan a pairing code.'}</p>
+              {error && <p className="web-signin-problem" role="alert">{error}</p>}
+              {busy ? <LoadingStatus>Connecting to your computer...</LoadingStatus> : canConnect && (
+                <button type="button" className="web-signin-primary" onClick={connect}>{error ? 'Try again' : 'Connect phone'}</button>
+              )}
+            </section>
+          </div>
+        </main>
       </div>
-      <main className="web-signin-content">
-        <div className="web-signin-main web-signin-panel">
-          <section className="web-signin-door">
-            <h1>Connect to OpenRemote</h1>
-            <p>{canConnect
-              ? 'Open this computer’s chats and Apps on your phone. No account needed.'
-              : 'Open Mobile in OpenRemote on your computer and scan a pairing code.'}</p>
-            {error && <p className="web-signin-problem" role="alert">{error}</p>}
-            {busy ? <LoadingStatus>Connecting to your computer...</LoadingStatus> : canConnect && (
-              <button type="button" className="web-signin-primary" onClick={connect}>{error ? 'Try again' : 'Connect phone'}</button>
-            )}
-          </section>
-        </div>
-      </main>
     </div>
   )
 }

@@ -23,3 +23,12 @@ test('the sign-in button cannot start two sign-ins', () => {
   assert.match(source, /const saved = savePending\(/)
   assert.match(source, /if \(!saved\)/)
 })
+
+test('legacy pre-auth sidebar panel is removed and nav only renders once signed in', () => {
+  const source = view()
+  const paired = readFileSync(new URL('./PairedEntry.jsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(source, /web-signin-sidebar/)
+  assert.doesNotMatch(paired, /web-signin-sidebar/)
+  assert.match(source, /const isDoor = step !== 'devices'/)
+  assert.match(source, /\{!isDoor && \([\s\S]*?<header className="web-signin-topbar">/)
+})
