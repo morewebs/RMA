@@ -22,6 +22,7 @@ pub mod install;
 pub mod lifecycle;
 pub mod marketplace;
 pub mod mcp_chat;
+pub mod openapi;
 pub mod pairing;
 pub mod pairing_page;
 pub mod plugin_driver;
