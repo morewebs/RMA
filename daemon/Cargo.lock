@@ -928,6 +928,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "openremote-bots"
+version = "0.4.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
 name = "openremote-browser"
 version = "0.4.0"
 dependencies = [
@@ -1011,6 +1023,7 @@ dependencies = [
  "notify",
  "openremote-acp",
  "openremote-agy",
+ "openremote-bots",
  "openremote-browser",
  "openremote-claude",
  "openremote-cloud",
