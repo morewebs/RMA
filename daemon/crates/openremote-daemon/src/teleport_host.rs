@@ -722,7 +722,10 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(report.applied_dir, dst);
+        assert_eq!(
+            fs::canonicalize(&report.applied_dir).unwrap(),
+            fs::canonicalize(&dst).unwrap()
+        );
         assert!(!report.used_isolated_worktree);
         assert!(report.applied_patch);
         assert_eq!(report.unpacked_files, vec![PathBuf::from("notes/plan.md")]);
@@ -809,7 +812,10 @@ mod tests {
         .unwrap();
 
         assert!(report.used_isolated_worktree);
-        assert_eq!(report.applied_dir, wt_dest);
+        assert_eq!(
+            fs::canonicalize(&report.applied_dir).unwrap(),
+            fs::canonicalize(&wt_dest).unwrap()
+        );
         let branch = report.branch.expect("fresh branch created");
         assert!(branch.starts_with("teleport/"));
         assert_eq!(

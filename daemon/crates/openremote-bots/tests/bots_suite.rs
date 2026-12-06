@@ -202,7 +202,13 @@ fn connectors_reject_unknown_secret_fields_and_raw_tokens() {
         "AIzaSyDummyGoogleApiKey123456",
         "AKIAIOSFODNN7EXAMPLE",
         "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
-        concat!("MTIzNDU2Nzg5MDEyMzQ1Njc4OTA", ".", "GhIjKl", ".", "abcdefghijklmnopqrstuvwxyz0123"),
+        concat!(
+            "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA",
+            ".",
+            "GhIjKl",
+            ".",
+            "abcdefghijklmnopqrstuvwxyz0123"
+        ),
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIn0.sig123456789",
         "-----BEGIN PRIVATE KEY-----",
     ];
