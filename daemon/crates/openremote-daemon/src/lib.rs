@@ -22,6 +22,7 @@ pub mod install;
 pub mod lifecycle;
 pub mod marketplace;
 pub mod mcp_chat;
+pub mod mcp_machines;
 pub mod openapi;
 pub mod pairing;
 pub mod pairing_page;
@@ -37,6 +38,7 @@ pub mod snapshots;
 pub mod supervisor;
 pub mod sync;
 pub mod team;
+pub mod teleport_host;
 
 pub use app::{AppOptions, serve};
 pub use registry::HarnessRegistry;
