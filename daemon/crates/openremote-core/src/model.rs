@@ -1303,6 +1303,38 @@ pub struct Receipt {
     pub updated_at: i64,
 }
 
+/// A git tree snapshot captured around one turn of a local chat.
+///
+/// The tree objects live in the chat's local git repository under
+/// `refs/openremote/snapshots/<chat>/<turn>`. Records remain local to the
+/// machine whose working tree produced them and never replicate over Cloud.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub struct TurnSnapshot {
+    pub session_id: SessionId,
+    pub turn: u64,
+    /// Top-level working tree directory of the git repository.
+    pub repo_root: PathBuf,
+    /// Git tree object SHA captured immediately before the turn started.
+    pub pre_turn_tree_sha: String,
+    /// Git ref keeping `pre_turn_tree_sha` reachable from garbage collection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_turn_ref: Option<String>,
+    /// Git tree object SHA captured once the turn settled, when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_turn_tree_sha: Option<String>,
+    /// Git ref keeping `post_turn_tree_sha` reachable from garbage collection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_turn_ref: Option<String>,
+    /// Unix timestamp in milliseconds when the pre-turn snapshot was captured.
+    pub created_at: i64,
+    /// Unix timestamp in milliseconds when the post-turn snapshot was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<i64>,
+    /// First event sequence number of this turn in `events.jsonl`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_start_seq: Option<u64>,
+}
+
 #[cfg(test)]
 mod plugin_tests {
     use super::*;
@@ -1380,5 +1412,39 @@ mod plugin_tests {
         let again: PluginContributions =
             serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
         assert_eq!(again, c);
+    }
+
+    #[test]
+    fn turn_snapshot_round_trips_and_defaults_optional_fields() {
+        let session_id = SessionId::new();
+        let minimal: TurnSnapshot = serde_json::from_value(serde_json::json!({
+            "session_id": session_id,
+            "turn": 2,
+            "repo_root": "/tmp/repo",
+            "pre_turn_tree_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "created_at": 1_700_000_000_000_i64,
+        }))
+        .expect("minimal turn snapshot decodes");
+        assert_eq!(minimal.post_turn_tree_sha, None);
+        assert_eq!(minimal.pre_turn_ref, None);
+        assert_eq!(minimal.post_turn_ref, None);
+        assert_eq!(minimal.completed_at, None);
+        assert_eq!(minimal.turn_start_seq, None);
+
+        let full = TurnSnapshot {
+            session_id,
+            turn: 2,
+            repo_root: PathBuf::from("/tmp/repo"),
+            pre_turn_tree_sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+            pre_turn_ref: Some(format!("refs/openremote/snapshots/{session_id}/2-pre")),
+            post_turn_tree_sha: Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into()),
+            post_turn_ref: Some(format!("refs/openremote/snapshots/{session_id}/2-post")),
+            created_at: 1_700_000_000_000,
+            completed_at: Some(1_700_000_005_000),
+            turn_start_seq: Some(4),
+        };
+        let encoded = serde_json::to_value(&full).unwrap();
+        let decoded: TurnSnapshot = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, full);
     }
 }

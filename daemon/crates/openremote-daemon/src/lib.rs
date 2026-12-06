@@ -29,6 +29,7 @@ pub mod registry;
 pub mod shutdown;
 pub mod signin;
 pub mod slash;
+pub mod snapshots;
 pub mod supervisor;
 pub mod sync;
 pub mod team;

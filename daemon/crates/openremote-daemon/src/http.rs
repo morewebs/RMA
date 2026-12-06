@@ -72,6 +72,9 @@ pub fn router(app: Arc<App>) -> Router {
         // Where each chat's folder stands in git (its branch, and whether it
         // is a linked worktree): this device's console only.
         .merge(crate::git_place::routes())
+        // Per-turn shadow git snapshots, file revert, and local chat fork:
+        // this device's console only (never mounted on `peer_router`).
+        .merge(crate::snapshots::routes())
         // The console reaches another device's API through this one.
         .route(
             "/devices/{id}/{*rest}",
@@ -3686,6 +3689,19 @@ mod tests {
         for (method, path, _) in PEER_ROUTES {
             assert!(
                 !path.starts_with("/browser") && !path.contains("/browser/"),
+                "{method} {path} is a peer route"
+            );
+        }
+    }
+
+    #[test]
+    fn no_snapshot_or_fork_route_is_open_to_another_device() {
+        for (method, path, _) in PEER_ROUTES {
+            assert!(
+                !path.starts_with("/api/chats")
+                    && !path.contains("/snapshots")
+                    && !path.contains("/revert")
+                    && !path.ends_with("/fork"),
                 "{method} {path} is a peer route"
             );
         }
