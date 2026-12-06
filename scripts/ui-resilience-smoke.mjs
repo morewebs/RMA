@@ -161,9 +161,11 @@ const server = await createServer({
           }
         `
       }
-      const signature = id.endsWith('/App.jsx') ? 'export default function App() {'
-        : id.endsWith('/web-main.jsx') ? 'function WebRoot() {' : null
-      if (!signature) return
+      const pattern = id.endsWith('/App.jsx') ? /export default function App\([^)]*\)\s*\{/
+        : id.endsWith('/web-main.jsx') ? /function WebRoot\([^)]*\)\s*\{/ : null
+      if (!pattern) return
+      const match = source.match(pattern)
+      assert.ok(match, `Expected shell entry signature in ${id}`)
       let faults = '\nif (location.hash === "#fixture-crash") { window.fixtureCrashed = true; throw new Error("Fixture shell render failed") }'
       if (id.endsWith('/web-main.jsx')) {
         faults += `
@@ -172,7 +174,7 @@ const server = await createServer({
           }
         `
       }
-      return source.replace(signature, signature + faults)
+      return source.replace(pattern, match[0] + faults)
     },
   }, react()],
   optimizeDeps: { entries: ['index.html', 'web.html'], include: ['@tauri-apps/api/mocks'] },
