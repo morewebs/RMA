@@ -1128,6 +1128,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "openremote-relay"
+version = "0.4.0"
+dependencies = [
+ "axum",
+ "base64",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tokio-tungstenite",
+ "tower",
+ "uuid",
+]
+
+[[package]]
 name = "openremote-webpeer"
 version = "0.4.0"
 dependencies = [

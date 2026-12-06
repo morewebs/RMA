@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1.7
+# Multi-stage, multi-arch (linux/amd64, linux/arm64) production container for
+# the self-hostable zero-knowledge openremote-relay service.
+
+FROM rust:1.85-bookworm AS builder
+
+WORKDIR /src/daemon
+COPY daemon/Cargo.toml daemon/Cargo.lock ./
+COPY daemon/crates ./crates
+
+RUN cargo build --release --locked --bin openremote-relay
+
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 openremote \
+    && useradd --system --uid 10001 --gid openremote --home-dir /nonexistent --shell /usr/sbin/nologin openremote
+
+COPY --from=builder /src/daemon/target/release/openremote-relay /usr/local/bin/openremote-relay
+
+ENV OPENREMOTE_RELAY_BIND=0.0.0.0:8787 \
+    OPENREMOTE_RELAY_MAX_ROOMS=1024 \
+    OPENREMOTE_RELAY_MAX_CLIENTS=4096 \
+    OPENREMOTE_RELAY_MAX_CLIENTS_PER_IP=64 \
+    OPENREMOTE_RELAY_MAX_FRAME_BYTES=65552 \
+    OPENREMOTE_RELAY_IDLE_TIMEOUT_SECS=90
+
+EXPOSE 8787
+USER openremote:openremote
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8787/healthz >/dev/null
+
+ENTRYPOINT ["/usr/local/bin/openremote-relay"]
