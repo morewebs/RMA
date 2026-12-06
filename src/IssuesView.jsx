@@ -35,6 +35,7 @@ import {
   formatReviewCommentsPrompt,
   normalizeIssue,
   normalizePr,
+  safeExternalUrl,
   summarizeChecks,
 } from './issues.js'
 import { useConsole } from './state/console.jsx'
@@ -424,7 +425,9 @@ export default function IssuesView({
           </section>
         ) : tab === 'issues' ? (
           <ul className="op-list" aria-label="Issues">
-            {visible.map((issue) => (
+            {visible.map((issue) => {
+              const issueHref = safeExternalUrl(issue.url)
+              return (
               <li key={issue.id} className="op-list-item">
                 <div className="op-row-main">
                   <div className="op-row-copy op-row-copy--padded">
@@ -449,10 +452,10 @@ export default function IssuesView({
                   </div>
 
                   <div className="op-row-trailing">
-                    {issue.url && (
+                    {issueHref && (
                       <a
                         className="op-icon-btn"
-                        href={issue.url}
+                        href={issueHref}
                         target="_blank"
                         rel="noreferrer"
                         aria-label={`Open ${issue.key} in browser`}
@@ -472,7 +475,8 @@ export default function IssuesView({
                   </div>
                 </div>
               </li>
-            ))}
+              )
+            })}
           </ul>
         ) : (
           <ul className="op-list" aria-label="Pull Requests">

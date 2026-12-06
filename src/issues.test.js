@@ -8,8 +8,11 @@ import {
   formatFailingCheckPrompt,
   formatIssueChatPrompt,
   formatReviewCommentsPrompt,
+  normalizeCheck,
   normalizeIssue,
   normalizePr,
+  normalizeReviewComment,
+  safeExternalUrl,
   seedIssueDraft,
 } from './issues.js'
 
@@ -148,4 +151,41 @@ test('createGithubClient surfaces gh-missing, unmounted, and live daemon respons
   const prompt = await live.getPrFixPrompt(prsRes.items[0], { kind: 'checks' })
   assert.equal(prompt, 'Daemon fix prompt for PR #5')
   assert.ok(calls.includes('GET /github/issues?repo=org%2Frepo'))
+})
+
+test('safeExternalUrl and normalizers reject javascript:, data:, file:, and malformed URLs', () => {
+  assert.equal(safeExternalUrl('https://github.com/org/repo/issues/1'), 'https://github.com/org/repo/issues/1')
+  assert.equal(safeExternalUrl('http://localhost:8080/check/1'), 'http://localhost:8080/check/1')
+  assert.equal(safeExternalUrl('javascript:alert(1)'), '')
+  assert.equal(safeExternalUrl('JAVASCRIPT:alert(1)'), '')
+  assert.equal(safeExternalUrl('data:text/html,<script>alert(1)</script>'), '')
+  assert.equal(safeExternalUrl('file:///etc/passwd'), '')
+  assert.equal(safeExternalUrl('not a url'), '')
+
+  const badIssue = normalizeIssue({
+    number: 99,
+    title: 'XSS link check',
+    html_url: 'javascript:alert(1)',
+  })
+  assert.equal(badIssue.url, '')
+
+  const badPr = normalizePr({
+    number: 100,
+    title: 'PR with bad links',
+    url: 'data:text/html,evil',
+    checks: [{ name: 'ci', conclusion: 'failure', details_url: 'file:///C:/Windows/win.ini' }],
+    comments: [{ author: 'mallory', body: 'hi', html_url: 'javascript:void(0)' }],
+  })
+  assert.equal(badPr.url, '')
+  assert.equal(badPr.checks[0].detailsUrl, '')
+  assert.equal(badPr.comments[0].url, '')
+
+  assert.equal(
+    normalizeCheck({ name: 'ok', details_url: 'https://ci.example.com/run/42' }).detailsUrl,
+    'https://ci.example.com/run/42',
+  )
+  assert.equal(
+    normalizeReviewComment({ body: 'LGTM', url: 'https://github.com/org/repo/pull/1#r1' }).url,
+    'https://github.com/org/repo/pull/1#r1',
+  )
 })

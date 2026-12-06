@@ -25,6 +25,18 @@ function cleanString(value) {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+export function safeExternalUrl(raw) {
+  const value = cleanString(raw)
+  if (!value || /[\u0000-\u001F\u007F]/.test(value)) return ''
+  try {
+    const parsed = new URL(value)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return ''
+    return parsed.href
+  } catch {
+    return ''
+  }
+}
+
 function normalizeLabels(rawLabels) {
   if (!Array.isArray(rawLabels)) return []
   const seen = new Set()
@@ -79,7 +91,7 @@ export function normalizeCheck(raw, index = 0) {
     name,
     status,
     conclusion: rawConclusion || status,
-    detailsUrl: cleanString(raw.details_url || raw.detailsUrl || raw.link || raw.url),
+    detailsUrl: safeExternalUrl(raw.details_url || raw.detailsUrl || raw.link || raw.url),
     summary: cleanString(raw.summary || raw.output || raw.description),
   }
 }
@@ -96,7 +108,7 @@ export function normalizeReviewComment(raw, index = 0) {
     line: Number.isFinite(lineNum) && lineNum > 0 ? Math.trunc(lineNum) : null,
     body,
     createdAt: cleanString(raw.created_at || raw.createdAt || raw.updated_at || raw.updatedAt),
-    url: cleanString(raw.url || raw.html_url),
+    url: safeExternalUrl(raw.url || raw.html_url),
   }
 }
 
@@ -118,7 +130,7 @@ export function normalizeIssue(raw) {
     state: normalizeState(raw.state),
     labels: normalizeLabels(raw.labels),
     author: normalizeAuthor(raw.author ?? raw.user ?? raw.assignee),
-    url: cleanString(raw.url || raw.html_url),
+    url: safeExternalUrl(raw.url || raw.html_url),
     updatedAt: cleanString(raw.updated_at || raw.updatedAt || raw.created_at || raw.createdAt),
     source,
   }
@@ -164,7 +176,7 @@ export function normalizePr(raw) {
     baseBranch: cleanString(raw.base_branch || raw.baseBranch || raw.baseRefName || raw.base?.ref),
     labels: normalizeLabels(raw.labels),
     author: normalizeAuthor(raw.author ?? raw.user),
-    url: cleanString(raw.url || raw.html_url),
+    url: safeExternalUrl(raw.url || raw.html_url),
     updatedAt: cleanString(raw.updated_at || raw.updatedAt || raw.created_at || raw.createdAt),
     checks,
     comments,
@@ -319,7 +331,7 @@ function buildQuery(params) {
 }
 
 /**
- * Daemon `/github/*` adapter matching `W2-9` routes:
+ * Daemon `/github/*` adapter:
  * - `GET /github/issues`
  * - `GET /github/prs`
  * - `GET /github/prs/{number}/checks`

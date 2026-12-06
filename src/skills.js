@@ -223,7 +223,7 @@ function isRouteUnavailable(err) {
 }
 
 /**
- * Daemon `/skills` adapter matching `W2-9` (`GET /skills`, `POST /skills/toggle`),
+ * Daemon `/skills` adapter (`GET /skills`, `POST /skills/toggle`),
  * falling back cleanly to `localStorage` when routes are not mounted yet.
  */
 export function createSkillsClient({ api = null, storage = defaultStorage() } = {}) {
