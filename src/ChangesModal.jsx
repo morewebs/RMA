@@ -9,13 +9,33 @@
 // because the numbers come from what a harness put in a tool input rather
 // than from the disk.
 //
+// Reviewers can attach inline line or line-range comments on any shown diff
+// row and send the whole batch into the chat's composer as structured Markdown
+// (diff-annotations.js) without losing unsaved composer text.
+//
 // It is keyed to a chat and opened through the request below, which the
 // command palette uses. The shell mounts it once for the chat on screen
 // (App.jsx), so nothing here needs a prop path through four components.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, X } from '@phosphor-icons/react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, PaperPlaneTilt, PencilSimple, Plus, TrashSimple, X } from '@phosphor-icons/react'
 import { fileChanges } from './changes.js'
+import { composerDrafts } from './composer-drafts.js'
+import { insertToComposer, inserterKey } from './composer-insert.js'
+import {
+  addAnnotation,
+  annotationsForRow,
+  buildHunkExcerpt,
+  clearAnnotations,
+  countAnnotations,
+  deliverAnnotationsToChat,
+  formatAnnotationsMarkdown,
+  loadAnnotations,
+  numberDiffRows,
+  removeAnnotation,
+  saveAnnotations,
+  updateAnnotation,
+} from './diff-annotations.js'
 import { harnessName } from './harness-names.js'
 import { MAX_RENDER_ROWS, capRows } from './render-budget.js'
 import { useBack } from './use-back.js'
@@ -45,6 +65,17 @@ function countWords(n) {
   return n === 1 ? '1 edit' : `${n} edits`
 }
 
+function commentWords(n) {
+  return n === 1 ? '1 comment' : `${n} comments`
+}
+
+function lineRangeLabel(startLine, endLine, side) {
+  const lo = Math.min(startLine, endLine)
+  const hi = Math.max(startLine, endLine)
+  const span = lo === hi ? `L${lo}` : `L${lo}-L${hi}`
+  return side === 'left' ? `${span} (old)` : span
+}
+
 // The two counts a reviewer reads first: lines added, lines removed. Each
 // carries its own colour so the pair reads at a glance, which is why the
 // word travels with the class rather than being inferred from its position.
@@ -61,37 +92,334 @@ function statusWord(status) {
   return null
 }
 
-function DiffRows({ rows }) {
+function rowIndexForLine(numbered, side, lineNumber, fallback) {
+  const match = numbered.find((entry) => (side === 'left' ? entry.leftLine : entry.rightLine) === lineNumber)
+  return match ? match.index : fallback
+}
+
+function maxSideLine(numbered, side) {
+  let max = 0
+  for (const entry of numbered) {
+    const line = side === 'left' ? entry.leftLine : entry.rightLine
+    if (line != null && line > max) max = line
+  }
+  return max
+}
+
+function lineInSaved(annotations, fileKey, partIndex, side, line) {
+  if (line == null) return false
+  return annotations.some(
+    (item) =>
+      item.fileKey === fileKey &&
+      item.partIndex === partIndex &&
+      item.side === side &&
+      line >= item.startLine &&
+      line <= item.endLine,
+  )
+}
+
+function lineInComposer(composer, fileKey, partIndex, side, line) {
+  if (!composer || line == null) return false
+  if (composer.fileKey !== fileKey || composer.partIndex !== partIndex || composer.side !== side) return false
+  const lo = Math.min(composer.startLine, composer.endLine)
+  const hi = Math.max(composer.startLine, composer.endLine)
+  return line >= lo && line <= hi
+}
+
+function DiffRows({
+  rows,
+  fileKey,
+  filePath,
+  partIndex,
+  annotations,
+  composer,
+  editing,
+  onStartComment,
+  onChangeComposer,
+  onSaveComposer,
+  onCancelComposer,
+  onStartEdit,
+  onChangeEdit,
+  onSaveEdit,
+  onCancelEdit,
+  onDeleteAnnotation,
+}) {
   const { rows: shown, hidden } = capRows(rows)
+  const numbered = useMemo(() => numberDiffRows(shown), [shown])
+  const maxLeft = useMemo(() => maxSideLine(numbered, 'left'), [numbered])
+  const maxRight = useMemo(() => maxSideLine(numbered, 'right'), [numbered])
+
   if (rows.length === 0) {
     // A report can arrive with both sides identical; the card draws no row
     // for it, and an empty box would look like a fault.
     return <p className="chg-note">No lines differ in this report.</p>
   }
+
+  const anchorRowForComposer =
+    composer && composer.fileKey === fileKey && composer.partIndex === partIndex
+      ? rowIndexForLine(
+          numbered,
+          composer.side,
+          Math.max(composer.startLine, composer.endLine),
+          composer.endRowIndex,
+        )
+      : -1
+
   return (
     <>
       <div className="chg-diff">
-        {shown.map((row, i) => (
-          <div className="chg-diff-row" key={i}>
-            {/* A side that has nothing at this row keeps its cell on a wide
-                window, so the two columns stay aligned; the class lets a
-                phone drop it rather than paint a blank line. */}
-            <span
-              className={`chg-cell${row.left.kind === 'del' ? ' chg-cell--del' : ''}${
-                row.left.text === '' ? ' chg-cell--none' : ''
-              }`}
-            >
-              {row.left.text}
-            </span>
-            <span
-              className={`chg-cell${row.right.kind === 'add' ? ' chg-cell--add' : ''}${
-                row.right.text === '' ? ' chg-cell--none' : ''
-              }`}
-            >
-              {row.right.text}
-            </span>
-          </div>
-        ))}
+        {numbered.map((entry) => {
+          const { row, index: i, leftLine, rightLine } = entry
+          const rowComments = annotationsForRow(annotations, fileKey, partIndex, leftLine, rightLine)
+          const showComposer = anchorRowForComposer === i
+          const leftEmpty = row.left.kind == null && row.left.text === ''
+          const rightEmpty = row.right.kind == null && row.right.text === ''
+          const leftSelected = lineInComposer(composer, fileKey, partIndex, 'left', leftLine)
+          const rightSelected = lineInComposer(composer, fileKey, partIndex, 'right', rightLine)
+          const leftAnnotated = lineInSaved(annotations, fileKey, partIndex, 'left', leftLine)
+          const rightAnnotated = lineInSaved(annotations, fileKey, partIndex, 'right', rightLine)
+
+          return (
+            <Fragment key={i}>
+              <div className="chg-diff-row">
+                {/* A side that has nothing at this row keeps its cell on a wide
+                    window, so the two columns stay aligned; the class lets a
+                    phone drop it rather than paint a blank line. */}
+                <div
+                  className={`chg-side${leftEmpty ? ' chg-cell--none' : ''}${
+                    row.left.kind === 'del' ? ' chg-cell--del' : ''
+                  }${leftSelected ? ' chg-side--selected' : ''}${
+                    leftAnnotated ? ' chg-side--annotated' : ''
+                  }`}
+                >
+                  <span className="chg-gutter">
+                    {leftLine != null && (
+                      <button
+                        type="button"
+                        className="chg-gutter-add"
+                        title={`Comment on old line ${leftLine} (Shift-click to extend range)`}
+                        aria-label={`Add comment on ${filePath} old line ${leftLine}`}
+                        onClick={(e) =>
+                          onStartComment({
+                            fileKey,
+                            filePath,
+                            partIndex,
+                            side: 'left',
+                            rowIndex: i,
+                            line: leftLine,
+                            maxLine: maxLeft,
+                            numbered,
+                            extend: e.shiftKey,
+                          })
+                        }
+                      >
+                        <Plus size={10} weight="bold" aria-hidden="true" />
+                      </button>
+                    )}
+                    <span className="chg-lno" aria-hidden="true">
+                      {leftLine ?? ''}
+                    </span>
+                  </span>
+                  <span className={`chg-cell${leftEmpty ? ' chg-cell--none' : ''}`}>{row.left.text}</span>
+                </div>
+                <div
+                  className={`chg-side${rightEmpty ? ' chg-cell--none' : ''}${
+                    row.right.kind === 'add' ? ' chg-cell--add' : ''
+                  }${rightSelected ? ' chg-side--selected' : ''}${
+                    rightAnnotated ? ' chg-side--annotated' : ''
+                  }`}
+                >
+                  <span className="chg-gutter">
+                    {rightLine != null && (
+                      <button
+                        type="button"
+                        className="chg-gutter-add"
+                        title={`Comment on line ${rightLine} (Shift-click to extend range)`}
+                        aria-label={`Add comment on ${filePath} line ${rightLine}`}
+                        onClick={(e) =>
+                          onStartComment({
+                            fileKey,
+                            filePath,
+                            partIndex,
+                            side: 'right',
+                            rowIndex: i,
+                            line: rightLine,
+                            maxLine: maxRight,
+                            numbered,
+                            extend: e.shiftKey,
+                          })
+                        }
+                      >
+                        <Plus size={10} weight="bold" aria-hidden="true" />
+                      </button>
+                    )}
+                    <span className="chg-lno" aria-hidden="true">
+                      {rightLine ?? ''}
+                    </span>
+                  </span>
+                  <span className={`chg-cell${rightEmpty ? ' chg-cell--none' : ''}`}>{row.right.text}</span>
+                </div>
+              </div>
+
+              {rowComments.map((item) => {
+                const isEditing = editing?.id === item.id
+                return (
+                  <div key={item.id} className="chg-comment">
+                    <div className="chg-comment-head">
+                      <span className="chg-comment-anchor">
+                        {lineRangeLabel(item.startLine, item.endLine, item.side)}
+                      </span>
+                      {!isEditing && (
+                        <span className="chg-comment-actions">
+                          <button
+                            type="button"
+                            className="chg-comment-btn"
+                            onClick={() => onStartEdit(item)}
+                            aria-label={`Edit comment on ${lineRangeLabel(item.startLine, item.endLine, item.side)}`}
+                          >
+                            <PencilSimple size={11} aria-hidden="true" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="chg-comment-btn chg-comment-btn--danger"
+                            onClick={() => onDeleteAnnotation(item.id)}
+                            aria-label={`Delete comment on ${lineRangeLabel(item.startLine, item.endLine, item.side)}`}
+                          >
+                            <TrashSimple size={11} aria-hidden="true" />
+                            Delete
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                    {isEditing ? (
+                      <div
+                        className="chg-editor"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            // Consume Esc so the dialog's own layer keeps the modal open.
+                            e.preventDefault()
+                            e.stopPropagation()
+                            onCancelEdit()
+                          }
+                        }}
+                      >
+                        <textarea
+                          className="chg-editor-input"
+                          rows={2}
+                          autoFocus
+                          value={editing.body}
+                          onChange={(e) => onChangeEdit(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                              e.preventDefault()
+                              onSaveEdit()
+                            }
+                          }}
+                          aria-label="Edit review comment"
+                        />
+                        <div className="chg-editor-foot">
+                          <span className="chg-editor-hint">Ctrl+Enter to save, Esc to cancel</span>
+                          <div className="chg-editor-btns">
+                            <button type="button" className="chg-btn" onClick={onCancelEdit}>
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              className="chg-btn chg-btn--primary"
+                              disabled={!editing.body.trim()}
+                              onClick={onSaveEdit}
+                            >
+                              Save
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="chg-comment-body">{item.body}</p>
+                    )}
+                  </div>
+                )
+              })}
+
+              {showComposer && (
+                <div
+                  className="chg-comment chg-comment--draft"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      // Close only this inline composer; the next Esc closes the dialog.
+                      e.preventDefault()
+                      e.stopPropagation()
+                      onCancelComposer()
+                    }
+                  }}
+                >
+                  <div className="chg-comment-head">
+                    <span className="chg-comment-anchor">
+                      {lineRangeLabel(composer.startLine, composer.endLine, composer.side)}
+                    </span>
+                    {composer.maxLine > 1 && (
+                      <label className="chg-range-field">
+                        <span>to L</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={composer.maxLine}
+                          value={composer.endLine}
+                          aria-label="End line number"
+                          onChange={(e) => {
+                            const nextEnd = Math.max(
+                              1,
+                              Math.min(composer.maxLine, Math.floor(Number(e.target.value) || composer.startLine)),
+                            )
+                            onChangeComposer({
+                              endLine: nextEnd,
+                              endRowIndex: rowIndexForLine(numbered, composer.side, nextEnd, composer.startRowIndex),
+                              numbered,
+                            })
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
+                  <div className="chg-editor">
+                    <textarea
+                      className="chg-editor-input"
+                      rows={2}
+                      autoFocus
+                      placeholder="Write feedback for the agent on this line..."
+                      aria-label={`Comment on ${filePath} ${lineRangeLabel(composer.startLine, composer.endLine, composer.side)}`}
+                      value={composer.body}
+                      onChange={(e) => onChangeComposer({ body: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                          e.preventDefault()
+                          onSaveComposer(numbered)
+                        }
+                      }}
+                    />
+                    <div className="chg-editor-foot">
+                      <span className="chg-editor-hint">Shift-click another line for a range - Esc to cancel</span>
+                      <div className="chg-editor-btns">
+                        <button type="button" className="chg-btn" onClick={onCancelComposer}>
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="chg-btn chg-btn--primary"
+                          disabled={!composer.body.trim()}
+                          onClick={() => onSaveComposer(numbered)}
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </Fragment>
+          )
+        })}
       </div>
       {hidden > 0 && (
         <p className="chg-note">Showing the first {MAX_RENDER_ROWS} rows of {rows.length}.</p>
@@ -105,12 +433,28 @@ export default function ChangesModal({ chat }) {
   // The file whose diff is open, by the fold's own key, so a turn that keeps
   // editing it updates the open diff instead of closing it.
   const [selected, setSelected] = useState(null)
+  const [annotations, setAnnotations] = useState(() => loadAnnotations(chat?.id))
+  const [composer, setComposer] = useState(null)
+  const [editing, setEditing] = useState(null)
   const panelRef = useRef(null)
+
+  const commitAnnotations = useCallback(
+    (updater) => {
+      setAnnotations((current) => {
+        const next = typeof updater === 'function' ? updater(current) : updater
+        if (chat?.id) saveAnnotations(chat.id, next)
+        return next
+      })
+    },
+    [chat?.id],
+  )
 
   useEffect(() => {
     const ask = (chatId) => {
       if (chatId && chat?.id !== chatId) return
       setSelected(null)
+      setComposer(null)
+      setEditing(null)
       setOpen(true)
     }
     listeners.add(ask)
@@ -125,11 +469,16 @@ export default function ChangesModal({ chat }) {
   useEffect(() => {
     setOpen(false)
     setSelected(null)
+    setComposer(null)
+    setEditing(null)
+    setAnnotations(loadAnnotations(chat?.id))
   }, [chat?.id])
 
   const close = () => {
     setOpen(false)
     setSelected(null)
+    setComposer(null)
+    setEditing(null)
   }
   // The family's shared dialog plumbing: focus in, Tab kept inside, the rest
   // of the app inert, focus back on the opener, and the Esc layer joined.
@@ -144,6 +493,107 @@ export default function ChangesModal({ chat }) {
 
   const title = chat.title ?? 'this chat'
   const harness = harnessName(chat.harness) || 'the app'
+  const totalComments = countAnnotations(annotations)
+
+  const startComment = ({ fileKey, filePath, partIndex, side, rowIndex, line, maxLine, numbered, extend }) => {
+    setEditing(null)
+    setComposer((current) => {
+      if (extend && current && current.fileKey === fileKey && current.partIndex === partIndex && current.side === side) {
+        const startLine = Math.min(current.startLine, line)
+        const endLine = Math.max(current.startLine, line)
+        const startRowIndex = rowIndexForLine(numbered, side, startLine, Math.min(current.startRowIndex, rowIndex))
+        const endRowIndex = rowIndexForLine(numbered, side, endLine, Math.max(current.startRowIndex, rowIndex))
+        return {
+          ...current,
+          startLine,
+          endLine,
+          startRowIndex,
+          endRowIndex,
+          maxLine,
+          excerpt: buildHunkExcerpt(numbered, startRowIndex, endRowIndex),
+        }
+      }
+      return {
+        fileKey,
+        filePath,
+        partIndex,
+        side,
+        startRowIndex: rowIndex,
+        endRowIndex: rowIndex,
+        startLine: line,
+        endLine: line,
+        maxLine,
+        excerpt: buildHunkExcerpt(numbered, rowIndex, rowIndex),
+        body: '',
+      }
+    })
+  }
+
+  const changeComposer = (patch) => {
+    setComposer((current) => {
+      if (!current) return null
+      const next = { ...current, ...patch }
+      if (patch.numbered) {
+        next.excerpt = buildHunkExcerpt(patch.numbered, next.startRowIndex, next.endRowIndex)
+        delete next.numbered
+      }
+      return next
+    })
+  }
+
+  const saveComposer = (numbered) => {
+    if (!composer || !composer.body.trim()) return
+    const hunkExcerpt = numbered
+      ? buildHunkExcerpt(numbered, composer.startRowIndex, composer.endRowIndex)
+      : composer.excerpt
+    commitAnnotations((current) =>
+      addAnnotation(current, {
+        filePath: composer.filePath,
+        partIndex: composer.partIndex,
+        startLine: composer.startLine,
+        endLine: composer.endLine,
+        side: composer.side,
+        hunkExcerpt,
+        body: composer.body,
+      }),
+    )
+    setComposer(null)
+  }
+
+  const saveEdit = () => {
+    if (!editing || !editing.body.trim()) return
+    commitAnnotations((current) => updateAnnotation(current, editing.id, { body: editing.body }))
+    setEditing(null)
+  }
+
+  const sendToAgent = () => {
+    let next = annotations
+    // Preserve an open inline edit or draft comment if the reviewer presses Send directly.
+    if (editing && editing.body.trim()) {
+      next = updateAnnotation(next, editing.id, { body: editing.body })
+    }
+    if (composer && composer.body.trim()) {
+      next = addAnnotation(next, {
+        filePath: composer.filePath,
+        partIndex: composer.partIndex,
+        startLine: composer.startLine,
+        endLine: composer.endLine,
+        side: composer.side,
+        hunkExcerpt: composer.excerpt,
+        body: composer.body,
+      })
+    }
+    const markdown = formatAnnotationsMarkdown(next)
+    if (!markdown) return
+    const delivered = deliverAnnotationsToChat(chat.id, markdown, {
+      inserterKey,
+      insertToComposer,
+      drafts: composerDrafts,
+    })
+    if (!delivered) return
+    commitAnnotations([])
+    close()
+  }
 
   return (
     <div
@@ -199,17 +649,25 @@ export default function ChangesModal({ chat }) {
             <div className="chg-list">
               {folded.files.map((entry) => {
                 const status = statusWord(entry.status)
+                const fileCommentCount = countAnnotations(annotations, entry.path)
                 return (
                   <button
                     key={entry.key}
                     type="button"
                     className="chg-file"
-                    onClick={() => setSelected(entry.key)}
+                    onClick={() => {
+                      setComposer(null)
+                      setEditing(null)
+                      setSelected(entry.key)
+                    }}
                     title={entry.path}
                   >
                     <span className={`chg-op chg-op--${entry.op}`}>{OP_WORD[entry.op]}</span>
                     <span className="chg-path pv">{entry.path}</span>
                     <span className="chg-counts">
+                      {fileCommentCount > 0 && (
+                        <span className="chg-comment-pill">{commentWords(fileCommentCount)}</span>
+                      )}
                       {lineWords(entry).map((count) => (
                         <span key={count.word} className={count.cls}>
                           {count.word}
@@ -228,7 +686,15 @@ export default function ChangesModal({ chat }) {
         {file && (
           <>
             <div className="chg-detail-head">
-              <button type="button" className="chg-back" onClick={() => setSelected(null)}>
+              <button
+                type="button"
+                className="chg-back"
+                onClick={() => {
+                  setComposer(null)
+                  setEditing(null)
+                  setSelected(null)
+                }}
+              >
                 <ArrowLeft size={12} weight="bold" />
                 All files
               </button>
@@ -242,6 +708,7 @@ export default function ChangesModal({ chat }) {
               {statusWord(file.status) && (
                 <span className="chg-status"> {statusWord(file.status)}</span>
               )}
+              <span className="chg-summary-hint"> - Click + on any line to comment</span>
             </p>
             {file.parts.map((drawn, i) => (
               <div key={i} className="chg-part">
@@ -250,7 +717,30 @@ export default function ChangesModal({ chat }) {
                     Report {i + 1} of {file.parts.length}
                   </p>
                 )}
-                <DiffRows rows={drawn.rows} />
+                <DiffRows
+                  rows={drawn.rows}
+                  fileKey={file.key}
+                  filePath={file.path}
+                  partIndex={i}
+                  annotations={annotations}
+                  composer={composer}
+                  editing={editing}
+                  onStartComment={startComment}
+                  onChangeComposer={changeComposer}
+                  onSaveComposer={saveComposer}
+                  onCancelComposer={() => setComposer(null)}
+                  onStartEdit={(item) => {
+                    setComposer(null)
+                    setEditing({ id: item.id, body: item.body })
+                  }}
+                  onChangeEdit={(body) => setEditing((current) => (current ? { ...current, body } : null))}
+                  onSaveEdit={saveEdit}
+                  onCancelEdit={() => setEditing(null)}
+                  onDeleteAnnotation={(id) => {
+                    if (editing?.id === id) setEditing(null)
+                    commitAnnotations((current) => removeAnnotation(current, id))
+                  }}
+                />
               </div>
             ))}
           </>
@@ -268,6 +758,30 @@ export default function ChangesModal({ chat }) {
             Nothing to read yet. This chat&apos;s transcript is not in this window, so its file
             changes are not here either. Open the chat once and they appear in this list.
           </p>
+        )}
+
+        {totalComments > 0 && (
+          <div className="chg-batch-bar" role="region" aria-label="Review comment batch">
+            <span className="chg-batch-count">
+              {commentWords(totalComments)} ready for the composer
+            </span>
+            <div className="chg-batch-actions">
+              <button
+                type="button"
+                className="chg-btn"
+                onClick={() => {
+                  setEditing(null)
+                  commitAnnotations((current) => clearAnnotations(current))
+                }}
+              >
+                Clear
+              </button>
+              <button type="button" className="chg-btn chg-btn--primary" onClick={sendToAgent}>
+                <PaperPlaneTilt size={12} weight="bold" aria-hidden="true" />
+                {commentWords(totalComments)} - Send to agent
+              </button>
+            </div>
+          </div>
         )}
       </div>
     </div>

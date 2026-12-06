@@ -10,6 +10,8 @@ import LoadingIndicator from './LoadingIndicator.jsx'
 import SettingsView from './SettingsView.jsx'
 import PluginsView from './PluginsView.jsx'
 import AutomationsView from './AutomationsView.jsx'
+import BoardView from './BoardView.jsx'
+import { boardStartSeed } from './board.js'
 import MachinesView from './MachinesView.jsx'
 import AccountView from './AccountView.jsx'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
@@ -82,7 +84,7 @@ const OB_KEY = 'openremote-onboarded'
 const STORE_KEY = 'openremote-view-state'
 const MODE_KEY = 'openremote-mode'
 const SPLIT_KEY = 'openremote-split-layout'
-const STATIC_VIEWS = ['new', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams']
+const STATIC_VIEWS = ['new', 'board', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams']
 
 // The mode the user left the app in. Local unless they chose Cloud, so a
 // first launch never asks anyone to sign in. A phone runs no chats of its
@@ -323,7 +325,7 @@ function Shell() {
   // the other mode opens New chat instead. Plugins and automations act on
   // this computer, so the desktop keeps them in Cloud too; a phone runs no
   // chats, so it has neither.
-  const OTHER_MODE = { local: ['machines'], cloud: isMobile ? ['plugins', 'automations'] : [] }
+  const OTHER_MODE = { local: ['machines'], cloud: isMobile ? ['board', 'plugins', 'automations'] : [] }
   const stored = history[hIndex]
   // Settings, Metrics and Mobile open over the app (popups.js), never in
   // a pane; one left in the history from before opens New chat. The
@@ -938,6 +940,38 @@ function Shell() {
     if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 640px)').matches)
       setSidebarOpen(false)
   }
+  // Launch a Pending backlog card from BoardView into New chat with its saved
+  // prompt merged non-destructively and its project/App seeded when available.
+  const startBoardTask = (card) => {
+    const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
+    const leafId = primaryLeaf?.id ?? layout.focus
+    const scope = primaryLeaf && Object.hasOwn(primaryLeaf, 'scope') ? primaryLeaf.scope : null
+    const seed = boardStartSeed(card, {
+      harnesses: (capabilities?.harnesses ?? []).filter(pickable),
+      projects: projects ?? [],
+    })
+    if (seed.prompt) {
+      const destination = scopedComposerKey('new', scope)
+      composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), seed.prompt))
+    }
+    if (seed.harness || seed.projectId || seed.workspace) {
+      setPresetProject(null)
+      setSetupSeed({
+        nonce: Date.now(),
+        leafId,
+        ...(seed.harness ? { harness: seed.harness } : {}),
+        ...(seed.projectId ? { projectId: seed.projectId } : {}),
+        ...(seed.workspace ? { workspace: seed.workspace } : {}),
+      })
+    } else {
+      setSetupSeed(null)
+      setPresetProject(null)
+    }
+    focusPrimary()
+    navigate('new')
+    if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 640px)').matches)
+      setSidebarOpen(false)
+  }
   // "New chat with this setup": the focused chat's own fields, read by the same
   // rule the palette offers the row on, and handed to New chat as a seed it
   // settles against today's lists (the preset path in NewChat.jsx). Without a
@@ -1104,6 +1138,15 @@ function Shell() {
   ) : view === 'plugins' ? (
     // Plugins and automations are this computer's: no Cloud sign-in needed.
     <PluginsView />
+  ) : view === 'board' ? (
+    <BoardView
+      mode={mode}
+      onOpenChat={openSession}
+      onStartTask={startBoardTask}
+      renamedTitles={Object.fromEntries(
+        Object.entries(renamed).map(([id, entry]) => [id, entry?.name ?? entry]),
+      )}
+    />
   ) : view === 'automations' ? (
     <AutomationsView onOpenChat={openSession} />
   ) : mode === 'cloud' && needsSignIn(cloud) && view === 'new' ? (

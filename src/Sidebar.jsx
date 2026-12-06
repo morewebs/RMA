@@ -20,6 +20,7 @@ import {
   FolderSimple,
   GitBranch,
   House,
+  Kanban,
   PushPin,
   PushPinSlash,
   MagnifyingGlass,
@@ -1544,6 +1545,15 @@ export default function Sidebar({
             collapses with the mode switch (the grid-rows transition). */}
         <div className={`machines-reveal${isMobile ? ' closed' : ''}`}>
           <div className="machines-clip">
+            {!web && (
+              <button
+                className={`side-tile${active === 'board' && !searchOn ? ' on' : ''}`}
+                onClick={() => onSelect('board')}
+              >
+                <Kanban size={18} weight="duotone" aria-hidden="true" />
+                Board
+              </button>
+            )}
             {!web && (
               <button
                 className={`side-tile${active === 'plugins' && !searchOn ? ' on' : ''}`}

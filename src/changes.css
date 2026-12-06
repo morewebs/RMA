@@ -20,6 +20,11 @@
   color: var(--text-2);
 }
 
+.chg-summary-hint {
+  font-weight: 400;
+  color: var(--text-3);
+}
+
 .chg-plus {
   color: var(--green);
 }
@@ -86,6 +91,16 @@
   white-space: nowrap;
 }
 
+.chg-comment-pill {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background: var(--bg-active);
+  color: var(--accent);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 .chg-edits,
 .chg-status {
   color: var(--text-3);
@@ -148,7 +163,78 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
+.chg-side {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: start;
+  min-width: 0;
+  border-left: 2px solid transparent;
+}
+
+.chg-side--annotated {
+  border-left-color: var(--accent);
+}
+
+.chg-side--selected {
+  border-left-color: var(--accent);
+  background: var(--bg-active);
+}
+
+.chg-gutter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 1px 4px 1px 2px;
+  border-right: 1px solid var(--line);
+  color: var(--text-3);
+  font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
+  font-size: 10.5px;
+  line-height: 1.72;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.chg-lno {
+  min-width: 18px;
+  text-align: right;
+}
+
+.chg-gutter-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.chg-side:hover .chg-gutter-add,
+.chg-side:focus-within .chg-gutter-add,
+.chg-side--selected .chg-gutter-add,
+.chg-gutter-add:focus-visible {
+  opacity: 1;
+}
+
+.chg-gutter-add:hover {
+  border-color: var(--line);
+  background: var(--bg-active);
+  color: var(--text-1);
+}
+
+.chg-gutter-add:focus-visible {
+  border-color: var(--accent);
+  background: var(--bg-active);
+}
+
 .chg-cell {
+  min-width: 0;
   padding: 1px 7px;
   font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
   font-size: 12px;
@@ -163,9 +249,230 @@
   color: var(--text-1);
 }
 
+.chg-cell--del .chg-cell {
+  color: var(--text-1);
+}
+
 .chg-cell--add {
   background: rgba(76, 180, 135, 0.2);
   color: var(--text-1);
+}
+
+.chg-cell--add .chg-cell {
+  color: var(--text-1);
+}
+
+/* Inline review comments sit directly under the line (or final line of a range). */
+.chg-comment {
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-side);
+}
+
+.chg-comment--draft {
+  background: var(--bg-app);
+}
+
+.chg-comment-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chg-comment-anchor {
+  font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.chg-range-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.chg-range-field input {
+  width: 54px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg-side);
+  color: var(--text-1);
+  font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chg-range-field input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.chg-comment-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.chg-comment-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.chg-comment-btn:hover {
+  border-color: var(--line);
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.chg-comment-btn--danger:hover {
+  color: var(--red, #f87171);
+}
+
+.chg-comment-body {
+  margin: 5px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-1);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.chg-editor {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.chg-editor-input {
+  width: 100%;
+  min-height: 54px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg-side);
+  color: var(--text-1);
+  font-size: 12.5px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.chg-editor-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.chg-editor-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chg-editor-hint {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.chg-editor-btns,
+.chg-batch-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.chg-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.chg-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.chg-btn--primary {
+  border-color: var(--accent);
+  background: var(--bg-active);
+  color: var(--text-1);
+}
+
+.chg-btn--primary:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--text-2);
+}
+
+.chg-batch-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding: 10px 0 2px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-side);
+}
+
+.chg-batch-count {
+  font-size: 12px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .chg-gutter-add {
+    transition: opacity var(--motion-menu) var(--motion-out),
+      background-color var(--motion-menu) var(--motion-out);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chg-gutter-add {
+    transition: none;
+  }
+}
+
+html[data-reduce-motion] .chg-gutter-add {
+  transition: none;
+}
+
+@media (pointer: coarse) {
+  .chg-gutter-add {
+    opacity: 1;
+  }
 }
 
 @media (max-width: 639px) {
