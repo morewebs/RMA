@@ -15,6 +15,7 @@ members = [
     "crates/openremote-noise",
     "crates/openremote-webpeer",
     "crates/openremote-browser",
+    "crates/openremote-bots",
     "crates/fake-cloud",
     "crates/fixture-agent",
     "crates/fixture-driver",
