@@ -25,6 +25,7 @@ openremote-opencode = { path = "../openremote-opencode" }
 openremote-agy = { path = "../openremote-agy" }
 openremote-cloud = { path = "../openremote-cloud" }
 openremote-browser = { path = "../openremote-browser" }
+openremote-bots = { path = "../openremote-bots" }
 # local wall-clock time - the schedule engine fires at the machine's HH:MM
 chrono = "0.4"
 serde = { workspace = true }

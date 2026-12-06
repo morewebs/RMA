@@ -1009,6 +1009,7 @@ dependencies = [
  "libc",
  "notify",
  "openremote-agy",
+ "openremote-bots",
  "openremote-browser",
  "openremote-claude",
  "openremote-cloud",

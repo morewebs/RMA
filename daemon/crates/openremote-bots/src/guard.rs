@@ -457,13 +457,16 @@ fn expand_shell_payloads(raw: &str) -> Vec<String> {
         let current = out[cursor].clone();
         cursor += 1;
         let tokens = tokenize_shell(&current);
-        for window in tokens.windows(2) {
+        for (idx, window) in tokens.windows(2).enumerate() {
             let flag = window[0].to_ascii_lowercase();
             let candidate = &window[1];
+            let is_env_split = (flag == "-s" || flag == "--split-string")
+                && idx > 0
+                && basename_lower(&tokens[idx - 1]) == "env";
             let is_exec_flag = matches!(
                 flag.as_str(),
                 "-c" | "/c" | "-lc" | "-ic" | "-command" | "-encodedcommand"
-            );
+            ) || is_env_split;
             if is_exec_flag
                 && !candidate.is_empty()
                 && !out.iter().any(|seen| seen == candidate)
@@ -479,7 +482,7 @@ fn expand_shell_payloads(raw: &str) -> Vec<String> {
 fn has_privilege_escalation(text: &str) -> bool {
     for segment in split_command_segments(text) {
         let tokens = tokenize_shell(&segment);
-        let Some(first_idx) = first_command_index(&tokens) else {
+        let Some(first_idx) = skip_wrappers_inner(&tokens, false) else {
             continue;
         };
         let cmd = basename_lower(&tokens[first_idx]);
@@ -915,17 +918,11 @@ fn is_word_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-fn first_command_index(tokens: &[String]) -> Option<usize> {
-    for (idx, tok) in tokens.iter().enumerate() {
-        if is_env_assignment(tok) || tok == "&" || tok == "." {
-            continue;
-        }
-        return Some(idx);
-    }
-    None
+fn skip_wrappers(tokens: &[String]) -> Option<usize> {
+    skip_wrappers_inner(tokens, true)
 }
 
-fn skip_wrappers(tokens: &[String]) -> Option<usize> {
+fn skip_wrappers_inner(tokens: &[String], skip_privilege_wrappers: bool) -> Option<usize> {
     let mut idx = 0;
     while idx < tokens.len() {
         let tok = &tokens[idx];
@@ -934,19 +931,86 @@ fn skip_wrappers(tokens: &[String]) -> Option<usize> {
             continue;
         }
         let base = basename_lower(tok);
-        if matches!(
+        let is_non_priv_wrapper = matches!(
             base.as_str(),
-            "sudo" | "doas" | "env" | "command" | "nohup" | "time" | "nice"
-        ) {
+            "env" | "command" | "nohup" | "time" | "nice" | "stdbuf" | "exec" | "builtin"
+        );
+        let is_priv_wrapper =
+            skip_privilege_wrappers && matches!(base.as_str(), "sudo" | "doas" | "pkexec");
+
+        if is_non_priv_wrapper || is_priv_wrapper {
             idx += 1;
-            while idx < tokens.len() && tokens[idx].starts_with('-') {
-                idx += 1;
+            while idx < tokens.len() {
+                let opt = tokens[idx].as_str();
+                if opt == "--" {
+                    idx += 1;
+                    break;
+                }
+                if !opt.starts_with('-') || opt == "-" {
+                    break;
+                }
+                if wrapper_flag_takes_value(&base, opt) {
+                    idx += 2;
+                } else {
+                    idx += 1;
+                }
             }
             continue;
         }
         return Some(idx);
     }
     None
+}
+
+fn wrapper_flag_takes_value(wrapper: &str, opt: &str) -> bool {
+    // `--flag=value` already carries its argument inline.
+    if opt.contains('=') {
+        return false;
+    }
+    match wrapper {
+        "sudo" => matches!(
+            opt,
+            "-u" | "--user"
+                | "-g"
+                | "--group"
+                | "-h"
+                | "--host"
+                | "-p"
+                | "--prompt"
+                | "-r"
+                | "--role"
+                | "-t"
+                | "--type"
+                | "-C"
+                | "--close-from"
+                | "-D"
+                | "--chdir"
+                | "-T"
+                | "--command-timeout"
+                | "-U"
+                | "--other-user"
+                | "-R"
+                | "--chroot"
+        ),
+        "doas" => matches!(opt, "-u" | "-C"),
+        "pkexec" => opt == "--user",
+        "env" => matches!(
+            opt,
+            "-u" | "--unset"
+                | "-C"
+                | "--chdir"
+                | "-S"
+                | "--split-string"
+                | "--default-signal"
+                | "--ignore-signal"
+                | "--block-signal"
+        ),
+        "nice" => matches!(opt, "-n" | "--adjustment"),
+        "time" => matches!(opt, "-f" | "--format" | "-o" | "--output"),
+        "stdbuf" => matches!(opt, "-i" | "--input" | "-o" | "--output" | "-e" | "--error"),
+        "exec" => opt == "-a",
+        _ => false,
+    }
 }
 
 fn is_env_assignment(tok: &str) -> bool {
