@@ -362,6 +362,15 @@ async fn a_harness_that_reads_no_pictures_refuses_them_before_anything_is_writte
     let daemon = start_daemon_with_plugins(&[], &[spec]).await;
     let ws = workspace(Some("plain"));
     let id = create(&daemon, "fixture-text-only", &ws).await;
+    // Wait for the persistent plugin driver's initial handshake to settle so
+    // `events.jsonl` is quiet before capturing `before` and asserting refusals
+    // append nothing.
+    until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["session.status_changed", "session.updated"],
+    )
+    .await;
     let log = daemon
         .data_dir()
         .join("sessions")
