@@ -1,0 +1,28 @@
+{
+  "name": "moreweb",
+  "version": "1.0.0",
+  "description": "Launch the OpenRemote desktop app with npx moreweb.",
+  "license": "AGPL-3.0-only",
+  "bin": {
+    "moreweb": "bin/openremote.mjs"
+  },
+  "files": [
+    "bin/openremote.mjs"
+  ],
+  "engines": {
+    "node": ">=18.17"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/morewebs/OpenRemote.git",
+    "directory": "npm/moreweb"
+  },
+  "homepage": "https://github.com/morewebs/OpenRemote",
+  "bugs": {
+    "url": "https://github.com/morewebs/OpenRemote/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

@@ -58,6 +58,25 @@ predates them, so its release page has only the versioned assets.
 package of three files (its manifest, this description, and
 `npm/bin/openremote.mjs`) published separately from the app.
 
+`npx moreweb` is the no-global-install entry point on Windows x64. The public
+`moreweb` package ships the same launcher, uses the same cache, and is versioned
+and published separately from `@morewebs/openremote`.
+
+To publish an update to `moreweb`, bump `npm/moreweb/package.json`, run
+`node --test npm/pack-moreweb.test.mjs npm/bin/openremote.test.mjs`, then pack
+from the repository root and publish that tarball from an authenticated terminal:
+
+```sh
+mkdir npm-dist
+node npm/pack-moreweb.mjs npm-dist
+npm publish ./npm-dist/moreweb-<version>.tgz --access public
+npx --yes moreweb@<version> --help
+```
+
+Replace `<version>` with the manifest version. The pack script prints the
+exact filename and integrity for the upload. Do not publish the staging
+manifest directly: the build step supplies the executable.
+
 The launcher carries no binary. On its first run it follows
 `releases/latest` to the current tag, downloads the three portable assets
 above, and verifies both `.exe` files against
