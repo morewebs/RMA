@@ -13,8 +13,8 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
   const state = entryState(entry)
   const isNotSandboxed = Boolean(entry.not_sandboxed) || notSandboxed(entry)
   const source = showSource && (entry.marketplace || entry.from || entry.author)
-  const canToggle = Boolean(entry.id) && typeof entry.installed?.enabled === 'boolean'
-  const toggleError = enablement.error?.id === entry.id ? enablement.error?.message : null
+  const canToggle = Boolean(entry.id && enablement?.set) && typeof entry.installed?.enabled === 'boolean'
+  const toggleError = enablement?.error?.id === entry.id ? enablement.error?.message : null
   const describedBy = [
     entry.description && `${id}-description`,
     source && `${id}-source`,
@@ -75,7 +75,7 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
             variant="inline"
             checked={entry.installed.enabled}
             label={`Enable ${displayName}${source ? ` (${source})` : ''}`}
-            pending={enablement.pending}
+            pending={Boolean(enablement?.pending)}
             onChange={() => enablement.set(entry.id, !entry.installed.enabled)}
           />
         )}

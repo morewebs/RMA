@@ -3,7 +3,7 @@ import PluginCard from './PluginCard.jsx'
 import { pluginTitle } from './plugins.js'
 import { readNewPluginPrefs, saveNewPluginPrefs, visibleNewPlugins } from './plugin-new.js'
 
-export default function PluginNewSection({ entries, sharedTitles, onInstall, onInspect }) {
+export default function PluginNewSection({ entries, sharedTitles, onInstall, onInspect, enablement }) {
   const titleId = useId()
   const [prefs, setPrefs] = useState(readNewPluginPrefs)
   useEffect(() => saveNewPluginPrefs(prefs), [prefs])
@@ -62,6 +62,7 @@ export default function PluginNewSection({ entries, sharedTitles, onInstall, onI
               showSource={sharedTitles.has(entry)}
               onInstall={onInstall}
               onInspect={onInspect}
+              enablement={enablement}
             />
           ))}
         </div>

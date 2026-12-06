@@ -63,8 +63,11 @@ test('the Discover tab stays mounted, so its search and filters survive a trip t
 test('Discover and Installed share the existing plugin mutation and shared switch', () => {
   const view = source('PluginsView.jsx')
   const discover = source('PluginDiscover.jsx')
+  const newSection = source('PluginNewSection.jsx')
   const card = source('PluginCard.jsx')
-  assert.equal((discover.match(/enablement=\{enablement\}/g) ?? []).length, 2)
+  assert.equal((discover.match(/enablement=\{enablement\}/g) ?? []).length, 3)
+  assert.equal((newSection.match(/enablement=\{enablement\}/g) ?? []).length, 1)
+  assert.match(card, /enablement\?\.error\?\.id/)
   assert.match(card, /checked=\{entry\.installed\.enabled\}/)
   assert.match(card, /enablement\.set\(entry\.id, !entry\.installed\.enabled\)/)
   assert.match(card, /className="pn-btn pn-btn--compact pg-card-btn pg-card-btn--install"/)

@@ -351,6 +351,7 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
             sharedTitles={sharedTitles}
             onInstall={onInstall}
             onInspect={setInspectedEntry}
+            enablement={enablement}
           />
           {groups.map((group) => {
             const isExpanded = expandedCategories.has(group.category)
