@@ -7,6 +7,7 @@
 pub mod anthropic_wire;
 pub mod events;
 pub mod line_reader;
+pub mod linux_guard;
 pub mod paths;
 pub mod process;
 
