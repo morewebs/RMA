@@ -1,0 +1,33 @@
+[package]
+name = "openremote-relay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Self-hostable zero-knowledge relay for OpenRemote Cloud Noise links and account-free Guest QR pairing"
+
+[lib]
+name = "openremote_relay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "openremote-relay"
+path = "src/main.rs"
+
+[dependencies]
+axum = { workspace = true, features = ["ws"] }
+base64 = "0.22"
+futures-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net"] }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

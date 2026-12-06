@@ -1,0 +1,60 @@
+# Self-hosted OpenRemote relay + headless daemon stack.
+#
+# Run from the repository root:
+#   docker compose -f docker/docker-compose.yml up -d --build
+#
+# Terminate TLS in front of `relay` with Caddy, Nginx, or another reverse proxy
+# before exposing it beyond localhost (see docs/self-hosting-relay.md).
+
+services:
+  relay:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.relay
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      # Bind loopback by default so a TLS reverse proxy on the host forwards
+      # public HTTPS/WSS traffic to 127.0.0.1:8787.
+      - "127.0.0.1:8787:8787"
+    environment:
+      OPENREMOTE_RELAY_BIND: "0.0.0.0:8787"
+      OPENREMOTE_RELAY_MAX_ROOMS: "${OPENREMOTE_RELAY_MAX_ROOMS:-1024}"
+      OPENREMOTE_RELAY_MAX_CLIENTS: "${OPENREMOTE_RELAY_MAX_CLIENTS:-4096}"
+      OPENREMOTE_RELAY_MAX_CLIENTS_PER_IP: "${OPENREMOTE_RELAY_MAX_CLIENTS_PER_IP:-64}"
+      OPENREMOTE_RELAY_MAX_FRAME_BYTES: "${OPENREMOTE_RELAY_MAX_FRAME_BYTES:-65552}"
+      OPENREMOTE_RELAY_IDLE_TIMEOUT_SECS: "${OPENREMOTE_RELAY_IDLE_TIMEOUT_SECS:-90}"
+      # Leave empty to keep /admin/* disabled (default). Set a high-entropy
+      # token in your host environment to enable /admin/devices and /admin/stats.
+      OPENREMOTE_RELAY_ADMIN_TOKEN: "${OPENREMOTE_RELAY_ADMIN_TOKEN:-}"
+
+  daemon:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.daemon
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      relay:
+        condition: service_healthy
+    environment:
+      OPENREMOTE_DATA_DIR: "/data"
+      OPENREMOTE_DEVICE_NAME: "${OPENREMOTE_DEVICE_NAME:-openremote-docker}"
+      # Point the daemon at your public TLS relay URL (HTTPS required outside
+      # loopback; see docs/self-hosting-relay.md).
+      OPENREMOTE_RELAY_URL: "${OPENREMOTE_RELAY_URL:-}"
+      OPENREMOTE_CLOUD_API: "${OPENREMOTE_CLOUD_API:-}"
+      OPENREMOTE_AUTH_ISSUER: "${OPENREMOTE_AUTH_ISSUER:-}"
+      OPENREMOTE_GUEST_API: "${OPENREMOTE_GUEST_API:-}"
+    volumes:
+      - openremote_daemon_data:/data
+      # Mount repositories you want your Apps to work on (optional):
+      # - ./projects:/workspace
+
+volumes:
+  openremote_daemon_data:

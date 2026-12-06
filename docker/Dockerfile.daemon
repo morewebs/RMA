@@ -1,0 +1,35 @@
+# syntax=docker/dockerfile:1.7
+# Multi-stage, multi-arch (linux/amd64, linux/arm64) production container for
+# openremote-daemon running as a non-root headless machine service.
+
+FROM rust:1.85-bookworm AS builder
+
+WORKDIR /src/daemon
+COPY THIRD-PARTY_NOTICES.md /src/THIRD-PARTY_NOTICES.md
+COPY daemon/Cargo.toml daemon/Cargo.lock ./
+COPY daemon/crates ./crates
+
+RUN cargo build --release --locked --bin openremote-daemon
+
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl git \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 openremote \
+    && useradd --system --uid 10001 --gid openremote --home-dir /data --shell /usr/sbin/nologin openremote \
+    && mkdir -p /data /workspace \
+    && chown -R openremote:openremote /data /workspace
+
+COPY --from=builder /src/daemon/target/release/openremote-daemon /usr/local/bin/openremote-daemon
+
+ENV OPENREMOTE_DATA_DIR=/data
+VOLUME ["/data"]
+WORKDIR /workspace
+USER openremote:openremote
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD sh -c 'port=$(cat "${OPENREMOTE_DATA_DIR}/mcp-port" 2>/dev/null) && [ -n "$port" ] && curl -fsS "http://127.0.0.1:${port}/healthz" >/dev/null'
+
+ENTRYPOINT ["/usr/local/bin/openremote-daemon"]
+CMD ["agent"]
