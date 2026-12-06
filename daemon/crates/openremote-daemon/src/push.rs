@@ -424,27 +424,45 @@ pub fn validate_push_endpoint(endpoint: &str) -> Result<(), PushError> {
         return Ok(());
     }
 
-    // Reject octal/hex/decimal shorthand IPv4 notations like `0x7f000001` or `2130706433`.
-    if host_lower.bytes().all(|b| b.is_ascii_digit())
-        || host_lower.starts_with("0x")
-        || !host_lower.contains('.')
-    {
+    // Reject single-label hostnames, oversized DNS names, and numeric/octal/hex
+    // shorthand IPv4 notations (such as `127.1`, `0177.0.0.1`, `169.254.43518`,
+    // `127.0.0.0x1`, `0x7f000001`, or `2130706433`).
+    if host_lower.len() > 253 || !host_lower.contains('.') {
         return Err(PushError::InvalidEndpoint(
             "endpoint host must be a public domain name or routable IP".to_string(),
         ));
     }
 
-    let valid_domain = host_lower.split('.').all(|label| {
+    let labels: Vec<&str> = host_lower.split('.').collect();
+    let valid_labels = labels.iter().all(|label| {
         !label.is_empty()
+            && label.len() <= 63
             && !label.starts_with('-')
             && !label.ends_with('-')
             && label
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     });
-    if !valid_domain {
+    if !valid_labels {
         return Err(PushError::InvalidEndpoint(
             "endpoint host contains invalid domain characters".to_string(),
+        ));
+    }
+
+    // RFC 3696 / WHATWG TLD rule: final DNS label must be at least 2 chars and
+    // either all ASCII letters or a valid punycode (`xn--...`) label so dotted
+    // numeric/octal/hex IPv4 shorthands can never slip through as hostnames.
+    let tld = labels.last().copied().unwrap_or("");
+    let valid_tld = tld.len() >= 2
+        && (tld.bytes().all(|b| b.is_ascii_lowercase())
+            || (tld.starts_with("xn--")
+                && tld.len() > 4
+                && tld[4..]
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')));
+    if !valid_tld {
+        return Err(PushError::InvalidEndpoint(
+            "endpoint host must end with a valid top-level domain".to_string(),
         ));
     }
 
@@ -907,7 +925,34 @@ fn is_disallowed_v6(v6: Ipv6Addr) -> bool {
     if let Some(mapped) = v6.to_ipv4_mapped() {
         return is_disallowed_v4(mapped);
     }
-    let seg0 = v6.segments()[0];
+    let segs = v6.segments();
+    let v4_from = |hi: u16, lo: u16| Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo));
+
+    // Deprecated IPv4-compatible `::/96` (`::127.0.0.1`, `::`, `::1`).
+    if segs[..6] == [0, 0, 0, 0, 0, 0] {
+        return true;
+    }
+    // IPv4-translated `::ffff:0:0:0/96` (RFC 2765) and well-known NAT64
+    // `64:ff9b::/96` (RFC 6052): reject when the embedded IPv4 is disallowed.
+    if (segs[..6] == [0, 0, 0, 0, 0xffff, 0] || segs[..6] == [0x0064, 0xff9b, 0, 0, 0, 0])
+        && is_disallowed_v4(v4_from(segs[6], segs[7]))
+    {
+        return true;
+    }
+    // Local-use NAT64 `64:ff9b:1::/48` (RFC 8215).
+    if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001 {
+        return true;
+    }
+    // 6to4 `2002::/16`: check embedded IPv4 in segments 1..3.
+    if segs[0] == 0x2002 && is_disallowed_v4(v4_from(segs[1], segs[2])) {
+        return true;
+    }
+    // Teredo `2001:0000::/32` and documentation `2001:db8::/32`.
+    if segs[0] == 0x2001 && (segs[1] == 0x0000 || segs[1] == 0x0db8) {
+        return true;
+    }
+
+    let seg0 = segs[0];
     let is_ula = (seg0 & 0xfe00) == 0xfc00;
     let is_link_local = (seg0 & 0xffc0) == 0xfe80;
     v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || is_ula || is_link_local
@@ -1050,6 +1095,8 @@ mod tests {
             "https://updates.push.services.mozilla.com/wpush/v2/xyz",
             "https://web.push.apple.com/QAA123",
             "https://api.push.example.com:8443/v1/notify",
+            "https://push.xn--p1ai/v1/notify",
+            "https://[2606:4700:4700::1111]/push",
         ] {
             assert!(
                 validate_push_endpoint(good).is_ok(),
@@ -1065,12 +1112,23 @@ mod tests {
             "https://printer.local/push",
             "https://service.internal/push",
             "https://127.0.0.1/push",
+            "https://127.1/push",
+            "https://0177.0.0.1/push",
+            "https://169.254.43518/push",
+            "https://127.0.0.0x1/push",
             "https://10.0.0.5/push",
             "https://172.16.0.1/push",
             "https://192.168.1.10/push",
             "https://169.254.169.254/latest/meta-data",
             "https://100.64.0.1/push",
             "https://[::1]/push",
+            "https://[::127.0.0.1]/push",
+            "https://[::7f00:1]/push",
+            "https://[64:ff9b::127.0.0.1]/push",
+            "https://[64:ff9b::169.254.169.254]/push",
+            "https://[64:ff9b:1::8.8.8.8]/push",
+            "https://[2002:7f00:1::1]/push",
+            "https://[2001:db8::1]/push",
             "https://[fe80::1]/push",
             "https://[fc00::1]/push",
             "https://[::ffff:127.0.0.1]/push",
