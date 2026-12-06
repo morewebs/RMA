@@ -23,6 +23,7 @@ import WebAccountView from './WebAccountView.jsx'
 import TeamsView, { useTeams } from '../TeamsView.jsx'
 import { webTeamsRequest } from './teams-api.js'
 import WebSettingsView from './WebSettingsView.jsx'
+import { installVisualViewportKeyboardPin } from './pwa.js'
 import './web-shell.css'
 
 const STATIC = new Set(['new', 'machines', 'account', 'settings', 'teams'])
@@ -74,6 +75,8 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
     window.addEventListener('keydown', handle)
     return () => window.removeEventListener('keydown', handle)
   }, [phone, sidebarOpen, closeDrawer])
+
+  useEffect(() => installVisualViewportKeyboardPin(), [])
 
   useEffect(() => {
     watchChats(STATIC.has(view) ? [] : [view])

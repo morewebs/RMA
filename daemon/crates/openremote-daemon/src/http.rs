@@ -91,9 +91,12 @@ pub fn router(app: Arc<App>) -> Router {
             crate::cloud_http::forward_remote,
         ))
         .with_state(Arc::clone(&app))
-        // Local-only OpenRemote Bots API and OpenAPI 3.1.0 specification:
-        // this device's console only, behind Bearer auth, never in `PEER_ROUTES`.
+        // Local-only console sub-routers (Bots, Push, GitHub CLI, Skills, and
+        // OpenAPI 3.1.0 specification): behind Bearer auth, never in `PEER_ROUTES`.
         .merge(crate::bots::router(app.bots.clone()))
+        .merge(crate::push::router(app.push.clone()))
+        .merge(crate::github::router(app.github.clone()))
+        .merge(crate::skills::router(app.skills.clone()))
         .merge(crate::openapi::router())
         .layer(middleware::from_fn_with_state(Arc::clone(&app), auth));
     Router::new()
@@ -3894,6 +3897,9 @@ mod tests {
         for (method, path, _) in PEER_ROUTES {
             assert!(
                 !path.starts_with("/bots")
+                    && !path.starts_with("/push")
+                    && !path.starts_with("/github")
+                    && !path.starts_with("/skills")
                     && *path != "/openapi.json"
                     && !path.ends_with("/wake")
                     && !path.ends_with("/recovery"),
@@ -3943,11 +3949,17 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
 
-        // /openapi.json, /bots, /wake, and /recovery all require Bearer auth.
+        // /openapi.json, /bots, /push, /github, /skills, /wake, and /recovery all require Bearer auth.
         for (method, uri) in [
             (Method::GET, "/openapi.json".to_string()),
             (Method::GET, "/bots".to_string()),
             (Method::GET, "/bots?include=full".to_string()),
+            (Method::GET, "/push/subscriptions".to_string()),
+            (Method::GET, "/push/policy".to_string()),
+            (Method::GET, "/github/issues".to_string()),
+            (Method::GET, "/github/prs".to_string()),
+            (Method::GET, "/skills".to_string()),
+            (Method::POST, "/skills/toggle".to_string()),
             (Method::POST, format!("/sessions/{missing_id}/wake")),
             (Method::GET, format!("/sessions/{missing_id}/recovery")),
         ] {
@@ -4064,6 +4076,7 @@ mod tests {
         assert_eq!(wake_res.status(), StatusCode::NOT_FOUND);
 
         let recovery_res = console
+            .clone()
             .oneshot(
                 Request::builder()
                     .uri(format!("/sessions/{missing_id}/recovery"))
@@ -4074,6 +4087,32 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(recovery_res.status(), StatusCode::NOT_FOUND);
+
+        // Authenticated /push/policy and /skills answer cleanly on the console router.
+        let push_policy_res = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/push/policy")
+                    .header(header::AUTHORIZATION, &auth_header)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(push_policy_res.status(), StatusCode::OK);
+
+        let skills_res = console
+            .oneshot(
+                Request::builder()
+                    .uri("/skills")
+                    .header(header::AUTHORIZATION, &auth_header)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(skills_res.status(), StatusCode::OK);
     }
 
     #[test]

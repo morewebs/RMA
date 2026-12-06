@@ -38,6 +38,12 @@ pub struct App {
     pub bots: crate::bots::BotsState,
     /// Idle session sleep/wake lifecycle tracker.
     pub lifecycle: StdMutex<crate::lifecycle::LifecycleTracker>,
+    /// Local-only zero-knowledge push subscription store and trigger policy.
+    pub push: crate::push::PushState,
+    /// Local-only GitHub CLI (`gh`) adapter for issues, PRs, and CI checks.
+    pub github: crate::github::GithubState,
+    /// Local-only cross-App `SKILL.md` discovery and toggle state.
+    pub skills: crate::skills::SkillsState,
 }
 
 pub struct AppOptions {
@@ -151,10 +157,19 @@ impl App {
         );
         let bots = crate::bots::BotsState::new(&options.data_dir);
         let lifecycle = StdMutex::new(crate::lifecycle::LifecycleTracker::default());
+        let push = crate::push::PushState::new(&options.data_dir);
+        let github = crate::github::GithubState::default();
+        let home_dir = std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from);
+        let skills = crate::skills::SkillsState::new(&options.data_dir, home_dir);
         let app = Arc::new(Self {
             plugin_runtime,
             bots,
             lifecycle,
+            push,
+            github,
+            skills,
             browser,
             token: options.token,
             data_dir: options.data_dir,

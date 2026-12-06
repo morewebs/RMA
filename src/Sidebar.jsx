@@ -1559,6 +1559,15 @@ export default function Sidebar({
             )}
             {!web && (
               <button
+                className={`side-tile${active === 'feed' && !searchOn ? ' on' : ''}`}
+                onClick={() => onSelect('feed')}
+              >
+                <ClockCounterClockwise size={18} weight="duotone" aria-hidden="true" />
+                Feed
+              </button>
+            )}
+            {!web && (
+              <button
                 className={`side-tile${active === 'bots' && !searchOn ? ' on' : ''}`}
                 onClick={() => onSelect('bots')}
               >

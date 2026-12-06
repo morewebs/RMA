@@ -7,11 +7,45 @@
 
 mod common;
 
+use std::path::{Path, PathBuf};
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use common::*;
+use openremote_daemon::plugins::{HarnessSpec, HarnessTraits};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+fn fixture_driver() -> PathBuf {
+    static DRIVER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DRIVER
+        .get_or_init(|| {
+            let target = std::env::var("CARGO_TARGET_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"));
+            let name = if cfg!(windows) {
+                "fixture-driver.exe"
+            } else {
+                "fixture-driver"
+            };
+            let path = target.join("debug").join(name);
+            if !path.is_file() {
+                let status = std::process::Command::new("cargo")
+                    .args(["build", "-p", "fixture-driver"])
+                    .current_dir(env!("CARGO_MANIFEST_DIR"))
+                    .status()
+                    .expect("spawn cargo to build the fixture driver");
+                assert!(status.success(), "cargo build -p fixture-driver failed");
+            }
+            assert!(
+                path.is_file(),
+                "fixture driver binary not found at {}",
+                path.display()
+            );
+            path
+        })
+        .clone()
+}
 
 /// A PNG by its signature, with words after it a test can find again.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfixture picture";
@@ -307,9 +341,27 @@ async fn queued_and_steered_messages_keep_their_pictures() {
 
 #[tokio::test]
 async fn a_harness_that_reads_no_pictures_refuses_them_before_anything_is_written() {
-    let daemon = start_daemon(&[("grok", fixture_agent())]).await;
+    // Plugin v1 drivers carry words only (`honors.attachments == false`), so
+    // they exercise the exact pre-write picture refusal path.
+    let plugin_dir = tempfile::tempdir().expect("plugin dir");
+    let spec = HarnessSpec {
+        id: "fixture-text-only".into(),
+        name: "Fixture App".into(),
+        plugin: "fixture@local".into(),
+        dir: plugin_dir.path().to_path_buf(),
+        driver: fixture_driver(),
+        args: Vec::new(),
+        models: None,
+        default_model: None,
+        models_captured_at: None,
+        settings_live: false,
+        traits: HarnessTraits::default(),
+        enabled: true,
+        problem: None,
+    };
+    let daemon = start_daemon_with_plugins(&[], &[spec]).await;
     let ws = workspace(Some("plain"));
-    let id = create(&daemon, "grok", &ws).await;
+    let id = create(&daemon, "fixture-text-only", &ws).await;
     let log = daemon
         .data_dir()
         .join("sessions")
@@ -337,7 +389,7 @@ async fn a_harness_that_reads_no_pictures_refuses_them_before_anything_is_writte
         assert!(
             refused
                 .raw
-                .contains("Grok Build doesn't read pictures - send the message without them"),
+                .contains("Fixture App doesn't read pictures - send the message without them"),
             "{route}: {}",
             refused.raw
         );

@@ -172,8 +172,8 @@ export function normalizePr(raw) {
     body: cleanString(raw.body ?? raw.description),
     state: normalizeState(raw.state, Boolean(raw.merged || raw.merged_at)),
     draft: Boolean(raw.draft || raw.isDraft),
-    branch: cleanString(raw.branch || raw.headRefName || raw.head?.ref),
-    baseBranch: cleanString(raw.base_branch || raw.baseBranch || raw.baseRefName || raw.base?.ref),
+    branch: cleanString(raw.branch || raw.head_ref || raw.headRefName || raw.head?.ref),
+    baseBranch: cleanString(raw.base_branch || raw.base_ref || raw.baseBranch || raw.baseRefName || raw.base?.ref),
     labels: normalizeLabels(raw.labels),
     author: normalizeAuthor(raw.author ?? raw.user),
     url: safeExternalUrl(raw.url || raw.html_url),
@@ -336,10 +336,11 @@ function buildQuery(params) {
  * - `GET /github/prs`
  * - `GET /github/prs/{number}/checks`
  * - `GET /github/prs/{number}/comments`
- * - `GET /github/prs/{number}/fix-prompt`
+ * - `POST /github/prs/{number}/fix-prompt`
  */
 export function createGithubClient({ api = null } = {}) {
   const canCall = () => Boolean(api?.ready && typeof api.call === 'function')
+  const isGhUnavailable = (res) => res?.available === false || res?.gh_available === false
 
   return {
     async listIssues({ repo = null, state = 'all' } = {}) {
@@ -347,7 +348,7 @@ export function createGithubClient({ api = null } = {}) {
       try {
         const qs = buildQuery({ repo, state })
         const res = await api.call('GET', `/github/issues${qs}`)
-        if (res?.gh_available === false) return { status: 'gh-missing', items: [] }
+        if (isGhUnavailable(res)) return { status: 'gh-missing', items: [] }
         const rows = Array.isArray(res?.issues) ? res.issues : Array.isArray(res) ? res : []
         return { status: 'ready', items: rows.map(normalizeIssue).filter(Boolean) }
       } catch (err) {
@@ -362,7 +363,7 @@ export function createGithubClient({ api = null } = {}) {
       try {
         const qs = buildQuery({ repo, state })
         const res = await api.call('GET', `/github/prs${qs}`)
-        if (res?.gh_available === false) return { status: 'gh-missing', items: [] }
+        if (isGhUnavailable(res)) return { status: 'gh-missing', items: [] }
         const rows = Array.isArray(res?.prs)
           ? res.prs
           : Array.isArray(res?.pull_requests)
@@ -384,6 +385,7 @@ export function createGithubClient({ api = null } = {}) {
       try {
         const qs = buildQuery({ repo })
         const res = await api.call('GET', `/github/prs/${encodeURIComponent(number)}/checks${qs}`)
+        if (isGhUnavailable(res)) return { status: 'gh-missing', checks: [] }
         const rows = Array.isArray(res?.checks) ? res.checks : Array.isArray(res) ? res : []
         return {
           status: 'ready',
@@ -402,6 +404,7 @@ export function createGithubClient({ api = null } = {}) {
       try {
         const qs = buildQuery({ repo })
         const res = await api.call('GET', `/github/prs/${encodeURIComponent(number)}/comments${qs}`)
+        if (isGhUnavailable(res)) return { status: 'gh-missing', comments: [] }
         const rows = Array.isArray(res?.comments) ? res.comments : Array.isArray(res) ? res : []
         return {
           status: 'ready',
@@ -418,8 +421,19 @@ export function createGithubClient({ api = null } = {}) {
       if (!pr) throw consoleError('Select a pull request before building a prompt.')
       if (canCall() && pr.number != null) {
         try {
-          const qs = buildQuery({ repo, kind })
-          const res = await api.call('GET', `/github/prs/${encodeURIComponent(pr.number)}/fix-prompt${qs}`)
+          const daemonKind =
+            kind === 'comments' || kind === 'review_comments'
+              ? 'review_comments'
+              : kind === 'both'
+                ? 'both'
+                : 'failing_checks'
+          const body = {
+            kind: daemonKind,
+            include_logs: true,
+            ...(repo ? { repo } : {}),
+            ...(pr.title ? { pr_title: pr.title } : {}),
+          }
+          const res = await api.call('POST', `/github/prs/${encodeURIComponent(pr.number)}/fix-prompt`, body)
           const prompt = cleanString(res?.prompt)
           if (prompt) return prompt
         } catch (err) {
@@ -427,7 +441,7 @@ export function createGithubClient({ api = null } = {}) {
           if (classified === 'error') throw err
         }
       }
-      return kind === 'comments'
+      return kind === 'comments' || kind === 'review_comments'
         ? formatReviewCommentsPrompt(pr)
         : formatFailingCheckPrompt(pr)
     },

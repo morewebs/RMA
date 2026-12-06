@@ -511,6 +511,7 @@ const clickSidebar = (match) =>
 const ROUTED = [
   { name: 'new chat', match: `(x.textContent || '').trim() === 'New chat'`, hash: '#new' },
   { name: 'board', match: `(x.textContent || '').trim() === 'Board'`, hash: '#board' },
+  { name: 'feed', match: `(x.textContent || '').trim() === 'Feed'`, hash: '#feed' },
   { name: 'bots', match: `(x.textContent || '').trim() === 'Bots'`, hash: '#bots' },
   { name: 'skills', match: `(x.textContent || '').trim() === 'Skills'`, hash: '#skills' },
   { name: 'issues', match: `(x.textContent || '').trim() === 'Issues'`, hash: '#issues' },

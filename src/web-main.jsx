@@ -34,6 +34,7 @@ import { pairingRoute } from './web/paired-link.js'
 import RootBoundary from './RootBoundary.jsx'
 import { dashboardContext, relayPopupCallback } from './web/dashboard-embed.js'
 import { configureIdentityScope } from './peer/identity.js'
+import { registerServiceWorker } from './web/pwa.js'
 
 // Before first paint: the persisted reduce-motion, density and privacy mode,
 // so the page never flashes animated, mis-spaced or readable.
@@ -153,6 +154,9 @@ async function boot() {
     configureDashboardSession(embeddedAccount)
     configureIdentityScope(embeddedAccount)
     const pairing = !embeddedAccount && pairingRoute(window.location, window.history)
+    if (!embeddedAccount && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      registerServiceWorker().catch(() => {})
+    }
     root.render(
       <RootBoundary>
         {pairing ? <PairedEntry pairing={pairing} /> : <WebRoot embeddedAccount={embeddedAccount} dashboard={dashboard} />}

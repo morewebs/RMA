@@ -3,6 +3,7 @@
 
 import { useState } from 'react'
 import Toggle from '../Toggle.jsx'
+import WebPushSection from './WebPushSection.jsx'
 import {
   applyDensity,
   applyPrivacyMode,
@@ -78,6 +79,7 @@ export default function WebSettingsView() {
           />
         </div>
       </div>
+      <WebPushSection />
     </div>
   )
 }

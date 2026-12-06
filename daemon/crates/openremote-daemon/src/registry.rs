@@ -69,7 +69,10 @@ impl SessionDriver {
     /// the browser's among them, with them.
     pub fn rides_mcp(&self) -> bool {
         match self {
-            SessionDriver::Claude(_) | SessionDriver::Codex(_) | SessionDriver::Acp(_) => true,
+            SessionDriver::Claude(_)
+            | SessionDriver::Codex(_)
+            | SessionDriver::Opencode(_)
+            | SessionDriver::Acp(_) => true,
             // A plugin driver says so in its manifest (`"mcp": true`).
             SessionDriver::Plugin(driver) => driver.rides_mcp(),
             _ => false,
@@ -515,7 +518,7 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             mcp: false,
             plugins: false,
             tools: false,
-            attachments: false,
+            attachments: true,
         },
         "pi" => openremote_core::HarnessHonors {
             effort: true,
@@ -526,10 +529,16 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             attachments: true,
         },
         "opencode" => openremote_core::HarnessHonors {
+            mcp: true,
             attachments: version.is_some_and(|v| version_at_least(v, (2, 0, 0))),
             ..Default::default()
         },
-        // Antigravity's effort rides in the model id.
+        // Antigravity's effort rides in the model id; prompt images travel as
+        // base64 blocks over stream-json stdin.
+        "agy" => openremote_core::HarnessHonors {
+            attachments: true,
+            ..Default::default()
+        },
         _ => openremote_core::HarnessHonors::default(),
     }
 }
@@ -1348,28 +1357,33 @@ mod tests {
         assert!(codex.effort && codex.mcp && codex.fast && codex.attachments);
         assert!(!codex.plugins && !codex.tools);
         let grok = honors("grok", None);
-        assert!(grok.effort);
-        assert!(!grok.fast && !grok.mcp && !grok.plugins && !grok.tools && !grok.attachments);
+        assert!(grok.effort && grok.attachments);
+        assert!(!grok.fast && !grok.mcp && !grok.plugins && !grok.tools);
         let pi = honors("pi", None);
         assert!(pi.effort && !pi.mcp && !pi.plugins && !pi.tools);
         assert!(
             pi.attachments,
             "pi reads pictures on its rpc prompt: {pi:?}"
         );
-        for id in ["opencode", "agy"] {
-            let row = honors(id, None);
-            assert!(
-                !row.effort
-                    && !row.fast
-                    && !row.mcp
-                    && !row.plugins
-                    && !row.tools
-                    && !row.attachments,
-                "{id} does not honor a control its driver ignores: {row:?}"
-            );
-        }
+        let opencode = honors("opencode", None);
+        assert!(
+            opencode.mcp
+                && !opencode.effort
+                && !opencode.fast
+                && !opencode.plugins
+                && !opencode.tools
+                && !opencode.attachments,
+            "opencode honors mcp and gates attachments on v2+: {opencode:?}"
+        );
+        let agy = honors("agy", None);
+        assert!(
+            agy.attachments && !agy.effort && !agy.fast && !agy.mcp && !agy.plugins && !agy.tools,
+            "agy honors attachments and no unsupported flags: {agy:?}"
+        );
         assert!(honors("opencode", Some("2.0.0")).attachments);
+        assert!(honors("opencode", Some("2.0.0")).mcp);
         assert!(!honors("opencode", Some("1.16.0")).attachments);
+        assert!(honors("opencode", Some("1.16.0")).mcp);
         // Fast is the version's fact on the two harnesses that have it.
         assert!(!honors("claude", Some("2.1.204")).fast);
         assert!(!honors("codex", Some("0.109.9")).fast);

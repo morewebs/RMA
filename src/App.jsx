@@ -12,9 +12,11 @@ import PluginsView from './PluginsView.jsx'
 import AutomationsView from './AutomationsView.jsx'
 import BoardView from './BoardView.jsx'
 import { boardStartSeed } from './board.js'
+import { loadBoardState } from './board.js'
 import BotsView from './BotsView.jsx'
 import SkillsView from './SkillsView.jsx'
 import IssuesView from './IssuesView.jsx'
+import FeedView from './FeedView.jsx'
 import MachinesView from './MachinesView.jsx'
 import AccountView from './AccountView.jsx'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
@@ -43,7 +45,7 @@ import { useMoveChat } from './useMoveChat.jsx'
 import { textFieldOf, textMenuItems } from './text-menu.js'
 import CommandPalette from './CommandPalette.jsx'
 import ShortcutSheet from './ShortcutSheet.jsx'
-import ChangesModal from './ChangesModal.jsx'
+import ChangesModal, { openChanges } from './ChangesModal.jsx'
 import RaceModal from './RaceModal.jsx'
 import SaveLayoutModal from './SaveLayoutModal.jsx'
 import RestoreLayoutConfirm from './RestoreLayoutConfirm.jsx'
@@ -87,7 +89,7 @@ const OB_KEY = 'openremote-onboarded'
 const STORE_KEY = 'openremote-view-state'
 const MODE_KEY = 'openremote-mode'
 const SPLIT_KEY = 'openremote-split-layout'
-const STATIC_VIEWS = ['new', 'board', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams']
+const STATIC_VIEWS = ['new', 'board', 'feed', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams']
 
 // The mode the user left the app in. Local unless they chose Cloud, so a
 // first launch never asks anyone to sign in. A phone runs no chats of its
@@ -328,7 +330,7 @@ function Shell() {
   // the other mode opens New chat instead. Plugins and automations act on
   // this computer, so the desktop keeps them in Cloud too; a phone runs no
   // chats, so it has neither.
-  const OTHER_MODE = { local: ['machines'], cloud: isMobile ? ['board', 'bots', 'skills', 'issues', 'plugins', 'automations'] : [] }
+  const OTHER_MODE = { local: ['machines'], cloud: isMobile ? ['board', 'feed', 'bots', 'skills', 'issues', 'plugins', 'automations'] : [] }
   const stored = history[hIndex]
   // Settings, Metrics and Mobile open over the app (popups.js), never in
   // a pane; one left in the history from before opens New chat. The
@@ -1188,6 +1190,20 @@ function Shell() {
       renamedTitles={Object.fromEntries(
         Object.entries(renamed).map(([id, entry]) => [id, entry?.name ?? entry]),
       )}
+    />
+  ) : view === 'feed' ? (
+    <FeedView
+      chats={Object.values(chats)}
+      boardTasks={loadBoardState().backlog}
+      onOpenChat={(item) => {
+        if (item?.chatId) openSession(item.chatId)
+      }}
+      onOpenDiff={(item) => {
+        if (item?.chatId) {
+          openSession(item.chatId)
+          openChanges(item.chatId)
+        }
+      }}
     />
   ) : view === 'bots' ? (
     <BotsView

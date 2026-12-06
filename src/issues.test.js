@@ -118,23 +118,28 @@ test('createGithubClient surfaces gh-missing, unmounted, and live daemon respons
   assert.equal(classifyGithubError(new Error('not logged into any github hosts')), 'gh-missing')
 
   const calls = []
+  const bodies = []
   const liveApi = {
     ready: true,
-    async call(method, path) {
+    async call(method, path, body) {
       calls.push(`${method} ${path}`)
+      if (body) bodies.push(body)
       if (path.startsWith('/github/issues')) {
-        return { issues: [{ number: 5, title: 'Live issue', state: 'open' }] }
+        return { available: true, issues: [{ number: 5, title: 'Live issue', state: 'open' }] }
       }
       if (path.startsWith('/github/prs/5/checks')) {
-        return { checks: [{ name: 'ci', conclusion: 'failure' }] }
+        return { available: true, checks: [{ name: 'ci', conclusion: 'failure' }] }
       }
       if (path.startsWith('/github/prs/5/comments')) {
-        return { comments: [{ author: 'bob', path: 'a.js', line: 10, body: 'Rename var' }] }
+        return { available: true, comments: [{ author: 'bob', path: 'a.js', line: 10, body: 'Rename var' }] }
       }
-      if (path.startsWith('/github/prs/5/fix-prompt')) {
+      if (method === 'POST' && path === '/github/prs/5/fix-prompt') {
         return { prompt: 'Daemon fix prompt for PR #5' }
       }
-      return { prs: [{ number: 5, title: 'Live PR', state: 'open' }] }
+      return {
+        available: true,
+        prs: [{ number: 5, title: 'Live PR', state: 'open', head_ref: 'feat/sync', base_ref: 'main' }],
+      }
     },
   }
   const live = createGithubClient({ api: liveApi })
@@ -144,6 +149,8 @@ test('createGithubClient surfaces gh-missing, unmounted, and live daemon respons
 
   const prsRes = await live.listPrs({ repo: 'org/repo' })
   assert.equal(prsRes.status, 'ready')
+  assert.equal(prsRes.items[0].branch, 'feat/sync')
+  assert.equal(prsRes.items[0].baseBranch, 'main')
   const checksRes = await live.getPrChecks(5)
   assert.equal(checksRes.checks[0].status, 'failing')
   const commentsRes = await live.getPrComments(5)
@@ -151,6 +158,15 @@ test('createGithubClient surfaces gh-missing, unmounted, and live daemon respons
   const prompt = await live.getPrFixPrompt(prsRes.items[0], { kind: 'checks' })
   assert.equal(prompt, 'Daemon fix prompt for PR #5')
   assert.ok(calls.includes('GET /github/issues?repo=org%2Frepo'))
+  assert.ok(calls.includes('POST /github/prs/5/fix-prompt'))
+  assert.equal(bodies[0].kind, 'failing_checks')
+
+  // `available: false` (daemon github.rs response) maps to `gh-missing`.
+  const unavailable = createGithubClient({
+    api: { ready: true, async call() { return { available: false, error: 'gh missing' } } },
+  })
+  assert.equal((await unavailable.listIssues()).status, 'gh-missing')
+  assert.equal((await unavailable.listPrs()).status, 'gh-missing')
 })
 
 test('safeExternalUrl and normalizers reject javascript:, data:, file:, and malformed URLs', () => {
