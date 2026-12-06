@@ -1,0 +1,704 @@
+/* Kanban task board view: four quiet columns on the dark console tokens.
+   Only the contract's accent (--accent), running green (--green), and failure
+   red (--red) carry hue; every surface, rule, and shadow stays flat. */
+
+.board {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+  color-scheme: dark;
+  background: var(--bg-app);
+  container: board / inline-size;
+}
+
+.bd-workspace {
+  width: min(100% - 48px, 1280px);
+  margin-inline: auto;
+  padding-block: 32px 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.bd-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.bd-head-copy {
+  min-width: 0;
+}
+
+.bd-head h1 {
+  margin: 0;
+  color: var(--text-1);
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
+
+.bd-head p {
+  margin: 6px 0 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.bd-warning {
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg-side);
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.bd-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bd-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 220px;
+  max-width: 340px;
+  min-height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-side);
+  color: var(--text-3);
+}
+
+.bd-search:focus-within {
+  border-color: var(--accent);
+  color: var(--text-2);
+}
+
+.bd-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.bd-search input::placeholder {
+  color: var(--text-3);
+}
+
+.bd-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.bd-search-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.bd-total {
+  margin-inline-start: auto;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bd-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  min-height: 32px;
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.bd-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.bd-btn:focus-visible,
+.bd-icon-btn:focus-visible,
+.bd-mini-btn:focus-visible,
+.bd-card-main:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.bd-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.bd-btn--primary {
+  min-height: 34px;
+  padding-inline: 13px;
+  border-color: transparent;
+  background: var(--text-1);
+  color: var(--bg-app);
+}
+
+.bd-btn--primary:hover:not(:disabled) {
+  background: var(--text-2);
+  color: var(--bg-app);
+}
+
+.bd-picker-btn {
+  max-width: 240px;
+  justify-content: space-between;
+  color: var(--text-2);
+}
+
+.bd-picker-btn span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bd-picker-btn.is-active {
+  border-color: var(--accent);
+  color: var(--text-1);
+}
+
+/* Inline backlog card composer */
+.bd-editor {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-side);
+}
+
+.bd-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bd-editor-head h2 {
+  margin: 0;
+  color: var(--text-1);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.bd-editor-fields {
+  display: grid;
+  gap: 10px;
+}
+
+.bd-field {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-2);
+}
+
+.bd-field input,
+.bd-field textarea {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-app);
+  color: var(--text-1);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.bd-field textarea {
+  resize: vertical;
+}
+
+.bd-field input:focus,
+.bd-field textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.bd-editor-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.bd-editor-pickers .bd-field {
+  min-width: 170px;
+}
+
+.bd-editor-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.bd-editor-hint {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.bd-editor-actions {
+  display: inline-flex;
+  gap: 8px;
+}
+
+/* Four Kanban stage columns */
+.bd-columns {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(220px, 1fr));
+  gap: 12px;
+  align-items: start;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+
+.bd-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 220px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-side);
+}
+
+.bd-col.is-drop {
+  border-color: var(--accent);
+  background: var(--bg-active);
+}
+
+.bd-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.bd-col-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.bd-col-title h2 {
+  margin: 0;
+  color: var(--text-1);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.bd-col-count {
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: var(--bg-active);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bd-stage-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--dot-idle);
+}
+
+.bd-stage-dot--pending {
+  background: transparent;
+  border: 1.5px solid var(--text-3);
+}
+
+.bd-stage-dot--in_progress {
+  background: var(--green);
+}
+
+.bd-stage-dot--review {
+  background: var(--accent);
+}
+
+.bd-stage-dot--settled {
+  background: var(--dot-idle);
+}
+
+.bd-col-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+}
+
+.bd-empty {
+  margin: 8px 4px;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.bd-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-app);
+  min-width: 0;
+}
+
+.bd-card:hover {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.bd-card.is-unread {
+  border-left: 2px solid var(--accent);
+}
+
+.bd-card.is-dragging {
+  opacity: 0.5;
+}
+
+.bd-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+  padding: 10px 10px 8px;
+  border: 0;
+  border-radius: 9px 9px 0 0;
+  background: transparent;
+  color: var(--text-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.bd-card-main:hover {
+  background: var(--bg-hover);
+}
+
+.bd-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.bd-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.bd-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dot-idle);
+}
+
+.bd-status--running {
+  color: var(--green);
+}
+
+.bd-status--running .bd-status-dot {
+  background: var(--green);
+}
+
+.bd-status--review {
+  color: var(--accent);
+}
+
+.bd-status--review .bd-status-dot {
+  background: var(--accent);
+}
+
+.bd-status--failed {
+  color: var(--red);
+}
+
+.bd-status--failed .bd-status-dot {
+  background: var(--red);
+}
+
+.bd-status--pending .bd-status-dot {
+  background: transparent;
+  border: 1.5px solid var(--text-3);
+}
+
+.bd-time {
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bd-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bd-card-title-row svg {
+  flex: none;
+}
+
+.bd-card-title {
+  min-width: 0;
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.bd-synced {
+  color: var(--text-3);
+}
+
+.bd-card-prompt {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.42;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.bd-card-prompt.is-expanded {
+  display: block;
+  overflow: visible;
+}
+
+.bd-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.bd-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg-side);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bd-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 7px;
+  border-top: 1px solid var(--line);
+}
+
+.bd-move-group,
+.bd-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.bd-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.bd-icon-btn:hover:not(:disabled) {
+  border-color: var(--line);
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.bd-icon-btn:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+
+.bd-icon-btn--danger:hover:not(:disabled) {
+  color: var(--red);
+}
+
+.bd-reset-btn {
+  color: var(--accent);
+}
+
+.bd-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bd-mini-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.bd-mini-btn--start {
+  border-color: rgba(76, 180, 135, 0.35);
+  color: var(--green);
+}
+
+.bd-mini-btn--start:hover {
+  background: rgba(76, 180, 135, 0.12);
+  color: var(--green);
+}
+
+.bd-mini-btn--danger {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: var(--red);
+}
+
+.bd-mini-btn--danger:hover {
+  background: rgba(248, 113, 113, 0.14);
+  color: var(--red);
+}
+
+/* Reduced motion is respected twice: system preference and the in-app toggle. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .bd-card,
+  html:not([data-reduce-motion]) .bd-col,
+  html:not([data-reduce-motion]) .bd-btn,
+  html:not([data-reduce-motion]) .bd-icon-btn,
+  html:not([data-reduce-motion]) .bd-mini-btn {
+    transition: border-color var(--motion-menu) var(--motion-out),
+      background-color var(--motion-menu) var(--motion-out),
+      color var(--motion-menu) var(--motion-out);
+  }
+
+  html:not([data-reduce-motion]) .bd-editor {
+    animation: ui-settle var(--motion-view) var(--motion-out);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bd-card,
+  .bd-col,
+  .bd-btn,
+  .bd-icon-btn,
+  .bd-mini-btn,
+  .bd-editor {
+    animation: none;
+    transition: none;
+  }
+}
+
+html[data-reduce-motion] .bd-card,
+html[data-reduce-motion] .bd-col,
+html[data-reduce-motion] .bd-btn,
+html[data-reduce-motion] .bd-icon-btn,
+html[data-reduce-motion] .bd-mini-btn,
+html[data-reduce-motion] .bd-editor {
+  animation: none;
+  transition: none;
+}
+
+@container board (max-width: 900px) {
+  .bd-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container board (max-width: 560px) {
+  .bd-workspace {
+    width: calc(100% - 28px);
+    padding-block: 20px 32px;
+  }
+
+  .bd-head {
+    flex-wrap: wrap;
+  }
+
+  .bd-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bd-total {
+    margin-inline-start: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .bd-btn,
+  .bd-icon-btn,
+  .bd-mini-btn {
+    min-height: 36px;
+  }
+}
