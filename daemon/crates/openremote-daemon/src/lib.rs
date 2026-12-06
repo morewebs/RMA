@@ -25,6 +25,7 @@ pub mod pairing_page;
 pub mod plugin_driver;
 pub mod plugin_runtime;
 pub mod plugins;
+pub mod push;
 pub mod registry;
 pub mod shutdown;
 pub mod signin;
