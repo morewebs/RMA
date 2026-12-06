@@ -11,6 +11,20 @@ plugin driver seam.
 
 ---
 
+## Status on 2026-12-06
+
+Updated for the `openremote-opencode`, `openremote-grok`, and `openremote-agy` parity pass (verified by unit tests and `fixture-agent` e2e suites; items that still depend on a live signed-in CLI run are explicitly noted):
+
+| Item | Now |
+|---|---|
+| G3 (OpenCode MCP) | Implemented in `openremote-opencode` (`OPENCODE_CONFIG_CONTENT` local MCP server injection, removing inherited env when empty; unit + fixture e2e verified). Registry `honors("opencode").mcp` flip and live `opencode serve` verification remain for integration. |
+| G8 (OpenCode v1/v2 routes + init permission) | Fixed in `openremote-opencode`: `Wire::V1` (`/session`, `/event`, `/session/{id}/...`) vs `Wire::V2` (`/api/session`, `/api/event`, `/api/session/{id}/...`) are unified across create, event stream, prompt, command, interrupt, permission/question/form reply, and undo/redo, and `DriverEvent::Initialized` now echoes the validated `permission_mode` (unit + v1/v2 fixture e2e verified; real v1 server still untested live). |
+| G9 (Grok & Antigravity images) | Implemented in `openremote-grok` (`--prompt-json --prompt-file <0600 temp file>` with Anthropic base64 image blocks, never on argv) and `openremote-agy` (stdin `--input-format stream-json` base64 image blocks), with MIME and 5 MB size validation (unit + fixture tests verified). Registry `honors` flips (`grok`/`agy` `attachments`) and live CLI verification remain for integration. |
+| G10 (OpenCode mid-turn steering) | Still open: requires a live signed-in OpenCode v2 CLI check before setting `steers_mid_turn = true`. |
+| G11 (OpenCode context & cost) | Implemented in `openremote-opencode`: `session.step.ended`, `session.next.step.ended`, `session.usage.updated`, `message.updated`, and `message.part.updated` (`step-finish`) extract `ContextUsed`, `ThinkingTokens`, and `TurnCost` in strict FIFO order ahead of `TurnCompleted` (unit + `stats-v2` fixture e2e verified; live provider cost fields remain to be confirmed against a signed-in OpenCode install). |
+
+---
+
 ## Status on 2026-11-13 (0.5.0 plus the working tree)
 
 Re-checked against the code, item by item. The rest of this page is the

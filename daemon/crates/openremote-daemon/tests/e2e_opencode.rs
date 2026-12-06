@@ -429,3 +429,163 @@ async fn a_server_side_event_stream_close_lands_the_session_terminal() {
     let session = call(&daemon, "GET", &format!("/sessions/{id}"), None).await;
     assert_eq!(session.body["status"], "failed", "raw: {}", session.raw);
 }
+
+#[tokio::test]
+async fn opencode_receives_mcp_servers_and_echoes_permission_mode_on_init() {
+    let (daemon, ws) = opencode_daemon(Some("plain")).await;
+    let permission = r#"{"edit":"ask","bash":"ask"}"#;
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "request_id": "oc-mcp-perm",
+            "harness": "opencode",
+            "workspace": ws.path(),
+            "permission_mode": permission
+        })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let id = created.body["id"].as_str().expect("session id");
+    until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["session.status_changed"],
+    )
+    .await;
+
+    let session = call(&daemon, "GET", &format!("/sessions/{id}"), None).await;
+    assert_eq!(
+        session.body["permission_mode"].as_str(),
+        Some(permission),
+        "validated permission config echoes on Initialized: {}",
+        session.raw
+    );
+
+    // The daemon attaches its read-a-chat `openremote` MCP server to every spawn;
+    // OpenCode receives it through OPENCODE_CONFIG_CONTENT.
+    let cfg_path = ws.path().join("fixture-opencode-config");
+    let raw_cfg = std::fs::read_to_string(&cfg_path)
+        .unwrap_or_else(|e| panic!("OPENCODE_CONFIG_CONTENT not recorded at {cfg_path:?}: {e}"));
+    let parsed: serde_json::Value = serde_json::from_str(&raw_cfg).expect("valid config json");
+    assert_eq!(parsed["mcp"]["openremote"]["type"], "local");
+    assert_eq!(parsed["mcp"]["openremote"]["enabled"], true);
+    assert!(
+        parsed["mcp"]["openremote"]["command"]
+            .as_array()
+            .is_some_and(|cmd| !cmd.is_empty()),
+        "MCP server command populated: {parsed}"
+    );
+}
+
+#[tokio::test]
+async fn opencode_v2_reports_context_used_and_cost_from_step_end() {
+    let (daemon, ws) = opencode_daemon(Some("stats-v2")).await;
+    let id = create_opencode(&daemon, &ws).await;
+    until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["session.status_changed"],
+    )
+    .await;
+
+    let sent = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "oc-stats", "text": "measure tokens"})),
+    )
+    .await;
+    assert_eq!(sent.status, 200, "raw: {}", sent.raw);
+
+    let events = until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &[
+            "context.used",
+            "thinking.tokens",
+            "usage.cost",
+            "turn.completed",
+            "session.status_changed",
+        ],
+    )
+    .await;
+    let context = events
+        .iter()
+        .find(|(_, p)| kind(p) == "context.used")
+        .expect("context.used");
+    assert_eq!(context.1["used"], 1250, "events:\n{}", dump(&events));
+    assert_eq!(context.1["window"], 128000, "events:\n{}", dump(&events));
+    let thinking = events
+        .iter()
+        .find(|(_, p)| kind(p) == "thinking.tokens")
+        .expect("thinking.tokens");
+    assert_eq!(thinking.1["tokens"], 40, "events:\n{}", dump(&events));
+    let cost = events
+        .iter()
+        .find(|(_, p)| kind(p) == "usage.cost")
+        .expect("usage.cost");
+    assert_eq!(cost.1["cost_usd"], 0.025, "events:\n{}", dump(&events));
+}
+
+#[tokio::test]
+async fn opencode_v2_permissions_reply_with_decision_on_api_routes() {
+    let (daemon, ws) = opencode_daemon(Some("ask-v2")).await;
+    let id = create_opencode(&daemon, &ws).await;
+    until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["session.status_changed"],
+    )
+    .await;
+
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "oc-v2-ask", "text": "check v2"})),
+    )
+    .await;
+    let events = until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["decision.requested", "session.status_changed"],
+    )
+    .await;
+    let decision_id = events
+        .iter()
+        .find(|(_, p)| kind(p) == "decision.requested")
+        .and_then(|(_, p)| p.pointer("/decision/id"))
+        .and_then(|v| v.as_str())
+        .expect("decision id")
+        .to_string();
+
+    let answer = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{decision_id}/answer"),
+        Some(json!({"request_id": "oc-v2-ans", "choice": "once"})),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "raw: {}", answer.raw);
+
+    let events = until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["message.added", "turn.completed", "session.status_changed"],
+    )
+    .await;
+    let reply = events
+        .iter()
+        .find(|(_, p)| kind(p) == "message.added" && p["message"]["role"] == "assistant")
+        .expect("assistant message");
+    assert!(
+        reply.1["message"]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("v2:once:check v2"),
+        "v2 permission decision flowed back over /api route: {}",
+        dump(&events)
+    );
+}

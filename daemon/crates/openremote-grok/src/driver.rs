@@ -13,11 +13,19 @@ use std::time::Duration;
 
 use openremote_core::TurnOutcome;
 use openremote_harness::anthropic_wire as wire;
-use openremote_harness::{DriverError, DriverEvent, Prompt, Resolution, SpawnOptions, kill_tree};
-use serde_json::Value;
+use openremote_harness::{
+    DriverError, DriverEvent, Image, Prompt, Resolution, SpawnOptions, kill_tree,
+};
+use serde_json::{Value, json};
 use tokio::io::BufReader;
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
+
+/// Maximum pictures accepted per Grok prompt (matching the daemon's composer cap).
+const MAX_PROMPT_IMAGES: usize = 10;
+
+/// Base64 length ceiling corresponding to a 5 MiB raw image attachment.
+const MAX_IMAGE_BASE64_BYTES: usize = (5 * 1024 * 1024_usize).div_ceil(3) * 4;
 
 /// Why a prompt process ended without a result frame.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,13 +92,11 @@ impl Driver {
     /// Run one prompt as its own grok process; the reader maps the
     /// Anthropic-wire frames onto driver events.
     ///
-    /// The prompt reaches the CLI as a file (`--prompt-file`), never as an
-    /// argv word: chat text is arbitrary, and `--single <prompt>` would put it
-    /// where grok's parser looks for options.
+    /// Plain-text prompts ride `--prompt-file <path>`; prompts with pictures
+    /// serialize Anthropic-style content blocks into a fresh `0600` JSON file
+    /// and pass `--prompt-json --prompt-file <path>` so neither text nor
+    /// base64 image data ever appears in argv.
     pub async fn send_prompt(&mut self, prompt: &Prompt) -> Result<(), DriverError> {
-        // Grok's print mode reads words alone: a picture is refused here,
-        // before the prompt file is written.
-        let text = prompt.text_only("Grok Build")?;
         let (program, prefix): (PathBuf, Vec<std::ffi::OsString>) = match &self.resolution {
             Resolution::Executable(path) => (path.clone(), Vec::new()),
             Resolution::NodeScript { node, script } => {
@@ -101,13 +107,14 @@ impl Driver {
             }
         };
 
+        let (payload, is_json) = encode_prompt_payload(prompt)?;
         let cwd = self.opts.cwd.clone();
         let resume = self.shared.session_ref.lock().unwrap().clone();
         // The file is claimed first because the argv has to name it; a word
         // the guard refuses removes it again, so a refusal still leaves
         // nothing behind.
-        let prompt_file = write_prompt_fresh(text)?;
-        let args = match build_args(&self.opts, resume.as_deref(), &prompt_file) {
+        let prompt_file = write_prompt_fresh(&payload, is_json)?;
+        let args = match build_args(&self.opts, resume.as_deref(), &prompt_file, is_json) {
             Ok(args) => args,
             Err(e) => {
                 let _ = std::fs::remove_file(&prompt_file);
@@ -213,15 +220,86 @@ impl Driver {
     }
 }
 
+/// Build the prompt file contents: raw text when no pictures are attached, or
+/// an Anthropic-shaped user message JSON payload when pictures are present.
+fn encode_prompt_payload(prompt: &Prompt) -> Result<(String, bool), DriverError> {
+    if prompt.images.is_empty() {
+        return Ok((prompt.text.clone(), false));
+    }
+    validate_images(&prompt.images)?;
+    let mut content = Vec::with_capacity(prompt.images.len() + 1);
+    if !prompt.text.is_empty() {
+        content.push(json!({"type": "text", "text": prompt.text}));
+    }
+    for image in &prompt.images {
+        content.push(json!({
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": image.mime,
+                "data": image.data,
+            }
+        }));
+    }
+    let payload = json!({
+        "role": "user",
+        "content": content,
+    })
+    .to_string();
+    Ok((payload, true))
+}
+
+fn validate_images(images: &[Image]) -> Result<(), DriverError> {
+    if images.len() > MAX_PROMPT_IMAGES {
+        return Err(DriverError::Harness(format!(
+            "Grok Build accepts at most {MAX_PROMPT_IMAGES} pictures per message"
+        )));
+    }
+    for (idx, image) in images.iter().enumerate() {
+        let n = idx + 1;
+        if !matches!(
+            image.mime.as_str(),
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+        ) {
+            return Err(DriverError::Harness(format!(
+                "Grok Build attachment {n} has unsupported media type '{}' - only PNG, JPEG, GIF, and WebP pictures are accepted",
+                image.mime
+            )));
+        }
+        if !is_valid_base64(&image.data) {
+            return Err(DriverError::Harness(format!(
+                "Grok Build picture {n} does not carry valid base64 data"
+            )));
+        }
+        if image.data.len() > MAX_IMAGE_BASE64_BYTES {
+            return Err(DriverError::Harness(format!(
+                "Grok Build picture {n} exceeds the 5 MB attachment limit"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn is_valid_base64(data: &str) -> bool {
+    let trimmed = data.trim_end_matches('=');
+    let pad = data.len() - trimmed.len();
+    !trimmed.is_empty()
+        && pad <= 2
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+}
+
 /// The argv after the executable, in grok's print-mode shape.
 ///
 /// The prompt is a file the CLI reads (`--prompt-file`), never a word in here:
-/// chat text is arbitrary, and `--single <prompt>` would put it where grok's
-/// parser looks for options.
+/// chat text and base64 pictures are arbitrary, and `--single <prompt>` would
+/// put them where grok's parser looks for options.
 fn build_args(
     opts: &SpawnOptions,
     resume: Option<&str>,
     prompt_file: &std::path::Path,
+    prompt_json: bool,
 ) -> Result<Vec<std::ffi::OsString>, DriverError> {
     let mut args: Vec<std::ffi::OsString> = vec![
         "--output-format".into(),
@@ -249,6 +327,9 @@ fn build_args(
         // grok's own UUID session id - value form, no flag surface.
         push_word(&mut args, "--resume", resume)?;
     }
+    if prompt_json {
+        args.push("--prompt-json".into());
+    }
     args.push("--prompt-file".into());
     args.push(prompt_file.as_os_str().to_owned());
     Ok(args)
@@ -273,10 +354,11 @@ fn push_word(
 /// Not the workspace: that folder is the user's own project, and a chat has no
 /// business writing files into it. Not a fixed name either: the counter and
 /// the process id keep two turns, and two daemons, apart.
-fn prompt_path() -> std::path::PathBuf {
+fn prompt_path(is_json: bool) -> std::path::PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    std::env::temp_dir().join(format!("openremote-grok-{}-{n}.prompt", std::process::id()))
+    let ext = if is_json { "prompt.json" } else { "prompt" };
+    std::env::temp_dir().join(format!("openremote-grok-{}-{n}.{ext}", std::process::id()))
 }
 
 /// Write the prompt where the CLI reads it.
@@ -305,8 +387,8 @@ fn write_prompt(path: &std::path::Path, text: &str) -> std::io::Result<()> {
 }
 
 /// Write the prompt to a fresh path, and say which one.
-fn write_prompt_fresh(text: &str) -> Result<std::path::PathBuf, DriverError> {
-    claim_prompt_file(text, prompt_path)
+fn write_prompt_fresh(text: &str, is_json: bool) -> Result<std::path::PathBuf, DriverError> {
+    claim_prompt_file(text, || prompt_path(is_json))
 }
 
 /// Claim a path nobody holds, and write the prompt into it.
@@ -607,6 +689,7 @@ mod tests {
             &opts(Some("grok-4.7"), Some("default")),
             Some("0b1c"),
             &path,
+            false,
         )
         .expect("args build");
         let words: Vec<String> = args
@@ -630,13 +713,14 @@ mod tests {
     #[test]
     fn a_dash_leading_word_is_refused_before_it_reaches_argv() {
         let path = std::path::PathBuf::from("/tmp/openremote.prompt");
-        assert!(build_args(&opts(Some("--always-approve"), None), None, &path).is_err());
-        assert!(build_args(&opts(None, Some("-x")), None, &path).is_err());
+        assert!(build_args(&opts(Some("--always-approve"), None), None, &path, false).is_err());
+        assert!(build_args(&opts(None, Some("-x")), None, &path, false).is_err());
         assert!(
             build_args(
                 &opts(None, None),
                 Some("--dangerously-skip-permissions"),
-                &path
+                &path,
+                false,
             )
             .is_err()
         );
@@ -658,7 +742,7 @@ mod tests {
         // The removal rides a drop guard, so this is the test that fails if
         // someone moves the guard off the turn's reader: the prompt would
         // outlive the turn in a temp directory.
-        let path = write_prompt_fresh("hello").expect("prompt file");
+        let path = write_prompt_fresh("hello", false).expect("prompt file");
         assert!(path.exists(), "the CLI has something to read");
         drop(PromptFile(Some(path.clone())));
         assert!(!path.exists(), "the turn's end takes the prompt with it");
@@ -694,7 +778,7 @@ mod tests {
         let mut with_effort = opts(Some("grok-4.7"), None);
         with_effort.effort = Some("high".into());
         with_effort.include_deltas = true;
-        let words: Vec<String> = build_args(&with_effort, None, &path)
+        let words: Vec<String> = build_args(&with_effort, None, &path, false)
             .expect("args build")
             .iter()
             .map(|word| word.to_string_lossy().into_owned())
@@ -712,7 +796,7 @@ mod tests {
 
         // Unset: neither flag appears, so the harness's own default holds.
         let plain = opts(Some("grok-4.7"), None);
-        let words: Vec<String> = build_args(&plain, None, &path)
+        let words: Vec<String> = build_args(&plain, None, &path, false)
             .expect("args build")
             .iter()
             .map(|word| word.to_string_lossy().into_owned())
@@ -730,6 +814,93 @@ mod tests {
         let path = std::path::PathBuf::from("/tmp/openremote.prompt");
         let mut opts = opts(Some("grok-4.7"), None);
         opts.effort = Some("--dangerously-skip-permissions".into());
-        assert!(build_args(&opts, None, &path).is_err());
+        assert!(build_args(&opts, None, &path, false).is_err());
+    }
+
+    #[test]
+    fn image_prompts_encode_anthropic_blocks_and_never_ride_argv() {
+        let prompt = Prompt {
+            text: "inspect this screenshot".into(),
+            images: vec![Image {
+                mime: "image/png".into(),
+                data: "iVBORw0KGgo=".into(),
+                path: None,
+            }],
+        };
+        let (payload, is_json) = encode_prompt_payload(&prompt).expect("encodes image prompt");
+        assert!(is_json);
+        let parsed: Value = serde_json::from_str(&payload).expect("valid json");
+        assert_eq!(parsed["role"], "user");
+        assert_eq!(
+            parsed["content"][0],
+            json!({"type": "text", "text": "inspect this screenshot"})
+        );
+        assert_eq!(
+            parsed["content"][1],
+            json!({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": "iVBORw0KGgo="
+                }
+            })
+        );
+
+        let path = std::path::PathBuf::from("/tmp/openremote.prompt.json");
+        let args = build_args(&opts(Some("grok-4.7"), None), None, &path, true).expect("args");
+        let words: Vec<String> = args
+            .iter()
+            .map(|w| w.to_string_lossy().into_owned())
+            .collect();
+        assert!(words.iter().any(|w| w == "--prompt-json"));
+        assert!(!words.iter().any(|w| w.contains("iVBORw0KGgo=")));
+
+        // Image-only prompt omits empty filler text block.
+        let image_only = Prompt {
+            text: String::new(),
+            images: vec![Image {
+                mime: "image/webp".into(),
+                data: "UklGRg==".into(),
+                path: None,
+            }],
+        };
+        let (payload, _) = encode_prompt_payload(&image_only).expect("image-only");
+        let parsed: Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(parsed["content"].as_array().unwrap().len(), 1);
+        assert_eq!(parsed["content"][0]["type"], "image");
+    }
+
+    #[test]
+    fn non_image_and_oversized_attachments_are_refused() {
+        let bad_mime = Prompt {
+            text: "hi".into(),
+            images: vec![Image {
+                mime: "image/svg+xml".into(),
+                data: "PHN2Zz4=".into(),
+                path: None,
+            }],
+        };
+        assert!(encode_prompt_payload(&bad_mime).is_err());
+
+        let too_big = Prompt {
+            text: "hi".into(),
+            images: vec![Image {
+                mime: "image/png".into(),
+                data: "A".repeat(MAX_IMAGE_BASE64_BYTES + 4),
+                path: None,
+            }],
+        };
+        assert!(encode_prompt_payload(&too_big).is_err());
+
+        let bad_b64 = Prompt {
+            text: "hi".into(),
+            images: vec![Image {
+                mime: "image/png".into(),
+                data: "not!valid@base64".into(),
+                path: None,
+            }],
+        };
+        assert!(encode_prompt_payload(&bad_b64).is_err());
     }
 }

@@ -57,6 +57,8 @@ pub fn main_grok(argv: &[String]) {
     // The prompt is the file's contents, including a dash-leading one.
     // The e2e watches that "-v ..." comes back as text, not a flag guess.
     let mut prompt = String::new();
+    let mut prompt_file_path: Option<String> = None;
+    let mut prompt_json = false;
     let mut resume: Option<String> = None;
     let mut model = String::from("grok-4.7-fixture");
     let mut permission_mode = String::from("default");
@@ -69,9 +71,12 @@ pub fn main_grok(argv: &[String]) {
                     i += 1;
                 }
             }
+            "--prompt-json" => {
+                prompt_json = true;
+            }
             "--prompt-file" => {
                 if let Some(path) = argv.get(i + 1) {
-                    prompt = std::fs::read_to_string(path).unwrap_or_default();
+                    prompt_file_path = Some(path.clone());
                     i += 1;
                 }
             }
@@ -96,6 +101,36 @@ pub fn main_grok(argv: &[String]) {
             _ => {}
         }
         i += 1;
+    }
+    if let Some(path) = prompt_file_path {
+        let raw = std::fs::read_to_string(&path).unwrap_or_default();
+        if prompt_json {
+            if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+                if let Some(content) = parsed.get("content").and_then(Value::as_array) {
+                    let _ = std::fs::write(
+                        "fixture-grok-input",
+                        Value::Array(content.clone()).to_string(),
+                    );
+                    let text: String = content
+                        .iter()
+                        .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+                        .filter_map(|b| b.get("text").and_then(Value::as_str))
+                        .collect::<Vec<_>>()
+                        .join("");
+                    let images = content
+                        .iter()
+                        .filter(|b| b.get("type").and_then(Value::as_str) == Some("image"))
+                        .count();
+                    prompt = if text.is_empty() {
+                        format!("[{images} image(s)]")
+                    } else {
+                        text
+                    };
+                }
+            }
+        } else {
+            prompt = raw;
+        }
     }
 
     // A fresh conversation unless resumed: a fixed id would make a resume

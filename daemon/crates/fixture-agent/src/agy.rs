@@ -164,18 +164,24 @@ fn prompt_from_frame(line: &str) -> String {
     if !is_user {
         return String::new();
     }
-    frame
-        .pointer("/message/content")
-        .and_then(Value::as_array)
-        .map(|blocks| {
-            blocks
-                .iter()
-                .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-                .filter_map(|block| block.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("")
-        })
-        .unwrap_or_default()
+    let Some(blocks) = frame.pointer("/message/content").and_then(Value::as_array) else {
+        return String::new();
+    };
+    if blocks
+        .iter()
+        .any(|block| block.get("type").and_then(Value::as_str) == Some("image"))
+    {
+        let _ = std::fs::write(
+            "fixture-agy-input",
+            Value::Array(blocks.clone()).to_string(),
+        );
+    }
+    blocks
+        .iter()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("")
 }
 
 #[cfg(test)]
