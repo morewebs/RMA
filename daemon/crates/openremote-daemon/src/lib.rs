@@ -20,6 +20,7 @@ pub mod images;
 pub mod install;
 pub mod marketplace;
 pub mod mcp_chat;
+pub mod mcp_machines;
 pub mod pairing;
 pub mod pairing_page;
 pub mod plugin_driver;
@@ -32,6 +33,7 @@ pub mod slash;
 pub mod supervisor;
 pub mod sync;
 pub mod team;
+pub mod teleport_host;
 
 pub use app::{AppOptions, serve};
 pub use registry::HarnessRegistry;
