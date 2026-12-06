@@ -128,6 +128,14 @@ export function planList(items, { page = PROJECT_PAGE, expanded = false, keep = 
   return { shown, hidden, next: hidden.length }
 }
 
+// A chat in a priority section still belongs to its project or the flat list.
+export function relocatedChatsLine(waiting, pinned) {
+  if (waiting && pinned) return 'Waiting and pinned chats are shown above.'
+  if (waiting) return 'Waiting chats are shown in Needs you.'
+  if (pinned) return 'Pinned chats are shown above.'
+  return null
+}
+
 /**
  * What the rows a "Show N more" line leaves out are up to, as the parts the
  * line draws after its count - `{ kind: 'failed' | 'running', text }` - or

@@ -1,10 +1,11 @@
-// A Discover entry has separate controls for opening details and installing.
+// Details, install review and enablement are separate controls.
 
 import { useId } from 'react'
 import PluginIcon from './PluginIcon.jsx'
+import Toggle from './Toggle.jsx'
 import { entryState, notSandboxed, pluginTitle } from './plugins.js'
 
-export function PluginCard({ entry, onInstall, onInspect, showSource = false }) {
+export function PluginCard({ entry, onInstall, onInspect, enablement, showSource = false }) {
   const id = useId()
   if (!entry) return null
 
@@ -12,6 +13,8 @@ export function PluginCard({ entry, onInstall, onInspect, showSource = false }) 
   const state = entryState(entry)
   const isNotSandboxed = Boolean(entry.not_sandboxed) || notSandboxed(entry)
   const source = showSource && (entry.marketplace || entry.from || entry.author)
+  const canToggle = Boolean(entry.id) && typeof entry.installed?.enabled === 'boolean'
+  const toggleError = enablement.error?.id === entry.id ? enablement.error?.message : null
   const describedBy = [
     entry.description && `${id}-description`,
     source && `${id}-source`,
@@ -50,24 +53,33 @@ export function PluginCard({ entry, onInstall, onInspect, showSource = false }) 
         {state === 'available' && (
           <button
             type="button"
-            className="pn-btn pg-card-btn pg-card-btn--install"
+            className="pn-btn pn-btn--compact pg-card-btn pg-card-btn--install"
             aria-label={`Install ${displayName}`}
             onClick={() => onInstall?.(entry)}
           >
-            Install
+            <span>Install</span>
           </button>
         )}
         {state === 'update' && (
           <button
             type="button"
-            className="pn-btn pg-card-btn pg-card-btn--update"
+            className="pn-btn pn-btn--compact pg-card-btn pg-card-btn--update"
             aria-label={`Update ${displayName}`}
             onClick={() => onInstall?.(entry)}
           >
             Update
           </button>
         )}
-        {state === 'installed' && (
+        {canToggle && (
+          <Toggle
+            variant="inline"
+            checked={entry.installed.enabled}
+            label={`Enable ${displayName}${source ? ` (${source})` : ''}`}
+            pending={enablement.pending}
+            onChange={() => enablement.set(entry.id, !entry.installed.enabled)}
+          />
+        )}
+        {state === 'installed' && !canToggle && (
           <span className="pg-card-status pg-card-status--installed">Installed</span>
         )}
         {state === 'unavailable' && (
@@ -76,6 +88,7 @@ export function PluginCard({ entry, onInstall, onInspect, showSource = false }) 
           </span>
         )}
       </div>
+      {toggleError && <p className="pn-error pg-switch-error" role="alert">{toggleError}</p>}
     </div>
   )
 }

@@ -1,8 +1,8 @@
-import { ChartLineUp, DeviceMobile, Gear, SquaresFour, UserCircle } from '@phosphor-icons/react'
+import { ChartLineUp, DeviceMobile, Gear, SquaresFour, User } from '@phosphor-icons/react'
 import { isPhone } from './cloud.js'
 import { isMobile } from './platform.js'
 
-function Shortcut({ icon: Icon, label, showLabel = false, indicator, ...props }) {
+function Shortcut({ icon: Icon, iconWeight, label, showLabel = false, indicator, ...props }) {
   return (
     <button
       type="button"
@@ -13,7 +13,7 @@ function Shortcut({ icon: Icon, label, showLabel = false, indicator, ...props })
       {...props}
     >
       <span className="sb-foot-icon" aria-hidden="true">
-        <Icon size={18} />
+        <Icon size={18} weight={iconWeight} />
         {indicator}
       </span>
       {showLabel && <span>{label}</span>}
@@ -43,20 +43,21 @@ function MobileShortcut({ devices, open, onClick }) {
 }
 
 export default function SidebarFooter({
-  active, web, devices, onSelect, onWorkspaceLayout, workspaceLayoutOpen,
+  active, web, teamsActive, devices, onSelect, onWorkspaceLayout, workspaceLayoutOpen,
 }) {
   return (
     <footer className="sb-foot">
       <div className="sb-foot-row" role="group" aria-label="Sidebar shortcuts">
         <Shortcut
-          icon={UserCircle}
+          icon={User}
+          iconWeight="light"
           label="Account"
           showLabel
           aria-current={active === 'account' ? 'page' : undefined}
           onClick={() => onSelect('account')}
         />
         <div className="sb-foot-tools">
-          {!web && (
+          {!web && !teamsActive && (
             <>
               <MobileShortcut devices={devices} open={active === 'mobile'} onClick={() => onSelect('mobile')} />
               <Shortcut
@@ -68,7 +69,7 @@ export default function SidebarFooter({
               />
             </>
           )}
-          {!isMobile && onWorkspaceLayout && (
+          {!teamsActive && !isMobile && onWorkspaceLayout && (
             <Shortcut
               icon={SquaresFour}
               label="Workspace layout"

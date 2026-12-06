@@ -58,8 +58,7 @@
 }
 
 .pn-name {
-  font-size: 14px;
-  font-weight: 600;
+  font: 600 var(--type-label) var(--font-sans);
   color: var(--text-1);
 }
 
@@ -72,7 +71,7 @@
 
 .pn-detail {
   margin-top: 3px;
-  font-size: 12.5px;
+  font: 400 var(--type-ui) var(--font-sans);
   color: var(--text-3);
   overflow-wrap: anywhere;
 }
@@ -87,21 +86,18 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 30px;
-  padding: 0 12px;
+  min-height: var(--control-standard);
+  padding: 0 var(--space-3);
   border: 1px solid var(--line);
-  /* The contract's radius, not the send button's 8px: a panel action is a
-     control, and the one place 8px belongs is the send square. */
-  border-radius: var(--radius);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-2);
-  font-size: 12.5px;
-  font-weight: 500;
+  font: 500 var(--type-ui) var(--font-sans);
   cursor: default;
   flex: none;
 }
 
-.pn-btn:hover {
+.pn-btn:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text-1);
 }
@@ -109,6 +105,21 @@
 .pn-btn.on {
   color: var(--green);
   border-color: rgba(76, 180, 135, 0.35);
+}
+
+/* Frequent inline actions don't need a visible resting border. */
+.pn-btn--compact {
+  min-height: var(--control-compact);
+  padding-inline: var(--space-2);
+  border-color: transparent;
+  border-radius: var(--radius-compact);
+  background: var(--surface-control);
+  color: var(--text-1);
+  font: 500 var(--type-caption) var(--font-sans);
+}
+
+.pn-btn--compact:hover:not(:disabled) {
+  background: var(--surface-pressed);
 }
 
 /* A remove cross inside a panel button (the settings project chips): spaced away
@@ -168,8 +179,7 @@
 
 .pn-section {
   margin: 28px 0 0;
-  font-size: 13px;
-  font-weight: 600;
+  font: 600 var(--type-ui) var(--font-sans);
   color: var(--text-2);
 }
 

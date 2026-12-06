@@ -98,6 +98,10 @@ pub enum DriverEvent {
     ApprovalRequested {
         approval: ApprovalRequest,
     },
+    /// The App closed a request without a reply from this console.
+    DecisionClosed {
+        harness_ref: String,
+    },
     /// The turn boundary. `subtype` is the harness's own outcome string
     /// verbatim (claude `result.subtype`, codex `turn.status`, …); `coarse`
     /// is the grid-facing enum. `error_message` is the harness's own

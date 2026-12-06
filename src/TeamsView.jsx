@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { CaretRight, SquaresFour, UsersThree } from '@phosphor-icons/react'
+import { ArrowLeft, CaretRight, SquaresFour, UsersThree } from '@phosphor-icons/react'
 import { seg } from './shape.js'
 import { mayRemove, teamAnswer, teamChoice, teamRoles, teamsProblem } from './cloud-teams.js'
 import './cloud-teams.css'
@@ -10,6 +10,8 @@ import './panels.css'
 export function useTeams(request, accountId) {
   const [state, setState] = useState(null)
   const [revision, setRevision] = useState(0)
+  const [workspace, setWorkspace] = useState(null)
+  useEffect(() => { setWorkspace(null) }, [accountId])
   const reload = useCallback(() => setRevision((n) => n + 1), [])
   useEffect(() => {
     if (!request || !accountId) return
@@ -35,12 +37,26 @@ export function useTeams(request, accountId) {
     }
   }, [request, accountId, revision])
   const current = accountId && state?.accountId === accountId ? state : null
-  return { request, reload, state: current, teams: current?.teams ?? [] }
+  const teams = current?.teams ?? []
+  const scope = workspace?.accountId === accountId ? workspace : null
+  const selected = teamChoice(teams, scope?.active)
+  const updateWorkspace = (update) => setWorkspace((previous) => ({
+    ...(previous?.accountId === accountId ? previous : { accountId, drafts: new Map() }),
+    ...update(previous?.accountId === accountId ? previous : null),
+  }))
+  return {
+    request, reload, state: current, teams, selected,
+    selectTeam: (active) => updateWorkspace(() => ({ active })),
+    draft: selected ? scope?.drafts.get(selected.id) ?? '' : '',
+    setDraft: (text) => {
+      if (selected) updateWorkspace((previous) => ({ drafts: new Map([...(previous?.drafts ?? []), [selected.id, text]]) }))
+    },
+  }
 }
 
 function TeamDetail({ team, request, self, refreshDirectory, revision }) {
   const id = useId()
-  const [section, setSection] = useState('apps')
+  const [section, setSection] = useState('members')
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [version, setVersion] = useState(0)
@@ -98,8 +114,11 @@ function TeamDetail({ team, request, self, refreshDirectory, revision }) {
         <span className="teams-role">{data.role}</span>
       </div>
       <nav className="teams-sections" aria-label="Team workspace">
-        <button type="button" aria-pressed={section === 'apps'} aria-controls={id + '-apps'} onClick={() => setSection('apps')}>Apps</button>
         <button type="button" aria-pressed={section === 'members'} aria-controls={id + '-members'} onClick={() => setSection('members')}>Members</button>
+        {roles.length > 0 && <button type="button" aria-pressed={section === 'invites'} aria-controls={id + '-invites-panel'} onClick={() => setSection('invites')}>
+          Invitations <span className="teams-count">{data.invites?.length ?? 0}</span>
+        </button>}
+        <button type="button" aria-pressed={section === 'apps'} aria-controls={id + '-apps'} onClick={() => setSection('apps')}>Apps</button>
       </nav>
       <div className="teams-apps-empty" id={id + '-apps'} hidden={section !== 'apps'}>
         <SquaresFour size={20} aria-hidden="true" />
@@ -129,8 +148,9 @@ function TeamDetail({ team, request, self, refreshDirectory, revision }) {
           )
         })}
       </ul>
+      </div>
       {roles.length > 0 && (
-        <section className="teams-invitations" aria-labelledby={id + '-invites'}>
+        <section className="teams-invitations" id={id + '-invites-panel'} hidden={section !== 'invites'} aria-labelledby={id + '-invites'}>
           <h3 id={id + '-invites'}>Invitations</h3>
           <p>Send the code privately to the address you enter below. It works once, with that sign-in email, and expires in 24 hours.</p>
           <form onSubmit={(event) => {
@@ -174,22 +194,19 @@ function TeamDetail({ team, request, self, refreshDirectory, revision }) {
         </section>
       )}
       {notice && <p role="status">{notice}</p>}
-      </div>
     </section>
   )
 }
 
-export default function TeamsView({ directory, email, signedIn, onAccount, headingId }) {
+export default function TeamsView({ directory, email, signedIn, onAccount, onWorkspace, headingId }) {
   const id = useId()
-  const [active, setActive] = useState(null)
   const [form, setForm] = useState(null)
   const [value, setValue] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const createId = useRef(null)
   const formField = useRef(null)
-  const { state, teams, request, reload } = directory
-  const selected = teamChoice(teams, active)
+  const { state, teams, request, reload, selected, selectTeam } = directory
   useEffect(() => { if (form) formField.current?.focus() }, [form])
   const show = (next) => {
     createId.current = null
@@ -207,7 +224,7 @@ export default function TeamsView({ directory, email, signedIn, onAccount, headi
       const team = form === 'create'
         ? await request('POST', '', { name: value.trim(), request_id: createId.current })
         : await request('POST', '/invites/accept', { code: value.trim() })
-      setActive(team.id)
+      selectTeam(team.id)
       show(null)
       reload()
     } catch (reason) {
@@ -220,9 +237,14 @@ export default function TeamsView({ directory, email, signedIn, onAccount, headi
   return (
     <div className="panel teams-panel">
       <div className="teams-content">
+        {onWorkspace && selected && (
+          <button type="button" className="pn-btn teams-back" onClick={onWorkspace}>
+            <ArrowLeft size={15} aria-hidden="true" /> Back to workspace
+          </button>
+        )}
         <header className="teams-header">
           <div className="teams-mark"><UsersThree size={23} aria-hidden="true" /></div>
-          <div><h1 id={headingId}>OpenRemote Teams</h1><p>Your team’s Apps and members, separate from your personal workspace.</p></div>
+          <div><h1 id={headingId}>Team management</h1><p>Manage who has access and see which Apps are available to each team.</p></div>
         </header>
         {!signedIn ? (
           <section className="teams-empty">
@@ -255,7 +277,7 @@ export default function TeamsView({ directory, email, signedIn, onAccount, headi
             {selected ? (
               <div className="teams-layout">
                 <nav aria-label="Your teams" className="teams-list">
-                  {teams.map((team) => <button type="button" className="teams-choice" key={team.id} aria-current={selected.id === team.id ? 'page' : undefined} onClick={() => setActive(team.id)}><span>{team.name}</span><CaretRight size={14} aria-hidden="true" /></button>)}
+                  {teams.map((team) => <button type="button" className="teams-choice" key={team.id} aria-current={selected.id === team.id ? 'page' : undefined} onClick={() => selectTeam(team.id)}><span><strong>{team.name}</strong><small className="teams-role">{team.role}</small></span><CaretRight size={14} aria-hidden="true" /></button>)}
                 </nav>
                 <TeamDetail key={selected.id} team={selected} self={email} request={request} refreshDirectory={reload} revision={state} />
               </div>

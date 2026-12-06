@@ -77,7 +77,8 @@ test('the panel has compact preset tiles while pane actions retain desktop targe
   const panelCss = source('workspace-layouts.css')
   assert.match(panelCss, /width: 304px/)
   assert.match(panelCss, /grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/)
-  assert.match(css, /\.split-btn \{[^}]*width: 32px; height: 32px/)
+  assert.match(css, /\.split-btn \{[^}]*width: var\(--control-standard\); height: var\(--control-standard\)/)
+  assert.match(source('base.css'), /--control-standard: 32px;/)
 })
 
 // ---- what the header says ----

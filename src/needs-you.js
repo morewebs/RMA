@@ -1,11 +1,4 @@
-// Needs you: the chats whose harness is blocked on a person.
-//
-// The sidebar polls `GET /sessions`, which carries each chat's status, and a
-// chat on screen also has a live status from its stream; both say `waiting`
-// while the harness is holding a question open. Nothing here asks the daemon
-// anything: the rules - which chats qualify, in what order, the count, and the
-// document title a window that cannot be looked at should wear - live here so
-// the component only renders them and the rules can be tested without a DOM.
+import { chatQuestion } from './chat-question.js'
 
 /// The name a title falls back to when the document carries none.
 export const BASE_TITLE = 'OpenRemote'
@@ -20,27 +13,57 @@ export function isWaiting(liveStatus, polledStatus) {
   return (liveStatus ?? polledStatus) === 'waiting'
 }
 
-/// The waiting chats, oldest wait first, and the count.
-///
-/// `updatedAt` is the chat's last event. A harness that is waiting has no later
-/// event, because the question is the last thing it said, so the smallest
-/// `updatedAt` is the wait that has been starving longest. Ties break by id so
-/// the order never depends on how the poll happened to order its list.
-///
-/// A row whose device is away (`offline`) is left out: its status is the last
-/// thing that device said, and a person here cannot reach the chat to answer
-/// it either way. A waiting chat that runs on another device which is still
-/// reachable stays in: its harness is holding a question open right now, and
-/// answering it from this console works, because the console forwards the
-/// answer to the device running the chat.
+const stamp = (value) => Number.isFinite(value) ? value : 0
+const byAge = (a, b) => stamp(a.since) - stamp(b.since)
+  || String(a.id).localeCompare(String(b.id))
+
+// Prefer the atomic index snapshot unless the stream has gone past its
+// cursor. Several changes in one millisecond still have a defined order.
+// Old snapshots fall back to wall time, status, and the loaded transcript.
+export function attentionForSession(session, chat) {
+  const snapshot = session.attention
+  const modern = snapshot !== undefined
+  const newer = Number.isSafeInteger(session.attention_head) && Number.isSafeInteger(chat?.foldedSeq)
+    ? chat.foldedSeq >= session.attention_head
+    : stamp(chat?.foldedAt) > stamp(session.updated_at)
+  if (modern && (!newer || !Array.isArray(chat?.timeline))) return snapshot
+  if (!isWaiting(chat?.status, session.status)) return null
+  const timeline = chat?.timeline ?? []
+  const pending = timeline.filter(item => item.kind === 'decision' && item.pending
+    && item.request?.openremote_nonblocking_question !== true)
+  if (pending.length) {
+    const first = pending.reduce((oldest, item) =>
+      byAge({ since: item.requestedAt, id: item.id }, { since: oldest.requestedAt, id: oldest.id }) < 0
+        ? item : oldest)
+    const kind = first.decisionKind === 'approval' ? 'approval'
+      : first.decisionKind === 'question' ? 'question' : 'request'
+    const words = kind === 'question' ? chatQuestion(first)?.fields[0]?.text : null
+    const normalized = words?.trim().replace(/\s+/g, ' ')
+    const letters = normalized ? Array.from(normalized) : []
+    const text = letters.length > 240 ? letters.slice(0, 240).join('') + '…' : normalized || null
+    return { id: first.id, kind, since: first.requestedAt ?? session.updated_at, count: pending.length, text }
+  }
+  if (modern) {
+    // A partial replay may not have reached the request yet. Only a known
+    // retirement (or a new status above) can clear a modern snapshot.
+    return snapshot && !timeline.some(item => item.kind === 'decision' && item.id === snapshot.id)
+      ? snapshot : null
+  }
+  return { kind: 'request', since: session.updated_at, count: 1 }
+}
+
+export function isAttentionRow(row) {
+  return Boolean(row && !row.offline && (row.attention !== undefined
+    ? row.attention : isWaiting(row.liveStatus, row.polledStatus)))
+}
+
+// Oldest request first. Chat activity, such as a rename, cannot move a
+// known blocker behind newer requests. Offline copies are never actionable.
 export function needsYou(rows) {
   const chats = (rows ?? [])
-    .filter((row) => row && !row.offline && isWaiting(row.liveStatus, row.polledStatus))
-    .slice()
-    .sort(
-      (a, b) =>
-        (a.updatedAt ?? 0) - (b.updatedAt ?? 0) || String(a.id).localeCompare(String(b.id)),
-    )
+    .filter(isAttentionRow)
+    .sort((a, b) => byAge({ since: a.attention?.since ?? a.updatedAt, id: a.id },
+      { since: b.attention?.since ?? b.updatedAt, id: b.id }))
   return { chats, count: chats.length }
 }
 

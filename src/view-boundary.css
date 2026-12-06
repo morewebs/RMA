@@ -128,3 +128,10 @@
     padding: 22px 20px 20px;
   }
 }
+
+.vb-component {
+  color: var(--text-2);
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.vb-component .vb-btn { font-size: inherit; }

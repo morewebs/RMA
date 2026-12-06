@@ -152,6 +152,77 @@ async fn grok_continuations_resume_the_same_conversation() {
 }
 
 #[tokio::test]
+async fn grok_permission_changes_apply_to_the_next_prompt_without_stopping() {
+    let (daemon, ws) = grok_daemon(Some("hold")).await;
+    let id = create_grok(&daemon, &ws).await;
+    let path = format!("/sessions/{id}");
+    let first = call(
+        &daemon,
+        "POST",
+        &format!("{path}/prompts"),
+        Some(json!({"request_id": "g-p1", "text": "first"})),
+    )
+    .await;
+    assert_eq!(first.status, 200, "{}", first.raw);
+
+    let queued = call(
+        &daemon,
+        "POST",
+        &format!("{path}/queue"),
+        Some(json!({"request_id": "g-p2", "text": "queued second"})),
+    )
+    .await;
+    assert_eq!(queued.status, 200, "{}", queued.raw);
+
+    let changed = call(
+        &daemon,
+        "POST",
+        &format!("{path}/settings"),
+        Some(json!({"request_id": "g-perm1", "permission_mode": "plan"})),
+    )
+    .await;
+    assert_eq!(changed.status, 200, "{}", changed.raw);
+    assert_eq!(changed.body["status"], "working");
+    assert_eq!(changed.body["permission_mode"], "plan");
+
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    let events = until_count(&daemon, &format!("{path}/events"), "turn.completed", 2).await;
+    assert!(!events.iter().any(|(_, event)| {
+        kind(event) == "session.status_changed" && event["status"] == "stopped"
+    }));
+    let idle = call(&daemon, "GET", &path, None).await;
+    assert_eq!(idle.body["permission_mode"], "plan");
+    let conversation = idle.body["harness_session_ref"].clone();
+    assert!(conversation.is_string());
+
+    let changed = call(
+        &daemon,
+        "POST",
+        &format!("{path}/settings"),
+        Some(json!({"request_id": "g-perm2", "permission_mode": "default"})),
+    )
+    .await;
+    assert_eq!(changed.status, 200, "{}", changed.raw);
+    let sent = call(
+        &daemon,
+        "POST",
+        &format!("{path}/prompts"),
+        Some(json!({"request_id": "g-p3", "text": "third"})),
+    )
+    .await;
+    assert_eq!(sent.status, 200, "{}", sent.raw);
+    until_count(&daemon, &format!("{path}/events"), "turn.completed", 3).await;
+
+    let runs = std::fs::read_to_string(ws.path().join("fixture-grok-runs")).unwrap();
+    assert_eq!(
+        runs.lines().collect::<Vec<_>>(),
+        ["default", "plan", "default"]
+    );
+    let session = call(&daemon, "GET", &path, None).await;
+    assert_eq!(session.body["harness_session_ref"], conversation);
+}
+
+#[tokio::test]
 async fn grok_sessions_stop_between_prompts_and_resume() {
     let (daemon, ws) = grok_daemon(Some("plain")).await;
     let id = create_grok(&daemon, &ws).await;

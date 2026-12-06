@@ -1,8 +1,3 @@
-/* The design tokens, the reset and the body's own type, which every view
-   reads; they are separate because the web console mounts without this
-   sheet. */
-@import './base.css';
-
 .app {
   display: flex;
   flex-direction: column;
@@ -70,18 +65,17 @@
 }
 
 .sidebar {
-  --sb-row-height: 28px;
-  --sb-row-radius: 6px;
+  --sb-row-height: 30px;
+  --sb-row-radius: var(--radius-compact);
   --sb-action-size: 24px;
   --sb-action-icon-size: 16px;
   position: relative;
   z-index: 5;
   display: flex;
   flex-direction: column;
-  width: 264px;
+  width: var(--rail-width);
   flex: none;
-  background: var(--bg-side);
-  border-right: 1px solid var(--line);
+  background: var(--surface-rail);
   /* A quad ease-out: it leaves at a walking pace rather than a jump, then
      keeps shedding speed for the whole 340ms, so the eye reads one long
      deceleration instead of a fast middle or a heavy ramp-up. */
@@ -102,8 +96,8 @@
    field from holding part of the sidebar on screen mid-collapse */
 .sidebar.collapsed,
 .sidebar.collapsed:has(.search:focus-within) {
-  width: 264px;
-  margin-left: -264px;
+  width: var(--rail-width);
+  margin-left: calc(-1 * var(--rail-width));
   margin-right: 0;
   visibility: hidden;
   transition:
@@ -115,33 +109,33 @@
 
 /* Focused search borrows space from the main pane without changing its layout. */
 .sidebar:has(.search:focus-within) {
-  width: 320px;
+  width: calc(var(--rail-width) + 56px);
   margin-right: -56px;
 }
 
 .sb-actions {
-  padding: 7px 8px 4px;
+  padding: var(--space-2) var(--rail-inset) var(--space-2);
 }
 
 .mode-switch {
   position: relative;
   display: flex;
   gap: 2px;
-  margin-bottom: 6px;
+  margin-bottom: var(--space-2);
   padding: 3px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.045);
+  border-radius: var(--radius-control);
+  background: var(--surface-field);
 }
 
-/* The selected half is one pill that slides, rather than a fill that pops. */
+/* One selected surface follows the active workspace mode. */
 .mode-switch-thumb {
   position: absolute;
   top: 3px;
   bottom: 3px;
   left: 3px;
   width: calc((100% - 4px) / var(--mode-count, 2) - 2px);
-  border-radius: 999px;
-  background: var(--bg-active);
+  border-radius: var(--radius-compact);
+  background: var(--surface-selected);
   pointer-events: none;
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   transform: translateX(calc((100% + 2px) * var(--mode-index, 0)));
@@ -159,11 +153,10 @@
   gap: 6px;
   height: max(26px, var(--sb-action-size));
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-compact);
   background: transparent;
   color: var(--text-2);
-  font-size: 12px;
-  font-weight: 500;
+  font: 500 var(--type-caption) var(--font-sans);
   cursor: default;
 }
 
@@ -179,23 +172,22 @@
 .side-tile {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   width: 100%;
   height: var(--sb-row-height);
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--sb-row-radius);
   background: transparent;
   color: var(--text-1);
-  font-size: 13px;
-  font-weight: 500;
+  font: 500 var(--type-ui) var(--font-sans);
   cursor: default;
 }
 
 .side-tile svg {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: var(--icon-ui);
+  height: var(--icon-ui);
   color: var(--text-2);
 }
 
@@ -235,9 +227,16 @@
   margin-block-end: 6px;
 }
 
-.side-tile:hover,
+.side-tile:hover {
+  background: var(--surface-hover);
+}
+
 .side-tile.on {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-selected);
+}
+
+.side-tile.on svg {
+  color: var(--text-accent);
 }
 
 button:active,
@@ -251,7 +250,12 @@ button:active,
 
 .search:hover,
 .search:focus-within {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-hover);
+}
+
+.search:has(input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .search input {
@@ -307,7 +311,7 @@ button:active,
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: 3px 8px 6px;
+  padding: var(--space-1) var(--rail-inset) var(--space-2);
 }
 
 /* Group spacing and an inset distinguish project chats without extra chrome. */
@@ -334,8 +338,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sb-list {
 
 .section-title {
   padding: 0 0 2px;
-  font-size: 13px;
-  font-weight: 600;
+  font: 600 var(--type-caption) var(--font-sans);
   color: var(--text-2);
 }
 
@@ -500,37 +503,34 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sb-list {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-/* The group of chats waiting on a person, above Projects. It takes no space
-   when nothing waits, because the section is not rendered at all. The hairline
-   under it is the same 1px line the rest of the sidebar is built from, and the
-   count wears the accent at the two weights the pending-decision card already
-   uses for amber, so no colour is invented here. */
 .sb-needs {
-  margin-bottom: 4px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--line);
+  margin: 5px 0 12px;
+  padding: 0 0 1px 7px;
+  border-inline-start: 1px solid color-mix(in srgb, var(--accent) 46%, transparent);
 }
 
 .sb-needs-head {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding-top: 2px;
-  padding-left: 8px;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 3px;
+  padding: 2px 9px 5px;
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .sb-needs-count {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border: 1px solid rgba(122, 92, 255, 0.35);
-  border-radius: 9999px;
-  background: rgba(122, 92, 255, 0.07);
+  min-width: 19px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
   font-size: 11px;
   font-weight: 500;
-  line-height: 14px;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .project {
@@ -775,9 +775,7 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
   text-overflow: ellipsis;
 }
 
-/* A row's words: the title, and under it the question while one is held.
-   The wrapper carries the row's width so the title and the line truncate
-   together, and the title keeps its own sizing inside it. */
+/* Keep the chat title and its context on the same width budget. */
 .chat-titles {
   display: flex;
   flex: 1 1 auto;
@@ -838,10 +836,6 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
   margin-inline-start: var(--sb-project-chat-inset, 0px);
 }
 
-/* What a waiting harness is asking, one line under the title and quieter
-   than it. Text, never a control: the chat is where a decision is answered.
-   The marker in the text is what says the question continues; the ellipsis
-   is only the fallback for a pane too narrow to show what was cut to. */
 /* A chat in a linked git worktree wears its branch. */
 .chat-branch-name {
   display: block;
@@ -855,15 +849,6 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
 
 .chat-branch-name svg {
   vertical-align: -1px;
-}
-
-.chat-question {
-  overflow: hidden;
-  font-size: 11px;
-  line-height: 1.35;
-  color: var(--text-3);
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 /* Where a Cloud chat runs, when that isn't this computer. */
@@ -889,10 +874,10 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
 }
 
 .sb-foot {
-  --sb-foot-icon-size: 18px;
-  --sb-foot-target: 32px;
+  --sb-foot-icon-size: var(--icon-ui);
+  --sb-foot-target: var(--control-standard);
   flex: none;
-  padding: 4px 8px;
+  padding: var(--space-1) var(--rail-inset);
   border-top: 1px solid var(--line);
 }
 
@@ -927,14 +912,20 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
 .sb-foot-shortcut[data-labeled] {
   justify-content: flex-start;
   gap: 8px;
-  padding-inline: 8px;
+  padding-inline: var(--space-1) var(--space-2);
   color: var(--text-1);
   font-size: 13px;
   font-weight: 500;
 }
 
 .sb-foot-shortcut[data-labeled] .sb-foot-icon {
-  color: var(--text-2);
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--surface-canvas);
+  color: var(--text-1);
 }
 
 .sb-foot-icon {
@@ -948,6 +939,11 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+.sb-foot-shortcut[data-labeled] .sb-foot-icon > svg {
+  width: var(--icon-ui);
+  height: var(--icon-ui);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1008,11 +1004,6 @@ html[data-reduce-motion] :is(.sb-project-new, .sb-project-more, .chat-more) {
 
 html[data-reduce-motion] .ab-bar span {
   width: 100%;
-}
-
-button:focus-visible {
-  outline: 2px solid #fff;
-  outline-offset: 1px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1332,7 +1323,7 @@ of the list rather than as a banner that arrived from somewhere else. */
 }
 
 /* Keep the sync mark still even when a long title is already truncated. */
-.app-frame:not(.is-mobile) .chat-item:is(:hover, :focus-within, [data-menu-open='true'], :has(.chat-synced)) > .chat-row {
+.app-frame:not(.is-mobile) .chat-item > .chat-row {
   padding-inline-end: calc(2 * var(--sb-action-size) + 6px);
 }
 
@@ -1351,6 +1342,113 @@ of the list rather than as a banner that arrived from somewhere else. */
   height: 44px;
   opacity: 1;
   pointer-events: auto;
+}
+
+/* Attention uses the same navigation, but not the same text budget. Keep
+   the action in the label row so hovering cannot shorten the question. */
+.sidebar .sb-needs .attention-item > .chat-row {
+  align-items: start;
+  padding: 8px 9px 9px;
+}
+
+.sidebar .sb-needs .attention-item > .chat-row:is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+}
+
+.sidebar .sb-needs .attention-item > .chat-row.active {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+
+.sb-needs .attention-item + .attention-item {
+  margin-top: 2px;
+  border-top: 1px solid var(--line);
+  padding-top: 2px;
+}
+
+.attention-content {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+
+.attention-reason {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 16px;
+  padding-inline-end: 25px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.attention-more-count {
+  margin-inline-start: 2px;
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid var(--line);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.attention-a11y {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.attention-prompt,
+.attention-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.attention-prompt {
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.attention-chat {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--text-2);
+}
+
+.attention-chat svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.attention-title,
+.attention-device {
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.attention-device {
+  padding-inline-start: 19px;
+  overflow-wrap: anywhere;
+}
+
+.sidebar .sb-needs .attention-item > .chat-more {
+  inset-block: 4px auto;
+  margin-block: 0;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.app-frame.is-mobile .sidebar .sb-needs .attention-item > .chat-row {
+  padding-inline-end: 45px;
 }
 
 /* A picker with nothing chosen yet carries a small chevron, always on

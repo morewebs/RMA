@@ -11,8 +11,8 @@
 //! - **Event** - append-only, per-session, monotonic `seq`; the console renders
 //!   only from events.
 //! - **Decision** - one concept, two kinds (approval | question). The daemon
-//!   never invents resolution events: retiring emits nothing; late answers
-//!   get an explicit error.
+//!   never invents answers. The App can close a decision before its turn
+//!   ends, and a late answer gets an explicit error.
 //! - **Receipt** - request dedup for every mutating call. Crash between
 //!   `accepted` and a terminal state is surfaced as `unknown`; uncertain work
 //!   is never resent.

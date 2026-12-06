@@ -3037,7 +3037,7 @@ async fn delete_session(State(app): State<Arc<App>>, AxumPath(id): AxumPath<Stri
 }
 
 async fn list_sessions(State(app): State<Arc<App>>) -> Response {
-    Json(app.supervisor.sessions()).into_response()
+    Json(app.supervisor.session_index()).into_response()
 }
 
 async fn get_session(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
@@ -3076,6 +3076,9 @@ struct PromptBody {
     /// screenshot, a picked element's picture.
     #[serde(default)]
     attachments: Vec<crate::images::Attachment>,
+    /// A composer send may replace a turn that is waiting for user input.
+    #[serde(default)]
+    dismiss_questions: bool,
 }
 
 fn mentioned(body: &PromptBody) -> Vec<SessionId> {
@@ -3165,9 +3168,8 @@ struct SettingsBody {
     permission_mode: Option<String>,
 }
 
-/// Model, effort, and fast on a chat. A harness that only accepts the
-/// change at process start restarts an idle chat onto the new word. A
-/// turn that is still working answers 409.
+/// Change a chat's model, effort, fast or permission. A permission change
+/// is saved immediately and applies at the next turn boundary.
 async fn post_settings(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
@@ -3416,7 +3418,8 @@ async fn post_steer(
     let pointed = mentioned(&body);
     receipted(&app, body.request_id, &id, |sid| async move {
         sup.note_mentions(&sid, &pointed)?;
-        sup.steer_with(&sid, &body.text, images).await?;
+        sup.steer_with(&sid, &body.text, images, body.dismiss_questions)
+            .await?;
         Ok(json!({"steered": true}))
     })
     .await
@@ -3509,7 +3512,8 @@ async fn post_resume(
 #[derive(Deserialize)]
 struct AnswerBody {
     request_id: String,
-    choice: String,
+    choice: Option<String>,
+    reply: Option<openremote_core::model::QuestionReply>,
 }
 
 async fn post_answer(
@@ -3523,11 +3527,12 @@ async fn post_answer(
     let Some(decision_id) = DecisionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad decision id");
     };
-    match app
-        .supervisor
-        .answer_decision(&decision_id, &body.choice)
-        .await
-    {
+    let answer = match (body.choice, body.reply) {
+        (Some(choice), None) => crate::supervisor::DecisionReply::Choice(choice),
+        (None, Some(reply)) => crate::supervisor::DecisionReply::Question(reply),
+        _ => return error(StatusCode::BAD_REQUEST, "send exactly one decision reply"),
+    };
+    match app.supervisor.answer_decision(&decision_id, answer).await {
         Ok(decision) => {
             let receipt = Receipt {
                 request_id: body.request_id,

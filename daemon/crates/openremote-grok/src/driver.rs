@@ -47,6 +47,12 @@ pub struct Driver {
 }
 
 impl Driver {
+    /// The next print process takes this word on argv. A process already
+    /// running keeps the word it started with.
+    pub fn set_next_permission(&mut self, permission_mode: Option<String>) {
+        self.opts.permission_mode = permission_mode;
+    }
+
     /// A grok session starts as pure configuration - no process until
     /// the first prompt. `Initialized` rides the first prompt's init
     /// frame, so a fresh session honestly shows `starting` until then.

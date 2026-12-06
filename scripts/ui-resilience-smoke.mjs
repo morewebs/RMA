@@ -2,7 +2,7 @@
 // a fixture daemon. Run: node scripts/ui-resilience-smoke.mjs <browser exe>
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -28,6 +28,12 @@ let daemonMode = 'healthy'
 let badReads = 0
 let bundleUnavailable = false
 let phoneProjects = null
+let decisionReads = 0
+let refuseAnswerOnce = false
+let refuseDismissOnce = false
+let refuseQueueEditOnce = false
+let questionDraftPosts = 0
+let questionAnswerPosts = 0
 const server = await createServer({
   configFile: false,
   plugins: [{
@@ -41,6 +47,27 @@ const server = await createServer({
         }
         if (!req.url.startsWith('/__fixture/')) return next()
         req.url = req.url.slice('/__fixture'.length)
+        if (req.method === 'POST' && /\/sessions\/design-review\/(prompts|queue|steer)$/.test(req.url)) {
+          questionDraftPosts += 1
+        }
+        if (refuseDismissOnce && req.method === 'POST' && req.url === '/sessions/design-review/steer') {
+          refuseDismissOnce = false
+          res.writeHead(409, { 'Content-Type': 'application/json' })
+          return res.end('{"error":"Fixture could not dismiss the question"}')
+        }
+        if (req.method === 'GET' && /\/decisions$/.test(req.url)) decisionReads += 1
+        const answeringQuestion = req.method === 'POST' && req.url === '/decisions/preview-question/answer'
+        if (answeringQuestion) questionAnswerPosts += 1
+        if (refuseAnswerOnce && answeringQuestion) {
+          refuseAnswerOnce = false
+          res.writeHead(409, { 'Content-Type': 'application/json' })
+          return res.end('{"error":"Fixture answer did not reach the App"}')
+        }
+        if (refuseQueueEditOnce && req.method === 'POST' && req.url === '/sessions/design-review/queue/preview-queue/remove') {
+          refuseQueueEditOnce = false
+          res.writeHead(409, { 'Content-Type': 'application/json' })
+          return res.end('{"error":"Fixture queued message was not removed"}')
+        }
         if (phoneProjects && req.method === 'GET') {
           const json = (body, status = 200) => {
             res.writeHead(status, { 'Content-Type': 'application/json' })
@@ -109,6 +136,23 @@ const server = await createServer({
     // Deliberately crash a shell outside its pane guards. There is no fault
     // switch in either shipped entry point.
     transform(source, id) {
+      if (id.endsWith('/Sidebar.jsx')) {
+        return source.replace(
+          '  const renderChatItem = (row, workerCount, open, group, attention) => (',
+          '  const renderChatItem = (row, workerCount, open, group, attention) => (' +
+          "new URLSearchParams(location.search).has('rowFault') && row.id === 'design-review'" +
+          " ? (() => { throw new Error('Fixture row render failed') })() :"
+        )
+      }
+      if (id.endsWith('/ChatView.jsx')) {
+        return source.replace('  const drawRailItem = (item) => {', '  const drawRailItem = (item) => {' +
+          "if (new URLSearchParams(location.search).has('messageFault') && item.kind === 'message' && item.role === 'user')" +
+          " throw new Error('Fixture message render failed');")
+      }
+      if (id.endsWith('/ContextRing.jsx')) {
+        // The test replaces the component import, not its inputs.
+        return "export default function ContextRing() { if (new URLSearchParams(location.search).has('composerFault')) { window.fixtureWidgetFailed = true; throw new Error('Fixture composer widget failed') }; return null }"
+      }
       if (id.endsWith('/NewChat.jsx')) {
         return source.replace('export default function NewChat(', 'function NewChat(') + `
           export default function FixtureChat(props) {
@@ -248,6 +292,250 @@ try {
     } finally {
       await send('Emulation.clearDeviceMetricsOverride')
     }
+  })
+  const resetPreview = (scenario) => fetch(`${origin}/__fixture/__preview/reset`, {
+    method: 'POST', body: JSON.stringify({ scenario }),
+  })
+  await check('Needs you distinguishes questions and approvals without separate decision reads', async () => {
+    assert.equal((await resetPreview('attention')).status, 200)
+    const shot = async (name) => {
+      const dir = process.env.OPENREMOTE_ATTENTION_SCREENSHOTS
+      if (!dir) return
+      const { data } = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+      await writeFile(join(dir, `openremote-attention-${name}.png`), Buffer.from(data, 'base64'))
+    }
+    try {
+      await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 850, deviceScaleFactor: 1, mobile: false })
+      decisionReads = 0
+      await navigate('/', '#new')
+      await wait("document.querySelectorAll('.sb-needs [data-chat-row]').length === 2")
+      assert.deepEqual(await evalPage("[...document.querySelectorAll('.sb-needs [data-chat-row]')].map(el => el.dataset.chatRow)"),
+        ['design-review', 'navigation'])
+      assert.deepEqual(await evalPage("[...document.querySelectorAll('.attention-prompt')].map(el => el.textContent)"),
+        ['Which storage should the first version use?', 'Review the requested action'])
+      assert.equal(await evalPage("document.querySelector('.attention-more-count [aria-hidden]').textContent"), '+1')
+      assert.equal(await evalPage("document.querySelectorAll('[data-chat-row=design-review]').length"), 1)
+      assert.equal(await evalPage("document.querySelector('[data-project-id=openremote] .sb-project-empty').textContent"),
+        'Waiting chats are shown in Needs you.')
+      assert.equal(await evalPage(`[...document.querySelectorAll('.attention-prompt, .attention-title')].every(el =>
+        el.scrollHeight <= el.clientHeight + 1)`), true, 'the question and title fit in the compact sidebar')
+      assert.equal(decisionReads, 0, 'the sidebar needed only the sessions response')
+      await shot('desktop')
+      await evalPage("document.querySelector('[aria-label=\"Search projects and chats\"]').focus()")
+      await send('Input.insertText', { text: 'an unrelated search' })
+      await wait("document.querySelector('[aria-label=\"Search projects and chats\"]').value === 'an unrelated search'")
+      assert.equal(await evalPage("document.querySelectorAll('.attention-item').length"), 2)
+      await evalPage("document.querySelector('.search-clear').click(); document.querySelector('.attention-item [data-chat-row]').focus()")
+      const key = async (key, vk, text) => {
+        const params = { key, code: key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }
+        await send('Input.dispatchKeyEvent', { ...params, type: 'keyDown', text })
+        await send('Input.dispatchKeyEvent', { ...params, type: 'keyUp' })
+      }
+      await key('ArrowDown', 40)
+      assert.equal(await evalPage("document.activeElement.dataset.chatRow"), 'navigation')
+      await key('ArrowUp', 38)
+      assert.equal(await evalPage("document.activeElement.dataset.chatRow"), 'design-review')
+      await key('Enter', 13, '\r')
+      await wait("location.hash === '#design-review'", 'Enter opens the waiting chat')
+      await wait(visible('.cv-question-form'), 'the full question is visible in the open chat')
+      assert.equal(await evalPage("document.querySelector('[data-chat-row=design-review]').getAttribute('aria-current')"), 'page')
+      await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+      await wait("innerWidth === 390 && document.querySelector('.sidebar')?.classList.contains('collapsed')")
+      await evalPage("document.querySelector('.tb-toggle[title^=\"Expand sidebar\"]').click()")
+      await wait("document.querySelector('.sidebar')?.getBoundingClientRect().left > -0.5",
+        'the narrow sidebar finished sliding into place')
+      assert.equal(await evalPage(`[...document.querySelectorAll('.attention-content')].every(el =>
+        el.scrollWidth <= el.clientWidth)`), true, 'the narrow sidebar keeps the content inside the row')
+      await shot('narrow')
+    } finally {
+      await send('Emulation.clearDeviceMetricsOverride')
+      await resetPreview('default')
+    }
+  })
+  await check('questions retry and reopen as history; Send dismisses them and sends now', async () => {
+    const resetQuestions = resetPreview
+    const shot = async (name) => {
+      const dir = process.env.OPENREMOTE_QUESTION_SCREENSHOTS
+      if (!dir) return
+      const { data } = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+      await writeFile(join(dir, `openremote-question-${name}.png`), Buffer.from(data, 'base64'))
+    }
+    assert.equal((await resetQuestions('questions')).status, 200)
+    const chatRow = "[...document.querySelectorAll('.chat-row')].find(el => el.textContent.includes('Polish the chat composer'))"
+    const openQuestionChat = async () => {
+      await navigate('/')
+      await wait("Boolean(" + chatRow + ")")
+      await evalPage("(" + chatRow + ").click()")
+    }
+    try {
+      questionDraftPosts = 0
+      questionAnswerPosts = 0
+      await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false })
+      await openQuestionChat()
+      await wait(visible('.cv-question-form'))
+      await wait(`(() => {
+        const prompt = document.querySelector('.cv-question legend').getBoundingClientRect()
+        const pane = document.querySelector('.cv-scroll').getBoundingClientRect()
+        return prompt.top >= pane.top && prompt.bottom <= pane.bottom
+      })()`, 'the first question is visible without scrolling back')
+      assert.equal(await evalPage("document.querySelectorAll('.cv-question input[type=radio]').length"), 3)
+      assert.equal(await evalPage("document.querySelector('.cv-question-submit').textContent"), 'Next')
+      assert.equal(await evalPage("document.querySelector('.cv-question-progress').textContent"), 'Question 1 of 2')
+      assert.equal(await evalPage("document.querySelectorAll('.cv-question input[type=checkbox]').length"), 0)
+      assert.equal(await evalPage("document.querySelector('.cv-question-submit').disabled"), true)
+      assert.equal(await evalPage("document.querySelector('.cv-queue-steer').disabled"), true)
+      assert.equal(await evalPage("Array.from(document.querySelectorAll('button')).some(button => button.textContent.trim() === 'Go to question')"), false)
+      const scrollToCard = () => evalPage("document.querySelector('.cv-question').scrollIntoView({ block: 'start' })")
+      await scrollToCard()
+      await shot('live')
+      await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 844, deviceScaleFactor: 1, mobile: false })
+      await wait("innerWidth === 375")
+      await scrollToCard()
+      assert.equal(await evalPage("document.querySelector('.cv-question').scrollWidth <= document.querySelector('.cv-question').clientWidth"), true)
+      assert.equal(await evalPage(`document.querySelector('.cv-question-submit').getBoundingClientRect().bottom
+        <= document.querySelector('.cv-scroll').getBoundingClientRect().bottom`), true)
+      await shot('narrow')
+      await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false })
+      await evalPage("document.querySelector('.cv-composer textarea').focus()")
+      await send('Input.insertText', { text: 'This is a draft' })
+      refuseQueueEditOnce = true
+      await evalPage("document.querySelector('[aria-label=\"Edit queued message\"]').click()")
+      await wait("document.querySelector('.cv-composer')?.textContent.includes('Fixture queued message was not removed')")
+      assert.equal(await evalPage(visible('.cv-queue-row')), true)
+      assert.equal(await evalPage("document.querySelector('.cv-composer textarea').value.trim()"), 'This is a draft')
+      await evalPage("document.querySelectorAll('.cv-question input[type=radio]')[2].click()")
+      await wait(visible('.cv-question-custom'))
+      await evalPage("document.querySelector('.cv-question-custom').focus()")
+      await send('Input.insertText', { text: 'A database, with replication' })
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 2 })
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 2 })
+      await wait("document.querySelector('.cv-question-progress')?.textContent === 'Question 2 of 2'")
+      assert.equal(questionAnswerPosts, 0, 'Next never sends a partial answer')
+      assert.equal(await evalPage("document.activeElement.matches('.cv-question legend')"), true)
+      assert.equal(await evalPage("document.querySelector('.cv-question-submit').textContent"), 'Send answers')
+      assert.equal(await evalPage("document.querySelector('.cv-question-submit').disabled"), true)
+      assert.equal(await evalPage("document.querySelectorAll('.cv-question input[type=checkbox]').length"), 3)
+      await evalPage("document.querySelectorAll('.cv-question input[type=checkbox]')[0].click(); document.querySelectorAll('.cv-question input[type=checkbox]')[1].click()")
+      await shot('final-step')
+      await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 844, deviceScaleFactor: 1, mobile: false })
+      await wait("innerWidth === 375")
+      await scrollToCard()
+      assert.equal(await evalPage(`(() => {
+        const card = document.querySelector('.cv-question')
+        const back = card.querySelector('.cv-question-back').getBoundingClientRect()
+        const send = card.querySelector('.cv-question-submit').getBoundingClientRect()
+        return card.scrollWidth <= card.clientWidth && back.top === send.top
+          && send.bottom <= document.querySelector('.cv-scroll').getBoundingClientRect().bottom
+      })()`), true, 'the final actions fit side by side above the composer')
+      await shot('narrow-final')
+      await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false })
+      await evalPage("document.querySelector('.cv-question-back').click()")
+      await wait(visible('.cv-question-custom'))
+      assert.equal(await evalPage("document.querySelector('.cv-question-custom').value"), 'A database, with replication')
+      await evalPage("document.querySelector('.cv-question-submit').click()")
+      await wait("document.querySelectorAll('.cv-question input[type=checkbox]:checked').length === 2")
+      await evalPage("[...document.querySelectorAll('.chat-row')].find(el => el.textContent.includes('Simplify navigation')).click()")
+      await wait("!document.querySelector('.cv-question-form')")
+      await evalPage("(" + chatRow + ").click()")
+      await wait("document.querySelector('.cv-question-progress')?.textContent === 'Question 2 of 2'")
+      assert.equal(await evalPage("document.querySelectorAll('.cv-question input[type=checkbox]:checked').length"), 2)
+      refuseAnswerOnce = true
+      await evalPage("document.querySelector('.cv-question-submit').click()")
+      await wait("document.querySelector('.cv-question-error')?.textContent.includes('Fixture answer')")
+      assert.equal(await evalPage("document.querySelectorAll('.cv-question input[type=checkbox]:checked').length"), 2)
+      await evalPage("document.querySelector('.cv-question-submit').focus()")
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 2 })
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 2 })
+      await wait("document.querySelector('.cv-question-history summary')?.textContent.includes('Answered')")
+      assert.equal(questionAnswerPosts, 2, 'one final request and one retry')
+      await wait("!document.querySelector('.attention-item [data-chat-row=design-review]')")
+      assert.equal(await evalPage("document.querySelector('.cv-composer textarea').value.trim()"), 'This is a draft')
+      assert.equal(questionDraftPosts, 0)
+      await openQuestionChat()
+      await wait(visible('.cv-question-history summary'))
+      assert.equal(await evalPage("document.querySelector('.cv-question-history').open"), false)
+      await shot('history')
+      await evalPage("document.querySelector('.cv-question-history summary').click()")
+      await wait(visible('.cv-question-record'))
+      assert.equal(await evalPage("[...document.querySelectorAll('.cv-question-answer')].map(el => el.textContent).join('|')"), 'A database, with replication|Daily backups, Export')
+      await evalPage("document.querySelector('[aria-label=\"Edit queued message\"]').click()")
+      await wait("!document.querySelector('.cv-queue-row') && document.querySelector('.cv-composer textarea').value.startsWith('Already queued before the question')")
+
+      await resetQuestions('questions')
+      await openQuestionChat()
+      await wait(visible('.cv-question-form'))
+      const button = "document.querySelector('.cv-question-reply')"
+      await evalPage(`(() => {
+        const input = document.querySelector('.cv-composer textarea')
+        input.focus()
+        input.select()
+      })()`)
+      await send('Input.insertText', { text: 'Use the database already running on this machine.' })
+      await wait(`Boolean((${button}) && !(${button}).disabled)`)
+      await evalPage(`(${button}).click()`)
+      await wait("document.querySelector('.cv-question-history summary')?.textContent.includes('Replied')")
+      await wait("document.querySelector('.cv-composer textarea').value === ''")
+      assert.equal(questionDraftPosts, 0, 'a reply is not a prompt, a steer, or a queued message')
+
+      for (const [index, modifiers] of [null, 0, 2].entries()) {
+        await resetQuestions('questions')
+        await openQuestionChat()
+        await wait(visible('.cv-question-form'))
+        const message = `Send now ${index + 1} while the App waits`
+        await evalPage("document.querySelector('.cv-composer textarea').focus()")
+        await send('Input.insertText', { text: message })
+        await wait("Boolean(document.querySelector('[aria-label=\"Send message\"]:enabled'))")
+        if (modifiers === null) {
+          refuseDismissOnce = true
+          await evalPage("document.querySelector('[aria-label=\"Send message\"]').click()")
+          await wait("document.querySelector('.cv-composer')?.textContent.includes('Fixture could not dismiss the question')")
+          assert.equal(await evalPage(visible('.cv-question-form')), true)
+          assert.equal(await evalPage("document.querySelector('.cv-composer textarea').value"), message)
+          await evalPage("document.querySelector('[aria-label=\"Send message\"]').click()")
+        } else {
+          await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers })
+          await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers })
+        }
+        await wait(`!document.querySelector('.cv-question-form') && document.querySelector('.cv-thread').textContent.includes(${JSON.stringify(message)})`)
+        await wait("document.querySelector('.cv-composer textarea').value === ''")
+        assert.equal(await evalPage("document.querySelectorAll('.cv-queue-row').length"), 1, 'only the pre-existing message is queued')
+        assert.equal(questionAnswerPosts, 3, 'only the earlier answer, retry, and explicit draft reply reach the question endpoint')
+      }
+      assert.equal(questionDraftPosts, 4, 'each Send and its deliberate retry reach the message endpoint once')
+    } finally {
+      await send('Emulation.clearDeviceMetricsOverride')
+      await resetQuestions('default')
+      refuseAnswerOnce = false
+      refuseDismissOnce = false
+      refuseQueueEditOnce = false
+    }
+  })
+  await check('a broken sidebar row leaves navigation and the other chats intact', async () => {
+    await navigate('/', '', '&rowFault=1')
+    await wait("document.querySelector('.sidebar')?.textContent.includes('Simplify navigation') && [...document.querySelectorAll('.chat-row')].some(el => el.textContent === 'Open chat')")
+    assert.equal(await evalPage(workspace), true)
+    assert.equal(await evalPage(recovery), false)
+  })
+
+  await check('a broken transcript item leaves its sibling messages and composer intact', async () => {
+    await navigate('/', '', '&messageFault=1')
+    const chatRow = "[...document.querySelectorAll('.chat-row')].find(el => el.textContent.includes('Polish the chat composer'))"
+    await wait("Boolean(" + chatRow + ")")
+    await evalPage("(" + chatRow + ").click()")
+    await wait("document.querySelector('.cv-thread .vb-component')?.textContent.includes('Transcript item unavailable')")
+    assert.equal(await evalPage("document.querySelector('.cv-thread').textContent.includes('sample conversation data')"), true)
+    assert.equal(await evalPage(visible('.cv-composer textarea')), true)
+    assert.equal(await evalPage(workspace), true)
+  })
+
+  await check('a broken composer widget leaves the composer, transcript and sidebar intact', async () => {
+    await navigate('/', '', '&composerFault=1')
+    const chatRow = "[...document.querySelectorAll('.chat-row')].find(el => el.textContent.includes('Polish the chat composer'))"
+    await wait("Boolean(" + chatRow + ")")
+    await evalPage("(" + chatRow + ").click()")
+    await wait("Boolean(window.fixtureWidgetFailed && document.querySelector('.cv-composer textarea'))")
+    assert.equal(await evalPage("document.querySelector('.cv-thread').textContent.includes('sample conversation data')"), true)
+    assert.equal(await evalPage(workspace), true)
   })
   await check('a malformed session poll does not discard the working workspace or its last good list', async () => {
     await navigate('/')

@@ -41,7 +41,10 @@ pub fn main_opencode() {
         }
     };
     let port = listener.local_addr().expect("local addr").port();
-    if server.scenario == "images-v2" {
+    if matches!(
+        server.scenario.as_str(),
+        "images-v2" | "retry-v2" | "question-form"
+    ) {
         println!("server listening on http://127.0.0.1:{port}");
     } else {
         println!("opencode server listening on http://127.0.0.1:{port}");
@@ -93,7 +96,9 @@ impl Server {
                 }
                 ("POST", p) if p.ends_with("/prompt") => {
                     let session = session_of(p);
-                    let text = if self.scenario == "images-v2" {
+                    let text = if self.scenario == "question-form" {
+                        body.get("text")
+                    } else if matches!(self.scenario.as_str(), "images-v2" | "retry-v2") {
                         std::fs::write("fixture-opencode-input", body.to_string())?;
                         let model = self.model.lock().unwrap().clone();
                         // Only the exact provider/model pair can deliver pictures.
@@ -132,13 +137,21 @@ impl Server {
                 ("POST", p) if p.ends_with("/interrupt") => {
                     let session = session_of(p);
                     respond_json(&mut stream, 200, json!({}))?;
-                    self.broadcast(json!({
-                        "id": evt(), "type": "session.next.step.ended",
-                        "properties": {"sessionID": session, "finish": "aborted"}
-                    }));
+                    if self.scenario == "question-form" {
+                        self.broadcast(json!({
+                            "id": evt(), "type": "session.execution.interrupted",
+                            "data": {"sessionID": session}
+                        }));
+                    } else {
+                        self.broadcast(json!({
+                            "id": evt(), "type": "session.next.step.ended",
+                            "properties": {"sessionID": session, "finish": "aborted"}
+                        }));
+                    }
                     // Wake any parked turn: the abort already ended it.
                     self.resolve_pending("permission", "interrupted".into());
                     self.resolve_pending("question", "interrupted".into());
+                    self.resolve_pending("form", "interrupted".into());
                 }
                 ("POST", p) if p.contains("/permission/") && p.ends_with("/reply") => {
                     let choice = body
@@ -157,6 +170,10 @@ impl Server {
                         .to_string();
                     respond_json(&mut stream, 200, json!({}))?;
                     self.resolve_pending("question", choice);
+                }
+                ("POST", p) if p.contains("/form/") && p.ends_with("/reply") => {
+                    respond_json(&mut stream, 200, json!({}))?;
+                    self.resolve_pending("form", body["answer"].to_string());
                 }
                 ("GET", "/api/event") => {
                     let (tx, rx) = channel::<Value>();
@@ -178,6 +195,24 @@ impl Server {
             "properties": {"sessionID": session, "delta": "work"}
         }));
         match self.scenario.as_str() {
+            "retry-v2" => {
+                self.broadcast(json!({
+                    "id": evt(), "type": "session.step.failed",
+                    "data": {"sessionID": session, "error": {"message": "ECONNRESET"}}
+                }));
+                self.broadcast(json!({
+                    "id": evt(), "type": "session.next.text.ended",
+                    "properties": {"sessionID": session, "text": "Recovered after retry"}
+                }));
+                self.broadcast(json!({
+                    "id": evt(), "type": "session.execution.succeeded",
+                    "data": {"sessionID": session}
+                }));
+            }
+            "images-v2" => self.broadcast(json!({
+                "id": evt(), "type": "session.execution.succeeded",
+                "data": {"sessionID": session}
+            })),
             "ask" => {
                 self.broadcast(json!({
                     "id": evt(), "type": "permission.v2.asked",
@@ -227,6 +262,27 @@ impl Server {
                     "properties": {"sessionID": session, "finish": "stop"}
                 }));
             }
+            "question-form" if text == "ask about the deployment" => {
+                let (tx, rx) = channel::<String>();
+                *self.pending.lock().unwrap() = Some(("form".into(), tx));
+                self.broadcast(json!({
+                    "id": evt(), "type": "form.created",
+                    "data": {"form": {"id": "form_fixture", "sessionID": session, "title": "Questions", "fields": [
+                        {"key": "hosting", "type": "string", "title": "Where should this run?", "required": true,
+                            "options": [{"value": "managed", "label": "Managed hosting"}]},
+                        {"key": "features", "type": "multiselect", "title": "What should it include?", "required": true,
+                            "options": [{"value": "backup", "label": "Daily backups"}, {"value": "export", "label": "Export"}]}
+                    ]}}
+                }));
+                let answer = rx
+                    .recv_timeout(std::time::Duration::from_secs(30))
+                    .unwrap_or_default();
+                if answer == "interrupted" {
+                    return;
+                }
+                self.finish(session, &answer, true);
+            }
+            "question-form" => self.finish(session, text, true),
             // A provider failure: step.failed ends the turn on its own -
             // no step.ended follows (the real CLI's shape, observed live).
             "fail" => {
@@ -267,6 +323,17 @@ impl Server {
         } else {
             format!("rejected: {text}")
         };
+        if self.scenario == "question-form" {
+            self.broadcast(json!({
+                "id": evt(), "type": "session.text.ended",
+                "data": {"sessionID": session, "text": note}
+            }));
+            self.broadcast(json!({
+                "id": evt(), "type": "session.execution.succeeded",
+                "data": {"sessionID": session}
+            }));
+            return;
+        }
         self.broadcast(json!({
             "id": evt(), "type": "session.next.text.ended",
             "properties": {"sessionID": session, "text": note}

@@ -1,3 +1,4 @@
+import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Archive,
@@ -33,10 +34,11 @@ import {
   X,
 } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
+import AttentionRowContent from './AttentionRowContent.jsx'
 import SidebarFooter from './SidebarFooter.jsx'
 import { useConsole } from './state/console.jsx'
 import { chatStatus } from './state/reducer.js'
-import { attentionTitle, needsYou } from './needs-you.js'
+import { attentionForSession, attentionTitle, needsYou } from './needs-you.js'
 import { duplicatedNames, folderless, heldStates, projectFor, projectIndex, projectLine, projectName, projectWorkspace, sections, unreadProjects, waitingProjects } from './projects.js'
 import { activeSessions } from './archive.js'
 import { deviceName, machinePickerItems, sessionsForMode, signedIn } from './cloud.js'
@@ -50,7 +52,6 @@ import { dropMoves } from './move-chat.js'
 import './move.css'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import { listHasUnread, loadSeen, markSeen, recordSeen, seedSeen, storeSeen, unreadIds } from './unread.js'
-import { lineFor, missingLines, pruneLines, questionKey, questionLine, rememberLine, wantedKeys } from './question-line.js'
 import { HarnessMark } from './brand-marks.jsx'
 import ContextMenu from './ContextMenu.jsx'
 import DeleteChatModal from './DeleteChatModal.jsx'
@@ -59,7 +60,7 @@ import { chatTitle } from './shape.js'
 import { RECONNECTING } from './pane-header.js'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { errorCopy } from './error-copy.js'
-import { CHATS_PAGE, PROJECT_PAGE, arrangeChatRows, chatDropIntent, loadChatOrders, loadPins, moreHint, placePin, planList, reorderChatRows, splitPinnedRows, storeChatOrders, storePins, togglePin } from './sidebar-list.js'
+import { CHATS_PAGE, PROJECT_PAGE, arrangeChatRows, chatDropIntent, loadChatOrders, loadPins, moreHint, placePin, planList, relocatedChatsLine, reorderChatRows, splitPinnedRows, storeChatOrders, storePins, togglePin } from './sidebar-list.js'
 import { usePrivacyMode } from './privacy.js'
 import { useHint, useShortcut } from './keyboard.jsx'
 import { rolledStatus } from './team.js'
@@ -167,7 +168,7 @@ export default function Sidebar({
 }) {
   const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, capabilities, removeProject, archived, setChatArchived, deleteChat, api, reconnecting } = useConsole()
   const phone = usePhoneLayout()
-  const phoneCloud = isMobile && !web && mode === 'cloud'
+  const phoneCloud = !teamsActive && isMobile && !web && mode === 'cloud'
   const phoneMachines = useMemo(() => {
     if (!phoneCloud || !signedIn(cloud)) return NO_MACHINES
     // Keep group order stable when a computer reconnects.
@@ -182,11 +183,11 @@ export default function Sidebar({
     accountId: phoneCloud && signedIn(cloud) ? cloud.account?.id : null,
     enabled: open && connection.state === 'connected',
   })
-  const projects = useMemo(() => phoneCloud ? catalogs.flatMap(catalog => catalog.projects ?? []) : localProjects,
-    [phoneCloud, catalogs, localProjects])
-  const projectsAnswered = phoneCloud
+  const projects = useMemo(() => teamsActive ? [] : phoneCloud ? catalogs.flatMap(catalog => catalog.projects ?? []) : localProjects,
+    [teamsActive, phoneCloud, catalogs, localProjects])
+  const projectsAnswered = teamsActive || (phoneCloud
     ? catalogs.length > 0 && catalogs.every(catalog => catalog.projects)
-    : localProjectsAnswered
+    : localProjectsAnswered)
   let phoneProjectNotice = null
   if (phoneCloud) {
     if (!signedIn(cloud)) {
@@ -216,7 +217,7 @@ export default function Sidebar({
   // project's chats.
   const pluginHost = usePlugins()
   const contextProject = frontProject(active, { sessions, projects: localProjects, viewInfo: pluginHost?.viewInfo })
-  const pluginViews = pluginHost?.viewsFor(contextProject) ?? []
+  const pluginViews = teamsActive ? [] : pluginHost?.viewsFor(contextProject) ?? []
   const privacy = usePrivacyMode()
   const [query, setQuery] = useState('')
   const [projectFilter, setProjectFilter] = useState(null)
@@ -306,20 +307,22 @@ export default function Sidebar({
   // Local: everything that runs on this computer. Cloud: every synced chat,
   // named by the device it runs on when that isn't this one.
   const rows = useMemo(() => {
+    if (teamsActive) return []
     return sessionsForMode(activeSessions(sessions, archived), mode, thisDevice).map((session) => {
       const elsewhere = session.executor && session.executor !== thisDevice
       const device = elsewhere ? (devices ?? []).find((d) => d.id === session.executor) : null
       // A chat on screen has a live status from its own stream; every chat has
       // the poll's. They are kept apart because the dot shows the live one and
       // the waiting rule needs to know which it is reading (needs-you.js).
-      const liveStatus = chats[session.id]?.status ?? null
+      const live = chats[session.id]
+      const liveStatus = live?.status ?? null
       return {
         id: session.id,
         title: shownTitle(
           renamedTitles[session.id],
           // The live stream's title when it has one, else the poll's, and the
           // console's one word for "nothing yet" (shape.js) when neither does.
-          chatTitle({ title: chats[session.id]?.title ?? session.title }),
+          chatTitle({ title: live?.title ?? session.title }),
         ),
         // A chat nobody has opened here still shows what the poll knows, so a
         // chat running in the background brightens like an open one. A copy
@@ -327,6 +330,7 @@ export default function Sidebar({
         status: liveStatus ?? (elsewhere && !device?.online ? 'idle' : chatStatus(session.status) ?? 'idle'),
         liveStatus,
         polledStatus: chatStatus(session.status),
+        attention: attentionForSession(session, live),
         harness: session.harness,
         workspace: session.workspace ?? null,
         updatedAt: session.updated_at ?? 0,
@@ -342,7 +346,7 @@ export default function Sidebar({
         spawnedAt: session.parent?.spawned_at ?? 0,
       }
     })
-  }, [sessions, archived, chats, mode, devices, thisDevice, renamedTitles, phoneCloud])
+  }, [teamsActive, sessions, archived, chats, mode, devices, thisDevice, renamedTitles, phoneCloud])
 
   const placeOf = useGitPlaces(web ? null : api, rows.filter((row) => !row.device).map((row) => row.workspace))
   const orderedProjects = useMemo(() => {
@@ -356,8 +360,8 @@ export default function Sidebar({
   const searching = Boolean(query.trim() || projectFilter)
   const filterProject = (projects ?? []).find(p => p.id === projectFilter)
   useEffect(() => {
-    if (projectsAnswered && projectFilter && !filterProject) setProjectFilter(null)
-  }, [projectsAnswered, projectFilter, filterProject])
+    if (!teamsActive && projectsAnswered && projectFilter && !filterProject) setProjectFilter(null)
+  }, [teamsActive, projectsAnswered, projectFilter, filterProject])
 
   // The chats that are blocked on a person, oldest wait first. This group
   // ignores the search field on purpose: a search narrows the lists below, and
@@ -373,59 +377,6 @@ export default function Sidebar({
   // the archive button stays a pointer shortcut (Mod+Shift+A and the palette
   // already own archiving from the keyboard).
   const [rovingId, setRovingId] = useState(null)
-  // What each waiting chat is holding, one line each, read once per question.
-  // There is no clock here of its own: the sessions beat is the only thing
-  // that changes `needs`, an answer is cached under the stamp it was read at,
-  // and a chat that stops waiting is dropped, so a steady state reads
-  // nothing. The line is a summary only - see the row below for the rule.
-  const [questions, setQuestions] = useState({})
-  const questionsRef = useRef(questions)
-  questionsRef.current = questions
-  const waitingKey = needs.chats.map((c) => questionKey(c.id, c.updatedAt)).join('|')
-  useEffect(() => {
-    if (!needs.chats.length) {
-      if (Object.keys(questionsRef.current).length) setQuestions({})
-      return undefined
-    }
-    const kept = pruneLines(questionsRef.current, wantedKeys(needs.chats))
-    if (Object.keys(kept).length !== Object.keys(questionsRef.current).length) {
-      questionsRef.current = kept
-      setQuestions(kept)
-    }
-    const missing = missingLines(kept, needs.chats)
-    if (!missing.length) return undefined
-    let cancelled = false
-    ;(async () => {
-      // Every new question in one pass: the asks go out together and the lines
-      // settle together, so three waiting chats cost one wait rather than
-      // three, and the stamp that started the pass arrives complete instead of
-      // re-entering between rows. Each ask owns its failure, so one chat whose
-      // decisions cannot be read leaves its line empty and the others land.
-      const asked = await Promise.all(
-        missing.map(async (row) => {
-          try {
-            return { row, line: questionLine(await api.decisions(row.id)) }
-          } catch {
-            // A chat whose decisions cannot be read shows no line rather than
-            // an error in the sidebar: the group already says it is waiting.
-            return { row, line: null }
-          }
-        }),
-      )
-      if (cancelled) return
-      let cache = { ...kept }
-      for (const { row, line } of asked) {
-        // Kept even when null, so a failed or empty read is not retried on
-        // every beat; only a new question (a new stamp) asks again.
-        cache = rememberLine(cache, questionKey(row.id, row.updatedAt), line)
-      }
-      setQuestions({ ...cache })
-    })()
-    return () => {
-      cancelled = true
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waitingKey, api])
 
   // The two sections: registered projects with their chats, then the flat
   // Chats list - every chat that belongs to no project. A waiting chat is in
@@ -626,14 +577,14 @@ export default function Sidebar({
   // fold a different project that takes the same id later.
   useEffect(() => {
     // On the phone a missing catalog can mean an unavailable machine, not a deletion.
-    if (phoneCloud) return
+    if (teamsActive || phoneCloud) return
     setCollapsed((current) => {
       const kept = pruneCollapsedProjects(current, projects, projectsAnswered)
       if (kept === current) return current
       storeCollapsed(kept)
       return kept
     })
-  }, [projects, projectsAnswered, phoneCloud])
+  }, [projects, projectsAnswered, phoneCloud, teamsActive])
 
   // The keyboard's walk through the list goes in the order it reads: the
   // chats that need the user first, then pins, each open project's chats,
@@ -1030,7 +981,7 @@ export default function Sidebar({
   // A drop on a project head (or the Chats title, for none): the row being
   // dragged moves there, asked first, when it is a chat this computer runs
   // and it is not already there.
-  const canDropIntoProject = (e, project) => !web && !phoneCloud && projectsAnswered && (!project || !folderless(project)) &&
+  const canDropIntoProject = (e, project) => !teamsActive && !web && !phoneCloud && projectsAnswered && (!project || !folderless(project)) &&
     acceptsChatDrop(e.dataTransfer?.types) && draggedRow && dropMoves(projects, draggedRow, project, move.accessOf(draggedRow))
   const dropTarget = (project, key) => ({
     onDragOver: (e) => {
@@ -1309,10 +1260,17 @@ export default function Sidebar({
     setMenu({ anchor, chatId: row.id, items: menuItems(row, { x: rect.left, y: rect.bottom }) })
   }
 
-  const chatItem = (row, workerCount, open, group) => (
+  const chatItem = (row, workerCount, open, group, attention = false) => (
+    <ComponentBoundary key={row.id} label="Chat row"
+      fallback={<button type="button" className="chat-row" onClick={() => onSelect(row.id)}>Open chat</button>}>
+      <RenderPart render={() => renderChatItem(row, workerCount, open, group, attention)} />
+    </ComponentBoundary>
+  )
+
+  const renderChatItem = (row, workerCount, open, group, attention) => (
     <div
       key={row.id}
-      className={`chat-item${workerCount > 0 ? ' chat-item--lead' : ''}`}
+      className={`chat-item${attention ? ' attention-item' : ''}${workerCount > 0 ? ' chat-item--lead' : ''}`}
       data-menu-open={menu?.chatId === row.id ? 'true' : undefined}
       data-insertion={!workerCount && rowDrop?.id === row.id ? rowDrop.side : undefined}
       data-dragging={dragging?.id === row.id ? 'true' : undefined}
@@ -1351,7 +1309,7 @@ export default function Sidebar({
       <button
         className={`chat-row${row.id === active && !searchOn ? ' active' : ''}`}
         // A lead's status speaks for its team too, folded or not.
-        data-status={workerCount > 0 ? rolled(row) : row.status}
+        data-status={attention ? 'waiting' : workerCount > 0 ? rolled(row) : row.status}
         // The quiet mark: one white-alpha tint step,
         // not a colour and not a number. The status column keeps its own
         // language, so "not read" and "waiting" cannot be mistaken.
@@ -1365,6 +1323,7 @@ export default function Sidebar({
         // to the ends, and Enter is the button's own.
         data-chat-row={row.id}
         tabIndex={rovingRow === row.id ? 0 : -1}
+        aria-current={row.id === active ? 'page' : undefined}
         aria-keyshortcuts="Shift+F10"
         onFocus={() => {
           setRovingId(row.id)
@@ -1387,42 +1346,42 @@ export default function Sidebar({
         }}
         onClick={() => onSelect(row.id)}
       >
-        {row.harness && <HarnessMark harness={row.harness} size={phone ? 20 : 15} />}
-        <div className="chat-titles">
-          <div className="chat-title-line">
-            <span className="chat-title pv" onDoubleClick={renameOnDoubleClick(row.id)}>{row.title}</span>
-            {mode === 'local' && row.synced && (
-              // The mark describes the sync setting, not a confirmed delivery.
-              <Cloud size={11} className="chat-synced" aria-label="Syncs to your devices" />
+        {attention ? <AttentionRowContent
+          row={row}
+          pinned={pins.includes(row.id)}
+          synced={mode === 'local' && row.synced}
+          onRename={renameOnDoubleClick(row.id)}
+        /> : <>
+          {row.harness && <HarnessMark harness={row.harness} size={phone ? 20 : 15} />}
+          <div className="chat-titles">
+            <div className="chat-title-line">
+              <span className="chat-title pv" onDoubleClick={renameOnDoubleClick(row.id)}>{row.title}</span>
+              {mode === 'local' && row.synced && (
+                // The mark describes the sync setting, not a confirmed delivery.
+                <Cloud size={11} className="chat-synced" aria-label="Syncs to your devices" />
+              )}
+              {pins.includes(row.id) && (
+                <span className="chat-pin" title="Pinned" aria-label="Pinned">
+                  <PushPin size={11} weight="fill" />
+                </span>
+              )}
+            </div>
+            {group === PINNED && !row.device && folders.has(projectWorkspace(row)) && (
+              <span className="chat-project-name pv" title={row.workspace}>{projectName(folders.get(projectWorkspace(row)))}</span>
             )}
-            {pins.includes(row.id) && (
-              <span className="chat-pin" title="Pinned" aria-label="Pinned">
-                <PushPin size={11} weight="fill" />
-              </span>
-            )}
+            {(() => {
+              const place = !row.device && row.workspace ? placeWords(placeOf(row.workspace)) : null
+              return place?.worktree ? (
+                <span className="chat-branch-name pv" title={place.title}>
+                  <GitBranch size={10} aria-hidden="true" /> {place.branch}
+                </span>
+              ) : null
+            })()}
           </div>
-          {/* What the harness is holding, one line, read only. The sidebar
-              never answers, approves or dismisses anything: a decision is
-              answered in the chat, where the harness's own words, its
-              options and (for an approval) what it wants to run are on
-              screen together. A summary here that could act would be an
-              approvals panel built out of a row, without any of that. */}
-          {row.question && <span className="chat-question pv">{row.question}</span>}
-          {group === PINNED && !row.device && folders.has(projectWorkspace(row)) && (
-            <span className="chat-project-name pv" title={row.workspace}>{projectName(folders.get(projectWorkspace(row)))}</span>
+          {mode === 'cloud' && row.device && (
+            <span className="chat-device pv">{row.device}</span>
           )}
-          {(() => {
-            const place = !row.device && row.workspace ? placeWords(placeOf(row.workspace)) : null
-            return place?.worktree ? (
-              <span className="chat-branch-name pv" title={place.title}>
-                <GitBranch size={10} aria-hidden="true" /> {place.branch}
-              </span>
-            ) : null
-          })()}
-        </div>
-        {mode === 'cloud' && row.device && (
-          <span className="chat-device pv">{row.device}</span>
-        )}
+        </>}
       </button>
       {/* A lead folds its workers away; its status keeps saying what is
           under it. */}
@@ -1442,7 +1401,7 @@ export default function Sidebar({
           <CaretDown size={10} className={`chat-fold-caret${open ? '' : ' closed'}`} />
         </button>
       )}
-      {!phone && (
+      {!phone && !attention && (
         <button
           type="button"
           className="chat-quick-pin"
@@ -1472,7 +1431,7 @@ export default function Sidebar({
   const modes = [
     ...(!isMobile && !web ? [['local', 'Local', House]] : []),
     ['cloud', 'Cloud', Cloud],
-    ...(offersTeams ? [['teams', 'Teams', UsersThree]] : []),
+    ...(offersTeams || teamsActive ? [['teams', 'Teams', UsersThree]] : []),
   ]
   const selectedMode = teamsActive ? 'teams' : mode
   const modeSwitch = modes.length > 1 && (
@@ -1486,23 +1445,21 @@ export default function Sidebar({
       ))}
     </div>
   )
-  if (teamsActive) return (
-    <aside className={`sidebar${open ? '' : ' collapsed'}`} inert={phone && !open}>
-      <div className="sb-actions">{modeSwitch}
-        <button type="button" className="side-tile on" aria-current="page" onClick={() => onMode('teams')}><UsersThree size={18} aria-hidden="true" />OpenRemote Teams</button>
-        <button type="button" className="side-tile" onClick={() => onSelect('account')}>Account</button>
-      </div>
-    </aside>
-  )
   return (
     <aside className={`sidebar${open ? '' : ' collapsed'}`} inert={phone && !open}>
       <div className="sb-actions">
         {modeSwitch}
-        {cloudNoticeSlot && <div className="cn-sidebar-slot" ref={cloudNoticeSlot} />}
+        {!teamsActive && cloudNoticeSlot && <div className="cn-sidebar-slot" ref={cloudNoticeSlot} />}
         <button className="side-tile" onClick={() => onSelect('new')} title={hintNew('New chat')}>
           <Plus size={20} weight="bold" />
           New chat
         </button>
+        {teamsActive && (
+          <button type="button" className={`side-tile${active === 'teams' ? ' on' : ''}`}
+            aria-current={active === 'teams' ? 'page' : undefined} onClick={() => onSelect('teams')}>
+            <UsersThree size={18} aria-hidden="true" />Team management
+          </button>
+        )}
         <label className="side-tile search">
           <MagnifyingGlass size={16} weight="bold" className="search-icon" />
           <input
@@ -1541,7 +1498,7 @@ export default function Sidebar({
             shows them in Local and Cloud alike (a phone runs no chats and
             has neither); Machines belongs to Cloud and reveals and
             collapses with the mode switch (the grid-rows transition). */}
-        <div className={`machines-reveal${isMobile ? ' closed' : ''}`}>
+        {!teamsActive && <div className={`machines-reveal${isMobile ? ' closed' : ''}`}>
           <div className="machines-clip">
             {!web && (
               <button
@@ -1580,8 +1537,8 @@ export default function Sidebar({
               </button>
             )}
           </div>
-        </div>
-        <div className={`machines-reveal sb-machines${mode === 'cloud' ? '' : ' closed'}`}>
+        </div>}
+        {!teamsActive && <div className={`machines-reveal sb-machines${mode === 'cloud' ? '' : ' closed'}`}>
           <div className="machines-clip">
             <button
               className={`side-tile${active === 'machines' && !searchOn ? ' on' : ''}`}
@@ -1591,14 +1548,14 @@ export default function Sidebar({
               Machines
             </button>
           </div>
-        </div>
+        </div>}
       </div>
 
       {/* Pinned between the actions and the scrolled list, not inside it: the
           row that went is gone from whichever group held it, so there is no
           stable place in the list to put its way back, and a line that
           scrolls out of view is a line nobody reads. */}
-      {undo && (
+      {!teamsActive && undo && (
         <div className="chat-undo" role="status">
           <span className="chat-undo-text pv">Archived “{undo.title}”</span>
           <button
@@ -1615,14 +1572,17 @@ export default function Sidebar({
       {/* The copy's answer, in the same slot and the same voice as the archive
           line above: one sentence, announced rather than shown as a toast. It
           is the sidebar's own line, so it stays where the row that asked is. */}
-      {copyNote && (
+      {!teamsActive && copyNote && (
         <div className="chat-undo" role="status">
           <span className="chat-undo-text pv">{copyNote}</span>
         </div>
       )}
 
+      <div className="attention-a11y" role="status">
+        {needs.count > 0 ? `${needs.count} ${needs.count === 1 ? 'chat needs' : 'chats need'} your attention` : ''}
+      </div>
       <nav className="sb-list" aria-label={pluginViews.length > 0 ? 'Plugins, projects and chats' : 'Projects and chats'}>
-        <div key={mode} className="sb-mode-fade">
+        <div key={selectedMode} className="sb-mode-fade">
         {/* The views plugins add, each a tile that opens in a pane. A plugin
             runs in this console, so the group shows in Local and Cloud alike;
             with no such plugin there is no group. */}
@@ -1650,17 +1610,14 @@ export default function Sidebar({
             ))}
           </div>
         )}
-        {/* The one group that exists only while it has something in it: a
-            chat whose harness is blocked on an answer is starving, and it
-            should not be hunted for in a long list. Same row, same mark, same
-            amber dot - the status word is what puts it here. */}
+        {/* The summary explains the wait; the row opens the conversation. */}
         {needs.count > 0 && (
           <section className="sb-needs" aria-label="Needs you">
-            <div className="section-title sb-needs-head">
+            <h2 className="sb-needs-head">
               Needs you
-              <span className="sb-needs-count">{needs.count}</span>
-            </div>
-            {needs.chats.map((row) => chatRow({ ...row, status: 'waiting', question: lineFor(questions, row.id, row.updatedAt) }))}
+              <span className="sb-needs-count" aria-hidden="true">{needs.count}</span>
+            </h2>
+            {needs.chats.map((row) => chatItem(row, 0, false, null, true))}
           </section>
         )}
 
@@ -1684,12 +1641,12 @@ export default function Sidebar({
 
         <div className="section-title sb-projects-head">
           Projects
-          <button type="button" className="sb-project-organize" aria-label="Organize projects" title="Organize projects" aria-haspopup="menu" onClick={e => {
+          {!teamsActive && <button type="button" className="sb-project-organize" aria-label="Organize projects" title="Organize projects" aria-haspopup="menu" onClick={e => {
             setMenu({ anchor: e.currentTarget, items: organizationItems() })
-          }}><DotsThree size={20} weight="bold" /></button>
+          }}><DotsThree size={20} weight="bold" /></button>}
           {/* The one way a folder becomes a project - the same flow the
               home screen's Add project button opens. */}
-          {!web && (
+          {!teamsActive && !web && (
             <button
               type="button"
               className="sb-section-add"
@@ -1712,6 +1669,7 @@ export default function Sidebar({
           const isCollapsed = folded(project.id)
           const plan = projectPlans.get(project.id)
           const pinnedCount = pinnedIn.get(project.id) ?? 0
+          const waitingCount = waitingIn.get(project.id) ?? 0
           // One reader of a project's name: projects.js owns the rule (and
           // answers "project" for a project whose folders are gone, where the
           // inline split this replaced would have thrown). A head whose name another
@@ -1736,7 +1694,11 @@ export default function Sidebar({
           // were counted in the grouping pass (projects.js). A folded head also
           // rolls up the failed and running chats under it, workers included,
           // so the fold never hides a failure.
-          const held = projectLine({ chats: pinnedCount + items.reduce((n, row) => n + 1 + teamSize(row), 0), waiting: waitingIn.get(project.id) ?? 0, ...heldStates(items.flatMap(withTeam)) }, { collapsed: isCollapsed })
+          const held = projectLine({
+            chats: pinnedCount + waitingCount + items.reduce((n, row) => n + 1 + teamSize(row), 0),
+            waiting: waitingCount,
+            ...heldStates(items.flatMap(withTeam)),
+          }, { collapsed: isCollapsed })
           return (
             <Fragment key={project.id}>
             {startsMachine && <p className="sb-empty pv">Projects on {catalogById.get(project.projectMachine)?.name || 'computer'}</p>}
@@ -1870,13 +1832,10 @@ export default function Sidebar({
                     <p className="sb-empty sb-project-empty">
                       {folderIsGone
                         ? (phoneCloud ? "This project's folder is gone." : "This project's folder is gone. Remove the project to clear it.")
-                        : pinnedCount > 0
-                          ? 'Pinned chats are shown above.'
-                          : query.trim()
-                            ? 'No chats match this search.'
-                            : sessionsAnswered
-                            ? 'No chats yet.'
-                            : 'Loading your chats…'}
+                        : query.trim()
+                          ? 'No chats match this search.'
+                          : relocatedChatsLine(waitingCount, pinnedCount)
+                            ?? (sessionsAnswered ? 'No chats yet.' : 'Loading your chats…')}
                     </p>
                   )}
                   {plan.shown.map((row) => chatRow(row, projectGroup(project.id)))}
@@ -1909,7 +1868,10 @@ export default function Sidebar({
             second sentence about nothing. */}
         {!searching && grouped.projects.length > 0 && grouped.flat.length === 0 && rows.length > 0 && (
           <p className="sb-empty">
-            {pinned.some((row) => !folders.has(projectWorkspace(row))) ? 'Pinned chats are shown above.' : sessionsAnswered ? 'No chats outside projects.' : 'Loading your chats…'}
+            {relocatedChatsLine(
+              needs.chats.some((row) => !folders.has(projectWorkspace(row))),
+              pinned.some((row) => !folders.has(projectWorkspace(row))),
+            ) ?? (sessionsAnswered ? 'No chats outside projects.' : 'Loading your chats…')}
           </p>
         )}
         {flatPlan.shown.map((row) => chatRow(row, 'flat'))}
@@ -1921,7 +1883,7 @@ export default function Sidebar({
             answered, the line says it is still reading. */}
         {!searching && rows.length === 0 && grouped.projects.length === 0 && (
           <p className="sb-empty">
-            {!sessionsAnswered
+            {teamsActive ? 'No team chats yet.' : !sessionsAnswered
               ? 'Loading your chats…'
               : query.trim()
                 ? `No chats match “${query.trim()}”.`
@@ -1930,7 +1892,7 @@ export default function Sidebar({
                   : 'No chats yet.'}
           </p>
         )}
-        {searching && grouped.projects.length === 0 && visible.length === 0 && sessionsAnswered && (
+        {searching && grouped.projects.length === 0 && visible.length === 0 && (teamsActive || sessionsAnswered) && (
           <p className="sb-empty">{query.trim() ? `No projects or chats match “${query.trim()}”.` : 'No chats in this project yet.'}</p>
         )}
         </div>
@@ -1940,16 +1902,17 @@ export default function Sidebar({
         active={active}
         web={web}
         devices={devices}
+        teamsActive={teamsActive}
         onSelect={onSelect}
         onWorkspaceLayout={onWorkspaceLayout}
         workspaceLayoutOpen={workspaceLayoutOpen}
       />
-      {menu && (
+      {!teamsActive && menu && (
         // The menu's own rows, held from the moment it opened: see the
         // onContextMenu above for why they are not rebuilt here.
         <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} items={menu.items} compact={Boolean(menu.projectId || menu.chatId)} label={menu.projectId ? 'Project actions' : menu.chatId ? 'Conversation actions' : undefined} onClose={() => setMenu(null)} />
       )}
-      {moving && (
+      {!teamsActive && moving && (
         // The project picker the app already has, opened where the row's menu
         // was: "No project" first, then this machine's projects, the chat's
         // own marked. The daemon decides, and its words are what a failure

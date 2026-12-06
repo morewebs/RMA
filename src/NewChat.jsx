@@ -40,7 +40,6 @@ import { carrySetup, restoreFromCatalog } from './harness-carry.js'
 import { keepLine, keepSelection } from './composer-selection.js'
 import { clashes } from './plugins.js'
 import { composerPickerTrigger, fitTriggerPicker } from './picker-anchor.js'
-import { greetingAt, greetingForNewChat, nextGreetingIndex } from './greetings.js'
 import { useComposerMenus } from './useComposerMenus.jsx'
 import { mentionedChats, ownCommands, takeCommands } from './composer-menus.js'
 import { ACTION_TARGETS, refusalFor } from './slash-actions.js'
@@ -53,10 +52,11 @@ import { useComposerDraft } from './useComposerDraft.js'
 import ComposerOptions from './ComposerOptions.jsx'
 import { recoverDraft } from './composer-recovery.js'
 import { chatMade, tellDaemon } from './browser-share.js'
-import { usePhoneLayout } from './phone-layout.js'
+import { useCompactComposer, usePhoneLayout } from './phone-layout.js'
 import { moveAttachments, removeAttachment, setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
+import ComponentBoundary from './ComponentBoundary.jsx'
 import PluginComposerButtons from './PluginComposerButtons.jsx'
 import './newchat.css'
 import './composer.css'
@@ -309,9 +309,11 @@ export default function NewChat({
   onOpenPlugins = null,
   topRight = null,
   composerScope = null,
-  compact = false,
+  compact: splitCompact = false,
 }) {
   const phone = usePhoneLayout()
+  const narrowComposer = useCompactComposer()
+  const compact = splitCompact || narrowComposer
   const composerKey = scopedComposerKey('new', composerScope)
   const privacy = usePrivacyMode()
   const {
@@ -373,26 +375,6 @@ export default function NewChat({
   const [text, setText, captureDraft] = useComposerDraft(composerKey)
   const [optionsOpen, setOptionsOpen] = useState(false)
   useBack(phone && optionsOpen, () => setOptionsOpen(false))
-  // A new chat opens on the next sentence. While the box stays empty the
-  // line keeps moving, so a page left sitting does not freeze on one greeting.
-  const [greetingIndex, setGreetingIndex] = useState(() => greetingForNewChat())
-  const [greetingOn, setGreetingOn] = useState(true)
-  useEffect(() => {
-    if (text.trim()) {
-      setGreetingOn(true)
-      return
-    }
-    const idle = setTimeout(() => setGreetingOn(false), 5 * 60 * 1000)
-    return () => clearTimeout(idle)
-  }, [text, greetingIndex])
-  useEffect(() => {
-    if (greetingOn || text.trim()) return
-    const swap = setTimeout(() => {
-      setGreetingIndex((i) => nextGreetingIndex(i))
-      setGreetingOn(true)
-    }, 320)
-    return () => clearTimeout(swap)
-  }, [greetingOn, text])
   // The project the chat runs in: one of the registered projects, or
   // null - a chat that belongs to no project and runs in the home folder.
   const [projectId, setProjectId] = useState(() => setupSeed ? setupSeed.projectId ?? null : presetProject?.id ?? null)
@@ -1520,8 +1502,7 @@ export default function NewChat({
           disabled={!currentHarness}
           title={currentHarness ? 'Save the current App, model, effort and permission as a setup' : 'Pick an App first.'}
         >
-          <Plus size={12} weight="bold" />
-          Save this setup
+          Save setup
         </button>
       )}
     </>
@@ -1529,7 +1510,6 @@ export default function NewChat({
 
   const presetsRow = (
     <div className="nc-presets" role="group" aria-label="Saved setups">
-        {phone && savePreset}
         {presets.map((preset) => {
           const armed = rowIsArmed(armedPreset, preset.id)
           return (
@@ -1581,7 +1561,6 @@ export default function NewChat({
             </span>
           )
         })}
-        {!phone && savePreset}
 
       </div>
   )
@@ -1600,7 +1579,7 @@ export default function NewChat({
           title={hintPermission('What the app may do without asking')}
         >
           <span className="nc-mobile-field-label">Permission</span>
-          <span className="nc-control-label">{permissionWords.find((w) => (w.w ?? w) === chosenPermission)?.l ?? chosenPermission ?? (phone && optionsOpen ? 'App default' : 'Permission')}</span>
+          <span className="nc-control-label">{phone && optionsOpen ? '' : 'Permission: '}{permissionWords.find((w) => (w.w ?? w) === chosenPermission)?.l ?? chosenPermission ?? 'App default'}</span>
         </button>
       )}
       {(picker?.kind === 'permission' || permissionLeaving) && (
@@ -1738,8 +1717,8 @@ export default function NewChat({
         {topRight}
       </div>}
       <div className="nc-welcome">
-        <h1 className={`nc-greeting${greetingOn || mobileStatus ? '' : ' is-out'}`}>
-          {mobileStatus?.title ?? greetingAt(greetingIndex)}
+        <h1 className="nc-greeting">
+          {mobileStatus?.title ?? 'New chat'}
         </h1>
         {appAccountPicker}
         {mobileStatus && (
@@ -2042,14 +2021,16 @@ export default function NewChat({
             {/* The buttons plugins add to the composer (dictation's
                 microphone, say), beside the send button; a project's plugin
                 only while its project is the one chosen. */}
-            <PluginComposerButtons
-              inputRef={inputRef}
-              setText={setText}
-              composer={composerKey}
-              workspace={workspace}
-              actions={attachInput.pluginActions}
-              disabled={busy}
-            />
+            <ComponentBoundary label="Plugin controls" fallback={null}>
+              <PluginComposerButtons
+                inputRef={inputRef}
+                setText={setText}
+                composer={composerKey}
+                workspace={workspace}
+                actions={attachInput.pluginActions}
+                disabled={busy}
+              />
+            </ComponentBoundary>
             {/* What the agent may do without asking sits by the send button:
                 the last thing to check before a message goes. */}
             {!phone && permissionPicker}
@@ -2169,7 +2150,7 @@ export default function NewChat({
               >
                 <ComputerMark status={machineStatus} />
                 <span className={targetItem && !targetItem.here ? 'nc-context-label pv' : 'nc-context-label'}>
-                  {targetItem?.name ?? (target ? 'Computer unavailable' : 'Choose a computer')}
+                  {targetItem?.name ?? (target ? 'Computer unavailable' : 'Choose a computer')}{targetOffline ? ' (offline)' : ''}
                 </span>
                 <CaretDown className="nc-context-caret" size={11} aria-hidden="true" />
               </button>
@@ -2202,6 +2183,7 @@ export default function NewChat({
               </span>
             </div>
           )}
+          {savePreset}
         </div>
         {addProjectError && <p className="nc-error">{addProjectError}</p>}
         {!phone && targetOffline && <p className="nc-error"><span className="pv">{targetItem.name}</span> is offline.</p>}

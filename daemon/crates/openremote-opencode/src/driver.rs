@@ -4,8 +4,8 @@
 //! child, read back from `OPENCODE_SERVER_PASSWORD`), parse its listening
 //! line, create the session (`POST /api/session`, body `{id}` resumes),
 //! then subscribe to `GET /api/event` and filter by session id. The
-//! turn boundary is `session.next.step.ended` with OpenCode's own
-//! `finish` word; permissions (`permission.v2.asked`) and questions
+//! turn boundary is an execution event in v2 or a terminal step in v1.
+//! Permissions (`permission.v2.asked`) and questions
 //! (`question.v2.asked`) arrive as events answered over HTTP with
 //! OpenCode's own words.
 
@@ -249,33 +249,45 @@ impl Driver {
             .unwrap_or("permission");
         match kind {
             "question" => {
+                use openremote_harness::question::{Response, decode, invalid};
+                let answers = match decode(choice)? {
+                    Some(Response::Answers { answers }) => {
+                        let questions = request
+                            .get("questions")
+                            .and_then(Value::as_array)
+                            .ok_or_else(invalid)?;
+                        if answers.len() != questions.len()
+                            || questions.iter().zip(&answers).any(|(q, group)| {
+                                group.len() > 1
+                                    && q.get("multiple").and_then(Value::as_bool) != Some(true)
+                            })
+                        {
+                            return Err(invalid());
+                        }
+                        answers
+                    }
+                    Some(_) => return Err(invalid()),
+                    None => vec![vec![choice.to_owned()]],
+                };
                 self.client
                     .post(
                         &format!(
                             "/api/session/{}/question/{}/reply",
                             self.session_id, harness_ref
                         ),
-                        json!({"answers": [[choice]]}),
+                        json!({"answers": answers}),
                     )
                     .await?;
             }
             "form" => {
-                let field = request
-                    .get("field")
-                    .and_then(Value::as_str)
-                    .unwrap_or("answer");
-                let value = if request.get("multiple").and_then(Value::as_bool) == Some(true) {
-                    json!([choice])
-                } else {
-                    json!(choice)
-                };
+                let answer = form_answer(request, choice)?;
                 self.client
                     .post(
                         &format!(
                             "/api/session/{}/form/{}/reply",
                             self.session_id, harness_ref
                         ),
-                        json!({"answer": {field: value}}),
+                        json!({"answer": answer}),
                     )
                     .await?;
             }
@@ -510,18 +522,18 @@ async fn spawn_serve(
                 .sse("/api/event", move |event| {
                     remember_tool(&attempt_tools, &event);
                     let event = with_remembered_tool(&attempt_tools, event);
-                    let Some(event) = map_event(&event, &attempt_session) else {
-                        return;
-                    };
-                    if matches!(event, DriverEvent::TurnCompleted { .. })
-                        && !attempt_open.swap(false, Ordering::SeqCst)
-                    {
-                        return;
-                    }
-                    let tx = attempt_tx.clone();
-                    tokio::spawn(async move {
-                        let _ = tx.send(event).await;
+                    let event = map_wire_event(wire, &event, &attempt_session);
+                    let event = event.filter(|event| {
+                        !matches!(event, DriverEvent::TurnCompleted { .. })
+                            || attempt_open.swap(false, Ordering::SeqCst)
                     });
+                    let tx = attempt_tx.clone();
+                    async move {
+                        match event {
+                            Some(event) => tx.send(event).await.is_ok(),
+                            None => true,
+                        }
+                    }
                 })
                 .await;
             match result {
@@ -560,6 +572,25 @@ async fn watch_child_alive(child: &Arc<AsyncMutex<Child>>) -> bool {
 }
 
 /// Map one bus event for our session onto a driver event.
+// A v2 step can fail and be retried inside the same execution. Closing
+// the turn here can release a queued prompt while the original is active.
+fn map_wire_event(wire: Wire, event: &Value, session: &str) -> Option<DriverEvent> {
+    if wire == Wire::V2
+        && matches!(
+            event.get("type").and_then(Value::as_str),
+            Some(
+                "session.step.failed"
+                    | "session.step.ended"
+                    | "session.next.step.failed"
+                    | "session.next.step.ended"
+            )
+        )
+    {
+        return None;
+    }
+    map_event(event, session)
+}
+
 fn map_event(event: &Value, session_id: &str) -> Option<DriverEvent> {
     // v2 frames the payload as `data`; v1 and the fixture used `properties`.
     let properties = event.get("data").or_else(|| event.get("properties"))?;
@@ -736,6 +767,12 @@ fn map_event(event: &Value, session_id: &str) -> Option<DriverEvent> {
             })
         }
         "form.created" => map_form(properties),
+        "form.replied" | "form.cancelled" => Some(DriverEvent::DecisionClosed {
+            harness_ref: properties.get("id")?.as_str()?.to_owned(),
+        }),
+        "question.v2.replied" | "question.v2.rejected" => Some(DriverEvent::DecisionClosed {
+            harness_ref: properties.get("requestID")?.as_str()?.to_owned(),
+        }),
         "question.v2.asked" => {
             let id = properties.get("id").and_then(Value::as_str)?.to_string();
             let question = properties
@@ -759,6 +796,7 @@ fn map_event(event: &Value, session_id: &str) -> Option<DriverEvent> {
                 .unwrap_or_default();
             let mut request = properties.clone();
             request["kind"] = json!("question");
+            request["openremote_question_v1"] = json!(true);
             Some(DriverEvent::ApprovalRequested {
                 approval: ApprovalRequest {
                     harness_ref: id,
@@ -886,52 +924,124 @@ fn with_remembered_tool(tools: &Mutex<HashMap<String, String>>, mut event: Value
 fn map_form(properties: &Value) -> Option<DriverEvent> {
     let form = properties.get("form")?;
     let id = form.get("id").and_then(Value::as_str)?.to_string();
-    let field = form
-        .get("fields")
-        .and_then(Value::as_array)
-        .and_then(|fields| fields.iter().find(|field| field.get("options").is_some()))?;
-    let key = field.get("key").and_then(Value::as_str)?.to_string();
-    let multiple = field.get("type").and_then(Value::as_str) == Some("multiselect");
-    let options: Vec<DecisionOption> = field
-        .get("options")
-        .and_then(Value::as_array)
-        .map(|opts| {
-            opts.iter()
-                .filter_map(|option| {
-                    let id = option
-                        .get("value")
-                        .or_else(|| option.get("label"))
-                        .and_then(Value::as_str)?;
-                    let label = option.get("label").and_then(Value::as_str).unwrap_or(id);
-                    Some(DecisionOption {
-                        id: id.to_string(),
-                        label: label.to_string(),
-                    })
-                })
-                .collect()
+    let title = form.get("title").and_then(Value::as_str);
+    // Only project choice fields into chat. A partial form cannot be
+    // submitted correctly, and unstructured inputs may contain credentials.
+    let questions = form["fields"]
+        .as_array()?
+        .iter()
+        .map(|field| form_question(field, title))
+        .collect::<Option<Vec<_>>>()
+        .filter(|fields| {
+            let mut keys = std::collections::HashSet::new();
+            !fields.is_empty() && fields.iter().all(|field| keys.insert(field["id"].as_str()))
         })
         .unwrap_or_default();
-    if options.is_empty() {
-        return None;
-    }
-    let request = json!({"kind": "form", "field": key, "multiple": multiple});
+    let first = questions.first();
+    let options = first
+        .and_then(|field| serde_json::from_value(field["options"].clone()).ok())
+        .unwrap_or_default();
+    let summary = first
+        .and_then(|field| field["question"].as_str())
+        .or(title)
+        .map(String::from);
+    let request = json!({
+        "kind": "form", "title": title, "questions": questions, "form_unsupported": questions.is_empty(),
+        "openremote_question_v1": true, "openremote_question_v2": true
+    });
     Some(DriverEvent::ApprovalRequested {
         approval: ApprovalRequest {
             harness_ref: id,
             spec: DecisionSpec {
                 kind: DecisionKind::Question,
                 options,
-                tool_name: form.get("title").and_then(Value::as_str).map(String::from),
-                summary: field
-                    .get("title")
-                    .or_else(|| field.get("description"))
-                    .and_then(Value::as_str)
-                    .map(String::from),
+                tool_name: title.map(String::from),
+                summary,
                 interrupts_turn: Vec::new(),
             },
             request,
         },
     })
+}
+
+fn form_question(field: &Value, title: Option<&str>) -> Option<Value> {
+    let nonempty = |value: &&str| !value.trim().is_empty();
+    let key = field["key"].as_str().filter(nonempty)?;
+    let multiple = match field["type"].as_str()? {
+        "string" => false,
+        "multiselect" => true,
+        _ => return None,
+    };
+    if field["hidden"] == true || field.get("when").is_some_and(|when| !when.is_null()) {
+        return None;
+    }
+    let text = field["title"]
+        .as_str()
+        .filter(nonempty)
+        .or_else(|| field["description"].as_str().filter(nonempty))
+        .or(title)
+        .unwrap_or(key);
+    let options: Vec<Value> = field["options"]
+        .as_array()?
+        .iter()
+        .map(|option| {
+            let id = option["value"]
+                .as_str()
+                .or_else(|| option["label"].as_str())
+                .filter(nonempty)?;
+            let label = option["label"].as_str().filter(nonempty).unwrap_or(id);
+            Some(json!({"id": id, "label": label, "description": option["description"].as_str()}))
+        })
+        .collect::<Option<_>>()?;
+    (!options.is_empty()).then(|| {
+        json!({"id": key, "question": text, "multiple": multiple, "custom": field["custom"] == true, "options": options})
+    })
+}
+
+fn form_answer(request: &Value, choice: &str) -> Result<Value, DriverError> {
+    use openremote_harness::question::{Response, decode, invalid};
+    let answers = match decode(choice)? {
+        Some(Response::Answers { answers }) => answers,
+        None => vec![vec![choice.to_string()]],
+        Some(_) => return Err(invalid()),
+    };
+    let legacy;
+    let fields = if let Some(fields) = request["questions"].as_array() {
+        fields.as_slice()
+    } else {
+        // An older stored decision has only its first field and the flat
+        // choice format. Keep its existing answer path.
+        legacy = [json!({
+            "id": request["field"].as_str().unwrap_or("answer"), "multiple": request["multiple"],
+            "custom": true
+        })];
+        &legacy
+    };
+    if fields.is_empty() || fields.len() != answers.len() {
+        return Err(invalid());
+    }
+    let mut answer = serde_json::Map::new();
+    for (field, group) in fields.iter().zip(answers) {
+        let key = field["id"].as_str().ok_or_else(invalid)?;
+        if field["custom"] != true
+            && group.iter().any(|id| {
+                !field["options"]
+                    .as_array()
+                    .is_some_and(|opts| opts.iter().any(|option| option["id"].as_str() == Some(id)))
+            })
+        {
+            return Err(invalid());
+        }
+        let value = if field["multiple"] == true {
+            json!(group)
+        } else if group.len() == 1 {
+            json!(group[0])
+        } else {
+            return Err(invalid());
+        };
+        answer.insert(key.to_string(), value);
+    }
+    Ok(Value::Object(answer))
 }
 
 fn model_ref(model: &str) -> Value {
@@ -1057,6 +1167,29 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_form_with_an_unsupported_field_is_not_partially_answerable() {
+        let properties = json!({"form": {"id": "form_fixture", "title": "Questions", "fields": [
+            {"key": "hosting", "type": "string", "options": [{"value": "managed", "label": "Managed"}]},
+            {"key": "credential", "type": "string"}
+        ]}});
+        let Some(DriverEvent::ApprovalRequested { approval }) = map_form(&properties) else {
+            panic!("the user still needs to see the pending form");
+        };
+        assert_eq!(approval.request["form_unsupported"], true);
+        assert!(approval.spec.options.is_empty());
+        assert!(form_answer(&approval.request, "managed").is_err());
+    }
+
+    #[test]
+    fn a_saved_flat_form_keeps_its_original_answer_shape() {
+        let request = json!({"kind": "form", "field": "hosting", "multiple": false});
+        assert_eq!(
+            form_answer(&request, "managed").unwrap(),
+            json!({"hosting": "managed"})
+        );
+    }
+
     fn permission_env(command: &Command) -> Option<Option<String>> {
         command
             .as_std()
@@ -1171,29 +1304,51 @@ mod tests {
     }
 
     #[test]
-    fn v2_text_and_stop_end_the_turn() {
-        let delta = map_event(
-            &event(
-                "session.text.delta",
-                json!({"sessionID": "ses_1", "delta": "hi"}),
-            ),
-            "ses_1",
-        );
-        assert!(matches!(delta, Some(DriverEvent::TextDelta { text }) if text == "hi"));
+    fn v2_retry_keeps_the_turn_open_until_execution_finishes() {
+        for (terminal, expected) in [
+            ("session.execution.succeeded", TurnOutcome::Completed),
+            ("session.execution.failed", TurnOutcome::Failed),
+        ] {
+            let events = [
+                event(
+                    "session.step.failed",
+                    json!({"sessionID": "ses_1", "error": {"message": "ECONNRESET"}}),
+                ),
+                event(
+                    "session.reasoning.delta",
+                    json!({"sessionID": "ses_1", "delta": "continued"}),
+                ),
+                event(
+                    "session.step.ended",
+                    json!({"sessionID": "ses_1", "finish": "stop"}),
+                ),
+                event(
+                    terminal,
+                    json!({"sessionID": "ses_1", "error": {"message": "ECONNRESET"}}),
+                ),
+            ];
+            let mut events = events
+                .iter()
+                .filter_map(|event| map_wire_event(Wire::V2, event, "ses_1"));
+            assert!(
+                matches!(events.next(), Some(DriverEvent::ReasoningDelta { text }) if text == "continued")
+            );
+            assert!(
+                matches!(events.next(), Some(DriverEvent::TurnCompleted { coarse, .. }) if coarse == expected)
+            );
+            assert!(events.next().is_none());
+        }
+    }
 
-        let done = map_event(
-            &event(
-                "session.step.ended",
-                json!({"sessionID": "ses_1", "finish": "stop"}),
-            ),
-            "ses_1",
-        );
+    #[test]
+    fn v1_step_failure_still_ends_the_turn() {
+        let failed = json!({"type": "session.next.step.failed", "properties": {
+            "sessionID": "ses_1", "error": {"message": "provider failed"}
+        }});
         assert!(matches!(
-            done,
-            Some(DriverEvent::TurnCompleted {
-                coarse: TurnOutcome::Completed,
-                ..
-            })
+            map_wire_event(Wire::V1, &failed, "ses_1"),
+            Some(DriverEvent::TurnCompleted { coarse: TurnOutcome::Failed, error_message: Some(message), .. })
+                if message == "provider failed"
         ));
     }
 

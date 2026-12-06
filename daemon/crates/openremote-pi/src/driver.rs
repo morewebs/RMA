@@ -321,13 +321,25 @@ impl Driver {
         request: &Value,
     ) -> Result<(), DriverError> {
         let method = request.get("method").and_then(Value::as_str).unwrap_or("");
-        let response = match method {
-            // Free-text dialogs are not button-answerable tonight; pi gets
-            // its own cancelled shape (cloudroom's behavior for all dialogs
-            // - ours only where the console can't answer yet).
-            "input" | "editor" => json!({"cancelled": true}),
-            "confirm" => json!({"value": choice == "true"}),
-            _ => json!({"value": choice}),
+        use openremote_harness::question::{Response, decode, invalid};
+        let response = match decode(choice)? {
+            Some(Response::Skip { .. }) => json!({"cancelled": true}),
+            Some(Response::Answers { answers }) => match answers.as_slice() {
+                [group] if group.len() == 1 => match method {
+                    "confirm" if matches!(group[0].as_str(), "true" | "false") => {
+                        json!({"value": group[0] == "true"})
+                    }
+                    "confirm" => return Err(invalid()),
+                    _ => json!({"value": group[0]}),
+                },
+                _ => return Err(invalid()),
+            },
+            Some(Response::Text { .. }) => return Err(invalid()),
+            None => match method {
+                "input" | "editor" => json!({"cancelled": true}),
+                "confirm" => json!({"value": choice == "true"}),
+                _ => json!({"value": choice}),
+            },
         };
         let mut frame = json!({"type": "extension_ui_response", "id": harness_ref});
         if let Some(fields) = response.as_object() {
@@ -817,11 +829,13 @@ impl Run {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string();
+                let mut request = frame.clone();
+                request["openremote_question_v1"] = json!(true);
                 vec![DriverEvent::ApprovalRequested {
                     approval: ApprovalRequest {
                         harness_ref: id,
                         spec: dialog_spec(frame),
-                        request: frame.clone(),
+                        request,
                     },
                 }]
             }

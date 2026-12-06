@@ -7,6 +7,7 @@ import { commandSummary, isCommandRun, shellInner } from './command-card.js'
 import { isFileChangeTool } from './file-change-card.js'
 import { repairMojibake } from './text-repair.js'
 import { canonical } from './status-words.js'
+import { chatQuestion } from './chat-question.js'
 
 /// Codex names its shell tool after the protocol item it comes from. A person
 /// reads that step as the command it ran, never as the protocol's word.
@@ -24,6 +25,15 @@ export function toolLabel(tool) {
 /// Project the transcript for reading without changing the stored items.
 /// A prompt, decision, note, or attachment always keeps its own place.
 export function quietRail(items, { status, lastIdlePromptId } = {}) {
+  // Claude records both a permission callback and its tool call. Only
+  // hide the raw tool when the same turn has the actual question card.
+  const questionCalls = new Set(items.filter((item) =>
+    item.kind === 'decision' && item.toolName === 'AskUserQuestion' && chatQuestion(item),
+  ).map((item) => `${item.turn}|${JSON.stringify(item.input)}`))
+  if (questionCalls.size) {
+    items = items.filter((item) => item.kind !== 'tool' || item.name !== 'AskUserQuestion'
+      || !questionCalls.has(`${item.turn}|${JSON.stringify(item.input)}`))
+  }
   if (status == null) return groupTools(items)
   const out = []
   let segment = []
@@ -177,7 +187,9 @@ const WAIT_LABELS = ['Untangling', 'Following the thread', 'Connecting the dots'
 // already has the reader's attention, as does an unanswered question.
 export function railActivity(items, status, { reachable = true } = {}) {
   const phase = canonical(status)
-  if (!reachable || !['starting', 'working'].includes(phase) || items.some((item) => item.kind === 'decision' && item.pending)) return null
+  if (!reachable || !['starting', 'working'].includes(phase) || items.some((item) =>
+    item.kind === 'decision' && item.pending && item.request?.openremote_nonblocking_question !== true,
+  )) return null
   let promptId = ''
   let hasReply = false
   let workId = null

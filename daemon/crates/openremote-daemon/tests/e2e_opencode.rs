@@ -219,7 +219,7 @@ async fn opencode_questions_flow_with_their_own_labels() {
         &daemon,
         "POST",
         &format!("/decisions/{decision_id}/answer"),
-        Some(json!({"request_id": "oc-a1", "choice": "Postgres"})),
+        Some(json!({"request_id": "oc-a1", "choice": "\0or-question/1:{\"answers\":[[\"Postgres\"]]}"})),
     )
     .await;
     assert_eq!(answer.status, 200, "raw: {}", answer.raw);
@@ -247,6 +247,159 @@ async fn opencode_questions_flow_with_their_own_labels() {
         "the chosen label flows into the turn; events:\n{}",
         dump(&events)
     );
+}
+
+#[tokio::test]
+async fn opencode_question_form_delivers_all_fields_in_one_reply() {
+    let (daemon, ws) = opencode_daemon(Some("question-form")).await;
+    let id = create_opencode(&daemon, &ws).await;
+    let events_path = format!("/sessions/{id}/events");
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "oc-form-prompt", "text": "ask about the deployment"})),
+    )
+    .await;
+    let events = until_kinds(&daemon, &events_path, &["decision.requested"]).await;
+    let decision = &events
+        .iter()
+        .find(|(_, p)| kind(p) == "decision.requested")
+        .unwrap()
+        .1["decision"];
+    let questions = decision["harness_request"]["questions"].as_array();
+    assert_eq!(
+        questions.map(Vec::len),
+        Some(2),
+        "both form fields must reach the card"
+    );
+    let questions = questions.unwrap();
+    assert_eq!(questions[0]["question"], "Where should this run?");
+    assert_eq!(questions[1]["multiple"], true);
+    let decision_id = decision["id"].as_str().unwrap();
+    let path = format!("/decisions/{decision_id}/answer");
+    let partial = call(
+        &daemon, "POST", &path,
+        Some(json!({"request_id": "oc-form-partial", "reply": {"kind": "answers", "answers": [["managed"]]}})),
+    ).await;
+    assert!(
+        partial.status >= 400,
+        "partial answer was accepted: {}",
+        partial.raw
+    );
+    let reply = call(
+        &daemon, "POST", &path,
+        Some(json!({"request_id": "oc-form-answer", "reply": {"kind": "answers", "answers": [["managed"], ["backup", "export"]]}})),
+    ).await;
+    assert_eq!(reply.status, 200, "{}", reply.raw);
+    let events = until_kinds(
+        &daemon,
+        &events_path,
+        &[
+            "decision.responded",
+            "session.status_changed",
+            "message.added",
+            "turn.completed",
+        ],
+    )
+    .await;
+    let answer = events
+        .iter()
+        .find(|(_, p)| kind(p) == "message.added" && p["message"]["role"] == "assistant")
+        .unwrap();
+    assert_eq!(
+        answer.1["message"]["text"],
+        "done: {\"features\":[\"backup\",\"export\"],\"hosting\":\"managed\"}"
+    );
+}
+
+#[tokio::test]
+async fn sending_now_dismisses_the_opencode_form_and_bypasses_the_queue() {
+    let (daemon, ws) = opencode_daemon(Some("question-form")).await;
+    let id = create_opencode(&daemon, &ws).await;
+    let events_path = format!("/sessions/{id}/events");
+    let prompts_path = format!("/sessions/{id}/prompts");
+    let prompt = call(
+        &daemon,
+        "POST",
+        &prompts_path,
+        Some(json!({"request_id": "ask-form", "text": "ask about the deployment"})),
+    )
+    .await;
+    assert_eq!(prompt.status, 200, "{}", prompt.raw);
+    let events = until_kinds(
+        &daemon,
+        &events_path,
+        &["decision.requested", "session.status_changed"],
+    )
+    .await;
+    let decision_id = events
+        .iter()
+        .find(|(_, p)| kind(p) == "decision.requested")
+        .unwrap()
+        .1["decision"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let queued = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/queue"),
+        Some(json!({"request_id": "unrelated-queued", "text": "A different follow-up"})),
+    )
+    .await;
+    assert_eq!(queued.status, 200, "{}", queued.raw);
+
+    let path = format!("/sessions/{id}/steer");
+    let body = json!({"request_id": "replace-question", "text": "Use the existing service instead.", "dismiss_questions": true});
+    let sent = call(&daemon, "POST", &path, Some(body.clone())).await;
+    assert_eq!(sent.status, 200, "{}", sent.raw);
+    let retried = call(&daemon, "POST", &path, Some(body)).await;
+    assert_eq!(retried.status, 200, "{}", retried.raw);
+    let events = until_kinds(
+        &daemon,
+        &events_path,
+        &[
+            "turn.started",
+            "message.added",
+            "message.delta",
+            "message.added",
+            "turn.completed",
+            "session.status_changed",
+        ],
+    )
+    .await;
+    assert!(
+        events
+            .iter()
+            .any(|(_, p)| p["message"]["text"] == "done: Use the existing service instead.")
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|(_, p)| p["message"]["text"] == "Use the existing service instead.")
+            .count(),
+        1
+    );
+    assert!(!events.iter().any(|(_, p)| kind(p) == "decision.responded"));
+    assert!(
+        events
+            .iter()
+            .any(|(_, p)| kind(p) == "turn.completed" && p["coarse"] == "interrupted")
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|(_, p)| p["message"]["text"] == "A different follow-up")
+    );
+    let late = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{decision_id}/answer"),
+        Some(json!({"request_id": "late-form-answer", "choice": "managed"})),
+    )
+    .await;
+    assert_eq!(late.status, 409, "{}", late.raw);
 }
 
 #[tokio::test]
@@ -428,4 +581,34 @@ async fn a_server_side_event_stream_close_lands_the_session_terminal() {
     );
     let session = call(&daemon, "GET", &format!("/sessions/{id}"), None).await;
     assert_eq!(session.body["status"], "failed", "raw: {}", session.raw);
+}
+
+#[tokio::test]
+async fn a_v2_retry_keeps_working_until_the_execution_succeeds() {
+    let (daemon, ws) = opencode_daemon(Some("retry-v2")).await;
+    let id = create_opencode(&daemon, &ws).await;
+    let response = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "oc-retry", "text": "fixture prompt"})),
+    )
+    .await;
+    assert!(response.status < 300, "{}", response.raw);
+
+    let events = until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["turn.completed"],
+    )
+    .await;
+    let completed = events
+        .iter()
+        .position(|(_, p)| kind(p) == "turn.completed")
+        .unwrap();
+    assert_eq!(events[completed].1["coarse"], "completed");
+    assert!(events[..completed].iter().any(|(_, p)| {
+        kind(p) == "message.added" && p["message"]["text"] == "Recovered after retry"
+    }));
+    assert!(!events.iter().any(|(_, p)| kind(p) == "daemon.error"));
 }

@@ -60,9 +60,6 @@ export default function MetricsView() {
       <header className="dv-head">
         <div>
           <h1 className="dv-title">Metrics</h1>
-          {sessionsAnswered && (
-            <p className="dv-meta">{list.length} {list.length === 1 ? 'chat' : 'chats'} on record</p>
-          )}
         </div>
       </header>
 
@@ -114,15 +111,13 @@ export default function MetricsView() {
           {harnesses.length > 0 && (
             <>
               <h2 className="pn-section">By app</h2>
-              <div className="pn-list pn-list--tight">
+              <div className="pn-list pn-list--tight mx-apps">
                 {harnesses.map((h) => (
                   <div className="pn-row" key={h.harness}>
-                    <div>
                       <div className="pn-name">{harnessName(h.harness)}</div>
                       <div className="pn-detail">
                         {h.count} {h.count === 1 ? 'chat' : 'chats'}
                       </div>
-                    </div>
                   </div>
                 ))}
               </div>

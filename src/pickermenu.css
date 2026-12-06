@@ -7,9 +7,9 @@
   max-width: calc(100vw - 16px);
   max-height: 380px;
   padding: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 16px;
-  background: #1c1c1c;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
   box-shadow:
     0 4px 10px rgba(0, 0, 0, 0.32),
     0 16px 44px rgba(0, 0, 0, 0.44);

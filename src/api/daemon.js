@@ -590,8 +590,8 @@ export class DaemonApi {
 
   // Model, effort, and fast on a live chat. A harness that only accepts the
   // change when the chat starts answers 409 - the composer says so. The
-  // permission word is the same shape: start-time only, so a live chat's
-  // change conflicts and a stopped chat's lands on resume.
+  // permission word is saved for the next prompt without interrupting
+  // the current reply.
   updateSettings(id, { model, effort, fast, permissionMode }) {
     return this.call('POST', `/sessions/${seg(id)}/settings`, {
       request_id: newRequestId(),
@@ -657,10 +657,10 @@ export class DaemonApi {
   }
 
   // A message straight into the running turn, never through the queue.
-  steer(id, text, mentionedChats = [], attachments = []) {
+  steer(id, text, mentionedChats = [], attachments = [], { dismissQuestions = false } = {}) {
     return this.sendMessage(
       `/sessions/${seg(id)}/steer`,
-      this.messageBody(text, mentionedChats, attachments),
+      { ...this.messageBody(text, mentionedChats, attachments), ...(dismissQuestions && { dismiss_questions: true }) },
       BOOT_TIMEOUT_MS,
     )
   }
@@ -1129,10 +1129,10 @@ export class DaemonApi {
     })
   }
 
-  answer(decisionId, choice) {
+  answer(decisionId, response) {
     return this.call('POST', `/decisions/${seg(decisionId)}/answer`, {
       request_id: newRequestId(),
-      choice,
+      ...(typeof response === 'string' ? { choice: response } : { reply: response }),
     })
   }
 

@@ -623,10 +623,13 @@ impl Mesh {
             }),
             Ok(Err(_)) => Err(MeshError::Reset(name())),
             Err(_) => {
-                let mut st = self.state();
-                st.calls.remove(&(peer, stream));
-                let reset = rpc::frame(rpc::RESET, stream, b"timeout");
-                self.send_sealed(&mut st, peer, &reset);
+                {
+                    let mut st = self.state();
+                    st.calls.remove(&(peer, stream));
+                    let reset = rpc::frame(rpc::RESET, stream, b"timeout");
+                    self.send_sealed(&mut st, peer, &reset);
+                }
+                // Looking up the peer name also locks mesh state.
                 Err(MeshError::Timeout(name()))
             }
         }
@@ -1572,6 +1575,44 @@ mod tests {
         let (_, _, hs2) =
             link::respond(&theirs.private, &mine.public, &prologue, &hs1[1..], b"").unwrap();
         link::complete(link, &hs2[1..]).unwrap().0
+    }
+
+    #[test]
+    fn a_silent_peer_times_out_without_locking_the_mesh() {
+        let (done, result) = std::sync::mpsc::channel();
+        // A task-local timeout cannot interrupt a synchronous mutex wait.
+        std::thread::spawn(move || {
+            let (mesh, mut outgoing, dir) = mesh_over(Arc::new(Nop));
+            let peer = listed_and_online(&mesh);
+            mesh.state().links.insert(peer, up_link(&mesh, peer));
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                tokio::time::pause();
+                let response = mesh
+                    .request(
+                        peer,
+                        Request {
+                            method: "GET".into(),
+                            path: "/sessions".into(),
+                            content_type: None,
+                            body: Vec::new(),
+                        },
+                        Duration::from_secs(1),
+                    )
+                    .await;
+                assert!(matches!(response, Err(MeshError::Timeout(name)) if name == "peer"));
+                assert!(mesh.state().calls.is_empty());
+                assert!(outgoing.try_recv().is_ok(), "the request was sent");
+            });
+            std::fs::remove_dir_all(dir).unwrap();
+            done.send(()).unwrap();
+        });
+        result
+            .recv_timeout(Duration::from_secs(3))
+            .expect("the request timeout must release the mesh");
     }
 
     fn pins_at(mesh: &Mesh) -> HashMap<String, String> {

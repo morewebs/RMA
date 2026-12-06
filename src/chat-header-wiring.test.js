@@ -27,11 +27,12 @@ test('the run controls use distinct calls and do not share the sending flag', ()
 })
 
 test('question options stay neutral and are actionable only while pending and reachable', () => {
-  const view = read('./ChatView.jsx')
-  assert.match(view, /item\.pending && item\.options\.length > 0/)
-  assert.match(view, /aria-labelledby=\{question \? questionId : undefined\}/)
-  assert.match(view, /className=\{!question && index === 0 \? 'primary' : undefined\}/)
-  assert.match(view, /disabled=\{busy \|\| !reachable\}\s+onClick=\{\(\) => onAnswer\(item\.id, option\.id\)\}/)
+  const card = read('./QuestionCard.jsx')
+  assert.match(card, /item\.pending\s*\? <QuestionForm/)
+  assert.match(card, /const disabled = busy \|\| sending \|\| !reachable/)
+  assert.match(card, /<fieldset key=\{step\} disabled=\{disabled\}>\s*<legend/)
+  assert.match(card, /const type = field\.multiple \? 'checkbox' : 'radio'/)
+  assert.match(card, /type="submit"[^\n]*\n\s*disabled=\{disabled \|\| !ready\}/)
 })
 
 test('header actions reuse the existing menu, copy and details flows', () => {

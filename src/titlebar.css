@@ -1,10 +1,10 @@
 .titlebar {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr);
   align-items: stretch;
-  justify-content: space-between;
-  height: 36px;
+  height: var(--chrome-height);
   flex: none;
-  background: var(--bg-side);
+  background: var(--surface-rail);
   user-select: none;
 }
 
@@ -25,12 +25,12 @@
 }
 
 .tb-toggle:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-hover);
   color: var(--text-1);
 }
 
 .tb-toggle:active {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--surface-pressed);
 }
 
 .tb-toggle:disabled {
@@ -43,11 +43,9 @@
 .tb-title {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   color: var(--text-2);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
+  font: 500 var(--type-caption) var(--font-sans);
   pointer-events: none;
 }
 
@@ -67,14 +65,15 @@
 }
 
 .tb-info:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-hover);
   color: var(--text-1);
 }
 
-/* The bar's right end: the split toggle, then the caption buttons where
-   the system has them. One flex child, so the title stays centred. */
+/* Equal outer grid tracks keep the title centered even when the tools
+   and native-caption reservations at the two ends are different widths. */
 .tb-right {
   display: flex;
+  justify-content: flex-end;
   align-items: stretch;
 }
 
@@ -95,12 +94,16 @@
 }
 
 .tb-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-hover);
   color: var(--text-1);
 }
 
 .tb-btn:active {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--surface-pressed);
+}
+
+.titlebar :is(.tb-toggle, .tb-btn):focus-visible {
+  outline-offset: -3px;
 }
 
 .tb-close:hover {
@@ -133,6 +136,7 @@
 
 /* The Android app: a touch-height bar, the name beside the drawer's toggle. */
 .titlebar.is-mobile {
+  display: flex;
   height: 56px;
   align-items: center;
   justify-content: flex-start;
@@ -179,4 +183,19 @@
 /* macOS: the system's traffic lights sit over the bar's left end */
 .titlebar.is-mac .tb-left {
   padding-left: 76px;
+}
+
+/* The browser preview can be narrower than the native window's minimum. */
+@media (max-width: 480px) {
+  .titlebar:not(.is-mobile) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .titlebar:not(.is-mobile) .tb-title {
+    justify-content: center;
+  }
+
+  .titlebar:not(.is-mobile) .tb-toggle {
+    width: var(--control-standard);
+  }
 }

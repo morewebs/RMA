@@ -123,7 +123,7 @@ async fn pi_dialogs_are_answered_not_cancelled() {
         &daemon,
         "POST",
         &format!("/decisions/{decision_id}/answer"),
-        Some(json!({"request_id": "pi-a1", "choice": "Postgres"})),
+        Some(json!({"request_id": "pi-a1", "choice": "\0or-question/1:{\"answers\":[[\"Postgres\"]]}"})),
     )
     .await;
     assert_eq!(answer.status, 200, "raw: {}", answer.raw);

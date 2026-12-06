@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CaretRight, Cloud, DeviceMobile } from '@phosphor-icons/react'
+import { CaretRight, DeviceMobile } from '@phosphor-icons/react'
 import { isMobile } from './platform.js'
 import MachineModal from './MachineModal.jsx'
 import CloudStateRow from './CloudStateRow.jsx'
@@ -44,63 +44,64 @@ export default function MobileView() {
   return (
     <div className="devices mobile-view">
       <div className="mobile-shell">
-        <header className="dv-head">
+        <header className="dv-head mobile-head">
           <h1 className="dv-title">Mobile</h1>
-          <p className="dv-meta">Manage the phones that can connect to OpenRemote.</p>
+          <p className="dv-meta">{isMobile
+            ? 'Manage phones on your Cloud account.'
+            : 'Pair a browser with this computer or manage phones on your Cloud account.'}</p>
         </header>
 
-        {!isMobile && <PairingSection />}
+        <div className={isMobile ? 'mobile-connections mobile-connections--cloud-only' : 'mobile-connections'}>
+          {!isMobile && <PairingSection />}
 
-        <section className="mobile-cloud" aria-labelledby="cloud-phones-heading">
-          <header className="mobile-cloud-head">
-            <span className="mobile-device-icon" aria-hidden="true"><Cloud size={21} /></span>
-            <div>
+          <section className="mobile-cloud" aria-labelledby="cloud-phones-heading">
+            <header className="mobile-cloud-head">
               <h2 id="cloud-phones-heading">Cloud phones</h2>
-              <p>Phones signed in to your account can access synced chats and control machines.</p>
-            </div>
-          </header>
+              <p>Signed-in phones can access synced chats and control machines.</p>
+            </header>
 
-          {!inCloud ? (
-            <div className="pn-list pn-list--tight">
-              <CloudStateRow one={isMobile ? 'phone' : 'computer'} />
-            </div>
-          ) : !devicesAnswered ? (
-            stalled ? (
-              <p className="guest-feedback guest-error" role="alert">
-                OpenRemote could not list your Cloud phones. {connection?.error ?? 'Try again when the connection is back.'}
-              </p>
+            {!inCloud ? (
+              <div className="pn-list pn-list--tight">
+                <CloudStateRow one={isMobile ? 'phone' : 'computer'} />
+              </div>
+            ) : !devicesAnswered ? (
+              stalled ? (
+                <p className="guest-feedback guest-error" role="alert">
+                  OpenRemote could not list your Cloud phones. {connection?.error ?? 'Try again when the connection is back.'}
+                </p>
+              ) : (
+                <CheckingPhones />
+              )
+            ) : phones.length === 0 ? (
+              <NoPhonesYet />
             ) : (
-              <CheckingPhones />
-            )
-          ) : phones.length === 0 ? (
-            <NoPhonesYet />
-          ) : (
-            <ul className="mobile-cloud-list">
-              {phones.map((device) => (
-                <li key={device.id}>
-                  <button type="button" className="mobile-device" onClick={() => setOpenId(device.id)}
-                    title={privacy ? undefined : device.name}>
-                    <span className="mobile-device-icon" aria-hidden="true"><DeviceMobile size={19} /></span>
-                    <span className="mobile-device-copy">
-                      <span className="mobile-device-name">
-                        <span className="pv">{device.name}</span>
-                        {device.id === thisDevice && <span className="dv-badge">{selfLabel(device)}</span>}
+              <ul className="mobile-cloud-list">
+                {phones.map((device) => (
+                  <li key={device.id}>
+                    <button type="button" className="mobile-device" onClick={() => setOpenId(device.id)}
+                      title={privacy ? undefined : device.name}>
+                      <span className="mobile-device-icon" aria-hidden="true"><DeviceMobile size={19} /></span>
+                      <span className="mobile-device-copy">
+                        <span className="mobile-device-name">
+                          <span className="pv">{device.name}</span>
+                          {device.id === thisDevice && <span className="dv-badge">{selfLabel(device)}</span>}
+                        </span>
+                        <span className="mobile-device-detail">
+                          {[platformLabel(device.platform), device.app_version].filter(Boolean).join(' · ')}
+                        </span>
                       </span>
-                      <span className="mobile-device-detail">
-                        {[platformLabel(device.platform), device.app_version].filter(Boolean).join(' · ')}
+                      <span className="guest-status">
+                        <span className={`dv-dot dv-dot--${device.online ? 'online' : 'offline'}`} />
+                        {device.online ? 'Online' : 'Offline'}
                       </span>
-                    </span>
-                    <span className="guest-status">
-                      <span className={`dv-dot dv-dot--${device.online ? 'online' : 'offline'}`} />
-                      {device.online ? 'Online' : 'Offline'}
-                    </span>
-                    <CaretRight className="mobile-device-chevron" size={15} aria-hidden="true" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+                      <CaretRight className="mobile-device-chevron" size={15} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
       </div>
 
       {open && (

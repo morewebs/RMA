@@ -1,21 +1,21 @@
 import './toggle.css'
 
-// A real switch for a boolean setting: role=switch, a sliding knob, and
-// no On/Off word. Amber when on - a preference being on is interaction,
-// while green stays reserved for running/ok.
-export default function Toggle({ checked, onChange, label, disabled = false, title }) {
+// A pending write must not steal focus or change the last confirmed state.
+export default function Toggle({ checked, onChange, label, disabled = false, pending = false, title, variant }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      aria-disabled={pending || undefined}
       title={title}
       disabled={disabled}
+      data-variant={variant}
       className={checked ? 'tg-switch on' : 'tg-switch'}
-      onClick={onChange}
+      onClick={pending ? undefined : onChange}
     >
-      <span className="tg-knob" />
+      <span className="tg-knob" aria-hidden="true" />
     </button>
   )
 }

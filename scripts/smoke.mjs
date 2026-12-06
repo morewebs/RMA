@@ -543,6 +543,16 @@ const teamsReached = teamsOpened && await waitFor("location.hash === '#teams'", 
 const teamsState = await paneState('.teams-panel')
 record('view "teams" draws with no boundary panel', teamsReached && drewOk(teamsState), teamsState?.heading || 'the Teams view did not render')
 
+const teamWorkspaceOpened = await clickSidebar(`(x.textContent || '').trim() === 'Teams'`)
+if (teamWorkspaceOpened) {
+  const reached = await waitFor("location.hash === '#team-new'", { timeout: 5000 })
+  const state = await paneState('.team-newchat')
+  const composer = await evaluate("Boolean(document.querySelector('.team-newchat textarea'))")
+  record('view "team-new" draws the team composer', reached && drewOk(state) && composer, state?.heading || 'the team composer did not render')
+} else {
+  skip('team-new', 'the signed-in account has no Teams workspace')
+}
+
 // Machines lives in Cloud mode: the sidebar tile only routes once the mode has
 // switched, so the visit is the two clicks a person makes.
 const switched = await clickSidebar(`(x.textContent || '').trim() === 'Cloud'`)
@@ -1460,7 +1470,7 @@ try {
   const sidebarRows = () =>
     evaluate(`[...document.querySelectorAll('.chat-row[data-chat-row]')].map((r) => ({
       id: r.getAttribute('data-chat-row'),
-      title: ((r.querySelector('.chat-title')?.textContent) || '').trim(),
+      title: ((r.querySelector('.chat-title, .attention-title')?.textContent) || '').trim(),
       waiting: Boolean(r.closest('.sb-needs')),
     }))`)
   if (!sidebarField) {
@@ -1554,16 +1564,15 @@ const backToNewChat = async () => {
 try {
   await key({ key: 'Escape', code: 'Escape', vk: 27 })
   await sleep(150)
-  // The sidebar's own row: its data-chat-row is the chat id and its .chat-title
-  // is the title the sub line is supposed to repeat (src/Sidebar.jsx:639 and
-  // :662, the row markup in the chat list).
+  // The sidebar's own row: its data-chat-row is the chat id and its title is
+  // what the sub line should repeat, including chats in Needs you.
   const firstChat = await evaluate(`(() => {
     const row = document.querySelector('.chat-row[data-chat-row]');
     if (!row) return null;
     const b = row.getBoundingClientRect();
     return {
       id: row.getAttribute('data-chat-row'),
-      title: (row.querySelector('.chat-title')?.textContent || '').trim(),
+      title: (row.querySelector('.chat-title, .attention-title')?.textContent || '').trim(),
       x: b.x + b.width / 2,
       y: b.y + b.height / 2,
     };

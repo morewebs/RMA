@@ -84,6 +84,9 @@ const ROWS = [
   row('startup-above', 'startup', 'Keep above other windows', 'The window stays in front of other apps while OpenRemote is open.', ['always on top', 'topmost', 'above', 'front', 'z-order', 'window']),
 
   row('cloud-account', 'cloud', 'Account', "Your moreweb account and this device's place in it.", ['sign in', 'sign out', 'email', 'sync', 'device']),
+  row('cloud-privacy', 'cloud', 'Privacy policy', 'How OpenRemote handles account and device data.', ['privacy', 'personal data']),
+  row('cloud-terms', 'cloud', 'Terms of service', 'The terms for OpenRemote Cloud.', ['terms', 'legal']),
+  row('cloud-account-deletion', 'cloud', 'Request account deletion', 'Ask BORATECH to delete your shared moreweb account, not just OpenRemote.', ['delete account', 'erase data', 'remove account']),
 
   row('keyboard-stale', 'keyboard', 'Saved shortcut for an action this build no longer has', 'A key saved for an action that is gone, and the button that clears it.', ['shortcut', 'stale', 'unused', 'clear', 'saved']),
   // The bar's one button, and the only control in the section that changes
@@ -99,6 +102,7 @@ const ROWS = [
   // order the section draws them.
   row('install-version', 'this-install', 'OpenRemote version', 'The build and the background service it talks to.', ['about', 'build', 'release', 'update', 'daemon']),
   row('install-updates', 'this-install', 'Updates', 'Looks for a newer signed release, and installs it when you say so.', ['update', 'updates', 'upgrade', 'new version', 'release', 'check']),
+  row('install-updates-play', 'this-install', 'Updates on Google Play', 'Google Play handles updates for this build.', ['update', 'upgrade', 'new version', 'check', 'play store']),
   row('install-updates-auto', 'this-install', 'Look for updates automatically', 'On launch and every 2 hours. Installing still waits for you.', ['update', 'updates', 'automatic', 'launch', 'check']),
   row('daemon-connection', 'this-install', 'Connection', 'The background service the chats run through.', ['connect', 'connection', 'token', 'local']),
   row('daemon-connect', 'this-install', 'Connect by address', 'An OpenRemote service you run yourself, by its address and access key.', ['connect', 'address', 'token', 'manual', 'elsewhere']),

@@ -100,7 +100,9 @@ export default function PluginIcon({ name, id, category, size = 36 }) {
 
   let graphic
   if (typeof Mark === 'string') {
-    graphic = <img className="pg-icon-image" src={Mark} width={size} height={size} alt="" loading="lazy" />
+    // Raster favicons may already have their own tile; inset vector symbols
+    // instead of putting a second frame around the favicon artwork.
+    graphic = <img className="pg-icon-image" data-symbol={/\.svg(?:$|[?#])/.test(Mark) || undefined} src={Mark} width={size} height={size} alt="" loading="lazy" />
   } else if (Mark.path) {
     graphic = (
       <svg width={glyphSize} height={glyphSize} viewBox="0 0 24 24" fill="currentColor">

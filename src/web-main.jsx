@@ -14,9 +14,6 @@ import '@fontsource/inter/500.css'
 import '@fontsource/inter/600.css'
 import '@fontsource/geist-mono/400.css'
 import 'katex/dist/katex.min.css'
-// The tokens and the page reset, which the desktop gets from the sidebar's
-// sheet and this entry gets on its own: without them every view falls back to
-// the browser's serif.
 import './base.css'
 import './privacy.css'
 import Splash from './Splash.jsx'

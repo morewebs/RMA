@@ -913,14 +913,6 @@ html[data-reduce-motion] .cv-stop-group > .cv-run-button {
 
 .cv-decision { margin-top: 8px; }
 
-.cv-decision-ask {
-  margin: 0 0 10px;
-  color: var(--text-1);
-  font-size: 14px;
-  font-weight: 550;
-  line-height: 1.55;
-}
-
 .cv-decision-io {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -972,25 +964,6 @@ html[data-reduce-motion] .cv-stop-group > .cv-run-button {
 .cv-tool-actions button:not(:disabled):hover { background: var(--bg-active); }
 .cv-tool-actions button.primary:not(:disabled):hover { background: #efc594; }
 
-.cv-decision.is-question .cv-tool-actions {
-  display: grid;
-  gap: 0;
-  border-top: 1px solid var(--line);
-}
-
-.cv-decision.is-question .cv-tool-actions button {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  min-height: 43px;
-  padding: 8px 7px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-}
-
-.cv-decision.is-question .cv-tool-actions button:last-child { border-bottom: 0; }
 .cv-tool-actions button > svg { flex: none; color: var(--text-2); }
 .is-mobile .cv-tool-actions button { min-height: 44px; }
 

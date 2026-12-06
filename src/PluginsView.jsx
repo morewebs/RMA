@@ -4,7 +4,7 @@
 // was given. Marketplaces: where Discover's plugins come from. MCP servers
 // set up by hand live in Settings, under MCP servers.
 
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { MagnifyingGlass, Plus, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { HarnessMark } from './brand-marks.jsx'
@@ -13,6 +13,7 @@ import InstallPluginModal from './InstallPluginModal.jsx'
 import PluginDiscover from './PluginDiscover.jsx'
 import PluginIcon from './PluginIcon.jsx'
 import PluginMarketplaces from './PluginMarketplaces.jsx'
+import Toggle from './Toggle.jsx'
 import {
   INSTALLED_EMPTY_NONE,
   POWER_SHORT,
@@ -52,7 +53,30 @@ export default function PluginsView() {
   // What the Install dialog is open for: a Discover entry, or a direct
   // install (folder, git repo, archive).
   const [installing, setInstalling] = useState(null)
-  const { pluginCatalogPending, pluginsError, marketplacesError, refreshPlugins, refreshMarketplaces } = useConsole()
+  const {
+    pluginCatalogPending, pluginsError, marketplacesError, refreshPlugins, refreshMarketplaces, setPluginEnabled,
+  } = useConsole()
+  const enablementInFlight = useRef(false)
+  const [togglePending, setTogglePending] = useState(false)
+  const [toggleError, setToggleError] = useState(null)
+  // Both tabs read the same refresh. Do not let a second write start while
+  // an earlier snapshot is still being fetched.
+  const setEnabled = async (id, enabled) => {
+    if (enablementInFlight.current) return
+    enablementInFlight.current = true
+    setTogglePending(true)
+    setToggleError(null)
+    try {
+      await setPluginEnabled(id, enabled)
+    } catch (err) {
+      const action = enabled ? 'enable' : 'disable'
+      setToggleError({ id, message: `Could not ${action} this plugin. ${errorCopy(err)}` })
+    } finally {
+      enablementInFlight.current = false
+      setTogglePending(false)
+    }
+  }
+  const enablement = { set: setEnabled, pending: togglePending, error: toggleError }
 
   // One field carries both refreshes (the state layer's), so the row must not
   // name one of them: a failure on the marketplace side used to read as a
@@ -103,8 +127,8 @@ export default function PluginsView() {
         {/* The dialog's own title, so the door and the panel agree: the dialog
             behind this button takes a folder, a git repo or an archive, and
             naming all three here would list what its tabs already say. */}
-        <button type="button" className="dv-act pg-install-action" onClick={() => setInstalling({ entry: null })}>
-          <Plus size={15} aria-hidden="true" />
+        <button type="button" className="dv-act primary pg-install-action" onClick={() => setInstalling({ entry: null })}>
+          <Plus size={16} aria-hidden="true" />
           Install a plugin
         </button>
       </header>
@@ -149,6 +173,8 @@ export default function PluginsView() {
             onInstall={(entry) => setInstalling({ entry })}
             toolbarHost={toolbarHost}
             active={tab === 'discover'}
+            onMarketplaces={() => setTab('marketplaces')}
+            enablement={enablement}
           />
         )}
       </div>
@@ -157,6 +183,7 @@ export default function PluginsView() {
           <InstalledPlugins
             onUpdate={(entry) => setInstalling({ entry })}
             onReview={(source) => setInstalling({ source })}
+            enablement={enablement}
           />
         ))}
       </div>
@@ -171,8 +198,8 @@ export default function PluginsView() {
   )
 }
 
-function InstalledPlugins({ onUpdate, onReview }) {
-  const { plugins, catalog, marketplaces, projects, setPluginEnabled, removePlugin } = useConsole()
+function InstalledPlugins({ onUpdate, onReview, enablement }) {
+  const { plugins, catalog, marketplaces, projects, removePlugin } = useConsole()
   // Which plugins have settings of their own, and where a JavaScript
   // plugin shows up in the app - both read from the install record.
   const pluginHost = usePlugins()
@@ -215,6 +242,9 @@ function InstalledPlugins({ onUpdate, onReview }) {
       setError(errorCopy(err))
     }
   }
+  const switchError = (id) => enablement.error?.id === id && (
+    <p className="pn-error pg-switch-error" role="alert">{enablement.error.message}</p>
+  )
 
   return (
     <div className="pg-installed-view">
@@ -229,7 +259,7 @@ function InstalledPlugins({ onUpdate, onReview }) {
       <p className="pn-lead">Off hides an app from every picker. Its chats keep working.</p>
       <div className="pn-list pg-list-full pn-list--tight">
         {builtin.map((p) => (
-          <div className="pn-row" key={p.id}>
+          <div className="pn-row pg-builtin-row" key={p.id}>
             <div className="pg-main">
               <div className="pg-icon-tile">
                 <HarnessMark harness={p.id} size={18} />
@@ -241,13 +271,14 @@ function InstalledPlugins({ onUpdate, onReview }) {
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              className={p.enabled ? 'pn-btn on' : 'pn-btn'}
-              onClick={() => run(() => setPluginEnabled(p.id, !p.enabled))}
-            >
-              {p.enabled ? 'On' : 'Off'}
-            </button>
+            <Toggle
+              variant="inline"
+              checked={p.enabled}
+              label={`Enable ${p.name}`}
+              pending={enablement.pending}
+              onChange={() => enablement.set(p.id, !p.enabled)}
+            />
+            {switchError(p.id)}
           </div>
         ))}
       </div>
@@ -399,13 +430,13 @@ function InstalledPlugins({ onUpdate, onReview }) {
                       Update{entry.version ? ` to ${entry.version}` : ''}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className={p.enabled ? 'pn-btn on' : 'pn-btn'}
-                    onClick={() => run(() => setPluginEnabled(p.id, !p.enabled))}
-                  >
-                    {p.enabled ? 'On' : 'Off'}
-                  </button>
+                  <Toggle
+                    variant="inline"
+                    checked={p.enabled}
+                    label={`Enable ${pluginTitle(p.name)} (${p.marketplace})`}
+                    pending={enablement.pending}
+                    onChange={() => enablement.set(p.id, !p.enabled)}
+                  />
                   {confirmRemove === p.id ? (
                     <button
                       type="button"
@@ -433,6 +464,7 @@ function InstalledPlugins({ onUpdate, onReview }) {
                   )}
                 </div>
               </div>
+              {switchError(p.id)}
               <div className="pg-facts">
                 <span className="pg-chip">{RUNTIME_LABEL[p.runtime] ?? p.runtime}</span>
                 <span className="pg-chip">{scopeLabel(p, nameOf(p.project))}</span>

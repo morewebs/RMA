@@ -467,8 +467,15 @@ impl Driver {
             .ok_or_else(|| {
                 DriverError::Protocol("codex request ids are numbers or strings".into())
             })?;
-        self.write(json!({"id": id, "result": answer_result(choice, request)}))
-            .await
+        let result = if request.get("method").and_then(Value::as_str)
+            == Some("item/tool/requestUserInput")
+        {
+            structured_input_result(choice, request)?
+                .unwrap_or_else(|| answer_result(choice, request))
+        } else {
+            answer_result(choice, request)
+        };
+        self.write(json!({"id": id, "result": result})).await
     }
 
     /// Kill the harness (its whole process tree on Windows), wait up to 5s
@@ -1273,67 +1280,114 @@ fn elicitation(id: &Value, method: &str, params: &Value) -> Incoming {
     )
 }
 
-/// Codex's own question to the user. One question with options is a choice
-/// the console can put, in the shape claude's questions have so it renders
-/// the same way; a question that wants typed words, or several answers at
-/// once, cannot be put here, so Codex is told so and goes on without.
+/// Secret input must not enter the persisted decision or transcript.
 fn user_input(id: &Value, method: &str, params: &Value) -> Incoming {
     let refusal = || Incoming::Refuse {
         code: CANNOT_ANSWER,
-        message: "OpenRemote can only put a question that has options to choose from; \
-                  the user was not asked"
+        message: "OpenRemote cannot show a secret or malformed question; the user was not asked"
             .into(),
     };
-    let Some([question]) = params
+    let Some(questions) = params
         .get("questions")
         .and_then(Value::as_array)
-        .map(Vec::as_slice)
+        .filter(|q| !q.is_empty())
     else {
         return refusal();
     };
-    let secret = question.get("isSecret").and_then(Value::as_bool) == Some(true);
-    let options: Vec<&Value> = question
-        .get("options")
-        .and_then(Value::as_array)
-        .map(|options| options.iter().collect())
-        .unwrap_or_default();
-    if secret || options.is_empty() {
-        return refusal();
+    let mut seen = std::collections::HashSet::new();
+    for question in questions {
+        if question.get("isSecret").and_then(Value::as_bool) == Some(true)
+            || !question
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| !id.is_empty() && seen.insert(id))
+        {
+            return refusal();
+        }
     }
-    let asked = question
+    let first = &questions[0];
+    let asked = first
         .get("question")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let labels: Vec<&str> = options
-        .iter()
+    let options = first
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
         .filter_map(|o| o.get("label").and_then(Value::as_str))
+        .map(|label| DecisionOption {
+            id: label.into(),
+            label: label.into(),
+        })
         .collect();
-    let input = json!({"questions": [{
-        "question": asked,
-        "header": question.get("header").and_then(Value::as_str).unwrap_or_default(),
-        "options": options,
-    }]});
-    Incoming::Ask(DriverEvent::ApprovalRequested {
-        approval: ApprovalRequest {
-            harness_ref: id.to_string(),
-            spec: DecisionSpec {
-                kind: DecisionKind::Question,
-                // The choice is the option's own label, as claude's
-                // questions answer.
-                options: labels
-                    .iter()
-                    .map(|label| DecisionOption {
-                        id: (*label).to_string(),
-                        label: (*label).to_string(),
-                    })
-                    .collect(),
-                tool_name: Some("request_user_input".into()),
-                summary: Some(asked.to_string()),
-                interrupts_turn: Vec::new(),
-            },
-            request: stored(method, params, "request_user_input", input),
+    let mut request = stored(
+        method,
+        params,
+        "request_user_input",
+        json!({"questions": questions}),
+    );
+    request["openremote_question_v1"] = json!(true);
+    if params["isBlocking"] == false {
+        request["openremote_nonblocking_question"] = json!(true);
+    }
+    ask(
+        id,
+        DecisionSpec {
+            kind: DecisionKind::Question,
+            options,
+            tool_name: Some("request_user_input".into()),
+            summary: Some(asked.into()),
+            interrupts_turn: Vec::new(),
         },
-    })
+        request,
+    )
+}
+
+fn structured_input_result(choice: &str, request: &Value) -> Result<Option<Value>, DriverError> {
+    use openremote_harness::question::{Response, decode, invalid};
+    let Some(response) = decode(choice)? else {
+        return Ok(None);
+    };
+    let answers = match response {
+        Response::Answers { answers } => answers,
+        Response::Skip { .. } => return Ok(Some(json!({"answers": {}}))),
+        Response::Text { .. } => return Err(invalid()),
+    };
+    let questions = request
+        .get("questions")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?;
+    if answers.len() != questions.len() {
+        return Err(invalid());
+    }
+    let mut mapped = serde_json::Map::new();
+    for (question, mut group) in questions.iter().zip(answers) {
+        let id = question
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        if group.len() != 1 {
+            return Err(invalid());
+        }
+        let selected = group.remove(0);
+        let options = question.get("options").and_then(Value::as_array);
+        let offered = options.is_some_and(|opts| {
+            opts.iter().any(|option| {
+                option.get("label").and_then(Value::as_str) == Some(selected.as_str())
+            })
+        });
+        let answer = if offered {
+            selected
+        } else if options.is_none_or(Vec::is_empty) || question["isOther"] == true {
+            // Codex uses a user note to distinguish free text from an offered label.
+            format!("user_note: {selected}")
+        } else {
+            return Err(invalid());
+        };
+        mapped.insert(id.to_string(), json!({"answers": [answer]}));
+    }
+    Ok(Some(json!({"answers": mapped})))
 }
 
 /// A request that a person answers: the decision as the supervisor takes it.
@@ -1428,6 +1482,12 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
         return Some(event);
     }
     match method {
+        "serverRequest/resolved" => {
+            let id = params.get("requestId")?;
+            (id.is_number() || id.is_string()).then(|| DriverEvent::DecisionClosed {
+                harness_ref: id.to_string(),
+            })
+        }
         "turn/started" => {
             if let Some(turn) = params.pointer("/turn/id").and_then(Value::as_str) {
                 *shared.active_turn.lock().unwrap() = Some(turn.to_string());
@@ -2075,11 +2135,30 @@ mod tests {
             answer_result("SQLite", &approval.request),
             json!({"answers": {"q1": {"answers": ["SQLite"]}}})
         );
-        // Several questions, or one wanting typed words, cannot be put:
-        // Codex is told at once rather than left waiting.
-        let two = json!({"questions": [question["questions"][0].clone(), question["questions"][0].clone()]});
+        let two = json!({"questions": [question["questions"][0].clone(),
+            {"id": "q2", "question": "Name it"}]});
+        let approval = asked(server_request(
+            "item/tool/requestUserInput",
+            &two,
+            &json!(9),
+        ));
+        assert_eq!(
+            structured_input_result(
+                "\0or-question/1:{\"answers\":[[\"SQLite\"],[\"local db\"]]}",
+                &approval.request
+            )
+            .unwrap(),
+            Some(
+                json!({"answers": {"q1": {"answers": ["SQLite"]}, "q2": {"answers": ["user_note: local db"]}}})
+            )
+        );
+        assert_eq!(
+            structured_input_result("\0or-question/1:{\"skip\":true}", &approval.request).unwrap(),
+            Some(json!({"answers": {}}))
+        );
+        let secret = json!({"questions": [{"id": "q", "isSecret": true}]});
         assert!(matches!(
-            server_request("item/tool/requestUserInput", &two, &json!(9)),
+            server_request("item/tool/requestUserInput", &secret, &json!(10)),
             Incoming::Refuse { .. }
         ));
     }

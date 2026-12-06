@@ -136,7 +136,7 @@ test('the shell hosts the dialog and owns the one-beat overlay', () => {
   // while a focused chat pane answers with its own chat. Pinning the rule rather
   // than the expression keeps the two surfaces from drifting apart again.
   assert.match(app, /import \{ paneChatId \} from '\.\/pane-header\.js'/)
-  assert.match(app, /const focusedChatId = paneChatId\(focused\?\.view, isChatView\(view\) \? view : null\)/)
+  assert.match(app, /const focusedChatId = teamSurface \? null : paneChatId\(focused\?\.view, isChatView\(view\) \? view : null\)/)
   assert.match(app, /const openRename = \(id = focusedChatId\) => \{/)
   // The write is the console's own rename call, optimistic for one beat and
   // taken back when it fails, so the dialog stays open with the reason.

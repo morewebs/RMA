@@ -34,9 +34,10 @@ test('a browser or team step shows its facts, and every step its Out through Out
 test('the dead full tool card is gone; approvals keep the browser facts', () => {
   assert.doesNotMatch(view, /if \(item\.kind === 'tool'\) \{/)
   assert.doesNotMatch(view, /isThePendingAsk/)
-  assert.match(view, /const browser = !question && isBrowserTool\(item\.toolName\) \? browserTool\(item\.toolName, item\.input\) : null/)
-  assert.match(view, /if \(!item\.pending && !question\) return null[\s\S]*?\{browser && <BrowserFacts facts=\{browser\} \/>\}/)
-  assert.match(view, /!question && !command && !team && !browser && \(/)
+  assert.match(view, /if \(question\) return <QuestionCard/)
+  assert.match(view, /const browser = isBrowserTool\(item\.toolName\) \? browserTool\(item\.toolName, item\.input\) : null/)
+  assert.match(view, /if \(!item\.pending\) return null[\s\S]*?\{browser && <BrowserFacts facts=\{browser\} \/>\}/)
+  assert.match(view, /!command && !team && !browser && \(/)
   assert.match(view, /isBrowserTool\(item\.toolName\)\s*\? browserTool\(item\.toolName, item\.input\)\.label/)
 })
 

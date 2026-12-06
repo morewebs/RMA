@@ -1233,9 +1233,7 @@ pub enum DecisionKind {
 pub enum DecisionState {
     Pending,
     Answered,
-    /// The turn or session died with it unanswered. Nothing is emitted when a
-    /// decision retires - the console treats unresolved `decision.requested`
-    /// on non-alive sessions as history.
+    /// The App closed the request, or the turn or session ended unanswered.
     Retired,
 }
 
@@ -1275,8 +1273,26 @@ pub struct Decision {
 pub struct DecisionAnswer {
     pub choice: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<QuestionReply>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_input: Option<serde_json::Value>,
     pub answered_at: i64,
+}
+
+/// A question's reply is separate from a permission choice or a new prompt.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum QuestionReply {
+    Answers { answers: Vec<Vec<String>> },
+    Skip,
+    Text { text: String },
+}
+
+impl Decision {
+    pub fn blocks_turn(&self) -> bool {
+        self.state == DecisionState::Pending
+            && self.harness_request["openremote_nonblocking_question"] != true
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]

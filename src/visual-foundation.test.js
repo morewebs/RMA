@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+
+const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
+const base = read('./base.css')
+
+function luminance(token) {
+  const hex = base.match(new RegExp(`--${token}: #([0-9a-f]{6});`, 'i'))?.[1]
+  assert.ok(hex, `${token} must be an opaque surface or ink color`)
+  const channels = hex.match(/../g).map((pair) => Number.parseInt(pair, 16) / 255)
+  const [r, g, b] = channels.map((n) => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4)
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+function contrast(foreground, background) {
+  const a = luminance(foreground) + 0.05
+  const b = luminance(background) + 0.05
+  return Math.max(a, b) / Math.min(a, b)
+}
+
+test('both entries load the visual foundation without relying on the sidebar', () => {
+  for (const entry of ['./main.jsx', './web-main.jsx']) {
+    assert.match(read(entry), /import '\.\/base\.css'/)
+  }
+  assert.doesNotMatch(read('./sidebar.css'), /@import ['"]\.\/base\.css['"]/)
+})
+
+test('the startup canvas matches before the app bundle is loaded', () => {
+  const canvas = base.match(/--surface-canvas: (#[0-9a-f]{6});/i)?.[1]
+  assert.ok(canvas)
+  assert.ok(read('../public/ui-recovery.css').includes(`var(--surface-canvas, ${canvas})`))
+  for (const file of ['tauri.conf.json', 'tauri.macos.conf.json']) {
+    assert.equal(JSON.parse(read(`../src-tauri/${file}`)).app.windows[0].backgroundColor, canvas)
+  }
+})
+
+test('reading ink and keyboard focus hold up on every shared dark surface', () => {
+  for (const surface of ['surface-canvas', 'surface-rail', 'surface-field', 'surface-raised']) {
+    for (const ink of ['text-primary', 'text-secondary', 'text-muted', 'text-accent']) {
+      assert.ok(contrast(ink, surface) >= 4.5, `${ink} on ${surface}`)
+    }
+    assert.ok(contrast('focus-ring', surface) >= 3, `focus-ring on ${surface}`)
+  }
+})

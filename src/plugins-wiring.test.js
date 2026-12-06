@@ -60,6 +60,20 @@ test('the Discover tab stays mounted, so its search and filters survive a trip t
   assert.match(view, /toolbarHost=\{toolbarHost\}\s+active=\{tab === 'discover'\}/)
 })
 
+test('Discover and Installed share the existing plugin mutation and shared switch', () => {
+  const view = source('PluginsView.jsx')
+  const discover = source('PluginDiscover.jsx')
+  const card = source('PluginCard.jsx')
+  assert.equal((discover.match(/enablement=\{enablement\}/g) ?? []).length, 2)
+  assert.match(card, /checked=\{entry\.installed\.enabled\}/)
+  assert.match(card, /enablement\.set\(entry\.id, !entry\.installed\.enabled\)/)
+  assert.match(card, /className="pn-btn pn-btn--compact pg-card-btn pg-card-btn--install"/)
+  assert.equal((view.match(/<Toggle\s+variant="inline"/g) ?? []).length, 2)
+  assert.match(view, /await setPluginEnabled\(id, enabled\)/)
+  assert.match(view, /if \(enablementInFlight\.current\) return/)
+  assert.match(source('Toggle.jsx'), /aria-disabled=\{pending \|\| undefined\}/)
+})
+
 test('a failed plugin refresh is kept and shown with a retry', () => {
   const view = source('PluginsView.jsx')
   const console = source('state/console.jsx')

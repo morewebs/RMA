@@ -3,7 +3,7 @@
 // stays the only place it lives.
 
 import { workspaceName } from './state/reducer.js'
-import { isWaiting } from './needs-you.js'
+import { isAttentionRow } from './needs-you.js'
 import { canonical } from './status-words.js'
 
 /** A project's name: its first folder's basename. */
@@ -118,14 +118,12 @@ export function sections(projects, rows, index = null) {
  * the tally a head shows comes from the very rows the group is drawn from, and
  * a chat cannot be counted twice (it is in `rows` once, and in one project).
  *
- * The predicate is the row's own waiting rule (needs-you.js), so a head cannot
- * call a chat waiting while its row shows busy or idle: a live status wins
- * over the polled one, exactly as the amber dot does.
+ * The predicate is the row's own attention rule, including reachability.
  */
 export function waitingProjects(rows, index) {
   const counts = new Map()
   for (const row of rows ?? []) {
-    if (!row || !isWaiting(row.liveStatus, row.polledStatus)) continue
+    if (!isAttentionRow(row)) continue
     const project = index?.get(projectWorkspace(row)) ?? null
     if (!project) continue
     counts.set(project.id, (counts.get(project.id) ?? 0) + 1)
@@ -143,7 +141,7 @@ export function waitingProjects(rows, index) {
  * expanded list is its own answer, which is why a project with chats and
  * nothing waiting shows just its name. How many are waiting is not visible
  * from the list without reading every row's status, so it is said in both
- * states, and it is the same rule the row's amber dot uses (`isWaiting`),
+ * states, and it is the same rule the Needs you section uses,
  * never a count of a second kind.
  *
  * The parts are kept apart rather than glued into one string so the head can

@@ -7,7 +7,7 @@
 //! the session with `POST /api/session`, prompts with `POST …/prompt`,
 //! and consumes `GET /api/event`. v1 frames events as `properties` and
 //! ends a turn on `session.next.step.ended`; v2 frames them as `data`
-//! and ends a turn on `session.step.ended` / `session.execution.*`.
+//! and ends a turn on terminal `session.execution.*` events.
 //! Permissions and questions are answered with OpenCode's own words
 //! (`once | always | reject`; question answers as selected labels).
 
