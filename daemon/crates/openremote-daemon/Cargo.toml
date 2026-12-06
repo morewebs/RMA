@@ -23,6 +23,7 @@ openremote-grok = { path = "../openremote-grok" }
 openremote-pi = { path = "../openremote-pi" }
 openremote-opencode = { path = "../openremote-opencode" }
 openremote-agy = { path = "../openremote-agy" }
+openremote-acp = { path = "../openremote-acp" }
 openremote-cloud = { path = "../openremote-cloud" }
 openremote-browser = { path = "../openremote-browser" }
 # local wall-clock time - the schedule engine fires at the machine's HH:MM

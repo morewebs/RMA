@@ -420,7 +420,7 @@ fn backend_resolution(
         crate::registry::Backend::Pi(r) => Some(r),
         crate::registry::Backend::Opencode(r) => Some(r),
         crate::registry::Backend::Agy(r) => Some(r),
-        crate::registry::Backend::Plugin(_) => None,
+        crate::registry::Backend::Plugin(_) | crate::registry::Backend::Acp(_) => None,
     }
 }
 

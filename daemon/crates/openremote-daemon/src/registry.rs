@@ -32,12 +32,22 @@ pub enum Backend {
     /// A harness an installed plugin provides. Its spec names the driver to
     /// spawn; the plugin owns everything the driver does.
     Plugin(Box<PluginBackend>),
+    /// A declarative Agent Client Protocol (ACP) CLI configured in
+    /// `<data_dir>/acp-harnesses.json`.
+    Acp(Box<AcpBackend>),
 }
 
 /// The plugin side of a backend: the harness spec, as the plugin declared it.
 #[derive(Clone)]
 pub struct PluginBackend {
     pub spec: HarnessSpec,
+}
+
+/// The ACP side of a backend: declarative config plus its resolved CLI path.
+#[derive(Clone)]
+pub struct AcpBackend {
+    pub config: openremote_acp::AcpHarnessConfig,
+    pub resolution: Resolution,
 }
 
 /// A live session's driver, dispatch-only - every method reaches the
@@ -50,6 +60,7 @@ pub enum SessionDriver {
     Opencode(openremote_opencode::Driver),
     Agy(openremote_agy::Driver),
     Plugin(PluginDriver),
+    Acp(openremote_acp::Driver),
 }
 
 impl SessionDriver {
@@ -58,7 +69,7 @@ impl SessionDriver {
     /// the browser's among them, with them.
     pub fn rides_mcp(&self) -> bool {
         match self {
-            SessionDriver::Claude(_) | SessionDriver::Codex(_) => true,
+            SessionDriver::Claude(_) | SessionDriver::Codex(_) | SessionDriver::Acp(_) => true,
             // A plugin driver says so in its manifest (`"mcp": true`).
             SessionDriver::Plugin(driver) => driver.rides_mcp(),
             _ => false,
@@ -80,6 +91,7 @@ impl SessionDriver {
             SessionDriver::Plugin(driver) => {
                 driver.send_prompt(prompt.text_only("This app")?).await
             }
+            SessionDriver::Acp(driver) => driver.send_prompt(prompt).await,
         }
     }
 
@@ -115,6 +127,7 @@ impl SessionDriver {
             // stored facts when the chat starts, and the supervisor restarts
             // a stopped chat onto a changed word.
             SessionDriver::Plugin(driver) => driver.apply_settings(settings).await,
+            SessionDriver::Acp(driver) => driver.apply_settings(settings).await,
         }
     }
 
@@ -145,6 +158,7 @@ impl SessionDriver {
             SessionDriver::Opencode(driver) => driver.interrupt().await,
             SessionDriver::Agy(driver) => driver.interrupt().await,
             SessionDriver::Plugin(driver) => driver.interrupt().await,
+            SessionDriver::Acp(driver) => driver.interrupt().await,
         }
     }
 
@@ -201,6 +215,10 @@ impl SessionDriver {
             SessionDriver::Plugin(driver) => {
                 driver.answer(harness_ref, choice, request, tool_name).await
             }
+            SessionDriver::Acp(driver) => {
+                driver.answer(harness_ref, choice, request).await?;
+                Ok(openremote_acp::answer_outcome(choice, request, tool_name))
+            }
         }
     }
 
@@ -213,6 +231,7 @@ impl SessionDriver {
             SessionDriver::Opencode(driver) => driver.shutdown().await,
             SessionDriver::Agy(driver) => driver.shutdown().await,
             SessionDriver::Plugin(driver) => driver.shutdown().await,
+            SessionDriver::Acp(driver) => driver.shutdown().await,
         }
     }
 
@@ -296,6 +315,11 @@ impl Backend {
                 let (driver, rx) = PluginDriver::spawn(&plugin.spec, opts).await?;
                 Ok((SessionDriver::Plugin(driver), rx))
             }
+            Backend::Acp(acp) => {
+                let (driver, rx) =
+                    openremote_acp::Driver::spawn(&acp.config, &acp.resolution, opts).await?;
+                Ok((SessionDriver::Acp(driver), rx))
+            }
         }
     }
 
@@ -340,7 +364,7 @@ impl Backend {
             // A plugin driver that declares `"commands": true` answers
             // `--commands <folder>`; any other lists nothing through us.
             Backend::Plugin(plugin) => plugin_driver::commands(&plugin.spec, cwd).await,
-            Backend::Grok(_) | Backend::Agy(_) => Ok(None),
+            Backend::Grok(_) | Backend::Agy(_) | Backend::Acp(_) => Ok(None),
         }
     }
 
@@ -377,7 +401,8 @@ impl Backend {
             | Backend::Opencode(_)
             | Backend::Grok(_)
             | Backend::Agy(_)
-            | Backend::Plugin(_) => false,
+            | Backend::Plugin(_)
+            | Backend::Acp(_) => false,
         }
     }
 
@@ -409,6 +434,7 @@ impl Backend {
             // A plugin declares its catalog in the manifest, in the harness's
             // own words. `None` keeps the slot reserved.
             Backend::Plugin(plugin) => Ok(plugin.spec.models.clone()),
+            Backend::Acp(_) => Ok(None),
         }
     }
 
@@ -439,6 +465,7 @@ impl Backend {
             // banner shows, verbatim (the effort rides inside the name).
             Backend::Agy(_) => openremote_agy::config::default_model().map(|m| (m, None)),
             Backend::Plugin(plugin) => plugin.spec.default_model.clone().map(|model| (model, None)),
+            Backend::Acp(_) => None,
         }
     }
 }
@@ -524,6 +551,25 @@ fn plugin_honors(spec: &HarnessSpec) -> openremote_core::HarnessHonors {
     }
 }
 
+/// Capabilities an ACP app honors at spawn before its `initialize` handshake
+/// runs. `session/new` always forwards `mcpServers`; image prompt support is
+/// negotiated per agent during `initialize`, so it is not claimed up front.
+fn acp_honors() -> openremote_core::HarnessHonors {
+    openremote_core::HarnessHonors {
+        mcp: true,
+        ..Default::default()
+    }
+}
+
+/// Load and validate declarative ACP configs from `<data_dir>/acp-harnesses.json`.
+///
+/// Missing config files yield an empty list.
+pub fn load_acp_harnesses(
+    data_dir: &std::path::Path,
+) -> Result<Vec<openremote_acp::AcpHarnessConfig>, openremote_acp::ConfigError> {
+    openremote_acp::load_from_data_dir(data_dir)
+}
+
 fn harness_from(id: &str, name: &str, resolution: &Resolution, version: Option<&str>) -> Harness {
     Harness {
         id: id.to_string(),
@@ -574,6 +620,16 @@ impl HarnessRegistry {
     /// One bounded probe per harness runs in parallel - a CLI that doesn't
     /// answer just stays unprobed, never a startup gate.
     pub async fn probe(overrides: &HashMap<String, PathBuf>, plugins: &[HarnessSpec]) -> Self {
+        Self::probe_with_acp(overrides, plugins, &[]).await
+    }
+
+    /// Probe built-in harnesses, plugin harnesses, and declarative ACP entries
+    /// loaded from `<data_dir>/acp-harnesses.json`.
+    pub async fn probe_with_acp(
+        overrides: &HashMap<String, PathBuf>,
+        plugins: &[HarnessSpec],
+        acp: &[openremote_acp::AcpHarnessConfig],
+    ) -> Self {
         let claude =
             openremote_claude::resolve_claude(overrides.get("claude").map(|p| p.as_path()));
         let codex = openremote_codex::resolve_codex(overrides.get("codex").map(|p| p.as_path()));
@@ -715,6 +771,77 @@ impl HarnessRegistry {
                 },
                 backend: available
                     .then(|| Backend::Plugin(Box::new(PluginBackend { spec: spec.clone() }))),
+            });
+        }
+
+        let acp_resolutions: Vec<(Result<(), String>, Resolution)> = acp
+            .iter()
+            .map(|config| match config.validate() {
+                Ok(()) => {
+                    let resolved = config.resolve(overrides.get(&config.id).map(PathBuf::as_path));
+                    (Ok(()), resolved)
+                }
+                Err(err) => (Err(err.to_string()), Resolution::Unavailable),
+            })
+            .collect();
+        let acp_versions = probe_acp_versions(&acp_resolutions).await;
+
+        for (index, config) in acp.iter().enumerate() {
+            let (validation, resolution) = acp_resolutions
+                .get(index)
+                .cloned()
+                .unwrap_or((Ok(()), Resolution::Unavailable));
+            let version = acp_versions.get(index).cloned().flatten();
+            let duplicate = entries.iter().any(|entry| entry.harness.id == config.id);
+            let problem = match validation {
+                Err(reason) => Some(reason),
+                Ok(()) if duplicate => Some(format!(
+                    "another App on this machine already uses the id '{}'",
+                    config.id
+                )),
+                Ok(()) if !resolution.is_available() => Some(format!(
+                    "the configured command '{}' was not found",
+                    config.command
+                )),
+                Ok(()) => None,
+            };
+            let available = problem.is_none() && resolution.is_available();
+            let path = match &resolution {
+                Resolution::Executable(p) if available => Some(p.display().to_string()),
+                Resolution::NodeScript { node, script } if available => {
+                    Some(format!("{} {}", node.display(), script.display()))
+                }
+                _ => None,
+            };
+            entries.push(RegistryEntry {
+                harness: Harness {
+                    id: config.id.clone(),
+                    name: config.label.clone(),
+                    plugin: None,
+                    problem,
+                    path,
+                    version,
+                    available,
+                    enabled: true,
+                    fast_supported: false,
+                    honors: acp_honors(),
+                    signed_in: None,
+                    app_accounts_supported: false,
+                    using_api_key: false,
+                    default_model: None,
+                    default_effort: None,
+                    custom_endpoint_supported: false,
+                    permission_modes: Vec::new(),
+                    default_permission: None,
+                    models_captured_at: None,
+                    settings_live: false,
+                },
+                backend: available.then(|| {
+                    Backend::Acp(Box::new(AcpBackend {
+                        config: config.clone(),
+                        resolution,
+                    }))
+                }),
             });
         }
 
@@ -905,6 +1032,31 @@ fn version_at_least(version: &str, min: (u64, u64, u64)) -> bool {
         .collect();
     let at = |i: usize| parts.get(i).copied().unwrap_or(0);
     (at(0), at(1), at(2)) >= min
+}
+
+/// One bounded `--version` probe per resolved ACP command, in parallel.
+async fn probe_acp_versions(
+    resolutions: &[(Result<(), String>, Resolution)],
+) -> Vec<Option<String>> {
+    if resolutions.is_empty() {
+        return Vec::new();
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for (index, (valid, resolution)) in resolutions.iter().enumerate() {
+        if valid.is_ok() && resolution.is_available() {
+            let resolution = resolution.clone();
+            set.spawn(async move { (index, probe_version(&resolution).await) });
+        }
+    }
+    let mut versions = vec![None; resolutions.len()];
+    while let Some(joined) = set.join_next().await {
+        if let Ok((index, version)) = joined {
+            if let Some(slot) = versions.get_mut(index) {
+                *slot = version;
+            }
+        }
+    }
+    versions
 }
 
 /// One bounded `--probe` per plugin harness driver, in parallel. A task that
@@ -1260,5 +1412,81 @@ mod tests {
         let row = plugin_honors(&spec);
         assert!(row.fast && row.mcp);
         assert!(!row.effort && !row.plugins && !row.tools && !row.attachments);
+    }
+
+    #[tokio::test]
+    async fn acp_entries_register_honestly_and_never_shadow_builtins() {
+        let exe = std::path::PathBuf::from(env!("CARGO"));
+        let missing = std::env::temp_dir().join("or-acp-registry-test-absent");
+        let mut overrides = HashMap::new();
+        // Override all built-ins so the test never probes real machine CLIs.
+        for id in ["codex", "grok", "pi", "opencode", "agy"] {
+            overrides.insert(id.to_string(), missing.clone());
+        }
+        overrides.insert("claude".to_string(), exe.clone());
+        overrides.insert("custom-acp".to_string(), exe.clone());
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        assert!(load_acp_harnesses(temp.path()).unwrap().is_empty());
+
+        let configs = vec![
+            openremote_acp::AcpHarnessConfig {
+                id: "custom-acp".to_string(),
+                label: "Custom ACP".to_string(),
+                command: "custom-acp-cli".to_string(),
+                args: vec!["--acp".to_string()],
+                env: std::collections::BTreeMap::new(),
+                icon: Some("terminal".to_string()),
+            },
+            // Reserved built-in id must be marked unavailable without shadowing.
+            openremote_acp::AcpHarnessConfig {
+                id: "claude".to_string(),
+                label: "Impostor Claude".to_string(),
+                command: exe.to_string_lossy().into_owned(),
+                args: Vec::new(),
+                env: std::collections::BTreeMap::new(),
+                icon: None,
+            },
+            // Duplicate ACP id must not overwrite the first registration.
+            openremote_acp::AcpHarnessConfig {
+                id: "custom-acp".to_string(),
+                label: "Duplicate ACP".to_string(),
+                command: exe.to_string_lossy().into_owned(),
+                args: Vec::new(),
+                env: std::collections::BTreeMap::new(),
+                icon: None,
+            },
+        ];
+        let registry = HarnessRegistry::probe_with_acp(&overrides, &[], &configs).await;
+        assert!(matches!(
+            registry.backend("custom-acp"),
+            Some(Backend::Acp(acp)) if acp.config.label == "Custom ACP"
+        ));
+        assert!(matches!(
+            registry.backend("claude"),
+            Some(Backend::Claude(_))
+        ));
+        let rows = registry.harnesses();
+        let valid_row = rows
+            .iter()
+            .find(|h| h.id == "custom-acp" && h.name == "Custom ACP")
+            .expect("custom-acp row");
+        assert!(valid_row.available);
+        assert!(valid_row.honors.mcp);
+        assert!(!valid_row.honors.fast && !valid_row.honors.attachments);
+
+        let impostor = rows
+            .iter()
+            .find(|h| h.id == "claude" && h.name == "Impostor Claude")
+            .expect("impostor row");
+        assert!(!impostor.available);
+        assert!(impostor.problem.is_some());
+
+        let dup = rows
+            .iter()
+            .find(|h| h.id == "custom-acp" && h.name == "Duplicate ACP")
+            .expect("duplicate row");
+        assert!(!dup.available);
+        assert!(dup.problem.is_some());
     }
 }

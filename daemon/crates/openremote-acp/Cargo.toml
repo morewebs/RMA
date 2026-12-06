@@ -1,0 +1,26 @@
+[package]
+name = "openremote-acp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Agent Client Protocol (ACP) harness driver: JSON-RPC 2.0 over stdio"
+
+[dependencies]
+openremote-core = { path = "../openremote-core" }
+openremote-harness = { path = "../openremote-harness" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[test]]
+name = "stdio_process"
+path = "tests/stdio_process.rs"
+harness = false
+
+[lints]
+workspace = true

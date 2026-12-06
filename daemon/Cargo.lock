@@ -904,6 +904,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
+name = "openremote-acp"
+version = "0.4.0"
+dependencies = [
+ "openremote-core",
+ "openremote-harness",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "openremote-agy"
 version = "0.4.0"
 dependencies = [
@@ -996,6 +1009,7 @@ dependencies = [
  "futures-util",
  "libc",
  "notify",
+ "openremote-acp",
  "openremote-agy",
  "openremote-browser",
  "openremote-claude",

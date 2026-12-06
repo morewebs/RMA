@@ -10,6 +10,7 @@ members = [
     "crates/openremote-pi",
     "crates/openremote-opencode",
     "crates/openremote-agy",
+    "crates/openremote-acp",
     "crates/openremote-daemon",
     "crates/openremote-cloud",
     "crates/openremote-noise",
