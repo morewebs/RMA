@@ -75,6 +75,10 @@ pub fn router(app: Arc<App>) -> Router {
         // Per-turn shadow git snapshots, file revert, and local chat fork:
         // this device's console only (never mounted on `peer_router`).
         .merge(crate::snapshots::routes())
+        // Idle-sleep wake and recovery preflight: this device's console only
+        // (never mounted on `peer_router`).
+        .route("/sessions/{id}/wake", post(post_wake))
+        .route("/sessions/{id}/recovery", get(get_recovery))
         // The console reaches another device's API through this one.
         .route(
             "/devices/{id}/{*rest}",
@@ -86,6 +90,11 @@ pub fn router(app: Arc<App>) -> Router {
             Arc::clone(&app),
             crate::cloud_http::forward_remote,
         ))
+        .with_state(Arc::clone(&app))
+        // Local-only OpenRemote Bots API and OpenAPI 3.1.0 specification:
+        // this device's console only, behind Bearer auth, never in `PEER_ROUTES`.
+        .merge(crate::bots::router(app.bots.clone()))
+        .merge(crate::openapi::router())
         .layer(middleware::from_fn_with_state(Arc::clone(&app), auth));
     Router::new()
         .route("/healthz", get(healthz))
@@ -96,9 +105,9 @@ pub fn router(app: Arc<App>) -> Router {
         // The browser lands here after moreweb sign-in. No daemon token:
         // the single-use state and PKCE are what protect it.
         .route("/cloud/callback", get(crate::cloud_http::callback))
+        .with_state(app)
         .merge(authed)
         .layer(console_cors())
-        .with_state(app)
 }
 
 /// The API as the user's other devices see it: the same handlers, behind
@@ -403,7 +412,13 @@ fn console_cors() -> CorsLayer {
                 "localhost" | "127.0.0.1" | "[::1]" | "tauri.localhost"
             )
         }))
-        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
 }
 
@@ -3509,6 +3524,173 @@ async fn post_resume(
     }
 }
 
+/// Optimistically wake an idle-sleeping local chat process, coalescing
+/// concurrent callers through [`crate::lifecycle::LifecycleTracker`].
+async fn post_wake(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
+    let Some(session_id) = SessionId::parse(&id) else {
+        return error(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    let session = match app.supervisor.session(&session_id) {
+        Ok(session) => session,
+        Err(err) => return supervisor_error(err),
+    };
+    let executes_here = crate::supervisor::lock_recovering(&app.store).executes_here(&session);
+    if !executes_here {
+        return error(
+            StatusCode::CONFLICT,
+            "cannot wake a chat that runs on another device",
+        );
+    }
+
+    let now = openremote_core::now_ms();
+    if session.status.is_alive() {
+        let busy = matches!(
+            session.status,
+            openremote_core::SessionStatus::Starting
+                | openremote_core::SessionStatus::Working
+                | openremote_core::SessionStatus::Waiting
+        );
+        {
+            let mut tracker = crate::supervisor::lock_recovering(&app.lifecycle);
+            if tracker.get(session_id).is_none() {
+                tracker.register_running(
+                    session_id,
+                    session.harness.clone(),
+                    session.harness_session_ref.clone(),
+                    now,
+                );
+            } else {
+                tracker.record_activity(session_id, now);
+            }
+            tracker.set_busy(session_id, busy, now);
+        }
+        return Json(json!({
+            "session_id": session_id.to_string(),
+            "state": if busy { "busy" } else { "running" },
+            "outcome": "already_active",
+            "resume_id": session.harness_session_ref,
+        }))
+        .into_response();
+    }
+
+    let wake_outcome = {
+        let mut tracker = crate::supervisor::lock_recovering(&app.lifecycle);
+        if tracker.get(session_id).is_none() {
+            tracker.register_running(
+                session_id,
+                session.harness.clone(),
+                session.harness_session_ref.clone(),
+                now,
+            );
+            tracker.mark_sleeping(session_id, session.harness_session_ref.clone(), now);
+        }
+        tracker.mark_wake(session_id, now)
+    };
+
+    match wake_outcome {
+        crate::lifecycle::WakeOutcome::AlreadyActive => Json(json!({
+            "session_id": session_id.to_string(),
+            "state": "running",
+            "outcome": "already_active",
+            "resume_id": session.harness_session_ref,
+        }))
+        .into_response(),
+        crate::lifecycle::WakeOutcome::AlreadyWaking => Json(json!({
+            "session_id": session_id.to_string(),
+            "state": "waking",
+            "outcome": "already_waking",
+            "resume_id": session.harness_session_ref,
+        }))
+        .into_response(),
+        crate::lifecycle::WakeOutcome::ShouldSpawn { resume_id } => {
+            match app.supervisor.resume(&session_id).await {
+                Ok(resumed) => {
+                    let mut tracker = crate::supervisor::lock_recovering(&app.lifecycle);
+                    tracker.register_running(
+                        session_id,
+                        resumed.harness.clone(),
+                        resumed.harness_session_ref.clone(),
+                        openremote_core::now_ms(),
+                    );
+                    Json(json!({
+                        "session_id": session_id.to_string(),
+                        "state": "running",
+                        "outcome": "woken",
+                        "resume_id": resumed.harness_session_ref,
+                    }))
+                    .into_response()
+                }
+                Err(err) => {
+                    let mut tracker = crate::supervisor::lock_recovering(&app.lifecycle);
+                    tracker.mark_sleeping(session_id, resume_id, openremote_core::now_ms());
+                    supervisor_error(err)
+                }
+            }
+        }
+        crate::lifecycle::WakeOutcome::Untracked => Json(json!({
+            "session_id": session_id.to_string(),
+            "state": "sleeping",
+            "outcome": "untracked",
+            "resume_id": session.harness_session_ref,
+        }))
+        .into_response(),
+    }
+}
+
+/// Run a non-mutating recovery preflight check on a local chat's persisted
+/// native session transcript.
+async fn get_recovery(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
+    let Some(session_id) = SessionId::parse(&id) else {
+        return error(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    let session = match app.supervisor.session(&session_id) {
+        Ok(session) => session,
+        Err(err) => return supervisor_error(err),
+    };
+
+    let format = match session.harness.as_str() {
+        "claude" | "codex" | "pi" => crate::lifecycle::SessionFileFormat::JsonLines,
+        _ => crate::lifecycle::SessionFileFormat::Opaque,
+    };
+    let native_path = session.harness_session_ref.as_deref().and_then(|raw| {
+        let trimmed = raw.trim();
+        let candidate = std::path::Path::new(trimmed);
+        if candidate.is_absolute()
+            && !candidate
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            Some(candidate.to_path_buf())
+        } else {
+            None
+        }
+    });
+    let resume_id = session.harness_session_ref.clone();
+    let preflight = match tokio::task::spawn_blocking(move || {
+        crate::lifecycle::verify_session_file(resume_id.as_deref(), native_path.as_deref(), format)
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(err) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("recovery preflight failed: {err}"),
+            );
+        }
+    };
+
+    let mut value = serde_json::to_value(&preflight).unwrap_or_else(|_| json!({}));
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("session_id".into(), json!(session_id.to_string()));
+        obj.insert(
+            "action".into(),
+            serde_json::to_value(preflight.recommended_action).unwrap_or(Value::Null),
+        );
+    }
+    Json(value).into_response()
+}
+
 #[derive(Deserialize)]
 struct AnswerBody {
     request_id: String,
@@ -3705,6 +3887,193 @@ mod tests {
                 "{method} {path} is a peer route"
             );
         }
+    }
+
+    #[test]
+    fn no_bots_openapi_or_lifecycle_route_is_open_to_another_device() {
+        for (method, path, _) in PEER_ROUTES {
+            assert!(
+                !path.starts_with("/bots")
+                    && *path != "/openapi.json"
+                    && !path.ends_with("/wake")
+                    && !path.ends_with("/recovery"),
+                "{method} {path} is a peer route"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn console_mounts_bots_openapi_and_lifecycle_behind_bearer_auth_only() {
+        use axum::body::to_bytes;
+        use tower::ServiceExt;
+
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let token = "test-console-token".to_string();
+        let store = Arc::new(std::sync::Mutex::new(
+            openremote_core::Store::open(dir.path().to_path_buf()).expect("store"),
+        ));
+        let supervisor = crate::supervisor::Supervisor::new(
+            Arc::clone(&store),
+            crate::registry::HarnessRegistry::none(),
+        );
+        let app = App::assemble(
+            crate::app::AppOptions {
+                data_dir: dir.path().to_path_buf(),
+                token: token.clone(),
+                cloud: openremote_cloud::CloudConfig::from_env(),
+            },
+            store,
+            supervisor,
+        );
+        let console = router(Arc::clone(&app));
+        let peer = peer_router(Arc::clone(&app));
+        let auth_header = format!("Bearer {token}");
+        let missing_id = SessionId::new().to_string();
+
+        // /healthz stays open without a bearer token.
+        let res = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/healthz")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // /openapi.json, /bots, /wake, and /recovery all require Bearer auth.
+        for (method, uri) in [
+            (Method::GET, "/openapi.json".to_string()),
+            (Method::GET, "/bots".to_string()),
+            (Method::GET, "/bots?include=full".to_string()),
+            (Method::POST, format!("/sessions/{missing_id}/wake")),
+            (Method::GET, format!("/sessions/{missing_id}/recovery")),
+        ] {
+            let unauth = console
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method.clone())
+                        .uri(&uri)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED, "{method} {uri}");
+
+            // Never exposed on peer_router either.
+            let peer_res = peer
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(&uri)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert!(
+                peer_res.status() == StatusCode::NOT_FOUND
+                    || peer_res.status() == StatusCode::FORBIDDEN,
+                "peer_router unexpectedly answered {} for {uri}",
+                peer_res.status()
+            );
+        }
+
+        // Authenticated GET /openapi.json serves OpenAPI 3.1.0.
+        let spec_res = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/openapi.json")
+                    .header(header::AUTHORIZATION, &auth_header)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(spec_res.status(), StatusCode::OK);
+        let spec_bytes = to_bytes(spec_res.into_body(), 2 * 1024 * 1024)
+            .await
+            .unwrap();
+        let spec: Value = serde_json::from_slice(&spec_bytes).unwrap();
+        assert_eq!(spec["openapi"], "3.1.0");
+
+        // Authenticated POST /bots + GET /bots vs GET /bots?include=full.
+        let create_res = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/bots")
+                    .header(header::AUTHORIZATION, &auth_header)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "id": "review-bot",
+                            "name": "Review Bot",
+                            "handle": "review-bot",
+                            "harness_id": "claude",
+                            "soul_md": "# Soul\nBe concise.\n",
+                            "memory_md": "# Memory\n- ok\n"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_res.status(), StatusCode::CREATED);
+
+        let full_res = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/bots?include=full")
+                    .header(header::AUTHORIZATION, &auth_header)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(full_res.status(), StatusCode::OK);
+        let full_bytes = to_bytes(full_res.into_body(), 2 * 1024 * 1024)
+            .await
+            .unwrap();
+        let full_json: Value = serde_json::from_slice(&full_bytes).unwrap();
+        assert_eq!(full_json["bots"][0]["config"]["id"], "review-bot");
+        assert_eq!(full_json["bots"][0]["soul_md"], "# Soul\nBe concise.\n");
+
+        // Authenticated /wake and /recovery on missing session return 404.
+        let wake_res = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/sessions/{missing_id}/wake"))
+                    .header(header::AUTHORIZATION, &auth_header)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(wake_res.status(), StatusCode::NOT_FOUND);
+
+        let recovery_res = console
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/sessions/{missing_id}/recovery"))
+                    .header(header::AUTHORIZATION, &auth_header)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(recovery_res.status(), StatusCode::NOT_FOUND);
     }
 
     #[test]

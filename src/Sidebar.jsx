@@ -7,6 +7,7 @@ import {
   ArrowRight,
   ArrowUp,
   ArrowsInLineVertical,
+  BookOpen,
   CaretDown,
   ChatCircle,
   CheckCircle,
@@ -19,6 +20,7 @@ import {
   FolderOpen,
   FolderSimple,
   GitBranch,
+  GitPullRequest,
   House,
   Kanban,
   PushPin,
@@ -29,6 +31,7 @@ import {
   Plus,
   PuzzlePiece,
   Repeat,
+  Robot,
   TrashSimple,
   UsersThree,
   X,
@@ -1552,6 +1555,33 @@ export default function Sidebar({
               >
                 <Kanban size={18} weight="duotone" aria-hidden="true" />
                 Board
+              </button>
+            )}
+            {!web && (
+              <button
+                className={`side-tile${active === 'bots' && !searchOn ? ' on' : ''}`}
+                onClick={() => onSelect('bots')}
+              >
+                <Robot size={18} weight="duotone" aria-hidden="true" />
+                Bots
+              </button>
+            )}
+            {!web && (
+              <button
+                className={`side-tile${active === 'skills' && !searchOn ? ' on' : ''}`}
+                onClick={() => onSelect('skills')}
+              >
+                <BookOpen size={18} weight="duotone" aria-hidden="true" />
+                Skills
+              </button>
+            )}
+            {!web && (
+              <button
+                className={`side-tile${active === 'issues' && !searchOn ? ' on' : ''}`}
+                onClick={() => onSelect('issues')}
+              >
+                <GitPullRequest size={18} weight="duotone" aria-hidden="true" />
+                Issues
               </button>
             )}
             {!web && (

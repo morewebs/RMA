@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CaretDown, CaretRight, Desktop, DownloadSimple, SignIn, X } from '@phosphor-icons/react'
+import { CaretDown, CaretRight, Desktop, DownloadSimple, Plug, SignIn, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { HarnessMark } from './brand-marks.jsx'
 import { appsInventoryFor, harnessRows, selectedApp } from './harness-manager.js'
@@ -8,6 +8,7 @@ import { isMobile } from './platform.js'
 import PickerMenu from './PickerMenu.jsx'
 import SignInModal from './SignInModal.jsx'
 import AppAccounts from './AppAccounts.jsx'
+import AcpManagerSection from './AcpManagerSection.jsx'
 import './devices.css'
 import './apps-manager.css'
 import { useBack } from './use-back.js'
@@ -40,10 +41,12 @@ export default function HarnessManagerModal({
   const canClose = !Array.from(installs.values()).some((install) => install.busy)
   const current = appsInventoryFor(inventory, deviceId, online)
   const rows = current?.view ? harnessRows(current.view, current.view.installable) : []
-  const app = selectedApp(rows, appId)
+  const canManageAcp = !deviceId && !isMobile
+  const acpSelected = canManageAcp && appId === '__acp__'
+  const app = acpSelected ? null : selectedApp(rows, appId)
   const serverInstalling = rows.some((row) => row.installing)
   const installBlocked = Boolean(activeInstall?.busy || activeInstall?.checking || serverInstalling)
-  const scope = JSON.stringify([deviceId, app?.id])
+  const scope = JSON.stringify([deviceId, acpSelected ? '__acp__' : app?.id])
 
   const closeOrWait = () => {
     if (picker) dismissPicker()
@@ -197,7 +200,7 @@ export default function HarnessManagerModal({
           </div>
         ) : !current ? (
           <p className="dv-apps-message" role="status">Loading Apps…</p>
-        ) : !app ? (
+        ) : !app && !acpSelected ? (
           <p className="dv-apps-message" role="status">This machine has no Apps to show.</p>
         ) : (
           <div className="dv-apps-layout">
@@ -209,7 +212,7 @@ export default function HarnessManagerModal({
                     key={row.id}
                     type="button"
                     className="dv-apps-nav-item"
-                    aria-current={row.id === app.id ? 'true' : undefined}
+                    aria-current={!acpSelected && row.id === app?.id ? 'true' : undefined}
                     onClick={() => chooseApp(row.id)}
                   >
                     <HarnessMark harness={row.id} size={17} />
@@ -220,51 +223,76 @@ export default function HarnessManagerModal({
                   </button>
                 )
               })}
+              {canManageAcp && (
+                <button
+                  type="button"
+                  className="dv-apps-nav-item"
+                  aria-current={acpSelected ? 'true' : undefined}
+                  onClick={() => chooseApp('__acp__')}
+                >
+                  <Plug size={17} aria-hidden="true" />
+                  <span className="dv-apps-nav-copy">
+                    <span>Custom ACP</span>
+                    <small>Local config</small>
+                  </span>
+                </button>
+              )}
             </nav>
             <div className="dv-apps-pane">
-              <div className="dv-apps-app-head">
-                <span className="dv-apps-app-mark"><HarnessMark harness={app.id} size={24} /></span>
-                <div className="dv-apps-app-title">
-                  <h3>{app.name}</h3>
-                  <button
-                    type="button"
-                    className="dv-apps-app-picker"
-                    aria-label={`Choose app · ${app.name}`}
-                    aria-haspopup="listbox"
-                    aria-expanded={picker === 'app'}
-                    data-picker="app"
-                    onClick={() => togglePicker('app')}
-                  >
-                    <span>{app.name}</span>
-                    <CaretDown size={13} />
-                  </button>
-                  <AppStatus row={app} installing={activeInstall?.busy === app.id || app.installing} />
+              {acpSelected ? (
+                <div className="dv-apps-pane-scroll" ref={appPane}>
+                  <AcpManagerSection />
                 </div>
-                {picker === 'app' && (
-                  <PickerMenu
-                    label="Choose app"
-                    items={rows.map((row) => ({ id: row.id, name: row.name, detail: row.statusLabel }))}
-                    selectedId={app.id}
-                    hideSearch={rows.length < 9}
-                    renderIcon={(row) => <HarnessMark harness={row.id} size={16} />}
-                    onChoose={chooseApp}
-                    onClose={dismissPicker}
-                  />
-                )}
-              </div>
-              <div className="dv-apps-pane-scroll" ref={appPane}>
-                <AppDetails
-                  key={scope}
-                  row={app}
-                  installBlocked={installBlocked}
-                  installError={activeInstall?.error?.harnessId === app.id ? activeInstall.error.message : null}
-                  onInstall={() => app.action === 'install-runtime' ? setConfirming(app.id) : install(app.id)}
-                  onSignIn={(account) => beginSignIn(app.id, account)}
-                  deviceId={deviceId}
-                  apiFor={apiFor}
-                  accountRevision={accountRevision}
-                />
-              </div>
+              ) : (
+                <>
+                  <div className="dv-apps-app-head">
+                    <span className="dv-apps-app-mark"><HarnessMark harness={app.id} size={24} /></span>
+                    <div className="dv-apps-app-title">
+                      <h3>{app.name}</h3>
+                      <button
+                        type="button"
+                        className="dv-apps-app-picker"
+                        aria-label={`Choose app · ${app.name}`}
+                        aria-haspopup="listbox"
+                        aria-expanded={picker === 'app'}
+                        data-picker="app"
+                        onClick={() => togglePicker('app')}
+                      >
+                        <span>{app.name}</span>
+                        <CaretDown size={13} />
+                      </button>
+                      <AppStatus row={app} installing={activeInstall?.busy === app.id || app.installing} />
+                    </div>
+                    {picker === 'app' && (
+                      <PickerMenu
+                        label="Choose app"
+                        items={[
+                          ...rows.map((row) => ({ id: row.id, name: row.name, detail: row.statusLabel })),
+                          ...(canManageAcp ? [{ id: '__acp__', name: 'Custom ACP', detail: 'Local config' }] : []),
+                        ]}
+                        selectedId={app.id}
+                        hideSearch={rows.length < 9}
+                        renderIcon={(row) => row.id === '__acp__' ? <Plug size={16} aria-hidden="true" /> : <HarnessMark harness={row.id} size={16} />}
+                        onChoose={chooseApp}
+                        onClose={dismissPicker}
+                      />
+                    )}
+                  </div>
+                  <div className="dv-apps-pane-scroll" ref={appPane}>
+                    <AppDetails
+                      key={scope}
+                      row={app}
+                      installBlocked={installBlocked}
+                      installError={activeInstall?.error?.harnessId === app.id ? activeInstall.error.message : null}
+                      onInstall={() => app.action === 'install-runtime' ? setConfirming(app.id) : install(app.id)}
+                      onSignIn={(account) => beginSignIn(app.id, account)}
+                      deviceId={deviceId}
+                      apiFor={apiFor}
+                      accountRevision={accountRevision}
+                    />
+                  </div>
+                </>
+              )}
             </div>
           </div>
         )}

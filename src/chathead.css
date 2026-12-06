@@ -139,6 +139,11 @@
   color: var(--text-2);
 }
 
+.ch-action.is-active {
+  background: var(--bg-active);
+  color: var(--accent);
+}
+
 .ch-notice {
   grid-column: 1 / -1;
   display: flex;

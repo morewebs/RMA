@@ -278,3 +278,92 @@ test('sidebar grouping, thread actions, suggestion promotion, and local fallback
   const afterDelete = await client.deleteBot('pr-reviewer', saved.workspace)
   assert.equal(afterDelete.workspace.bots.length, 0)
 })
+
+test('createBotsClient aligns with daemon /bots?include=full, hydrates bare summaries, and sends flat create/update payloads', async () => {
+  const storage = memoryStorage()
+  const calls = []
+  const fakeApi = {
+    ready: true,
+    call: async (method, path, body) => {
+      calls.push({ method, path, body })
+      if (method === 'GET' && path === '/bots?include=full') {
+        return {
+          bots: [
+            {
+              id: 'docs-bot',
+              name: 'Docs Bot',
+              handle: 'docs-bot',
+              harness_id: 'claude',
+              permission_mode: 'ask_for_approval',
+              memory_mode: 'openremote',
+              enabled: true,
+              paused: false,
+            },
+          ],
+        }
+      }
+      if (method === 'GET' && path === '/bots/docs-bot') {
+        return {
+          bot: {
+            id: 'docs-bot',
+            name: 'Docs Bot',
+            handle: 'docs-bot',
+            harness_id: 'claude',
+            permission_mode: 'ask_for_approval',
+            memory_mode: 'openremote',
+            enabled: true,
+            paused: false,
+          },
+          soul_md: '# Docs Bot\nKeep docs accurate.\n',
+          memory_md: '# Memory\n- Checked.\n',
+          connectors: { version: 1, connectors: [] },
+          acl: { version: 1, owner: 'Alex', owner_identities: [], rules: [] },
+          automations: [],
+        }
+      }
+      if (method === 'POST' && path === '/bots') {
+        return {
+          bot: {
+            id: body.id,
+            name: body.name,
+            handle: body.handle,
+            harness_id: body.harness_id,
+            permission_mode: body.permission_mode,
+            memory_mode: body.memory_mode,
+            enabled: true,
+            paused: false,
+          },
+          soul_md: body.soul_md,
+          memory_md: body.memory_md,
+        }
+      }
+      if (method === 'PUT' && path.startsWith('/bots/')) {
+        return { bot: { id: 'pr-reviewer', ...body } }
+      }
+      return {}
+    },
+  }
+
+  const client = createBotsClient({ api: fakeApi, storage })
+  const listed = await client.list()
+  assert.equal(listed.source, 'daemon')
+  assert.equal(listed.workspace.bots.length, 1)
+  assert.equal(listed.workspace.bots[0].config.id, 'docs-bot')
+  assert.equal(listed.workspace.bots[0].soul_md, '# Docs Bot\nKeep docs accurate.\n')
+  assert.equal(listed.workspace.bots[0].acl.owner, 'Alex')
+
+  const fresh = createBotFromTemplate('pr-reviewer', { now: 1000 })
+  const created = await client.saveBot(fresh, listed.workspace)
+  assert.equal(created.source, 'daemon')
+  const postCall = calls.find((c) => c.method === 'POST' && c.path === '/bots')
+  assert.ok(postCall)
+  assert.equal(postCall.body.id, 'pr-reviewer')
+  assert.equal(postCall.body.harness_id, 'claude')
+  assert.equal(typeof postCall.body.soul_md, 'string')
+
+  const edited = { ...fresh, soul_md: '# Updated Soul\n' }
+  await client.saveBot(edited, created.workspace)
+  assert.ok(calls.some((c) => c.method === 'PUT' && c.path === '/bots/pr-reviewer'))
+  assert.ok(calls.some((c) => c.method === 'PUT' && c.path === '/bots/pr-reviewer/soul'))
+  assert.equal(calls.some((c) => c.method === 'PUT' && c.path === '/bots/pr-reviewer/memory'), false)
+})

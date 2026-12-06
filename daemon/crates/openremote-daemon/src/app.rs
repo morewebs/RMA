@@ -34,6 +34,10 @@ pub struct App {
     /// The installed plugins at work beyond their harnesses: their programs
     /// and WASM modules, their settings, their agent tools.
     pub plugin_runtime: Arc<crate::plugin_runtime::PluginRuntime>,
+    /// Local-only OpenRemote Bots backend state (store, secret store, webhooks).
+    pub bots: crate::bots::BotsState,
+    /// Idle session sleep/wake lifecycle tracker.
+    pub lifecycle: StdMutex<crate::lifecycle::LifecycleTracker>,
 }
 
 pub struct AppOptions {
@@ -145,8 +149,12 @@ impl App {
             Arc::clone(&store),
             Arc::downgrade(&supervisor),
         );
+        let bots = crate::bots::BotsState::new(&options.data_dir);
+        let lifecycle = StdMutex::new(crate::lifecycle::LifecycleTracker::default());
         let app = Arc::new(Self {
             plugin_runtime,
+            bots,
+            lifecycle,
             browser,
             token: options.token,
             data_dir: options.data_dir,

@@ -1,12 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  ArrowCounterClockwise,
   ArrowUpRight,
   ArrowRight,
   FileText,
   Globe,
   ListBullets,
   Terminal,
+  ChatCircleText,
   ChatDots,
   CaretDown,
   CaretRight,
@@ -68,6 +70,10 @@ import { isTeamTool, teamTool } from './team.js'
 import { requestBeside } from './team-placement.js'
 import TeamBar from './TeamBar.jsx'
 import PluginComposerButtons from './PluginComposerButtons.jsx'
+import TurnRevertModal from './TurnRevertModal.jsx'
+import SideChatDrawer from './SideChatDrawer.jsx'
+import { buildRewindSeed, canRewindMessage, forkBeforeMessage } from './turn-revert.js'
+import { mergeTakeawayIntoDraft, parseBtwCommand } from './side-chat.js'
 import { placeWords, useGitPlaces } from './git-places.js'
 import './chatview.css'
 import './composer.css'
@@ -664,6 +670,41 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
   const [endpointModels, setEndpointModels] = useState([])
   const [manageModels, setManageModels] = useState(false)
   const [managingHarnesses, setManagingHarnesses] = useState(false)
+  const [revertModal, setRevertModal] = useState(null)
+  const [sideChatOpen, setSideChatOpen] = useState(false)
+  const [sideAnchor, setSideAnchor] = useState(null)
+  const [sideQuestion, setSideQuestion] = useState('')
+  const [rewindingId, setRewindingId] = useState(null)
+  const openSideChat = ({ anchor = null, question = '' } = {}) => {
+    if (anchor) setSideAnchor(anchor)
+    if (question) setSideQuestion(question)
+    setSideChatOpen(true)
+  }
+  const handleEditAndRewind = async (item) => {
+    if (rewindingId) return
+    const check = canRewindMessage(chat, item, { thisDevice })
+    if (!check.allowed) {
+      setHeaderError(check.reason)
+      return
+    }
+    setRewindingId(item.id)
+    setHeaderError(null)
+    try {
+      const forkResult = await forkBeforeMessage(apiFor(null), chat.id, item.id, { exclusive: true })
+      const seed = buildRewindSeed({ forkResult, originalPrompt: item.text ?? '' })
+      if (seed.chatId) {
+        requestApp('open-chat', {
+          chatId: seed.chatId,
+          session: seed.session,
+          draft: seed.draft,
+        })
+      }
+    } catch (rewindErr) {
+      setHeaderError(errorCopy(rewindErr))
+    } finally {
+      setRewindingId(null)
+    }
+  }
   const accountState = useAppAccounts(
     apiFor,
     elsewhere ? chat.executor : null,
@@ -880,6 +921,10 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
     }
     if (name === 'changes') {
       openChanges(chat.id)
+      return
+    }
+    if (name === 'btw') {
+      openSideChat({ question: arg ?? '' })
       return
     }
     if (ACTION_TARGETS[name]) {
@@ -1126,6 +1171,15 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
 
   const send = async () => {
     if (!canSend) return
+    const btw = parseBtwCommand(text)
+    if (btw) {
+      const clearSentDraft = captureDraft()
+      advanceComposerDraft(composerKey)
+      openSideChat({ question: btw.question })
+      clearSentDraft()
+      setError(null)
+      return
+    }
     const clearSentDraft = captureDraft()
     advanceComposerDraft(composerKey)
     setBusy(true)
@@ -1280,6 +1334,15 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
   // it is an ordinary send.
   const steerNow = async () => {
       if ((!text.trim() && !attached.length) || !alive || !reachable || busy || bound) return false
+      const btw = parseBtwCommand(text)
+      if (btw) {
+        const clearSentDraft = captureDraft()
+        advanceComposerDraft(composerKey)
+        openSideChat({ question: btw.question })
+        clearSentDraft()
+        setError(null)
+        return
+      }
       advanceComposerDraft(composerKey)
     if (!turnOpen) {
       send()
@@ -1373,16 +1436,46 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
             </div>
           )
         }
-        // The words, then the pictures sent with them.
+        // The words, then the pictures sent with them, plus local rewind and /btw controls.
+        const rewindCheck = !web ? canRewindMessage(chat, item, { thisDevice }) : null
+        const userActions = !web && item.id ? (
+          <div className="cv-user-actions">
+            <button
+              type="button"
+              className="cv-user-action"
+              disabled={!rewindCheck?.allowed || rewindingId === item.id}
+              title={rewindCheck?.allowed ? 'Fork this chat before this prompt and edit it' : rewindCheck?.reason}
+              onClick={() => handleEditAndRewind(item)}
+            >
+              <ArrowCounterClockwise size={12} aria-hidden="true" />
+              {rewindingId === item.id ? 'Rewinding…' : 'Edit & rewind'}
+            </button>
+            <button
+              type="button"
+              className="cv-user-action"
+              title="Ask a /btw side question about this message"
+              onClick={() => openSideChat({ anchor: { message_id: item.id, excerpt: item.text ?? '' } })}
+            >
+              <ChatCircleText size={12} aria-hidden="true" />
+              Ask /btw
+            </button>
+          </div>
+        ) : null
         if (item.images?.length) {
           return (
             <div key={item.id} className="cv-user">
               {item.text && <div className="pv">{item.text}</div>}
               <ChatImages images={item.images} chat={chat} label="Attached picture" />
+              {userActions}
             </div>
           )
         }
-        return <div key={item.id} className="cv-user pv">{item.text}</div>
+        return (
+          <div key={item.id} className="cv-user">
+            <div className="pv">{item.text}</div>
+            {userActions}
+          </div>
+        )
       }
       if (item.role === 'note') return <p key={item.id} className="cv-node cv-note pv">{item.text}</p>
       // Agent messages are markdown - the harness's own output
@@ -1465,19 +1558,24 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
         onSync={() => headerControl(() => syncChat(chat.id))}
         onDelete={() => headerControl(() => deleteChat(chat.id))}
         onMakeMachine={() => headerControl(() => setDeviceKind(chat.executor, 'machine'))}
+        onSideChat={!web ? () => setSideChatOpen((open) => !open) : null}
+        sideChatOpen={sideChatOpen}
+        onRevert={!web && !elsewhere && Boolean(chat.workspace) ? () => setRevertModal({ turn: null }) : null}
       />
       {/* The workers this chat's agent started: each one's state, a way
           into it, Stop. Only for a chat that has workers. */}
       <TeamBar chat={chat} canAct={reachable} />
-      <div className="cv-scroll" ref={scrollRef}>
-        <div className="cv-thread">
-          {rail.length === 0 && !activity?.label && <p className="cv-node cv-note">The transcript will appear here.</p>}
-          {quiet.map(renderRailItem)}
-          {activity?.label && <ChatWait key={activity.waitKey} label={activity.label} />}
-        </div>
-      </div>
+      <div className="cv-body">
+        <div className="cv-main">
+          <div className="cv-scroll" ref={scrollRef}>
+            <div className="cv-thread">
+              {rail.length === 0 && !activity?.label && <p className="cv-node cv-note">The transcript will appear here.</p>}
+              {quiet.map(renderRailItem)}
+              {activity?.label && <ChatWait key={activity.waitKey} label={activity.label} />}
+            </div>
+          </div>
 
-      <div className="cv-composer">
+          <div className="cv-composer">
         {/* On the phone the browser never opens by itself: the chat says
             the agent is in it, and a tap opens the browser. */}
         {isMobile && isBrowsing(chat) && (
@@ -1899,6 +1997,43 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
             onClose={() => setManageModels(false)}
             onChanged={reloadEndpoints}
           />, document.body
+        )}
+        {revertModal && !web && createPortal(
+          <TurnRevertModal
+            open
+            chat={chat}
+            api={apiFor(null)}
+            thisDevice={thisDevice}
+            initialTurn={revertModal.turn}
+            onReverted={({ rewound }) => {
+              setSlashNote(
+                rewound
+                  ? 'Reverted workspace files and rewound this chat.'
+                  : 'Reverted workspace files to the selected turn.',
+              )
+            }}
+            onClose={() => setRevertModal(null)}
+          />,
+          document.body,
+        )}
+          </div>
+        </div>
+        {!web && (
+          <SideChatDrawer
+            open={sideChatOpen}
+            chat={chat}
+            anchor={sideAnchor}
+            initialQuestion={sideQuestion}
+            onClearAnchor={() => setSideAnchor(null)}
+            onSendToMain={(takeaway) => {
+              setText((draft) => mergeTakeawayIntoDraft(draft, takeaway))
+              requestAnimationFrame(() => inputRef.current?.focus())
+            }}
+            onClose={() => {
+              setSideChatOpen(false)
+              setSideQuestion('')
+            }}
+          />
         )}
       </div>
     </div>

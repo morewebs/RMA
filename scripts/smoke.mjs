@@ -511,6 +511,9 @@ const clickSidebar = (match) =>
 const ROUTED = [
   { name: 'new chat', match: `(x.textContent || '').trim() === 'New chat'`, hash: '#new' },
   { name: 'board', match: `(x.textContent || '').trim() === 'Board'`, hash: '#board' },
+  { name: 'bots', match: `(x.textContent || '').trim() === 'Bots'`, hash: '#bots' },
+  { name: 'skills', match: `(x.textContent || '').trim() === 'Skills'`, hash: '#skills' },
+  { name: 'issues', match: `(x.textContent || '').trim() === 'Issues'`, hash: '#issues' },
   { name: 'plugins', match: `(x.textContent || '').trim() === 'Plugins'`, hash: '#plugins' },
   { name: 'automations', match: `(x.textContent || '').trim() === 'Automations'`, hash: '#automations' },
   { name: 'account', match: `(x.getAttribute('aria-label') || '').trim() === 'Account'`, hash: '#account' },

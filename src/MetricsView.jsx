@@ -7,6 +7,7 @@
 
 import { useConsole } from './state/console.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
+import QuotaBar from './QuotaBar.jsx'
 import { harnessName } from './harness-names.js'
 import {
   createdPerDay,
@@ -41,7 +42,8 @@ function DayBar({ band, max }) {
 }
 
 export default function MetricsView() {
-  const { sessions, sessionsAnswered, machines, devices, thisDevice, archived } = useConsole()
+  const { sessions, sessionsAnswered, machines, devices, thisDevice, archived, capabilities } = useConsole()
+  const quotas = capabilities?.quotas ?? capabilities?.app_quotas ?? []
   // The same list every other surface counts: archived chats are not on the record
   // a person is looking at, so a Metrics total that included them disagreed with the
   // sidebar under it (22 on the record while the lists showed 19).
@@ -164,6 +166,9 @@ export default function MetricsView() {
           </p>
         </>
       )}
+
+      <h2 className="pn-section">App account capacity</h2>
+      <QuotaBar quotas={quotas} />
     </div>
   )
 }

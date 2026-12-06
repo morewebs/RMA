@@ -1799,14 +1799,27 @@ export function emptyBotsWorkspace() {
 }
 
 function normalizeBotBundle(raw) {
-  if (!raw || typeof raw !== 'object' || !raw.config || typeof raw.config !== 'object') return null
-  const id = typeof raw.config.id === 'string' ? raw.config.id.trim() : ''
+  if (!raw || typeof raw !== 'object') return null
+  const cfg =
+    raw.config && typeof raw.config === 'object'
+      ? raw.config
+      : raw.bot && typeof raw.bot === 'object'
+        ? raw.bot
+        : typeof raw.id === 'string' && typeof raw.harness_id === 'string'
+          ? raw
+          : null
+  if (!cfg) return null
+  const id = typeof cfg.id === 'string' ? cfg.id.trim() : ''
   if (validateBotId(id)) return null
-  const handleAttempt = normalizeHandle(raw.config.handle || id)
+  const handleAttempt = normalizeHandle(cfg.handle || id)
   const handle = handleAttempt.ok ? handleAttempt.value : slugifyBotId(id).slice(0, MAX_HANDLE_LEN)
-  const permValid = PERMISSION_MODES.some((m) => m.id === raw.config.permission_mode)
-  const memValid = MEMORY_MODES.some((m) => m.id === raw.config.memory_mode)
-  const rawConnectors = Array.isArray(raw.connectors?.connectors) ? raw.connectors.connectors : []
+  const permValid = PERMISSION_MODES.some((m) => m.id === cfg.permission_mode)
+  const memValid = MEMORY_MODES.some((m) => m.id === cfg.memory_mode)
+  const rawConnectors = Array.isArray(raw.connectors?.connectors)
+    ? raw.connectors.connectors
+    : Array.isArray(raw.connectors)
+      ? raw.connectors
+      : []
   const connectors = rawConnectors
     .map(cleanConnector)
     .filter((entry) => entry && !validateConnector(entry))
@@ -1814,21 +1827,21 @@ function normalizeBotBundle(raw) {
   return {
     config: {
       id,
-      name: String(raw.config.name || id).trim() || id,
+      name: String(cfg.name || id).trim() || id,
       handle,
-      avatar: typeof raw.config.avatar === 'string' && raw.config.avatar.trim() ? raw.config.avatar.trim() : null,
-      machine_id: typeof raw.config.machine_id === 'string' && raw.config.machine_id.trim() ? raw.config.machine_id.trim() : null,
-      harness_id: String(raw.config.harness_id || 'claude').trim(),
-      model: typeof raw.config.model === 'string' && raw.config.model.trim() ? raw.config.model.trim() : null,
-      effort: typeof raw.config.effort === 'string' && raw.config.effort.trim() ? raw.config.effort.trim() : null,
-      permission_mode: permValid ? raw.config.permission_mode : 'ask_for_approval',
-      memory_mode: memValid ? raw.config.memory_mode : 'openremote',
-      look_around_cron: typeof raw.config.look_around_cron === 'string' && raw.config.look_around_cron.trim() ? raw.config.look_around_cron.trim() : null,
-      memory_upkeep_cron: typeof raw.config.memory_upkeep_cron === 'string' && raw.config.memory_upkeep_cron.trim() ? raw.config.memory_upkeep_cron.trim() : null,
-      enabled: raw.config.enabled !== false,
-      paused: Boolean(raw.config.paused),
-      owner_name: typeof raw.config.owner_name === 'string' && raw.config.owner_name.trim() ? raw.config.owner_name.trim() : null,
-      created_at: typeof raw.config.created_at === 'number' && Number.isFinite(raw.config.created_at) ? raw.config.created_at : 0,
+      avatar: typeof cfg.avatar === 'string' && cfg.avatar.trim() ? cfg.avatar.trim() : null,
+      machine_id: typeof cfg.machine_id === 'string' && cfg.machine_id.trim() ? cfg.machine_id.trim() : null,
+      harness_id: String(cfg.harness_id || 'claude').trim(),
+      model: typeof cfg.model === 'string' && cfg.model.trim() ? cfg.model.trim() : null,
+      effort: typeof cfg.effort === 'string' && cfg.effort.trim() ? cfg.effort.trim() : null,
+      permission_mode: permValid ? cfg.permission_mode : 'ask_for_approval',
+      memory_mode: memValid ? cfg.memory_mode : 'openremote',
+      look_around_cron: typeof cfg.look_around_cron === 'string' && cfg.look_around_cron.trim() ? cfg.look_around_cron.trim() : null,
+      memory_upkeep_cron: typeof cfg.memory_upkeep_cron === 'string' && cfg.memory_upkeep_cron.trim() ? cfg.memory_upkeep_cron.trim() : null,
+      enabled: cfg.enabled !== false,
+      paused: Boolean(cfg.paused),
+      owner_name: typeof cfg.owner_name === 'string' && cfg.owner_name.trim() ? cfg.owner_name.trim() : null,
+      created_at: typeof cfg.created_at === 'number' && Number.isFinite(cfg.created_at) ? cfg.created_at : 0,
     },
     soul_md: typeof raw.soul_md === 'string' ? raw.soul_md : '',
     memory_md: typeof raw.memory_md === 'string' ? raw.memory_md : '',
@@ -1940,10 +1953,35 @@ export function createBotsClient({ api = null, storage = defaultStorage() } = {}
       const local = loadLocalBotsState(storage)
       if (!canCallDaemon()) return { source: 'local-fallback', workspace: local, saved: true }
       try {
-        const res = await api.call('GET', '/bots')
-        const bots = Array.isArray(res?.bots) ? res.bots : Array.isArray(res) ? res : []
+        const res = await api.call('GET', '/bots?include=full')
+        const rawList = Array.isArray(res?.bots) ? res.bots : Array.isArray(res) ? res : []
+        const localById = new Map((local.bots ?? []).map((b) => [b.config.id, b]))
+        const hydrated = await Promise.all(
+          rawList.map(async (entry) => {
+            if (!entry || typeof entry !== 'object') return null
+            // Support daemons that return bare BotConfig summaries on GET /bots
+            // by hydrating each entry through GET /bots/{id}.
+            let full = entry
+            if (!entry.config && !entry.bot && typeof entry.id === 'string' && !validateBotId(entry.id)) {
+              try {
+                full = await api.call('GET', `/bots/${encodeURIComponent(entry.id)}`)
+              } catch {
+                full = entry
+              }
+            }
+            const normalized = normalizeBotBundle(full)
+            if (!normalized) return null
+            const cached = localById.get(normalized.config.id)
+            if (!cached) return normalized
+            return {
+              ...normalized,
+              threads: normalized.threads.length ? normalized.threads : cached.threads,
+              suggestions: normalized.suggestions.length ? normalized.suggestions : cached.suggestions,
+            }
+          }),
+        )
         const workspace = normalizeBotsWorkspace({
-          bots,
+          bots: hydrated.filter(Boolean),
           groups: Array.isArray(res?.groups) ? res.groups : local.groups,
           pinned: local.pinned,
         })
@@ -1964,11 +2002,75 @@ export function createBotsClient({ api = null, storage = defaultStorage() } = {}
 
       if (canCallDaemon()) {
         try {
-          const exists = (currentWorkspace?.bots ?? []).some((b) => b.config.id === bundle.config.id)
-          const method = exists ? 'PUT' : 'POST'
-          const path = exists ? `/bots/${encodeURIComponent(bundle.config.id)}` : '/bots'
-          const res = await api.call(method, path, bundle)
-          const stored = normalizeBotBundle(res?.bot ?? res) ?? bundle
+          const prev = (currentWorkspace?.bots ?? []).find((b) => b.config.id === bundle.config.id) ?? null
+          const exists = Boolean(prev)
+          const encodedId = encodeURIComponent(bundle.config.id)
+          const cfg = bundle.config
+          let res
+          if (!exists) {
+            res = await api.call('POST', '/bots', {
+              id: cfg.id,
+              name: cfg.name,
+              handle: cfg.handle,
+              avatar: cfg.avatar ?? null,
+              machine_id: cfg.machine_id ?? null,
+              harness_id: cfg.harness_id,
+              model: cfg.model ?? null,
+              effort: cfg.effort ?? null,
+              permission_mode: cfg.permission_mode,
+              memory_mode: cfg.memory_mode,
+              look_around_cron: cfg.look_around_cron ?? null,
+              memory_upkeep_cron: cfg.memory_upkeep_cron ?? null,
+              owner_name: cfg.owner_name ?? null,
+              soul_md: bundle.soul_md ?? '',
+              memory_md: bundle.memory_md ?? '',
+            })
+            if ((bundle.connectors?.connectors ?? []).length > 0) {
+              await api.call('PUT', `/bots/${encodedId}/connectors`, bundle.connectors)
+            }
+            if (
+              bundle.acl &&
+              (bundle.acl.owner ||
+                (bundle.acl.owner_identities?.length ?? 0) > 0 ||
+                (bundle.acl.rules?.length ?? 0) > 0)
+            ) {
+              await api.call('PUT', `/bots/${encodedId}/acl`, bundle.acl)
+            }
+          } else {
+            res = await api.call('PUT', `/bots/${encodedId}`, {
+              name: cfg.name,
+              handle: cfg.handle,
+              avatar: cfg.avatar ?? null,
+              machine_id: cfg.machine_id ?? null,
+              harness_id: cfg.harness_id,
+              model: cfg.model ?? null,
+              effort: cfg.effort ?? null,
+              permission_mode: cfg.permission_mode,
+              memory_mode: cfg.memory_mode,
+              look_around_cron: cfg.look_around_cron ?? null,
+              memory_upkeep_cron: cfg.memory_upkeep_cron ?? null,
+              enabled: cfg.enabled !== false,
+              paused: Boolean(cfg.paused),
+              owner_name: cfg.owner_name ?? null,
+            })
+            if (prev.soul_md !== bundle.soul_md) {
+              await api.call('PUT', `/bots/${encodedId}/soul`, { content: bundle.soul_md ?? '' })
+            }
+            if (prev.memory_md !== bundle.memory_md) {
+              await api.call('PUT', `/bots/${encodedId}/memory`, { content: bundle.memory_md ?? '' })
+            }
+            if (JSON.stringify(prev.connectors) !== JSON.stringify(bundle.connectors)) {
+              await api.call('PUT', `/bots/${encodedId}/connectors`, bundle.connectors)
+            }
+            if (JSON.stringify(prev.acl) !== JSON.stringify(bundle.acl)) {
+              await api.call('PUT', `/bots/${encodedId}/acl`, bundle.acl)
+            }
+          }
+          const returnedCfg = normalizeBotBundle(res)?.config ?? cfg
+          const stored = normalizeBotBundle({
+            ...bundle,
+            config: returnedCfg,
+          }) ?? bundle
           const next = upsertWorkspaceBot(currentWorkspace, stored)
           return { source: 'daemon', workspace: next, saved: true }
         } catch (err) {

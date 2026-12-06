@@ -12,6 +12,9 @@ import PluginsView from './PluginsView.jsx'
 import AutomationsView from './AutomationsView.jsx'
 import BoardView from './BoardView.jsx'
 import { boardStartSeed } from './board.js'
+import BotsView from './BotsView.jsx'
+import SkillsView from './SkillsView.jsx'
+import IssuesView from './IssuesView.jsx'
 import MachinesView from './MachinesView.jsx'
 import AccountView from './AccountView.jsx'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
@@ -84,7 +87,7 @@ const OB_KEY = 'openremote-onboarded'
 const STORE_KEY = 'openremote-view-state'
 const MODE_KEY = 'openremote-mode'
 const SPLIT_KEY = 'openremote-split-layout'
-const STATIC_VIEWS = ['new', 'board', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams']
+const STATIC_VIEWS = ['new', 'board', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams']
 
 // The mode the user left the app in. Local unless they chose Cloud, so a
 // first launch never asks anyone to sign in. A phone runs no chats of its
@@ -325,7 +328,7 @@ function Shell() {
   // the other mode opens New chat instead. Plugins and automations act on
   // this computer, so the desktop keeps them in Cloud too; a phone runs no
   // chats, so it has neither.
-  const OTHER_MODE = { local: ['machines'], cloud: isMobile ? ['board', 'plugins', 'automations'] : [] }
+  const OTHER_MODE = { local: ['machines'], cloud: isMobile ? ['board', 'bots', 'skills', 'issues', 'plugins', 'automations'] : [] }
   const stored = history[hIndex]
   // Settings, Metrics and Mobile open over the app (popups.js), never in
   // a pane; one left in the history from before opens New chat. The
@@ -972,6 +975,30 @@ function Shell() {
     if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 640px)').matches)
       setSidebarOpen(false)
   }
+  // Seed a new chat draft from BotsView or IssuesView without losing unsaved text.
+  const launchPromptInNewChat = (prompt, { harnessId = null } = {}) => {
+    const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
+    const leafId = primaryLeaf?.id ?? layout.focus
+    const scope = primaryLeaf && Object.hasOwn(primaryLeaf, 'scope') ? primaryLeaf.scope : null
+    if (prompt) {
+      const destination = scopedComposerKey('new', scope)
+      composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), prompt))
+    }
+    const allowedApp = harnessId
+      ? (capabilities?.harnesses ?? []).filter(pickable).find((h) => h.id === harnessId)?.id ?? null
+      : null
+    if (allowedApp) {
+      setPresetProject(null)
+      setSetupSeed({ nonce: Date.now(), leafId, harness: allowedApp })
+    } else {
+      setSetupSeed(null)
+      setPresetProject(null)
+    }
+    focusPrimary()
+    navigate('new')
+    if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 640px)').matches)
+      setSidebarOpen(false)
+  }
   // "New chat with this setup": the focused chat's own fields, read by the same
   // rule the palette offers the row on, and handed to New chat as a seed it
   // settles against today's lists (the preset path in NewChat.jsx). Without a
@@ -983,6 +1010,21 @@ function Shell() {
   appRequestRef.current = (kind, payload) => {
     if (kind === 'view' && payload.id) goView(payload.id)
     else if (kind === 'new-chat' && payload.chatId) newChatWithSetup(payload.chatId)
+    else if (kind === 'open-chat' && payload.chatId) {
+      if (payload.session) ensureChat(payload.session)
+      if (payload.draft) {
+        const targetLeaf = focused?.view !== null ? focused : leaves(layout.root).find((p) => p.view === null)
+        const scope =
+          targetLeaf && Object.hasOwn(targetLeaf, 'scope')
+            ? targetLeaf.scope
+            : targetLeaf?.view === null
+              ? null
+              : targetLeaf?.id ?? null
+        const destination = scopedComposerKey(payload.chatId, scope)
+        composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), payload.draft))
+      }
+      openInFocus(payload.chatId)
+    }
   }
   useEffect(() => onAppRequest((kind, payload) => appRequestRef.current?.(kind, payload)), [])
 
@@ -1146,6 +1188,22 @@ function Shell() {
       renamedTitles={Object.fromEntries(
         Object.entries(renamed).map(([id, entry]) => [id, entry?.name ?? entry]),
       )}
+    />
+  ) : view === 'bots' ? (
+    <BotsView
+      onStartChat={(bundle) =>
+        launchPromptInNewChat(
+          bundle?.config?.handle ? `@${bundle.config.handle} ` : '',
+          { harnessId: bundle?.config?.harness_id ?? null },
+        )
+      }
+    />
+  ) : view === 'skills' ? (
+    <SkillsView />
+  ) : view === 'issues' ? (
+    <IssuesView
+      onStartChatFromIssue={(prompt) => launchPromptInNewChat(prompt)}
+      onSendToChat={(prompt) => launchPromptInNewChat(prompt)}
     />
   ) : view === 'automations' ? (
     <AutomationsView onOpenChat={openSession} />

@@ -238,6 +238,12 @@ struct ActivityQuery {
     limit: Option<usize>,
 }
 
+#[derive(Deserialize)]
+struct ListBotsQuery {
+    #[serde(default)]
+    include: Option<String>,
+}
+
 fn default_app_id() -> String {
     "claude".to_string()
 }
@@ -257,8 +263,33 @@ fn external_exposure_warning(
     }
 }
 
-async fn list_bots(State(state): State<BotsState>) -> ApiResult<Json<Value>> {
+async fn list_bots(
+    State(state): State<BotsState>,
+    Query(query): Query<ListBotsQuery>,
+) -> ApiResult<Json<Value>> {
     let bots = state.store.list_bots()?;
+    if query.include.as_deref() == Some("full") {
+        let mut bundles = Vec::with_capacity(bots.len());
+        for cfg in bots {
+            let record = state.store.load_bot(&cfg.id)?;
+            let automations = state.store.read_automations(&cfg.id)?;
+            let memory_history = state.store.list_memory_history(&cfg.id)?;
+            let warning = external_exposure_warning(&record.config, &record.connectors);
+            bundles.push(json!({
+                "config": &record.config,
+                "bot": &record.config,
+                "soul_md": record.soul_md,
+                "memory_md": record.memory_md,
+                "memory_history": memory_history,
+                "connectors": record.connectors,
+                "acl": record.acl,
+                "automations": automations,
+                "workspace_dir": record.workspace_dir,
+                "external_exposure_warning": warning,
+            }));
+        }
+        return Ok(Json(json!({ "bots": bundles })));
+    }
     Ok(Json(json!({ "bots": bots })))
 }
 
@@ -437,11 +468,14 @@ async fn get_bot(
 ) -> ApiResult<Json<Value>> {
     let record = state.store.load_bot(&id)?;
     let automations = state.store.read_automations(&id)?;
+    let memory_history = state.store.list_memory_history(&id)?;
     let warning = external_exposure_warning(&record.config, &record.connectors);
     Ok(Json(json!({
-        "bot": record.config,
+        "config": &record.config,
+        "bot": &record.config,
         "soul_md": record.soul_md,
         "memory_md": record.memory_md,
+        "memory_history": memory_history,
         "connectors": record.connectors,
         "acl": record.acl,
         "automations": automations,

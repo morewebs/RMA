@@ -23,6 +23,7 @@ pub const CONSOLE_ACTIONS: &[&str] = &[
     "fast",
     "permissions",
     "rename",
+    "btw",
 ];
 
 /// Why a command that picks among saved conversations is not run here.

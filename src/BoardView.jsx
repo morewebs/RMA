@@ -108,6 +108,8 @@ export default function BoardView({
   const phone = usePhoneLayout()
 
   const [boardState, setBoardState] = useState(loadBoardState)
+  const boardStateRef = useRef(boardState)
+  boardStateRef.current = boardState
   const [storageWarning, setStorageWarning] = useState(false)
   const [query, setQuery] = useState('')
   const [projectFilter, setProjectFilter] = useState(null)
@@ -127,14 +129,16 @@ export default function BoardView({
   // seen map to localStorage whenever a chat is read or marked unread.
   const seen = useMemo(() => loadSeen(), [sessions, chats])
 
+  // Persist outside any setState updater callback so StrictMode double-invokes
+  // never trigger storage writes or secondary state transitions mid-render.
   const persist = useCallback((updater) => {
-    setBoardState((current) => {
-      const next = typeof updater === 'function' ? updater(current) : updater
-      if (next === current) return current
-      const saved = saveBoardState(next)
-      setStorageWarning(!saved)
-      return next
-    })
+    const current = boardStateRef.current
+    const next = typeof updater === 'function' ? updater(current) : updater
+    if (next === current) return
+    boardStateRef.current = next
+    setBoardState(next)
+    const saved = saveBoardState(next)
+    setStorageWarning(!saved)
   }, [])
 
   // Drop stale stage overrides once the session list has answered.

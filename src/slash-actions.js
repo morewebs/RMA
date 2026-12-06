@@ -24,6 +24,7 @@ export const CONSOLE_ACTIONS = [
   'fast',
   'permissions',
   'rename',
+  'btw',
 ]
 
 // Where the view-opening actions go: a view of the app, or a section of
@@ -73,6 +74,8 @@ export function consoleCommands(commands = []) {
 export function refusalFor(text, commands = []) {
   const lead = leadingCommand(text)
   if (!lead) return null
+  // OpenRemote runs /btw locally as a read-only side-chat drawer for every App.
+  if (lead.name.toLowerCase() === 'btw') return null
   const row = byName(commands, lead.name)
   if (!row || row.route !== 'refuse') return null
   return `/${row.name} ${row.why ?? 'only works in the App\'s own terminal window'}`

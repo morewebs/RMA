@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import {
-  CloudArrowUp, Copy, DotsThree, FolderSimple, GitBranch, Info,
+  ArrowCounterClockwise, ChatCircleText, CloudArrowUp, Copy, DotsThree, FolderSimple, GitBranch, Info,
   PencilSimple, Trash, UserCircle,
 } from '@phosphor-icons/react'
 import ContextMenu from './ContextMenu.jsx'
@@ -34,6 +34,7 @@ export default function ChatHeader({
   chat, app, device, gitPlace, access, web, cloudReady, accountDisconnected,
   onRename, onDetails, onCopy, onCopyClean, onAccount,
   onSync, onDelete, onMakeMachine, error, onClearError,
+  onRevert = null, onSideChat = null, sideChatOpen = false,
 }) {
   const privacy = usePrivacyMode()
   const [anchor, setAnchor] = useState(null)
@@ -80,6 +81,29 @@ export default function ChatHeader({
         ))}
       </div>
       <div className="ch-actions">
+        {onSideChat && (
+          <button
+            type="button"
+            className={`ch-action ch-more${sideChatOpen ? ' is-active' : ''}`}
+            aria-label="Side chat"
+            aria-pressed={Boolean(sideChatOpen)}
+            title="Open /btw side chat"
+            onClick={onSideChat}
+          >
+            <ChatCircleText size={16} aria-hidden="true" />
+          </button>
+        )}
+        {onRevert && (
+          <button
+            type="button"
+            className="ch-action ch-more"
+            aria-label="Revert turn"
+            title="Revert files to a recorded turn snapshot"
+            onClick={onRevert}
+          >
+            <ArrowCounterClockwise size={16} aria-hidden="true" />
+          </button>
+        )}
         <button type="button" className="ch-action ch-more" aria-label="Chat actions" title="Chat actions"
           aria-haspopup="menu" aria-expanded={Boolean(anchor)}
           onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>

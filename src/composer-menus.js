@@ -28,6 +28,7 @@ export const OPENREMOTE_COMMANDS = [
   { name: 'copy', action: 'copy', description: 'Copy the last answer', chat: true },
   { name: 'export', action: 'export', description: 'Copy the whole chat as Markdown', chat: true },
   { name: 'diff', action: 'changes', description: 'Show the files this chat changed', chat: true },
+  { name: 'btw', action: 'btw', description: 'Ask a read-only side question beside this chat', chat: true },
 ]
 
 const OWN = new Map(OPENREMOTE_COMMANDS.map((c) => [c.name, c]))

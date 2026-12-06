@@ -1426,12 +1426,86 @@ html[data-reduce-motion] .ci-thumb {
   margin: 0 12px 8px 12px;
 }
 
+/* Main chat column paired with the collapsible /btw side-chat drawer. */
+.cv-body {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.cv-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.cv-user-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity 0.12s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.cv-user:hover .cv-user-actions,
+.cv-user:focus-within .cv-user-actions {
+  opacity: 1;
+}
+
+.cv-user-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: color 0.12s cubic-bezier(0.2, 0, 0, 1), border-color 0.12s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.cv-user-action:hover:not(:disabled),
+.cv-user-action:focus-visible {
+  border-color: var(--line);
+  color: var(--text-1);
+}
+
+.cv-user-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+@media (max-width: 639px) {
+  .cv-body {
+    flex-direction: column;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .cv-user-actions {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .cv-fold {
+  .cv-fold,
+  .cv-user-actions,
+  .cv-user-action {
     transition: none;
   }
 }
 
-html[data-reduce-motion] .cv-fold {
+html[data-reduce-motion] .cv-fold,
+html[data-reduce-motion] .cv-user-actions,
+html[data-reduce-motion] .cv-user-action {
   transition: none;
 }
