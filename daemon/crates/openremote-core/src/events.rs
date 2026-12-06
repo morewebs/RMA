@@ -124,7 +124,11 @@ pub enum EventPayload {
     DecisionResponded {
         decision_id: DecisionId,
         choice: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply: Option<crate::model::QuestionReply>,
     },
+    #[serde(rename = "decision.retired")]
+    DecisionRetired { decision_id: DecisionId },
     #[serde(rename = "daemon.error")]
     DaemonError { message: String },
     /// The chat's queue as it now stands - the whole list and whether it
@@ -158,6 +162,7 @@ impl Event {
             EventPayload::NoteAdded { .. } => "note.added",
             EventPayload::DecisionRequested { .. } => "decision.requested",
             EventPayload::DecisionResponded { .. } => "decision.responded",
+            EventPayload::DecisionRetired { .. } => "decision.retired",
             EventPayload::DaemonError { .. } => "daemon.error",
             EventPayload::QueueChanged { .. } => "queue.changed",
         }

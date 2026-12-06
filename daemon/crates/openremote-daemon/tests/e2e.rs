@@ -181,6 +181,13 @@ async fn approvals_flow_through_decisions() {
         .collect();
     assert_eq!(options, vec!["allow", "deny"]);
     let decision_id = decision["id"].as_str().expect("decision id").to_string();
+    let index = call(&daemon, "GET", "/sessions", None).await;
+    assert_eq!(
+        index.body[0]["attention"],
+        json!({"id": decision_id, "kind": "approval", "since": decision["created_at"],
+            "count": 1, "text": null}),
+        "an approval summary must not disclose its native input"
+    );
 
     // Answer allow; the turn finishes and the tool result lands.
     let answer = call(
@@ -280,22 +287,84 @@ async fn structured_questions_deliver_the_chosen_answer() {
     assert_eq!(options, vec!["Postgres", "SQLite"]);
     let decision_id = decision["id"].as_str().expect("decision id").to_string();
 
+    let index = call(&daemon, "GET", "/sessions", None).await;
+    assert_eq!(index.status, 200, "raw: {}", index.raw);
+    assert_eq!(index.body[0]["id"], id);
+    assert!(index.body[0]["attention_head"].as_u64().unwrap() > 0);
+    assert_eq!(
+        index.body[0]["attention"],
+        json!({"id": decision_id, "kind": "question", "since": decision["created_at"],
+            "count": 1, "text": "Which database?"})
+    );
+
+    let queued = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/queue"),
+        Some(json!({"request_id": "waiting-follow-up", "text": "Follow up after the question"})),
+    )
+    .await;
+    assert_eq!(queued.status, 200, "{}", queued.raw);
+    let session = &queued.body["result"];
+    assert_eq!(session["queue"][0]["text"], "Follow up after the question");
+    assert_eq!(session["status"], "waiting");
+    let decision_after_queue =
+        call(&daemon, "GET", &format!("/sessions/{id}/decisions"), None).await;
+    assert_eq!(decision_after_queue.body[0]["state"], "pending");
+    let queue_id = session["queue"][0]["id"].as_str().unwrap();
+    let removed = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/queue/{queue_id}/remove"),
+        Some(json!({"request_id": "remove-waiting-follow-up"})),
+    )
+    .await;
+    assert_eq!(removed.status, 200, "{}", removed.raw);
+
+    for action in ["steer", "prompts"] {
+        let refused = call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{id}/{action}"),
+            Some(json!({"request_id": format!("waiting-{action}"), "text": "keep this a draft"})),
+        )
+        .await;
+        assert_eq!(refused.status, 409, "{action}: {}", refused.raw);
+    }
+    assert_eq!(decision["harness_request"]["openremote_question_v1"], true);
+    let session = call(&daemon, "GET", &format!("/sessions/{id}"), None).await;
+    assert!(session.body["queue"].as_array().is_none_or(Vec::is_empty));
+
     // Answer with a non-"allow" word - the whole point: the chosen label
     // must reach the model, not collapse into a tool denial.
     let answer = call(
         &daemon,
         "POST",
         &format!("/decisions/{decision_id}/answer"),
-        Some(json!({"request_id": "r-answer", "choice": "Postgres"})),
+        Some(json!({
+            "request_id": "r-answer",
+            "reply": {"kind": "answers", "answers": [["Postgres"], ["Lint, including imports", "Tests"]]}
+        })),
     )
     .await;
     assert_eq!(answer.status, 200, "raw: {}", answer.raw);
+    assert_eq!(answer.body["answer"]["reply"]["kind"], "answers");
+    let index = call(&daemon, "GET", "/sessions", None).await;
+    assert_eq!(
+        index.body[0].get("attention"),
+        Some(&serde_json::Value::Null)
+    );
 
     // The turn's consequence events have already landed by the time the
     // answer call returns (the order lock holds across the write); the
     // decision.responded event is in the log too. Collect the full log
     // from the start and assert on what the harness did with the answer.
-    let events = sse_collect(&daemon, &format!("/sessions/{id}/events"), 16).await;
+    let events = until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["turn.completed"],
+    )
+    .await;
     assert!(
         events.iter().any(|(_, p)| kind(p) == "decision.responded"),
         "the answer is recorded; events:\n{}",
@@ -324,11 +393,77 @@ async fn structured_questions_deliver_the_chosen_answer() {
         output.contains("\"Which database?\":\"Postgres\""),
         "the chosen label rides the SDK's answers shape; output: {output}"
     );
+    assert!(
+        output.contains("\"What should run?\":[\"Lint, including imports\",\"Tests\"]"),
+        "both labels reach Claude without splitting the first at its comma; output: {output}"
+    );
     let completed = events
         .iter()
         .find(|(_, p)| kind(p) == "turn.completed")
         .expect("turn.completed");
     assert_eq!(completed.1["coarse"], "completed");
+}
+
+#[tokio::test]
+async fn a_general_question_reply_reaches_claude_without_a_new_prompt() {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    let ws = workspace(Some("question"));
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "request_id": "open-text-question", "harness": "claude", "workspace": ws.path()
+        })),
+    )
+    .await;
+    let id = created.body["id"].as_str().unwrap();
+    let route = format!("/sessions/{id}/events");
+    until_kinds(&daemon, &route, &["session.status_changed"]).await;
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "ask-text", "text": "help pick a database"})),
+    )
+    .await;
+    let events = until_kinds(&daemon, &route, &["decision.requested"]).await;
+    let asked = events
+        .iter()
+        .find(|(_, event)| kind(event) == "decision.requested")
+        .unwrap();
+    let id = asked.1["decision"]["id"].as_str().unwrap();
+    let reply = json!({"kind": "text", "text": "Use what we already run in production."});
+    let answer = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{id}/answer"),
+        Some(json!({"request_id": "answer-text", "reply": reply})),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.raw);
+    assert_eq!(answer.body["answer"]["reply"], reply);
+    let events = until_kinds(&daemon, &route, &["turn.completed"]).await;
+    let recorded = events
+        .iter()
+        .find(|(_, event)| kind(event) == "decision.responded")
+        .unwrap();
+    assert_eq!(recorded.1["reply"], reply);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|(_, event)| kind(event) == "turn.started")
+            .count(),
+        1
+    );
+    let tool = events
+        .iter()
+        .find(|(_, event)| kind(event) == "tool.result")
+        .unwrap();
+    assert_eq!(
+        tool.1["output"],
+        "question reply: Use what we already run in production."
+    );
 }
 
 #[tokio::test]
@@ -753,9 +888,9 @@ async fn a_picked_permission_word_survives_the_init_echo_and_resume() {
 }
 
 #[tokio::test]
-async fn permission_settings_on_a_live_chat_conflict() {
+async fn permission_settings_rebind_a_persistent_app_before_its_next_prompt() {
     let daemon = start_daemon(&[("claude", fixture_agent())]).await;
-    let ws = workspace(Some("plain"));
+    let ws = workspace(Some("hold"));
     let created = call(
         &daemon,
         "POST",
@@ -764,26 +899,65 @@ async fn permission_settings_on_a_live_chat_conflict() {
             "request_id": "r-create",
             "harness": "claude",
             "workspace": ws.path(),
+            "permission_mode": "default",
         })),
     )
     .await;
     let id = created.body["id"].as_str().expect("session id").to_string();
-    until_kinds(
+    let path = format!("/sessions/{id}");
+    let events_path = format!("{path}/events");
+    let first = call(
         &daemon,
-        &format!("/sessions/{id}/events"),
-        &["session.status_changed"],
+        "POST",
+        &format!("{path}/prompts"),
+        Some(json!({"request_id": "r-prompt-1", "text": "first"})),
     )
     .await;
-    // The chat is alive (idle): no harness takes the word on a live
-    // process, so the change refuses - stop first.
+    assert_eq!(first.status, 200, "{}", first.raw);
+    until_count(&daemon, &events_path, "tool.started", 1).await;
+    let original = call(&daemon, "GET", &path, None).await;
+    let conversation = original.body["harness_session_ref"].as_str().unwrap();
+
+    let queued = call(
+        &daemon,
+        "POST",
+        &format!("{path}/queue"),
+        Some(json!({"request_id": "r-prompt-2", "text": "second"})),
+    )
+    .await;
+    assert_eq!(queued.status, 200, "{}", queued.raw);
     let live = call(
         &daemon,
         "POST",
-        &format!("/sessions/{id}/settings"),
-        Some(json!({"request_id": "r-live", "permission_mode": "bypassPermissions"})),
+        &format!("{path}/settings"),
+        Some(json!({"request_id": "r-live", "permission_mode": "plan"})),
     )
     .await;
-    assert_eq!(live.status, 409, "raw: {}", live.raw);
+    assert_eq!(live.status, 200, "{}", live.raw);
+    assert_eq!(live.body["status"], "working");
+    assert_eq!(live.body["permission_mode"], "plan");
+    let ledger = ws.path().join("fixture-claude-argv");
+    assert_eq!(std::fs::read_to_string(&ledger).unwrap().lines().count(), 1);
+
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    let events = until_count(&daemon, &events_path, "turn.completed", 2).await;
+    assert!(events.iter().all(|(_, p)| match kind(p).as_str() {
+        "turn.completed" => p["coarse"] == "completed",
+        "session.status_changed" => !matches!(p["status"].as_str(), Some("stopped" | "failed")),
+        _ => true,
+    }));
+    let argv = std::fs::read_to_string(&ledger).unwrap();
+    let launches: Vec<_> = argv.lines().collect();
+    assert_eq!(launches.len(), 2, "{argv}");
+    assert!(launches[0].contains("--permission-mode default"), "{argv}");
+    assert!(launches[1].contains("--permission-mode plan"), "{argv}");
+    assert!(
+        launches[1].contains(&format!("--resume={conversation}")),
+        "{argv}"
+    );
+    let current = call(&daemon, "GET", &path, None).await;
+    assert_eq!(current.body["harness_session_ref"], conversation);
+    assert_eq!(current.body["permission_mode"], "plan");
 }
 
 #[tokio::test]

@@ -29,26 +29,10 @@ pub fn main_grok(argv: &[String]) {
         })
         .unwrap_or_else(|| "plain".to_string());
 
-    // One line per run: the e2e counts these to prove a
-    // refused prompt never spawned a second process - the transcript can
-    // only show what a process said; this shows whether it existed.
-    if let Ok(mut runs) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open("fixture-grok-runs")
-    {
-        let _ = writeln!(runs, "run");
-    }
     if scenario == "slow" {
         // Long enough for the e2e's second prompt to land inside the
         // turn, short enough not to slow the suite down.
         std::thread::sleep(std::time::Duration::from_millis(1500));
-    }
-    if scenario == "hold" {
-        // The e2e owns the turn's length: it releases the process when it
-        // has seen what it needed. A fixed sleep would let a busy machine
-        // end the turn before the test got there.
-        crate::wait_for_release();
     }
 
     // argv: [--output-format, streaming-messages-json, --cwd, <dir>,
@@ -131,6 +115,19 @@ pub fn main_grok(argv: &[String]) {
         } else {
             prompt = raw;
         }
+    }
+
+    // One line per process, with the permission actually read from argv.
+    if let Ok(mut runs) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("fixture-grok-runs")
+    {
+        let _ = writeln!(runs, "{permission_mode}");
+    }
+    if scenario == "hold" {
+        // Hold before init to test an old permission echo arriving late.
+        crate::wait_for_release();
     }
 
     // A fresh conversation unless resumed: a fixed id would make a resume

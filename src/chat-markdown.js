@@ -12,7 +12,8 @@
 // Reasoning is left out on purpose. It is the model's thinking, not what was
 // said, and it is the one part of the transcript a reader never quotes.
 
-import { decisionText } from './question-line.js'
+import { decisionText } from './decision-text.js'
+import { chatQuestion, questionOutcome } from './chat-question.js'
 import { harnessLabel } from './harness-names.js'
 import { quietRail } from './quiet-rail.js'
 import { chatTitle } from './shape.js'
@@ -99,6 +100,20 @@ function toolItem(item, out) {
 }
 
 function decisionItem(item, out) {
+  const question = chatQuestion(item)
+  if (question) {
+    const outcome = questionOutcome(item, question)
+    out.push('**Decision**')
+    question.fields.forEach((field, i) => {
+      out.push('', field.text)
+      if (outcome.answers[i]?.length) out.push('', `**Answered:** ${outcome.answers[i].join(', ')}`)
+    })
+    if (outcome.text) out.push('', `**Reply:** ${outcome.text}`)
+    if (item.pending) out.push('', '**Waiting for an answer.**')
+    else if (outcome.label !== 'Answered' && !outcome.text) out.push('', `**${outcome.label}.**`)
+    out.push('')
+    return true
+  }
   const { text: words } = decisionText({ harness_request: item.input, tool_name: item.toolName })
   const answered = !item.pending && item.answeredChoice != null
   out.push('**Decision**')

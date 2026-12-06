@@ -735,3 +735,9 @@ html[data-density='compact'] .am-rule {
 .settings--phone.is-category .stg-section .stg-title {
   display: none;
 }
+
+.stg-category-picker { display: none; }
+@media (max-width: 480px) {
+  .stg-category-picker { display: grid; gap: 4px; padding: 8px 16px; color: var(--text-2); font-size: 12px; }
+  .stg-category-picker + .stg-nav { display: none; }
+}

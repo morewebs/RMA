@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { BASE_TITLE, attentionTitle, isWaiting, needsYou } from './needs-you.js'
+import { BASE_TITLE, attentionForSession, attentionTitle, isWaiting, needsYou } from './needs-you.js'
 
 // The rows the sidebar builds: the live status of a chat on screen, the status
 // the poll carried for it, and when it last said anything.
@@ -92,6 +92,55 @@ test('a malformed row cannot break the list', () => {
   const needs = needsYou(rows)
   assert.deepEqual(needs.chats.map((c) => c.id), ['a'])
   assert.equal(needs.count, 1)
+})
+
+const question = { id: 'db', kind: 'question', since: 10, count: 1, text: 'Which database?' }
+const snapshot = { status: 'waiting', updated_at: 20, attention: question }
+const liveItem = (extra = {}) => ({
+  id: 'db', kind: 'decision', decisionKind: 'question', pending: true, requestedAt: 10,
+  request: { question: 'Which database?' }, ...extra,
+})
+
+test('a waiting chat keeps its original place when unrelated activity updates it', () => {
+  const rows = [
+    row('approval', null, 'waiting', 90, { attention: { kind: 'approval', since: 25 } }),
+    row('question', null, 'waiting', 100, { attention: question }),
+    row('already done', 'waiting', 'waiting', 120, { attention: null }),
+  ]
+  assert.deepEqual(needsYou(rows).chats.map(c => c.id), ['question', 'approval'])
+})
+
+test('newer snapshots win over stale or partially hydrated chat views', () => {
+  assert.deepEqual(attentionForSession(snapshot, { status: 'idle', foldedAt: 19 }), question)
+  assert.deepEqual(attentionForSession(snapshot, { status: 'waiting', foldedAt: 21, timeline: [] }), question)
+  assert.equal(attentionForSession({ ...snapshot, attention: null }, { status: 'waiting', foldedAt: 20 }), null)
+})
+
+test('live resolution removes a stale blocker without hiding the next one', () => {
+  const settled = liveItem({ pending: false })
+  const optional = liveItem({ id: 'optional', request: { openremote_nonblocking_question: true } })
+  const approval = liveItem({ id: 'run', decisionKind: 'approval', requestedAt: 15,
+    request: { command: 'private command payload' } })
+  const live = (timeline) => ({ status: 'waiting', foldedAt: 21, timeline })
+  assert.equal(attentionForSession(snapshot, live([settled, optional])), null)
+  assert.deepEqual(attentionForSession(snapshot, live([settled, optional, approval])), {
+    id: 'run', kind: 'approval', since: 15, count: 1, text: null,
+  })
+})
+
+test('event order beats wall time when a request resolves on the same tick', () => {
+  const list = { ...snapshot, attention_head: 42 }
+  const chat = { status: 'waiting', foldedAt: 20, foldedSeq: 42, timeline: [liveItem({ pending: false })] }
+  assert.equal(attentionForSession(list, chat), null)
+  assert.equal(attentionForSession(list, { ...chat, foldedSeq: 41, foldedAt: 99 }), question)
+})
+
+test('older chat lists get an honest placeholder until a transcript is available', () => {
+  const legacy = { status: 'waiting', updated_at: 21 }
+  assert.deepEqual(attentionForSession(legacy), { kind: 'request', since: 21, count: 1 })
+  assert.deepEqual(attentionForSession(legacy, {
+    status: 'waiting', foldedAt: 20, timeline: [liveItem()],
+  }), question)
 })
 
 test('the title carries the counts only while the window is not looked at', () => {

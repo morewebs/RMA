@@ -15,6 +15,7 @@ build
 local.properties
 key.properties
 keystore.properties
+play-keystore.properties
 *.keystore
 *.p12
 

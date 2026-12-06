@@ -50,8 +50,8 @@ function words(cloud) {
       }
     default:
       return {
-        title: 'Sign in to use Cloud',
-        body: 'Cloud connects this computer with your others - servers, home machines, other laptops. Chats sync between them end to end encrypted; moreweb never sees or keeps them.',
+        title: 'Connect your computers',
+        body: 'Run a chat on one of your computers and control it from another device. Chats sync with end-to-end encryption; moreweb never sees or keeps them.',
       }
   }
 }

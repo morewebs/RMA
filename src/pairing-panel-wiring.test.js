@@ -9,6 +9,7 @@ const mobile = text('./MobileView.jsx')
 test('visiting Mobile reads guests but only an explicit click mints an invite', () => {
   assert.match(pairing, /await api\.phones\(\)/)
   assert.match(pairing, /onClick=\{\(\) => change\('start'\)\}/)
+  assert.match(pairing, /disabled=\{!!busy \|\| !allowWorkspace\} onClick=\{\(\) => change\('start'\)\}/)
   assert.doesNotMatch(pairing, /\bapi\.start\(|useEffect\(\(\) => change\('start'\)/)
   assert.match(pairing, /active && <GuestCode url=\{live\.url\}/)
   assert.match(pairing, /onClick=\{\(\) => change\('cancel'\)\}/)

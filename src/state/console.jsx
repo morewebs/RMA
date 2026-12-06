@@ -1304,8 +1304,8 @@ export function ConsoleProvider({ children }) {
   const removeQueued = useCallback(async (chatId, itemId) => api.queueRemove(chatId, itemId), [api])
   const steerQueued = useCallback(async (chatId, itemId) => api.queueSteer(chatId, itemId), [api])
   const steerMessage = useCallback(
-    async (chatId, text, mentionedChats = [], attachments = []) =>
-      api.steer(chatId, text.trim(), mentionedChats, attachments),
+    async (chatId, text, mentionedChats = [], attachments = [], options) =>
+      api.steer(chatId, text.trim(), mentionedChats, attachments, options),
     [api],
   )
   const resumeQueue = useCallback(async (chatId) => api.queueResume(chatId), [api])

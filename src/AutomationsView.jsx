@@ -198,7 +198,6 @@ export default function AutomationsView({ onOpenChat }) {
                   <CalendarDots size={30} aria-hidden="true" />
                   <h2>{RULE_EMPTY_NONE}</h2>
                   <p>Pick when a chat should start and what it should do.</p>
-                  <button type="button" className="am-button" onClick={() => setStarting(true)}>Create your first rule</button>
                 </div>
               ) : (
                 <>

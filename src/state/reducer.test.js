@@ -157,6 +157,21 @@ test('session.updated folds the session-scoped grant into the chat', () => {
   assert.equal(chat.running, true)
 })
 
+test('a late poll cannot undo a saved next-turn permission', () => {
+  const chat = chatFromSession(session({ permission_mode: 'default', updated_at: 1000 }))
+  const changed = foldEvents(chat, [{
+    ...event(1, {
+      type: 'session.updated',
+      session: session({ permission_mode: 'plan', updated_at: 2000 }),
+    }),
+    at: 2000,
+  }])
+  const stale = mergeSessionIntoChat(changed, session({ permission_mode: 'default', updated_at: 1500 }))
+  assert.equal(stale.permissionMode, 'plan')
+  const fresher = mergeSessionIntoChat(stale, session({ permission_mode: 'default', updated_at: 2500 }))
+  assert.equal(fresher.permissionMode, 'default')
+})
+
 test('the permission word rides the session both ways', () => {
   // A session created with the harness's own word carries it from the
   // start; a stopped chat's settings change folds through session.updated.
@@ -445,7 +460,7 @@ test('a poll merge preserves the folded transcript, its cursor, and the running 
   // The polled payload carries none of what the stream folded (the
   // session payload has no cost or thinking numbers), so the merge
   // must keep every folded fact or the next beat resets it.
-  const merged = mergeSessionIntoChat(chat, session({ status: 'idle' }))
+  const merged = mergeSessionIntoChat(chat, session({ status: 'waiting' }))
   assert.equal(merged.title, 'do the thing')
   assert.equal(merged.foldedSeq, 6, 'the fold cursor survives the beat')
   assert.equal(merged.timeline.length, 2, 'the transcript survives the beat')
@@ -455,8 +470,8 @@ test('a poll merge preserves the folded transcript, its cursor, and the running 
   assert.equal(merged.pendingDecisionId, 'd9')
   assert.deepEqual(merged.decisionsList, [{ id: 'd9', state: 'pending' }])
   // The identity facts still follow the polled session.
-  assert.equal(merged.status, 'idle')
-  assert.equal(merged.running, false)
+  assert.equal(merged.status, 'waiting')
+  assert.equal(merged.running, true)
 
   // Events folded after the merge add to the preserved totals.
   foldEvent(merged, event(7, { type: 'usage.cost', cost_usd: 0.08 }))

@@ -1,0 +1,38 @@
+// Read native decision words for the full transcript export.
+
+/** A string field of an object, when it is a usable string. */
+function str(object, key) {
+  const value = object?.[key]
+  return typeof value === 'string' && value.trim() ? value : null
+}
+
+/**
+ * The words one pending decision carries, from whichever shape the harness
+ * used, with the fallbacks that keep a row honest when a harness gives none.
+ *
+ * Priority: a question's own text, then a title, then the command or action
+ * the approval is about, prefixed by the tool's name so a bare command line
+ * reads as something a harness wants to run, then a description, then a
+ * sentence built from the kind. `via` says which one answered, so the tests
+ * pin the order rather than only the output.
+ */
+export function decisionText(decision) {
+  const request = decision?.harness_request ?? {}
+  const input = request.input ?? request
+  const tool = str(decision, 'tool_name') ?? str(request, 'tool_name')
+  const question = str(input, 'question') ?? str(input.questions?.[0], 'question') ?? str(request, 'question')
+  if (question) return { text: question, via: 'question' }
+  const title = str(input, 'title') ?? str(request, 'title')
+  if (title) return { text: title, via: 'title' }
+  const command = str(input, 'command')
+  if (command) return { text: tool ? `${tool}: ${command}` : command, via: 'command' }
+  const action = str(request, 'action')
+  if (action) return { text: tool ? `${tool}: ${action}` : action, via: 'action' }
+  const description = str(input, 'description') ?? str(request, 'description')
+  if (description) return { text: description, via: 'description' }
+  if (decision?.kind === 'approval') {
+    return { text: tool ? `It wants to use ${tool}.` : 'It is waiting on an approval.', via: 'kind' }
+  }
+  if (decision?.kind === 'question') return { text: 'It is waiting for your answer.', via: 'kind' }
+  return { text: 'It is waiting.', via: 'kind' }
+}

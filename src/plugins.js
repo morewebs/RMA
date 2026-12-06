@@ -351,9 +351,9 @@ export function entrySource(entry, approveCommand = null) {
 // Where an entry stands: can't be installed, not installed, installed,
 // or installed with something newer on offer.
 export function entryState(entry) {
-  if (!entry.installable) return 'unavailable'
-  if (!entry.installed) return 'available'
-  return entry.update ? 'update' : 'installed'
+  // An installed copy is still usable even if its catalog source broke.
+  if (entry.installed) return entry.installable && entry.update ? 'update' : 'installed'
+  return entry.installable ? 'available' : 'unavailable'
 }
 
 // When its catalog was last fetched, in a few words.

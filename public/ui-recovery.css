@@ -9,14 +9,14 @@
   inset: 0;
   display: grid;
   place-items: center;
-  background: #121212;
+  background: var(--surface-canvas, #17181b);
   font: 13px/1.5 'Inter', 'Segoe UI', system-ui, sans-serif;
 }
 
 #ui-recovery .boot-drag-region {
   position: absolute;
   inset: 0 0 auto;
-  height: 32px;
+  height: var(--chrome-height, 36px);
 }
 
 #ui-recovery .boot-wait {

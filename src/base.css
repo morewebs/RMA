@@ -8,19 +8,52 @@
   sidebar's own sheet, which the web entry never renders.
 */
 :root {
-  --bg-app: #121212;
-  --bg-side: #171717;
-  --bg-hover: rgba(255, 255, 255, 0.05);
-  --bg-active: rgba(255, 255, 255, 0.08);
+  color-scheme: dark;
+  --surface-canvas: #17181b;
+  --surface-rail: #25262a;
+  --surface-raised: #2d2e33;
+  --surface-field: #1e1f23;
+  --surface-control: rgba(239, 237, 248, 0.07);
+  --surface-hover: rgba(239, 237, 248, 0.09);
+  --surface-pressed: rgba(239, 237, 248, 0.13);
+  --surface-selected: rgba(190, 176, 224, 0.16);
+  /* Legacy names stay available to views that haven't migrated. */
+  --bg-app: var(--surface-canvas);
+  --bg-side: var(--surface-rail);
+  --bg-hover: var(--surface-hover);
+  --bg-active: var(--surface-pressed);
   --line: rgba(255, 255, 255, 0.08);
-  --text-1: #e8e8e8;
-  --text-2: #a3a3a3;
-  --text-3: #6e6e6e;
+  --line-control: rgba(255, 255, 255, 0.14);
+  --text-primary: #ededf0;
+  --text-secondary: #b0b1ba;
+  --text-muted: #9899a3;
+  --text-1: var(--text-primary);
+  --text-2: var(--text-secondary);
+  --text-3: var(--text-muted);
   --accent: #a39bb8;
+  --focus-ring: #c8bfdb;
+  --text-accent: #d3c8ea;
   --green: #4cb487;
   --red: #f87171;
   --dot-idle: #4a525c;
-  --radius: 12px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius-compact: 6px;
+  --radius-control: 8px;
+  --radius-panel: 12px;
+  --radius: var(--radius-panel);
+  --control-compact: 28px;
+  --control-standard: 32px;
+  --control-touch: 44px;
+  --icon-ui: 16px;
+  --chrome-height: 36px;
+  --rail-width: 264px;
+  --rail-inset: var(--space-3);
+  --workspace-reading-width: 896px;
   --motion-menu: 160ms;
   --motion-view: 180ms;
   --motion-dialog: 200ms;
@@ -30,6 +63,11 @@
      to the stack below; naming it here makes the fallback unreachable and the
      contract's mono family one token, the way the sans family already is. */
   --font-mono: 'Geist Mono', ui-monospace, Consolas, monospace;
+  --type-caption: 12px/16px;
+  --type-ui: 13px/18px;
+  --type-label: 14px/20px;
+  --type-section: 15px/20px;
+  --type-title: 22px/28px;
 }
 
 /* Surface fades leave layout and hit targets in place. */
@@ -76,10 +114,13 @@ button {
   font-family: var(--font-sans);
 }
 
-/* A click focuses the control, and the WebView then draws its own blue
-   box. Keyboard focus still gets the ring below. */
-button:focus,
-a:focus,
-[role='button']:focus {
+/* Keep pointer focus quiet without making keyboard focus depend on which
+   view or entry point happened to load the sidebar. */
+:where(button, a, [role='button']):focus:not(:focus-visible) {
   outline: none;
+}
+
+:where(button, a, input, textarea, select, summary, [tabindex]:not([tabindex='-1']), [role='button']):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }

@@ -67,8 +67,8 @@ test('a registered project with no chats keeps its row and says so', () => {
   // something is waiting. projects.js owns the copy; the view renders parts.
   // The count holds the workers nested under a lead, so it matches the rows.
   assert.ok(
-    source.includes("projectLine({ chats: pinnedCount + items.reduce((n, row) => n + 1 + teamSize(row), 0), waiting: waitingIn.get(project.id) ?? 0, ...heldStates(items.flatMap(withTeam)) }, { collapsed: isCollapsed })"),
-    'the head reads its line from the shared rule, counting pinned chats and workers too',
+    source.includes("chats: pinnedCount + waitingCount + items.reduce((n, row) => n + 1 + teamSize(row), 0)"),
+    'the head counts waiting chats, pinned chats, and workers too',
   )
   assert.ok(
     source.includes("part.kind === 'failed' ? ' is-failed' : ''"),
@@ -92,7 +92,7 @@ test('a registered project with no chats keeps its row and says so', () => {
     emptyLine.includes("This project's folder is gone"),
     'and a folder-less project says what happened to it',
   )
-  assert.match(emptyLine, /pinnedCount > 0[\s\S]*Pinned chats are shown above\./)
+  assert.match(emptyLine, /relocatedChatsLine\(waitingCount, pinnedCount\)/)
 })
 
 test('the generic empty lines yield to a registered project', () => {
@@ -107,7 +107,7 @@ test('the generic empty lines yield to a registered project', () => {
 })
 
 test('the local sync icon follows the chat name in the title line', () => {
-  const title = source.slice(source.indexOf('className="chat-title-line"'), source.indexOf('{/* What the harness is holding'))
+  const title = source.slice(source.indexOf('className="chat-title-line"'), source.indexOf('{group === PINNED && !row.device'))
   assert.match(title, /\{row\.title\}<\/span>\s*\{mode === 'local' && row\.synced && \(/)
   assert.match(title, /<Cloud[^>]*className="chat-synced"[^>]*aria-label="Syncs to your devices"/)
 })
@@ -184,7 +184,7 @@ test('a chat row offers Copy as Markdown where the copy can work', () => {
   assert.match(source, /\.catch\(\(err\) => setCopyNote\(errorCopy\(err\)\)\)/)
   assert.match(source, /setCopyNote\('Nothing to copy in this chat\.'\)/)
   assert.match(source, /setCopyNote\('Could not copy: this window has no clipboard\.'\)/)
-  assert.match(source, /\{copyNote && \(\s*<div className="chat-undo" role="status">/)
+  assert.match(source, /\{!teamsActive && copyNote && \(\s*<div className="chat-undo" role="status">/)
 })
 test('a row menu keeps the items it opened with', () => {
   // The copy item is gated on the chat's transcript being in this window, and
@@ -241,28 +241,10 @@ test('a row whose stream is between attempts says reconnecting in its tooltip', 
   assert.match(source, /reconnecting \} = useConsole\(\)/)
   assert.match(source, /title=\{reconnecting\?\.\[row\.id\] \? `\$\{row\.title\} - \$\{RECONNECTING\}` : undefined\}/)
 })
-test('the waiting lines are asked for in one pass, and one failure does not sink the rest', () => {
-  // Three waiting chats used to be three awaits in a row: the first line
-  // appeared, then the next, and the stamp that started the pass re-entered
-  // between rows. One Promise.all settles them together.
-  const effect = source.slice(source.indexOf('const missing = missingLines(kept, needs.chats)'), source.indexOf('// The two sections: registered projects'))
-  assert.ok(effect.length > 0, 'the question-lines effect is in the file')
-  assert.match(effect, /const asked = await Promise\.all\(/)
-  assert.match(effect, /missing\.map\(async \(row\) => \{/)
-  // Each ask owns its failure: a rejected decision read becomes this chat's
-  // empty line, so the batch never rejects and the others still land.
-  assert.match(effect, /catch \{[\s\S]{0,220}return \{ row, line: null \}/)
-  // One settle for the whole pass, after every ask is in.
-  assert.equal((effect.match(/setQuestions\(/g) ?? []).length, 1, 'one state write per pass')
-  assert.match(effect, /for \(const \{ row, line \} of asked\)/)
-  // The rules that decide which chats ask, and how an answer is cached, are
-  // the ones that were there: missingLines over the same kept cache, keyed by
-  // the stamp, kept even when null so a failure is not retried every beat.
-  assert.match(effect, /const missing = missingLines\(kept, needs\.chats\)/)
-  assert.match(effect, /cache = rememberLine\(cache, questionKey\(row\.id, row\.updatedAt\), line\)/)
-  assert.doesNotMatch(effect, /for \(const row of missing\)/, 'no serial walk')
-  // And the pass still stands down when the dependency changes under it.
-  assert.match(effect, /if \(cancelled\) return/)
+test('the attention section uses the chat list without reading per-chat decisions', () => {
+  assert.match(source, /attention: attentionForSession\(session, live\)/)
+  assert.match(source, /needs\.chats\.map\(\(row\) => chatItem\(row, 0, false, null, true\)\)/)
+  assert.doesNotMatch(source, /api.decisions\(|missingLines|rememberLine/)
 })
 test('a chat row menu offers Move to project, and a refusal keeps the daemon words', () => {
   // The row the menu carries, and the picker the app already has behind it:

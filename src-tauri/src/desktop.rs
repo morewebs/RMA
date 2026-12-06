@@ -1,7 +1,7 @@
 //! The desktop shell runs the daemon as a sidecar. The shell owns one
 //! daemon for the app's lifetime and respawns it when it dies on its
-//! own; the daemon's stdin watchdog (it exits when stdin closes) kills it
-//! transitively on app exit.
+//! own. On quit the shell closes the daemon's stdin and waits for its
+//! shutdown sweep before leaving.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -39,19 +39,8 @@ const RESPAWN_WAIT_MAX: Duration = Duration::from_secs(30);
 /// restart, which would kill it.
 const READY_DEADLINE: Duration = Duration::from_secs(90);
 
-/// How long a restart waits for the old daemon to end itself after its stdin
-/// is closed.
-///
-/// It must stay above the daemon's own drain bound, `STOP_DRAIN_BOUND` in
-/// `openremote-daemon`'s supervisor (ten seconds): a shorter wait kills a
-/// daemon that is still sweeping, which is the orphan this whole path exists
-/// to prevent. Twelve is that bound plus two seconds of scheduling slack.
-///
-/// That bound is per harness and the sweep is sequential, so a machine with
-/// several slow chats can legitimately take longer than one bound; the cap
-/// only ever costs a wedged daemon a slower restart, and the unit test below
-/// pins it against the daemon's constant for exactly that reason.
-const GRACEFUL_STOP_WAIT: Duration = Duration::from_secs(12);
+/// Let the daemon finish its entire shutdown sweep before forcing an exit.
+const GRACEFUL_STOP_WAIT: Duration = Duration::from_secs(17);
 
 /// The most of the daemon's own words that is kept for a diagnosis: forty
 /// lines, and no more than 8 KiB of them.
@@ -59,17 +48,22 @@ const SAID_LINES: usize = 40;
 const SAID_BYTES: usize = 8 * 1024;
 
 /// The sidecar child the shell owns: the running daemon's handle, or None
-/// while none runs (dead, and not yet respawned). A watcher tells its own
-/// daemon by the child's pid. Storing a replacement drops the child it
+/// while none runs (dead, and not yet respawned). A watcher identifies its
+/// own daemon by the shared exit flag. Storing a replacement drops the child it
 /// replaces, and with it the daemon's stdin pipe: the daemon exits when
 /// stdin closes, so a replaced daemon stops itself, and the app-exit path
 /// rides the same watchdog.
 #[derive(Default)]
 struct Sidecar {
-    child: Mutex<Option<tauri_plugin_shell::process::CommandChild>>,
-    /// Set by a watcher once its process is gone. `daemon_restart` closes
-    /// the old daemon's stdin and waits on this, so a replacement is not
-    /// started while the old daemon is still stopping the harnesses it ran.
+    child: Mutex<Option<RunningDaemon>>,
+    lifecycle: tokio::sync::Mutex<()>,
+    quitting: AtomicBool,
+    quit_ready: AtomicBool,
+}
+
+struct RunningDaemon {
+    child: tauri_plugin_shell::process::CommandChild,
+    // The watcher marks this once this specific child is gone.
     exited: Arc<AtomicBool>,
 }
 
@@ -88,7 +82,7 @@ pub fn write_to_daemon(app: &tauri::AppHandle, line: &str) {
                 let sidecar = app.state::<Sidecar>();
                 let mut slot = sidecar.child.lock().expect("daemon state lock");
                 if let Some(child) = slot.as_mut() {
-                    let _ = child.write(format!("{line}\n").as_bytes());
+                    let _ = child.child.write(format!("{line}\n").as_bytes());
                 }
             }
         });
@@ -121,10 +115,10 @@ async fn daemon_restart(app: tauri::AppHandle) -> Result<(), String> {
 /// replace the daemon's binary, which a running daemon holds open.
 pub(crate) async fn stop_daemon(app: &tauri::AppHandle) {
     let sidecar = app.state::<Sidecar>();
+    let _lifecycle = sidecar.lifecycle.lock().await;
     let old = sidecar.child.lock().expect("daemon state lock").take();
-    if let Some(child) = old {
+    if let Some(RunningDaemon { child, exited }) = old {
         let pid = child.pid();
-        let exited = Arc::clone(&sidecar.exited);
         // Dropping the handle is what closes the pipe: the plugin's child
         // can be written to and killed, and has no way to close stdin on its
         // own.
@@ -356,8 +350,29 @@ pub fn run() {
             }
             _ => {}
         })
-        .run(tauri::generate_context!())
-        .expect("error while running OpenRemote");
+        .build(tauri::generate_context!())
+        .expect("error while building OpenRemote")
+        .run(|app, event| {
+            let tauri::RunEvent::ExitRequested { api, code, .. } = event else {
+                return;
+            };
+            // The updater already stops the daemon before requesting a restart.
+            let sidecar = app.state::<Sidecar>();
+            if code == Some(tauri::RESTART_EXIT_CODE) || sidecar.quit_ready.load(Ordering::SeqCst) {
+                return;
+            }
+            api.prevent_exit();
+            if !sidecar.quitting.swap(true, Ordering::SeqCst) {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    stop_daemon(&app).await;
+                    app.state::<Sidecar>()
+                        .quit_ready
+                        .store(true, Ordering::SeqCst);
+                    app.exit(code.unwrap_or(0));
+                });
+            }
+        });
 }
 
 /// Spawn the daemon sidecar and keep it alive for the app's lifetime:
@@ -374,9 +389,13 @@ fn spawn_daemon(app: tauri::AppHandle) {
         // The delay before the next spawn after a death.
         let mut wait = RESPAWN_WAIT_MIN;
         loop {
-            // The flag describes the child this pass is about to watch, not
-            // the one before it.
-            app.state::<Sidecar>().exited.store(false, Ordering::SeqCst);
+            let state = app.state::<Sidecar>();
+            let lifecycle = state.lifecycle.lock().await;
+            if state.quitting.load(Ordering::SeqCst)
+                || state.child.lock().expect("daemon state lock").is_some()
+            {
+                return;
+            }
             let sidecar = app
                 .shell()
                 .sidecar(DAEMON_NAME)
@@ -396,20 +415,23 @@ fn spawn_daemon(app: tauri::AppHandle) {
                     // it says something instead of waiting in silence.
                     eprintln!("openremote: the daemon could not be started: {err}");
                     report_failure(&app, DaemonFailureKind::Start, err.to_string());
+                    drop(lifecycle);
                     respawn_delay(wait).await;
-                    if daemon_slot_claimed(&app) {
-                        return;
-                    }
                     wait = (wait * 2).min(RESPAWN_WAIT_MAX);
                     continue;
                 }
             };
             let pid = child.pid();
-            app.state::<Sidecar>()
+            let exited = Arc::new(AtomicBool::new(false));
+            state
                 .child
                 .lock()
                 .expect("daemon state lock")
-                .replace(child);
+                .replace(RunningDaemon {
+                    child,
+                    exited: Arc::clone(&exited),
+                });
+            drop(lifecycle);
             // A daemon that is alive and quiet is named at the deadline. A
             // daemon that dies first aborts the timer: its death is the
             // truer reason, and the death path below writes that one.
@@ -459,7 +481,8 @@ fn spawn_daemon(app: tauri::AppHandle) {
             // A deliberate restart waits on this: it closed this process's
             // stdin and has to know the daemon finished stopping the
             // harnesses it ran before a replacement starts.
-            app.state::<Sidecar>().exited.store(true, Ordering::SeqCst);
+            exited.store(true, Ordering::SeqCst);
+            let lifecycle = state.lifecycle.lock().await;
             // The stream ends only when the process is gone. If the
             // child in the slot is still this one's, the daemon died on
             // its own: take the dead handle out so the slot says what is
@@ -468,7 +491,9 @@ fn spawn_daemon(app: tauri::AppHandle) {
             let was_mine = {
                 let sidecar = app.state::<Sidecar>();
                 let mut slot = sidecar.child.lock().expect("daemon state lock");
-                let mine = slot.as_ref().is_some_and(|child| child.pid() == pid);
+                let mine = slot
+                    .as_ref()
+                    .is_some_and(|child| Arc::ptr_eq(&child.exited, &exited));
                 if mine {
                     let _ = slot.take();
                 }
@@ -484,7 +509,7 @@ fn spawn_daemon(app: tauri::AppHandle) {
                 .info
                 .lock()
                 .expect("daemon state lock") = DaemonInfo::default();
-            let said_log = write_stderr_log(&app, &said, exit);
+            let said_log = write_stderr_log(&app, pid, &said, exit);
             report_failure(
                 &app,
                 DaemonFailureKind::Stopped,
@@ -502,30 +527,16 @@ fn spawn_daemon(app: tauri::AppHandle) {
                 },
             );
             eprintln!("openremote: the daemon exited, respawning");
-            respawn_delay(wait).await;
-            if daemon_slot_claimed(&app) {
-                return;
+            drop(lifecycle);
+            if published {
+                wait = RESPAWN_WAIT_MIN;
             }
-            let was_ready = info.url.is_some();
-            wait = if was_ready {
-                RESPAWN_WAIT_MIN
-            } else {
-                (wait * 2).min(RESPAWN_WAIT_MAX)
-            };
+            respawn_delay(wait).await;
+            if !published {
+                wait = (wait * 2).min(RESPAWN_WAIT_MAX);
+            }
         }
     });
-}
-
-/// Whether another spawn claimed the sidecar slot while a dead daemon's
-/// watcher was waiting to respawn it. Only daemon_restart and a
-/// respawning watcher store a child, so a claimed slot means one of them
-/// ran; the waiting watcher stands down rather than double-spawn.
-fn daemon_slot_claimed(app: &tauri::AppHandle) -> bool {
-    app.state::<Sidecar>()
-        .child
-        .lock()
-        .expect("daemon state lock")
-        .is_some()
 }
 
 /// Hand what the shell knows about the daemon to the console. The console
@@ -636,12 +647,10 @@ fn keep_lines(tail: &mut VecDeque<String>, bytes: &[u8]) {
 /// always describes the failure the panel is talking about.
 fn write_stderr_log(
     app: &tauri::AppHandle,
+    pid: u32,
     tail: &VecDeque<String>,
     exit: Option<i32>,
 ) -> Option<PathBuf> {
-    if tail.is_empty() {
-        return None;
-    }
     let dir = app.path().app_log_dir().ok()?;
     std::fs::create_dir_all(&dir).ok()?;
     let path = dir.join("daemon-stderr.log");
@@ -660,13 +669,16 @@ fn write_stderr_log(
         body = body[cut..].to_string();
     }
     let head = format!(
-        "openremote: what the daemon said last before the shell saw it stop (exit code {}).\n\n",
+        "openremote: daemon PID {pid} stopped (exit code {}).\n\n",
         exit.map(|code| code.to_string())
             .unwrap_or_else(|| "unknown".to_string())
     );
+    if body.is_empty() {
+        body.push_str("No stderr was captured.\n");
+    }
     std::fs::write(&path, head + &body).ok()?;
     eprintln!(
-        "openremote: the daemon's last words are in {}",
+        "openremote: the daemon exit report is in {}",
         path.display()
     );
     Some(path)
@@ -752,24 +764,24 @@ mod tests {
     /// sense together - the shell waits for the daemon to stop, the daemon
     /// bounds how long that stop takes - and moving either without the other
     /// turns this red instead of silently orphaning harnesses.
-    fn daemon_drain_bound() -> Duration {
-        let source = include_str!("../../daemon/crates/openremote-daemon/src/supervisor.rs");
+    fn daemon_sweep_bound() -> Duration {
+        let source = include_str!("../../daemon/crates/openremote-daemon/src/shutdown.rs");
         let line = source
             .lines()
-            .find(|line| line.contains("STOP_DRAIN_BOUND:"))
-            .expect("the daemon's STOP_DRAIN_BOUND");
+            .find(|line| line.contains("SWEEP_BOUND:"))
+            .expect("the daemon's SWEEP_BOUND");
         let secs = line
             .split("from_secs(")
             .nth(1)
             .and_then(|rest| rest.split(')').next())
             .and_then(|n| n.trim().parse::<u64>().ok())
-            .expect("STOP_DRAIN_BOUND is written in whole seconds");
+            .expect("SWEEP_BOUND is written in whole seconds");
         Duration::from_secs(secs)
     }
 
     #[test]
-    fn the_graceful_wait_outlasts_the_daemons_drain_bound() {
-        let bound = daemon_drain_bound();
+    fn the_graceful_wait_outlasts_the_daemons_sweep_bound() {
+        let bound = daemon_sweep_bound();
         assert!(
             GRACEFUL_STOP_WAIT > bound,
             "the shell waits {GRACEFUL_STOP_WAIT:?} for a daemon whose sweep may take {bound:?}"

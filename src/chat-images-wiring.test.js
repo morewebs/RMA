@@ -86,7 +86,9 @@ test('sending refuses what the app cannot carry before anything runs, and says i
   assert.match(chat, /queueMessage\(chat\.id, message, pointed, attachments\)/)
   assert.match(chat, /sendPrompt\(chat\.id, message, pointed, attachments\)/)
   assert.match(chat, /steerMessage\(chat\.id, message, pointed, attachments\)/)
-  assert.equal((chat.match(/setError\(errorCopy\(err\)\)/g) ?? []).length, 2, 'send and steer')
+  for (const [start, next] of [['const send = async', 'const replyWithDraft'], ['const steerNow = async', "useShortcut('steer'"]]) {
+    assert.match(chat.slice(chat.indexOf(start), chat.indexOf(next)), /setError\(errorCopy\(err\)\)/)
+  }
   const fresh = read('NewChat.jsx')
   assert.match(fresh, /attachments: payload\.attachments/)
   assert.match(fresh, /moveAttachments\(composerKey, scopedComposerKey\(id, composerScope\)\)/)
@@ -95,7 +97,9 @@ test('sending refuses what the app cannot carry before anything runs, and says i
 test('a queued message shows its pictures, and Edit brings them back', () => {
   const chat = read('ChatView.jsx')
   assert.match(chat, /className="cv-queue-pics"/)
-  assert.match(chat, /chatImageDataUrl\(apiFor\(elsewhere \? chat\.executor : null\), image, elsewhere \? chat\.id : null\)/)
+  const edit = chat.slice(chat.indexOf('const pullBack ='), chat.indexOf('const steerLabel ='))
+  assert.match(edit, /const api = apiFor\(elsewhere \? chat\.executor : null\)/)
+  assert.match(edit, /await chatImageDataUrl\(api, image, elsewhere \? chat\.id : null\)[\s\S]*await removeQueued\(chat\.id, message\.id\)[\s\S]*addAttachment\(picture, composerKey\)/)
 })
 
 test('the large view is one of the dialog family, and the webview can show and drop pictures', () => {

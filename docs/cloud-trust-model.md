@@ -96,7 +96,7 @@ registered as a project, or read a log through these paths (the Sync tier reads 
 | `POST /sessions/{id}/queue/{item}/remove` | Chat | drop one queued message | - |
 | `POST /sessions/{id}/queue/{item}/steer` | Chat | move a queued message into the running turn | - |
 | `POST /sessions/{id}/steer` | Chat | inject a message straight into the running turn | - |
-| `POST /sessions/{id}/settings` | Chat | change model, effort, fast, and the harness's permission word. Permission is start-time only: on a live chat it is refused (409), on a stopped chat it is stored and the next resume starts the harness with it | apply a permission word to a running harness; that is the point of the 409, and it is not a protection against a peer who is willing to stop the chat first |
+| `POST /sessions/{id}/settings` | Chat | change model, effort, fast, and the harness's permission word. A permission change is saved immediately and applies to the next prompt, including a queued prompt | change the permission of a reply already in progress |
 | `POST /sessions/{id}/endpoint` | Chat | point a stopped chat at one of the custom endpoints already stored on this machine, or back at the harness's own provider | invent an endpoint or switch a chat bound to a managed account to an endpoint |
 | `POST /sessions/{id}/interrupt` | Chat | interrupt the running turn, keeping the chat alive | - |
 | `POST /sessions/{id}/stop` | Chat | stop the chat's process | - |
@@ -189,12 +189,14 @@ Proven end to end against this code: a machine of the same account can
 - start a chat here with an approval-bypassing permission word (`POST /sessions` with
   `permission_mode: "bypassPermissions"`, which the harness's own `--permission-mode` receives; the
   word is the harness's, and the console offers exactly these words in its picker),
-- convert a stopped chat to that word and let the next resume use it (`POST /sessions/{id}/settings`,
-  which stores it because permission is start-time on every harness; `supervisor.rs`,
-  `update_settings`; the console path is pinned by `tests/e2e.rs`,
+- convert a stopped chat to that word and let the next resume use it (`POST /sessions/{id}/settings`;
+  the stopped-chat path is pinned by `tests/e2e.rs`,
   `a_picked_permission_word_survives_the_init_echo_and_resume`),
 - and answer the prompts the harness asks, including "always allow", through
   `POST /decisions/{id}/answer`.
+
+The same settings route can also change the saved word without a stop. This applies to
+the next prompt, including a queued prompt, not to the current reply.
 
 So a prompt that appears to be the user's approval may be an approval by any device of the account,
 and a chat may run with approvals off before the user ever sees it. A future contributor deciding

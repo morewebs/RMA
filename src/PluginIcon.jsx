@@ -105,7 +105,9 @@ export default function PluginIcon({ name, id, category, icon, size = 36 }) {
 
   let graphic
   if (typeof Mark === 'string') {
-    graphic = <img className="pg-icon-image" src={Mark} width={size} height={size} alt="" loading="lazy"
+    // Raster favicons may already have their own tile; inset vector symbols
+    // instead of putting a second frame around the favicon artwork.
+    graphic = <img className="pg-icon-image" data-symbol={/\.svg(?:$|[?#])/.test(Mark) || undefined} src={Mark} width={size} height={size} alt="" loading="lazy"
       onError={catalogMark ? () => setFailedIcon(catalogMark) : undefined} />
   } else if (Mark.path) {
     graphic = (

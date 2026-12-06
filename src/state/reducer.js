@@ -144,6 +144,7 @@ export function mergeSessionIntoChat(existing, session) {
     // turn flickered to running, the error line vanished for a beat.
     status: beatIsNewer ? fresh.status : existing.status,
     running: beatIsNewer ? fresh.running : existing.running,
+    permissionMode: beatIsNewer ? fresh.permissionMode : existing.permissionMode,
     lastError: beatIsNewer ? fresh.lastError : existing.lastError,
     queue: beatIsNewer ? fresh.queue : existing.queue,
     updatedAt: Math.max(existing.updatedAt ?? 0, fresh.updatedAt ?? 0),
@@ -174,9 +175,8 @@ export function mergeSessionIntoChat(existing, session) {
   // transition counts, because a beat taken while the chat was already
   // idle is no news about a turn.
   if (existing.running && !merged.running) {
-    const timeline = [...existing.timeline]
-    retireLiveItems({ timeline }, null)
-    merged.timeline = timeline
+    merged.timeline = [...existing.timeline]
+    retireLiveItems(merged, null)
   }
   return sameRecord(merged, existing) ? existing : merged
 }
@@ -245,8 +245,11 @@ function retireLiveItems(chat, turn) {
       chat.timeline[i] = { kind: 'message', id: item.id, role: 'agent', text: item.text, streamTurn: item.turn }
     } else if (item.kind === 'reasoning-stream') {
       chat.timeline[i] = settledReasoning(item, item)
+    } else if (item.kind === 'decision' && item.pending) {
+      chat.timeline[i] = { ...item, pending: false, state: 'retired' }
     }
   }
+  refreshPendingDecision(chat)
 }
 
 // A turn can end before its reply does. Retirement changes how a preview
@@ -254,6 +257,10 @@ function retireLiveItems(chat, turn) {
 function replyPreviewIndex(timeline, turn) {
   if (turn == null) return -1
   return timeline.findLastIndex((item) => item.kind === 'stream' ? item.turn === turn : item.streamTurn === turn)
+}
+
+function refreshPendingDecision(chat) {
+  chat.pendingDecisionId = chat.timeline.findLast((item) => item.kind === 'decision' && item.pending)?.id ?? null
 }
 
 function observedDuration(start, end) {
@@ -543,28 +550,34 @@ export function foldEvent(chat, event) {
       const decision = payload.decision
       chat.timeline.push({
         kind: 'decision',
+        decisionKind: decision.kind,
         id: decision.id,
-        toolName: decision.harness_request?.tool_name ?? null,
+        turn: decision.turn,
+        requestedAt: decision.created_at ?? event.at ?? null,
+        toolName: decision.harness_request?.tool_name ?? decision.tool_name ?? null,
         input: decision.harness_request?.input ?? null,
+        request: decision.harness_request,
         options: decision.options ?? [],
         pending: decision.state === 'pending',
         state: decision.state,
-        answeredChoice: null,
+        answeredChoice: decision.answer?.choice ?? null,
+        questionReply: decision.answer?.reply ?? null,
       })
       if (decision.state === 'pending') chat.pendingDecisionId = decision.id
       break
     }
-    case 'decision.responded': {
+    case 'decision.responded':
+    case 'decision.retired': {
       for (let i = chat.timeline.length - 1; i >= 0; i--) {
         const item = chat.timeline[i]
         if (item.kind === 'decision' && item.id === payload.decision_id) {
-          item.pending = false
-          item.state = 'answered'
-          item.answeredChoice = payload.choice
+          chat.timeline[i] = payload.type === 'decision.responded'
+            ? { ...item, pending: false, state: 'answered', answeredChoice: payload.choice, questionReply: payload.reply }
+            : item.pending ? { ...item, pending: false, state: 'retired', closedByApp: true } : item
           break
         }
       }
-      if (chat.pendingDecisionId === payload.decision_id) chat.pendingDecisionId = null
+      refreshPendingDecision(chat)
       break
     }
     case 'stream_gap': {

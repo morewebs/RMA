@@ -2,6 +2,7 @@
 // The sidebar, New chat and the chat view are the desktop's own components;
 // only the state behind them is different, and it comes from the peer link.
 
+import ComponentBoundary from '../ComponentBoundary.jsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Sidebar from '../Sidebar.jsx'
 import NewChat from '../NewChat.jsx'
@@ -20,13 +21,14 @@ import ViewBoundary from '../ViewBoundary.jsx'
 import WebTitleBar from './WebTitleBar.jsx'
 import WebMachinesView from './WebMachinesView.jsx'
 import WebAccountView from './WebAccountView.jsx'
+import TeamNewChat from '../TeamNewChat.jsx'
 import TeamsView, { useTeams } from '../TeamsView.jsx'
 import { webTeamsRequest } from './teams-api.js'
 import WebSettingsView from './WebSettingsView.jsx'
 import { installVisualViewportKeyboardPin } from './pwa.js'
 import './web-shell.css'
 
-const STATIC = new Set(['new', 'machines', 'account', 'settings', 'teams'])
+const STATIC = new Set(['new', 'machines', 'account', 'settings', 'teams', 'team-new'])
 
 function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices }) {
   const newComposerKey = scopedComposerKey('new', composerScope)
@@ -48,6 +50,8 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
     webTeamsRequest(target, method, path, body, signal), [target?.api, target?.issuer])
   const directory = useTeams(requestTeams, pairedMachine ? null : cloud?.account?.id)
   const [view, setView] = useState('new')
+  const teamSurface = view === 'team-new' || view === 'teams'
+  const teamsActive = view === 'team-new' || view === 'teams' && directory.teams.length > 0
   const [setupSeed, setSetupSeed] = useState(null)
   const [history, setHistory] = useState(['new'])
   const [index, setIndex] = useState(0)
@@ -110,6 +114,7 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
       openDevices()
       return
     }
+    if (next === 'new' && teamsActive) return go('team-new')
     if (next === 'new') setSetupSeed(null)
     if (STATIC.has(next)) go(next)
     else open(next)
@@ -127,14 +132,18 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
   }
 
   const sidebar = (phone || sidebarOpen) && (
-      <Sidebar
+      <ComponentBoundary label="Sidebar">
+    <Sidebar
         open={sidebarOpen}
         active={view === 'new' ? null : view}
         mode="cloud"
         web
         offersTeams={directory.teams.length > 0}
-        teamsActive={view === 'teams' && directory.teams.length > 0}
-        onMode={(mode) => go(mode === 'teams' ? 'teams' : 'new')}
+        teamsActive={teamsActive}
+        onMode={(mode) => {
+          if (mode !== 'teams') go('new')
+          else if (directory.teams.length) go('team-new')
+        }}
         onSelect={select}
         machinesLabel={openDevices ? 'Devices' : undefined}
         onSplit={null}
@@ -145,6 +154,7 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
         onRenameChat={null}
         renamedTitles={{}}
       />
+    </ComponentBoundary>
   )
   return (
     <PhoneLayoutContext.Provider value={phone}>
@@ -168,7 +178,7 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
               {!phone && sidebar}
               <main className="main">
                 <ViewBoundary key={view} onNewChat={() => select('new')}>
-                  {!sessionsAnswered && view !== 'teams' && <LoadingStatus>Connecting to your chats...</LoadingStatus>}
+                  {!sessionsAnswered && !teamSurface && <LoadingStatus>Connecting to your chats...</LoadingStatus>}
                   {view === 'new' && machineLoading && <LoadingStatus>Loading your computer's apps...</LoadingStatus>}
                   {view === 'new' && !machineLoading && machineError && (
                     <div className="web-loading-error"><p>{machineError}</p><button type="button" onClick={retryMachine}>Try again</button></div>
@@ -194,7 +204,8 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
                     />
                   )}
                   {view === 'account' && <WebAccountView onSignOut={onSignOut} onOpenTeams={() => go('teams')} pairedMachine={pairedMachine} />}
-                  {view === 'teams' && <TeamsView key={cloud?.account?.id} directory={directory} email={cloud?.account?.email} signedIn />}
+                  {view === 'team-new' && <TeamNewChat directory={directory} onManage={() => go('teams')} />}
+                  {view === 'teams' && <TeamsView key={cloud?.account?.id} directory={directory} email={cloud?.account?.email} onWorkspace={() => go('team-new')} signedIn />}
                   {view === 'settings' && <WebSettingsView />}
                   {!STATIC.has(view) &&
                     (chats[view] && chatLoads[view] === 'ready' ? (

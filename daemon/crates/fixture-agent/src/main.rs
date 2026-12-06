@@ -59,6 +59,8 @@ pub const SCENARIOS: &[&str] = &[
     "approve",
     "deny",
     "question",
+    "question-form",
+    "question-closed",
     "steer",
     "slow",
     "hold",
@@ -72,6 +74,7 @@ pub const SCENARIOS: &[&str] = &[
     "drop",
     "images-v2",
     "stats-v2",
+    "retry-v2",
     "boot-crash",
     "dialog",
     "die",
@@ -718,6 +721,10 @@ impl FixtureAgent {
         let input = serde_json::json!({"questions": [{
             "question": "Which database?",
             "options": [{"label": "Postgres"}, {"label": "SQLite"}]
+        }, {
+            "question": "What should run?",
+            "multiSelect": true,
+            "options": [{"label": "Lint, including imports"}, {"label": "Tests"}]
         }]});
         self.assistant_tool_use(&tool_id, "AskUserQuestion", input.clone());
         self.can_use_tool_request(&tool_id, "AskUserQuestion", input);
@@ -741,7 +748,10 @@ impl FixtureAgent {
         // (the bug this pins: every choice collapsed into a deny).
         if pending.tool_name == "AskUserQuestion" {
             let answers = &response["updatedInput"]["answers"];
-            let text = if allowed && !answers.is_null() {
+            let free_reply = response["updatedInput"]["response"].as_str();
+            let text = if let Some(reply) = free_reply.filter(|_| allowed) {
+                format!("question reply: {reply}")
+            } else if allowed && !answers.is_null() {
                 format!("question answered: {answers}")
             } else {
                 format!("question denied: behavior={behavior}")

@@ -229,7 +229,7 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
               <button type="button" className="dv-act" onClick={close} disabled={busy}>
                 Cancel
               </button>
-              <button type="button" className="dv-act pg-detail-primary" onClick={install} disabled={busy || (forProject && !project)}>
+              <button type="button" className="dv-act primary pg-detail-primary" onClick={install} disabled={busy || (forProject && !project)}>
                 {busy ? (updating ? 'Updating…' : 'Installing…') : updating ? 'Update plugin' : 'Install plugin'}
               </button>
             </footer>

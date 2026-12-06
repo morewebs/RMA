@@ -736,6 +736,13 @@ impl Store {
             .collect()
     }
 
+    pub fn blocking_decisions(&self) -> impl Iterator<Item = &Decision> {
+        self.state
+            .decisions
+            .values()
+            .filter(|decision| decision.blocks_turn())
+    }
+
     pub fn receipt(&self, request_id: &str) -> Option<&Receipt> {
         self.state.receipts.get(request_id)
     }
@@ -2451,15 +2458,26 @@ impl Store {
             EventPayload::DecisionResponded {
                 decision_id,
                 choice,
+                reply,
             } => {
                 if let Some(decision) = self.state.decisions.get_mut(decision_id) {
                     if decision.state == DecisionState::Pending {
                         decision.state = DecisionState::Answered;
                         decision.answer = Some(crate::model::DecisionAnswer {
                             choice: choice.clone(),
+                            reply: reply.clone(),
                             updated_input: None,
                             answered_at: now,
                         });
+                    }
+                }
+            }
+            EventPayload::DecisionRetired { decision_id } => {
+                if let Some(decision) = self.state.decisions.get_mut(decision_id) {
+                    if decision.session_id == event.session_id
+                        && decision.state == DecisionState::Pending
+                    {
+                        decision.state = DecisionState::Retired;
                     }
                 }
             }
@@ -2470,8 +2488,20 @@ impl Store {
                     session.updated_at = now;
                 }
             }
+            EventPayload::TurnCompleted { turn, .. } => {
+                for decision in self.state.decisions.values_mut() {
+                    if decision.session_id == event.session_id
+                        && decision.turn == *turn
+                        && decision.state == DecisionState::Pending
+                    {
+                        decision.state = DecisionState::Retired;
+                    }
+                }
+                if let Some(session) = self.state.sessions.get_mut(&event.session_id) {
+                    session.updated_at = now;
+                }
+            }
             EventPayload::TurnStarted { .. }
-            | EventPayload::TurnCompleted { .. }
             | EventPayload::MessageDelta { .. }
             | EventPayload::ToolStarted { .. }
             | EventPayload::ToolResult { .. }

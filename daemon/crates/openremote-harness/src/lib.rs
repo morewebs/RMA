@@ -10,6 +10,7 @@ pub mod line_reader;
 pub mod linux_guard;
 pub mod paths;
 pub mod process;
+pub mod question;
 
 pub use events::{ApprovalRequest, DecisionSpec, DriverEvent};
 pub use line_reader::LineReader;
@@ -231,10 +232,7 @@ pub struct AnswerOutcome {
     pub session_grant: Option<String>,
 }
 
-/// A change to a live chat's model, effort, or fast mode. `None` means
-/// "leave it". A harness that cannot apply a field on a running process
-/// returns an error for that field - the console does not render the
-/// control in that case.
+/// A change to a chat's settings. `None` means "leave it".
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionSettings {
     pub model: Option<String>,
@@ -244,9 +242,8 @@ pub struct SessionSettings {
     /// speed tier.
     pub fast: Option<bool>,
     /// The harness's own permission/approval word (claude
-    /// `--permission-mode`, codex `approvalPolicy`). Start-time on every
-    /// harness - no driver changes it live, so a live change is an error
-    /// and a stopped chat's change lands on resume.
+    /// `--permission-mode`, codex `approvalPolicy`). The supervisor saves
+    /// it for the next turn; the running process keeps its launch word.
     pub permission_mode: Option<String>,
 }
 

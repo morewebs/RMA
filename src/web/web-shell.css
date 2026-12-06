@@ -15,10 +15,9 @@
   display: flex;
   align-items: center;
   flex: none;
-  height: 36px;
+  height: var(--chrome-height);
   padding: 0 8px;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg-side);
+  background: var(--surface-rail);
 }
 
 .web-tb-left,
@@ -41,17 +40,16 @@
   flex: 1;
   gap: 6px;
   color: var(--text-2);
-  font-size: 12px;
-  font-weight: 500;
+  font: 500 var(--type-caption) var(--font-sans);
 }
 
 .web-tb-toggle {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: var(--control-compact);
+  height: var(--control-compact);
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-compact);
   background: transparent;
   color: var(--text-2);
   cursor: pointer;

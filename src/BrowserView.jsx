@@ -1436,25 +1436,6 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
         )}
       </div>
 
-      {bookmarksStale && (
-        // The rows above are this window's last cache, not what the daemon
-        // holds: said plainly rather than showing a save that did not happen,
-        // and with the reason the store found (no answer, no route, or the
-        // daemon's own refusal).
-        <p className="bw-marks-empty" role="status">
-          {bookmarksNote ?? "Bookmarks couldn't be synced. Showing your last saved list."}
-        </p>
-      )}
-      {bookmarks.length > 0 && (barEverywhere || !live) && (
-        <BrowserBookmarksBar
-          marks={bookmarks}
-          precapture={precapture}
-          onOpen={openUrl}
-          onMenu={(m, e) => setMenu({ kind: 'mark', mark: m, x: e.clientX, y: e.clientY })}
-          onFolderMenu={(list, e) => setMenu({ kind: 'marks', marks: list, x: e.clientX, y: e.clientY })}
-        />
-      )}
-
       <div className="bw-bar" onPointerEnter={precapture}>
         <button type="button" className="bw-btn" title="Back (Alt+Left)" disabled={!current?.canBack} onClick={() => onNative('browser_back')}>
           <ArrowLeft size={16} />
@@ -1627,6 +1608,25 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
           <DotsThreeVertical size={18} weight="bold" />
         </button>
       </div>
+
+      {bookmarksStale && (
+        // The bookmarks shown here are this window's last cache, not what the daemon
+        // holds: said plainly rather than showing a save that did not happen,
+        // and with the reason the store found (no answer, no route, or the
+        // daemon's own refusal).
+        <p className="bw-marks-empty" role="status">
+          {bookmarksNote ?? "Bookmarks couldn't be synced. Showing your last saved list."}
+        </p>
+      )}
+      {bookmarks.length > 0 && (barEverywhere || !live) && (
+        <BrowserBookmarksBar
+          marks={bookmarks}
+          precapture={precapture}
+          onOpen={openUrl}
+          onMenu={(m, e) => setMenu({ kind: 'mark', mark: m, x: e.clientX, y: e.clientY })}
+          onFolderMenu={(list, e) => setMenu({ kind: 'marks', marks: list, x: e.clientX, y: e.clientY })}
+        />
+      )}
 
       {prompt && (
         // A site asking for the camera, the microphone, the location...: in

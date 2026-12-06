@@ -31,8 +31,12 @@ await fetch('/__mock/__preview/reset', {
 location.reload()
 ```
 
-Scenarios: `default`, `empty`, `error`, `cloud`. They affect sample API data,
-not the real app's behavior. Unimplemented backend actions return a readable
+Scenarios: `default`, `empty`, `error`, `cloud`, `questions`, `attention`. In `questions`,
+open **Polish the chat composer** to try a radio question, a checkbox
+question, a custom answer, and an existing queued message. They affect sample API data,
+not the real app's behavior. Use `attention` to compare a chat with two
+outstanding requests and a separate approval in the **Needs you** section.
+Unimplemented backend actions return a readable
 501 error rather than claiming success. Add API fixtures as new backend-driven
 features need them; frontend-only changes need no fixture updates.
 

@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
-use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
+use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock, Weak};
 use std::time::{Duration, Instant};
 
 use openremote_core::store::RULE_ALREADY_RUNNING;
@@ -33,6 +33,7 @@ use crate::registry::{Backend, HarnessRegistry, SessionDriver};
 use crate::slash;
 
 mod accounts;
+mod attention;
 mod carry;
 mod composer;
 pub use composer::{AgentEntry, CommandEntry, CommandsView, McpServerName};
@@ -307,6 +308,36 @@ pub enum SupervisorError {
     Driver(#[from] openremote_harness::DriverError),
 }
 
+pub enum DecisionReply {
+    Choice(String),
+    Question(openremote_core::model::QuestionReply),
+}
+
+impl DecisionReply {
+    fn for_decision(
+        self,
+        decision: &Decision,
+    ) -> Result<(String, Option<openremote_core::model::QuestionReply>), SupervisorError> {
+        let reply = match self {
+            Self::Question(reply) => reply,
+            Self::Choice(choice) => return Ok((choice, None)),
+        };
+        if decision.kind != openremote_core::DecisionKind::Question
+            || decision.harness_request["openremote_question_v2"] != true
+            || (matches!(reply, openremote_core::model::QuestionReply::Text { .. })
+                && decision.harness_request["openremote_question_free_reply"] != true)
+        {
+            return Err(SupervisorError::Conflict(
+                "This App does not accept that type of reply.".into(),
+            ));
+        }
+        let choice = openremote_harness::question::encode(&reply).map_err(|_| {
+            SupervisorError::Conflict("Write or select an answer before sending.".into())
+        })?;
+        Ok((choice, Some(reply)))
+    }
+}
+
 /// What a webhook delivery did. Webhook senders are outside the
 /// console's request_id contract, so a refused delivery answers 200
 /// with `fired: false`, not an error status - an error status is what
@@ -374,11 +405,32 @@ impl WebhookMemory {
 
 struct SessionEntry {
     driver: Arc<AsyncMutex<SessionDriver>>,
+    process: Arc<StdMutex<ProcessBinding>>,
     /// Serializes event sequences for this session across tasks.
     order: Arc<AsyncMutex<()>>,
     stopping: Arc<AtomicBool>,
     /// Fired by the pump when the stop it was told about completes.
     done: Option<oneshot::Sender<Session>>,
+}
+
+struct ProcessBinding {
+    generation: Uuid,
+    permission: Option<String>,
+}
+
+impl SessionEntry {
+    fn new(driver: SessionDriver, permission: Option<String>) -> Self {
+        Self {
+            driver: Arc::new(AsyncMutex::new(driver)),
+            process: Arc::new(StdMutex::new(ProcessBinding {
+                generation: Uuid::new_v4(),
+                permission,
+            })),
+            order: Arc::new(AsyncMutex::new(())),
+            stopping: Arc::new(AtomicBool::new(false)),
+            done: None,
+        }
+    }
 }
 
 // ---- stop's drain window ----
@@ -441,6 +493,7 @@ fn backend_resolution(
 }
 
 pub struct Supervisor {
+    this: Weak<Self>,
     store: Arc<StdMutex<Store>>,
     sessions: AsyncMutex<HashMap<SessionId, SessionEntry>>,
     events: broadcast::Sender<String>,
@@ -518,7 +571,14 @@ type PluginChanged =
 
 /// A message held for the next turn: its words, who sent it when another
 /// agent did, and its pictures, already kept.
-type Steered = (String, Option<Origin>, Vec<ImageRef>);
+struct Steered {
+    ticket: Uuid,
+    turn: u64,
+    text: String,
+    origin: Option<Origin>,
+    images: Vec<ImageRef>,
+    delivered: Option<oneshot::Sender<Result<(), SupervisorError>>>,
+}
 
 /// One poisoning policy for every mutex that routes through this helper
 /// (the store, the sync maps, the schedule's arming, the webhooks'
@@ -557,7 +617,8 @@ impl Supervisor {
                 guard.blobs(),
             )
         };
-        let supervisor = Arc::new(Self {
+        let supervisor = Arc::new_cyclic(|this| Self {
+            this: this.clone(),
             store,
             sessions: AsyncMutex::new(HashMap::new()),
             events: broadcast::channel(1024).0,
@@ -736,6 +797,10 @@ impl Supervisor {
         self.with_store(|s| s.sessions().into_iter().cloned().collect())
     }
 
+    pub(crate) fn session_index(&self) -> Vec<attention::SessionIndexRow> {
+        self.with_store(|store| attention::session_index(store))
+    }
+
     pub fn session(&self, id: &SessionId) -> Result<Session, SupervisorError> {
         self.with_store(|s| s.session(id).cloned())
             .map_err(|e| SupervisorError::NotFound(e.to_string()))
@@ -748,6 +813,22 @@ impl Supervisor {
     pub fn decision(&self, id: &DecisionId) -> Result<Decision, SupervisorError> {
         self.with_store(|s| s.decision(id).cloned())
             .map_err(|e| SupervisorError::NotFound(e.to_string()))
+    }
+
+    fn require_no_question(&self, id: &SessionId) -> Result<(), SupervisorError> {
+        if self.session(id)?.status.is_alive()
+            && self.with_store(|store| {
+                store.decisions(id).iter().any(|decision| {
+                    decision.blocks_turn()
+                        && decision.kind == openremote_core::DecisionKind::Question
+                })
+            })
+        {
+            return Err(SupervisorError::Conflict(
+                "The App is waiting for an answer. Dismiss the question to send now, or queue the message.".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn receipt(&self, request_id: &str) -> Option<Receipt> {
@@ -1848,18 +1929,12 @@ impl Supervisor {
         };
         match backend.spawn(opts).await {
             Ok((driver, rx)) => {
+                let entry = SessionEntry::new(driver, current.permission_mode);
+                let generation = lock_recovering(&entry.process).generation;
                 let mut sessions = self.sessions.lock().await;
-                sessions.insert(
-                    id,
-                    SessionEntry {
-                        driver: Arc::new(AsyncMutex::new(driver)),
-                        order: Arc::new(AsyncMutex::new(())),
-                        stopping: Arc::new(AtomicBool::new(false)),
-                        done: None,
-                    },
-                );
+                sessions.insert(id, entry);
                 drop(sessions);
-                self.spawn_pump(id, rx);
+                self.spawn_pump(id, generation, rx);
             }
             Err(e) => {
                 let reason = e.to_string();
@@ -1920,6 +1995,28 @@ impl Supervisor {
     ) -> Result<(), SupervisorError> {
         self.ensure_here(id)?;
         let entry = self.entry(id).await?;
+        let order = entry.order.lock().await;
+        if lock_recovering(&self.steer_next).contains_key(id) {
+            return Err(SupervisorError::Conflict(
+                "A message is already waiting for this turn to stop.".into(),
+            ));
+        }
+        self.prompt_with_order(id, &entry, order, text, origin, images)
+            .await
+    }
+
+    async fn prompt_with_order(
+        &self,
+        id: &SessionId,
+        entry: &SessionEntry,
+        order: tokio::sync::MutexGuard<'_, ()>,
+        text: &str,
+        origin: Option<&Origin>,
+        images: &[ImageRef],
+    ) -> Result<(), SupervisorError> {
+        if entry.stopping.load(AtomicOrdering::SeqCst) {
+            return Err(SupervisorError::Conflict("The chat is stopping.".into()));
+        }
         // The App's own commands are routed before anything is written: a
         // refused one leaves no turn behind (slash.rs).
         let steering = {
@@ -1938,17 +2035,17 @@ impl Supervisor {
         }
         // Built before anything is written: a picture that can't be read
         // leaves no turn behind.
-        let pictures = self.harness_images(&entry, images).await?;
-        let order = entry.order.lock().await;
-        self.open_prompt_locked(id, &entry, text, origin, images)
+        let pictures = self.harness_images(entry, images).await?;
+        self.bind_prompt_permission(id, entry).await?;
+        self.open_prompt_locked(id, entry, text, origin, images)
             .await?;
         drop(order);
         match verdict {
             slash::Verdict::Driver { action, args } => {
-                self.run_command_turn(id, &entry, action, &args).await
+                self.run_command_turn(id, entry, action, &args).await
             }
             _ => {
-                self.send_prompt_text(id, &entry, text, origin, pictures)
+                self.send_prompt_text(id, entry, text, origin, pictures)
                     .await
             }
         }
@@ -2108,6 +2205,7 @@ impl Supervisor {
         origin: Option<&Origin>,
         images: &[ImageRef],
     ) -> Result<(), SupervisorError> {
+        self.require_no_question(id)?;
         // The Working gate: a driver that runs one
         // process per prompt cannot take a second while a turn is open -
         // `send_prompt` would spawn a second process, replace the first
@@ -2309,7 +2407,7 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Change model, effort, or fast on a live chat, in the harness's own
+    /// Change model, effort, fast or the next turn's permission, in the harness's own
     /// words. Codex, Pi, and OpenCode v2 apply a model on the running
     /// thread. A harness that only accepts the change at process start
     /// keeps the same conversation: the word is stored, and an idle
@@ -2327,23 +2425,18 @@ impl Supervisor {
         {
             return self.session(id);
         }
-        // Permission is start-time on every harness - no driver can take
-        // the word on a live process. Refuse before the driver call so the
-        // stopped chat's change lands as a store write only (resume passes
-        // it), exactly like the model on a start-time harness.
-        if settings.permission_mode.is_some() {
-            let entry_alive = self.entry(id).await.is_ok();
-            let status_alive = self
-                .session(id)
-                .map(|s| s.status.is_alive())
-                .unwrap_or(false);
-            if entry_alive || status_alive {
-                return Err(SupervisorError::Conflict(
-                    "permission is set when the chat starts - stop the chat to change it".into(),
-                ));
+        self.ensure_here(id)?;
+        if let Some(mode) = settings.permission_mode.as_deref() {
+            openremote_core::validate_argv_word(mode).map_err(SupervisorError::Conflict)?;
+            if settings.model.is_none() && settings.effort.is_none() && settings.fast.is_none() {
+                let order = self.order_of(id).await;
+                let _guard = match &order {
+                    Some(order) => Some(order.lock().await),
+                    None => None,
+                };
+                return self.store_settings(id, &settings);
             }
         }
-        self.ensure_here(id)?;
         let session = self.session(id)?;
         // A live driver applies the change to the process it already runs,
         // which it can only do between turns. Decided from the probed row
@@ -2536,8 +2629,8 @@ impl Supervisor {
         {
             let _order = entry.order.lock().await;
             self.hold_queue(id)?;
+            entry.stopping.store(true, AtomicOrdering::SeqCst);
         }
-        entry.stopping.store(true, AtomicOrdering::SeqCst);
         let (tx, rx) = oneshot::channel();
         {
             let mut sessions = self.sessions.lock().await;
@@ -2818,38 +2911,8 @@ impl Supervisor {
                 )
             })?),
         };
-        let Some(backend) = self.backend(&session.harness) else {
-            return Err(SupervisorError::Harness(format!(
-                "harness '{}' is not available",
-                session.harness
-            )));
-        };
-        let codex_home = self.account_home(
-            &session.harness,
-            session.app_account_id.as_deref(),
-            session.endpoint_id.as_deref(),
-        )?;
         let notes = self.rerun_plugin_commands(&session.harness).await;
-        let binding = if codex_home.is_some() {
-            None
-        } else {
-            self.endpoint_binding(&session.harness, session.endpoint_id.as_deref())?
-        };
-        let opts = openremote_harness::SpawnOptions {
-            cwd: session.workspace.clone().unwrap_or_else(Self::home_dir),
-            model: session.model.clone(),
-            endpoint: binding,
-            effort: session.effort.clone(),
-            permission_mode: session.permission_mode.clone(),
-            resume: harness_ref,
-            include_deltas: true,
-            fast: session.fast,
-            mcp_servers: self.mcp_servers_for(id, &session.harness),
-            plugin_dirs: self.plugin_dirs(session.workspace.as_deref()),
-            allowed_tools: self.allowed_tools(&session.harness),
-            state_dir: Some(self.harness_state_dir(&session.harness)),
-            codex_home,
-        };
+        let (backend, opts) = self.relaunch_options(&session, harness_ref)?;
         let (driver, rx) = match backend.spawn(opts).await {
             Ok(pair) => pair,
             Err(e) => {
@@ -2860,18 +2923,9 @@ impl Supervisor {
                 return Err(e.into());
             }
         };
-        {
-            let mut sessions = self.sessions.lock().await;
-            sessions.insert(
-                *id,
-                SessionEntry {
-                    driver: Arc::new(AsyncMutex::new(driver)),
-                    order: Arc::new(AsyncMutex::new(())),
-                    stopping: Arc::new(AtomicBool::new(false)),
-                    done: None,
-                },
-            );
-        }
+        let entry = SessionEntry::new(driver, session.permission_mode);
+        let generation = lock_recovering(&entry.process).generation;
+        self.sessions.lock().await.insert(*id, entry);
         let mut events = vec![EventPayload::SessionStatusChanged {
             status: SessionStatus::Starting,
             reason: None,
@@ -2882,8 +2936,115 @@ impl Supervisor {
                 .map(|text| EventPayload::NoteAdded { text }),
         );
         self.emit_all(id, events)?;
-        self.spawn_pump(*id, rx);
+        self.spawn_pump(*id, generation, rx);
         self.session(id)
+    }
+
+    fn relaunch_options(
+        &self,
+        session: &Session,
+        resume: Option<String>,
+    ) -> Result<(Backend, openremote_harness::SpawnOptions), SupervisorError> {
+        let backend = self.backend(&session.harness).ok_or_else(|| {
+            SupervisorError::Harness(format!("harness '{}' is not available", session.harness))
+        })?;
+        let codex_home = self.account_home(
+            &session.harness,
+            session.app_account_id.as_deref(),
+            session.endpoint_id.as_deref(),
+        )?;
+        let endpoint = if codex_home.is_some() {
+            None
+        } else {
+            self.endpoint_binding(&session.harness, session.endpoint_id.as_deref())?
+        };
+        Ok((
+            backend,
+            openremote_harness::SpawnOptions {
+                cwd: session.workspace.clone().unwrap_or_else(Self::home_dir),
+                model: session.model.clone(),
+                endpoint,
+                effort: session.effort.clone(),
+                permission_mode: session.permission_mode.clone(),
+                resume,
+                include_deltas: true,
+                fast: session.fast,
+                mcp_servers: self.mcp_servers_for(&session.id, &session.harness),
+                plugin_dirs: self.plugin_dirs(session.workspace.as_deref()),
+                allowed_tools: self.allowed_tools(&session.harness),
+                state_dir: Some(self.harness_state_dir(&session.harness)),
+                codex_home,
+            },
+        ))
+    }
+
+    /// Called under the session order lock before opening or dequeuing a turn.
+    async fn bind_prompt_permission(
+        &self,
+        id: &SessionId,
+        entry: &SessionEntry,
+    ) -> Result<(), SupervisorError> {
+        let session = self.session(id)?;
+        let generation = lock_recovering(&entry.process).generation;
+        if entry.stopping.load(AtomicOrdering::SeqCst)
+            || !session.status.is_alive()
+            || !self.is_current_process(id, generation).await
+        {
+            return Err(SupervisorError::Conflict(
+                "the chat is no longer running".into(),
+            ));
+        }
+        if lock_recovering(&entry.process).permission == session.permission_mode {
+            return Ok(());
+        }
+        let mut driver = entry.driver.lock().await;
+        if matches!(
+            session.status,
+            SessionStatus::Working | SessionStatus::Waiting
+        ) {
+            // Steering belongs to the current turn. Opening any other
+            // turn on this process would use the previous permission.
+            if driver.steers_mid_turn() {
+                return Ok(());
+            }
+            return Err(SupervisorError::Conflict(
+                "a reply is in progress - queue the message to use the new permission".into(),
+            ));
+        }
+        if let SessionDriver::Grok(grok) = &mut *driver {
+            grok.set_next_permission(session.permission_mode.clone());
+            lock_recovering(&entry.process).permission = session.permission_mode;
+            return Ok(());
+        }
+        let (backend, opts) =
+            self.relaunch_options(&session, session.harness_session_ref.clone())?;
+        let supervisor = self.this.upgrade().expect("live supervisor");
+        driver.shutdown().await?;
+        let (replacement, rx) = match backend.spawn(opts).await {
+            Ok(pair) => pair,
+            Err(error) => {
+                self.evict_harness_if_gone(&session.harness);
+                self.emit_all(
+                    id,
+                    vec![EventPayload::SessionStatusChanged {
+                        status: SessionStatus::Failed,
+                        reason: Some(error.to_string()),
+                    }],
+                )?;
+                self.settle_terminal_locked(id, false).await?;
+                return Err(error.into());
+            }
+        };
+        let generation = Uuid::new_v4();
+        *driver = replacement;
+        *lock_recovering(&entry.process) = ProcessBinding {
+            generation,
+            permission: session.permission_mode,
+        };
+        forget_live_settings(id);
+        lock_recovering(&self.stderr_ring).remove(id);
+        supervisor.spawn_pump(*id, generation, rx);
+        Ok(())
     }
 
     /// Move a chat into `project`, one of this machine's projects, or out of
@@ -3009,7 +3170,7 @@ impl Supervisor {
     pub async fn answer_decision(
         &self,
         decision_id: &DecisionId,
-        choice: &str,
+        answer: DecisionReply,
     ) -> Result<Decision, SupervisorError> {
         let decision = self.decision(decision_id)?;
         self.ensure_here(&decision.session_id)?;
@@ -3030,13 +3191,25 @@ impl Supervisor {
         // first - recording the consequence before the answer itself. The
         // write never needs the pump, so holding across it is deadlock-free.
         let _order = entry.order.lock().await;
+        if self.decision(decision_id)?.state != DecisionState::Pending {
+            return Err(SupervisorError::Conflict(
+                "the decision is no longer pending".into(),
+            ));
+        }
+        let (choice, reply) = answer.for_decision(&decision)?;
+        let other_blocking = self.with_store(|store| {
+            store
+                .decisions(&session_id)
+                .iter()
+                .any(|decision| decision.id != *decision_id && decision.blocks_turn())
+        });
         let outcome = entry
             .driver
             .lock()
             .await
             .answer(
                 &harness_ref,
-                choice,
+                &choice,
                 &decision.harness_request,
                 decision.tool_name.as_deref(),
             )
@@ -3044,7 +3217,8 @@ impl Supervisor {
         {
             let mut payloads = vec![EventPayload::DecisionResponded {
                 decision_id: *decision_id,
-                choice: choice.to_string(),
+                choice,
+                reply,
             }];
             // The harness's own session-scope word granted the tool for the
             // rest of the chat - record it and let the fresh session ride
@@ -3057,7 +3231,11 @@ impl Supervisor {
             }
             // Choices that continue the turn move the session back to
             // working; interrupting choices let the boundary event settle it.
-            if !outcome.interrupts_turn {
+            if !outcome.interrupts_turn
+                && decision.blocks_turn()
+                && !other_blocking
+                && self.session(&session_id)?.status == SessionStatus::Waiting
+            {
                 payloads.push(EventPayload::SessionStatusChanged {
                     status: SessionStatus::Working,
                     reason: None,
@@ -3075,6 +3253,7 @@ impl Supervisor {
             .ok_or_else(|| SupervisorError::NotFound(format!("session {id} is not running")))?;
         Ok(SessionEntry {
             driver: Arc::clone(&entry.driver),
+            process: Arc::clone(&entry.process),
             order: Arc::clone(&entry.order),
             stopping: Arc::clone(&entry.stopping),
             done: None,
@@ -3167,13 +3346,13 @@ impl Supervisor {
                 return Err(SupervisorError::Conflict(why));
             }
         }
-        let kept = self.keep_images(id, &images)?;
         {
             let order = self.order_of(id).await;
             let _guard = match &order {
                 Some(o) => Some(o.lock().await),
                 None => None,
             };
+            let kept = self.keep_images(id, &images)?;
             let session = self.session(id)?;
             let mut queue = session.queue;
             if let Some(report) = origin.as_ref().filter(|o| o.report) {
@@ -3230,7 +3409,7 @@ impl Supervisor {
         id: &SessionId,
         text: &str,
     ) -> Result<(), SupervisorError> {
-        self.steer_as(id, text, None, &[]).await
+        self.steer_as(id, text, None, &[], false).await
     }
 
     /// Steer a message with pictures, kept first.
@@ -3239,9 +3418,11 @@ impl Supervisor {
         id: &SessionId,
         text: &str,
         images: Vec<NewImage>,
+        dismiss_questions: bool,
     ) -> Result<(), SupervisorError> {
         let kept = self.keep_images(id, &images)?;
-        self.steer_as(id, text, None, &kept).await
+        self.steer_as(id, text, None, &kept, dismiss_questions)
+            .await
     }
 
     /// Steer a message another agent sent into the running turn.
@@ -3251,7 +3432,7 @@ impl Supervisor {
         text: &str,
         origin: &Origin,
     ) -> Result<(), SupervisorError> {
-        self.steer_as(id, text, Some(origin), &[]).await
+        self.steer_as(id, text, Some(origin), &[], false).await
     }
 
     /// Steer a message whose pictures are already kept.
@@ -3261,6 +3442,7 @@ impl Supervisor {
         text: &str,
         origin: Option<&Origin>,
         images: &[ImageRef],
+        dismiss_questions: bool,
     ) -> Result<(), SupervisorError> {
         self.ensure_here(id)?;
         refuse_moving(id)?;
@@ -3268,17 +3450,107 @@ impl Supervisor {
             self.resume(id).await?;
         }
         let entry = self.entry(id).await?;
-        let per_prompt = entry.driver.lock().await.per_prompt_process();
+        let order = entry.order.lock().await;
+        if entry.stopping.load(AtomicOrdering::SeqCst) {
+            return Err(SupervisorError::Conflict("The chat is stopping.".into()));
+        }
         let turn_open = matches!(
             self.session(id)?.status,
             SessionStatus::Working | SessionStatus::Waiting
         );
-        if per_prompt && turn_open {
-            lock_recovering(&self.steer_next)
-                .insert(*id, (text.to_string(), origin.cloned(), images.to_vec()));
-            entry.driver.lock().await.interrupt().await?;
+        let dismiss = if dismiss_questions && turn_open {
+            let decisions = self.decisions(id);
+            let question = decisions.iter().any(|d| {
+                d.state == DecisionState::Pending
+                    && d.kind == openremote_core::DecisionKind::Question
+            });
+            if question
+                && decisions
+                    .iter()
+                    .any(|d| d.blocks_turn() && d.kind != openremote_core::DecisionKind::Question)
+            {
+                return Err(SupervisorError::Conflict(
+                    "Respond to the pending approval before sending now.".into(),
+                ));
+            }
+            question
+        } else {
+            false
+        };
+        if !dismiss {
+            self.require_no_question(id)?;
+        }
+        let per_prompt = entry.driver.lock().await.per_prompt_process();
+        if turn_open && (dismiss || per_prompt) {
+            if dismiss {
+                // A refusal must leave the question and draft in place.
+                if let slash::Verdict::Refuse(why) = self.slash_verdict(id, text, false)? {
+                    return Err(SupervisorError::Conflict(why));
+                }
+                self.harness_images(&entry, images).await?;
+            }
+            let (delivered, receiver) = if dismiss {
+                let (tx, rx) = oneshot::channel();
+                (Some(tx), Some(rx))
+            } else {
+                (None, None)
+            };
+            let ticket = Uuid::new_v4();
+            {
+                let mut next = lock_recovering(&self.steer_next);
+                if next.contains_key(id) {
+                    return Err(SupervisorError::Conflict(
+                        "A message is already waiting for this turn to stop.".into(),
+                    ));
+                }
+                next.insert(
+                    *id,
+                    Steered {
+                        ticket,
+                        turn: self.current_turn(id),
+                        text: text.to_string(),
+                        origin: origin.cloned(),
+                        images: images.to_vec(),
+                        delivered,
+                    },
+                );
+            }
+            if let Err(err) = entry.driver.lock().await.interrupt().await {
+                lock_recovering(&self.steer_next).remove(id);
+                return Err(err.into());
+            }
+            drop(order);
+            if let Some(mut receiver) = receiver {
+                // A driver can accept an interrupt but never report its
+                // boundary. Expire only work not yet claimed by after_turn.
+                let result = match tokio::time::timeout(Duration::from_secs(10), &mut receiver)
+                    .await
+                {
+                    Ok(result) => result,
+                    Err(_) => {
+                        let removed = {
+                            let mut pending = lock_recovering(&self.steer_next);
+                            if pending.get(id).is_some_and(|m| m.ticket == ticket) {
+                                pending.remove(id).is_some()
+                            } else {
+                                false
+                            }
+                        };
+                        if removed {
+                            return Err(SupervisorError::Conflict("The App did not stop waiting for an answer. Your message was not sent.".into()));
+                        }
+                        receiver.await
+                    }
+                };
+                return result.map_err(|_| {
+                    SupervisorError::Conflict(
+                        "The App stopped before your message could be sent.".into(),
+                    )
+                })?;
+            }
             return Ok(());
         }
+        drop(order);
         self.prompt_as(id, text, origin, images).await
     }
 
@@ -3296,6 +3568,7 @@ impl Supervisor {
                 Some(o) => Some(o.lock().await),
                 None => None,
             };
+            self.require_no_question(id)?;
             let session = self.session(id)?;
             let Some(message) = session.queue.iter().find(|m| m.id == item).cloned() else {
                 return Err(SupervisorError::NotFound(format!("queued message {item}")));
@@ -3305,7 +3578,13 @@ impl Supervisor {
             message
         };
         if let Err(err) = self
-            .steer_as(id, &message.text, message.origin.as_ref(), &message.images)
+            .steer_as(
+                id,
+                &message.text,
+                message.origin.as_ref(),
+                &message.images,
+                false,
+            )
             .await
         {
             let order = self.order_of(id).await;
@@ -3357,6 +3636,8 @@ impl Supervisor {
         let order = entry.order.lock().await;
         let session = self.session(id)?;
         if session.queue_paused
+            || entry.stopping.load(AtomicOrdering::SeqCst)
+            || lock_recovering(&self.steer_next).contains_key(id)
             || session.queue.is_empty()
             || !matches!(
                 session.status,
@@ -3370,6 +3651,7 @@ impl Supervisor {
         // Built before the queue changes: a picture that can't be read
         // leaves the message where it was.
         let pictures = self.harness_images(&entry, &next.images).await?;
+        self.bind_prompt_permission(id, &entry).await?;
         self.emit_queue(id, queue, false)?;
         self.open_prompt_locked(id, &entry, &next.text, next.origin.as_ref(), &next.images)
             .await?;
@@ -3388,13 +3670,42 @@ impl Supervisor {
     }
 
     /// A turn ended: a steered message goes first, then the queue.
-    async fn after_turn(&self, id: &SessionId) {
-        let steered = lock_recovering(&self.steer_next).remove(id);
-        let sent = match steered {
-            Some((text, origin, images)) => {
-                self.prompt_as(id, &text, origin.as_ref(), &images).await
+    async fn after_turn(&self, id: &SessionId, ended_turn: u64) {
+        let Ok(entry) = self.entry(id).await else {
+            return;
+        };
+        let order = entry.order.lock().await;
+        let steered = {
+            let mut next = lock_recovering(&self.steer_next);
+            if next
+                .get(id)
+                .is_some_and(|pending| pending.turn != ended_turn)
+            {
+                return;
             }
-            None => self.drain_queue(id).await,
+            next.remove(id)
+        };
+        let sent = match steered {
+            Some(Steered {
+                text,
+                origin,
+                images,
+                delivered,
+                ..
+            }) => {
+                let result = self
+                    .prompt_with_order(id, &entry, order, &text, origin.as_ref(), &images)
+                    .await;
+                if let Some(delivered) = delivered {
+                    let _ = delivered.send(result);
+                    return;
+                }
+                result
+            }
+            None => {
+                drop(order);
+                self.drain_queue(id).await
+            }
         };
         if let Err(err) = sent {
             eprintln!("session {id}: queue: {err}");
@@ -3403,7 +3714,20 @@ impl Supervisor {
 
     // ---- the pump: driver events → store events → broadcast ----
 
-    fn spawn_pump(self: &Arc<Self>, id: SessionId, mut rx: mpsc::Receiver<DriverEvent>) {
+    async fn is_current_process(&self, id: &SessionId, generation: Uuid) -> bool {
+        self.sessions
+            .lock()
+            .await
+            .get(id)
+            .is_some_and(|entry| lock_recovering(&entry.process).generation == generation)
+    }
+
+    fn spawn_pump(
+        self: &Arc<Self>,
+        id: SessionId,
+        generation: Uuid,
+        mut rx: mpsc::Receiver<DriverEvent>,
+    ) {
         let supervisor = Arc::clone(self);
         tokio::spawn(async move {
             let mut saw_close = false;
@@ -3422,10 +3746,25 @@ impl Supervisor {
                     saw_close = true;
                 }
                 let turn_ended = matches!(event, DriverEvent::TurnCompleted { .. });
+                let guard = order.lock().await;
+                if !supervisor.is_current_process(&id, generation).await {
+                    return; // replaced at a turn boundary
+                }
+                let ended_turn = turn_ended.then(|| supervisor.current_turn(&id));
+                if let DriverEvent::Initialized {
+                    permission_mode, ..
+                } = &event
+                {
+                    if let Ok(entry) = supervisor.entry(&id).await {
+                        let mut process = lock_recovering(&entry.process);
+                        if process.permission.is_none() {
+                            process.permission = permission_mode.clone();
+                        }
+                    }
+                }
                 // What the lead of a worker hears of this event is worked
                 // out before the event is applied.
                 let team_end = supervisor.team_ending(&id, &event, stopping);
-                let guard = order.lock().await;
                 if let Err(err) = supervisor.pump_one(&id, event).await {
                     eprintln!("session {id}: pump error: {err}");
                 }
@@ -3434,9 +3773,9 @@ impl Supervisor {
                 // message first, then the queue. Its own task: sending
                 // takes the order lock the pump just released, and the
                 // pump must keep reading the harness meanwhile.
-                if turn_ended {
+                if let Some(ended_turn) = ended_turn {
                     let supervisor = Arc::clone(&supervisor);
-                    tokio::spawn(async move { supervisor.after_turn(&id).await });
+                    tokio::spawn(async move { supervisor.after_turn(&id, ended_turn).await });
                 }
                 // A worker's report to its lead, likewise on its own task.
                 if let Some(end) = team_end {
@@ -3451,7 +3790,7 @@ impl Supervisor {
             // that just returned), the entry is a zombie holding a dead
             // session answerable. Remove it and settle what is left.
             if !saw_close {
-                supervisor.settle_process_gone(&id, false).await;
+                supervisor.settle_process_gone(&id, generation).await;
             }
         });
     }
@@ -3468,6 +3807,14 @@ impl Supervisor {
                 permission_mode,
             } => {
                 let changed = self.with_store(|s| {
+                    let session = s.session(id)?;
+                    // This process may have started before the latest choice.
+                    // Its echo may fill a missing default, but never undo a choice.
+                    let permission_mode = if session.permission_mode.is_none() {
+                        permission_mode
+                    } else {
+                        None
+                    };
                     s.note_session(id, Some(session_ref), model, permission_mode)
                 })?;
                 // A slow-booting harness may deliver init after a prompt
@@ -3603,29 +3950,55 @@ impl Supervisor {
             }
             DriverEvent::ApprovalRequested { approval } => {
                 // The driver built the spec with the harness's own words.
+                let mut request = approval.request;
+                if request["openremote_question_v1"] == true {
+                    request["openremote_question_v2"] = serde_json::json!(true);
+                }
                 let decision = Decision {
                     id: DecisionId::new(),
                     session_id: *id,
                     turn: self.current_turn(id),
                     kind: approval.spec.kind,
                     state: DecisionState::Pending,
-                    harness_request: approval.request,
+                    harness_request: request,
                     harness_ref: Some(approval.harness_ref),
                     tool_name: approval.spec.tool_name,
                     options: approval.spec.options,
                     created_at: now_ms(),
                     answer: None,
                 };
-                self.emit_all(
-                    id,
-                    vec![
-                        EventPayload::DecisionRequested { decision },
-                        EventPayload::SessionStatusChanged {
-                            status: SessionStatus::Waiting,
+                let blocking = decision.blocks_turn();
+                let mut events = vec![EventPayload::DecisionRequested { decision }];
+                if blocking {
+                    events.push(EventPayload::SessionStatusChanged {
+                        status: SessionStatus::Waiting,
+                        reason: None,
+                    });
+                }
+                self.emit_all(id, events)?;
+            }
+            DriverEvent::DecisionClosed { harness_ref } => {
+                let decisions = self.decisions(id);
+                if let Some(closed) = decisions.iter().rev().find(|decision| {
+                    decision.state == DecisionState::Pending
+                        && decision.harness_ref.as_deref() == Some(&harness_ref)
+                }) {
+                    let mut events = vec![EventPayload::DecisionRetired {
+                        decision_id: closed.id,
+                    }];
+                    if closed.blocks_turn()
+                        && !decisions
+                            .iter()
+                            .any(|other| other.id != closed.id && other.blocks_turn())
+                        && self.session(id)?.status == SessionStatus::Waiting
+                    {
+                        events.push(EventPayload::SessionStatusChanged {
+                            status: SessionStatus::Working,
                             reason: None,
-                        },
-                    ],
-                )?;
+                        });
+                    }
+                    self.emit_all(id, events)?;
+                }
             }
             DriverEvent::TurnCompleted {
                 subtype,
@@ -3755,6 +4128,7 @@ impl Supervisor {
         }
         self.capture_post_turn_for_payloads(id, &payloads).await;
         self.emit_all(id, payloads)?;
+        lock_recovering(&self.steer_next).remove(id);
         let retired = self.with_store(|s| s.retire_pending(id))?;
         if retired > 0 {
             eprintln!("session {id}: retired {retired} pending decision(s) with the process");
@@ -3778,7 +4152,7 @@ impl Supervisor {
     /// closed on entry - the entry is a zombie against a dead driver.
     /// Same settle as StdoutClosed, minus the order lock the loop's
     /// caller may already hold: this path runs outside pump_one.
-    async fn settle_process_gone(&self, id: &SessionId, stopping: bool) {
+    async fn settle_process_gone(&self, id: &SessionId, generation: Uuid) {
         let entry = {
             let sessions = self.sessions.lock().await;
             sessions.get(id).map(|e| Arc::clone(&e.order))
@@ -3787,6 +4161,13 @@ impl Supervisor {
             return; // already settled and removed
         };
         let _guard = order.lock().await;
+        if !self.is_current_process(id, generation).await {
+            return;
+        }
+        let stopping = self
+            .entry(id)
+            .await
+            .is_ok_and(|entry| entry.stopping.load(AtomicOrdering::SeqCst));
         if let Err(err) = self.settle_terminal_locked(id, stopping).await {
             eprintln!("session {id}: zombie settle failed: {err}");
         }
@@ -4388,15 +4769,11 @@ mod tests {
         supervisor
             .emit_all(&id, vec![EventPayload::SessionCreated { session }])
             .expect("session created");
-        supervisor.sessions.lock().await.insert(
-            id,
-            SessionEntry {
-                driver: Arc::new(AsyncMutex::new(dead_driver())),
-                order: Arc::new(AsyncMutex::new(())),
-                stopping: Arc::new(AtomicBool::new(false)),
-                done: None,
-            },
-        );
+        supervisor
+            .sessions
+            .lock()
+            .await
+            .insert(id, SessionEntry::new(dead_driver(), None));
         (supervisor, id)
     }
 
@@ -4526,12 +4903,8 @@ mod tests {
             .expect("pump settles");
         // The fallback arrives with the stale entry handle stop holds:
         // the sessions map no longer has the id, so it must stand down.
-        let stale = SessionEntry {
-            driver: Arc::new(AsyncMutex::new(dead_driver())),
-            order: Arc::new(AsyncMutex::new(())),
-            stopping: Arc::new(AtomicBool::new(true)),
-            done: None,
-        };
+        let stale = SessionEntry::new(dead_driver(), None);
+        stale.stopping.store(true, AtomicOrdering::SeqCst);
         let before = supervisor
             .with_store(|s| s.events_after(&id, None))
             .expect("events")
@@ -4569,7 +4942,9 @@ mod tests {
             )
             .expect("open turn");
         // The pump task's own channel-end path, staged directly.
-        supervisor.settle_process_gone(&id, false).await;
+        let entry = supervisor.entry(&id).await.expect("live entry");
+        let generation = lock_recovering(&entry.process).generation;
+        supervisor.settle_process_gone(&id, generation).await;
         let session = supervisor.session(&id).expect("session lives in the store");
         assert_eq!(
             session.status,
@@ -4593,7 +4968,7 @@ mod tests {
             "the dangling turn got a synthetic boundary; kinds: {kinds:?}"
         );
         // A second call is a no-op: already settled and removed.
-        supervisor.settle_process_gone(&id, false).await;
+        supervisor.settle_process_gone(&id, generation).await;
         let session = supervisor.session(&id).expect("session still in the store");
         assert_eq!(session.status, SessionStatus::Failed, "unchanged");
     }

@@ -3065,6 +3065,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "openremote-acp"
+version = "0.4.0"
+dependencies = [
+ "openremote-core",
+ "openremote-harness",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "openremote-agy"
 version = "0.4.0"
 dependencies = [
@@ -3073,6 +3085,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "openremote-bots"
+version = "0.4.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -3101,6 +3124,7 @@ version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "flate2",
  "futures-util",
  "http",
  "http-body-util",
@@ -3114,6 +3138,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "snow",
+ "tar",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -3156,7 +3181,9 @@ dependencies = [
  "futures-util",
  "libc",
  "notify",
+ "openremote-acp",
  "openremote-agy",
+ "openremote-bots",
  "openremote-browser",
  "openremote-claude",
  "openremote-cloud",

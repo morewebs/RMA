@@ -1508,3 +1508,36 @@ html[data-reduce-motion] .nc-effort-speck {
 .split-area.is-split .nc-under { grid-row: 2; align-self: end; margin: 0; padding: 0 0 8px; }
 .split-area.is-split .nc-below { margin: 0; }
 .split-area.is-split .nc-box { grid-row: 3; padding: 12px 10px 8px; border-radius: 18px; }
+
+.team-newchat .nc-greeting {
+  overflow-wrap: anywhere;
+}
+
+.team-newchat .team-composer-select {
+  max-width: min(220px, 40vw);
+}
+
+.team-composer-select > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-newchat .nc-under {
+  text-align: center;
+}
+
+.team-newchat.is-phone:not([data-options-open]) .nc-foot .nc-pickers > .nc-meta {
+  display: inline-flex;
+}
+
+.nc-preset.nc-preset-save { border: 0; background: transparent; color: var(--text-2); }
+@media (max-width: 480px) {
+  .nc-below, .nc-box .nc-foot, .cv-box .cv-foot { flex-wrap: wrap; gap: 4px; }
+  .nc-box .nc-pickers, .cv-box .nc-pickers { flex-wrap: wrap; min-width: 0; }
+}
+
+@media (max-width: 480px) {
+  :is(.nc-foot, .cv-foot).is-compact-composer > .nc-pickers { display: none; }
+  :is(.nc-foot, .cv-foot).is-compact-composer > .nc-compact-model { min-width: 64px; }
+}

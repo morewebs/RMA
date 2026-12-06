@@ -42,6 +42,42 @@ export function createMockBackend() {
       }
       addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'assistant', text: 'This is sample conversation data in the actual OpenRemote UI. Open the + menu, change models, or send a message to inspect the interaction.' } })
     }
+    if (next === 'questions' || next === 'attention') {
+      const chat = sessions[0]
+      const questions = [
+        { question: 'Which storage should the first version use?', options: [
+          { label: 'SQLite (recommended)', description: 'Keep setup to a single file.' },
+          { label: 'Postgres', description: 'Share one database between machines.' },
+        ] },
+        { question: 'What should the first release include?', multiSelect: true, options: [
+          { label: 'Daily backups', description: 'Keep one restore point per day.' },
+          { label: 'Export', description: 'Let people take their data with them.' },
+        ] },
+      ]
+      addEvent(chat, { type: 'decision.requested', decision: {
+        id: 'preview-question', turn: 1, kind: 'question', state: 'pending', tool_name: 'AskUserQuestion',
+        created_at: Date.now(),
+        harness_request: { tool_name: 'AskUserQuestion', input: { questions },
+          openremote_question_v1: true, openremote_question_v2: true, openremote_question_free_reply: true },
+        options: questions[0].options.map(({ label }) => ({ id: label, label })),
+      } })
+      chat.queue = [{ id: 'preview-queue', text: 'Already queued before the question' }]
+      status(chat, 'waiting')
+      if (next === 'attention') {
+        chat.title = 'Polish the chat composer and keyboard shortcuts'
+        const approval = {
+          id: 'preview-approval', turn: 1, kind: 'approval', state: 'pending',
+          created_at: Date.now() + 1, tool_name: 'commandExecution',
+          harness_request: { command: 'npm test -- --test-name-pattern=navigation' },
+          options: [{ id: 'allow', label: 'Allow' }, { id: 'deny', label: 'Deny' }],
+        }
+        addEvent(sessions[1], { type: 'decision.requested', decision: approval })
+        status(sessions[1], 'waiting')
+        addEvent(chat, { type: 'decision.requested', decision: {
+          ...approval, id: 'preview-second-approval', created_at: approval.created_at + 1,
+        } })
+      }
+    }
   }
   function session(id, title, harness, workspace) {
     return { id, title, harness, workspace, status: 'idle', created_at: Date.now(), updated_at: Date.now(), events: [], queue: [], permission_mode: 'default' }
@@ -55,6 +91,26 @@ export function createMockBackend() {
   function status(chat, value) {
     chat.status = value
     addEvent(chat, { type: 'session.status_changed', status: value })
+  }
+  function pendingDecisions(chat) {
+    const resolved = new Set(chat.events
+      .filter(event => ['decision.responded', 'decision.retired'].includes(event.type))
+      .map(event => event.decision_id))
+    return chat.events
+      .filter(event => event.type === 'decision.requested' && !resolved.has(event.decision.id))
+      .map(event => event.decision)
+  }
+  function sessionIndexRow(chat) {
+    const pending = chat.status === 'waiting'
+      ? pendingDecisions(chat).filter(d => d.harness_request.openremote_nonblocking_question !== true)
+      : []
+    const [first] = pending
+    const text = first?.kind === 'question'
+      ? first.harness_request.input?.questions?.[0]?.question ?? null
+      : null
+    return { ...chat, attention_head: (chat.events.at(-1)?.seq ?? 0) + 1, attention: first ? {
+      id: first.id, kind: first.kind, since: first.created_at, count: pending.length, text,
+    } : null }
   }
   const reply = (res, body, code = 200) => {
     res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
@@ -75,14 +131,14 @@ export function createMockBackend() {
         if (raw) body = JSON.parse(raw)
       }
       if (path === '/__preview/reset' && method === 'POST') {
-        if (!['default', 'empty', 'error', 'cloud'].includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
+        if (!['default', 'empty', 'error', 'cloud', 'questions', 'attention'].includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
         reset(body.scenario)
         return reply(res, { ok: true, scenario })
       }
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
       if (path === '/healthz') return reply(res, { ok: true, version: 'mock-preview' })
       if (path === '/capabilities') return reply(res, { harnesses })
-      if (path === '/sessions' && method === 'GET') return reply(res, sessions)
+      if (path === '/sessions' && method === 'GET') return reply(res, sessions.map(sessionIndexRow))
       if (path === '/sessions' && method === 'POST') {
         const chat = session(randomUUID(), null, body.harness, body.workspace || '/preview/openremote')
         Object.assign(chat, { model: body.model, effort: body.effort, permission_mode: body.permission_mode ?? 'default' })
@@ -104,8 +160,19 @@ export function createMockBackend() {
         harnesses, sessions: [], presence: [], installable: [],
       }])
       if (path === '/cloud') return reply(res, scenario === 'cloud'
-        ? { state: 'online', device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' }, account: { name: 'Alex', email: 'alex@example.test' } }
+        ? { state: 'online', device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' }, account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' } }
         : { state: 'signed-out' })
+      if (scenario === 'cloud' && method === 'GET') {
+        const teams = [
+          { id: 'product', name: 'Product Team', role: 'owner' },
+          { id: 'design', name: 'Design Team', role: 'member' },
+        ]
+        if (path === '/cloud/teams') return reply(res, { teams })
+        const team = teams.find(({ id }) => path === '/cloud/teams/' + id)
+        if (team) return reply(res, { ...team, members: [
+          { account_id: 'preview-account', email: 'alex@example.test', role: team.role },
+        ], invites: [] })
+      }
       if (path === '/cloud/devices') return reply(res, { devices: scenario === 'cloud' ? [
         { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine', platform: 'windows', online: true },
         { id: 'preview-phone', name: 'My phone', kind: 'phone', platform: 'android', online: true },
@@ -131,6 +198,17 @@ export function createMockBackend() {
         return reply(res, agentSettings)
       }
       if (path === '/pairing/phones') return reply(res, { phones: [], invite_active: false, relay_online: false })
+      const decisionId = path.match(/^\/decisions\/([^/]+)\/answer$/)?.[1]
+      if (decisionId && method === 'POST' && ['questions', 'attention'].includes(scenario)) {
+        const chat = sessions.find(s => s.status === 'waiting' && pendingDecisions(s).some(d => d.id === decisionId))
+        if (!chat) return reply(res, { error: 'The request is no longer pending.' }, 409)
+        addEvent(chat, { type: 'decision.responded', decision_id: decisionId, choice: body.choice, reply: body.reply })
+        if (pendingDecisions(chat).length) return reply(res, { ok: true })
+        status(chat, 'running')
+        addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'assistant', text: 'I received your answer.' } })
+        status(chat, 'idle')
+        return reply(res, { ok: true })
+      }
       const match = path.match(/^\/sessions\/([^/]+)(?:\/(.*))?$/)
       if (match) {
         const [, id, action] = match
@@ -150,7 +228,33 @@ export function createMockBackend() {
         }
         if (!action && method === 'DELETE') { sessions = sessions.filter(s => s.id !== id); return reply(res, { ok: true }) }
         if (!action) return reply(res, chat)
-        if (action === 'decisions') return reply(res, [])
+        if (action === 'decisions') return reply(res, chat.status === 'waiting'
+          ? pendingDecisions(chat) : [])
+        const dismissQuestions = action === 'steer' && body.dismiss_questions === true
+        if (dismissQuestions) {
+          const decisions = pendingDecisions(chat)
+          if (decisions.some(d => d.kind !== 'question')) {
+            return reply(res, { error: 'Respond to the pending approval before sending now.' }, 409)
+          }
+          for (const decision of decisions) {
+            addEvent(chat, { type: 'decision.retired', decision_id: decision.id })
+          }
+        }
+        if (!dismissQuestions && chat.status === 'waiting' && ['prompts', 'steer'].includes(action)) {
+          return reply(res, { error: 'The App is waiting for an answer. Queue your message to send it after the current reply.' }, 409)
+        }
+        if (action === 'queue' && method === 'POST') {
+          chat.queue.push({ id: randomUUID(), text: body.text, at: Date.now() })
+          addEvent(chat, { type: 'queue.changed', queue: chat.queue, paused: false })
+          return reply(res, chat)
+        }
+        const remove = action.match(/^queue\/([^/]+)\/remove$/)
+        if (remove && method === 'POST') {
+          if (!chat.queue.some((item) => item.id === remove[1])) return reply(res, { error: 'No such queued message' }, 404)
+          chat.queue = chat.queue.filter((item) => item.id !== remove[1])
+          addEvent(chat, { type: 'queue.changed', queue: chat.queue, paused: false })
+          return reply(res, chat)
+        }
         if (action === 'title') chat.title = body.title
         else if (action === 'settings') Object.assign(chat, { model: body.model ?? chat.model, effort: body.effort ?? chat.effort, permission_mode: body.permission_mode ?? chat.permission_mode })
         else if (['stop', 'interrupt'].includes(action)) status(chat, action === 'stop' ? 'stopped' : 'idle')

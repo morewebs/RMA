@@ -114,11 +114,11 @@ impl HttpClient {
     }
 
     /// One SSE subscription: `on_event` gets each parsed data payload.
-    /// Runs until the connection drops or the future is dropped.
-    pub async fn sse(
+    /// Awaits each handler in wire order. A false result stops the subscription.
+    pub async fn sse<Fut: std::future::Future<Output = bool>>(
         &self,
         path: &str,
-        on_event: impl Fn(Value) + Send + Sync + 'static,
+        mut on_event: impl FnMut(Value) -> Fut,
     ) -> Result<(), DriverError> {
         let request = format!(
             "GET {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: {}\r\nConnection: close\r\n\r\n",
@@ -147,7 +147,9 @@ impl HttpClient {
             let line = buffer.trim_end_matches(['\r', '\n']);
             if let Some(data) = line.strip_prefix("data: ") {
                 if let Ok(value) = serde_json::from_str::<Value>(data) {
-                    on_event(value);
+                    if !on_event(value).await {
+                        return Ok(());
+                    }
                 }
             }
         }

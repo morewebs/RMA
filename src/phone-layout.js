@@ -20,3 +20,13 @@ function watchWidth(onChange) {
 export function useNarrowWeb() {
   return useSyncExternalStore(watchWidth, () => window.matchMedia(PHONE_WEB_QUERY).matches, () => false)
 }
+
+const COMPACT_COMPOSER_QUERY = '(max-width: 480px)'
+function watchComposerWidth(onChange) {
+  const media = window.matchMedia(COMPACT_COMPOSER_QUERY)
+  media.addEventListener('change', onChange)
+  return () => media.removeEventListener('change', onChange)
+}
+export function useCompactComposer() {
+  return useSyncExternalStore(watchComposerWidth, () => window.matchMedia(COMPACT_COMPOSER_QUERY).matches, () => false)
+}

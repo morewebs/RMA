@@ -114,6 +114,7 @@ test('an entry installs by its marketplace and name, a command only once approve
   assert.equal(entryState({ installable: true, installed: null }), 'available')
   assert.equal(entryState({ installable: true, installed: {}, update: false }), 'installed')
   assert.equal(entryState({ installable: true, installed: {}, update: true }), 'update')
+  assert.equal(entryState({ installable: false, installed: { enabled: false }, update: true }), 'installed')
 })
 
 test('groupEntriesByCategory clusters entries into title-cased categories and General fallback', () => {

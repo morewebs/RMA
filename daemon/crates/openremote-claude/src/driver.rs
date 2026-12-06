@@ -195,7 +195,32 @@ impl Driver {
             .unwrap_or("");
         let original_input = request.get("input").cloned().unwrap_or(Value::Null);
         if tool_name == "AskUserQuestion" {
-            let updated = question_updated_input(&original_input, choice);
+            use openremote_harness::question::{Response, decode};
+            let updated = match decode(choice)? {
+                Some(Response::Skip { .. }) => {
+                    return self
+                        .write_line(frames::can_use_tool_response(
+                            harness_ref,
+                            false,
+                            &original_input,
+                            "The user skipped the question.",
+                        ))
+                        .await;
+                }
+                Some(Response::Answers { answers }) => {
+                    structured_question_input(&original_input, answers)?
+                }
+                Some(Response::Text { text }) => {
+                    let mut updated = original_input
+                        .as_object()
+                        .cloned()
+                        .filter(|input| input.get("questions").is_some_and(Value::is_array))
+                        .ok_or_else(openremote_harness::question::invalid)?;
+                    updated.insert("response".into(), json!(text));
+                    Value::Object(updated)
+                }
+                None => question_updated_input(&original_input, choice),
+            };
             self.write_line(frames::can_use_tool_question_response(
                 harness_ref,
                 &updated,
@@ -263,7 +288,10 @@ fn question_updated_input(original: &Value, choice: &str) -> Value {
         })
         .unwrap_or_default();
     let segments: Vec<&str> = choice.split(", ").collect();
-    let selected = if segments.len() > 1 && segments.iter().all(|s| offered.contains(s)) {
+    let selected = if !offered.contains(&choice)
+        && segments.len() > 1
+        && segments.iter().all(|s| offered.contains(s))
+    {
         Value::Array(
             segments
                 .iter()
@@ -280,6 +308,42 @@ fn question_updated_input(original: &Value, choice: &str) -> Value {
         updated.insert("answers".to_string(), Value::Object(answers));
     }
     Value::Object(updated)
+}
+
+fn structured_question_input(
+    original: &Value,
+    answers: Vec<Vec<String>>,
+) -> Result<Value, DriverError> {
+    use openremote_harness::question::invalid;
+    let questions = original
+        .get("questions")
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?;
+    if questions.len() != answers.len() {
+        return Err(invalid());
+    }
+    let mut mapped = serde_json::Map::new();
+    for (question, mut group) in questions.iter().zip(answers) {
+        let text = question
+            .get("question")
+            .and_then(Value::as_str)
+            .ok_or_else(invalid)?;
+        let multi = question
+            .get("multiSelect")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let value = if group.len() == 1 {
+            json!(group.remove(0))
+        } else if multi {
+            json!(group)
+        } else {
+            return Err(invalid());
+        };
+        mapped.insert(text.to_owned(), value);
+    }
+    let mut updated = original.clone();
+    updated["answers"] = Value::Object(mapped);
+    Ok(updated)
 }
 
 /// Build the decision spec from a `can_use_tool` request: approvals and
@@ -948,13 +1012,22 @@ async fn read_stdout(
             }
             Frame::ControlRequest {
                 request_id,
-                request,
+                mut request,
             } => {
                 let subtype = request
                     .get("subtype")
                     .and_then(|s| s.as_str())
                     .unwrap_or("");
                 if subtype == "can_use_tool" {
+                    if request.get("tool_name").and_then(Value::as_str) == Some("AskUserQuestion") {
+                        request["openremote_question_v1"] = json!(true);
+                        if request
+                            .pointer("/input/questions")
+                            .is_some_and(Value::is_array)
+                        {
+                            request["openremote_question_free_reply"] = json!(true);
+                        }
+                    }
                     Some(DriverEvent::ApprovalRequested {
                         approval: ApprovalRequest {
                             harness_ref: request_id,

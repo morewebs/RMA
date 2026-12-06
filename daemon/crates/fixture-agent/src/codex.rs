@@ -261,6 +261,23 @@ impl CodexFixture {
                     .to_string();
                 if self.scenario == "approve" {
                     self.ask_approval(&self.active_turn.clone().unwrap(), &prompt);
+                } else if self.scenario == "question-closed" {
+                    self.out(json!({
+                        "id": APPROVAL_REQUEST_ID,
+                        "method": "item/tool/requestUserInput",
+                        "params": {
+                            "threadId": self.thread(), "turnId": turn, "itemId": "question-item",
+                            "isBlocking": !prompt.contains("optional"),
+                            "questions": [{"id":"scope","question":"Which scope?", "options":[{"label":"Local"}]}]
+                        }
+                    }));
+                    self.notify(
+                        "serverRequest/resolved",
+                        json!({
+                            "threadId": self.thread(), "requestId": APPROVAL_REQUEST_ID
+                        }),
+                    );
+                    self.finish_plain_turn(&prompt);
                 } else if self.scenario == "mcp-tool" {
                     self.mcp_tool_call();
                     self.finish_plain_turn(&prompt);

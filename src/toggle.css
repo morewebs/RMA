@@ -1,5 +1,5 @@
-/* The settings switch: 30x18 with a 14px knob, the geometry the
-   automations list sketched. Amber when on; green means running. */
+/* Settings use the accent; inline switches use neutral ink so they can
+   repeat down a list without competing with its primary actions. */
 
 .tg-switch {
   position: relative;
@@ -41,6 +41,70 @@
 .tg-switch:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+.tg-switch[aria-disabled='true'] {
+  cursor: wait;
+}
+
+.tg-switch[data-variant='inline'] {
+  --tg-track: color-mix(in srgb, var(--text-1) 44%, var(--surface-canvas));
+  --tg-thumb: var(--surface-canvas);
+  width: 44px;
+  height: var(--control-compact);
+  background: none;
+}
+
+.tg-switch[data-variant='inline']:where(:hover:not([aria-disabled='true'], :disabled)) {
+  --tg-track: var(--text-3);
+}
+
+.tg-switch[data-variant='inline'].on {
+  --tg-track: var(--text-1);
+}
+
+.tg-switch[data-variant='inline']::before {
+  content: '';
+  position: absolute;
+  top: calc(50% - 9px);
+  right: 0;
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--tg-track);
+}
+
+.tg-switch[data-variant='inline'] .tg-knob {
+  top: calc(50% - 7px);
+  left: 14px;
+  background: var(--tg-thumb);
+}
+
+.tg-switch[data-variant='inline'].on .tg-knob {
+  transform: translateX(14px);
+}
+
+@media (max-width: 639px), (pointer: coarse) {
+  .tg-switch[data-variant='inline'] {
+    height: var(--control-touch);
+  }
+}
+
+@media (forced-colors: active) {
+  .tg-switch[data-variant='inline'] {
+    --tg-track: ButtonText;
+    --tg-thumb: ButtonFace;
+    forced-color-adjust: none;
+  }
+
+  .tg-switch[data-variant='inline'].on {
+    --tg-track: Highlight;
+    --tg-thumb: HighlightText;
+  }
+
+  .tg-switch[data-variant='inline']:focus-visible {
+    outline-color: Highlight;
+  }
 }
 
 html[data-reduce-motion] .tg-switch,

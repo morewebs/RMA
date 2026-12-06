@@ -4,7 +4,8 @@ name: Release
 # APK, and publishes them as a GitHub Release. A manual run (Actions >
 # Release > Run workflow) builds everything the same way and publishes
 # nothing: the installers land as the run's own downloadable files, the
-# way to check a build (the macOS one included) before a tag.
+# way to check a build (the macOS one included) before a tag. A manual run
+# can also save a separate Play AAB for review, never a GitHub Release asset.
 #
 # Nothing is published until every platform has succeeded. Each platform
 # job builds and uploads its own artifacts to the run; the `publish` job
@@ -75,6 +76,11 @@ on:
   # A manual run builds everything the same way and publishes nothing; the
   # files stay on the run, which is how a build is checked before a tag.
   workflow_dispatch:
+    inputs:
+      play_bundle:
+        description: Build the Google Play bundle with the dedicated upload key
+        type: boolean
+        default: false
 
 permissions:
   # Read for every job, and the write the publisher needs granted on that
@@ -646,6 +652,56 @@ jobs:
           path: |
             OpenRemote_*.apk
             OpenRemote-*.apk
+      - name: build and verify the Play bundle
+        if: github.event_name == 'workflow_dispatch' && inputs.play_bundle
+        env:
+          # Play handles updates. Its frontend must not include the GitHub
+          # sideload updater, even though both artifacts use the stable ID.
+          VITE_ANDROID_DISTRIBUTION: play
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          KEYSTORE_ALIAS: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_ALIAS }}
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?missing Play upload keystore}" "${KEYSTORE_PASSWORD:?missing Play upload password}" "${KEYSTORE_ALIAS:?missing Play upload alias}"
+          umask 077
+          trap 'rm -f src-tauri/gen/android/play-keystore.properties src-tauri/gen/android/app/openremote-play-upload.keystore.p12' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > src-tauri/gen/android/app/openremote-play-upload.keystore.p12
+          printf 'storeFile=openremote-play-upload.keystore.p12\npassword=%s\nkeyAlias=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_ALIAS" > src-tauri/gen/android/play-keystore.properties
+          npx tauri android build --aab
+          mapfile -t bundles < <(find src-tauri/gen/android/app/build/outputs/bundle -type f -path '*/release/*.aab')
+          if [[ "${#bundles[@]}" -ne 1 ]]; then
+            echo "::error::expected exactly one release AAB, found ${#bundles[@]}"
+            exit 1
+          fi
+          bundle="${bundles[0]}"
+          # jarsigner can exit zero for an unsigned archive; check its result.
+          verification="$(jarsigner -verify "$bundle")"
+          grep -Fxq 'jar verified.' <<< "$verification"
+          certificate="$(keytool -printcert -jarfile "$bundle")"
+          printf '%s\n' "$certificate"
+          play_sha256="$(awk '/SHA256:/{gsub(/:/,"",$2); print tolower($2); exit}' <<< "$certificate")"
+          apksigner="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          github_certificate="$("$apksigner" verify --print-certs OpenRemote-universal.apk)"
+          github_sha256="$(awk '/certificate SHA-256 digest:/{print tolower($NF); exit}' <<< "$github_certificate")"
+          if [[ ! "$play_sha256" =~ ^[0-9a-f]{64}$ || ! "$github_sha256" =~ ^[0-9a-f]{64}$ || "$play_sha256" == "$github_sha256" ]]; then
+            echo "::error::could not verify that the Play upload certificate differs from the GitHub APK certificate"
+            exit 1
+          fi
+          abis="$(unzip -Z1 "$bundle" | sed -n 's|^base/lib/\([^/]*\)/.*\.so$|\1|p' | sort -u)"
+          expected="$(printf '%s\n' arm64-v8a armeabi-v7a x86 x86_64 | sort)"
+          if [[ "$abis" != "$expected" ]]; then
+            echo "::error::Play bundle contains unexpected native architectures: $abis"
+            exit 1
+          fi
+          cp "$bundle" OpenRemote-play.aab
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name == 'workflow_dispatch' && inputs.play_bundle
+        with:
+          name: android-play-bundle
+          path: OpenRemote-play.aab
+          if-no-files-found: error
 
   macos:
     # One universal .dmg for Apple silicon and Intel. The daemon is built

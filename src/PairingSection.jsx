@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import {
-  Check, CopySimple, DeviceMobile, GlobeSimple, QrCode, ShieldCheck, Timer,
+  Check, CopySimple, DeviceMobile, Monitor, QrCode, Timer,
 } from '@phosphor-icons/react'
 import LoadingIndicator from './LoadingIndicator.jsx'
 import { pairedLabel, pairingApi, pairingError, phoneName, remainingLabel } from './pairing.js'
@@ -42,7 +42,8 @@ export default function PairingSection() {
   const [allowWorkspace, setAllowWorkspace] = useState(false)
   const actionFocus = useRef(null)
   const scanHeading = useRef(null)
-  const createButton = useRef(null)
+  const consentInput = useRef(null)
+  const rosterHeading = useRef(null)
   const guests = snapshot?.phones
 
   useEffect(() => {
@@ -57,8 +58,8 @@ export default function PairingSection() {
         setListError(null)
         if (live && !next.invite_active) {
           const joined = next.phones.find((phone) => !live.known.has(phone.id))
-          setStatus(joined ? `${phoneName(joined.name)} paired with this computer.`
-            : 'This code is no longer active. Create a new one to connect a phone.')
+          setStatus(joined ? { phone: phoneName(joined.name) }
+            : { message: 'This code is no longer active. Create a new one to connect a phone.' })
           setLive(null)
         }
       } catch (err) {
@@ -84,7 +85,7 @@ export default function PairingSection() {
   const active = live && clock !== 'Expired'
   useEffect(() => {
     if (busy || !actionFocus.current) return
-    const target = actionFocus.current === 'scan' ? scanHeading : createButton
+    const target = actionFocus.current === 'scan' ? scanHeading : consentInput
     actionFocus.current = null
     target.current?.focus()
   }, [busy, active])
@@ -105,12 +106,12 @@ export default function PairingSection() {
         setNow(Date.now())
         setLive({ ...answer, known: new Set(answer.phones.map((phone) => phone.id)) })
       } else if (action === 'cancel') {
-        actionFocus.current = 'create'
+        actionFocus.current = 'consent'
         setLive(null)
-        setStatus('Pairing code canceled.')
+        setStatus({ message: 'Pairing code canceled.' })
       }
     } catch (err) {
-      if (action !== 'revoke' || err?.status !== 404) setError(pairingError(err))
+      if (action !== 'revoke' || err?.status !== 404) setError({ action, message: pairingError(err) })
     } finally {
       setBusy(null)
     }
@@ -126,75 +127,87 @@ export default function PairingSection() {
   }
 
   return (
-    <section className="guest-access" aria-labelledby="guest-heading">
-      <header className="guest-section-head">
-        <span className="guest-mark" aria-hidden="true"><ShieldCheck size={21} weight="duotone" /></span>
-        <div>
-          <h2 id="guest-heading">QR pairing</h2>
-          <p>Connect a phone from any network without signing in.</p>
-        </div>
-      </header>
-
-      <div className={active ? 'guest-pair guest-pair--scan' : 'guest-pair'}>
-        {active && <GuestCode url={live.url} />}
-        <div className="guest-pair-body">
-          <div className="guest-relay"><GlobeSimple size={15} aria-hidden="true" /> moreweb relay</div>
-          <h3 ref={scanHeading} tabIndex={active ? -1 : undefined}>
-            {active ? 'Scan with your phone’s camera' : 'Pair a phone'}
-          </h3>
-          {active ? (
-            <>
-              <p>Open the link on your phone and choose <strong>Connect phone</strong>.</p>
-              <div className="guest-clock">
-                <Timer size={15} aria-hidden="true" /> {clock}
-              </div>
-              {snapshot && !snapshot.relay_online && <p role="status">Reconnecting to the relay…</p>}
-              <div className="guest-actions">
-                <button type="button" className="pn-btn" disabled={!!busy} onClick={copyLink}>
-                  {copied ? <Check size={15} /> : <CopySimple size={15} />} {copied ? 'Link copied' : 'Copy link'}
-                </button>
-                <button type="button" className="pn-btn" disabled={!!busy} onClick={() => change('cancel')}>
-                  Cancel code
-                </button>
-              </div>
-              {showLink && (
-                <input className="guest-link pv" aria-label="Pairing link" readOnly value={live.url}
-                  onFocus={(event) => event.target.select()} />
-              )}
-            </>
-          ) : (
-            <>
-              <p>Use the OpenRemote Web console without signing in. Share the code only with someone you trust to use this computer’s Apps and chats.</p>
-              <label className="guest-workspace-consent">
-                <input type="checkbox" checked={allowWorkspace}
-                  onChange={(event) => setAllowWorkspace(event.target.checked)} />
-                Allow this phone to read and send messages to local chats
-              </label>
-              <div className="guest-actions">
-                <button type="button" className="pn-btn guest-primary" ref={createButton}
+    <>
+      <section className="guest-access" aria-labelledby="guest-heading">
+        <div className={active ? 'guest-pair guest-pair--scan' : 'guest-pair'}>
+          <div className="guest-pair-body">
+            <h2 id="guest-heading" ref={scanHeading} tabIndex={active ? -1 : undefined}>
+              {active ? 'Scan with your phone’s camera' : 'Pair a phone'}
+            </h2>
+            {active ? (
+              <>
+                <p>Open the link on your phone and choose <strong>Connect phone</strong>.</p>
+                <div className="guest-clock">
+                  <Timer size={15} aria-hidden="true" /> {clock}
+                </div>
+                {snapshot && !snapshot.relay_online && <p role="status">Reconnecting to the relay…</p>}
+                <div className="guest-actions">
+                  <button type="button" className="pn-btn" disabled={!!busy} onClick={copyLink}>
+                    {copied ? <Check size={15} /> : <CopySimple size={15} />} {copied ? 'Link copied' : 'Copy link'}
+                  </button>
+                  <button type="button" className="pn-btn" disabled={!!busy} onClick={() => change('cancel')}>
+                    Cancel code
+                  </button>
+                </div>
+                {showLink && (
+                  <input className="guest-link pv" aria-label="Pairing link" readOnly value={live.url}
+                    onFocus={(event) => event.target.select()} />
+                )}
+              </>
+            ) : (
+              <p>Open this computer’s chats in your phone’s browser. QR pairing works over any network without signing in.</p>
+            )}
+            {!active && (
+              <div className="guest-pair-side">
+                <label className="guest-workspace-consent">
+                  <input ref={consentInput} type="checkbox" checked={allowWorkspace} aria-describedby="guest-consent-note"
+                    onChange={(event) => setAllowWorkspace(event.target.checked)} />
+                  <span>
+                    Allow this phone to read and send messages to local chats.
+                    <small id="guest-consent-note">Only pair a phone you trust.</small>
+                  </span>
+                </label>
+                <button type="button" className="pn-btn guest-primary" aria-busy={busy === 'start'}
                   disabled={!!busy || !allowWorkspace} onClick={() => change('start')}>
-                  {busy === 'start' ? <LoadingIndicator label="Creating code" size="small" /> : (
-                    <><QrCode size={16} aria-hidden="true" /> {live ? 'Create a new code' : 'Create pairing code'}</>
-                  )}
+                  <span className="guest-primary-label" aria-hidden={busy === 'start'}>
+                    <QrCode size={16} aria-hidden="true" /> {live ? 'Create a new code' : 'Create pairing code'}
+                  </span>
+                  {busy === 'start' && <span role="status">Creating code…</span>}
                 </button>
               </div>
-            </>
-          )}
+            )}
+          </div>
+          <div className="guest-visual">
+            {active && <GuestCode url={live.url} />}
+            {!active && (
+              <div className="guest-diagram" aria-hidden="true">
+                <span className="guest-endpoint"><Monitor size={34} weight="light" /></span>
+                <span className="guest-signal"><QrCode size={19} /></span>
+                <span className="guest-endpoint"><DeviceMobile size={32} weight="light" /></span>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-      {status && <p className="guest-feedback guest-success" role="status">{status}</p>}
-      {error && <p className="guest-feedback guest-error" role="alert">{error}</p>}
+        <div className="guest-invite-feedback">
+          <p className={status?.phone ? 'guest-feedback guest-success' : 'guest-feedback'} role="status">
+            {status?.phone ? <><Check size={16} aria-hidden="true" /> <span><span className="pv">{status.phone}</span> paired with this computer.</span></> : status?.message}
+          </p>
+          {error && error.action !== 'revoke' && <p className="guest-feedback guest-error" role="alert">{error.message}</p>}
+        </div>
+      </section>
 
-      <div className="guest-roster">
+      <section className="guest-roster" aria-labelledby="paired-phones-heading">
         <div className="guest-roster-head">
-          <h3>Paired phones</h3>
+          <h2 id="paired-phones-heading" tabIndex={-1} ref={rosterHeading}>Paired phones</h2>
           {guests?.length > 0 && !listError && (
             <span className="guest-status">
               <span className={`dv-dot dv-dot--${snapshot.relay_online ? 'online' : 'offline'}`} />
               {snapshot.relay_online ? 'Relay connected' : 'Relay disconnected'}
             </span>
           )}
+          <p>Browsers with access to this computer.</p>
         </div>
+        {error?.action === 'revoke' && <p className="guest-feedback guest-error" role="alert">{error.message}</p>}
         {listError ? <p className="guest-feedback guest-error" role="alert">{listError}</p>
           : snapshot?.notice ? <p className="guest-feedback" role="status">{snapshot.notice}</p>
           : !guests ? <LoadingIndicator label="Loading paired phones" size="small" />
@@ -215,26 +228,28 @@ export default function PairingSection() {
                   onKeyDown={(event) => {
                     if (event.key === 'Escape' && confirm === phone.id) {
                       event.stopPropagation()
+                      event.currentTarget.firstElementChild?.focus()
                       setConfirm(null)
                     }
                   }}>
-                  {confirm === phone.id ? (
-                    <>
-                      <button type="button" className="pn-btn" autoFocus
-                        onClick={() => setConfirm(null)}>Keep</button>
-                      <button type="button" className="pn-btn pn-btn--danger" disabled={!!busy}
-                        onClick={() => { setConfirm(null); change('revoke', phone.id) }}>Remove access</button>
-                    </>
-                  ) : (
-                    <button type="button" className="pn-btn" disabled={!!busy}
-                      onClick={() => setConfirm(phone.id)}>Remove</button>
+                  <button type="button" className="pn-btn" disabled={!!busy}
+                    onClick={() => setConfirm(confirm === phone.id ? null : phone.id)}>
+                    {confirm === phone.id ? 'Keep' : 'Remove'}
+                  </button>
+                  {confirm === phone.id && (
+                    <button type="button" className="pn-btn pn-btn--danger" disabled={!!busy}
+                      onClick={() => {
+                        rosterHeading.current?.focus()
+                        setConfirm(null)
+                        change('revoke', phone.id)
+                      }}>Remove access</button>
                   )}
                 </span>
               </li>
             ))}
           </ul>
         )}
-      </div>
-    </section>
+      </section>
+    </>
   )
 }

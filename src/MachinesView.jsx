@@ -163,7 +163,7 @@ export default function MachinesView({ openDevice = null }) {
         <section className="machines-directory" aria-labelledby="machines-directory-title">
           <div className="machines-directory-head">
             <h2 id="machines-directory-title">Cloud devices</h2>
-            <p className="machines-count" role="status">
+            {(!devicesAnswered || list.length > 0) && <p className="machines-count" role="status">
               {devicesAnswered
                 ? `${list.length} ${list.length === 1 ? 'device' : 'devices'}`
                 : 'Checking your devices…'}
@@ -172,7 +172,7 @@ export default function MachinesView({ openDevice = null }) {
                   <span className="machines-dot" aria-hidden="true" /> {onlineCount} online
                 </span>
               )}
-            </p>
+            </p>}
           </div>
           {list.length > 0 && (
             <div className="machines-roster">

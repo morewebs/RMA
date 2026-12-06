@@ -7,7 +7,6 @@ import { createPortal } from 'react-dom'
 import {
   CaretDown,
   CaretUp,
-  FunnelSimple,
   MagnifyingGlass,
   Warning,
   X,
@@ -29,7 +28,7 @@ import { errorCopy } from './error-copy.js'
 
 const EMPTY_CATALOG = []
 
-export default function PluginDiscover({ onInstall, toolbarHost, active }) {
+export default function PluginDiscover({ onInstall, toolbarHost, active, onMarketplaces, enablement }) {
   const { catalog, marketplaces, refreshMarketplace } = useConsole()
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')
@@ -140,9 +139,12 @@ export default function PluginDiscover({ onInstall, toolbarHost, active }) {
       <div className="pg-discover-view">
         <p className="pn-empty">
           {(marketplaces ?? []).length === 0
-            ? 'No marketplaces yet. Add one under Marketplaces.'
-            : 'Every marketplace is off. Turn one on under Marketplaces.'}
+            ? 'No marketplaces yet.'
+            : 'Every marketplace is off.'}
         </p>
+        <button type="button" className="pn-btn" onClick={onMarketplaces}>
+          {(marketplaces ?? []).length === 0 ? "Add a marketplace" : "Manage marketplaces"}
+        </button>
       </div>
     )
   }
@@ -178,7 +180,6 @@ export default function PluginDiscover({ onInstall, toolbarHost, active }) {
       </div>
 
       <div className="pg-filter-group" role="group" aria-label="Filters">
-        <FunnelSimple size={15} className="pg-filter-icon" aria-hidden="true" />
         <button
           type="button"
           className="pg-select"
@@ -329,6 +330,7 @@ export default function PluginDiscover({ onInstall, toolbarHost, active }) {
                   showSource={sharedTitles.has(e)}
                   onInstall={onInstall}
                   onInspect={setInspectedEntry}
+                  enablement={enablement}
                 />
               ))}
             </div>
@@ -359,7 +361,7 @@ export default function PluginDiscover({ onInstall, toolbarHost, active }) {
             return (
               <section key={group.category} className="pg-section">
                 <div className="pg-section-head">
-                  <h3 className="pg-section-title">{group.label}</h3>
+                  <h2 className="pg-section-title">{group.label}</h2>
                   <span className="pg-section-count">{group.entries.length}</span>
                 </div>
                 <div className="pg-catalog-grid">
@@ -370,6 +372,7 @@ export default function PluginDiscover({ onInstall, toolbarHost, active }) {
                       showSource={sharedTitles.has(e)}
                       onInstall={onInstall}
                       onInspect={setInspectedEntry}
+                      enablement={enablement}
                     />
                   ))}
                 </div>
@@ -377,6 +380,7 @@ export default function PluginDiscover({ onInstall, toolbarHost, active }) {
                   <button
                     type="button"
                     className="pg-expand-btn"
+                    aria-expanded={isExpanded}
                     onClick={() => toggleCategory(group.category)}
                   >
                     {isExpanded ? (

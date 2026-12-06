@@ -26,6 +26,52 @@ async fn create_codex(daemon: &TestDaemon, ws: &tempfile::TempDir) -> String {
 }
 
 #[tokio::test]
+async fn codex_can_close_a_decision_without_a_user_answer() {
+    let (daemon, ws) = codex_daemon(Some("question-closed")).await;
+    let id = create_codex(&daemon, &ws).await;
+    let prompt = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "c-question", "text": "reconcile a closed request"})),
+    )
+    .await;
+    assert_eq!(prompt.status, 200, "{}", prompt.raw);
+    let events = until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["turn.completed"],
+    )
+    .await;
+    let decision = events
+        .iter()
+        .find(|(_, event)| kind(event) == "decision.requested")
+        .unwrap();
+    let closed = events
+        .iter()
+        .find(|(_, event)| kind(event) == "decision.retired")
+        .unwrap();
+    let turn = events
+        .iter()
+        .find(|(_, event)| kind(event) == "turn.completed")
+        .unwrap();
+    assert!(decision.0 < closed.0 && closed.0 < turn.0);
+    assert_eq!(closed.1["decision_id"], decision.1["decision"]["id"]);
+    let decisions = call(&daemon, "GET", &format!("/sessions/{id}/decisions"), None).await;
+    assert_eq!(decisions.body[0]["state"], "retired");
+    assert!(decisions.body[0]["answer"].is_null());
+    let decision_id = closed.1["decision_id"].as_str().unwrap();
+    let late = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{decision_id}/answer"),
+        Some(json!({"request_id": "c-late", "choice": "Local"})),
+    )
+    .await;
+    assert_eq!(late.status, 409, "{}", late.raw);
+}
+
+#[tokio::test]
 async fn a_codex_prompt_runs_a_real_turn_end_to_end() {
     let (daemon, ws) = codex_daemon(Some("plain")).await;
     let id = create_codex(&daemon, &ws).await;

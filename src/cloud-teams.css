@@ -97,3 +97,41 @@
   .teams-toolbar, .teams-code { align-items: flex-start; flex-direction: column; }
   .teams-content button, .teams-form-row > input { min-height: 44px; }
 }
+
+.teams-content .teams-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 18px;
+}
+
+.teams-panel .teams-choice :is(strong, small) {
+  display: block;
+}
+
+.teams-panel .teams-choice strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.teams-panel .teams-choice small {
+  margin-top: 3px;
+  font-size: 11px;
+}
+
+.teams-panel .teams-detail {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: clamp(12px, 3cqi, 22px);
+}
+
+.teams-panel .teams-sections {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.teams-panel .teams-count {
+  color: var(--text-2);
+  font-size: 11px;
+  margin-left: 3px;
+}

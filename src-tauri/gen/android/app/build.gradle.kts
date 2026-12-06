@@ -14,17 +14,20 @@ val tauriProperties = Properties().apply {
     }
 }
 
-// The release signing key, when this build has one: `keystore.properties`
-// (never committed) names the keystore file, its alias and its password.
-// Without it a release build comes out unsigned.
+val isPlay = providers.environmentVariable("VITE_ANDROID_DISTRIBUTION").orNull == "play"
+
+// Play's upload key is deliberately separate from the GitHub APK signing key.
+// Neither properties file is committed. A Play build without its own upload
+// key must never fall back to the GitHub key.
 val keystoreProperties = Properties().apply {
-    val propFile = rootProject.file("keystore.properties")
+    val propFile = rootProject.file(if (isPlay) "play-keystore.properties" else "keystore.properties")
     if (propFile.exists()) {
         propFile.inputStream().use { load(it) }
     }
 }
 val hasReleaseKey = keystoreProperties.containsKey("storeFile")
 val isNightly = providers.environmentVariable("OPENREMOTE_ANDROID_NIGHTLY").orNull == "1"
+check(!isPlay || !isNightly) { "A Play build cannot use the nightly package." }
 
 android {
     compileSdk = 37
