@@ -1,0 +1,26 @@
+{
+  "name": "@morewebs/openremote-sdk",
+  "version": "0.1.0",
+  "description": "Zero-dependency JavaScript and TypeScript SDK for the OpenRemote daemon HTTP and SSE API",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "./index.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    }
+  },
+  "files": [
+    "index.mjs",
+    "index.d.ts",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test index.test.mjs"
+  }
+}

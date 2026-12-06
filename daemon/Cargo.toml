@@ -11,6 +11,7 @@ members = [
     "crates/openremote-opencode",
     "crates/openremote-agy",
     "crates/openremote-daemon",
+    "crates/openremote-cli",
     "crates/openremote-cloud",
     "crates/openremote-noise",
     "crates/openremote-webpeer",
