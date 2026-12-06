@@ -1,0 +1,1982 @@
+//! Git-backed per-turn shadow snapshots, safe working-tree revert, and local
+//! chat forking.
+//!
+//! Snapshots capture a git tree object using a private temporary
+//! `GIT_INDEX_FILE` outside the repository so the user's real `.git/index`,
+//! staged entries, working tree, `HEAD`, and `git log` are never modified.
+//! Tree objects are pinned under `refs/openremote/snapshots/<chat>/<turn>` so
+//! `git gc` retains them until [`prune_old_snapshots`] removes stale refs.
+//!
+//! Every HTTP route exposed by [`routes`] is local console-only and must not
+//! be added to `PEER_ROUTES`: snapshots and file reverts operate directly on
+//! this computer's working tree.
+
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use openremote_core::{Receipt, ReceiptStatus, Session, SessionId};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use thiserror::Error;
+use tokio::io::AsyncWriteExt;
+
+use crate::app::App;
+use crate::supervisor::SupervisorError;
+
+/// Prefix under which all shadow tree snapshot refs are stored.
+pub const REF_PREFIX: &str = "refs/openremote/snapshots/";
+
+/// Default retention window used when pruning stale snapshot refs.
+pub const DEFAULT_MAX_AGE_DAYS: u64 = 30;
+
+/// Upper bound on automatic best-effort snapshot capture during a turn so a
+/// huge or slow repository cannot stall message delivery.
+pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
+
+const MAX_REF_COMPONENT_LEN: usize = 128;
+
+#[derive(Debug, Error)]
+pub enum SnapshotError {
+    #[error("invalid snapshot ref {label}: {reason}")]
+    InvalidRef { label: &'static str, reason: String },
+    #[error("invalid git object sha: {0}")]
+    InvalidSha(String),
+    #[error("snapshot tree object {0} is missing from repository")]
+    MissingTree(String),
+    #[error("refusing unsafe repository path: {0}")]
+    UnsafePath(String),
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("git command failed: {0}")]
+    Git(String),
+}
+
+/// Result of capturing a working tree into a pinned git tree ref.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapturedSnapshot {
+    pub repo_root: PathBuf,
+    pub tree_sha: String,
+    pub ref_name: String,
+}
+
+/// Structured conflict returned when the working tree diverged from the
+/// recorded post-turn snapshot and `force` was not set.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreConflict {
+    pub expected_tree_sha: String,
+    pub current_tree_sha: String,
+    pub modified_paths: Vec<String>,
+}
+
+/// Details of a completed working-tree restore.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreReport {
+    pub pre_turn_tree_sha: String,
+    pub restored_paths: Vec<String>,
+    pub removed_paths: Vec<String>,
+    pub already_clean: bool,
+}
+
+/// Outcome of [`restore_snapshot`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RestoreOutcome {
+    Restored(RestoreReport),
+    Conflict(RestoreConflict),
+}
+
+/// Summary of a [`prune_old_snapshots`] pass.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PruneReport {
+    pub pruned_refs: Vec<String>,
+    pub kept: usize,
+}
+
+/// Whether reverting a turn touches only files or also rewinds the local chat
+/// transcript back before that turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RevertMode {
+    FilesOnly,
+    FilesAndRewind,
+}
+
+/// Outcome of [`crate::supervisor::Supervisor::revert_turn`].
+#[derive(Debug)]
+pub enum RevertOutcome {
+    Conflict(RestoreConflict),
+    Reverted {
+        report: RestoreReport,
+        session: Box<Session>,
+        rewound: bool,
+        removed_events: usize,
+    },
+    SnapshotError(SnapshotError),
+}
+
+/// RAII holder for a private temporary `GIT_INDEX_FILE` outside the repo.
+///
+/// The `index` path itself is deliberately not created ahead of time: git
+/// rejects a zero-byte file as a corrupt index, whereas a nonexistent path
+/// initializes cleanly on `git read-tree`.
+struct TempIndex {
+    dir: PathBuf,
+    path: PathBuf,
+}
+
+impl TempIndex {
+    fn new() -> Result<Self, SnapshotError> {
+        let dir = std::env::temp_dir().join(format!("openremote-snap-{}", uuid::Uuid::new_v4()));
+        openremote_core::fsx::create_private_dir(&dir)?;
+        let path = dir.join("index");
+        Ok(Self { dir, path })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Validate a single segment used inside `refs/openremote/snapshots/<chat>/<turn>`.
+///
+/// Rejects path traversal, path separators, `.lock` suffixes, leading/trailing
+/// dots or hyphens, and every character outside ASCII `[A-Za-z0-9._-]`.
+pub fn sanitize_ref_component(raw: &str, label: &'static str) -> Result<String, SnapshotError> {
+    let invalid = |reason: &str| SnapshotError::InvalidRef {
+        label,
+        reason: reason.to_string(),
+    };
+    if raw.is_empty() {
+        return Err(invalid("must not be empty"));
+    }
+    if raw.len() > MAX_REF_COMPONENT_LEN {
+        return Err(invalid("exceeds 128 bytes"));
+    }
+    if raw.starts_with('.') || raw.ends_with('.') {
+        return Err(invalid("must not start or end with '.'"));
+    }
+    if raw.starts_with('-') || raw.ends_with('-') {
+        return Err(invalid("must not start or end with '-'"));
+    }
+    if raw.contains("..") {
+        return Err(invalid("must not contain '..'"));
+    }
+    if raw.contains("@{") {
+        return Err(invalid("must not contain '@{'"));
+    }
+    if raw.to_ascii_lowercase().ends_with(".lock") {
+        return Err(invalid("must not end with '.lock'"));
+    }
+    if raw.contains('/') || raw.contains('\\') {
+        return Err(invalid("must not contain path separators"));
+    }
+    if !raw
+        .bytes()
+        .all(|b| matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-'))
+    {
+        return Err(invalid(
+            "may contain only ASCII letters, digits, '.', '_', and '-'",
+        ));
+    }
+    Ok(raw.to_string())
+}
+
+/// Build the full validated snapshot ref name for `(chat_id, turn_id)`.
+pub fn snapshot_ref(chat_id: &str, turn_id: &str) -> Result<String, SnapshotError> {
+    let chat = sanitize_ref_component(chat_id, "chat_id")?;
+    let turn = sanitize_ref_component(turn_id, "turn_id")?;
+    Ok(format!("{REF_PREFIX}{chat}/{turn}"))
+}
+
+/// Whether `sha` looks like a full git SHA-1 (40 hex chars) or SHA-256 (64 hex chars).
+pub fn is_valid_sha(sha: &str) -> bool {
+    (sha.len() == 40 || sha.len() == 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn validate_sha(sha: &str) -> Result<&str, SnapshotError> {
+    if is_valid_sha(sha) {
+        Ok(sha)
+    } else {
+        Err(SnapshotError::InvalidSha(sha.to_string()))
+    }
+}
+
+/// Validate a repository-relative path returned by git before touching disk.
+fn validate_relative_repo_path(rel: &str) -> Result<PathBuf, SnapshotError> {
+    if rel.is_empty() || rel.contains('\0') || rel.starts_with('/') || rel.starts_with('\\') {
+        return Err(SnapshotError::UnsafePath(rel.to_string()));
+    }
+    let mut clean = PathBuf::new();
+    for segment in rel.split('/') {
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || segment.contains('\\')
+            || segment.eq_ignore_ascii_case(".git")
+        {
+            return Err(SnapshotError::UnsafePath(rel.to_string()));
+        }
+        let mut components = Path::new(segment).components();
+        match (components.next(), components.next()) {
+            (Some(Component::Normal(part)), None) => clean.push(part),
+            _ => return Err(SnapshotError::UnsafePath(rel.to_string())),
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        return Err(SnapshotError::UnsafePath(rel.to_string()));
+    }
+    Ok(clean)
+}
+
+fn git_command(dir: &Path, index_file: Option<&Path>) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.current_dir(dir)
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.untrackedCache=false",
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            "core.safecrlf=false",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        // Clear ambient git overrides so a parent hook or shell environment
+        // cannot redirect reads/writes into a different repository or index.
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES");
+    if let Some(index) = index_file {
+        cmd.env("GIT_INDEX_FILE", index);
+    }
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(openremote_harness::creation_flags());
+    }
+    cmd
+}
+
+async fn run_git(
+    dir: &Path,
+    index_file: Option<&Path>,
+    args: &[&str],
+) -> Result<std::process::Output, SnapshotError> {
+    let output = git_command(dir, index_file).args(args).output().await?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let detail = if stderr.is_empty() {
+            format!("git {} exited with {}", args.join(" "), output.status)
+        } else {
+            stderr
+        };
+        return Err(SnapshotError::Git(detail));
+    }
+    Ok(output)
+}
+
+fn normalize_git_path(raw: &str) -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from(raw.replace('/', "\\"))
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from(raw)
+    }
+}
+
+/// Resolve the top-level working tree directory for `dir`, or `Ok(None)` when
+/// `dir` is not inside a git working tree (or when `git` is not installed).
+pub async fn resolve_repo_root(dir: &Path) -> Result<Option<PathBuf>, SnapshotError> {
+    if !dir.is_dir() || crate::git_place::place(dir).is_none() {
+        return Ok(None);
+    }
+    let inside = match git_command(dir, None)
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .output()
+        .await
+    {
+        Ok(out) => out,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(SnapshotError::Io(err)),
+    };
+    if !inside.status.success() || String::from_utf8_lossy(&inside.stdout).trim() != "true" {
+        return Ok(None);
+    }
+    let top = git_command(dir, None)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .await?;
+    if !top.status.success() {
+        return Ok(None);
+    }
+    let raw = String::from_utf8_lossy(&top.stdout).trim().to_string();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(normalize_git_path(&raw)))
+}
+
+async fn has_head_tree(repo_root: &Path) -> Result<bool, SnapshotError> {
+    let out = git_command(repo_root, None)
+        .args(["rev-parse", "--verify", "-q", "HEAD^{tree}"])
+        .output()
+        .await?;
+    Ok(out.status.success())
+}
+
+/// Write a git tree object representing the current non-ignored working tree
+/// (plus any files already tracked in `HEAD`, even if matched by `.gitignore`)
+/// using a temporary shadow index. Does not create or update any git ref.
+pub async fn capture_working_tree(repo_root: &Path) -> Result<String, SnapshotError> {
+    let temp = TempIndex::new()?;
+    capture_working_tree_with_index(repo_root, temp.path()).await
+}
+
+async fn capture_working_tree_with_index(
+    repo_root: &Path,
+    index_path: &Path,
+) -> Result<String, SnapshotError> {
+    // Seeding the shadow index from HEAD preserves force-added tracked files
+    // that also match `.gitignore` without ever reading `.git/index`. On an
+    // unborn branch, `--empty` initializes a valid index so `write-tree` works
+    // even when the repository has zero files.
+    if has_head_tree(repo_root).await? {
+        run_git(repo_root, Some(index_path), &["read-tree", "HEAD"]).await?;
+    } else {
+        run_git(repo_root, Some(index_path), &["read-tree", "--empty"]).await?;
+    }
+    run_git(repo_root, Some(index_path), &["add", "-A", "--", "."]).await?;
+    let out = run_git(repo_root, Some(index_path), &["write-tree"]).await?;
+    let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    validate_sha(&sha)?;
+    Ok(sha)
+}
+
+/// Capture the working tree containing `cwd` and pin it under
+/// `refs/openremote/snapshots/<chat_id>/<turn_id>`.
+///
+/// Returns `Ok(None)` when `cwd` is outside any git repository.
+pub async fn capture_snapshot(
+    cwd: &Path,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<Option<CapturedSnapshot>, SnapshotError> {
+    // Validate the ref before invoking git so callers see invalid ref errors
+    // consistently even outside a repository.
+    let _ = snapshot_ref(chat_id, turn_id)?;
+    let Some(repo_root) = resolve_repo_root(cwd).await? else {
+        return Ok(None);
+    };
+    capture_snapshot_in_repo(&repo_root, chat_id, turn_id)
+        .await
+        .map(Some)
+}
+
+/// Capture the working tree at a known `repo_root` and pin it under
+/// `refs/openremote/snapshots/<chat_id>/<turn_id>`.
+pub async fn capture_snapshot_in_repo(
+    repo_root: &Path,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<CapturedSnapshot, SnapshotError> {
+    let ref_name = snapshot_ref(chat_id, turn_id)?;
+    let tree_sha = capture_working_tree(repo_root).await?;
+    run_git(repo_root, None, &["update-ref", &ref_name, &tree_sha]).await?;
+    Ok(CapturedSnapshot {
+        repo_root: repo_root.to_path_buf(),
+        tree_sha,
+        ref_name,
+    })
+}
+
+async fn ensure_tree_exists(repo_root: &Path, sha: &str) -> Result<(), SnapshotError> {
+    validate_sha(sha)?;
+    let out = git_command(repo_root, None)
+        .args(["cat-file", "-t", sha])
+        .output()
+        .await?;
+    if !out.status.success() || String::from_utf8_lossy(&out.stdout).trim() != "tree" {
+        return Err(SnapshotError::MissingTree(sha.to_string()));
+    }
+    Ok(())
+}
+
+async fn diff_tree_paths(
+    repo_root: &Path,
+    from_sha: &str,
+    to_sha: &str,
+) -> Result<Vec<String>, SnapshotError> {
+    validate_sha(from_sha)?;
+    validate_sha(to_sha)?;
+    let out = run_git(
+        repo_root,
+        None,
+        &[
+            "diff-tree",
+            "-r",
+            "--no-renames",
+            "--no-commit-id",
+            "--name-only",
+            "-z",
+            from_sha,
+            to_sha,
+        ],
+    )
+    .await?;
+    let mut paths: Vec<String> = Vec::new();
+    for part in out.stdout.split(|&b| b == 0) {
+        if part.is_empty() {
+            continue;
+        }
+        let path = String::from_utf8(part.to_vec())
+            .map_err(|_| SnapshotError::UnsafePath(String::from_utf8_lossy(part).into_owned()))?;
+        paths.push(path);
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum DiffAction {
+    Checkout,
+    Delete,
+    ReplaceType,
+}
+
+async fn diff_tree_actions(
+    repo_root: &Path,
+    from_sha: &str,
+    to_sha: &str,
+) -> Result<Vec<(DiffAction, String, PathBuf)>, SnapshotError> {
+    validate_sha(from_sha)?;
+    validate_sha(to_sha)?;
+    let out = run_git(
+        repo_root,
+        None,
+        &[
+            "diff-tree",
+            "-r",
+            "--no-renames",
+            "--no-commit-id",
+            "--name-status",
+            "-z",
+            from_sha,
+            to_sha,
+        ],
+    )
+    .await?;
+    let mut items = Vec::new();
+    let mut iter = out.stdout.split(|&b| b == 0);
+    while let Some(status_bytes) = iter.next() {
+        if status_bytes.is_empty() {
+            continue;
+        }
+        let Some(path_bytes) = iter.next() else {
+            return Err(SnapshotError::Git(
+                "unexpected truncated output from git diff-tree".into(),
+            ));
+        };
+        let path_str = String::from_utf8(path_bytes.to_vec()).map_err(|_| {
+            SnapshotError::UnsafePath(String::from_utf8_lossy(path_bytes).into_owned())
+        })?;
+        let rel = validate_relative_repo_path(&path_str)?;
+        let action = match status_bytes {
+            b"A" | b"M" => DiffAction::Checkout,
+            b"D" => DiffAction::Delete,
+            b"T" => DiffAction::ReplaceType,
+            other => {
+                return Err(SnapshotError::Git(format!(
+                    "unexpected diff-tree status '{}' for {}",
+                    String::from_utf8_lossy(other),
+                    path_str
+                )));
+            }
+        };
+        items.push((action, path_str, rel));
+    }
+    Ok(items)
+}
+
+fn remove_working_entry(abs: &Path) -> Result<bool, SnapshotError> {
+    let meta = match std::fs::symlink_metadata(abs) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(SnapshotError::Io(err)),
+    };
+    let is_symlink = meta.file_type().is_symlink();
+    if meta.is_dir() && !is_symlink {
+        // Leave real directories (such as embedded repositories or submodules)
+        // intact rather than recursively deleting unowned trees.
+        return Ok(false);
+    }
+    match std::fs::remove_file(abs) {
+        Ok(()) => Ok(true),
+        #[cfg(windows)]
+        Err(err) if is_symlink && err.kind() == std::io::ErrorKind::PermissionDenied => {
+            std::fs::remove_dir(abs)?;
+            Ok(true)
+        }
+        Err(err) => Err(SnapshotError::Io(err)),
+    }
+}
+
+/// Remove empty directories left behind by removed files, stopping strictly
+/// below `repo_root` and leaving directories holding ignored files intact.
+fn prune_empty_parents(repo_root: &Path, dirs: BTreeSet<PathBuf>) {
+    // Deepest paths first so nested empty directories collapse in one pass.
+    let mut ordered: Vec<PathBuf> = dirs.into_iter().collect();
+    ordered.sort_by_key(|a| std::cmp::Reverse(a.components().count()));
+    for start in ordered {
+        let mut cursor = start.as_path();
+        while cursor != repo_root && cursor.starts_with(repo_root) {
+            if std::fs::remove_dir(cursor).is_err() {
+                break;
+            }
+            let Some(parent) = cursor.parent() else {
+                break;
+            };
+            cursor = parent;
+        }
+    }
+}
+
+async fn checkout_paths_from_tree(
+    repo_root: &Path,
+    tree_sha: &str,
+    paths: &[String],
+) -> Result<(), SnapshotError> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let temp = TempIndex::new()?;
+    run_git(repo_root, Some(temp.path()), &["read-tree", tree_sha]).await?;
+    let mut child = git_command(repo_root, Some(temp.path()))
+        .args(["checkout-index", "-f", "--stdin", "-z"])
+        .stdin(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let mut payload = Vec::new();
+        for path in paths {
+            payload.extend_from_slice(path.as_bytes());
+            payload.push(0);
+        }
+        stdin.write_all(&payload).await?;
+        stdin.shutdown().await?;
+    }
+    let output = child.wait_with_output().await?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let detail = if stderr.is_empty() {
+            format!("git checkout-index exited with {}", output.status)
+        } else {
+            stderr
+        };
+        return Err(SnapshotError::Git(detail));
+    }
+    Ok(())
+}
+
+/// Restore `repo_root`'s working tree to `pre_turn_tree_sha`.
+///
+/// When `post_turn_tree_sha` is provided and `force` is `false`, checks whether
+/// the current non-ignored working tree still matches `post_turn_tree_sha`. If
+/// files were modified since the turn completed, returns
+/// [`RestoreOutcome::Conflict`] with the modified paths without changing disk.
+///
+/// Untracked non-ignored files added since `pre_turn_tree_sha` are deleted and
+/// empty parent directories are pruned; `.gitignore`d files and the user's real
+/// `.git/index` are left untouched.
+pub async fn restore_snapshot(
+    repo_root: &Path,
+    pre_turn_tree_sha: &str,
+    post_turn_tree_sha: Option<&str>,
+    force: bool,
+) -> Result<RestoreOutcome, SnapshotError> {
+    ensure_tree_exists(repo_root, pre_turn_tree_sha).await?;
+    if let Some(post_sha) = post_turn_tree_sha {
+        validate_sha(post_sha)?;
+    }
+
+    let current_tree_sha = capture_working_tree(repo_root).await?;
+    if !force {
+        if let Some(post_sha) = post_turn_tree_sha {
+            if current_tree_sha != post_sha {
+                ensure_tree_exists(repo_root, post_sha).await?;
+                let modified_paths =
+                    diff_tree_paths(repo_root, post_sha, &current_tree_sha).await?;
+                return Ok(RestoreOutcome::Conflict(RestoreConflict {
+                    expected_tree_sha: post_sha.to_string(),
+                    current_tree_sha,
+                    modified_paths,
+                }));
+            }
+        }
+    }
+
+    if current_tree_sha == pre_turn_tree_sha {
+        return Ok(RestoreOutcome::Restored(RestoreReport {
+            pre_turn_tree_sha: pre_turn_tree_sha.to_string(),
+            restored_paths: Vec::new(),
+            removed_paths: Vec::new(),
+            already_clean: true,
+        }));
+    }
+
+    // Parse and validate every path before removing or overwriting anything.
+    let actions = diff_tree_actions(repo_root, &current_tree_sha, pre_turn_tree_sha).await?;
+    let mut removed_paths = Vec::new();
+    let mut to_checkout = Vec::new();
+    let mut dirty_parents = BTreeSet::new();
+
+    for (action, raw_path, rel) in actions {
+        match action {
+            DiffAction::Delete => {
+                let abs = repo_root.join(&rel);
+                if remove_working_entry(&abs)? {
+                    if let Some(parent) = abs.parent() {
+                        dirty_parents.insert(parent.to_path_buf());
+                    }
+                    removed_paths.push(raw_path);
+                }
+            }
+            DiffAction::ReplaceType => {
+                let abs = repo_root.join(&rel);
+                let _ = remove_working_entry(&abs)?;
+                if let Some(parent) = abs.parent() {
+                    dirty_parents.insert(parent.to_path_buf());
+                }
+                to_checkout.push(raw_path);
+            }
+            DiffAction::Checkout => {
+                to_checkout.push(raw_path);
+            }
+        }
+    }
+
+    // Collapse empty directories before checkout so a path that switched from
+    // directory back to regular file has no empty directory blocking it.
+    prune_empty_parents(repo_root, dirty_parents);
+    checkout_paths_from_tree(repo_root, pre_turn_tree_sha, &to_checkout).await?;
+
+    to_checkout.sort();
+    removed_paths.sort();
+    Ok(RestoreOutcome::Restored(RestoreReport {
+        pre_turn_tree_sha: pre_turn_tree_sha.to_string(),
+        restored_paths: to_checkout,
+        removed_paths,
+        already_clean: false,
+    }))
+}
+
+async fn resolve_git_common_dir(repo_root: &Path) -> Result<PathBuf, SnapshotError> {
+    let out = run_git(repo_root, None, &["rev-parse", "--git-common-dir"]).await?;
+    let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let path = normalize_git_path(&raw);
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Ok(repo_root.join(path))
+    }
+}
+
+fn ref_timestamp(common_dir: &Path, ref_name: &str) -> Option<SystemTime> {
+    let mut loose = common_dir.to_path_buf();
+    for segment in ref_name.split('/') {
+        loose.push(segment);
+    }
+    if let Ok(meta) = std::fs::metadata(&loose) {
+        if let Ok(modified) = meta.modified() {
+            return Some(modified);
+        }
+    }
+    let mut reflog = common_dir.join("logs");
+    for segment in ref_name.split('/') {
+        reflog.push(segment);
+    }
+    if let Ok(raw) = std::fs::read_to_string(&reflog) {
+        if let Some(secs) = raw.lines().rev().find_map(parse_reflog_unix_secs) {
+            return Some(UNIX_EPOCH + Duration::from_secs(secs));
+        }
+    }
+    if let Ok(meta) = std::fs::metadata(&reflog) {
+        if let Ok(modified) = meta.modified() {
+            return Some(modified);
+        }
+    }
+    std::fs::metadata(common_dir.join("packed-refs"))
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+}
+
+fn parse_reflog_unix_secs(line: &str) -> Option<u64> {
+    let header = line.split('\t').next()?;
+    let mut parts = header.rsplit(' ');
+    let _tz = parts.next()?;
+    parts.next()?.parse::<u64>().ok()
+}
+
+fn prune_empty_snapshot_dirs(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            prune_empty_snapshot_dirs(&path);
+            let _ = std::fs::remove_dir(&path);
+        }
+    }
+}
+
+/// Delete `refs/openremote/snapshots/...` refs older than `max_age_days`.
+pub async fn prune_old_snapshots(
+    repo_root: &Path,
+    max_age_days: u64,
+) -> Result<PruneReport, SnapshotError> {
+    prune_old_snapshots_at(repo_root, max_age_days, SystemTime::now()).await
+}
+
+async fn prune_old_snapshots_at(
+    repo_root: &Path,
+    max_age_days: u64,
+    now: SystemTime,
+) -> Result<PruneReport, SnapshotError> {
+    let Some(root) = resolve_repo_root(repo_root).await? else {
+        return Ok(PruneReport::default());
+    };
+    let common_dir = resolve_git_common_dir(&root).await?;
+    let out = run_git(
+        &root,
+        None,
+        &["for-each-ref", "--format=%(refname)", REF_PREFIX],
+    )
+    .await?;
+    let max_age = Duration::from_secs(max_age_days.saturating_mul(86_400));
+    let cutoff = now.checked_sub(max_age).unwrap_or(UNIX_EPOCH);
+
+    let mut report = PruneReport::default();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let ref_name = line.trim();
+        if ref_name.is_empty() || !ref_name.starts_with(REF_PREFIX) {
+            continue;
+        }
+        let Some(stamp) = ref_timestamp(&common_dir, ref_name) else {
+            report.kept += 1;
+            continue;
+        };
+        if stamp <= cutoff {
+            run_git(&root, None, &["update-ref", "-d", ref_name]).await?;
+            report.pruned_refs.push(ref_name.to_string());
+        } else {
+            report.kept += 1;
+        }
+    }
+
+    let snap_dir = common_dir.join("refs").join("openremote").join("snapshots");
+    prune_empty_snapshot_dirs(&snap_dir);
+    let _ = std::fs::remove_dir(&snap_dir);
+    Ok(report)
+}
+
+// ---- Local HTTP routes (console-only, never in PEER_ROUTES) ----
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/sessions/{id}/snapshots", get(list_snapshots))
+        .route("/sessions/{id}/turns/{turn_id}/revert", post(revert_turn))
+        .route("/sessions/{id}/fork", post(fork_chat))
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn clean_request_id(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn json_error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({"error": message}))).into_response()
+}
+
+fn map_supervisor_error(err: SupervisorError) -> Response {
+    let status = match &err {
+        SupervisorError::NotFound(_) => StatusCode::NOT_FOUND,
+        SupervisorError::Conflict(_) => StatusCode::CONFLICT,
+        SupervisorError::Harness(_) => StatusCode::BAD_REQUEST,
+        SupervisorError::Store(_) | SupervisorError::Driver(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    json_error(status, &err.to_string())
+}
+
+fn map_snapshot_error(err: SnapshotError) -> Response {
+    let status = match &err {
+        SnapshotError::InvalidRef { .. } | SnapshotError::InvalidSha(_) => StatusCode::BAD_REQUEST,
+        SnapshotError::MissingTree(_) => StatusCode::NOT_FOUND,
+        SnapshotError::UnsafePath(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        SnapshotError::Io(_) | SnapshotError::Git(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    json_error(status, &err.to_string())
+}
+
+/// `GET /sessions/{id}/snapshots` - list recorded per-turn shadow snapshots.
+async fn list_snapshots(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
+    let Some(session_id) = SessionId::parse(&id) else {
+        return json_error(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    match app.supervisor.turn_snapshots(&session_id) {
+        Ok(snapshots) => Json(json!({
+            "session_id": session_id,
+            "snapshots": snapshots,
+        }))
+        .into_response(),
+        Err(err) => map_supervisor_error(err),
+    }
+}
+
+#[derive(Deserialize)]
+struct RevertBody {
+    #[serde(default)]
+    request_id: Option<String>,
+    mode: RevertMode,
+    #[serde(default)]
+    force: bool,
+}
+
+/// `POST /sessions/{id}/turns/{turn_id}/revert` - restore files to their
+/// pre-turn snapshot and optionally rewind the local chat transcript.
+async fn revert_turn(
+    State(app): State<Arc<App>>,
+    AxumPath((id, turn_id)): AxumPath<(String, String)>,
+    Json(body): Json<RevertBody>,
+) -> Response {
+    let request_id = clean_request_id(body.request_id.as_deref());
+    if let Some(rid) = &request_id {
+        if let Some(receipt) = app.supervisor.receipt(rid) {
+            return crate::http::receipt_response(&receipt);
+        }
+    }
+    let Some(session_id) = SessionId::parse(&id) else {
+        return json_error(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    let Ok(turn) = turn_id.parse::<u64>() else {
+        return json_error(StatusCode::BAD_REQUEST, "bad turn id");
+    };
+
+    match app
+        .supervisor
+        .revert_turn(&session_id, turn, body.mode, body.force)
+        .await
+    {
+        Ok(RevertOutcome::Conflict(conflict)) => {
+            let payload = json!({
+                "error": "working tree changed since this turn finished; pass force: true to overwrite",
+                "code": "dirty_since_turn",
+                "session_id": session_id,
+                "turn": turn,
+                "expected_tree_sha": conflict.expected_tree_sha,
+                "current_tree_sha": conflict.current_tree_sha,
+                "modified_paths": conflict.modified_paths,
+            });
+            (StatusCode::CONFLICT, Json(payload)).into_response()
+        }
+        Ok(RevertOutcome::Reverted {
+            report,
+            session,
+            rewound,
+            removed_events,
+        }) => {
+            let payload = json!({
+                "reverted": true,
+                "mode": body.mode,
+                "session_id": session_id,
+                "turn": turn,
+                "pre_turn_tree_sha": report.pre_turn_tree_sha,
+                "restored_paths": report.restored_paths,
+                "removed_paths": report.removed_paths,
+                "already_clean": report.already_clean,
+                "rewound": rewound,
+                "removed_events": removed_events,
+                "session": session,
+            });
+            if let Some(rid) = request_id {
+                app.supervisor.record_receipt(Receipt {
+                    request_id: rid,
+                    session_id: Some(session_id),
+                    status: ReceiptStatus::Completed,
+                    result: Some(payload.clone()),
+                    error: None,
+                    updated_at: openremote_core::now_ms(),
+                });
+            }
+            (StatusCode::OK, Json(payload)).into_response()
+        }
+        Ok(RevertOutcome::SnapshotError(err)) => {
+            if let Some(rid) = request_id {
+                app.supervisor.record_receipt(Receipt {
+                    request_id: rid,
+                    session_id: Some(session_id),
+                    status: ReceiptStatus::Failed,
+                    result: None,
+                    error: Some(err.to_string()),
+                    updated_at: openremote_core::now_ms(),
+                });
+            }
+            map_snapshot_error(err)
+        }
+        Err(err) => {
+            if let Some(rid) = request_id {
+                app.supervisor.record_receipt(Receipt {
+                    request_id: rid,
+                    session_id: Some(session_id),
+                    status: ReceiptStatus::Failed,
+                    result: None,
+                    error: Some(err.to_string()),
+                    updated_at: openremote_core::now_ms(),
+                });
+            }
+            map_supervisor_error(err)
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ForkBody {
+    #[serde(default)]
+    request_id: Option<String>,
+    before_message_id: String,
+    #[serde(default = "default_true")]
+    exclusive: bool,
+}
+
+/// `POST /sessions/{id}/fork` - create a new local stopped chat copying the
+/// messages preceding `before_message_id` with `harness_session_ref` cleared.
+async fn fork_chat(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<ForkBody>,
+) -> Response {
+    let request_id = clean_request_id(body.request_id.as_deref());
+    if let Some(rid) = &request_id {
+        if let Some(receipt) = app.supervisor.receipt(rid) {
+            return crate::http::receipt_response(&receipt);
+        }
+    }
+    let Some(session_id) = SessionId::parse(&id) else {
+        return json_error(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    let target = body.before_message_id.trim();
+    if target.is_empty() {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "before_message_id must not be empty",
+        );
+    }
+    match app
+        .supervisor
+        .fork_chat_before_message(&session_id, target, body.exclusive)
+    {
+        Ok(forked) => {
+            let payload = json!({
+                "session": forked.session,
+                "source_session_id": session_id,
+                "before_message_id": target,
+                "exclusive": body.exclusive,
+                "copied_messages": forked.copied_messages,
+            });
+            if let Some(rid) = request_id {
+                app.supervisor.record_receipt(Receipt {
+                    request_id: rid,
+                    session_id: Some(forked.session.id),
+                    status: ReceiptStatus::Completed,
+                    result: Some(payload.clone()),
+                    error: None,
+                    updated_at: openremote_core::now_ms(),
+                });
+            }
+            (StatusCode::CREATED, Json(payload)).into_response()
+        }
+        Err(err) => {
+            if let Some(rid) = request_id {
+                app.supervisor.record_receipt(Receipt {
+                    request_id: rid,
+                    session_id: Some(session_id),
+                    status: ReceiptStatus::Failed,
+                    result: None,
+                    error: Some(err.to_string()),
+                    updated_at: openremote_core::now_ms(),
+                });
+            }
+            map_supervisor_error(err)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::fs;
+    use std::sync::Mutex as StdMutex;
+
+    use axum::body::Body;
+    use axum::http::Request;
+    use openremote_core::model::TurnSnapshot;
+    use openremote_core::{
+        ChatMessage, DeviceId, EventPayload, MessageRole, SessionStatus, Store, TurnOutcome,
+    };
+    use serde_json::Value;
+    use tower::ServiceExt;
+
+    fn run_git_sync(dir: &Path, args: &[&str]) -> String {
+        let mut cmd = std::process::Command::new("git");
+        cmd.current_dir(dir)
+            .args(args)
+            .stdin(Stdio::null())
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(openremote_harness::creation_flags());
+        }
+        let out = cmd.output().expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    fn init_repo() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        run_git_sync(tmp.path(), &["init"]);
+        run_git_sync(tmp.path(), &["config", "user.name", "Test User"]);
+        run_git_sync(tmp.path(), &["config", "user.email", "test@example.com"]);
+        run_git_sync(tmp.path(), &["config", "core.autocrlf", "false"]);
+        fs::write(
+            tmp.path().join(".gitignore"),
+            "node_modules/\ntarget/\n*.log\n",
+        )
+        .unwrap();
+        fs::write(tmp.path().join("tracked.txt"), "v1\n").unwrap();
+        fs::create_dir_all(tmp.path().join("src")).unwrap();
+        fs::write(
+            tmp.path().join("src/lib.rs"),
+            "pub fn answer() -> u32 { 42 }\n",
+        )
+        .unwrap();
+        run_git_sync(tmp.path(), &["add", "."]);
+        run_git_sync(tmp.path(), &["commit", "-m", "initial"]);
+        tmp
+    }
+
+    #[test]
+    fn ref_sanitization_rejects_traversal_and_bad_git_ref_chars() {
+        assert_eq!(
+            snapshot_ref("550e8400-e29b-41d4-a716-446655440000", "0-pre").unwrap(),
+            "refs/openremote/snapshots/550e8400-e29b-41d4-a716-446655440000/0-pre"
+        );
+        assert_eq!(
+            snapshot_ref("chat_1.a", "turn_2").unwrap(),
+            "refs/openremote/snapshots/chat_1.a/turn_2"
+        );
+
+        let bad_values = [
+            "",
+            ".",
+            "..",
+            "../heads/main",
+            "a/../b",
+            "a..b",
+            ".hidden",
+            "trailing.",
+            "-flag",
+            "flag-",
+            "foo.lock",
+            "foo.LOCK",
+            "a/b",
+            "a\\b",
+            "has space",
+            "a~1",
+            "a^2",
+            "a:b",
+            "a?b",
+            "a*b",
+            "a[0]",
+            "head@{0}",
+            "a\0b",
+            "line\nbreak",
+        ];
+        for bad in bad_values {
+            assert!(
+                sanitize_ref_component(bad, "chat_id").is_err(),
+                "expected rejection for {bad:?}"
+            );
+            assert!(
+                snapshot_ref(bad, "0").is_err(),
+                "expected snapshot_ref chat rejection for {bad:?}"
+            );
+            assert!(
+                snapshot_ref("chat-1", bad).is_err(),
+                "expected snapshot_ref turn rejection for {bad:?}"
+            );
+        }
+        let too_long = "a".repeat(MAX_REF_COMPONENT_LEN + 1);
+        assert!(sanitize_ref_component(&too_long, "chat_id").is_err());
+    }
+
+    #[test]
+    fn unsafe_repo_paths_are_rejected() {
+        for bad in [
+            "",
+            "/abs",
+            "\\abs",
+            "../escape",
+            "a/../b",
+            "./a",
+            ".git",
+            ".git/config",
+            "sub/.GIT/hooks",
+            "a\\b",
+            "a\0b",
+        ] {
+            assert!(
+                validate_relative_repo_path(bad).is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
+        assert_eq!(
+            validate_relative_repo_path("src/my file.rs").unwrap(),
+            PathBuf::from("src").join("my file.rs")
+        );
+    }
+
+    #[tokio::test]
+    async fn non_git_directory_returns_none_cleanly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let captured = capture_snapshot(tmp.path(), "chat-1", "0-pre")
+            .await
+            .unwrap();
+        assert_eq!(captured, None);
+
+        let pruned = prune_old_snapshots(tmp.path(), DEFAULT_MAX_AGE_DAYS)
+            .await
+            .unwrap();
+        assert!(pruned.pruned_refs.is_empty());
+        assert_eq!(pruned.kept, 0);
+    }
+
+    #[tokio::test]
+    async fn temp_index_is_removed_on_drop_after_success_and_error() {
+        let dir_after_ok = {
+            let temp = TempIndex::new().unwrap();
+            let dir = temp.dir.clone();
+            assert!(dir.is_dir());
+            assert!(!temp.path().exists());
+            fs::write(temp.path(), b"dummy").unwrap();
+            dir
+        };
+        assert!(!dir_after_ok.exists());
+
+        let tmp_non_repo = tempfile::tempdir().unwrap();
+        let temp = TempIndex::new().unwrap();
+        let dir_after_err = temp.dir.clone();
+        let res = capture_working_tree_with_index(tmp_non_repo.path(), temp.path()).await;
+        assert!(res.is_err());
+        drop(temp);
+        assert!(!dir_after_err.exists());
+    }
+
+    #[tokio::test]
+    async fn capture_and_revert_handle_untracked_files_and_preserve_ignored_files() {
+        let repo = init_repo();
+        let root = repo.path();
+
+        // Pre-existing ignored files and a pre-existing untracked non-ignored file.
+        fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        fs::write(
+            root.join("node_modules/pkg/index.js"),
+            "module.exports = 1;\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("target/debug")).unwrap();
+        fs::write(root.join("target/debug/bin"), "binary").unwrap();
+        fs::write(root.join("keep_untracked.txt"), "before turn\n").unwrap();
+
+        // Force-added tracked file that matches `.gitignore`.
+        fs::write(root.join("tracked.log"), "initial log\n").unwrap();
+        run_git_sync(root, &["add", "-f", "tracked.log"]);
+        run_git_sync(root, &["commit", "-m", "track force-added log"]);
+
+        // Capture pre-turn snapshot from a nested subdirectory to verify root detection.
+        let pre = capture_snapshot(&root.join("src"), "chat-abc", "0-pre")
+            .await
+            .unwrap()
+            .expect("git snapshot captured");
+        assert_eq!(pre.ref_name, "refs/openremote/snapshots/chat-abc/0-pre");
+        assert_eq!(
+            run_git_sync(root, &["rev-parse", &pre.ref_name]),
+            pre.tree_sha
+        );
+
+        // Simulate an agent turn: edit tracked, edit force-added log, delete file,
+        // create untracked non-ignored files (including spaces and nested dirs),
+        // modify ignored files, and create new ignored files inside a new dir.
+        fs::write(root.join("tracked.txt"), "agent edited\n").unwrap();
+        fs::write(root.join("tracked.log"), "agent log edit\n").unwrap();
+        fs::remove_file(root.join("src/lib.rs")).unwrap();
+        fs::write(root.join("keep_untracked.txt"), "edited untracked\n").unwrap();
+        fs::write(root.join("agent new file.txt"), "brand new\n").unwrap();
+        fs::create_dir_all(root.join("generated/nested")).unwrap();
+        fs::write(root.join("generated/nested/temp.rs"), "// temp\n").unwrap();
+        fs::create_dir_all(root.join("mixed_dir")).unwrap();
+        fs::write(root.join("mixed_dir/untracked.txt"), "remove me\n").unwrap();
+        fs::write(root.join("mixed_dir/debug.log"), "keep ignored\n").unwrap();
+        fs::write(
+            root.join("node_modules/pkg/index.js"),
+            "module.exports = 2;\n",
+        )
+        .unwrap();
+        fs::write(root.join("build.log"), "fresh log\n").unwrap();
+
+        let post = capture_snapshot(root, "chat-abc", "0-post")
+            .await
+            .unwrap()
+            .expect("post snapshot captured");
+        assert_ne!(pre.tree_sha, post.tree_sha);
+
+        // Editing an ignored file after the turn must not trigger a conflict.
+        fs::write(root.join("build.log"), "fresh log appended\n").unwrap();
+
+        let outcome = restore_snapshot(root, &pre.tree_sha, Some(&post.tree_sha), false)
+            .await
+            .unwrap();
+        let RestoreOutcome::Restored(report) = outcome else {
+            panic!("expected clean restore, got {outcome:?}");
+        };
+        assert!(!report.already_clean);
+        assert!(
+            report
+                .removed_paths
+                .contains(&"agent new file.txt".to_string())
+        );
+        assert!(
+            report
+                .removed_paths
+                .contains(&"generated/nested/temp.rs".to_string())
+        );
+        assert!(
+            report
+                .removed_paths
+                .contains(&"mixed_dir/untracked.txt".to_string())
+        );
+
+        // Tracked, force-added, deleted, and pre-existing untracked files restored.
+        assert_eq!(
+            fs::read_to_string(root.join("tracked.txt")).unwrap(),
+            "v1\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("tracked.log")).unwrap(),
+            "initial log\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("src/lib.rs")).unwrap(),
+            "pub fn answer() -> u32 { 42 }\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("keep_untracked.txt")).unwrap(),
+            "before turn\n"
+        );
+
+        // Agent-introduced untracked files and empty directories are gone.
+        assert!(!root.join("agent new file.txt").exists());
+        assert!(!root.join("generated").exists());
+        assert!(!root.join("mixed_dir/untracked.txt").exists());
+
+        // Ignored files (and the directory containing one) are preserved untouched.
+        assert_eq!(
+            fs::read_to_string(root.join("node_modules/pkg/index.js")).unwrap(),
+            "module.exports = 2;\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("target/debug/bin")).unwrap(),
+            "binary"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("build.log")).unwrap(),
+            "fresh log appended\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("mixed_dir/debug.log")).unwrap(),
+            "keep ignored\n"
+        );
+
+        // Re-running restore when already at pre-turn tree is a no-op.
+        let again = restore_snapshot(root, &pre.tree_sha, None, false)
+            .await
+            .unwrap();
+        assert!(matches!(
+            again,
+            RestoreOutcome::Restored(RestoreReport {
+                already_clean: true,
+                ..
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn real_staged_index_head_and_log_are_untouched() {
+        let repo = init_repo();
+        let root = repo.path();
+
+        // Stage one modified file and one new file in the user's real index,
+        // then make a further unstaged edit on disk.
+        fs::write(root.join("tracked.txt"), "staged version\n").unwrap();
+        fs::write(root.join("staged_new.txt"), "staged brand new\n").unwrap();
+        run_git_sync(root, &["add", "tracked.txt", "staged_new.txt"]);
+        fs::write(root.join("tracked.txt"), "unstaged working version\n").unwrap();
+        fs::write(root.join("untracked.txt"), "not staged\n").unwrap();
+
+        let index_before = fs::read(root.join(".git/index")).unwrap();
+        let cached_before = run_git_sync(root, &["diff", "--cached"]);
+        let head_before = run_git_sync(root, &["rev-parse", "HEAD"]);
+        let log_before = run_git_sync(root, &["log", "--oneline"]);
+
+        let pre = capture_snapshot(root, "chat-idx", "0-pre")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read(root.join(".git/index")).unwrap(), index_before);
+        assert_eq!(run_git_sync(root, &["diff", "--cached"]), cached_before);
+
+        // Modify working tree and restore.
+        fs::write(root.join("tracked.txt"), "agent rewrite\n").unwrap();
+        fs::write(root.join("agent_only.txt"), "drop me\n").unwrap();
+        let post = capture_snapshot(root, "chat-idx", "0-post")
+            .await
+            .unwrap()
+            .unwrap();
+        let outcome = restore_snapshot(root, &pre.tree_sha, Some(&post.tree_sha), false)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, RestoreOutcome::Restored(_)));
+
+        // Exact `.git/index` bytes, staged diff, HEAD, and git log are unchanged.
+        assert_eq!(fs::read(root.join(".git/index")).unwrap(), index_before);
+        assert_eq!(run_git_sync(root, &["diff", "--cached"]), cached_before);
+        assert_eq!(run_git_sync(root, &["rev-parse", "HEAD"]), head_before);
+        assert_eq!(run_git_sync(root, &["log", "--oneline"]), log_before);
+        // Working tree is back to the unstaged pre-turn version.
+        assert_eq!(
+            fs::read_to_string(root.join("tracked.txt")).unwrap(),
+            "unstaged working version\n"
+        );
+        assert!(!root.join("agent_only.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn dirty_after_turn_refuses_without_force_and_succeeds_with_force() {
+        let repo = init_repo();
+        let root = repo.path();
+
+        let pre = capture_snapshot(root, "chat-dirty", "0-pre")
+            .await
+            .unwrap()
+            .unwrap();
+        fs::write(root.join("tracked.txt"), "agent change\n").unwrap();
+        let post = capture_snapshot(root, "chat-dirty", "0-post")
+            .await
+            .unwrap()
+            .unwrap();
+
+        // User edits a file and adds another after the turn settled.
+        fs::write(root.join("tracked.txt"), "user follow-up edit\n").unwrap();
+        fs::write(root.join("user_note.txt"), "important\n").unwrap();
+
+        let conflict = restore_snapshot(root, &pre.tree_sha, Some(&post.tree_sha), false)
+            .await
+            .unwrap();
+        match conflict {
+            RestoreOutcome::Conflict(info) => {
+                assert_eq!(info.expected_tree_sha, post.tree_sha);
+                assert_ne!(info.current_tree_sha, post.tree_sha);
+                assert_eq!(info.modified_paths, vec!["tracked.txt", "user_note.txt"]);
+            }
+            RestoreOutcome::Restored(_) => panic!("expected dirty-after-turn conflict"),
+        }
+        // Files must still hold the user's edits after refusal.
+        assert_eq!(
+            fs::read_to_string(root.join("tracked.txt")).unwrap(),
+            "user follow-up edit\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("user_note.txt")).unwrap(),
+            "important\n"
+        );
+
+        // Passing `force = true` overrides the warning and restores cleanly.
+        let forced = restore_snapshot(root, &pre.tree_sha, Some(&post.tree_sha), true)
+            .await
+            .unwrap();
+        assert!(matches!(forced, RestoreOutcome::Restored(_)));
+        assert_eq!(
+            fs::read_to_string(root.join("tracked.txt")).unwrap(),
+            "v1\n"
+        );
+        assert!(!root.join("user_note.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn unborn_empty_repo_and_file_dir_swap_round_trip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        run_git_sync(root, &["init"]);
+
+        // Completely empty repository with unborn HEAD and autocrlf enabled,
+        // confirming snapshots preserve exact LF and CRLF bytes on restore.
+        run_git_sync(root, &["config", "core.autocrlf", "true"]);
+        let empty = capture_snapshot(root, "chat-unborn", "0-pre")
+            .await
+            .unwrap()
+            .unwrap();
+        fs::write(root.join("shape"), "i am a file\n").unwrap();
+        fs::write(root.join("windows.txt"), "line1\r\nline2\r\n").unwrap();
+        let with_file = capture_snapshot(root, "chat-unborn", "1-pre")
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Replace regular file `shape` with a directory `shape/inner.txt` and alter CRLF file.
+        fs::remove_file(root.join("shape")).unwrap();
+        fs::create_dir_all(root.join("shape")).unwrap();
+        fs::write(root.join("shape/inner.txt"), "inside dir\n").unwrap();
+        fs::write(root.join("windows.txt"), "changed\n").unwrap();
+
+        let back_to_file = restore_snapshot(root, &with_file.tree_sha, None, false)
+            .await
+            .unwrap();
+        assert!(matches!(back_to_file, RestoreOutcome::Restored(_)));
+        assert!(root.join("shape").is_file());
+        assert_eq!(
+            fs::read_to_string(root.join("shape")).unwrap(),
+            "i am a file\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("windows.txt")).unwrap(),
+            "line1\r\nline2\r\n"
+        );
+
+        // Restore all the way back to the empty tree.
+        let back_to_empty = restore_snapshot(root, &empty.tree_sha, None, false)
+            .await
+            .unwrap();
+        assert!(matches!(back_to_empty, RestoreOutcome::Restored(_)));
+        assert!(!root.join("shape").exists());
+        assert!(!root.join("windows.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn prune_old_snapshots_removes_only_stale_refs() {
+        let repo = init_repo();
+        let root = repo.path();
+
+        let old = capture_snapshot(root, "chat-old", "0-pre")
+            .await
+            .unwrap()
+            .unwrap();
+        let fresh = capture_snapshot(root, "chat-fresh", "0-pre")
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Backdate the loose ref for `chat-old` by 45 days.
+        let old_ref_path = root
+            .join(".git")
+            .join("refs")
+            .join("openremote")
+            .join("snapshots")
+            .join("chat-old")
+            .join("0-pre");
+        let stale_time = SystemTime::now() - Duration::from_secs(45 * 86_400);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&old_ref_path)
+            .unwrap()
+            .set_modified(stale_time)
+            .unwrap();
+
+        let report = prune_old_snapshots(root, DEFAULT_MAX_AGE_DAYS)
+            .await
+            .unwrap();
+        assert_eq!(report.pruned_refs, vec![old.ref_name]);
+        assert_eq!(report.kept, 1);
+        assert!(!old_ref_path.exists());
+        assert_eq!(
+            run_git_sync(root, &["rev-parse", &fresh.ref_name]),
+            fresh.tree_sha
+        );
+
+        // Pack remaining refs and prune with a future clock to verify packed ref removal.
+        run_git_sync(root, &["pack-refs", "--all"]);
+        let future = SystemTime::now() + Duration::from_secs(31 * 86_400);
+        let packed_report = prune_old_snapshots_at(root, DEFAULT_MAX_AGE_DAYS, future)
+            .await
+            .unwrap();
+        assert_eq!(packed_report.pruned_refs, vec![fresh.ref_name]);
+        assert_eq!(packed_report.kept, 0);
+        assert_eq!(run_git_sync(root, &["for-each-ref", REF_PREFIX]), "");
+    }
+
+    fn test_app(data_dir: &Path) -> Arc<App> {
+        let store = Arc::new(StdMutex::new(Store::open(data_dir.to_path_buf()).unwrap()));
+        let supervisor = crate::Supervisor::new(Arc::clone(&store), crate::HarnessRegistry::none());
+        App::assemble(
+            crate::AppOptions {
+                data_dir: data_dir.to_path_buf(),
+                token: "secret-token".into(),
+                cloud: openremote_cloud::CloudConfig::from_env(),
+            },
+            store,
+            supervisor,
+        )
+    }
+
+    async fn send_json(
+        router: axum::Router,
+        method: &str,
+        uri: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut builder = Request::builder().method(method).uri(uri);
+        if let Some(tok) = token {
+            builder = builder.header("authorization", format!("Bearer {tok}"));
+        }
+        let req = match body {
+            Some(val) => builder
+                .header("content-type", "application/json")
+                .body(Body::from(val.to_string()))
+                .unwrap(),
+            None => builder.body(Body::empty()).unwrap(),
+        };
+        let resp = router.oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, json)
+    }
+
+    fn seed_session(
+        app: &App,
+        workspace: PathBuf,
+        status: SessionStatus,
+        synced: bool,
+    ) -> SessionId {
+        let mut store = crate::supervisor::lock_recovering(&app.store);
+        let executor = if synced {
+            let dev = DeviceId::new();
+            store.set_this_device(Some(dev)).unwrap();
+            Some(dev)
+        } else {
+            None
+        };
+        let id = SessionId::new();
+        let session = Session {
+            id,
+            harness: "claude".into(),
+            app_account_id: None,
+            workspace: Some(workspace),
+            status,
+            model: Some("sonnet".into()),
+            endpoint_id: None,
+            effort: None,
+            permission_mode: None,
+            harness_session_ref: Some("native-resume-id".into()),
+            created_at: 100,
+            updated_at: 100,
+            last_error: None,
+            next_turn: 2,
+            fast: false,
+            approved_tools: Vec::new(),
+            executor,
+            title: Some("Demo chat".into()),
+            queue: Vec::new(),
+            queue_paused: false,
+            mentioned_chats: Vec::new(),
+            parent: None,
+            carry_transcript: None,
+        };
+        store
+            .append_batch(
+                id,
+                vec![
+                    EventPayload::SessionCreated { session },
+                    EventPayload::SessionStatusChanged {
+                        status: SessionStatus::Working,
+                        reason: None,
+                    },
+                    EventPayload::TurnStarted { turn: 0 },
+                    EventPayload::MessageAdded {
+                        message: ChatMessage {
+                            id: "msg-1".into(),
+                            turn: 0,
+                            role: MessageRole::User,
+                            text: "first".into(),
+                            origin: None,
+                            images: Vec::new(),
+                        },
+                    },
+                    EventPayload::MessageAdded {
+                        message: ChatMessage {
+                            id: "msg-2".into(),
+                            turn: 0,
+                            role: MessageRole::Assistant,
+                            text: "first answer".into(),
+                            origin: None,
+                            images: Vec::new(),
+                        },
+                    },
+                    EventPayload::TurnCompleted {
+                        turn: 0,
+                        outcome: "success".into(),
+                        coarse: TurnOutcome::Completed,
+                    },
+                    EventPayload::SessionStatusChanged {
+                        status: SessionStatus::Working,
+                        reason: None,
+                    },
+                    EventPayload::TurnStarted { turn: 1 },
+                    EventPayload::MessageAdded {
+                        message: ChatMessage {
+                            id: "msg-3".into(),
+                            turn: 1,
+                            role: MessageRole::User,
+                            text: "second".into(),
+                            origin: None,
+                            images: Vec::new(),
+                        },
+                    },
+                    EventPayload::TurnCompleted {
+                        turn: 1,
+                        outcome: "success".into(),
+                        coarse: TurnOutcome::Completed,
+                    },
+                    EventPayload::SessionStatusChanged {
+                        status,
+                        reason: None,
+                    },
+                ],
+            )
+            .unwrap();
+        id
+    }
+
+    #[tokio::test]
+    async fn http_routes_list_revert_fork_and_stay_unreachable_from_peers() {
+        let data = tempfile::tempdir().unwrap();
+        let repo = init_repo();
+        let root = repo.path();
+        let app = test_app(data.path());
+        let sid = seed_session(&app, root.to_path_buf(), SessionStatus::Stopped, false);
+
+        // Capture turn 1 pre and post snapshots.
+        let pre = capture_snapshot(root, &sid.to_string(), "1-pre")
+            .await
+            .unwrap()
+            .unwrap();
+        fs::write(root.join("tracked.txt"), "turn 1 edit\n").unwrap();
+        fs::write(root.join("turn1_new.txt"), "added in turn 1\n").unwrap();
+        let post = capture_snapshot(root, &sid.to_string(), "1-post")
+            .await
+            .unwrap()
+            .unwrap();
+        {
+            let mut store = crate::supervisor::lock_recovering(&app.store);
+            store
+                .record_pre_turn_snapshot(TurnSnapshot {
+                    session_id: sid,
+                    turn: 1,
+                    repo_root: pre.repo_root.clone(),
+                    pre_turn_tree_sha: pre.tree_sha.clone(),
+                    pre_turn_ref: Some(pre.ref_name.clone()),
+                    post_turn_tree_sha: None,
+                    post_turn_ref: None,
+                    created_at: 1000,
+                    completed_at: None,
+                    turn_start_seq: Some(6),
+                })
+                .unwrap();
+            store
+                .record_post_turn_snapshot(
+                    &sid,
+                    1,
+                    post.tree_sha.clone(),
+                    Some(post.ref_name),
+                    1100,
+                )
+                .unwrap();
+        }
+
+        let router = crate::http::router(Arc::clone(&app));
+
+        // Unauthenticated requests are refused.
+        let (status, _) = send_json(
+            router.clone(),
+            "GET",
+            &format!("/sessions/{sid}/snapshots"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        // GET snapshots returns the recorded entry.
+        let (status, body) = send_json(
+            router.clone(),
+            "GET",
+            &format!("/sessions/{sid}/snapshots"),
+            Some("secret-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["snapshots"].as_array().unwrap().len(), 1);
+        assert_eq!(body["snapshots"][0]["turn"], 1);
+        assert_eq!(body["snapshots"][0]["pre_turn_tree_sha"], pre.tree_sha);
+
+        // Peer router must not expose any of the three local routes.
+        let peer = crate::http::peer_router(Arc::clone(&app));
+        for (method, path) in [
+            ("GET", format!("/sessions/{sid}/snapshots")),
+            ("POST", format!("/sessions/{sid}/turns/1/revert")),
+            ("POST", format!("/sessions/{sid}/fork")),
+        ] {
+            let (p_status, _) = send_json(peer.clone(), method, &path, None, Some(json!({}))).await;
+            assert!(
+                matches!(p_status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
+                "peer reached {method} {path} with {p_status}"
+            );
+        }
+
+        // Fork before `msg-3` leaves original chat untouched and clears resume ref.
+        let (status, forked) = send_json(
+            router.clone(),
+            "POST",
+            &format!("/sessions/{sid}/fork"),
+            Some("secret-token"),
+            Some(json!({
+                "request_id": "fork-req-1",
+                "before_message_id": "msg-3",
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{forked}");
+        assert_eq!(forked["copied_messages"], 2);
+        assert_eq!(forked["exclusive"], true);
+        assert!(forked["session"].get("harness_session_ref").is_none());
+        let forked_id = SessionId::parse(forked["session"]["id"].as_str().unwrap()).unwrap();
+        assert_ne!(forked_id, sid);
+
+        // Replaying the same request_id returns the stored receipt without creating a second fork.
+        let (replay_status, replay_body) = send_json(
+            router.clone(),
+            "POST",
+            &format!("/sessions/{sid}/fork"),
+            Some("secret-token"),
+            Some(json!({
+                "request_id": "fork-req-1",
+                "before_message_id": "msg-3",
+            })),
+        )
+        .await;
+        assert_eq!(replay_status, StatusCode::OK);
+        assert_eq!(
+            replay_body["result"]["session"]["id"],
+            forked_id.to_string()
+        );
+
+        // Edit file after turn -> revert without force returns 409 with modified_paths.
+        fs::write(root.join("tracked.txt"), "manual user edit\n").unwrap();
+        let (status, conflict) = send_json(
+            router.clone(),
+            "POST",
+            &format!("/sessions/{sid}/turns/1/revert"),
+            Some("secret-token"),
+            Some(json!({ "mode": "files_only" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+        assert_eq!(conflict["code"], "dirty_since_turn");
+        assert_eq!(conflict["modified_paths"], json!(["tracked.txt"]));
+
+        // `files_only` with `force: true` restores files while preserving transcript.
+        let (status, reverted) = send_json(
+            router.clone(),
+            "POST",
+            &format!("/sessions/{sid}/turns/1/revert"),
+            Some("secret-token"),
+            Some(json!({ "mode": "files_only", "force": true })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{reverted}");
+        assert_eq!(reverted["reverted"], true);
+        assert_eq!(reverted["rewound"], false);
+        assert_eq!(
+            fs::read_to_string(root.join("tracked.txt")).unwrap(),
+            "v1\n"
+        );
+        assert!(!root.join("turn1_new.txt").exists());
+        assert_eq!(
+            crate::supervisor::lock_recovering(&app.store)
+                .session(&sid)
+                .unwrap()
+                .next_turn,
+            2
+        );
+
+        // `files_and_rewind` with `force: true` rewinds the transcript before turn 1.
+        let (status, rewound) = send_json(
+            router.clone(),
+            "POST",
+            &format!("/sessions/{sid}/turns/1/revert"),
+            Some("secret-token"),
+            Some(json!({ "mode": "files_and_rewind", "force": true })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{rewound}");
+        assert_eq!(rewound["rewound"], true);
+        assert_eq!(rewound["removed_events"], 5);
+        assert_eq!(rewound["session"]["next_turn"], 1);
+        assert!(rewound["session"].get("harness_session_ref").is_none());
+
+        // Active Working chat refuses revert with 409.
+        let working_id = seed_session(&app, root.to_path_buf(), SessionStatus::Working, false);
+        let (status, _) = send_json(
+            router.clone(),
+            "POST",
+            &format!("/sessions/{working_id}/turns/1/revert"),
+            Some("secret-token"),
+            Some(json!({ "mode": "files_only", "force": true })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+
+        // Synced chat refuses `files_and_rewind` with 409.
+        let synced_id = seed_session(&app, root.to_path_buf(), SessionStatus::Stopped, true);
+        let (status, _) = send_json(
+            router.clone(),
+            "POST",
+            &format!("/sessions/{synced_id}/turns/1/revert"),
+            Some("secret-token"),
+            Some(json!({ "mode": "files_and_rewind", "force": true })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+
+        // Inclusive fork via HTTP keeps the target message too.
+        let (status, inc_fork) = send_json(
+            router.clone(),
+            "POST",
+            &format!("/sessions/{synced_id}/fork"),
+            Some("secret-token"),
+            Some(json!({ "before_message_id": "msg-3", "exclusive": false })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{inc_fork}");
+        assert_eq!(inc_fork["copied_messages"], 3);
+        assert_eq!(inc_fork["exclusive"], false);
+        assert!(inc_fork["session"].get("executor").is_none());
+
+        // Validation and not-found edge cases.
+        let (status, _) = send_json(
+            router.clone(),
+            "GET",
+            "/sessions/not-a-uuid/snapshots",
+            Some("secret-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let missing_id = SessionId::new();
+        let (status, _) = send_json(
+            router.clone(),
+            "GET",
+            &format!("/sessions/{missing_id}/snapshots"),
+            Some("secret-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, _) = send_json(
+            router.clone(),
+            "POST",
+            &format!("/sessions/{sid}/turns/not-a-number/revert"),
+            Some("secret-token"),
+            Some(json!({ "mode": "files_only" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, _) = send_json(
+            router.clone(),
+            "POST",
+            &format!("/sessions/{sid}/turns/99/revert"),
+            Some("secret-token"),
+            Some(json!({ "mode": "files_only" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, _) = send_json(
+            router.clone(),
+            "POST",
+            &format!("/sessions/{sid}/fork"),
+            Some("secret-token"),
+            Some(json!({ "before_message_id": "   " })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, _) = send_json(
+            router,
+            "POST",
+            &format!("/sessions/{sid}/fork"),
+            Some("secret-token"),
+            Some(json!({ "before_message_id": "does-not-exist" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+}

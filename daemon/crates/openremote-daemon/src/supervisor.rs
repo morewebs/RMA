@@ -116,6 +116,22 @@ impl Drop for Moving {
     }
 }
 
+/// Chats currently restoring a working-tree snapshot. Prevents two concurrent
+/// reverts on the same chat from racing over files or transcript truncation.
+fn reverting_chats() -> &'static StdMutex<std::collections::HashSet<SessionId>> {
+    static REVERTING: std::sync::OnceLock<StdMutex<std::collections::HashSet<SessionId>>> =
+        std::sync::OnceLock::new();
+    REVERTING.get_or_init(Default::default)
+}
+
+struct Reverting(SessionId);
+
+impl Drop for Reverting {
+    fn drop(&mut self) {
+        lock_recovering(reverting_chats()).remove(&self.0);
+    }
+}
+
 /// Moving needs a quiet chat: a turn in flight would be cut off mid-work.
 /// `live` is whether the harness is up. A chat "starting" with its harness up
 /// is only waiting for its first message (claude, grok and agy name their
@@ -2009,6 +2025,7 @@ impl Supervisor {
                 reason: None,
             });
         }
+        self.capture_post_turn_for_payloads(id, &payloads).await;
         self.emit_all(id, payloads)?;
         drop(order);
         self.drain_queue(id).await
@@ -2131,7 +2148,11 @@ impl Supervisor {
         let turn = if steering {
             self.current_turn(id)
         } else {
-            self.with_store(|s| s.bump_turn(id))?
+            let turn_start_seq = self.with_store(|s| s.next_seq(id));
+            let turn = self.with_store(|s| s.bump_turn(id))?;
+            self.capture_pre_turn_snapshot(id, turn, turn_start_seq)
+                .await;
+            turn
         };
         let message = EventPayload::MessageAdded {
             message: openremote_core::ChatMessage {
@@ -2275,6 +2296,7 @@ impl Supervisor {
                     reason: Some(e.to_string()),
                 });
             }
+            self.capture_post_turn_for_payloads(id, &payloads).await;
             self.emit_all(id, payloads)?;
             // A harness whose spawn failed while its files are gone
             // also ends its slot (lazy eviction's print-mode path).
@@ -2620,6 +2642,7 @@ impl Supervisor {
             }
         }
         payloads.extend(self.open_turn_boundary_with(id, TurnOutcome::Interrupted));
+        self.capture_post_turn_for_payloads(id, &payloads).await;
         let _ = self.emit_all(id, payloads);
         let _ = self.with_store(|s| s.retire_pending(id));
         true
@@ -3634,6 +3657,7 @@ impl Supervisor {
                 if failed && !steering {
                     payloads.extend(self.hold_payload(id));
                 }
+                self.capture_post_turn_snapshot(id, turn).await;
                 self.emit_all(id, payloads)?;
             }
             DriverEvent::ContextUsed { used, window } => {
@@ -3729,6 +3753,7 @@ impl Supervisor {
                 }
             });
         }
+        self.capture_post_turn_for_payloads(id, &payloads).await;
         self.emit_all(id, payloads)?;
         let retired = self.with_store(|s| s.retire_pending(id))?;
         if retired > 0 {
@@ -3802,6 +3827,234 @@ impl Supervisor {
                 .map(|s| s.next_turn.saturating_sub(1))
                 .unwrap_or(0)
         })
+    }
+
+    // ---- per-turn shadow snapshots and local chat fork ----
+
+    /// Best-effort pre-turn shadow tree capture for chats bound to an explicit
+    /// git workspace. Project-less chats (home directory) are skipped so we
+    /// never snapshot an entire user profile. Failures are logged and never
+    /// fail the turn.
+    async fn capture_pre_turn_snapshot(&self, id: &SessionId, turn: u64, turn_start_seq: u64) {
+        let workspace =
+            self.with_store(|s| s.session(id).ok().and_then(|sess| sess.workspace.clone()));
+        let Some(workspace) = workspace else {
+            return;
+        };
+        let chat_key = id.to_string();
+        let turn_key = format!("{turn}-pre");
+        match tokio::time::timeout(
+            crate::snapshots::CAPTURE_TIMEOUT,
+            crate::snapshots::capture_snapshot(&workspace, &chat_key, &turn_key),
+        )
+        .await
+        {
+            Ok(Ok(Some(captured))) => {
+                let record = openremote_core::model::TurnSnapshot {
+                    session_id: *id,
+                    turn,
+                    repo_root: captured.repo_root,
+                    pre_turn_tree_sha: captured.tree_sha,
+                    pre_turn_ref: Some(captured.ref_name),
+                    post_turn_tree_sha: None,
+                    post_turn_ref: None,
+                    created_at: now_ms(),
+                    completed_at: None,
+                    turn_start_seq: Some(turn_start_seq),
+                };
+                if let Err(err) = self.with_store(|s| s.record_pre_turn_snapshot(record)) {
+                    eprintln!(
+                        "session {id}: failed to save pre-turn snapshot for turn {turn}: {err}"
+                    );
+                }
+            }
+            Ok(Ok(None)) => {}
+            Ok(Err(err)) => {
+                eprintln!("session {id}: pre-turn snapshot skipped for turn {turn}: {err}");
+            }
+            Err(_) => {
+                eprintln!("session {id}: pre-turn snapshot timed out for turn {turn}");
+            }
+        }
+    }
+
+    /// Best-effort post-turn shadow tree capture when a pre-turn snapshot was
+    /// recorded for `(id, turn)` and has not been finalized yet.
+    async fn capture_post_turn_snapshot(&self, id: &SessionId, turn: u64) {
+        let repo_root = self.with_store(|s| {
+            s.turn_snapshot(id, turn)
+                .ok()
+                .filter(|snap| snap.post_turn_tree_sha.is_none())
+                .map(|snap| snap.repo_root)
+        });
+        let Some(repo_root) = repo_root else {
+            return;
+        };
+        let chat_key = id.to_string();
+        let turn_key = format!("{turn}-post");
+        match tokio::time::timeout(
+            crate::snapshots::CAPTURE_TIMEOUT,
+            crate::snapshots::capture_snapshot_in_repo(&repo_root, &chat_key, &turn_key),
+        )
+        .await
+        {
+            Ok(Ok(captured)) => {
+                if let Err(err) = self.with_store(|s| {
+                    s.record_post_turn_snapshot(
+                        id,
+                        turn,
+                        captured.tree_sha,
+                        Some(captured.ref_name),
+                        now_ms(),
+                    )
+                }) {
+                    eprintln!(
+                        "session {id}: failed to save post-turn snapshot for turn {turn}: {err}"
+                    );
+                }
+            }
+            Ok(Err(err)) => {
+                eprintln!("session {id}: post-turn snapshot skipped for turn {turn}: {err}");
+            }
+            Err(_) => {
+                eprintln!("session {id}: post-turn snapshot timed out for turn {turn}");
+            }
+        }
+    }
+
+    async fn capture_post_turn_for_payloads(&self, id: &SessionId, payloads: &[EventPayload]) {
+        for payload in payloads {
+            if let EventPayload::TurnCompleted { turn, .. } = payload {
+                self.capture_post_turn_snapshot(id, *turn).await;
+            }
+        }
+    }
+
+    /// Recorded per-turn git snapshots for a chat on this device.
+    pub fn turn_snapshots(
+        &self,
+        id: &SessionId,
+    ) -> Result<Vec<openremote_core::model::TurnSnapshot>, SupervisorError> {
+        self.with_store(|s| s.turn_snapshots(id))
+            .map_err(store_error)
+    }
+
+    /// One recorded turn snapshot for a chat on this device.
+    pub fn turn_snapshot(
+        &self,
+        id: &SessionId,
+        turn: u64,
+    ) -> Result<openremote_core::model::TurnSnapshot, SupervisorError> {
+        self.with_store(|s| s.turn_snapshot(id, turn))
+            .map_err(store_error)
+    }
+
+    /// Restore the working tree to a turn's pre-turn shadow snapshot and, when
+    /// `mode` is [`crate::snapshots::RevertMode::FilesAndRewind`], stop any
+    /// idle harness process and truncate the local chat's transcript before
+    /// that turn.
+    pub async fn revert_turn(
+        self: &Arc<Self>,
+        id: &SessionId,
+        turn: u64,
+        mode: crate::snapshots::RevertMode,
+        force: bool,
+    ) -> Result<crate::snapshots::RevertOutcome, SupervisorError> {
+        self.ensure_here(id)?;
+        refuse_moving(id)?;
+        let _reverting = {
+            let mut active = lock_recovering(reverting_chats());
+            if !active.insert(*id) {
+                return Err(SupervisorError::Conflict(
+                    "a revert is already in progress for this chat".into(),
+                ));
+            }
+            Reverting(*id)
+        };
+        let session = self.session(id)?;
+        let live = self.entry(id).await.is_ok();
+        if matches!(
+            session.status,
+            SessionStatus::Working | SessionStatus::Waiting
+        ) || (session.status == SessionStatus::Starting && !live)
+        {
+            return Err(SupervisorError::Conflict(
+                "a turn is running in this chat - wait for it to finish, or stop it, before reverting"
+                    .into(),
+            ));
+        }
+        if mode == crate::snapshots::RevertMode::FilesAndRewind && session.executor.is_some() {
+            return Err(SupervisorError::Conflict(
+                "cannot rewind a synced chat's transcript - use files_only or fork the chat instead"
+                    .into(),
+            ));
+        }
+        let snapshot = self.turn_snapshot(id, turn)?;
+        let outcome = match crate::snapshots::restore_snapshot(
+            &snapshot.repo_root,
+            &snapshot.pre_turn_tree_sha,
+            snapshot.post_turn_tree_sha.as_deref(),
+            force,
+        )
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(err) => return Ok(crate::snapshots::RevertOutcome::SnapshotError(err)),
+        };
+        match outcome {
+            crate::snapshots::RestoreOutcome::Conflict(conflict) => {
+                Ok(crate::snapshots::RevertOutcome::Conflict(conflict))
+            }
+            crate::snapshots::RestoreOutcome::Restored(report) => {
+                if mode == crate::snapshots::RevertMode::FilesAndRewind {
+                    if self.entry(id).await.is_ok() {
+                        match self.stop(id).await {
+                            Ok(_) | Err(SupervisorError::NotFound(_)) => {}
+                            Err(err) => return Err(err),
+                        }
+                    }
+                    let (rewound_session, removed_events) = self
+                        .with_store(|s| s.rewind_session_before_turn(id, turn))
+                        .map_err(store_error)?;
+                    self.forget_prompt_note(id);
+                    forget_live_settings(id);
+                    Ok(crate::snapshots::RevertOutcome::Reverted {
+                        report,
+                        session: Box::new(rewound_session),
+                        rewound: true,
+                        removed_events,
+                    })
+                } else {
+                    Ok(crate::snapshots::RevertOutcome::Reverted {
+                        report,
+                        session: Box::new(self.session(id)?),
+                        rewound: false,
+                        removed_events: 0,
+                    })
+                }
+            }
+        }
+    }
+
+    /// Fork an existing chat before `before_message_id` into a new local
+    /// stopped chat in the same workspace with `harness_session_ref` cleared.
+    pub fn fork_chat_before_message(
+        &self,
+        id: &SessionId,
+        before_message_id: &str,
+        exclusive: bool,
+    ) -> Result<openremote_core::store::ForkedSession, SupervisorError> {
+        let forked = self
+            .with_store(|s| s.fork_chat_before_message(id, before_message_id, exclusive))
+            .map_err(store_error)?;
+        if let Ok(events) = self.with_store(|s| s.events_after(&forked.session.id, None)) {
+            for event in &events {
+                if let Ok(raw) = serde_json::to_string(event) {
+                    let _ = self.events.send(raw);
+                }
+            }
+        }
+        Ok(forked)
     }
 }
 

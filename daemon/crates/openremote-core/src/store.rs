@@ -38,7 +38,7 @@ use crate::model::{
     AutomationRule, AutomationRun, AutomationRunStatus, Decision, DecisionState,
     GlobalPluginRecord, InstalledPlugin, Machine, MachineStatus, MarketplaceRecord, McpServerEntry,
     MessageRole, ModelEndpoint, Project, Receipt, ReceiptStatus, Session, SessionStatus,
-    TurnOutcome,
+    TurnOutcome, TurnSnapshot,
 };
 
 pub const RULE_ALREADY_RUNNING: &str = "this rule already has a run in progress";
@@ -83,6 +83,13 @@ pub struct SessionSummary {
 pub struct ReplicaAppend {
     pub appended: usize,
     pub head: u64,
+}
+
+/// Outcome of forking a chat into a new local chat before a target message.
+#[derive(Clone, Debug)]
+pub struct ForkedSession {
+    pub session: Session,
+    pub copied_messages: usize,
 }
 
 /// Just a line's sequence number: enough to follow a log's continuity
@@ -156,6 +163,11 @@ struct State {
     /// chat lives, so its browser tools are never taken from it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     browser_used: BTreeSet<SessionId>,
+    /// Local git tree snapshots captured around each turn of a chat.
+    /// Never replicated over Cloud: the git objects exist only in the
+    /// repository on this computer.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    turn_snapshots: BTreeMap<SessionId, Vec<TurnSnapshot>>,
 }
 
 pub struct Store {
@@ -1739,6 +1751,262 @@ impl Store {
         self.state.browser_used.contains(session_id)
     }
 
+    // ---- per-turn shadow snapshots and chat fork ----
+
+    /// Store (or replace) the pre-turn git tree snapshot for `(session_id, turn)`.
+    pub fn record_pre_turn_snapshot(&mut self, snapshot: TurnSnapshot) -> Result<(), StoreError> {
+        let session_id = snapshot.session_id;
+        if !self.state.sessions.contains_key(&session_id) {
+            return Err(StoreError::NotFound(format!("session {session_id}")));
+        }
+        let entries = self.state.turn_snapshots.entry(session_id).or_default();
+        if let Some(existing) = entries.iter_mut().find(|s| s.turn == snapshot.turn) {
+            *existing = snapshot;
+        } else {
+            entries.push(snapshot);
+            entries.sort_by_key(|s| s.turn);
+        }
+        self.persist()
+    }
+
+    /// Attach the post-turn git tree SHA once a turn settles.
+    pub fn record_post_turn_snapshot(
+        &mut self,
+        session_id: &SessionId,
+        turn: u64,
+        post_turn_tree_sha: String,
+        post_turn_ref: Option<String>,
+        completed_at: i64,
+    ) -> Result<(), StoreError> {
+        let Some(entries) = self.state.turn_snapshots.get_mut(session_id) else {
+            return Err(StoreError::NotFound(format!(
+                "snapshot for session {session_id} turn {turn}"
+            )));
+        };
+        let Some(entry) = entries.iter_mut().find(|s| s.turn == turn) else {
+            return Err(StoreError::NotFound(format!(
+                "snapshot for session {session_id} turn {turn}"
+            )));
+        };
+        entry.post_turn_tree_sha = Some(post_turn_tree_sha);
+        entry.post_turn_ref = post_turn_ref;
+        entry.completed_at = Some(completed_at);
+        self.persist()
+    }
+
+    /// All recorded turn snapshots for `session_id`, ordered by turn ascending.
+    pub fn turn_snapshots(&self, session_id: &SessionId) -> Result<Vec<TurnSnapshot>, StoreError> {
+        self.session(session_id)?;
+        Ok(self
+            .state
+            .turn_snapshots
+            .get(session_id)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    /// The snapshot recorded for a single turn of `session_id`.
+    pub fn turn_snapshot(
+        &self,
+        session_id: &SessionId,
+        turn: u64,
+    ) -> Result<TurnSnapshot, StoreError> {
+        self.session(session_id)?;
+        self.state
+            .turn_snapshots
+            .get(session_id)
+            .and_then(|list| list.iter().find(|s| s.turn == turn))
+            .cloned()
+            .ok_or_else(|| {
+                StoreError::NotFound(format!("snapshot for session {session_id} turn {turn}"))
+            })
+    }
+
+    /// Rewind a local (non-synced) chat's transcript to immediately before `turn`.
+    ///
+    /// Synced chats keep an append-only event log replicated by sequence number,
+    /// so in-place truncation is refused for them. Rewinding clears
+    /// `harness_session_ref` and sets `carry_transcript` so the next resume
+    /// opens a fresh harness conversation with the remaining history as context.
+    pub fn rewind_session_before_turn(
+        &mut self,
+        session_id: &SessionId,
+        turn: u64,
+    ) -> Result<(Session, usize), StoreError> {
+        let session = self.session(session_id)?.clone();
+        if !self.executes_here(&session) {
+            return Err(StoreError::Conflict(format!(
+                "chat {session_id} runs on another device"
+            )));
+        }
+        if session.executor.is_some() {
+            return Err(StoreError::Conflict(
+                "cannot rewind a synced chat's transcript - use files_only or fork the chat instead"
+                    .into(),
+            ));
+        }
+        let events = self.events_after(session_id, None)?;
+        let snapshot_seq = self
+            .state
+            .turn_snapshots
+            .get(session_id)
+            .and_then(|list| list.iter().find(|s| s.turn == turn))
+            .and_then(|s| s.turn_start_seq);
+        let cut_seq = find_turn_cut_seq(&events, turn, snapshot_seq)
+            .ok_or_else(|| StoreError::NotFound(format!("turn {turn} in session {session_id}")))?;
+        // Always keep `session.created` at seq 0 so the log stays replayable.
+        let cut_seq = cut_seq.max(1);
+        let kept: Vec<&Event> = events.iter().filter(|e| e.seq < cut_seq).collect();
+        let removed_events = events.len().saturating_sub(kept.len());
+
+        let mut lines = String::new();
+        for event in &kept {
+            lines.push_str(
+                &serde_json::to_string(event).map_err(|e| StoreError::BadState(e.to_string()))?,
+            );
+            lines.push('\n');
+        }
+        let log_dir = self.dir.join("sessions").join(session_id.to_string());
+        fs::create_dir_all(&log_dir)?;
+        crate::fsx::write_private(&log_dir.join("events.jsonl"), lines.as_bytes())?;
+
+        let new_next_seq = kept.last().map_or(0, |e| e.seq + 1);
+        self.state.next_seq.insert(*session_id, new_next_seq);
+        self.state
+            .decisions
+            .retain(|_, d| !(d.session_id == *session_id && d.turn >= turn));
+        if let Some(entries) = self.state.turn_snapshots.get_mut(session_id) {
+            entries.retain(|s| s.turn < turn);
+            if entries.is_empty() {
+                self.state.turn_snapshots.remove(session_id);
+            }
+        }
+        let updated = {
+            let entry = self
+                .state
+                .sessions
+                .get_mut(session_id)
+                .ok_or_else(|| StoreError::NotFound(format!("session {session_id}")))?;
+            entry.status = SessionStatus::Stopped;
+            entry.last_error = None;
+            entry.harness_session_ref = None;
+            entry.carry_transcript = Some(new_next_seq);
+            entry.next_turn = entry.next_turn.min(turn);
+            entry.queue.clear();
+            entry.queue_paused = false;
+            entry.approved_tools.clear();
+            entry.updated_at = crate::now_ms();
+            entry.clone()
+        };
+        self.persist()?;
+        Ok((updated, removed_events))
+    }
+
+    /// Fork `source_id` into a brand-new local stopped chat containing only the
+    /// messages before `before_message_id` (strictly preceding when `exclusive`
+    /// is true, or including the target message when `exclusive` is false).
+    ///
+    /// The original chat is never modified. The fork keeps the same workspace
+    /// and model preferences, clears `harness_session_ref` so it never resumes
+    /// the source harness conversation, stays local (`executor = None`), and
+    /// sets `carry_transcript` so resuming opens a fresh harness conversation
+    /// seeded with the copied messages.
+    pub fn fork_chat_before_message(
+        &mut self,
+        source_id: &SessionId,
+        before_message_id: &str,
+        exclusive: bool,
+    ) -> Result<ForkedSession, StoreError> {
+        let source = self.session(source_id)?.clone();
+        let events = self.events_after(source_id, None)?;
+        let target_seq = events
+            .iter()
+            .find_map(|event| match &event.payload {
+                EventPayload::MessageAdded { message } if message.id == before_message_id => {
+                    Some(event.seq)
+                }
+                _ => None,
+            })
+            .ok_or_else(|| {
+                StoreError::NotFound(format!(
+                    "message {before_message_id} in session {source_id}"
+                ))
+            })?;
+
+        let copied: Vec<crate::model::ChatMessage> = events
+            .into_iter()
+            .filter(|event| {
+                if exclusive {
+                    event.seq < target_seq
+                } else {
+                    event.seq <= target_seq
+                }
+            })
+            .filter_map(|event| match event.payload {
+                EventPayload::MessageAdded { message } => Some(message),
+                _ => None,
+            })
+            .collect();
+
+        let new_id = SessionId::new();
+        // Retain ownership of any attached pictures referenced by copied
+        // messages so deleting the source chat cannot orphan the fork's blobs.
+        for message in &copied {
+            for image in &message.images {
+                if let Ok(Some((mime, bytes))) = self.blobs.get(&image.blob) {
+                    let _ = self.blobs.put(&image.blob, &mime, &bytes, new_id);
+                }
+            }
+        }
+
+        let now = crate::now_ms();
+        let copied_messages = copied.len();
+        let next_turn = copied
+            .iter()
+            .map(|message| message.turn.saturating_add(1))
+            .max()
+            .unwrap_or(0);
+        let carry_seq = 1_u64.saturating_add(copied_messages as u64);
+        let title = source.title.as_deref().map(|t| format!("{t} (fork)"));
+        let forked = Session {
+            id: new_id,
+            harness: source.harness,
+            app_account_id: source.app_account_id,
+            workspace: source.workspace,
+            status: SessionStatus::Stopped,
+            model: source.model,
+            endpoint_id: source.endpoint_id,
+            effort: source.effort,
+            permission_mode: source.permission_mode,
+            harness_session_ref: None,
+            created_at: now,
+            updated_at: now,
+            last_error: None,
+            next_turn,
+            fast: source.fast,
+            approved_tools: Vec::new(),
+            executor: None,
+            title,
+            queue: Vec::new(),
+            queue_paused: false,
+            mentioned_chats: Vec::new(),
+            parent: None,
+            carry_transcript: Some(carry_seq),
+        };
+
+        let mut payloads = Vec::with_capacity(1 + copied_messages);
+        payloads.push(EventPayload::SessionCreated { session: forked });
+        for message in copied {
+            payloads.push(EventPayload::MessageAdded { message });
+        }
+        self.append_batch(new_id, payloads)?;
+        let session = self.session(&new_id)?.clone();
+        Ok(ForkedSession {
+            session,
+            copied_messages,
+        })
+    }
+
     /// Append one event; see `append_batch`.
     pub fn append(
         &mut self,
@@ -2021,6 +2289,7 @@ impl Store {
         self.state.sessions.remove(session_id);
         self.state.next_seq.remove(session_id);
         self.state.browser_used.remove(session_id);
+        self.state.turn_snapshots.remove(session_id);
         self.state
             .decisions
             .retain(|_, d| d.session_id != *session_id);
@@ -2228,6 +2497,38 @@ impl Store {
         crate::fsx::write_private(&self.dir.join("state.json"), json.as_bytes())?;
         Ok(())
     }
+}
+
+/// Locate the first event seq that belongs to `turn` so rewinding cuts the
+/// turn's opening `working` transition along with `turn.started`.
+fn find_turn_cut_seq(events: &[Event], turn: u64, snapshot_seq: Option<u64>) -> Option<u64> {
+    if let Some(idx) = events
+        .iter()
+        .position(|e| matches!(e.payload, EventPayload::TurnStarted { turn: t } if t == turn))
+    {
+        if idx > 0 {
+            let prev = &events[idx - 1];
+            if prev.seq > 0
+                && matches!(
+                    prev.payload,
+                    EventPayload::SessionStatusChanged {
+                        status: SessionStatus::Working,
+                        ..
+                    }
+                )
+            {
+                return Some(prev.seq);
+            }
+        }
+        return Some(events[idx].seq);
+    }
+    if let Some(seq) = snapshot_seq {
+        return Some(seq);
+    }
+    events.iter().find_map(|e| match &e.payload {
+        EventPayload::MessageAdded { message } if message.turn >= turn => Some(e.seq),
+        _ => None,
+    })
 }
 
 #[cfg(test)]
@@ -3925,5 +4226,305 @@ mod tests {
 
     fn normalize_endpoint_models_path_override(raw: &str) -> String {
         crate::model::normalize_endpoint_models_path(raw).unwrap()
+    }
+
+    fn chat_message(id: &str, turn: u64, role: MessageRole, text: &str) -> crate::ChatMessage {
+        crate::ChatMessage {
+            id: id.into(),
+            turn,
+            role,
+            text: text.into(),
+            origin: None,
+            images: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn turn_snapshots_persist_and_clear_on_tombstone() {
+        let dir = tempdir();
+        let mut store = Store::open(dir.clone()).unwrap();
+        let device = DeviceId::new();
+        store.set_this_device(Some(device)).unwrap();
+        let mut s = session();
+        s.executor = Some(device);
+        let sid = s.id;
+        store
+            .append(sid, EventPayload::SessionCreated { session: s })
+            .unwrap();
+
+        let snap1 = TurnSnapshot {
+            session_id: sid,
+            turn: 1,
+            repo_root: dir.clone(),
+            pre_turn_tree_sha: "1111111111111111111111111111111111111111".into(),
+            pre_turn_ref: Some(format!("refs/openremote/snapshots/{sid}/1-pre")),
+            post_turn_tree_sha: None,
+            post_turn_ref: None,
+            created_at: 200,
+            completed_at: None,
+            turn_start_seq: Some(4),
+        };
+        let snap0 = TurnSnapshot {
+            session_id: sid,
+            turn: 0,
+            repo_root: dir.clone(),
+            pre_turn_tree_sha: "0000000000000000000000000000000000000000".into(),
+            pre_turn_ref: Some(format!("refs/openremote/snapshots/{sid}/0-pre")),
+            post_turn_tree_sha: None,
+            post_turn_ref: None,
+            created_at: 100,
+            completed_at: None,
+            turn_start_seq: Some(1),
+        };
+        store.record_pre_turn_snapshot(snap1).unwrap();
+        store.record_pre_turn_snapshot(snap0).unwrap();
+        store
+            .record_post_turn_snapshot(
+                &sid,
+                0,
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+                Some(format!("refs/openremote/snapshots/{sid}/0-post")),
+                150,
+            )
+            .unwrap();
+        drop(store);
+
+        let mut reopened = Store::open(dir).unwrap();
+        let list = reopened.turn_snapshots(&sid).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].turn, 0);
+        assert_eq!(
+            list[0].post_turn_tree_sha.as_deref(),
+            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        );
+        assert_eq!(list[0].completed_at, Some(150));
+        assert_eq!(list[1].turn, 1);
+        assert_eq!(list[1].post_turn_tree_sha, None);
+
+        reopened
+            .tombstone(
+                sid,
+                Tombstone {
+                    at: 300,
+                    by: device,
+                },
+            )
+            .unwrap();
+        assert!(reopened.turn_snapshots(&sid).is_err());
+    }
+
+    #[test]
+    fn fork_before_message_keeps_only_preceding_messages_and_clears_resume_ref() {
+        let dir = tempdir();
+        let mut store = Store::open(dir).unwrap();
+        let device = DeviceId::new();
+        store.set_this_device(Some(device)).unwrap();
+        let mut src = session();
+        src.harness_session_ref = Some("native-thread-42".into());
+        src.executor = Some(device);
+        src.model = Some("sonnet".into());
+        src.effort = Some("high".into());
+        src.next_turn = 2;
+        src.title = Some("Initial task".into());
+        let src_id = src.id;
+
+        let sha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        store
+            .blobs()
+            .put(sha, "image/png", b"png-data", src_id)
+            .unwrap();
+        let mut m1 = chat_message("m1", 0, MessageRole::User, "first prompt");
+        m1.images.push(crate::ImageRef {
+            blob: sha.into(),
+            mime: "image/png".into(),
+        });
+        let m2 = chat_message("m2", 0, MessageRole::Assistant, "first reply");
+        let m3 = chat_message("m3", 1, MessageRole::User, "second prompt");
+        let m4 = chat_message("m4", 1, MessageRole::Assistant, "second reply");
+
+        store
+            .append_batch(
+                src_id,
+                vec![
+                    EventPayload::SessionCreated { session: src },
+                    EventPayload::TurnStarted { turn: 0 },
+                    EventPayload::MessageAdded { message: m1 },
+                    EventPayload::MessageAdded { message: m2 },
+                    EventPayload::TurnCompleted {
+                        turn: 0,
+                        outcome: "success".into(),
+                        coarse: TurnOutcome::Completed,
+                    },
+                    EventPayload::TurnStarted { turn: 1 },
+                    EventPayload::MessageAdded { message: m3 },
+                    EventPayload::MessageAdded { message: m4 },
+                ],
+            )
+            .unwrap();
+        let orig_head = store.head(&src_id);
+        let orig_updated = store.session(&src_id).unwrap().updated_at;
+
+        // Default exclusive fork before m3 copies strictly m1 and m2.
+        let forked = store.fork_chat_before_message(&src_id, "m3", true).unwrap();
+        assert_ne!(forked.session.id, src_id);
+        assert_eq!(forked.copied_messages, 2);
+        assert_eq!(forked.session.harness_session_ref, None);
+        assert_eq!(forked.session.executor, None);
+        assert_eq!(forked.session.status, SessionStatus::Stopped);
+        assert_eq!(
+            forked.session.workspace,
+            store.session(&src_id).unwrap().workspace
+        );
+        assert_eq!(forked.session.model.as_deref(), Some("sonnet"));
+        assert_eq!(forked.session.effort.as_deref(), Some("high"));
+        assert_eq!(forked.session.next_turn, 1);
+        assert_eq!(forked.session.carry_transcript, Some(3));
+        assert_eq!(forked.session.title.as_deref(), Some("Initial task (fork)"));
+        assert!(store.blobs().held_by(sha, forked.session.id));
+
+        let forked_msgs: Vec<String> = store
+            .events_after(&forked.session.id, None)
+            .unwrap()
+            .into_iter()
+            .filter_map(|e| match e.payload {
+                EventPayload::MessageAdded { message } => Some(message.id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(forked_msgs, vec!["m1", "m2"]);
+
+        // Inclusive fork includes the target message itself.
+        let inclusive = store
+            .fork_chat_before_message(&src_id, "m3", false)
+            .unwrap();
+        assert_eq!(inclusive.copied_messages, 3);
+        assert_eq!(inclusive.session.next_turn, 2);
+        let inc_msgs: Vec<String> = store
+            .events_after(&inclusive.session.id, None)
+            .unwrap()
+            .into_iter()
+            .filter_map(|e| match e.payload {
+                EventPayload::MessageAdded { message } => Some(message.id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(inc_msgs, vec!["m1", "m2", "m3"]);
+
+        // Forking before the very first message yields zero copied messages.
+        let empty = store.fork_chat_before_message(&src_id, "m1", true).unwrap();
+        assert_eq!(empty.copied_messages, 0);
+        assert_eq!(empty.session.next_turn, 0);
+        assert_eq!(empty.session.carry_transcript, Some(1));
+
+        // Unknown message returns NotFound.
+        assert!(matches!(
+            store.fork_chat_before_message(&src_id, "missing", true),
+            Err(StoreError::NotFound(_))
+        ));
+
+        // Original session is untouched.
+        let orig = store.session(&src_id).unwrap();
+        assert_eq!(
+            orig.harness_session_ref.as_deref(),
+            Some("native-thread-42")
+        );
+        assert_eq!(orig.executor, Some(device));
+        assert_eq!(orig.updated_at, orig_updated);
+        assert_eq!(store.head(&src_id), orig_head);
+    }
+
+    #[test]
+    fn rewind_before_turn_truncates_local_log_and_refuses_synced_chat() {
+        let dir = tempdir();
+        let mut store = Store::open(dir.clone()).unwrap();
+        let mut s = session();
+        s.harness_session_ref = Some("thread-1".into());
+        s.next_turn = 2;
+        s.status = SessionStatus::Idle;
+        let sid = s.id;
+        let mut d1 = decision(&s);
+        d1.turn = 1;
+        store
+            .append_batch(
+                sid,
+                vec![
+                    EventPayload::SessionCreated { session: s },
+                    EventPayload::SessionStatusChanged {
+                        status: SessionStatus::Working,
+                        reason: None,
+                    },
+                    EventPayload::TurnStarted { turn: 0 },
+                    EventPayload::MessageAdded {
+                        message: chat_message("m0", 0, MessageRole::User, "turn 0"),
+                    },
+                    EventPayload::TurnCompleted {
+                        turn: 0,
+                        outcome: "success".into(),
+                        coarse: TurnOutcome::Completed,
+                    },
+                    EventPayload::SessionStatusChanged {
+                        status: SessionStatus::Idle,
+                        reason: None,
+                    },
+                    EventPayload::SessionStatusChanged {
+                        status: SessionStatus::Working,
+                        reason: None,
+                    },
+                    EventPayload::TurnStarted { turn: 1 },
+                    EventPayload::MessageAdded {
+                        message: chat_message("m1", 1, MessageRole::User, "turn 1"),
+                    },
+                    EventPayload::DecisionRequested { decision: d1 },
+                ],
+            )
+            .unwrap();
+        for t in 0..=1 {
+            store
+                .record_pre_turn_snapshot(TurnSnapshot {
+                    session_id: sid,
+                    turn: t,
+                    repo_root: dir.clone(),
+                    pre_turn_tree_sha: format!("{t}").repeat(40),
+                    pre_turn_ref: None,
+                    post_turn_tree_sha: None,
+                    post_turn_ref: None,
+                    created_at: 100 + t as i64,
+                    completed_at: None,
+                    turn_start_seq: Some(if t == 0 { 1 } else { 6 }),
+                })
+                .unwrap();
+        }
+
+        let (rewound, removed) = store.rewind_session_before_turn(&sid, 1).unwrap();
+        assert_eq!(removed, 4);
+        assert_eq!(rewound.next_turn, 1);
+        assert_eq!(rewound.harness_session_ref, None);
+        assert_eq!(rewound.carry_transcript, Some(6));
+        assert_eq!(rewound.status, SessionStatus::Stopped);
+        assert_eq!(store.head(&sid), 6);
+        assert!(store.decisions(&sid).is_empty());
+        assert_eq!(store.turn_snapshots(&sid).unwrap().len(), 1);
+        assert_eq!(store.turn_snapshots(&sid).unwrap()[0].turn, 0);
+        drop(store);
+
+        // Log reopens cleanly with contiguous sequence numbers.
+        let mut reopened = Store::open(dir).unwrap();
+        let events = reopened.events_after(&sid, None).unwrap();
+        assert_eq!(events.len(), 6);
+        assert_eq!(events.last().unwrap().seq, 5);
+
+        // Synced chats refuse in-place rewind to preserve log monotonicity.
+        let device = DeviceId::new();
+        reopened.set_this_device(Some(device)).unwrap();
+        let mut synced = session();
+        synced.executor = Some(device);
+        let synced_id = synced.id;
+        reopened
+            .append(synced_id, EventPayload::SessionCreated { session: synced })
+            .unwrap();
+        assert!(matches!(
+            reopened.rewind_session_before_turn(&synced_id, 0),
+            Err(StoreError::Conflict(_))
+        ));
     }
 }
