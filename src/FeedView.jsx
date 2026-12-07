@@ -1,11 +1,10 @@
-// Daily Shipping Feed view: chronological stream (`Today`, `Yesterday`, ISO
-// dates) aggregating shipped chats with commits/PRs, completed automation
+// Daily Shipping Feed view: clean chronological stream (`Today`, `Yesterday`,
+// ISO dates) aggregating shipped chats with commits/PRs, completed automation
 // runs, and settled board tasks, filterable by project, App, kind, and search.
 
 import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   ArrowSquareOut,
-  CalendarBlank,
   CaretDown,
   ChatText,
   CheckCircle,
@@ -35,12 +34,6 @@ import {
   saveFeedFilterPrefs,
 } from './feed.js'
 import './teleport-feed.css'
-
-const KIND_LABELS = {
-  chat: 'Chat',
-  automation: 'Automation',
-  task: 'Settled task',
-}
 
 export default function FeedView({
   items = null,
@@ -138,63 +131,21 @@ export default function FeedView({
   const selectedAppName =
     activeAppId === 'all' ? 'All Apps' : harnessLabel(activeAppId) || activeAppId
 
+  const hasFilters = kind !== 'all' || activeProjectId !== 'all' || activeAppId !== 'all' || Boolean(query.trim())
+
   return (
     <div className="tf-page">
       <div className="tf-wrap">
         <header className="tf-head">
-          <div>
-            <h1>Daily Shipping Feed</h1>
-            <p>
-              Chronological log of shipped chats, commits, pull requests, automation runs, and
-              settled board tasks.
-            </p>
-          </div>
-          <span className="tf-stat">
-            {filtered.length} of {allItems.length} shipped
-          </span>
-        </header>
-
-        {storageWarning && (
-          <p className="tf-notice" role="status">
-            Could not save feed filters to local storage.
-          </p>
-        )}
-        {error && (
-          <p className="tf-error" role="alert">
-            {error}
-          </p>
-        )}
-
-        <div className="tf-toolbar">
-          <label className="tf-search">
-            <MagnifyingGlass size={14} aria-hidden="true" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault()
-                  if (query) setQuery('')
-                  else e.currentTarget.blur()
-                }
-              }}
-              placeholder="Search shipped work, commits, PRs..."
-              aria-label="Search shipped work"
-              spellCheck={false}
-            />
-            {query && (
-              <button
-                type="button"
-                className="tf-search-clear"
-                onClick={() => setQuery('')}
-                aria-label="Clear feed search"
-              >
-                <X size={12} weight="bold" />
-              </button>
+          <div className="tf-head-title">
+            <h1>Activity feed</h1>
+            {allItems.length > 0 && (
+              <span className="tf-stat">
+                {filtered.length}
+                {filtered.length !== allItems.length ? ` / ${allItems.length}` : ''}
+              </span>
             )}
-          </label>
-
+          </div>
           <div className="tf-pills" role="group" aria-label="Filter by activity type">
             {FEED_KINDS.map((entry) => (
               <button
@@ -208,81 +159,140 @@ export default function FeedView({
               </button>
             ))}
           </div>
+        </header>
 
-          <div className="tf-picker-anchor">
-            <button
-              ref={projectBtnRef}
-              type="button"
-              className={`tf-btn tf-btn--sm${activeProjectId !== 'all' ? ' is-on' : ''}`}
-              aria-haspopup="listbox"
-              aria-expanded={openPicker === 'project'}
-              data-picker="feed-project"
-              onClick={() => setOpenPicker(openPicker === 'project' ? null : 'project')}
-            >
-              <FolderSimple size={12} aria-hidden="true" />
-              <span className={activeProjectId !== 'all' ? 'pv' : undefined}>
-                {selectedProjectName}
-              </span>
-              <CaretDown size={11} aria-hidden="true" />
-            </button>
-            {openPicker === 'project' && (
-              <PickerMenu
-                label="project"
-                searchPlaceholder="Filter projects..."
-                items={projectPickerItems}
-                selectedId={activeProjectId}
-                opener={projectBtnRef.current}
-                onChoose={(id) => {
-                  commitPrefs({ projectId: id })
-                  setOpenPicker(null)
+        {storageWarning && (
+          <p className="tf-notice" role="status">
+            Could not save feed filters to local storage.
+          </p>
+        )}
+        {error && (
+          <p className="tf-error" role="alert">
+            {error}
+          </p>
+        )}
+
+        {allItems.length > 0 && (
+          <div className="tf-toolbar">
+            <label className="tf-search">
+              <MagnifyingGlass size={14} aria-hidden="true" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    if (query) setQuery('')
+                    else e.currentTarget.blur()
+                  }
                 }}
-                onClose={() => setOpenPicker(null)}
+                placeholder="Search shipped work..."
+                aria-label="Search shipped work"
+                spellCheck={false}
               />
+              {query && (
+                <button
+                  type="button"
+                  className="tf-search-clear"
+                  onClick={() => setQuery('')}
+                  aria-label="Clear feed search"
+                >
+                  <X size={12} weight="bold" />
+                </button>
+              )}
+            </label>
+
+            {projects.length > 0 && (
+              <div className="tf-picker-anchor">
+                <button
+                  ref={projectBtnRef}
+                  type="button"
+                  className={`tf-btn tf-btn--sm${activeProjectId !== 'all' ? ' is-on' : ''}`}
+                  aria-haspopup="listbox"
+                  aria-expanded={openPicker === 'project'}
+                  data-picker="feed-project"
+                  onClick={() => setOpenPicker(openPicker === 'project' ? null : 'project')}
+                >
+                  <FolderSimple size={12} aria-hidden="true" />
+                  <span className={activeProjectId !== 'all' ? 'pv' : undefined}>
+                    {selectedProjectName}
+                  </span>
+                  <CaretDown size={11} aria-hidden="true" />
+                </button>
+                {openPicker === 'project' && (
+                  <PickerMenu
+                    label="project"
+                    searchPlaceholder="Filter projects..."
+                    items={projectPickerItems}
+                    selectedId={activeProjectId}
+                    opener={projectBtnRef.current}
+                    onChoose={(id) => {
+                      commitPrefs({ projectId: id })
+                      setOpenPicker(null)
+                    }}
+                    onClose={() => setOpenPicker(null)}
+                  />
+                )}
+              </div>
+            )}
+
+            {apps.length > 0 && (
+              <div className="tf-picker-anchor">
+                <button
+                  ref={appBtnRef}
+                  type="button"
+                  className={`tf-btn tf-btn--sm${activeAppId !== 'all' ? ' is-on' : ''}`}
+                  aria-haspopup="listbox"
+                  aria-expanded={openPicker === 'app'}
+                  data-picker="feed-app"
+                  onClick={() => setOpenPicker(openPicker === 'app' ? null : 'app')}
+                >
+                  <SlidersHorizontal size={12} aria-hidden="true" />
+                  <span>{selectedAppName}</span>
+                  <CaretDown size={11} aria-hidden="true" />
+                </button>
+                {openPicker === 'app' && (
+                  <PickerMenu
+                    label="App"
+                    searchPlaceholder="Filter Apps..."
+                    items={appPickerItems}
+                    selectedId={activeAppId}
+                    opener={appBtnRef.current}
+                    renderIcon={(item) =>
+                      item.id !== 'all' ? <HarnessMark harness={item.id} size={13} /> : null
+                    }
+                    onChoose={(id) => {
+                      commitPrefs({ appId: id })
+                      setOpenPicker(null)
+                    }}
+                    onClose={() => setOpenPicker(null)}
+                  />
+                )}
+              </div>
             )}
           </div>
-
-          <div className="tf-picker-anchor">
-            <button
-              ref={appBtnRef}
-              type="button"
-              className={`tf-btn tf-btn--sm${activeAppId !== 'all' ? ' is-on' : ''}`}
-              aria-haspopup="listbox"
-              aria-expanded={openPicker === 'app'}
-              data-picker="feed-app"
-              onClick={() => setOpenPicker(openPicker === 'app' ? null : 'app')}
-            >
-              <SlidersHorizontal size={12} aria-hidden="true" />
-              <span>{selectedAppName}</span>
-              <CaretDown size={11} aria-hidden="true" />
-            </button>
-            {openPicker === 'app' && (
-              <PickerMenu
-                label="App"
-                searchPlaceholder="Filter Apps..."
-                items={appPickerItems}
-                selectedId={activeAppId}
-                opener={appBtnRef.current}
-                renderIcon={(item) =>
-                  item.id !== 'all' ? <HarnessMark harness={item.id} size={13} /> : null
-                }
-                onChoose={(id) => {
-                  commitPrefs({ appId: id })
-                  setOpenPicker(null)
-                }}
-                onClose={() => setOpenPicker(null)}
-              />
-            )}
-          </div>
-        </div>
+        )}
 
         {groups.length === 0 ? (
           <section className="tf-empty">
-            <CalendarBlank size={20} aria-hidden="true" />
             <p>
               {allItems.length === 0
-                ? 'Nothing shipped yet. Completed chats with commits or PRs, finished automations, and settled tasks appear here by day.'
+                ? 'Nothing shipped yet. Completed chats with commits or PRs, finished automations, and settled tasks show up here.'
                 : 'No shipped items match the active filters.'}
             </p>
+            {hasFilters && (
+              <button
+                type="button"
+                className="tf-btn tf-btn--sm"
+                onClick={() => {
+                  setQuery('')
+                  commitPrefs({ kind: 'all', projectId: 'all', appId: 'all' })
+                }}
+              >
+                Clear filters
+              </button>
+            )}
           </section>
         ) : (
           <div className="tf-days">
@@ -290,9 +300,7 @@ export default function FeedView({
               <section key={group.dateKey} className="tf-day" aria-label={group.label}>
                 <header className="tf-day-head">
                   <h2>{group.label}</h2>
-                  <span className="tf-stat">
-                    {group.items.length} {group.items.length === 1 ? 'item' : 'items'}
-                  </span>
+                  <span className="tf-stat">{group.items.length}</span>
                 </header>
 
                 <ul className="tf-feed-list">
@@ -304,55 +312,46 @@ export default function FeedView({
                     )
                     return (
                       <li key={item.id} className="tf-feed-item">
+                        <span className={`tf-kind-icon is-kind-${item.kind}`} aria-hidden="true">
+                          {item.kind === 'automation' ? (
+                            <ClockCounterClockwise size={14} />
+                          ) : item.kind === 'task' ? (
+                            <CheckCircle size={14} />
+                          ) : (
+                            <ChatText size={14} />
+                          )}
+                        </span>
+
                         <div className="tf-feed-main">
+                          <div className="tf-feed-title pv">{item.title}</div>
+                          {item.summary && <p className="tf-feed-summary pv">{item.summary}</p>}
                           <div className="tf-meta-row">
-                            <span className={`tf-chip is-kind-${item.kind}`}>
-                              {item.kind === 'automation' ? (
-                                <ClockCounterClockwise size={11} aria-hidden="true" />
-                              ) : item.kind === 'task' ? (
-                                <CheckCircle size={11} aria-hidden="true" />
-                              ) : (
-                                <ChatText size={11} aria-hidden="true" />
-                              )}
-                              {KIND_LABELS[item.kind] ?? 'Item'}
+                            <span className="tf-time tf-mono">
+                              {formatFeedClock(item.completedAt)}
                             </span>
                             {item.appId && (
-                              <span className="tf-chip">
+                              <span className="tf-meta-inline">
                                 <HarnessMark harness={item.appId} size={12} />
                                 {harnessLabel(item.appId) || item.appName || item.appId}
                               </span>
                             )}
                             {item.projectName && (
-                              <span className="tf-chip pv">{item.projectName}</span>
+                              <span className="tf-meta-inline pv">{item.projectName}</span>
                             )}
-                            <span className="tf-time tf-mono">
-                              {formatFeedClock(item.completedAt)}
-                            </span>
+                            {item.commits.slice(0, 2).map((commit, idx) => (
+                              <span
+                                key={`${commit.sha}-${idx}`}
+                                className="tf-meta-inline tf-mono pv"
+                                title={commit.message || commit.sha}
+                              >
+                                <GitCommit size={11} aria-hidden="true" />
+                                {commit.sha || 'commit'}
+                              </span>
+                            ))}
+                            {item.commits.length > 2 && (
+                              <span className="tf-hint">+{item.commits.length - 2} commits</span>
+                            )}
                           </div>
-
-                          <div className="tf-feed-title pv">{item.title}</div>
-                          {item.summary && <p className="tf-feed-summary pv">{item.summary}</p>}
-
-                          {item.commits.length > 0 && (
-                            <div className="tf-meta-row">
-                              {item.commits.slice(0, 4).map((commit, idx) => (
-                                <span
-                                  key={`${commit.sha}-${idx}`}
-                                  className="tf-chip tf-mono pv"
-                                  title={commit.message || commit.sha}
-                                >
-                                  <GitCommit size={11} aria-hidden="true" />
-                                  {commit.sha || 'commit'}
-                                  {commit.message ? ` ${commit.message}` : ''}
-                                </span>
-                              ))}
-                              {item.commits.length > 4 && (
-                                <span className="tf-hint">
-                                  +{item.commits.length - 4} more commits
-                                </span>
-                              )}
-                            </div>
-                          )}
                         </div>
 
                         <div className="tf-feed-actions">
@@ -374,16 +373,16 @@ export default function FeedView({
                               onClick={() => handleJump(onOpenDiff, item)}
                             >
                               <GitDiff size={12} aria-hidden="true" />
-                              View diff
+                              Diff
                             </button>
                           )}
                           {canOpenChat && (
                             <button
                               type="button"
-                              className="tf-btn tf-btn--primary tf-btn--sm"
+                              className="tf-btn tf-btn--sm"
                               onClick={() => handleJump(onOpenChat, item)}
                             >
-                              Open chat
+                              Open
                             </button>
                           )}
                         </div>

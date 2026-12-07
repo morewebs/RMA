@@ -5,15 +5,27 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{DecisionId, MachineId, ProjectId, RuleId, SessionId};
 
-/// A permission word the harness's CLI takes, with a human label.
+/// Canonical OpenRemote permission mode ids exposed across every App.
+pub const PERMISSION_MANUAL: &str = "manual";
+pub const PERMISSION_ACCEPT_EDITS: &str = "accept_edits";
+pub const PERMISSION_PLAN: &str = "plan";
+pub const PERMISSION_AUTO: &str = "auto";
+pub const PERMISSION_BYPASS: &str = "bypass_permissions";
+
+/// A permission mode exposed in OpenRemote's pickers, with label and optional
+/// short description.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
 pub struct PermissionWord {
-    /// The CLI flag the harness takes (e.g. `acceptEdits`, `dontAsk`).
+    /// Mode identifier sent on the wire (e.g. `manual`, `accept_edits`, `plan`,
+    /// `auto`, `bypass_permissions`, or a plugin manifest word).
     #[serde(rename = "w")]
     pub word: String,
-    /// A human label shown in pickers instead of the raw flag.
+    /// Human label shown in pickers.
     #[serde(rename = "l")]
     pub label: String,
+    /// Short description shown below the label in pickers.
+    #[serde(rename = "d", default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 impl PermissionWord {
@@ -22,7 +34,75 @@ impl PermissionWord {
         Self {
             word: word.into(),
             label: label.into(),
+            description: None,
         }
+    }
+
+    #[must_use]
+    pub fn described(word: &str, label: &str, description: &str) -> Self {
+        Self {
+            word: word.into(),
+            label: label.into(),
+            description: Some(description.into()),
+        }
+    }
+}
+
+/// The canonical OpenRemote permission modes in display order.
+/// Apps with an AI-reviewed Auto mode (per-command risk review) include `Auto`.
+#[must_use]
+pub fn canonical_permission_modes(include_auto: bool) -> Vec<PermissionWord> {
+    let mut modes = vec![
+        PermissionWord::described(
+            PERMISSION_MANUAL,
+            "Manual",
+            "Always ask before making changes",
+        ),
+        PermissionWord::described(
+            PERMISSION_ACCEPT_EDITS,
+            "Accept edits",
+            "Automatically accept all file edits",
+        ),
+        PermissionWord::described(
+            PERMISSION_PLAN,
+            "Plan",
+            "Create a plan before making changes",
+        ),
+    ];
+    if include_auto {
+        modes.push(PermissionWord::described(
+            PERMISSION_AUTO,
+            "Auto",
+            "Let AI review permissions per command",
+        ));
+    }
+    modes.push(PermissionWord::described(
+        PERMISSION_BYPASS,
+        "Bypass permissions",
+        "Accepts all permissions",
+    ));
+    modes
+}
+
+/// Translate any canonical or native App permission word into its canonical
+/// OpenRemote permission id. Returns `None` for unrecognized custom words.
+#[must_use]
+pub fn normalize_canonical_permission(word: &str) -> Option<&'static str> {
+    match word.trim().to_ascii_lowercase().as_str() {
+        "manual" | "default" | "untrusted" | "on-failure" | "on_failure" | "ask" | "ask-first"
+        | "ask_first" | "ask_for_approval" => Some(PERMISSION_MANUAL),
+        "accept_edits" | "accept-edits" | "acceptedits" | "apply_edits" | "apply-edits"
+        | "on-request" | "on_request" => Some(PERMISSION_ACCEPT_EDITS),
+        "plan" | "plan_only" | "plan-only" | "read-only" | "read_only" | "readonly" => {
+            Some(PERMISSION_PLAN)
+        }
+        "auto" | "auto_review" | "auto-review" | "auto-approve" | "auto_approve" => {
+            Some(PERMISSION_AUTO)
+        }
+        "bypass_permissions" | "bypass-permissions" | "bypasspermissions" | "bypass" | "never"
+        | "dontask" | "dont_ask" | "dont-ask" | "full_access" | "full-access"
+        | "danger-full-access" | "yolo" => Some(PERMISSION_BYPASS),
+        _ => None,
     }
 }
 
@@ -1462,5 +1542,73 @@ mod plugin_tests {
         let encoded = serde_json::to_value(&full).unwrap();
         let decoded: TurnSnapshot = serde_json::from_value(encoded).unwrap();
         assert_eq!(decoded, full);
+    }
+
+    #[test]
+    fn canonical_permission_modes_and_normalizer_cover_all_five_modes() {
+        let base = canonical_permission_modes(false);
+        assert_eq!(
+            base.iter()
+                .map(|m| (m.word.as_str(), m.label.as_str(), m.description.as_deref()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("manual", "Manual", Some("Always ask before making changes")),
+                (
+                    "accept_edits",
+                    "Accept edits",
+                    Some("Automatically accept all file edits")
+                ),
+                ("plan", "Plan", Some("Create a plan before making changes")),
+                (
+                    "bypass_permissions",
+                    "Bypass permissions",
+                    Some("Accepts all permissions")
+                ),
+            ]
+        );
+        let with_auto = canonical_permission_modes(true);
+        assert_eq!(with_auto.len(), 5);
+        assert_eq!(with_auto[3].word, "auto");
+        assert_eq!(with_auto[3].label, "Auto");
+        assert_eq!(
+            with_auto[3].description.as_deref(),
+            Some("Let AI review permissions per command")
+        );
+
+        assert_eq!(normalize_canonical_permission("default"), Some("manual"));
+        assert_eq!(normalize_canonical_permission("untrusted"), Some("manual"));
+        assert_eq!(
+            normalize_canonical_permission("acceptEdits"),
+            Some("accept_edits")
+        );
+        assert_eq!(
+            normalize_canonical_permission("accept-edits"),
+            Some("accept_edits")
+        );
+        assert_eq!(
+            normalize_canonical_permission("on-request"),
+            Some("accept_edits")
+        );
+        assert_eq!(normalize_canonical_permission("plan"), Some("plan"));
+        assert_eq!(normalize_canonical_permission("auto"), Some("auto"));
+        assert_eq!(normalize_canonical_permission("auto_review"), Some("auto"));
+        assert_eq!(
+            normalize_canonical_permission("bypassPermissions"),
+            Some("bypass_permissions")
+        );
+        assert_eq!(
+            normalize_canonical_permission("never"),
+            Some("bypass_permissions")
+        );
+        assert_eq!(
+            normalize_canonical_permission("dontAsk"),
+            Some("bypass_permissions")
+        );
+        assert_eq!(normalize_canonical_permission("unknown_custom"), None);
+
+        // Old wire shape without "d" still deserializes cleanly.
+        let legacy: PermissionWord =
+            serde_json::from_value(serde_json::json!({"w": "ask", "l": "Ask first"})).unwrap();
+        assert_eq!(legacy, PermissionWord::new("ask", "Ask first"));
     }
 }

@@ -208,8 +208,20 @@ fn build_args(
         push_word(&mut args, "--model", model)?;
     }
     if let Some(mode) = &opts.permission_mode {
-        // Antigravity's own execution-mode words.
-        push_word(&mut args, "--mode", mode)?;
+        // Translate OpenRemote's canonical permission modes into Antigravity's
+        // CLI flags while still accepting native mode words verbatim.
+        match mode.as_str() {
+            "manual" | "default" => {}
+            "accept_edits" | "acceptEdits" | "accept-edits" => {
+                push_word(&mut args, "--mode", "accept-edits")?;
+            }
+            "plan" => push_word(&mut args, "--mode", "plan")?,
+            "auto" => push_word(&mut args, "--mode", "auto")?,
+            "bypass_permissions" | "bypassPermissions" => {
+                args.push("--dangerously-skip-permissions".into());
+            }
+            other => push_word(&mut args, "--mode", other)?,
+        }
     }
     if let Some(conversation) = conversation {
         push_word(&mut args, "--conversation", conversation)?;
@@ -671,5 +683,33 @@ mod tests {
         assert!(build_args(&opts(Some("--dangerously-skip-permissions"), None), None).is_err());
         assert!(build_args(&opts(None, Some("-x")), None).is_err());
         assert!(build_args(&opts(None, None), Some("--dangerously-skip-permissions")).is_err());
+    }
+
+    #[test]
+    fn canonical_permission_modes_translate_to_agy_flags() {
+        let words_for = |mode: &str| -> Vec<String> {
+            build_args(&opts(None, Some(mode)), None)
+                .expect("args build")
+                .into_iter()
+                .map(|w| w.to_string_lossy().into_owned())
+                .collect()
+        };
+        let manual = words_for("manual");
+        assert!(!manual.iter().any(|w| w == "--mode"));
+        assert!(!manual.iter().any(|w| w == "--dangerously-skip-permissions"));
+
+        for (canonical, expected_mode) in [
+            ("accept_edits", "accept-edits"),
+            ("plan", "plan"),
+            ("auto", "auto"),
+        ] {
+            let words = words_for(canonical);
+            let pos = words.iter().position(|w| w == "--mode").expect("--mode");
+            assert_eq!(words[pos + 1], expected_mode, "{canonical} -> {words:?}");
+        }
+
+        let bypass = words_for("bypass_permissions");
+        assert!(bypass.iter().any(|w| w == "--dangerously-skip-permissions"));
+        assert!(!bypass.iter().any(|w| w == "--mode"));
     }
 }

@@ -1,9 +1,7 @@
-// Bot configuration modal in the shared `dv-modal` family:
-//   - Identity & SOUL.md (App picker, approval policy, schedules, SOUL.md)
-//   - MEMORY.md (memory_mode toggle + pre-write snapshot Undo history drawer)
-//   - Connectors (7 typed configs using OS keychain reference ids only)
-//   - Who can ask (fail-closed per-connector ACL allowlists + live tester)
-//   - Import (secret-stripping Orca / PandaCode / OpenClaw / Markdown preview)
+// Bot configuration modal in the shared `dv-modal` family with progressive
+// disclosure: essential fields upfront (Name, App, Approval policy,
+// Instructions), with advanced metadata, schedules, memory history, connectors,
+// fail-closed access rules, and secret-stripping import cleanly tucked away.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -13,14 +11,18 @@ import {
   FileText,
   FolderOpen,
   Lock,
+  SquaresFour,
   Plugs,
   Plus,
+  PencilSimple,
   ShieldCheck,
   TrashSimple,
   UploadSimple,
   Warning,
   X,
 } from '@phosphor-icons/react'
+import BotFace from './BotFace.jsx'
+import { BOT_FACES, botFace, faceAvatar, isFaceAvatar } from './bot-faces.js'
 import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
 import { HarnessMark } from './brand-marks.jsx'
@@ -48,7 +50,9 @@ import {
   removeOwnerIdentity,
   requiresExternalExposureWarning,
   restoreMemorySnapshot,
+  slugifyBotId,
   undoMemory,
+  uniqueBotId,
   upsertConnectorAcl,
   validateBotId,
   validateConnector,
@@ -62,10 +66,10 @@ import { useBack } from './use-back.js'
 import './devices.css'
 
 const TABS = [
-  { id: 'soul', label: 'SOUL.md', Icon: FileText },
-  { id: 'memory', label: 'MEMORY.md', Icon: Brain },
+  { id: 'soul', label: 'General', Icon: FileText },
+  { id: 'memory', label: 'Memory', Icon: Brain },
   { id: 'connectors', label: 'Connectors', Icon: Plugs },
-  { id: 'acl', label: 'Who can ask', Icon: Lock },
+  { id: 'acl', label: 'Access', Icon: Lock },
   { id: 'import', label: 'Import', Icon: UploadSimple },
 ]
 
@@ -82,6 +86,8 @@ export default function BotEditorModal({
   initialBot,
   initialTab = 'soul',
   isNew = false,
+  templateName = null,
+  onBrowseTemplates = null,
   existingIds = [],
   harnesses = [],
   availableApps = [],
@@ -102,6 +108,8 @@ export default function BotEditorModal({
   const [tab, setTab] = useState(initialTab)
   const [draft, setDraft] = useState(() => (initialBot ? cloneBundle(initialBot) : null))
   const [originalMemory, setOriginalMemory] = useState(() => initialBot?.memory_md ?? '')
+  const [facePickerOpen, setFacePickerOpen] = useState(false)
+  const [customIdentity, setCustomIdentity] = useState(false)
   const [picker, setPicker] = useState(null)
   const [error, setError] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -122,6 +130,8 @@ export default function BotEditorModal({
     if (!open || !initialBot) return
     setDraft(cloneBundle(initialBot))
     setOriginalMemory(initialBot.memory_md ?? '')
+    setCustomIdentity(false)
+    setFacePickerOpen(false)
     setTab(initialTab || 'soul')
     setPicker(null)
     setError(null)
@@ -131,7 +141,6 @@ export default function BotEditorModal({
     setImportPreview(null)
   }, [open, initialBot, initialTab])
 
-  // Keep Escape handling strictly inside the shared dialog layer stack.
   useBack(open, onClose)
   useDialog(panelRef, onClose, { open, esc: !picker })
 
@@ -164,9 +173,32 @@ export default function BotEditorModal({
 
   if (!open || !draft) return null
 
+  const creating = isNew && initialTab !== 'import'
+  const fromTemplate = creating && Boolean(templateName)
+  const mayBrowseTemplates = creating && !fromTemplate && onBrowseTemplates &&
+    JSON.stringify(draft) === JSON.stringify(initialBot)
+  const chosenFace = botFace(draft.config.id, draft.config.avatar)
+  const draftAppName = harnessLabel(draft.config.harness_id, harnesses) || draft.config.harness_id
+  const dialogTitle = creating ? 'Create a bot' : isNew ? 'Import bot' : `Configure ${draft.config.name}`
+
   const updateConfig = (patch) => {
     setError(null)
     setDraft({ ...draft, config: { ...draft.config, ...patch } })
+  }
+
+  const handleNameChange = (nextName) => {
+    setError(null)
+    if (isNew && !customIdentity) {
+      const slug = slugifyBotId(nextName || 'new-bot')
+      const nextId = uniqueBotId(slug, existingIds)
+      updateConfig({
+        name: nextName,
+        id: nextId,
+        handle: slug,
+      })
+      return
+    }
+    updateConfig({ name: nextName })
   }
 
   const updateConnectors = (nextList) => {
@@ -185,6 +217,7 @@ export default function BotEditorModal({
   }
 
   const handleSave = async () => {
+    if (saving) return
     const id = String(draft.config.id ?? '').trim()
     const idErr = validateBotId(id)
     if (idErr) {
@@ -218,7 +251,6 @@ export default function BotEditorModal({
       return
     }
 
-    // Record a pre-write snapshot inside MEMORY.history whenever MEMORY.md changed.
     let prepared = {
       ...draft,
       config: {
@@ -268,7 +300,6 @@ export default function BotEditorModal({
     const loaded = []
     for (const file of picked) {
       const relativePath = file.webkitRelativePath || file.name
-      // Avoid reading binary or oversized files into memory; previewBotImport still reports them.
       let content = ''
       if (file.size <= 2 * 1024 * 1024) {
         try {
@@ -337,34 +368,29 @@ export default function BotEditorModal({
         className="dv-modal bt-modal"
         role="dialog"
         aria-modal="true"
-        aria-label={isNew ? 'Create bot' : `Configure ${draft.config.name}`}
+        aria-label={dialogTitle}
+        data-bot-entry={creating ? 'create' : undefined}
         tabIndex={-1}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' || (!e.ctrlKey && !e.metaKey) || e.nativeEvent.isComposing ||
+            picker || tab === 'import' || e.repeat || e.defaultPrevented) return
+          e.preventDefault()
+          void handleSave()
+        }}
       >
         <div className="dv-modal-head">
-          <h2 className="dv-modal-title">
-            {tab === 'import' && isNew
-              ? 'Import bot folder'
-              : isNew
-                ? 'New bot draft'
-                : `Configure ${draft.config.name}`}
-          </h2>
+          <h2 className="dv-modal-title">{dialogTitle}</h2>
           <button type="button" className="dv-modal-close" onClick={onClose} title="Close">
             <X size={14} weight="bold" />
           </button>
         </div>
 
-        <p className="dv-modal-hint">
-          Plain Markdown persona and memory, OS keychain references only, and fail-closed access
-          rules matching this computer&apos;s bot store.
-        </p>
-
-        <div className="bt-modal-tabs" role="tablist" aria-label="Bot settings sections">
+        {!isNew && <div className="bt-modal-tabs" role="group" aria-label="Bot settings sections">
           {TABS.map(({ id, label, Icon }) => (
             <button
               key={id}
               type="button"
-              role="tab"
-              aria-selected={tab === id}
+              aria-pressed={tab === id}
               className={`bt-tab${tab === id ? ' is-active' : ''}`}
               onClick={() => {
                 setPicker(null)
@@ -375,7 +401,7 @@ export default function BotEditorModal({
               {label}
             </button>
           ))}
-        </div>
+        </div>}
 
         {error && (
           <p className="bt-modal-error" role="alert">
@@ -386,49 +412,38 @@ export default function BotEditorModal({
         <div className="bt-modal-body">
           {tab === 'soul' && (
             <div className="bt-form-stack">
-              <div className="bt-form-grid">
+              <div className="bt-editor-identity">
+                <button type="button" className="bt-identity-picker" aria-label="Change bot face"
+                  title="Change bot face" aria-expanded={facePickerOpen} onClick={() => setFacePickerOpen(!facePickerOpen)}>
+                  <BotFace botId={draft.config.id} avatar={draft.config.avatar} className="bt-face--editor" />
+                  <PencilSimple size={13} aria-hidden="true" />
+                </button>
                 <label className="bt-field">
-                  <span>Display name</span>
-                  <input
-                    type="text"
-                    value={draft.config.name}
-                    onChange={(e) => updateConfig({ name: e.target.value })}
-                    placeholder="PR Reviewer"
-                  />
-                </label>
-                <label className="bt-field">
-                  <span>Handle (@mention)</span>
-                  <input
-                    type="text"
-                    className="bt-mono-input"
-                    value={draft.config.handle}
-                    onChange={(e) => updateConfig({ handle: e.target.value })}
-                    placeholder="pr-reviewer"
-                  />
-                </label>
-                <label className="bt-field">
-                  <span>Folder id</span>
-                  <input
-                    type="text"
-                    className="bt-mono-input"
-                    value={draft.config.id}
-                    disabled={!isNew}
-                    onChange={(e) => updateConfig({ id: e.target.value.toLowerCase() })}
-                    placeholder="pr-reviewer"
-                  />
-                </label>
-                <label className="bt-field">
-                  <span>Monogram (2 chars)</span>
-                  <input
-                    type="text"
-                    maxLength={4}
-                    className="bt-mono-input"
-                    value={draft.config.avatar ?? ''}
-                    onChange={(e) => updateConfig({ avatar: e.target.value })}
-                    placeholder="PR"
-                  />
+                  <span>Bot name</span>
+                  <input type="text" value={draft.config.name}
+                    onChange={(e) => handleNameChange(e.target.value)}
+                    placeholder="e.g. Release notes" data-dialog-initial={creating ? true : undefined} />
                 </label>
               </div>
+              {facePickerOpen && (
+                <div className="bt-face-picker" role="group" aria-label="Bot face">
+                  {BOT_FACES.map((face) => (
+                    <button key={face.id} type="button" className="bt-face-choice"
+                      aria-label={face.name} title={face.name} aria-pressed={chosenFace.id === face.id}
+                      onClick={() => updateConfig({ avatar: faceAvatar(face.id) })}>
+                      <BotFace avatar={faceAvatar(face.id)} />
+                    </button>
+                  ))}
+                </div>
+              )}
+              <label className="bt-field bt-brief">
+                <span>{creating ? 'What should it do?' : 'Instructions (SOUL.md)'}</span>
+                <textarea className="bt-md-editor" rows={creating ? 4 : 8} value={draft.soul_md}
+                  onChange={(e) => setDraft({ ...draft, soul_md: e.target.value })}
+                  placeholder="Draft release notes from merged PRs. Ask me before publishing."
+                  spellCheck={false} />
+                {fromTemplate && <small className="bt-field-note">Starts with the “{templateName}” brief. Edit it however you like.</small>}
+              </label>
 
               <div className="bt-form-grid">
                 <div className="bt-field">
@@ -438,13 +453,14 @@ export default function BotEditorModal({
                     type="button"
                     className="dv-select"
                     data-picker="bot-app"
+                    aria-label={`Choose App, ${draftAppName}`}
                     aria-haspopup="listbox"
                     aria-expanded={picker === 'app'}
                     onClick={() => setPicker(picker === 'app' ? null : 'app')}
                   >
                     <span className="bt-select-val">
                       <HarnessMark harness={draft.config.harness_id} size={14} />
-                      {harnessLabel(draft.config.harness_id, harnesses) || draft.config.harness_id}
+                      {draftAppName}
                     </span>
                     <CaretDown size={12} aria-hidden="true" />
                   </button>
@@ -457,6 +473,7 @@ export default function BotEditorModal({
                     type="button"
                     className="dv-select"
                     data-picker="bot-perm"
+                    aria-label={`Choose approval policy, ${permissionModeLabel(draft.config.permission_mode)}`}
                     aria-haspopup="listbox"
                     aria-expanded={picker === 'perm'}
                     onClick={() => setPicker(picker === 'perm' ? null : 'perm')}
@@ -471,53 +488,85 @@ export default function BotEditorModal({
                 <div className="bt-alert" role="alert">
                   <Warning size={14} aria-hidden="true" />
                   <span>
-                    Full access exposes broad tool rights. Keep external connectors tightly
-                    restricted under &quot;Who can ask&quot;. Safety Guard still blocks high-risk
-                    commands and lasting-only prompts.
+                    Full access exposes broad tool rights. Keep external connectors restricted under
+                    Access.
                   </span>
                 </div>
               )}
 
-              <div className="bt-form-grid">
-                <label className="bt-field">
-                  <span>Look-around cron (read-only)</span>
-                  <input
-                    type="text"
-                    className="bt-mono-input"
-                    value={draft.config.look_around_cron ?? ''}
-                    onChange={(e) => updateConfig({ look_around_cron: e.target.value })}
-                    placeholder="0 */4 * * 1-5"
-                  />
-                </label>
-                <label className="bt-field">
-                  <span>Memory upkeep cron (tool-free)</span>
-                  <input
-                    type="text"
-                    className="bt-mono-input"
-                    value={draft.config.memory_upkeep_cron ?? ''}
-                    onChange={(e) => updateConfig({ memory_upkeep_cron: e.target.value })}
-                    placeholder="0 3 * * *"
-                  />
-                </label>
-              </div>
-
-              <label className="bt-field">
-                <span>SOUL.md</span>
-                <textarea
-                  className="bt-md-editor"
-                  rows={10}
-                  value={draft.soul_md}
-                  onChange={(e) => setDraft({ ...draft, soul_md: e.target.value })}
-                  placeholder="# Bot Name&#10;&#10;## Role&#10;Define goals, boundaries, and escalation rules..."
-                  spellCheck={false}
-                />
-              </label>
+              <details className="bt-advanced">
+                <summary><CaretDown size={14} aria-hidden="true" /> Advanced settings</summary>
+                <div className="bt-form-stack">
+                  <div className="bt-form-grid">
+                    <label className="bt-field">
+                      <span>Handle (@mention)</span>
+                      <input
+                        type="text"
+                        className="bt-mono-input"
+                        value={draft.config.handle}
+                        onChange={(e) => {
+                          setCustomIdentity(true)
+                          updateConfig({ handle: e.target.value })
+                        }}
+                        placeholder="pr-reviewer"
+                      />
+                    </label>
+                    <label className="bt-field">
+                      <span>Folder id</span>
+                      <input
+                        type="text"
+                        className="bt-mono-input"
+                        value={draft.config.id}
+                        disabled={!isNew}
+                        onChange={(e) => {
+                          setCustomIdentity(true)
+                          updateConfig({ id: e.target.value.toLowerCase() })
+                        }}
+                        placeholder="pr-reviewer"
+                      />
+                    </label>
+                    <label className="bt-field">
+                      <span>Avatar initials (optional)</span>
+                      <input
+                        type="text"
+                        maxLength={4}
+                        className="bt-mono-input"
+                        value={isFaceAvatar(draft.config.avatar) ? '' : draft.config.avatar ?? ''}
+                        onChange={(e) => {
+                          updateConfig({ avatar: e.target.value })
+                        }}
+                        placeholder="PR"
+                      />
+                    </label>
+                    <label className="bt-field">
+                      <span>Look-around cron</span>
+                      <input
+                        type="text"
+                        className="bt-mono-input"
+                        value={draft.config.look_around_cron ?? ''}
+                        onChange={(e) => updateConfig({ look_around_cron: e.target.value })}
+                        placeholder="0 */4 * * 1-5"
+                      />
+                    </label>
+                    <label className="bt-field">
+                      <span>Memory upkeep cron</span>
+                      <input
+                        type="text"
+                        className="bt-mono-input"
+                        value={draft.config.memory_upkeep_cron ?? ''}
+                        onChange={(e) => updateConfig({ memory_upkeep_cron: e.target.value })}
+                        placeholder="0 3 * * *"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </details>
             </div>
           )}
 
           {tab === 'memory' && (
             <div className="bt-form-stack">
-              <div className="bt-mode-group" role="radiogroup" aria-label="Memory mode">
+              <div className="bt-seg" role="radiogroup" aria-label="Memory mode">
                 {MEMORY_MODES.map((entry) => {
                   const selected = draft.config.memory_mode === entry.id
                   return (
@@ -526,21 +575,19 @@ export default function BotEditorModal({
                       type="button"
                       role="radio"
                       aria-checked={selected}
-                      className={`bt-mode-card${selected ? ' is-selected' : ''}`}
+                      className={`bt-seg-btn${selected ? ' is-selected' : ''}`}
                       onClick={() => updateConfig({ memory_mode: entry.id })}
                     >
-                      <strong>{entry.label}</strong>
-                      <span>{entry.note}</span>
+                      {entry.label}
                     </button>
                   )
                 })}
               </div>
 
               {draft.config.memory_mode === 'harness_native' && (
-                <p className="bt-notice">
-                  MEMORY.md is omitted from the bot brief while App native memory is active so
-                  OpenRemote does not fight the App&apos;s own auto-memory. Existing notes stay
-                  preserved on disk.
+                <p className="bt-section-hint">
+                  MEMORY.md is not injected while App native memory is selected; notes stay saved on
+                  disk.
                 </p>
               )}
 
@@ -549,21 +596,21 @@ export default function BotEditorModal({
                 <div className="bt-mem-actions">
                   <button
                     type="button"
-                    className="bt-mini-btn"
+                    className="bt-btn bt-btn--sm"
                     disabled={snapshots.length === 0}
                     onClick={handleUndoInModal}
                     title={
                       snapshots.length > 0
                         ? `Restore ${snapshots[0].id}`
-                        : 'No pre-write snapshot yet'
+                        : 'No previous snapshot yet'
                     }
                   >
-                    <ArrowCounterClockwise size={11} aria-hidden="true" />
-                    1-click Undo
+                    <ArrowCounterClockwise size={12} aria-hidden="true" />
+                    Undo
                   </button>
                   <button
                     type="button"
-                    className={`bt-mini-btn${historyOpen ? ' is-active' : ''}`}
+                    className={`bt-btn bt-btn--sm${historyOpen ? ' is-on' : ''}`}
                     aria-expanded={historyOpen}
                     onClick={() => setHistoryOpen((openNow) => !openNow)}
                   >
@@ -574,7 +621,7 @@ export default function BotEditorModal({
 
               <textarea
                 className="bt-md-editor"
-                rows={10}
+                rows={9}
                 value={draft.memory_md}
                 aria-label="MEMORY.md editor"
                 onChange={(e) => setDraft({ ...draft, memory_md: e.target.value })}
@@ -584,14 +631,9 @@ export default function BotEditorModal({
 
               {historyOpen && (
                 <section className="bt-history-drawer" aria-label="Memory snapshot history">
-                  <header>
-                    <strong>MEMORY.history snapshots</strong>
-                    <span>Newest first - restoring also keeps a snapshot of the replaced text.</span>
-                  </header>
                   {snapshots.length === 0 ? (
-                    <p className="bt-empty-panel">
-                      No snapshots yet. Every saved edit to MEMORY.md writes a pre-write snapshot
-                      here automatically.
+                    <p className="bt-quiet-line">
+                      No snapshots yet. Saved edits to MEMORY.md create restore points automatically.
                     </p>
                   ) : (
                     <ul className="bt-history-list">
@@ -611,7 +653,7 @@ export default function BotEditorModal({
                               <span className="bt-time">{formatBytes(snap.size_bytes)}</span>
                               <button
                                 type="button"
-                                className="bt-mini-btn"
+                                className="bt-btn bt-btn--sm"
                                 onClick={() => handleRestoreInModal(snap.id)}
                               >
                                 Restore
@@ -636,14 +678,12 @@ export default function BotEditorModal({
             <div className="bt-form-stack">
               <div className="bt-section-bar">
                 <p className="bt-section-hint">
-                  Enter OS keychain reference ids only (for example{' '}
-                  <code>openremote/bots/github-app</code>). Raw API keys, bot tokens, private keys,
-                  and JWTs are rejected before saving.
+                  Use OS keychain reference ids only (raw API keys and tokens are rejected).
                 </p>
                 <button
                   ref={addConnBtnRef}
                   type="button"
-                  className="bt-btn"
+                  className="bt-btn bt-btn--sm"
                   data-picker="bot-add-connector"
                   aria-haspopup="listbox"
                   aria-expanded={picker === 'add-conn'}
@@ -656,9 +696,8 @@ export default function BotEditorModal({
               </div>
 
               {connectorList.length === 0 ? (
-                <p className="bt-empty-panel">
-                  No connectors configured yet. This bot stays local inside OpenRemote until you add
-                  one.
+                <p className="bt-quiet-line">
+                  No connectors added. This bot stays local inside OpenRemote.
                 </p>
               ) : (
                 connectorList.map((conn, index) => {
@@ -677,10 +716,7 @@ export default function BotEditorModal({
                   return (
                     <section key={`${conn.kind}-${index}`} className="bt-subcard">
                       <header className="bt-subcard-head">
-                        <div>
-                          <strong>{spec.label}</strong>
-                          <span className="bt-subcard-note">{spec.summary}</span>
-                        </div>
+                        <strong>{spec.label}</strong>
                         <div className="bt-subcard-actions">
                           <Toggle
                             checked={conn.enabled !== false}
@@ -702,7 +738,7 @@ export default function BotEditorModal({
                       <div className="bt-form-grid">
                         {conn.kind === 'webhook' && (
                           <label className="bt-field">
-                            <span>Webhook id (slug)</span>
+                            <span>Webhook id</span>
                             <input
                               type="text"
                               className="bt-mono-input"
@@ -737,7 +773,7 @@ export default function BotEditorModal({
                         })}
                         {conn.kind === 'telegram' && (
                           <label className="bt-field">
-                            <span>Allowed chat ids (comma separated)</span>
+                            <span>Allowed chat ids</span>
                             <input
                               type="text"
                               className="bt-mono-input"
@@ -751,7 +787,7 @@ export default function BotEditorModal({
                         )}
                         {conn.kind === 'slack' && (
                           <label className="bt-field">
-                            <span>Channels (comma separated)</span>
+                            <span>Channels</span>
                             <input
                               type="text"
                               className="bt-mono-input"
@@ -763,7 +799,7 @@ export default function BotEditorModal({
                         )}
                         {conn.kind === 'discord' && (
                           <label className="bt-field">
-                            <span>Channel ids (comma separated)</span>
+                            <span>Channel ids</span>
                             <input
                               type="text"
                               className="bt-mono-input"
@@ -778,7 +814,7 @@ export default function BotEditorModal({
                         {conn.kind === 'github' && (
                           <>
                             <label className="bt-field">
-                              <span>Repositories (owner/name)</span>
+                              <span>Repositories</span>
                               <input
                                 type="text"
                                 className="bt-mono-input"
@@ -790,7 +826,7 @@ export default function BotEditorModal({
                               />
                             </label>
                             <label className="bt-field">
-                              <span>Events (comma separated)</span>
+                              <span>Events</span>
                               <input
                                 type="text"
                                 className="bt-mono-input"
@@ -816,7 +852,7 @@ export default function BotEditorModal({
                               />
                             </label>
                             <label className="bt-field">
-                              <span>Trigger label (optional)</span>
+                              <span>Trigger label</span>
                               <input
                                 type="text"
                                 value={conn.trigger_label ?? ''}
@@ -828,7 +864,7 @@ export default function BotEditorModal({
                         )}
                         {conn.kind === 'webhook' && (
                           <label className="bt-field">
-                            <span>Event filters (supports trailing *)</span>
+                            <span>Event filters</span>
                             <input
                               type="text"
                               className="bt-mono-input"
@@ -886,35 +922,19 @@ export default function BotEditorModal({
           {tab === 'acl' && (
             <div className="bt-form-stack">
               <p className="bt-section-hint">
-                Access fails closed: anyone not explicitly listed is refused before a turn can
-                start. Explicit deny rules always override allow rules and owner identities.
+                Access fails closed: only listed owners and allowlisted requesters can trigger this
+                bot. Deny rules always win.
               </p>
-
-              <label className="bt-field">
-                <span>Owner label shown in refusal message</span>
-                <input
-                  type="text"
-                  value={draft.acl?.owner ?? ''}
-                  onChange={(e) => updateAcl({ ...draft.acl, owner: e.target.value })}
-                  placeholder="Your name (optional)"
-                />
-                <span className="bt-field-note">
-                  Refusal preview: &quot;{aclOwnerHint(draft.acl)}&quot;
-                </span>
-              </label>
 
               <section className="bt-subcard">
                 <header className="bt-subcard-head">
                   <strong>Owner identities</strong>
-                  <span className="bt-subcard-note">
-                    Bound per connector so a username on one platform cannot impersonate another.
-                  </span>
                 </header>
                 <div className="bt-inline-add">
                   <button
                     ref={ownerConnBtnRef}
                     type="button"
-                    className="bt-btn"
+                    className="bt-btn bt-btn--sm"
                     data-picker="bot-owner-conn"
                     aria-haspopup="listbox"
                     aria-expanded={picker === 'owner-conn'}
@@ -933,7 +953,7 @@ export default function BotEditorModal({
                   />
                   <button
                     type="button"
-                    className="bt-btn"
+                    className="bt-btn bt-btn--sm"
                     disabled={!ownerReqId.trim()}
                     onClick={() => {
                       updateAcl(addOwnerIdentity(draft.acl, ownerConn, ownerReqId))
@@ -974,7 +994,7 @@ export default function BotEditorModal({
                   <button
                     ref={addAclBtnRef}
                     type="button"
-                    className="bt-btn"
+                    className="bt-btn bt-btn--sm"
                     data-picker="bot-add-acl"
                     aria-haspopup="listbox"
                     aria-expanded={picker === 'add-acl'}
@@ -988,9 +1008,7 @@ export default function BotEditorModal({
               </div>
 
               {aclRules.length === 0 ? (
-                <p className="bt-empty-panel">
-                  No connector rules yet. Only listed owner identities may trigger turns.
-                </p>
+                <p className="bt-quiet-line">No connector rules yet. Only listed owners may trigger turns.</p>
               ) : (
                 aclRules.map((rule) => {
                   const patchRule = (patch) =>
@@ -1034,7 +1052,7 @@ export default function BotEditorModal({
                           />
                         </label>
                         <label className="bt-field">
-                          <span>Denied requesters (always wins)</span>
+                          <span>Denied requesters</span>
                           <input
                             type="text"
                             className="bt-mono-input"
@@ -1046,7 +1064,7 @@ export default function BotEditorModal({
                           />
                         </label>
                         <label className="bt-field">
-                          <span>Allowed channels / repos (empty = all)</span>
+                          <span>Allowed channels / repos</span>
                           <input
                             type="text"
                             className="bt-mono-input"
@@ -1058,7 +1076,7 @@ export default function BotEditorModal({
                           />
                         </label>
                         <label className="bt-field">
-                          <span>Allowed events (supports trailing *)</span>
+                          <span>Allowed events</span>
                           <input
                             type="text"
                             className="bt-mono-input"
@@ -1075,78 +1093,91 @@ export default function BotEditorModal({
                 })
               )}
 
-              <section className="bt-subcard">
-                <header className="bt-subcard-head">
-                  <strong>Test access rule</strong>
-                  <span
-                    className={`bt-guard-badge bt-guard-badge--${
-                      testResult?.decision === 'allowed' ? 'ok' : 'danger'
-                    }`}
-                  >
-                    {testResult?.decision === 'allowed'
-                      ? 'Allowed'
-                      : `Denied (${testResult?.reason ?? 'blocked'})`}
-                  </span>
-                </header>
-                <div className="bt-form-grid">
-                  <div className="bt-field">
-                    <span>Connector</span>
-                    <button
-                      ref={testConnBtnRef}
-                      type="button"
-                      className="dv-select"
-                      data-picker="bot-test-conn"
-                      aria-haspopup="listbox"
-                      aria-expanded={picker === 'test-conn'}
-                      onClick={() => setPicker(picker === 'test-conn' ? null : 'test-conn')}
+              <details className="bt-advanced">
+                <summary>Test access rule &amp; refusal message</summary>
+                <div className="bt-form-stack">
+                  <label className="bt-field">
+                    <span>Owner label shown in refusal message</span>
+                    <input
+                      type="text"
+                      value={draft.acl?.owner ?? ''}
+                      onChange={(e) => updateAcl({ ...draft.acl, owner: e.target.value })}
+                      placeholder="Your name (optional)"
+                    />
+                    <span className="bt-field-note">
+                      Preview: &quot;{aclOwnerHint(draft.acl)}&quot;
+                    </span>
+                  </label>
+
+                  <div className="bt-test-head">
+                    <span className="bt-field-label">Test requester</span>
+                    <span
+                      className={`bt-guard-badge bt-guard-badge--${
+                        testResult?.decision === 'allowed' ? 'ok' : 'danger'
+                      }`}
                     >
-                      <span>{connectorLabel(testReq.connector)}</span>
-                      <CaretDown size={11} aria-hidden="true" />
-                    </button>
+                      {testResult?.decision === 'allowed'
+                        ? 'Allowed'
+                        : `Denied (${testResult?.reason ?? 'blocked'})`}
+                    </span>
                   </div>
-                  <label className="bt-field">
-                    <span>Requester</span>
-                    <input
-                      type="text"
-                      className="bt-mono-input"
-                      value={testReq.requester_id}
-                      onChange={(e) => setTestReq({ ...testReq, requester_id: e.target.value })}
-                      placeholder="@teammate"
-                    />
-                  </label>
-                  <label className="bt-field">
-                    <span>Channel / repo (optional)</span>
-                    <input
-                      type="text"
-                      className="bt-mono-input"
-                      value={testReq.channel_id}
-                      onChange={(e) => setTestReq({ ...testReq, channel_id: e.target.value })}
-                      placeholder="org/repo"
-                    />
-                  </label>
-                  <label className="bt-field">
-                    <span>Event (optional)</span>
-                    <input
-                      type="text"
-                      className="bt-mono-input"
-                      value={testReq.event}
-                      onChange={(e) => setTestReq({ ...testReq, event: e.target.value })}
-                      placeholder="pull_request.opened"
-                    />
-                  </label>
+                  <div className="bt-form-grid">
+                    <div className="bt-field">
+                      <span>Connector</span>
+                      <button
+                        ref={testConnBtnRef}
+                        type="button"
+                        className="dv-select"
+                        data-picker="bot-test-conn"
+                        aria-haspopup="listbox"
+                        aria-expanded={picker === 'test-conn'}
+                        onClick={() => setPicker(picker === 'test-conn' ? null : 'test-conn')}
+                      >
+                        <span>{connectorLabel(testReq.connector)}</span>
+                        <CaretDown size={11} aria-hidden="true" />
+                      </button>
+                    </div>
+                    <label className="bt-field">
+                      <span>Requester</span>
+                      <input
+                        type="text"
+                        className="bt-mono-input"
+                        value={testReq.requester_id}
+                        onChange={(e) => setTestReq({ ...testReq, requester_id: e.target.value })}
+                        placeholder="@teammate"
+                      />
+                    </label>
+                    <label className="bt-field">
+                      <span>Channel / repo</span>
+                      <input
+                        type="text"
+                        className="bt-mono-input"
+                        value={testReq.channel_id}
+                        onChange={(e) => setTestReq({ ...testReq, channel_id: e.target.value })}
+                        placeholder="org/repo"
+                      />
+                    </label>
+                    <label className="bt-field">
+                      <span>Event</span>
+                      <input
+                        type="text"
+                        className="bt-mono-input"
+                        value={testReq.event}
+                        onChange={(e) => setTestReq({ ...testReq, event: e.target.value })}
+                        placeholder="pull_request.opened"
+                      />
+                    </label>
+                  </div>
                 </div>
-              </section>
+              </details>
             </div>
           )}
 
           {tab === 'import' && (
             <div className="bt-form-stack">
               <p className="bt-section-hint">
-                Secret-stripping importer for Orca, PandaCode, OpenClaw, and plain Markdown bot
-                folders. Refuses symlinks, skips <code>.env*</code>, <code>*.key</code>,{' '}
-                <code>*.pem</code>, <code>*secret*</code>, <code>*token*</code>,{' '}
-                <code>connectors.json</code>, forces <strong>Ask for approval</strong>, and pauses
-                every imported automation.
+                Import Orca, PandaCode, OpenClaw, or Markdown bot folders. Strips secret files and
+                tokens, forces Ask for approval, and pauses imported automations.
               </p>
 
               <div className="bt-import-pickers">
@@ -1185,12 +1216,12 @@ export default function BotEditorModal({
                   onClick={() => filesInputRef.current?.click()}
                 >
                   <UploadSimple size={14} aria-hidden="true" />
-                  Pick individual files
+                  Pick files
                 </button>
               </div>
 
-              <details className="bt-paste-box">
-                <summary>Or paste SOUL.md / manifest JSON to preview stripping</summary>
+              <details className="bt-advanced">
+                <summary>Or paste SOUL.md / manifest JSON</summary>
                 <div className="bt-form-stack">
                   <label className="bt-field">
                     <span>SOUL.md</span>
@@ -1217,11 +1248,11 @@ export default function BotEditorModal({
                   <div>
                     <button
                       type="button"
-                      className="bt-btn"
+                      className="bt-btn bt-btn--sm"
                       disabled={!importPasteSoul.trim() && !importPasteManifest.trim()}
                       onClick={handlePreviewPaste}
                     >
-                      Run secret-stripping scan
+                      Scan pasted content
                     </button>
                   </div>
                 </div>
@@ -1238,44 +1269,21 @@ export default function BotEditorModal({
                   <header className="bt-subcard-head">
                     <div>
                       <strong>{importPreview.bundle.config.name}</strong>
-                      <span className="bt-handle">@{importPreview.bundle.config.handle}</span>
+                      <span className="bt-handle"> @{importPreview.bundle.config.handle}</span>
                     </div>
-                    <div className="bt-chip-list">
-                      <span className="bt-chip">
-                        {IMPORT_LAYOUT_LABELS[importPreview.detected_layout] ??
-                          importPreview.detected_layout}
-                      </span>
-                      <span className="bt-guard-badge bt-guard-badge--ok">
-                        <ShieldCheck size={11} aria-hidden="true" />
-                        Ask for approval
-                      </span>
-                    </div>
+                    <span className="bt-guard-badge bt-guard-badge--ok">
+                      <ShieldCheck size={11} aria-hidden="true" />
+                      Ask for approval
+                    </span>
                   </header>
 
-                  <div className="bt-chip-list">
-                    {importPreview.imported_soul_from && (
-                      <span className="bt-chip bt-chip--mono">
-                        SOUL: {importPreview.imported_soul_from}
-                      </span>
-                    )}
-                    {importPreview.imported_memory_from && (
-                      <span className="bt-chip bt-chip--mono">
-                        MEMORY: {importPreview.imported_memory_from}
-                      </span>
-                    )}
-                    {importPreview.manifest_path && (
-                      <span className="bt-chip bt-chip--mono">
-                        Manifest: {importPreview.manifest_path}
-                      </span>
-                    )}
-                    <span className="bt-chip">
-                      {importPreview.automations.length} paused{' '}
-                      {importPreview.automations.length === 1 ? 'automation' : 'automations'}
-                    </span>
-                    <span className="bt-chip">
-                      {importPreview.skipped.length} skipped / stripped
-                    </span>
-                  </div>
+                  <p className="bt-section-hint">
+                    {IMPORT_LAYOUT_LABELS[importPreview.detected_layout] ??
+                      importPreview.detected_layout}{' '}
+                    · {importPreview.automations.length} paused{' '}
+                    {importPreview.automations.length === 1 ? 'automation' : 'automations'} ·{' '}
+                    {importPreview.skipped.length} stripped / skipped
+                  </p>
 
                   {importPreview.warnings.length > 0 && (
                     <ul className="bt-warn-list">
@@ -1285,34 +1293,17 @@ export default function BotEditorModal({
                     </ul>
                   )}
 
-                  {importPreview.automations.length > 0 && (
-                    <div className="bt-import-sub">
-                      <strong>Automations (all forced paused)</strong>
-                      <ul>
-                        {importPreview.automations.map((auto) => (
-                          <li key={auto.id}>
-                            <span>{auto.name}</span>
-                            <code>{auto.schedule_or_event || auto.trigger_type}</code>
-                            <span className="bt-chip">Paused</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
                   {importPreview.skipped.length > 0 && (
-                    <div className="bt-import-sub">
-                      <strong>Skipped files &amp; stripped fields</strong>
-                      <ul>
+                    <details className="bt-advanced">
+                      <summary>Skipped files &amp; stripped fields ({importPreview.skipped.length})</summary>
+                      <ul className="bt-warn-list">
                         {importPreview.skipped.map((item, idx) => (
                           <li key={`${item.relative_path}-${idx}`}>
-                            <code>{item.relative_path}</code>
-                            <span className="bt-chip">{item.reason}</span>
-                            <span className="bt-skip-detail">{item.detail}</span>
+                            <code>{item.relative_path}</code> - {item.detail}
                           </li>
                         ))}
                       </ul>
-                    </div>
+                    </details>
                   )}
 
                   <div className="bt-import-apply">
@@ -1332,30 +1323,33 @@ export default function BotEditorModal({
         </div>
 
         <footer className="bt-modal-foot">
-          <span className="bt-modal-foot-note">
-            No raw secrets leave your OS keychain.
-          </span>
-          <div className="bt-modal-foot-actions">
-            <button type="button" className="bt-btn" onClick={onClose}>
-              Cancel
+          {mayBrowseTemplates && (
+            <button type="button" className="bt-btn bt-btn--quiet bt-template-link" onClick={onBrowseTemplates}>
+              <SquaresFour size={16} aria-hidden="true" />
+              Use a template
             </button>
-            {tab !== 'import' && (
-              <button
-                type="button"
-                className="bt-btn bt-btn--primary"
-                disabled={saving}
-                onClick={handleSave}
-              >
-                {saving ? 'Saving...' : isNew ? 'Create bot' : 'Save changes'}
-              </button>
-            )}
-          </div>
+          )}
+          <button type="button" className="bt-btn bt-btn--quiet" onClick={onClose}>
+            Cancel
+          </button>
+          {tab !== 'import' && (
+            <button
+              type="button"
+              className="bt-btn bt-btn--primary"
+              disabled={saving || (creating && !draft.config.name.trim())}
+              aria-keyshortcuts="Control+Enter Meta+Enter"
+              onClick={handleSave}
+            >
+              {saving ? 'Saving...' : isNew ? 'Create bot' : 'Save changes'}
+            </button>
+          )}
         </footer>
 
         {picker === 'app' && (
           <PickerMenu
             label="Choose App"
             searchPlaceholder="Filter Apps..."
+            compact
             items={appChoices}
             selectedId={draft.config.harness_id}
             anchor={anchorFor(appBtnRef)}

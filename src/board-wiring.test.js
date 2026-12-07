@@ -21,11 +21,12 @@ test('board is registered in STATIC_VIEWS and mounted by App.jsx', () => {
   assert.match(app, /carryAppDraft\(composerDrafts\.read\(destination\), seed\.prompt\)/)
 })
 
-test('Sidebar exposes a Board navigation tile routed through onSelect', () => {
+test('Board is available through the workspace tools menu', () => {
   const sidebar = source('Sidebar.jsx')
-  assert.match(sidebar, /active === 'board'/)
-  assert.match(sidebar, /onClick=\{\(\) => onSelect\('board'\)\}/)
-  assert.match(sidebar, />\s*Board\s*<\/button>/)
+  const tools = source('SidebarTools.jsx')
+  assert.match(sidebar, /<SidebarTools[^>]+onSelect=\{onSelect\}/)
+  assert.match(tools, /onSelect: \(\) => onSelect\(id\)/)
+  assert.match(source('sidebar-tools.js'), /id: 'board', label: 'Board'/)
 })
 
 test('BoardView uses PickerMenu, row-confirm, App vocabulary, and no native select', () => {

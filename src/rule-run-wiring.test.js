@@ -15,13 +15,9 @@ const view = source('AutomationsView.jsx')
 const row = source('AutomationRule.jsx')
 const rules = source('rule-run.js')
 
-test('the palette has a Rules group, under Actions, only while a view can run one', () => {
+test('the palette offers explicit Run commands only while a view can run them', () => {
   assert.match(palette, /import \{[\s\S]*?RULES_SECTION,[\s\S]*?\} from '\.\/rule-run\.js'/)
-  assert.match(
-    palette,
-    /const SECTION_ORDER = \['Actions', 'Rules', 'Chats', 'Views', 'Projects', 'Machines', 'Browser'\]/,
-    'a person looking for a rule does not scroll past every chat first',
-  )
+  assert.match(palette, /name: `Run \$\{rule\.name\}`/)
   // The group exists only with the seam registered, and follows it coming and
   // going: a row whose press does nothing is worse than a missing row.
   assert.match(palette, /const \[rulesCanRun, setRulesCanRun\] = useState\(\(\) => ruleRunAvailable\(\)\)/)
@@ -36,7 +32,7 @@ test('the palette has a Rules group, under Actions, only while a view can run on
 
 test('choosing a rule shows the answer line and asks the view, not the daemon', () => {
   assert.match(palette, /if \(r\.ruleRun\) \{/)
-  assert.match(palette, /setRuleRunState\(\{ phase: 'running', name: row\.name \}\)/)
+  assert.match(palette, /setRuleRunState\(\{ phase: 'running', name: row\.ruleName \}\)/)
   assert.match(palette, /setPage\('rule-run'\)/)
   assert.match(palette, /runRule\(r\.ruleRun\)\.then\(\(result\) => \{/)
   // The palette never calls the run route itself: the view's Run now is the
@@ -133,7 +129,7 @@ test('the palette hands the rule predicate the console machines, not its own row
     /const machines = \(devices \?\? \[\]\)/,
     'the Machines group rows must not be named machines: it shadows the console list',
   )
-  assert.match(palette, /const machineRows = \(devices \?\? \[\]\)/, 'they are machineRows')
+  assert.match(palette, /const machineRows = \(!canOpenMachines \? NO_ROWS : devices \?\? \[\]\)/, 'they are machineRows')
   assert.match(
     palette,
     /ruleRunRows\(automations, machines, \{ answered: machinesAnswered \}\)/,

@@ -1,8 +1,9 @@
 // Settings: the web console's own look, stored in this browser. There is no
 // daemon to configure here; appearance is the whole sheet.
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Toggle from '../Toggle.jsx'
+import SidebarSearchSetting from '../SidebarSearchSetting.jsx'
 import WebPushSection from './WebPushSection.jsx'
 import {
   applyDensity,
@@ -14,15 +15,24 @@ import {
 import '../devices.css'
 import '../panels.css'
 
-export default function WebSettingsView() {
+export default function WebSettingsView({ onSidebarSearchChange, target }) {
   const [prefs, setPrefs] = useState(loadPrefs)
+  const [saveError, setSaveError] = useState(false)
+  const panelRef = useRef(null)
+  useEffect(() => {
+    if (!target?.key) return
+    const row = panelRef.current?.querySelector(`[data-stg="${CSS.escape(target.key)}"]`)
+    if (!row) return
+    row.scrollIntoView({ block: 'nearest' })
+    row.querySelector('button')?.focus({ preventScroll: true })
+  }, [target])
   const set = (partial) => {
     if (!savePrefs(partial)) return false
     setPrefs((current) => ({ ...current, ...partial }))
     return true
   }
   return (
-    <div className="panel">
+    <div className="panel" ref={panelRef}>
       <header className="dv-head">
         <div>
           <h1 className="dv-title">Settings</h1>
@@ -31,7 +41,12 @@ export default function WebSettingsView() {
       </header>
       <h2 className="pn-section">Appearance</h2>
       <div className="pn-list pn-list--tight">
-        <div className="pn-row">
+        <SidebarSearchSetting mode={prefs.sidebar_search} onChange={(mode) => {
+          const landed = set({ sidebar_search: mode })
+          setSaveError(!landed)
+          if (landed) onSidebarSearchChange?.(mode)
+        }} />
+        <div className="pn-row" data-stg="appearance-density">
           <div>
             <div className="pn-name">Compact density</div>
             <div className="pn-detail">Pulls in the lists and sidebar rows.</div>
@@ -46,7 +61,7 @@ export default function WebSettingsView() {
             label="Compact density"
           />
         </div>
-        <div className="pn-row">
+        <div className="pn-row" data-stg="appearance-motion">
           <div>
             <div className="pn-name">Reduce motion</div>
             <div className="pn-detail">Turns off animations.</div>
@@ -61,7 +76,7 @@ export default function WebSettingsView() {
             label="Reduce motion"
           />
         </div>
-        <div className="pn-row">
+        <div className="pn-row" data-stg="appearance-privacy">
           <div>
             <div className="pn-name">Privacy mode</div>
             <div className="pn-detail">
@@ -79,6 +94,7 @@ export default function WebSettingsView() {
           />
         </div>
       </div>
+      {saveError && <p className="pn-error" role="status">The console could not save that setting, so it is unchanged.</p>}
       <WebPushSection />
     </div>
   )

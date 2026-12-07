@@ -11,7 +11,10 @@ import { carryAppDraft } from '../app-selection.js'
 import { composerDrafts } from '../composer-drafts.js'
 import { scopedComposerKey } from '../composer-scope.js'
 import { moveAttachments } from '../attachments.js'
-import { KeyboardProvider } from '../keyboard.jsx'
+import { KeyboardProvider, useShortcut } from '../keyboard.jsx'
+import CommandPalette from '../CommandPalette.jsx'
+import { searchSettingRows, searchViewRows } from '../app-search.js'
+import { loadPrefs } from '../settings.js'
 import { PhoneLayoutContext, useNarrowWeb } from '../phone-layout.js'
 import { useMobileDrawer } from '../use-mobile-drawer.js'
 import { useConsole } from '../state/console.jsx'
@@ -53,8 +56,16 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
   const teamSurface = view === 'team-new' || view === 'teams'
   const teamsActive = view === 'team-new' || view === 'teams' && directory.teams.length > 0
   const [setupSeed, setSetupSeed] = useState(null)
+  const [presetProject, setPresetProject] = useState(null)
   const [history, setHistory] = useState(['new'])
   const [index, setIndex] = useState(0)
+  const [palette, setPalette] = useState(false)
+  const [sidebarSearchMode, setSidebarSearchMode] = useState(() => loadPrefs().sidebar_search)
+  const openSearch = () => setPalette(true)
+  const [settingsTarget, setSettingsTarget] = useState(null)
+  const [searchMessage, setSearchMessage] = useState(null)
+  const clearSearchMessage = useCallback(() => setSearchMessage(null), [])
+  useShortcut('palette', openSearch)
   const phone = useNarrowWeb()
   const [sidebarToggle, setSidebarToggle] = useState(null)
   const sidebarOpen = sidebarToggle?.phone === phone ? sidebarToggle.open : !phone
@@ -97,6 +108,7 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
 
   const open = (id) => {
     setSetupSeed(null)
+    setPresetProject(null)
     const session = sessions.find((row) => row.id === id)
     if (session) {
       ensureChat(session)
@@ -115,7 +127,10 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
       return
     }
     if (next === 'new' && teamsActive) return go('team-new')
-    if (next === 'new') setSetupSeed(null)
+    if (next === 'new') {
+      setSetupSeed(null)
+      setPresetProject(null)
+    }
     if (STATIC.has(next)) go(next)
     else open(next)
   }
@@ -124,6 +139,17 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
     if (index <= 0) return
     setIndex(index - 1)
     setView(history[index - 1])
+  }
+  const openProject = (id) => {
+    setSetupSeed(null)
+    setPresetProject({ id, target: machineId, nonce: Date.now() })
+    go('new')
+  }
+  const chooseMachine = (id) => {
+    setPresetProject(null)
+    setSetupSeed(null)
+    setMachineId(id)
+    go('new')
   }
   const forward = () => {
     if (index >= history.length - 1) return
@@ -148,8 +174,10 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
         machinesLabel={openDevices ? 'Devices' : undefined}
         onSplit={null}
         onAddProject={null}
-        onNewChatIn={() => go('new')}
+        onNewChatIn={openProject}
         onReveal={() => setSidebarOpen(true)}
+        searchMode={sidebarSearchMode}
+        onOpenSearch={openSearch}
         onBrowser={null}
         onRenameChat={null}
         renamedTitles={{}}
@@ -190,27 +218,26 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
                       machinesOnly
                       composerScope={composerScope}
                       defaultTarget={machineId}
+                      presetProject={presetProject}
                       setupSeed={setupSeed}
                       onOpen={open}
                       topRight={null}
                     />
                   )}
                   {view === 'machines' && (
-                    <WebMachinesView
-                      onPick={(id) => {
-                        setMachineId(id)
-                        go('new')
-                      }}
-                    />
+                    <WebMachinesView onPick={chooseMachine} />
                   )}
                   {view === 'account' && <WebAccountView onSignOut={onSignOut} onOpenTeams={() => go('teams')} pairedMachine={pairedMachine} />}
                   {view === 'team-new' && <TeamNewChat directory={directory} onManage={() => go('teams')} />}
                   {view === 'teams' && <TeamsView key={cloud?.account?.id} directory={directory} email={cloud?.account?.email} onWorkspace={() => go('team-new')} signedIn />}
-                  {view === 'settings' && <WebSettingsView />}
+                  {view === 'settings' && <WebSettingsView onSidebarSearchChange={setSidebarSearchMode} target={settingsTarget} />}
                   {!STATIC.has(view) &&
                     (chats[view] && chatLoads[view] === 'ready' ? (
-                      <ChatView chat={chats[view]} web composerScope={composerScope} onBack={() => go('new')} onChooseApp={({ seed, composerKey }) => {
+                      <ChatView chat={chats[view]} web composerScope={composerScope} onBack={() => go('new')}
+                        searchMessage={searchMessage?.chat === view ? searchMessage : null}
+                        onSearchMessageRevealed={clearSearchMessage} onChooseApp={({ seed, composerKey }) => {
                         if (seed.target) setMachineId(seed.target)
+                        setPresetProject(null)
                         composerDrafts.write(newComposerKey, carryAppDraft(composerDrafts.read(newComposerKey), composerDrafts.read(composerKey)))
                         moveAttachments(composerKey, newComposerKey)
                         setSetupSeed({ ...seed, nonce: Date.now() })
@@ -223,6 +250,29 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
               </main>
             </div>
           </div>
+          {palette && (
+            <CommandPalette
+              recentChatIds={[...new Set(history.slice().reverse().filter((id) => !STATIC.has(id)))]}
+              onClose={() => setPalette(false)}
+              onOpenChat={(id, message) => {
+                setSearchMessage(message ? { chat: id, message } : null)
+                open(id)
+              }}
+              workspaceActions={false}
+              includeChats={!teamSurface}
+              onOpenProject={teamSurface ? null : openProject}
+              onOpenMachine={teamSurface || pairedMachine ? null : chooseMachine}
+              destinations={[
+                ...searchViewRows(['new', 'machines', 'account', 'settings',
+                  ...(directory.teams.length ? ['team-new', 'teams'] : [])]),
+                ...searchSettingRows({ web: true }),
+              ]}
+              onOpenDestination={({ view: next, setting }) => {
+                setSettingsTarget(setting ? { ...setting } : null)
+                select(setting ? 'settings' : next)
+              }}
+            />
+          )}
         </div>
       </div>
     </PhoneLayoutContext.Provider>

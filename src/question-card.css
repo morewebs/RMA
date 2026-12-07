@@ -5,8 +5,7 @@
   overflow-wrap: anywhere;
 }
 .cv-question-form, .cv-question-history {
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
 }
 .cv-question-form {
   background: var(--cv-paper);
@@ -56,8 +55,8 @@
   gap: 10px;
   min-height: 44px;
   padding: 8px 10px;
-  border: 1px solid transparent;
-  border-top-color: var(--line);
+  border: 0;
+  border-radius: var(--radius-compact);
   color: var(--text-1);
   font-size: 13px;
   line-height: 1.45;
@@ -173,7 +172,7 @@
 .cv-question-result { flex: none; font-size: 11px; color: var(--text-2); }
 .cv-question-preview { grid-column: 2 / -1; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cv-question-history[open] .cv-question-preview { display: none; }
-.cv-question-record { padding: 9px 11px; border-top: 1px solid var(--line); }
+.cv-question-record { padding: 9px 11px; }
 .cv-question-record > div + div { border-top: 1px solid var(--line); margin-top: 9px; padding-top: 9px; }
 .cv-question-record ul { font-size: 12px; color: var(--text-2); padding-inline-start: 18px; }
 .cv-question-record li + li { margin-top: 5px; }

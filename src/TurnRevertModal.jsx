@@ -201,15 +201,15 @@ export default function TurnRevertModal({
         tabIndex={-1}
       >
         <div className="dv-modal-head">
-          <h2 className="dv-modal-title">Revert to a turn snapshot</h2>
+          <h2 className="dv-modal-title">Revert turn</h2>
           <button type="button" className="dv-modal-close" onClick={onClose} title="Close">
             <X size={14} weight="bold" />
           </button>
         </div>
 
         <p className="dv-modal-hint">
-          Restores files in <span className="pv">{title}</span>&apos;s repository using the shadow
-          git tree saved before that turn. Your staged index, branches, and git log stay untouched.
+          Restores files in <span className="pv">{title}</span> from before a turn. Git history and
+          branches stay untouched.
         </p>
 
         {loadError && (
@@ -286,13 +286,10 @@ export default function TurnRevertModal({
               </button>
               {activeSnapshot && (
                 <div className="rw-snap-meta">
-                  <span className="rw-mono">pre {shortSha(activeSnapshot.pre_turn_tree_sha)}</span>
-                  {activeSnapshot.post_turn_tree_sha && (
-                    <span className="rw-mono">
-                      post {shortSha(activeSnapshot.post_turn_tree_sha)}
-                    </span>
-                  )}
                   {activePreview && <span className="rw-snap-prompt pv">{activePreview}</span>}
+                  <span className="rw-mono" title={`Pre-turn tree ${activeSnapshot.pre_turn_tree_sha}`}>
+                    {shortSha(activeSnapshot.pre_turn_tree_sha)}
+                  </span>
                 </div>
               )}
             </div>

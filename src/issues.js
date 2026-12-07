@@ -6,7 +6,7 @@ import { consoleError } from './error-copy.js'
 
 export const ISSUE_TABS = [
   { id: 'issues', label: 'Issues' },
-  { id: 'prs', label: 'Pull Requests' },
+  { id: 'prs', label: 'Pull requests' },
 ]
 
 export const ISSUE_STATES = [

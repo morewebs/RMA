@@ -59,6 +59,10 @@
   opacity: 0.4;
 }
 
+button.nc-meta:not(:disabled) {
+  cursor: pointer;
+}
+
 .nc-meta svg {
   color: var(--text-3);
 }
@@ -73,6 +77,64 @@
 .nc-meta:active {
   outline: none;
   box-shadow: none;
+}
+
+.nc-meta--picker {
+  gap: 4px;
+  padding: 4px 6px;
+  color: var(--text-2);
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.nc-meta--picker:hover:not(:disabled),
+.nc-meta--picker[aria-expanded='true'] {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.nc-meta--picker:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.nc-meta--picker:disabled {
+  opacity: 0.55;
+}
+
+.nc-picker-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.nc-meta .nc-picker-caret {
+  flex: none;
+  color: currentColor;
+  opacity: 0.65;
+  transition: opacity 0.14s ease, transform 0.16s ease;
+}
+
+.nc-meta--picker:hover:not(:disabled) .nc-picker-caret,
+.nc-meta--picker[aria-expanded='true'] .nc-picker-caret {
+  opacity: 1;
+}
+
+.nc-meta--picker[aria-expanded='true'] .nc-picker-caret {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nc-meta--picker,
+  .nc-picker-caret {
+    transition: none;
+  }
+}
+
+html[data-reduce-motion] .nc-meta--picker,
+html[data-reduce-motion] .nc-picker-caret {
+  transition: none;
 }
 
 /* A harness's brand mark: the real logo, verbatim geometry in its own

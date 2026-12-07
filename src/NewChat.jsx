@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRight, ArrowUp, CaretDown, Lightning, Plus, SlidersHorizontal, Star, UserCircle, X } from '@phosphor-icons/react'
+import { ArrowRight, ArrowUp, CaretDown, CaretRight, Lightning, Plus, SlidersHorizontal, Star, UserCircle, X } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import { usePrivacyMode } from './privacy.js'
@@ -14,6 +14,8 @@ import { EndpointManagerModal } from './EndpointManager.jsx'
 import { useConsole } from './state/console.jsx'
 import { harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
+import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
+import { effortIndexFromRatio, nextEffortIndex } from './effort-picker.js'
 import { relativeTime } from './relative-time.js'
 import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
@@ -112,12 +114,14 @@ export function EffortLabel({ text, className }) {
 export function EffortSlider({
   tiers,
   value,
+  modelLabel = null,
   opener,
   fast,
   fastSupported,
   leaving,
   onEffort,
   onFast,
+  onPickModel = null,
   onClose = null,
 }) {
   const phone = usePhoneLayout()
@@ -130,8 +134,8 @@ export function EffortSlider({
   const draggingRef = useRef(false)
   const [dragging, setDragging] = useState(false)
   const [live, setLive] = useState(snapped)
-  const [specks, setSpecks] = useState([])
   const [place, setPlace] = useState('above')
+
   useLayoutEffect(() => {
     const panel = panelRef.current
     const trigger = openerRef.current
@@ -172,58 +176,51 @@ export function EffortSlider({
       visualViewport?.removeEventListener('scroll', fit)
     }
   }, [])
+
   useEffect(() => {
     if (!draggingRef.current) setLive(snapped)
   }, [snapped])
-  useEffect(() => {
-    if (!fast) {
-      setSpecks([])
-      return
-    }
-    const count = 3 + index
-    setSpecks(
-      Array.from({ length: count }, (_, id) => ({
-        id,
-        y: 6 + Math.random() * 88,
-        bob: (Math.random() * 8 - 4).toFixed(1),
-      })),
-    )
-  }, [fast, index])
-  // Escape is the panel's way out from the keyboard. It has no close button,
-  // and the outside press that closes it for a pointer is no help to someone
-  // who opened it with Enter on its chip.
+
   useEffect(() => {
     if (!onClose) return undefined
     const onKey = (e) => {
       if (e.key !== 'Escape') return
       e.stopPropagation()
       onClose()
+      openerRef.current?.focus?.({ preventScroll: true })
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
   }, [onClose])
+
   const pctFrom = (e) => {
     const rect = trackRef.current?.getBoundingClientRect()
     if (!rect || rect.width <= 0) return snapped
-    const x = Math.min(Math.max(0, e.clientX - rect.left), rect.width)
-    return (x / rect.width) * 100
+    // Map across the thumb's center travel range (13px inset on each end) so
+    // clicking or dragging to either end hits the first/last stop cleanly.
+    const inset = 13
+    const usable = Math.max(1, rect.width - inset * 2)
+    const x = Math.min(Math.max(0, e.clientX - rect.left - inset), usable)
+    return (x / usable) * 100
   }
+
   const release = (e) => {
     if (!draggingRef.current) return
     draggingRef.current = false
     setDragging(false)
     const pct = pctFrom(e)
-    const next = Math.min(last, Math.max(0, Math.round((pct / 100) * last)))
+    const next = effortIndexFromRatio(pct / 100, tiers.length)
+    setLive(tiers.length < 2 ? 0 : (next / last) * 100)
     onEffort(tiers[next])
   }
+
+  const liveIndex = dragging ? effortIndexFromRatio(live / 100, tiers.length) : index
+  const shownTier = tiers[liveIndex] ?? value ?? tiers[0]
+
   const panel = (
     <div
       className={`nc-effort${phone ? ' is-phone' : ''}${fast ? ' is-fast' : ''}${leaving ? ' is-out' : ''}${place === 'above' ? ' is-above' : ''}`}
       ref={panelRef}
-      // A labelled group, not a dialog: this panel is not modal and traps
-      // nothing. It hangs off the chip that opened it and the composer behind
-      // it stays live, so the shared dialog plumbing would put the whole
-      // window inert behind a popover.
       role="group"
       aria-label="Effort"
     >
@@ -233,20 +230,57 @@ export function EffortSlider({
             type="button"
             className={`nc-effort-fast${fast ? ' on' : ''}`}
             aria-pressed={fast}
-            title="Fast"
+            aria-label={fast ? 'Fast mode on' : 'Fast mode off'}
+            title={fast ? 'Fast mode: on' : 'Fast mode: off'}
             onClick={onFast}
           >
             <Lightning size={15} weight={fast ? 'fill' : 'regular'} className="nc-effort-bolt" />
           </button>
         ) : (
-          <span />
+          <span className="nc-effort-head-spacer" />
         )}
-        <EffortLabel className="nc-effort-name" text={effortLabel(value ?? tiers[index])} />
+        <div className="nc-effort-center">
+          <EffortLabel className="nc-effort-name" text={effortLabel(shownTier)} />
+          {modelLabel && (
+            onPickModel ? (
+              <button
+                type="button"
+                className="nc-effort-model"
+                onClick={onPickModel}
+                title="Switch model"
+              >
+                <span className="nc-effort-model-text">{modelLabel}</span>
+                <CaretRight size={11} aria-hidden="true" />
+              </button>
+            ) : (
+              <span className="nc-effort-model nc-effort-model--static">
+                <span className="nc-effort-model-text">{modelLabel}</span>
+              </span>
+            )
+          )}
+        </div>
+        <span className="nc-effort-head-spacer" />
       </div>
+
       <div
         className={`nc-effort-slider${dragging ? ' is-drag' : ''}${fast ? ' is-fast' : ''}`}
         ref={trackRef}
+        role="slider"
+        tabIndex={0}
+        aria-label="Reasoning effort"
+        aria-valuemin={0}
+        aria-valuemax={last}
+        aria-valuenow={liveIndex}
+        aria-valuetext={shownTier ?? ''}
+        onKeyDown={(e) => {
+          const next = nextEffortIndex(index, e.key, tiers.length)
+          if (next === null) return
+          e.preventDefault()
+          e.stopPropagation()
+          onEffort(tiers[next])
+        }}
         onPointerDown={(e) => {
+          if (e.button !== 0) return
           draggingRef.current = true
           setDragging(true)
           setLive(pctFrom(e))
@@ -257,36 +291,32 @@ export function EffortSlider({
           setLive(pctFrom(e))
         }}
         onPointerUp={release}
-        onPointerCancel={() => setDragging(false)}
+        onPointerCancel={() => {
+          draggingRef.current = false
+          setDragging(false)
+          setLive(snapped)
+        }}
       >
         <span className="nc-effort-track" />
-        <span className="nc-effort-fill" style={{ width: `calc(11px + (100% - 22px) * ${live / 100})` }} />
-        <span className="nc-effort-specks" style={{ width: `calc(11px + (100% - 22px) * ${live / 100})` }}>
-          <span className="nc-effort-speck-lane">
-            {specks.map((speck) => (
-              <span
-                key={speck.id}
-                className="nc-effort-speck"
-                style={{
-                  top: `${speck.y}%`,
-                  animationDelay: `${-(speck.id * 2.4) / specks.length}s`,
-                  '--bob': `${speck.bob}px`,
-                }}
-              />
-            ))}
-          </span>
-        </span>
+        <span
+          className="nc-effort-fill"
+          style={{ width: `calc(24px + (100% - 24px) * ${live / 100})` }}
+        />
         {tiers.map((tier, i) => {
           const at = tiers.length < 2 ? 0 : i / last
+          const underThumb = Math.abs(at * 100 - live) < 3.5
           return (
             <span
               key={tier}
-              className={`nc-effort-dot${at * 100 <= live + 0.5 ? ' on' : ''}`}
-              style={{ left: `calc(11px + (100% - 22px) * ${at})` }}
+              className={`nc-effort-dot${at * 100 < live ? ' on' : ''}${underThumb ? ' under' : ''}`}
+              style={{ left: `calc(12px + (100% - 24px) * ${at})` }}
             />
           )
         })}
-        <span className="nc-effort-thumb" style={{ left: `calc(11px + (100% - 22px) * ${live / 100})` }} />
+        <span
+          className="nc-effort-thumb"
+          style={{ left: `calc(12px + (100% - 24px) * ${live / 100})` }}
+        />
       </div>
     </div>
   )
@@ -855,7 +885,9 @@ export default function NewChat({
   const resolvedDefault = configDefault ?? catalogDefault
   // The pre-send fact's label, in the harness's own words: the config's
   // model name where the catalog knows it, the id where it doesn't.
-  const resolvedDefaultName = resolvedDefault ? modelDisplayName(models, resolvedDefault) : null
+  const resolvedDefaultName = resolvedDefault
+    ? modelDisplayName(models, resolvedDefault, currentHarness?.id)
+    : null
   const defaultLabel =
     resolvedDefaultName && currentHarness?.default_effort
       ? `${resolvedDefaultName} · ${currentHarness.default_effort}`
@@ -877,12 +909,17 @@ export default function NewChat({
   // harness's default holds. A saved default that the harness no longer
   // offers is dropped, like the effort slot's.
   const permissionWords = currentHarness?.permission_modes ?? []
+  const permissionItems = permissionModeItems(permissionWords)
+  const defaultPermission = resolvePermissionWord(permissionWords, currentHarness?.default_permission)
   const [permission, setPermission] = useState(null)
   const savedPermission =
     permission ?? defaults.permissions?.[currentHarness?.id] ?? null
-  const chosenPermission = permissionWords.some((w) => w.w === savedPermission) ? savedPermission : null
-    ? savedPermission
-    : null
+  const chosenPermission = resolvePermissionWord(permissionWords, savedPermission)
+  const chosenPermissionLabel = permissionModeLabel(
+    permissionWords,
+    chosenPermission,
+    currentHarness?.default_permission,
+  )
 
   // ---- presets ----
   // A preset records another moment, so it names its own harness, model and
@@ -892,9 +929,9 @@ export default function NewChat({
     const row = preset.projectId ? targetProjects.find((p) => p.id === preset.projectId) ?? null : null
     return {
       harnessLabel: harnessLabel(preset.harness, harnessList),
-      modelLabel: preset.model ? prettyModelName(preset.model) : null,
+      modelLabel: preset.model ? prettyModelName(preset.model, preset.harness) : null,
       effortLabel: preset.effort,
-      permissionLabel: preset.permission,
+      permissionLabel: preset.permission ? permissionModeLabel(null, preset.permission) : null,
       projectLabel: row ? projectName(row) : null,
       currentHarnessLabel: currentHarness ? harnessLabel(currentHarness) : null,
     }
@@ -914,7 +951,7 @@ export default function NewChat({
   const suggestedForNow = () => {
     const row = targetProjects.find((p) => p.id === projectId) ?? null
     return suggestedPresetName({
-      modelLabel: model ? (shownModelName ?? prettyModelName(model)) : null,
+      modelLabel: model ? (shownModelName ?? prettyModelName(model, currentHarness?.id)) : null,
       harnessLabel: currentHarness ? harnessLabel(currentHarness) : null,
       effort: chosenEffort,
       projectLabel: row ? projectName(row) : null,
@@ -1060,7 +1097,7 @@ export default function NewChat({
   const modelItems = [
     ...models.map((m) => ({
       id: m.model,
-      name: prettyModelName(m.display_name ?? m.model),
+      name: prettyModelName(m.display_name ?? m.model, currentHarness?.id),
       resolved_model: m.resolved_model,
       // The harness's own two extra facts, where its catalog carries them:
       // the second line (a cost tier) and the hover sentence. Shown as sent;
@@ -1098,8 +1135,8 @@ export default function NewChat({
   const chosenEndpoint = endpointId ? endpoints.find((e) => e.id === endpointId) ?? null : null
   const endpointWord = chosenEndpoint?.name ?? (defaultEndpoint ? `Default (${defaultEndpoint.name})` : "App provider")
   const shownModelName = model
-    ? (modelDisplayName(models, model) !== model
-      ? modelDisplayName(models, model)
+    ? (modelDisplayName(models, model, currentHarness?.id) !== model
+      ? modelDisplayName(models, model, currentHarness?.id)
       : (customItems.find((m) => m.model === model)?.name ?? model))
     : defaultLabel
   const reloadEndpoints = async () => {
@@ -1310,7 +1347,7 @@ export default function NewChat({
   )
   useShortcut('pick-model', () => modelItems.length ? openModelPicker() : false, focused)
   useShortcut('pick-effort', () => model && effortTiers.length ? toggleEffort() : false, focused)
-  useShortcut('pick-permission', () => permissionWords.length ? openPermissionPicker() : false, focused)
+  useShortcut('pick-permission', () => permissionItems.length ? openPermissionPicker() : false, focused)
   useShortcut('pick-harness', () => togglePicker('harness')(), focused)
   useShortcut(
     'toggle-fast',
@@ -1332,7 +1369,7 @@ export default function NewChat({
             title: 'Switch model',
             items: models.map((m) => ({
               id: m.model,
-              name: prettyModelName(m.display_name ?? m.model),
+              name: prettyModelName(m.display_name ?? m.model, currentHarness?.id),
               icon: <ModelMark maker={modelMaker(currentHarness?.id, m.model, m.resolved_model)} size={14} />,
             })),
             selectedId: model,
@@ -1357,11 +1394,11 @@ export default function NewChat({
   usePaletteSource(
     'permission',
     () =>
-      permissionWords.length
+      permissionItems.length
         ? {
             title: 'Set permission',
-            items: permissionWords.map((w) => ({ id: w.w ?? w, name: w.l ?? w.w ?? w })),
-            selectedId: chosenPermission,
+            items: permissionItems,
+            selectedId: chosenPermission ?? defaultPermission,
             choose: setPermission,
           }
         : null,
@@ -1567,32 +1604,37 @@ export default function NewChat({
 
   const permissionPicker = (
     <>
-      {permissionWords.length > 0 && (
+      {permissionItems.length > 0 && (
         <button
           type="button"
-          className="nc-meta"
+          className="nc-meta nc-meta--picker"
           data-unset={!chosenPermission || undefined}
           onClick={openPermissionPicker}
           aria-haspopup="listbox"
           aria-expanded={picker?.kind === 'permission'}
+          aria-label={`Permission: ${chosenPermissionLabel}`}
           data-picker="permission"
           title={hintPermission('What the app may do without asking')}
         >
           <span className="nc-mobile-field-label">Permission</span>
-          <span className="nc-control-label">{phone && optionsOpen ? '' : 'Permission: '}{permissionWords.find((w) => (w.w ?? w) === chosenPermission)?.l ?? chosenPermission ?? 'App default'}</span>
+          <span className="nc-picker-value">
+            <span className="nc-control-label">{chosenPermissionLabel}</span>
+            <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+          </span>
         </button>
       )}
       {(picker?.kind === 'permission' || permissionLeaving) && (
         <PickerMenu
           label="Permission"
           portal
+          wide
           align="right"
           place={phone ? 'above' : 'below'}
           hideSearch
           leaving={permissionLeaving}
-          items={permissionWords.map((word) => ({ id: word.w ?? word, name: word.l ?? word.w ?? word }))}
+          items={permissionItems}
           groups={null}
-          selectedId={chosenPermission ?? ''}
+          selectedId={chosenPermission ?? defaultPermission ?? ''}
           onChoose={(id) => {
             setPermission(id)
             leavePermission()
@@ -1600,7 +1642,7 @@ export default function NewChat({
           onClose={leavePermission}
           opener={picker?.opener}
           renderSubline={(item) =>
-            item.id === currentHarness?.default_permission ? (
+            item.id === defaultPermission ? (
               <span className="nc-item-sub">
                 {harnessLabel(currentHarness)} runs this by default
               </span>
@@ -1831,7 +1873,8 @@ export default function NewChat({
               <>
                 {modelItems.length > 0 ? (
                   <button
-                    className="nc-meta"
+                    type="button"
+                    className="nc-meta nc-meta--picker"
                     onClick={openModelPicker}
                     aria-haspopup="listbox"
                     aria-expanded={picker?.kind === 'model'}
@@ -1840,7 +1883,10 @@ export default function NewChat({
                     title={hintModel('Model')}
                   >
                     <span className="nc-mobile-field-label">Model</span>
-                    <span className="nc-control-label">{model ? shownModelName : 'Model'}</span>
+                    <span className="nc-picker-value">
+                      <span className="nc-control-label">{model ? shownModelName : 'Model'}</span>
+                      <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                    </span>
                   </button>
                 ) : (
                   // No catalog to pick from, but the harness's own config
@@ -1857,7 +1903,7 @@ export default function NewChat({
                     portal
                     place={phone || compact ? 'above' : 'below'}
                     searchPlaceholder="Search models"
-                    wide
+                    compact
                     leaving={modelLeaving}
                     items={modelItems}
                     groups={customItems.length > 0}
@@ -1903,25 +1949,34 @@ export default function NewChat({
               <div className="nc-effort-wrap">
                 <button
                   type="button"
-                  className="nc-meta"
+                  className="nc-meta nc-meta--picker"
                   onClick={toggleEffort}
+                  aria-haspopup="dialog"
                   aria-expanded={picker?.kind === 'effort'}
                   data-picker="effort"
                   title={hintEffort("The app's own effort tier")}
                 >
                   <span className="nc-mobile-field-label">Effort</span>
-                  <EffortLabel text={phone && optionsOpen && !chosenEffort ? 'App default' : effortLabel(chosenEffort)} />
+                  <span className="nc-picker-value">
+                    {fast && currentHarness?.fast_supported === true && (
+                      <Lightning size={12} weight="fill" className="nc-effort-chip-fast" aria-hidden="true" />
+                    )}
+                    <EffortLabel text={phone && optionsOpen && !chosenEffort ? 'App default' : effortLabel(chosenEffort)} />
+                    <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                  </span>
                 </button>
                 {(picker?.kind === 'effort' || effortLeaving) && (
                   <EffortSlider
                     tiers={effortTiers}
                     value={chosenEffort}
+                    modelLabel={shownModelName ?? defaultLabel}
                     leaving={effortLeaving}
                     opener={picker?.opener}
                     fast={fast}
                     fastSupported={currentHarness?.fast_supported === true}
                     onEffort={setEffort}
                     onFast={() => setFast((v) => !v)}
+                    onPickModel={modelItems.length > 0 ? () => openModelPicker() : null}
                     onClose={leaveEffort}
                   />
                 )}
@@ -2014,7 +2069,7 @@ export default function NewChat({
           {compact && <ComposerOptions items={[
             { label: `App: ${currentHarness?.name ?? 'Choose App'}`, onSelect: togglePicker('harness') },
             ...(effortTiers.length ? [{ label: `Effort: ${chosenEffort ? effortLabel(chosenEffort) : 'App default'}`, onSelect: toggleEffort }] : []),
-            ...(permissionWords.length ? [{ label: `Permission: ${chosenPermission ?? 'App default'}`, onSelect: openPermissionPicker }] : []),
+            ...(permissionItems.length ? [{ label: `Permission: ${chosenPermissionLabel}`, onSelect: openPermissionPicker }] : []),
             ...(currentHarness?.custom_endpoint_supported && endpoints.length ? [{ label: 'Model provider', onSelect: openPicker('endpoint') }] : []),
           ]} />}
           <div className="nc-send-group">

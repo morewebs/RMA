@@ -15,6 +15,7 @@ import {
   X,
   ArrowBendUpLeft,
   ImageSquare,
+  Lightning,
 } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { chatAccess, deviceName, signedIn } from './cloud.js'
@@ -23,6 +24,7 @@ import { activitySummary, quietRail, railActivity, reasoningLabel, workIsLive, w
 import { browserTool, isBrowserTool } from './browser-tools.js'
 import { harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
+import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import { HarnessMark } from './brand-marks.jsx'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { pickable } from './harness-manager.js'
@@ -203,14 +205,15 @@ function DevServerChips({ text, chatId }) {
   )
 }
 
-function MarkdownBody({ text, live = false, className, tail = '' }) {
+function MarkdownBody({ text, live = false, className, tail = '', messageId }) {
   const cache = useRef({ text: null, html: '', at: 0 })
   let html = cache.current.html
   if (cache.current.text !== text && (!live || shouldRenderLive(cache.current.at))) {
     html = renderMarkdown(text)
     cache.current = { text, html, at: Date.now() }
   }
-  return <p className={className} dangerouslySetInnerHTML={{ __html: html + tail }} />
+  return <p className={className} data-search-message={messageId} tabIndex={messageId ? -1 : undefined}
+    dangerouslySetInnerHTML={{ __html: html + tail }} />
 }
 
 function ActivityFold() {
@@ -572,7 +575,7 @@ const LIVE_SETTINGS = {
   opencode: { model: true, effort: false, fast: false },
 }
 
-export default function ChatView({ chat, onBack, focused = true, web = false, onOpenPlugins = null, composerScope = null, compact = false, onChooseApp = null, onRename = null }) {
+export default function ChatView({ chat, onBack, focused = true, web = false, onOpenPlugins = null, composerScope = null, compact = false, onChooseApp = null, onRename = null, searchMessage = null, onSearchMessageRevealed }) {
   const privacy = usePrivacyMode()
   const phone = usePhoneLayout()
   const narrowComposer = useCompactComposer()
@@ -747,6 +750,8 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
   // Only the executor's App row can decide what its driver carries.
   const attachmentHarness = elsewhere ? appCaps?.harnesses?.find((h) => h.id === chat.harness) : harness
   const permissionWords = attachmentHarness?.permission_modes ?? []
+  const permissionItems = permissionModeItems(permissionWords)
+  const defaultPermission = resolvePermissionWord(permissionWords, attachmentHarness?.default_permission)
   const takesImages = takesPictures(attachmentHarness, chat.harness)
   // What this window calls the chat's harness: the daemon's own name when the
   // harness list has a row for it (a plugin harness is only named there),
@@ -787,7 +792,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
   const modelItems = [
     ...models.map((m) => ({
       id: m.model,
-      name: prettyModelName(m.display_name ?? m.model),
+      name: prettyModelName(m.display_name ?? m.model, chat.harness),
       resolved_model: m.resolved_model,
       // The harness's own two extra facts, where its catalog carries them:
       // the second line and the hover sentence, as sent.
@@ -1159,6 +1164,16 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
     if (pendingQuestion && followLatest.current) scrollToQuestion()
   }, [pendingQuestion?.id])
 
+  useLayoutEffect(() => {
+    if (!focused || !searchMessage?.message) return
+    const item = threadRef.current?.querySelector(`[data-search-message="${CSS.escape(searchMessage.message)}"]`)
+    if (!item) return
+    followLatest.current = false
+    item.scrollIntoView({ block: 'center' })
+    item.focus({ preventScroll: true })
+    onSearchMessageRevealed?.()
+  }, [focused, searchMessage, rail, onSearchMessageRevealed])
+
   const send = async () => {
     if (!canSend) return
     const btw = parseBtwCommand(text)
@@ -1248,8 +1263,13 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
   // whose action can't happen here - no running turn to interrupt, no
   // model list - falls through untouched.
   const permissionValue = chat.permissionMode ?? chat.permission_mode
-  const permissionLabel = permissionWords.find((word) => word.w === permissionValue)?.l ?? permissionValue ?? 'App default'
-  const canPickPermission = permissionWords.length > 0 && reachable && !savingPermission
+  const resolvedPermission = resolvePermissionWord(permissionWords, permissionValue)
+  const permissionLabel = permissionModeLabel(
+    permissionWords,
+    permissionValue,
+    attachmentHarness?.default_permission,
+  )
+  const canPickPermission = permissionItems.length > 0 && reachable && !savingPermission
   const changePermission = async (id) => {
     if (!canPickPermission) return
     setPicker(null)
@@ -1319,7 +1339,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
             title: 'Switch model',
             items: models.map((m) => ({
               id: m.model,
-              name: prettyModelName(m.display_name ?? m.model),
+              name: prettyModelName(m.display_name ?? m.model, chat.harness),
               icon: null,
             })),
             selectedId: currentModel?.model ?? chat.model,
@@ -1347,8 +1367,8 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
       canPickPermission
         ? {
             title: 'Set permission',
-            items: permissionWords.map((w) => ({ id: w.w, name: w.l })),
-            selectedId: chat.permissionMode,
+            items: permissionItems,
+            selectedId: resolvedPermission ?? defaultPermission,
             choose: changePermission,
           }
         : null,
@@ -1459,7 +1479,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
         if (item.origin) {
           const started = !item.origin.report && item.id === firstBrief
           return (
-            <div key={item.id} className="cv-user cv-user--agent">
+            <div key={item.id} className="cv-user cv-user--agent" data-search-message={item.id} tabIndex={-1}>
               <OriginChip origin={item.origin} chatId={chat.id} started={started} />
               {item.text && <MarkdownBody text={item.text} className="cv-agent cv-origin-body pv" />}
               <ChatImages images={item.images} chat={chat} label="Picture from another agent" />
@@ -1493,7 +1513,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
         ) : null
         if (item.images?.length) {
           return (
-            <div key={item.id} className="cv-user">
+            <div key={item.id} className="cv-user" data-search-message={item.id} tabIndex={-1}>
               {item.text && <div className="pv">{item.text}</div>}
               <ChatImages images={item.images} chat={chat} label="Attached picture" />
               {userActions}
@@ -1501,7 +1521,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
           )
         }
         return (
-          <div key={item.id} className="cv-user">
+          <div key={item.id} className="cv-user" data-search-message={item.id} tabIndex={-1}>
             <div className="pv">{item.text}</div>
             {userActions}
           </div>
@@ -1515,13 +1535,13 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
       // beside chat" chip.
       if (BESIDE && !elsewhere && devServersIn(item.text).length) {
         return (
-          <div key={item.id} className="cv-node cv-agent-wrap">
+          <div key={item.id} className="cv-node cv-agent-wrap" data-search-message={item.id} tabIndex={-1}>
             <MarkdownBody text={item.text} className="cv-agent pv" />
             <DevServerChips text={item.text} chatId={chat.id} />
           </div>
         )
       }
-      return <MarkdownBody key={item.id} text={item.text} className="cv-node cv-agent pv" />
+      return <MarkdownBody key={item.id} text={item.text} className="cv-node cv-agent pv" messageId={item.id} />
     }
     const question = chatQuestion(item)
     if (question) return <QuestionCard key={item.id} item={item} model={question} onAnswer={answerDecision} busy={busy} reachable={reachable} />
@@ -1730,8 +1750,8 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
           <div className={`cv-foot${compactControls ? ' is-compact-composer' : ''}`}>
             {attachInput.button}
             {compactControls && <button type="button" className="nc-compact-model" onClick={togglePicker('model')} disabled={!canChange.model}
-              title={chat.model ? modelDisplayName(models, chat.model) : 'Model'} aria-label={`Model: ${chat.model ? modelDisplayName(models, chat.model) : 'App default'}`}>
-              <HarnessMark harness={chat.harness} size={16} /><span>{chat.model ? modelDisplayName(models, chat.model) : 'Model'}</span>
+              title={chat.model ? modelDisplayName(models, chat.model, chat.harness) : 'Model'} aria-label={`Model: ${chat.model ? modelDisplayName(models, chat.model, chat.harness) : 'App default'}`}>
+              <HarnessMark harness={chat.harness} size={16} /><span>{chat.model ? modelDisplayName(models, chat.model, chat.harness) : 'Model'}</span>
             </button>}
             <div className="nc-pickers">
               {modelsPending && !chat.model ? (
@@ -1739,7 +1759,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
               ) : canChange.model ? (
                 <button
                   type="button"
-                  className="nc-meta"
+                  className="nc-meta nc-meta--picker"
                   onClick={togglePicker('model')}
                   aria-haspopup="listbox"
                   aria-expanded={picker?.kind === 'model'}
@@ -1747,12 +1767,15 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
                   data-unset={!chat.model || undefined}
                   title={hintModel('Model - applies to the next turn')}
                 >
-                  {chat.model ? modelDisplayName(models, chat.model) : 'Model'}
+                  <span className="nc-picker-value">
+                    <span className="nc-control-label">{chat.model ? modelDisplayName(models, chat.model, chat.harness) : 'Model'}</span>
+                    <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                  </span>
                 </button>
               ) : (
                 chat.model && (
                   <span className="nc-meta nc-static" title={chat.model}>
-                    {modelDisplayName(models, chat.model)}
+                    {modelDisplayName(models, chat.model, chat.harness)}
                   </span>
                 )
               )}
@@ -1761,7 +1784,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
                   label="Model"
                   portal
                   searchPlaceholder="Search models"
-                  wide
+                  compact
                   items={modelItems}
                   groups={customItems.length > 0}
                   selectedId={chat.model ?? ''}
@@ -1792,25 +1815,33 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
                 <div className="nc-effort-wrap">
                   <button
                     type="button"
-                    className="nc-meta"
+                    className="nc-meta nc-meta--picker"
                     onClick={toggleEffort}
                     aria-haspopup="dialog"
                     aria-expanded={picker?.kind === 'effort'}
                     data-picker="effort"
                     title={hintEffort("The app's own effort")}
                   >
-                    <EffortLabel text={effortLabel(chat.effort)} />
+                    <span className="nc-picker-value">
+                      {chat.fast && harness?.fast_supported === true && (
+                        <Lightning size={12} weight="fill" className="nc-effort-chip-fast" aria-hidden="true" />
+                      )}
+                      <EffortLabel text={effortLabel(chat.effort)} />
+                      <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                    </span>
                   </button>
                   {(picker?.kind === 'effort' || effortLeaving) && (
                     <EffortSlider
                       tiers={efforts}
                       value={chat.effort}
+                      modelLabel={chat.model ? modelDisplayName(models, chat.model, chat.harness) : null}
                       leaving={effortLeaving}
                       opener={picker?.opener}
                       fast={Boolean(chat.fast)}
                       fastSupported={canChange.fast && harness?.fast_supported === true}
                       onEffort={(tier) => applySettings({ effort: tier })}
                       onFast={() => applySettings({ fast: !chat.fast })}
+                      onPickModel={canChange.model ? () => togglePicker('model')() : null}
                       onClose={leaveEffort}
                     />
                   )}
@@ -1905,7 +1936,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
             {compactControls && <ComposerOptions items={[
               { label: `App: ${harnessText}`, disabled: !onChooseApp, onSelect: togglePicker('harness') },
               ...(canChange.effort && efforts.length ? [{ label: `Effort: ${chat.effort ? effortLabel(chat.effort) : 'App default'}`, onSelect: toggleEffort }] : []),
-              ...(permissionWords.length ? [{ label: `Permission: ${permissionLabel}`, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
+              ...(permissionItems.length ? [{ label: `Permission: ${permissionLabel}`, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
               ...(canSwitchEndpoint ? [{ label: 'Model provider', onSelect: togglePicker('endpoint') }] : []),
             ]} />}
             <div className="nc-send-group">
@@ -1922,34 +1953,38 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
                 disabled={!alive || !reachable}
               />
               </ComponentBoundary>
-              {permissionWords.length > 0 && (
+              {permissionItems.length > 0 && (
                 <button
                   type="button"
-                  className="nc-meta"
+                  className="nc-meta nc-meta--picker"
                   data-unset={!chat.permissionMode || undefined}
                   disabled={!canPickPermission}
                   onClick={togglePicker('permission')}
                   aria-haspopup="listbox"
                   aria-expanded={picker?.kind === 'permission'}
+                  aria-label={`Permission: ${permissionLabel}`}
                   data-picker="permission"
                   title={hintPermission('Permission for the next prompt')}
                 >
-                  Permission: {permissionLabel}
+                  <span className="nc-picker-value">
+                    <span className="nc-control-label">{permissionLabel}</span>
+                    <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                  </span>
                 </button>
               )}
               {picker?.kind === 'permission' && (
                 <PickerMenu
                   label="Permission"
                   portal
+                  wide
                   align="right"
-                  searchPlaceholder="Search permission words"
-                  items={permissionWords.map((word) => ({
-                    id: word.w,
-                    name: word.l,
+                  hideSearch
+                  items={permissionItems.map((item) => ({
+                    ...item,
                     disabled: !canPickPermission,
                   }))}
                   groups={null}
-                  selectedId={chat.permissionMode ?? ''}
+                  selectedId={resolvedPermission ?? defaultPermission ?? ''}
                   onChoose={changePermission}
                   note="Applies to the next prompt. A reply already in progress keeps its current permission."
                   leaving={pickerLeaving}
@@ -1957,7 +1992,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
                   onClose={hidePicker}
                   opener={picker.opener}
                   renderSubline={(item) =>
-                    item.id === attachmentHarness?.default_permission ? (
+                    item.id === defaultPermission ? (
                       <span className="nc-item-sub">
                         {harnessText} runs this by default
                       </span>
@@ -2002,8 +2037,8 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
         {slashNote && !error && <p className="cv-error-line cv-note-line">{slashNote}</p>}
         {slashDialog === 'help' && <HelpModal app={harnessText} own={ownCommands({ inChat: true, cloud: cloudReady })} commands={menus.commands} onClose={() => setSlashDialog(null)} />}
         {slashDialog === 'status' && <StatusModal chat={chat} app={harnessText}
-          device={where} modelLabel={modelDisplayName(models, chat.model)}
-          permissionLabel={permissionWords.find((word) => word.w === (chat.permissionMode ?? chat.permission_mode))?.l ?? null}
+          device={where} modelLabel={modelDisplayName(models, chat.model, chat.harness)}
+          permissionLabel={permissionValue ? permissionModeLabel(permissionWords, permissionValue) : null}
           onClose={() => setSlashDialog(null)} />}
         {managingHarnesses && !web && createPortal(
           <HarnessManagerModal

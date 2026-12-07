@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import {
+  CANONICAL_PERMISSION_MODES,
+  canonicalPermissionId,
+  permissionModeItems,
+  permissionModeLabel,
+  resolvePermissionWord,
+} from './permission-modes.js'
+
+test('canonical modes expose the four standard labels and descriptions plus Auto', () => {
+  assert.deepEqual(
+    CANONICAL_PERMISSION_MODES.map((m) => [m.id, m.label, m.description]),
+    [
+      ['manual', 'Manual', 'Always ask before making changes'],
+      ['accept_edits', 'Accept edits', 'Automatically accept all file edits'],
+      ['plan', 'Plan', 'Create a plan before making changes'],
+      ['auto', 'Auto', 'Let AI review permissions per command'],
+      ['bypass_permissions', 'Bypass permissions', 'Accepts all permissions'],
+    ],
+  )
+})
+
+test('canonical daemon rows pass through in order with Auto only where advertised', () => {
+  const withAuto = permissionModeItems([
+    { w: 'manual', l: 'Manual', d: 'Always ask before making changes' },
+    { w: 'accept_edits', l: 'Accept edits', d: 'Automatically accept all file edits' },
+    { w: 'plan', l: 'Plan', d: 'Create a plan before making changes' },
+    { w: 'auto', l: 'Auto', d: 'Let AI review permissions per command' },
+    { w: 'bypass_permissions', l: 'Bypass permissions', d: 'Accepts all permissions' },
+  ])
+  assert.deepEqual(
+    withAuto.map((i) => ({ id: i.id, name: i.name, detail: i.detail })),
+    [
+      { id: 'manual', name: 'Manual', detail: 'Always ask before making changes' },
+      { id: 'accept_edits', name: 'Accept edits', detail: 'Automatically accept all file edits' },
+      { id: 'plan', name: 'Plan', detail: 'Create a plan before making changes' },
+      { id: 'auto', name: 'Auto', detail: 'Let AI review permissions per command' },
+      { id: 'bypass_permissions', name: 'Bypass permissions', detail: 'Accepts all permissions' },
+    ],
+  )
+
+  const withoutAuto = permissionModeItems([
+    { w: 'manual', l: 'Manual' },
+    { w: 'accept_edits', l: 'Accept edits' },
+    { w: 'plan', l: 'Plan' },
+    { w: 'bypass_permissions', l: 'Bypass permissions' },
+  ])
+  assert.deepEqual(
+    withoutAuto.map((i) => i.name),
+    ['Manual', 'Accept edits', 'Plan', 'Bypass permissions'],
+  )
+})
+
+test('legacy or remote daemon vocabularies translate into canonical UI modes while preserving wire ids', () => {
+  const legacyClaude = [
+    { w: 'default', l: 'Ask for approval' },
+    { w: 'acceptEdits', l: 'Apply edits' },
+    { w: 'bypassPermissions', l: 'Skip approvals' },
+    { w: 'plan', l: 'Plan only' },
+  ]
+  const claudeItems = permissionModeItems(legacyClaude)
+  assert.deepEqual(
+    claudeItems.map((i) => [i.id, i.name, i.detail]),
+    [
+      ['default', 'Manual', 'Always ask before making changes'],
+      ['acceptEdits', 'Accept edits', 'Automatically accept all file edits'],
+      ['plan', 'Plan', 'Create a plan before making changes'],
+      ['bypassPermissions', 'Bypass permissions', 'Accepts all permissions'],
+    ],
+  )
+
+  const legacyGrok = [
+    { w: 'default', l: 'Ask for approval' },
+    { w: 'acceptEdits', l: 'Apply edits' },
+    { w: 'auto', l: 'Auto-approve' },
+    { w: 'dontAsk', l: 'Never ask' },
+    { w: 'bypassPermissions', l: 'Skip approvals' },
+    { w: 'plan', l: 'Plan only' },
+  ]
+  const grokItems = permissionModeItems(legacyGrok)
+  assert.deepEqual(
+    grokItems.map((i) => [i.id, i.name]),
+    [
+      ['default', 'Manual'],
+      ['acceptEdits', 'Accept edits'],
+      ['plan', 'Plan'],
+      ['auto', 'Auto'],
+      ['bypassPermissions', 'Bypass permissions'],
+    ],
+  )
+  // Both dontAsk and bypassPermissions collapse into Bypass permissions.
+  assert.equal(resolvePermissionWord(legacyGrok, 'dontAsk'), 'bypassPermissions')
+
+  const legacyCodex = [
+    { w: 'untrusted', l: 'Ask first' },
+    { w: 'on-failure', l: 'Ask when it fails' },
+    { w: 'on-request', l: 'Ask as needed' },
+    { w: 'never', l: 'Never ask' },
+  ]
+  const codexItems = permissionModeItems(legacyCodex)
+  assert.deepEqual(
+    codexItems.map((i) => [i.id, i.name]),
+    [
+      ['untrusted', 'Manual'],
+      ['on-request', 'Accept edits'],
+      ['never', 'Bypass permissions'],
+    ],
+  )
+})
+
+test('plugin manifest auto without bypass label "Run without asking" maps to Bypass permissions', () => {
+  const pluginModes = [
+    { w: 'ask', l: 'Ask first' },
+    { w: 'auto', l: 'Run without asking' },
+  ]
+  const items = permissionModeItems(pluginModes)
+  assert.deepEqual(
+    items.map((i) => [i.id, i.canonical, i.name]),
+    [
+      ['ask', 'manual', 'Manual'],
+      ['auto', 'bypass_permissions', 'Bypass permissions'],
+    ],
+  )
+})
+
+test('resolvePermissionWord and permissionModeLabel bridge legacy saved values onto canonical rows', () => {
+  const canonicalClaude = [
+    { w: 'manual', l: 'Manual' },
+    { w: 'accept_edits', l: 'Accept edits' },
+    { w: 'plan', l: 'Plan' },
+    { w: 'auto', l: 'Auto' },
+    { w: 'bypass_permissions', l: 'Bypass permissions' },
+  ]
+  assert.equal(resolvePermissionWord(canonicalClaude, 'default'), 'manual')
+  assert.equal(resolvePermissionWord(canonicalClaude, 'acceptEdits'), 'accept_edits')
+  assert.equal(resolvePermissionWord(canonicalClaude, 'bypassPermissions'), 'bypass_permissions')
+  assert.equal(resolvePermissionWord(canonicalClaude, 'on-request'), 'accept_edits')
+  assert.equal(resolvePermissionWord(canonicalClaude, 'auto'), 'auto')
+  assert.equal(resolvePermissionWord([], 'manual'), null)
+
+  // OpenCode has no Auto mode, so saved `auto` does not falsely match.
+  const canonicalOpenCode = canonicalClaude.filter((m) => m.w !== 'auto')
+  assert.equal(resolvePermissionWord(canonicalOpenCode, 'auto'), null)
+
+  assert.equal(permissionModeLabel(canonicalClaude, 'bypassPermissions'), 'Bypass permissions')
+  assert.equal(permissionModeLabel(canonicalClaude, null, 'manual'), 'Manual')
+  assert.equal(permissionModeLabel([], 'acceptEdits'), 'Accept edits')
+  assert.equal(permissionModeLabel([], null, null), 'App default')
+  assert.equal(canonicalPermissionId('dontAsk'), 'bypass_permissions')
+})
+
+test('all permission pickers translate backend modes through permissionModeItems', () => {
+  for (const file of ['NewChat.jsx', 'ChatView.jsx', 'SettingsView.jsx', 'AgentsSection.jsx', 'AutomationForm.jsx']) {
+    const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
+    assert.match(src, /permissionModeItems\(/, `${file} translates permission modes`)
+  }
+})
+
+test('composer model, effort, and permission buttons carry picker carets and permission drops its prefix', () => {
+  for (const file of ['NewChat.jsx', 'ChatView.jsx']) {
+    const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
+    for (const kind of ['model', 'effort', 'permission']) {
+      const idx = src.indexOf(`data-picker="${kind}"`)
+      assert.ok(idx >= 0, `${file} has data-picker="${kind}"`)
+      const btnStart = src.lastIndexOf('<button', idx)
+      const btnEnd = src.indexOf('</button>', idx)
+      const button = src.slice(btnStart, btnEnd)
+      assert.match(button, /nc-meta--picker/, `${file} ${kind} uses nc-meta--picker`)
+      assert.match(button, /<CaretDown className="nc-picker-caret"/, `${file} ${kind} shows a dropdown caret`)
+      if (kind === 'permission') {
+        assert.doesNotMatch(button, /'Permission: '|Permission:\s*\{permissionLabel\}/, `${file} permission button omits visible "Permission: " prefix`)
+      }
+    }
+  }
+})

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   agentInsertion,
@@ -8,12 +9,15 @@ import {
   commandItems,
   fileInsertion,
   filesForQuery,
+  firstPickableIndex,
   holdDismissal,
+  matchRange,
   mentionItems,
   mentionedChats,
   menuAt,
   menuKeyOf,
   ownCommands,
+  stepPickableIndex,
   takeCommands,
 } from './composer-menus.js'
 
@@ -326,4 +330,51 @@ test('an ask that answered nothing leaves an empty menu, or the line if it faile
     [],
     'a successful answer says nothing',
   )
+})
+
+test('available prefix and word-prefix matches outrank disabled commands and short description noise', () => {
+  const harnessCommands = [
+    { name: 'plan', description: 'Switch to plan mode', available: false, why: 'unavailable here' },
+    { name: 'plugins', description: 'Manage plugins', available: true },
+    { name: 'writing-plans', description: 'Write a plan', source: 'custom', available: true },
+    { name: 'verification-before-completion', description: 'Verify before claiming results', source: 'custom', available: true },
+    { name: 'brainstorming', description: 'Explore design examples and options', source: 'custom', available: true },
+  ]
+  const hits = commandItems('pl', { harnessCommands })
+  const labels = hits.map((i) => i.label)
+  assert.deepEqual(labels, ['/plugins', '/writing-plans', '/verification-before-completion', '/plan'])
+  assert.ok(!labels.includes('/brainstorming'), '2-char query does not match unrelated descriptions')
+  // 3+ char queries still find commands by description when needed.
+  assert.ok(commandItems('example', { harnessCommands }).some((i) => i.label === '/brainstorming'))
+})
+
+test('matchRange highlights prefix, word-prefix, and substring matches past the sigil', () => {
+  assert.deepEqual(matchRange('/plugins', 'pl'), { start: 1, end: 3 })
+  assert.deepEqual(matchRange('/writing-plans', 'pl'), { start: 9, end: 11 })
+  assert.deepEqual(matchRange('/style-sampling', 'pl'), { start: 10, end: 12 })
+  assert.equal(matchRange('/brainstorming', 'pl'), null)
+  assert.equal(matchRange('/plugins', ''), null)
+})
+
+test('firstPickableIndex and stepPickableIndex skip disabled commands and notes', () => {
+  const rows = [
+    { key: 'a', disabled: true },
+    { key: 'b', disabled: false },
+    { key: 'n', note: true, disabled: true },
+    { key: 'c', disabled: false },
+  ]
+  assert.equal(firstPickableIndex(rows), 1)
+  assert.equal(stepPickableIndex(rows, 1, 1), 3)
+  assert.equal(stepPickableIndex(rows, 3, 1), 1)
+  assert.equal(stepPickableIndex(rows, 1, -1), 3)
+  assert.equal(firstPickableIndex([{ key: 'a', disabled: true }]), -1)
+  assert.equal(stepPickableIndex([{ key: 'a', disabled: true }], 0, 1), -1)
+})
+
+test('ComposerMenu uses two-line layout, match highlights, App wording, and an unavailable drawer', () => {
+  const src = readFileSync(new URL('./ComposerMenu.jsx', import.meta.url), 'utf8')
+  assert.match(src, /cm-match/)
+  assert.match(src, /cm-unavail-toggle/)
+  assert.match(src, /friendlyWhy/)
+  assert.match(src, /cm-foot/)
 })

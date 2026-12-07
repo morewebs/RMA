@@ -58,7 +58,7 @@ test('a token event does not rebuild the palette rows', () => {
   // every mutation used to rebuild two hundred rows, and they do not include
   // the browser's tabs either: the Browser group has its own memo below, so a
   // page event rebuilds that group and nothing else.
-  assert.match(palette, /\}, \[kb, sessions, archived, projects, devices, thisDevice, capabilities, machines, raceFree, moved, panes, savedLayouts, onScreen, reviewChat, markdownChat, hasFileChanges, focusedChatId, onRenameChat, rowSetup, onNewWithSetup, rulesCanRun, automations, machinesAnswered, onWorkspaceLayout\]\)/)
+  assert.match(palette, /\}, \[kb, sessions, archived, projects, devices, thisDevice, capabilities, machines, raceFree, moved, panes, savedLayouts, onScreen, reviewChat, markdownChat, hasFileChanges, focusedChatId, onRenameChat, rowSetup, onNewWithSetup, rulesCanRun, automations, machinesAnswered, onWorkspaceLayout,/)
   // The setup row is the one that reads a chat's own fields, and it is built in
   // a memo keyed on those fields: the record is read per render, but a token
   // that grows the timeline rebuilds nothing (chat-setup.js answers the setup).
@@ -98,9 +98,9 @@ test('the browser group is wired to the store the strip already uses', () => {
   assert.match(palette, /setState\(\(\) => \(\{ active: r\.tab \}\)\)/)
   // It rides the same ranking as every other group, from the memo it owns,
   // and the section order knows its name.
-  assert.match(palette, /\.\.\.everything\.ruleRows, \.\.\.tabRows\]/)
-  assert.match(palette, /\}, \[page, query, everything, tabRows,/)
-  assert.match(palette, /const SECTION_ORDER = \['Actions', 'Rules', 'Chats', 'Views', 'Projects', 'Machines', 'Browser'\]/)
+  assert.match(palette, /\.\.\.everything\.ruleRows, \.\.\.tabRows, \.\.\.navigation\]/)
+  assert.match(palette, /\}, \[everything, tabRows, navigation\]\)/)
+  assert.match(palette, /rankSearchRows\(query, scoped\)/)
   // And the store gained the mounted getter the group asks for.
   const store = source('browser-store.js')
   assert.match(store, /export function browserMounted\(\) \{\s*return Boolean\(reopenHandler\)/)
@@ -115,14 +115,12 @@ test('a capped group says how many rows it did not show', () => {
   assert.ok(palette.includes('run: null,'))
   assert.ok(palette.includes('if (!row.run) return'), 'the fact row cannot be chosen')
 })
-test('a tie prefers a label the query begins, then a chat over an action', () => {
+test('global matches use the shared ranker, then groups follow their best match', () => {
   const palette = source('CommandPalette.jsx')
-  // The rule lives beside the ranker, where it has its own test; the palette
-  // supplies the one fact it knows - which rows are chats - and nothing else.
-  assert.match(palette, /import \{ ACTIONS, comboFromEvent, comboLabel, rankMatches, tieRule \} from '\.\/shortcuts\.js'/)
-  assert.match(palette, /rankMatches\(query, all, \(r\) => r\.name, tieRule\(query, \(row\) => row\.section === 'Chats'\)\)/)
-  // The score still ranks: the palette never re-sorts, and never touches the
-  // scorer itself.
+  assert.match(palette, /import \{ rankSearchRows, .* \} from '\.\/app-search\.js'/)
+  assert.match(palette, /const groups = new Map\(\)/)
+  assert.match(palette, /rankSearchRows\(query, scoped\)/)
+  assert.match(palette, /return \[\.\.\.groups\]\.map/)
   assert.doesNotMatch(palette, /fuzzyScore/)
   assert.doesNotMatch(palette, /\.sort\(/)
 })

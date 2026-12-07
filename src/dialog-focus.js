@@ -163,7 +163,8 @@ export function useDialog(panelRef, onClose, { esc = true, open = true } = {}) {
     // field marked autoFocus (the sign-in code, a confirm's own button) was
     // given the keyboard on purpose, and this hook runs after it.
     if (!panel.contains(document.activeElement)) {
-      const first = focusables(panel)[0] ?? panel
+      const targets = focusables(panel)
+      const first = targets.find((el) => el.hasAttribute('data-dialog-initial')) ?? targets[0] ?? panel
       first.focus?.({ preventScroll: true })
     }
     const restore = inertOthers(panel)

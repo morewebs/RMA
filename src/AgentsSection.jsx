@@ -9,17 +9,12 @@ import { useConsole } from './state/console.jsx'
 import { errorCopy } from './error-copy.js'
 import { harnessName } from './harness-names.js'
 import { pickable } from './harness-manager.js'
-import { permissionWords } from './harness-carry.js'
+import { permissionModeItems, resolvePermissionWord } from './permission-modes.js'
 import './devices.css'
 import './panels.css'
 import './team.css'
 
 const DEFAULT_WORD = '__default'
-
-// A harness's permission words as picker rows: the daemon sends `{ w, l }`
-// (its own flag and the label to show).
-const wordRows = (modes) =>
-  (modes ?? []).map((m) => (typeof m === 'string' ? { id: m, name: m } : { id: m.w, name: m.l || m.w }))
 
 const levels = (n) => `${n} level${n === 1 ? '' : 's'}`
 const agents = (n) => `${n} agent${n === 1 ? '' : 's'}`
@@ -199,18 +194,20 @@ export default function AgentsSection() {
               </div>
             )}
             {installed
-              .filter((h) => (h.permission_modes ?? []).length > 0)
+              .filter((h) => permissionModeItems(h.permission_modes).length > 0)
               .map((h) => {
                 const kind = `permission:${h.id}`
+                const rows = permissionModeItems(h.permission_modes)
+                const defaultWord = resolvePermissionWord(h.permission_modes, h.default_permission)
                 const chosen = settings.permissions?.[h.id]
-                const word = permissionWords(h.permission_modes).includes(chosen) ? chosen : null
-                const wordLabel = wordRows(h.permission_modes).find((row) => row.id === word)?.name ?? word
+                const word = resolvePermissionWord(h.permission_modes, chosen)
+                const wordLabel = rows.find((row) => row.id === word)?.name ?? word
                 return (
                   <div className="pn-row" key={kind}>
                     <div>
                       <div className="pn-name">Worker permission - {harnessName(h.id)}</div>
                       <div className="pn-detail">
-                        What a {harnessName(h.id)} worker may do without asking, in its own words. An
+                        What a {harnessName(h.id)} worker may do without asking. An
                         agent can't give a worker another one; a worker that needs a decision waits
                         in its own chat for you.
                       </div>
@@ -227,10 +224,11 @@ export default function AgentsSection() {
                     {picker?.kind === kind && (
                       <PickerMenu
                         label={`Worker permission - ${harnessName(h.id)}`}
-                        searchPlaceholder="Search permission words"
+                        wide
+                        hideSearch
                         items={[
                           { id: DEFAULT_WORD, name: `${harnessName(h.id)} default` },
-                          ...wordRows(h.permission_modes),
+                          ...rows,
                         ]}
                         groups={null}
                         selectedId={word ?? DEFAULT_WORD}
@@ -243,7 +241,7 @@ export default function AgentsSection() {
                         onClose={() => setPicker(null)}
                         anchor={{ left: picker.x, top: picker.y }}
                         renderSubline={(item) =>
-                          item.id === h.default_permission ? (
+                          item.id === defaultWord ? (
                             <span className="nc-item-sub">{harnessName(h.id)} runs this by default</span>
                           ) : null
                         }

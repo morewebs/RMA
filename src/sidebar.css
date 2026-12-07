@@ -222,6 +222,35 @@
     visibility 0s 0.22s;
 }
 
+/* Keep the roster and tool finder on one row so chats stay near the top. */
+.sb-tools-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.sb-tool-tile {
+  height: var(--control-standard);
+  padding: 0 var(--space-2);
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-tool-tile:hover,
+.sb-tool-tile.on {
+  color: var(--text-1);
+}
+
+.sb-tool-tile svg {
+  width: 15px;
+  height: 15px;
+}
+
 /* Keep the gap inside the reveal so it closes with the Machines row. */
 .sb-machines .side-tile {
   margin-block-end: 6px;
@@ -246,6 +275,24 @@ button:active,
 
 .search {
   cursor: text;
+}
+
+.sb-search-launch {
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.sb-search-launch:hover {
+  color: var(--text-1);
+}
+
+.sb-search-launch:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.sb-search-launch kbd {
+  margin-left: auto;
 }
 
 .search:hover,
@@ -1467,7 +1514,7 @@ of the list rather than as a banner that arrived from somewhere else. */
   padding-right: 26px;
 }
 
-.nc-meta[aria-haspopup='listbox'][data-unset] {
+.nc-meta[aria-haspopup='listbox'][data-unset]:not(.nc-meta--picker) {
   padding-right: 18px;
 }
 
@@ -1491,6 +1538,10 @@ of the list rather than as a banner that arrived from somewhere else. */
 
 .nc-meta[aria-haspopup='listbox']::after {
   right: 7px;
+}
+
+.nc-meta--picker[aria-haspopup='listbox']::after {
+  display: none;
 }
 
 /* Phone touch sizes are independent of desktop list spacing. */
@@ -1580,3 +1631,5 @@ html[data-density='compact'] .app-frame.is-mobile .chat-row {
   line-height: 1.45;
   color: var(--text-3);
 }
+
+.sb-tool-tile[aria-haspopup='menu']:not(.on):not(:hover) { color: var(--text-3); }

@@ -1,11 +1,9 @@
-// Declarative ACP App configuration section (`acp-harnesses.json`): 4 built-in
-// presets with 1-click add, custom entry form validating against reserved
-// built-in App ids and safe command/args/env rules, and JSON export/import.
+// Declarative ACP App configuration section (`acp-harnesses.json`): compact
+// quick-add presets, clean configured list, custom entry form, and tucked JSON
+// export/import disclosure.
 
 import { useCallback, useMemo, useRef, useState } from 'react'
 import {
-  Check,
-  Code,
   Copy,
   PencilSimple,
   Plus,
@@ -19,7 +17,6 @@ import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import {
   ACP_HARNESSES_FILE,
   ACP_PRESETS,
-  RESERVED_APP_IDS,
   exportAcpConfigJson,
   formatAcpArgsText,
   formatAcpEnvText,
@@ -59,7 +56,6 @@ export default function AcpManagerSection({
   const [form, setForm] = useState(EMPTY_FORM)
   const [fieldErrors, setFieldErrors] = useState({})
   const [armedRemove, setArmedRemove] = useState(null)
-  const [jsonOpen, setJsonOpen] = useState(false)
   const [importDraft, setImportDraft] = useState('')
   const [importError, setImportError] = useState(null)
 
@@ -75,6 +71,10 @@ export default function AcpManagerSection({
   )
 
   const configuredIds = useMemo(() => new Set(configs.map((entry) => entry.id)), [configs])
+  const availablePresets = useMemo(
+    () => ACP_PRESETS.filter((preset) => !configuredIds.has(preset.id)),
+    [configuredIds],
+  )
   const exportedJson = useMemo(() => exportAcpConfigJson(configs, { wrapped: true }), [configs])
 
   const handleAddPreset = (preset) => {
@@ -98,7 +98,7 @@ export default function AcpManagerSection({
       return
     }
     commitConfigs([...configsRef.current, checked.config])
-    setNotice(`Added ${preset.label} preset.`)
+    setNotice(`Added ${preset.label}.`)
   }
 
   const openNewForm = () => {
@@ -178,7 +178,7 @@ export default function AcpManagerSection({
       setFormOpen(false)
       setEditingId(null)
     }
-    setNotice(`Removed ACP App '${id}'.`)
+    setNotice(`Removed '${id}'.`)
   }
 
   const handleCopyJson = async () => {
@@ -186,9 +186,9 @@ export default function AcpManagerSection({
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(exportedJson)
-        setNotice(`Copied ${ACP_HARNESSES_FILE} JSON to clipboard.`)
+        setNotice(`Copied ${ACP_HARNESSES_FILE} JSON.`)
       } else {
-        setNotice('Clipboard access is unavailable in this environment.')
+        setNotice('Clipboard access is unavailable.')
       }
     } catch (err) {
       setError(errorCopy(err))
@@ -212,41 +212,22 @@ export default function AcpManagerSection({
     <section className="op-section" aria-label="ACP Apps">
       <header className="op-section-head">
         <div>
-          <h2>ACP Apps</h2>
-          <p>
-            Configure external Agent Client Protocol Apps stored in{' '}
-            <code>{ACP_HARNESSES_FILE}</code>. Built-in App ids ({RESERVED_APP_IDS.join(', ')}) are
-            reserved.
-          </p>
+          <h2>Custom ACP Apps</h2>
+          <p>External Agent Client Protocol Apps stored in <code>{ACP_HARNESSES_FILE}</code>.</p>
         </div>
-        <div className="op-btn-row">
-          <button
-            type="button"
-            className="op-btn op-btn--sm"
-            aria-expanded={jsonOpen}
-            onClick={() => {
-              setImportError(null)
-              setJsonOpen((open) => !open)
-            }}
-          >
-            <Code size={13} aria-hidden="true" />
-            {jsonOpen ? 'Hide JSON' : 'JSON preview'}
-          </button>
-          <button
-            type="button"
-            className="op-btn op-btn--primary op-btn--sm"
-            onClick={() => (formOpen ? setFormOpen(false) : openNewForm())}
-          >
-            <Plus size={13} weight="bold" aria-hidden="true" />
-            {formOpen ? 'Close form' : 'Add custom App'}
-          </button>
-        </div>
+        <button
+          type="button"
+          className="op-btn op-btn--primary op-btn--sm"
+          onClick={() => (formOpen ? setFormOpen(false) : openNewForm())}
+        >
+          <Plus size={13} weight="bold" aria-hidden="true" />
+          {formOpen ? 'Close' : 'Add custom'}
+        </button>
       </header>
 
       {storageWarning && (
         <p className="op-notice" role="status">
-          Could not save ACP App entries to local storage. Export the JSON preview to keep your
-          changes.
+          Could not save ACP entries to local storage. Export JSON below to keep changes.
         </p>
       )}
       {notice && (
@@ -268,42 +249,26 @@ export default function AcpManagerSection({
         </p>
       )}
 
-      <div className="op-block">
-        <div className="op-block-label">Built-in presets</div>
-        <div className="op-preset-grid">
-          {ACP_PRESETS.map((preset) => {
-            const added = configuredIds.has(preset.id)
-            return (
-              <div key={preset.id} className="op-preset-card">
-                <div className="op-preset-top">
-                  <HarnessMark harness={preset.icon || preset.id} size={16} />
-                  <div className="op-preset-meta">
-                    <span className="op-row-title">{preset.label}</span>
-                    <span className="op-hint op-mono">
-                      {preset.command} {preset.args.join(' ')}
-                    </span>
-                  </div>
-                </div>
-                {added ? (
-                  <span className="op-chip is-ok">
-                    <Check size={11} weight="bold" aria-hidden="true" />
-                    Added
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="op-btn op-btn--sm"
-                    onClick={() => handleAddPreset(preset)}
-                  >
-                    <Plus size={12} weight="bold" aria-hidden="true" />
-                    Add preset
-                  </button>
-                )}
-              </div>
-            )
-          })}
+      {availablePresets.length > 0 && (
+        <div className="op-block">
+          <div className="op-block-label">Quick add preset</div>
+          <div className="op-preset-strip">
+            {availablePresets.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className="op-btn op-btn--sm"
+                onClick={() => handleAddPreset(preset)}
+                title={`${preset.command} ${preset.args.join(' ')}`}
+              >
+                <HarnessMark harness={preset.icon || preset.id} size={13} />
+                <span>{preset.label}</span>
+                <Plus size={11} weight="bold" aria-hidden="true" />
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {formOpen && (
         <form className="op-card op-form" onSubmit={handleSubmitForm}>
@@ -340,7 +305,7 @@ export default function AcpManagerSection({
             </label>
 
             <label className="op-field">
-              <span>Display label</span>
+              <span>Display name</span>
               <input
                 type="text"
                 value={form.label}
@@ -356,7 +321,7 @@ export default function AcpManagerSection({
 
           <div className="op-grid-2">
             <label className="op-field">
-              <span>Command (executable or absolute path)</span>
+              <span>Command</span>
               <input
                 type="text"
                 className="op-mono"
@@ -365,14 +330,14 @@ export default function AcpManagerSection({
                   setFieldErrors((prev) => ({ ...prev, command: undefined }))
                   setForm({ ...form, command: e.target.value })
                 }}
-                placeholder="cursor-agent or /usr/local/bin/my-agent"
+                placeholder="cursor-agent"
                 spellCheck={false}
               />
               {fieldErrors.command && <span className="op-field-err">{fieldErrors.command}</span>}
             </label>
 
             <label className="op-field">
-              <span>Arguments (optional)</span>
+              <span>Arguments</span>
               <input
                 type="text"
                 className="op-mono"
@@ -388,44 +353,44 @@ export default function AcpManagerSection({
             </label>
           </div>
 
-          <div className="op-grid-2">
-            <label className="op-field">
-              <span>Environment variables (KEY=VALUE per line)</span>
-              <textarea
-                className="op-mono"
-                rows={3}
-                value={form.envText}
-                onChange={(e) => {
-                  setFieldErrors((prev) => ({ ...prev, env: undefined }))
-                  setForm({ ...form, envText: e.target.value })
-                }}
-                placeholder="ACP_LOG_LEVEL=info"
-                spellCheck={false}
-              />
-              {fieldErrors.env && <span className="op-field-err">{fieldErrors.env}</span>}
-            </label>
+          <details className="op-advanced">
+            <summary>Environment &amp; icon</summary>
+            <div className="op-grid-2">
+              <label className="op-field">
+                <span>Environment (KEY=VALUE per line)</span>
+                <textarea
+                  className="op-mono"
+                  rows={2}
+                  value={form.envText}
+                  onChange={(e) => {
+                    setFieldErrors((prev) => ({ ...prev, env: undefined }))
+                    setForm({ ...form, envText: e.target.value })
+                  }}
+                  placeholder="ACP_LOG_LEVEL=info"
+                  spellCheck={false}
+                />
+                {fieldErrors.env && <span className="op-field-err">{fieldErrors.env}</span>}
+              </label>
 
-            <label className="op-field">
-              <span>Icon key (optional)</span>
-              <input
-                type="text"
-                className="op-mono"
-                value={form.icon}
-                onChange={(e) => {
-                  setFieldErrors((prev) => ({ ...prev, icon: undefined }))
-                  setForm({ ...form, icon: e.target.value })
-                }}
-                placeholder="cursor"
-                spellCheck={false}
-              />
-              {fieldErrors.icon && <span className="op-field-err">{fieldErrors.icon}</span>}
-            </label>
-          </div>
+              <label className="op-field">
+                <span>Icon key (optional)</span>
+                <input
+                  type="text"
+                  className="op-mono"
+                  value={form.icon}
+                  onChange={(e) => {
+                    setFieldErrors((prev) => ({ ...prev, icon: undefined }))
+                    setForm({ ...form, icon: e.target.value })
+                  }}
+                  placeholder="cursor"
+                  spellCheck={false}
+                />
+                {fieldErrors.icon && <span className="op-field-err">{fieldErrors.icon}</span>}
+              </label>
+            </div>
+          </details>
 
           <div className="op-form-foot">
-            <span className="op-hint">
-              Commands are validated locally against the daemon&apos;s ACP security rules.
-            </span>
             <div className="op-btn-row">
               <button
                 type="button"
@@ -438,7 +403,7 @@ export default function AcpManagerSection({
                 Cancel
               </button>
               <button type="submit" className="op-btn op-btn--primary op-btn--sm">
-                {editingId ? 'Save changes' : 'Add ACP App'}
+                {editingId ? 'Save' : 'Add App'}
               </button>
             </div>
           </div>
@@ -446,14 +411,9 @@ export default function AcpManagerSection({
       )}
 
       <div className="op-block">
-        <div className="op-block-label">Configured ACP Apps ({configs.length})</div>
+        <div className="op-block-label">Configured ({configs.length})</div>
         {configs.length === 0 ? (
-          <div className="op-empty-box op-empty-box--compact">
-            <p>
-              No ACP Apps configured yet. Add one of the four presets above or register a custom
-              command.
-            </p>
-          </div>
+          <p className="op-hint">No custom ACP Apps added yet.</p>
         ) : (
           <ul className="op-list" aria-label="Configured ACP Apps">
             {configs.map((entry) => {
@@ -465,18 +425,17 @@ export default function AcpManagerSection({
                     <div className="op-row-lead">
                       <HarnessMark harness={entry.icon || entry.id} size={16} />
                       <div className="op-row-copy">
-                        <div className="op-meta-row">
-                          <span className="op-row-title pv">{entry.label}</span>
-                          <span className="op-chip op-mono">{entry.id}</span>
+                        <span className="op-row-title pv">{entry.label}</span>
+                        <span className="op-meta-row">
+                          <span className="op-mono pv">
+                            {entry.command}
+                            {entry.args?.length ? ` ${formatAcpArgsText(entry.args)}` : ''}
+                          </span>
                           {envCount > 0 && (
-                            <span className="op-chip">
+                            <span>
                               {envCount} env {envCount === 1 ? 'var' : 'vars'}
                             </span>
                           )}
-                        </div>
-                        <span className="op-row-desc op-mono pv">
-                          {entry.command}
-                          {entry.args?.length ? ` ${formatAcpArgsText(entry.args)}` : ''}
                         </span>
                       </div>
                     </div>
@@ -527,24 +486,23 @@ export default function AcpManagerSection({
         )}
       </div>
 
-      {jsonOpen && (
-        <div className="op-card op-json-panel">
+      <details className="op-advanced">
+        <summary>Import / export {ACP_HARNESSES_FILE}</summary>
+        <div className="op-json-stack">
           <div className="op-card-head">
-            <h3>
-              <code>{ACP_HARNESSES_FILE}</code> export &amp; import
-            </h3>
-            <button type="button" className="op-btn op-btn--sm" onClick={handleCopyJson}>
-              <Copy size={12} aria-hidden="true" />
-              Copy JSON
+            <span className="op-hint">Current configuration JSON</span>
+            <button type="button" className="op-btn op-btn--xs" onClick={handleCopyJson}>
+              <Copy size={11} aria-hidden="true" />
+              Copy
             </button>
           </div>
           <pre className="op-code-preview">{exportedJson}</pre>
 
           <label className="op-field">
-            <span>Import JSON (bare array or wrapped object)</span>
+            <span>Paste JSON to replace list</span>
             <textarea
               className="op-mono"
-              rows={4}
+              rows={3}
               value={importDraft}
               onChange={(e) => {
                 setImportError(null)
@@ -560,9 +518,6 @@ export default function AcpManagerSection({
             </p>
           )}
           <div className="op-form-foot">
-            <span className="op-hint">
-              Importing validates every entry before replacing the active list.
-            </span>
             <button
               type="button"
               className="op-btn op-btn--primary op-btn--sm"
@@ -574,7 +529,7 @@ export default function AcpManagerSection({
             </button>
           </div>
         </div>
-      )}
+      </details>
     </section>
   )
 }

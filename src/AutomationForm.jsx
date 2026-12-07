@@ -9,6 +9,7 @@ import PickerMenu from './PickerMenu.jsx'
 import { useConsole } from './state/console.jsx'
 import { harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
+import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
 import { projectName } from './projects.js'
@@ -222,10 +223,14 @@ export default function AutomationForm({ rule, onClose }) {
   const currentModel =
     (model ? findModel(models, model) : models.find((m) => m.is_default)) ?? null
   const efforts = currentModel?.reasoning_efforts ?? []
-  const modelName = model ? modelDisplayName(models, model) : 'App default'
+  const modelName = model ? modelDisplayName(models, model, harness) : 'App default'
   const maker = modelMaker(harness, currentModel?.model, currentModel?.resolved_model)
-  const permissionName = (currentHarness?.permission_modes ?? [])
-    .find((word) => (word.w ?? word) === permission)?.l ?? permission ?? 'App default'
+  const permissionItems = permissionModeItems(currentHarness?.permission_modes)
+  const defaultPermission = resolvePermissionWord(currentHarness?.permission_modes, currentHarness?.default_permission)
+  const resolvedPermission = resolvePermissionWord(currentHarness?.permission_modes, permission)
+  const permissionName = permission
+    ? permissionModeLabel(currentHarness?.permission_modes, permission)
+    : 'App default'
   const effortName = chosenEffort(effort, efforts) ?? 'Model default'
   // A saved interval outside the form's four choices still shows itself.
   const cadenceOptions = CADENCES.some((option) => option.id === cadence)
@@ -569,9 +574,10 @@ export default function AutomationForm({ rule, onClose }) {
                     <PickerMenu
                       label="Model"
                       searchPlaceholder="Search models"
+                      compact
                       items={[{ id: '', name: 'App default' }, ...models.map((m) => ({
                         id: m.model,
-                        name: prettyModelName(m.display_name ?? m.model),
+                        name: prettyModelName(m.display_name ?? m.model, harness),
                         resolved_model: m.resolved_model,
                       }))]}
                       groups={null}
@@ -701,9 +707,9 @@ export default function AutomationForm({ rule, onClose }) {
           <details className="af-advanced">
             <summary tabIndex={0}>Advanced settings</summary>
             <div className="af-advanced-body">
-              {((currentHarness?.permission_modes ?? []).length > 0 || efforts.length > 0) && (
+              {(permissionItems.length > 0 || efforts.length > 0) && (
                 <div className="af-then">
-                  {(currentHarness?.permission_modes ?? []).length > 0 && (
+                  {permissionItems.length > 0 && (
                     <div className="af-then-cell">
                       <span className="af-label">Permission</span>
                       <button
@@ -719,13 +725,11 @@ export default function AutomationForm({ rule, onClose }) {
                       {picker?.kind === 'permission' && (
                         <PickerMenu
                           label="Permission"
-                          searchPlaceholder="Search permission words"
-                          items={[{ id: '', name: 'App default' }, ...(currentHarness?.permission_modes ?? []).map((word) => ({
-                            id: word.w ?? word,
-                            name: word.l ?? word.w ?? word,
-                          }))]}
+                          wide
+                          hideSearch
+                          items={[{ id: '', name: 'App default' }, ...permissionItems]}
                           groups={null}
-                          selectedId={permission ?? ''}
+                          selectedId={resolvedPermission ?? ''}
                           onChoose={(id) => {
                             setPermission(id || null)
                             setPicker(null)
@@ -733,7 +737,7 @@ export default function AutomationForm({ rule, onClose }) {
                           onClose={() => setPicker(null)}
                           anchor={{ left: picker.x, top: picker.y }}
                           renderSubline={(item) =>
-                            item.id === currentHarness?.default_permission ? (
+                            item.id === defaultPermission ? (
                               <span className="nc-item-sub">
                                 {currentHarness?.name} runs this by default
                               </span>

@@ -18,7 +18,8 @@ test('account deletion and legal pages are indexed on the phone', () => {
 test('Cloud Settings includes the legal rows separately from sign-out', async () => {
   const settings = await source('./SettingsView.jsx')
   const section = settings.slice(settings.indexOf('id="stg-cloud"'), settings.indexOf('id="stg-harnesses"'))
-  assert.match(section, /\)\)}\s*<\/div>\s*<CloudLegalSettings\s*\/>/)
+  assert.match(section, /Privacy &amp; terms<\/h3>\s*<CloudLegalSettings\s*\/>/)
+  assert.ok(section.indexOf('data-stg="cloud-account"') < section.indexOf('<CloudLegalSettings'))
   const links = await source('./CloudLegalSettings.jsx')
   assert.match(links, /https:\/\/openremote\.moreweb\.space/)
   for (const path of ['privacy', 'terms', 'delete-account']) assert.ok(links.includes(`'/${path}'`))

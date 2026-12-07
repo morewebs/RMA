@@ -1479,7 +1479,7 @@ try {
       waiting: Boolean(r.closest('.sb-needs')),
     }))`)
   if (!sidebarField) {
-    sidebarSearch.why = 'the sidebar renders no search field (label.side-tile.search input, src/Sidebar.jsx:743)'
+    sidebarSearch.why = 'the profile uses the default search palette; this check applies to the inline option'
   } else {
     const before = await sidebarRows()
     // The word comes from a title the list is showing, so the check reads the

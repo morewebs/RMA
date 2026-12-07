@@ -164,16 +164,56 @@ export function fuzzyScore(query, name) {
   return 1.5
 }
 
+function wordPrefixMatch(q, n) {
+  for (let i = 1; i < n.length; i += 1) {
+    if (/[-_:\s]/.test(n[i - 1]) && n.startsWith(q, i)) return i
+  }
+  return -1
+}
+
 function rankBy(query, name, description = '') {
   const q = query.toLowerCase()
   const n = name.toLowerCase()
   if (!q) return 1
-  if (n.startsWith(q)) return 3
+  if (n === q) return 5
+  if (n.startsWith(q)) return 4
+  if (wordPrefixMatch(q, n) >= 0) return 3
   if (n.includes(q)) return 2
   const fuzzy = q.length > 1 ? fuzzyScore(q, n) : 0
   if (fuzzy) return fuzzy
-  if (description.toLowerCase().includes(q)) return 1
+  if (q.length >= 3 && description.toLowerCase().includes(q)) return 1
   return 0
+}
+
+// The best character slice inside `label` matching `query` (skipping a leading
+// `/` or `@` sigil), for subtle highlight rendering in the menu.
+export function matchRange(label = '', query = '') {
+  const q = String(query ?? '').trim().toLowerCase()
+  if (!q || !label) return null
+  const offset = label.startsWith('/') || label.startsWith('@') ? 1 : 0
+  const body = label.slice(offset).toLowerCase()
+  if (body.startsWith(q)) return { start: offset, end: offset + q.length }
+  const wordAt = wordPrefixMatch(q, body)
+  if (wordAt >= 0) return { start: offset + wordAt, end: offset + wordAt + q.length }
+  const subAt = body.indexOf(q)
+  if (subAt >= 0) return { start: offset + subAt, end: offset + subAt + q.length }
+  return null
+}
+
+// First selectable item in a menu list (skipping notes and disabled rows).
+export function firstPickableIndex(items = []) {
+  return items.findIndex((item) => item && !item.note && !item.disabled)
+}
+
+// Step keyboard selection up or down across selectable rows only.
+export function stepPickableIndex(items = [], current = 0, step = 1) {
+  if (!items.length) return -1
+  const start = current >= 0 && current < items.length ? current : (step > 0 ? -1 : 0)
+  for (let n = 1; n <= items.length; n += 1) {
+    const idx = (start + step * n + items.length * 2) % items.length
+    if (items[idx] && !items[idx].note && !items[idx].disabled) return idx
+  }
+  return -1
 }
 
 // A harness reports everything it knows, the user's whole skill library
@@ -286,7 +326,12 @@ export function commandItems(query, { harnessCommands = [], own = [], recent = [
         score: Math.max(...[c.name, ...(c.aliases ?? [])].map((n) => rankBy(query, n, c.description ?? ''))),
       }))
       .filter((x) => x.score)
-      .sort((a, b) => b.score - a.score || a.c.name.localeCompare(b.c.name))
+      .sort(
+        (a, b) =>
+          Number(a.c.available === false) - Number(b.c.available === false) ||
+          b.score - a.score ||
+          a.c.name.localeCompare(b.c.name),
+      )
   const ownHits = own
     .map((c) => ({ c, score: rankBy(query, c.name, c.description) }))
     .filter((x) => x.score)
@@ -295,10 +340,10 @@ export function commandItems(query, { harnessCommands = [], own = [], recent = [
   const skillHits = scored(skills)
   const items = [
     ...ownHits.map((x) => ownRow(x.c, x.score)),
-    ...commandHits.slice(0, 6).map((x) => commandRow(x.c, 'Commands', x.score)),
-    ...skillHits.slice(0, 6).map((x) => commandRow(x.c, 'Skills', x.score)),
+    ...commandHits.slice(0, 8).map((x) => commandRow(x.c, 'Commands', x.score)),
+    ...skillHits.slice(0, 8).map((x) => commandRow(x.c, 'Skills', x.score)),
   ]
-  const hidden = Math.max(0, commandHits.length - 6) + Math.max(0, skillHits.length - 6)
+  const hidden = Math.max(0, commandHits.length - 8) + Math.max(0, skillHits.length - 8)
   if (hidden > 0) items.push(note(`${hidden} more - keep typing to narrow`))
   if (unavailable) items.push(note(unavailable))
   return items

@@ -46,5 +46,13 @@ test('the key the view highlights is the key the search answered with', () => {
   // The view looks the answer up by attribute, so the selector has to be the
   // plain key: a prefixed or case-folded selector would miss every dynamic key.
   const view = read('SettingsView.jsx')
-  assert.match(view, /querySelector\(`\[data-stg="\$\{flash\}"\]`\)/)
+  assert.match(view, /querySelector\(`\[data-stg="\$\{CSS\.escape\(flash\)\}"\]`\)/)
+})
+
+test('contextual sections and plugin links target the settings popup people actually see', () => {
+  const app = read('App.jsx')
+  const popup = app.slice(app.indexOf("{popup === 'settings' ? ("))
+  assert.match(app, /showPopup = useCallback\(\(name, options\)/)
+  assert.match(app, /showPopup\('settings', \{ section: 'plugins', key: settingsKey\(pluginId\) \}\)/)
+  assert.match(popup, /<SettingsView[\s\S]*?target=\{settingsTarget\}/)
 })

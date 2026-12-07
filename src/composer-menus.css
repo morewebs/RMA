@@ -1,120 +1,272 @@
-/* The / and @ menu over a composer: the picker menus' look (pickermenu.css),
-   anchored above the box it serves. */
+/* The / and @ menu over a composer: anchored above the input on OpenRemote's
+   raised dark surface, with spacious two-line command rows and a quiet footer. */
 
 .cm-menu {
   position: absolute;
-  right: 10px;
-  bottom: calc(100% + 6px);
-  left: 10px;
-  z-index: 20;
-  max-height: 300px;
+  right: 8px;
+  bottom: calc(100% + 8px);
+  left: 8px;
+  z-index: 24;
+  display: flex;
+  flex-direction: column;
+  max-height: 356px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.34),
+    0 18px 46px rgba(0, 0, 0, 0.48);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .cm-menu {
+    animation: ui-settle var(--motion-menu) var(--motion-out);
+  }
+}
+
+.cm-list {
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 6px;
-  /* rows end in an ellipsis, never scroll sideways */
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 12px;
-  background: #1c1c1c;
-  box-shadow:
-    0 4px 10px rgba(0, 0, 0, 0.32),
-    0 16px 44px rgba(0, 0, 0, 0.44);
 }
 
-/* the app's thin scrollbar (pickermenu.css), not the system's */
-.cm-menu::-webkit-scrollbar {
-  width: 8px;
+.cm-list::-webkit-scrollbar {
+  width: 6px;
   height: 0;
 }
 
-.cm-menu::-webkit-scrollbar-thumb {
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
+.cm-list::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
 }
 
-.cm-menu::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.14);
+.cm-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.18);
 }
 
 .cm-group {
-  padding: 6px 8px 3px;
+  padding: 8px 10px 4px;
   color: var(--text-3);
-  font-size: 11px;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
   font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.cm-group:first-child {
+  padding-top: 4px;
+}
+
+.cm-group--muted {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  opacity: 0.8;
 }
 
 .cm-item {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
-  overflow: hidden;
-  padding: 6px 8px;
-  border-radius: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-control);
   color: var(--text-2);
-  font-size: 12.5px;
-  cursor: default;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.cm-item.is-compact {
+  padding: 6px 10px;
 }
 
 .cm-item.on {
-  background: var(--bg-hover);
+  background: var(--surface-hover);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
   color: var(--text-1);
 }
 
 .cm-item.off {
-  opacity: 0.5;
+  cursor: default;
+  opacity: 0.56;
+}
+
+.cm-item-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
 
 .cm-label {
-  flex: none;
-  max-width: 55%;
+  min-width: 0;
   overflow: hidden;
   color: var(--text-1);
-  font-family: 'Geist Mono', monospace;
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 17px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.cm-item.off .cm-label {
+  color: var(--text-2);
+}
+
+.cm-match {
+  padding: 0;
+  background: transparent;
+  color: var(--text-accent);
+  font-weight: 600;
 }
 
 .cm-hint {
   flex: none;
   color: var(--text-3);
-  font-family: 'Geist Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
+  line-height: 16px;
 }
 
-.cm-badge {
+.cm-origin {
+  margin-left: auto;
   flex: none;
-  padding: 0 6px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 999px;
   color: var(--text-3);
-  font-size: 10.5px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+}
+
+.cm-enter {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.cm-origin + .cm-enter {
+  margin-left: 4px;
 }
 
 .cm-detail {
-  flex: 1;
-  min-width: 0;
   overflow: hidden;
   color: var(--text-3);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.cm-item.on .cm-detail {
+  color: var(--text-2);
+}
+
+.cm-note {
+  padding: 7px 10px 6px;
+  color: var(--text-3);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+.cm-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.14);
+  color: var(--text-3);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.cm-keys {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.cm-keys > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cm-keys kbd {
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-control);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 13px;
+}
+
+.cm-unavail-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 2px 6px;
+  margin: -2px -4px -2px 0;
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: transparent;
+  color: var(--text-3);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.cm-unavail-toggle:hover {
+  color: var(--text-1);
+  background: var(--surface-hover);
+}
+
+.cm-unavail-toggle svg {
+  transition: transform 0.14s ease;
+}
+
+.cm-unavail-toggle.open svg {
+  transform: rotate(180deg);
+}
+
 /* Reduced motion, both ways: the system's setting and the app's own. */
 @media (prefers-reduced-motion: reduce) {
-  .cm-menu {
+  .cm-menu,
+  .cm-item,
+  .cm-unavail-toggle,
+  .cm-unavail-toggle svg {
     animation: none;
+    transition: none;
   }
 }
 
-html[data-reduce-motion] .cm-menu {
+html[data-reduce-motion] .cm-menu,
+html[data-reduce-motion] .cm-item,
+html[data-reduce-motion] .cm-unavail-toggle,
+html[data-reduce-motion] .cm-unavail-toggle svg {
   animation: none;
-}
-
-/* How much more a search finds: a quiet line, never a row to pick. */
-.cm-note {
-  padding: 7px 12px 8px;
-  color: var(--text-3);
-  font-size: 12px;
+  transition: none;
 }

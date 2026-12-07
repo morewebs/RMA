@@ -265,13 +265,11 @@
 /* Inline review comments sit directly under the line (or final line of a range). */
 .chg-comment {
   padding: 8px 10px;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  background: var(--bg-side);
+  background: var(--surface-rail);
 }
 
 .chg-comment--draft {
-  background: var(--bg-app);
+  background: var(--surface-field);
 }
 
 .chg-comment-head {
@@ -301,18 +299,17 @@
   width: 54px;
   height: 22px;
   padding: 0 5px;
-  border: 1px solid var(--line);
   border-radius: 5px;
-  background: var(--bg-side);
   color: var(--text-1);
   font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  border: 0;
+  background: var(--surface-canvas);
 }
 
 .chg-range-field input:focus-visible {
-  outline: none;
-  border-color: var(--accent);
+  outline: 2px solid var(--focus-ring);
 }
 
 .chg-comment-actions {
@@ -362,18 +359,17 @@
   width: 100%;
   min-height: 54px;
   padding: 6px 8px;
-  border: 1px solid var(--line);
   border-radius: 7px;
-  background: var(--bg-side);
   color: var(--text-1);
   font-size: 12.5px;
   line-height: 1.45;
   resize: vertical;
+  border: 0;
+  background: var(--surface-canvas);
 }
 
 .chg-editor-input:focus {
-  outline: none;
-  border-color: var(--accent);
+  outline: 2px solid var(--focus-ring);
 }
 
 .chg-editor-foot {

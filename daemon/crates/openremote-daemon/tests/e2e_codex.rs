@@ -365,12 +365,10 @@ async fn codex_models_endpoint_speaks_codex_words() {
         by_id["sonnet"]["resolved_model"].as_str(),
         Some("fixture-sonnet")
     );
-    // The default alias keeps the harness's marker - its description
-    // names the resolved model, not the marker.
-    assert_eq!(
-        by_id["default"]["display_name"].as_str(),
-        Some("Default (recommended)")
-    );
+    // The default alias shortens Claude's "Default (recommended)" wire
+    // label to "Default" - its description names the resolved model, not
+    // the default label.
+    assert_eq!(by_id["default"]["display_name"].as_str(), Some("Default"));
 }
 
 #[tokio::test]

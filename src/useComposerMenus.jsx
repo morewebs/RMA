@@ -7,7 +7,20 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useConsole } from './state/console.jsx'
 import ComposerMenu from './ComposerMenu.jsx'
-import { applyPick, argItems, chatList, commandItems, filesForQuery, holdDismissal, mentionItems, menuAt, menuKeyOf, ownCommands } from './composer-menus.js'
+import {
+  applyPick,
+  argItems,
+  chatList,
+  commandItems,
+  filesForQuery,
+  firstPickableIndex,
+  holdDismissal,
+  mentionItems,
+  menuAt,
+  menuKeyOf,
+  ownCommands,
+  stepPickableIndex,
+} from './composer-menus.js'
 import { beginCompletion } from './composer-actions.js'
 import { consoleCommands, pendingHint, recentKey } from './slash-actions.js'
 
@@ -189,10 +202,17 @@ export function useComposerMenus({
     }
   }
 
-  // A new menu (or a new word) starts at its first row.
+  // A new menu (or a new word) starts at its first usable row (never a
+  // disabled command or a note).
+  const firstUsable = firstPickableIndex(items)
   useEffect(() => {
-    setActive(0)
-  }, [menuKey, menu?.query])
+    setActive(firstUsable)
+  }, [menuKey, menu?.query, firstUsable])
+
+  const resolvedActive =
+    active >= 0 && active < items.length && items[active] && !items[active].note && !items[active].disabled
+      ? active
+      : firstUsable
 
   const pick = (item) => {
     if (!item || item.disabled || !menu) return
@@ -222,21 +242,14 @@ export function useComposerMenus({
       e.preventDefault()
       e.stopPropagation()
       const step = e.key === 'ArrowDown' ? 1 : -1
-      // Notes are read, not picked: the keys step over them.
-      setActive((i) => {
-        let next = i
-        for (let n = 0; n < items.length; n += 1) {
-          next = (next + step + items.length) % items.length
-          if (!items[next].note) break
-        }
-        return next
-      })
+      setActive((i) => stepPickableIndex(items, i, step))
       return true
     }
     if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+      if (resolvedActive < 0) return false
       e.preventDefault()
       e.stopPropagation()
-      pick(items[active])
+      pick(items[resolvedActive])
       return true
     }
     return false
@@ -253,7 +266,16 @@ export function useComposerMenus({
 
   const menuElement =
     open && items.length > 0 ? (
-      <ComposerMenu items={items} active={Math.min(active, items.length - 1)} onPick={pick} onHover={setActive} />
+      <ComposerMenu
+        items={items}
+        active={resolvedActive}
+        query={menu?.query ?? ''}
+        kind={menu?.kind ?? '/'}
+        onPick={pick}
+        onHover={(idx) => {
+          if (items[idx] && !items[idx].disabled && !items[idx].note) setActive(idx)
+        }}
+      />
     ) : null
   // With no menu up, a command just picked shows what it takes.
   const hint = !menuElement && enabled ? pendingHint(text, caret, view?.commands ?? []) : null

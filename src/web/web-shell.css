@@ -156,9 +156,8 @@
 .web-push-card {
   margin-top: 10px;
   padding: 12px 14px;
-  border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--bg-side);
+  background: var(--surface-field);
   color: var(--text-2);
   font-size: 12.5px;
   line-height: 1.5;

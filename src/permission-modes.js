@@ -1,0 +1,242 @@
+// Canonical OpenRemote permission modes exposed in the UI for every App.
+// Regardless of what the underlying App calls its modes on the wire,
+// OpenRemote translates them into these four modes plus Auto where the
+// underlying App supports AI-reviewed per-command permissions.
+
+export const CANONICAL_PERMISSION_MODES = Object.freeze([
+  Object.freeze({
+    id: 'manual',
+    label: 'Manual',
+    description: 'Always ask before making changes',
+  }),
+  Object.freeze({
+    id: 'accept_edits',
+    label: 'Accept edits',
+    description: 'Automatically accept all file edits',
+  }),
+  Object.freeze({
+    id: 'plan',
+    label: 'Plan',
+    description: 'Create a plan before making changes',
+  }),
+  Object.freeze({
+    id: 'auto',
+    label: 'Auto',
+    description: 'Let AI review permissions per command',
+  }),
+  Object.freeze({
+    id: 'bypass_permissions',
+    label: 'Bypass permissions',
+    description: 'Accepts all permissions',
+  }),
+])
+
+const BY_ID = new Map(CANONICAL_PERMISSION_MODES.map((mode) => [mode.id, mode]))
+
+// Preference order when an older daemon or plugin advertises multiple native
+// words that collapse into the same canonical OpenRemote permission mode.
+const WIRE_PREFERENCE = {
+  manual: ['manual', 'default', 'untrusted', 'ask', 'on-failure'],
+  accept_edits: ['accept_edits', 'acceptEdits', 'accept-edits', 'on-request'],
+  plan: ['plan', 'plan_only', 'plan-only', 'read-only'],
+  auto: ['auto', 'auto_review', 'auto-review'],
+  bypass_permissions: ['bypass_permissions', 'bypassPermissions', 'never', 'dontAsk', 'bypass'],
+}
+
+function rowWord(entry) {
+  if (typeof entry === 'string') return entry.trim()
+  if (entry && typeof entry.w === 'string') return entry.w.trim()
+  return ''
+}
+
+function rowLabel(entry) {
+  if (entry && typeof entry.l === 'string') return entry.l.trim()
+  return ''
+}
+
+function isBypassLabel(label) {
+  const lower = label.toLowerCase()
+  return (
+    lower.includes('bypass') ||
+    lower.includes('skip approval') ||
+    lower.includes('never ask') ||
+    lower.includes('without asking') ||
+    lower.includes('full access') ||
+    lower.includes('accepts all')
+  )
+}
+
+function rawWordIsExplicitBypass(word) {
+  switch (word.trim().toLowerCase()) {
+    case 'bypass_permissions':
+    case 'bypass-permissions':
+    case 'bypasspermissions':
+    case 'bypass':
+    case 'never':
+    case 'dontask':
+    case 'dont_ask':
+    case 'dont-ask':
+    case 'full_access':
+    case 'full-access':
+    case 'danger-full-access':
+    case 'yolo':
+      return true
+    default:
+      return false
+  }
+}
+
+/**
+ * Translate any canonical or native App permission word into its canonical
+ * OpenRemote permission id (`manual`, `accept_edits`, `plan`, `auto`, or
+ * `bypass_permissions`), or `null` when unrecognized.
+ */
+export function canonicalPermissionId(word, row = null, allRows = null) {
+  const clean = typeof word === 'string' ? word.trim().toLowerCase() : ''
+  const label = rowLabel(row)
+  switch (clean) {
+    case 'manual':
+    case 'default':
+    case 'untrusted':
+    case 'on-failure':
+    case 'on_failure':
+    case 'ask':
+    case 'ask-first':
+    case 'ask_first':
+    case 'ask_for_approval':
+      return 'manual'
+    case 'accept_edits':
+    case 'accept-edits':
+    case 'acceptedits':
+    case 'apply_edits':
+    case 'apply-edits':
+    case 'on-request':
+    case 'on_request':
+      return 'accept_edits'
+    case 'plan':
+    case 'plan_only':
+    case 'plan-only':
+    case 'read-only':
+    case 'read_only':
+    case 'readonly':
+      return 'plan'
+    case 'auto':
+    case 'auto_review':
+    case 'auto-review':
+    case 'auto-approve':
+    case 'auto_approve': {
+      // A plugin manifest that labels `auto` as "Run without asking" without
+      // a separate bypass option is describing Bypass permissions, not
+      // AI-reviewed per-command Auto mode.
+      const hasSeparateBypass = Array.isArray(allRows) && allRows.some((other) => {
+        const w = rowWord(other)
+        return w && w.toLowerCase() !== clean && rawWordIsExplicitBypass(w)
+      })
+      if (label && isBypassLabel(label) && !hasSeparateBypass) {
+        return 'bypass_permissions'
+      }
+      return 'auto'
+    }
+    case 'bypass_permissions':
+    case 'bypass-permissions':
+    case 'bypasspermissions':
+    case 'bypass':
+    case 'never':
+    case 'dontask':
+    case 'dont_ask':
+    case 'dont-ask':
+    case 'full_access':
+    case 'full-access':
+    case 'danger-full-access':
+    case 'yolo':
+      return 'bypass_permissions'
+    default:
+      break
+  }
+
+  if (label) {
+    const lower = label.toLowerCase()
+    if (lower.includes('plan')) return 'plan'
+    if (lower.includes('accept edit') || lower.includes('apply edit')) return 'accept_edits'
+    if (isBypassLabel(lower)) return 'bypass_permissions'
+    if (lower.includes('ai review') || lower.includes('auto review')) return 'auto'
+    if (lower.includes('ask') || lower.includes('manual')) return 'manual'
+  }
+  return null
+}
+
+function wireRank(canonical, word) {
+  const list = WIRE_PREFERENCE[canonical] ?? []
+  const index = list.indexOf(word)
+  return index >= 0 ? index : list.length + 1
+}
+
+/**
+ * Translate a harness's `permission_modes` capability list into the canonical
+ * picker rows (`{ id, canonical, name, detail, wireWords }`) in OpenRemote's
+ * standard display order.
+ */
+export function permissionModeItems(rawModes) {
+  const rows = Array.isArray(rawModes) ? rawModes : []
+  const buckets = new Map()
+  for (const row of rows) {
+    const word = rowWord(row)
+    if (!word) continue
+    const canonical = canonicalPermissionId(word, row, rows)
+    if (!canonical) continue
+    let bucket = buckets.get(canonical)
+    if (!bucket) {
+      bucket = { bestWord: word, wireWords: [word] }
+      buckets.set(canonical, bucket)
+    } else {
+      if (!bucket.wireWords.includes(word)) bucket.wireWords.push(word)
+      if (wireRank(canonical, word) < wireRank(canonical, bucket.bestWord)) {
+        bucket.bestWord = word
+      }
+    }
+  }
+  return CANONICAL_PERMISSION_MODES.filter((mode) => buckets.has(mode.id)).map((mode) => {
+    const bucket = buckets.get(mode.id)
+    return {
+      id: bucket.bestWord,
+      canonical: mode.id,
+      name: mode.label,
+      detail: mode.description,
+      wireWords: bucket.wireWords,
+    }
+  })
+}
+
+/**
+ * Resolve any saved/stored permission word (canonical or legacy native) to the
+ * matching wire word offered by `rawModes`, or `null` if that harness does not
+ * offer that mode.
+ */
+export function resolvePermissionWord(rawModes, savedWord) {
+  if (!savedWord || typeof savedWord !== 'string') return null
+  const trimmed = savedWord.trim()
+  if (!trimmed) return null
+  const items = permissionModeItems(rawModes)
+  const exact = items.find((item) => item.id === trimmed || item.wireWords.includes(trimmed))
+  if (exact) return exact.id
+  const canonical = canonicalPermissionId(trimmed)
+  if (!canonical) return null
+  return items.find((item) => item.canonical === canonical)?.id ?? null
+}
+
+/**
+ * Human label for a permission word (or the harness's default permission when
+ * unset), always translated into OpenRemote's canonical names.
+ */
+export function permissionModeLabel(rawModes, word, defaultPermission = null) {
+  const target = (typeof word === 'string' && word.trim())
+    || (typeof defaultPermission === 'string' && defaultPermission.trim())
+    || null
+  if (!target) return 'App default'
+  const items = permissionModeItems(rawModes)
+  const exact = items.find((item) => item.id === target || item.wireWords.includes(target))
+  if (exact) return exact.name
+  const canonical = canonicalPermissionId(target)
+  if (canonical && BY_ID.has(canonical)) return BY_ID.get(canonical).label
+  return target
+}

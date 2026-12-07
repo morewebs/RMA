@@ -1,9 +1,9 @@
-// Consolidated per-App-Account quota & reset-countdown bar. Displays remaining
-// capacity, window label, reset timer, and calm low-quota thresholds without
-// ever auto-hopping across personal accounts.
+// Consolidated per-App-Account quota & reset-countdown bar. Clean inline rows
+// showing remaining capacity and reset timer without duplicate headings or
+// auto-hopping across personal accounts.
 
 import { useEffect, useMemo, useState } from 'react'
-import { Clock, Gauge, Warning } from '@phosphor-icons/react'
+import { Clock, Warning } from '@phosphor-icons/react'
 import { HarnessMark } from './brand-marks.jsx'
 import { harnessLabel } from './harness-names.js'
 import { QUOTA_WARNING_PCT, summarizeQuotas } from './acp-manager.js'
@@ -28,39 +28,21 @@ export default function QuotaBar({
 
   if (summary.items.length === 0) {
     return (
-      <section className={`op-quota${compact ? ' is-compact' : ''}`} aria-label="App account quotas">
-        <div className="op-quota-head">
-          <span className="op-quota-title">
-            <Gauge size={14} aria-hidden="true" />
-            App account capacity
-          </span>
-          <span className="op-hint">No quota windows reported yet.</span>
-        </div>
-      </section>
+      <p className="op-quota-empty" aria-label="App account quotas">
+        No quota windows reported yet.
+      </p>
     )
   }
 
   return (
     <section className={`op-quota${compact ? ' is-compact' : ''}`} aria-label="App account quotas">
-      <div className="op-quota-head">
-        <span className="op-quota-title">
-          <Gauge size={14} aria-hidden="true" />
-          App account capacity
-        </span>
-        <span className="op-stat">
-          {summary.items.length} {summary.items.length === 1 ? 'window' : 'windows'}
-          {summary.lowestRemainingPct != null ? ` - lowest ${summary.lowestRemainingPct}% left` : ''}
-        </span>
-      </div>
-
       {summary.attentionCount > 0 && (
         <div className="op-notice" role="status">
           <Warning size={14} aria-hidden="true" />
           <span>
             {summary.attentionCount}{' '}
             {summary.attentionCount === 1 ? 'account is' : 'accounts are'} at or below{' '}
-            {QUOTA_WARNING_PCT}% remaining capacity. Switch accounts manually when you want to
-            continue on another account - OpenRemote never auto-hops between personal accounts.
+            {QUOTA_WARNING_PCT}% capacity. Switch manually - OpenRemote never auto-hops between personal accounts.
           </span>
         </div>
       )}
@@ -74,8 +56,8 @@ export default function QuotaBar({
                 <div className="op-quota-identity">
                   <HarnessMark harness={item.appId} size={14} />
                   <span className="op-quota-app">{displayApp}</span>
-                  <span className="op-chip pv">{item.accountLabel}</span>
-                  <span className="op-chip">{item.windowLabel}</span>
+                  <span className="op-hint pv">{item.accountLabel}</span>
+                  <span className="op-hint">· {item.windowLabel}</span>
                 </div>
 
                 <div className="op-quota-metrics">
@@ -92,7 +74,7 @@ export default function QuotaBar({
                       className="op-btn op-btn--xs"
                       onClick={() => onSwitchAccount(item)}
                     >
-                      Switch account
+                      Switch
                     </button>
                   )}
                 </div>

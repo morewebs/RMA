@@ -178,7 +178,7 @@ export default function SideChatDrawer({
         <div className="sc-head-title">
           <ChatCircleText size={15} weight="duotone" aria-hidden="true" />
           <h2>Side chat</h2>
-          <span className="sc-badge">/btw</span>
+          <span className="sc-sub-tag">Read-only</span>
         </div>
         <div className="sc-head-actions">
           {messages.length > 0 &&
@@ -224,11 +224,6 @@ export default function SideChatDrawer({
         </div>
       </header>
 
-      <p className="sc-subhead">
-        Read-only side thread anchored to <span className="pv">{chat.title ?? 'this chat'}</span>.
-        Nothing here changes files or the main transcript.
-      </p>
-
       {activeAnchor && (
         <section className="sc-anchor" aria-label="Quoted reference">
           <header className="sc-anchor-head">
@@ -265,8 +260,7 @@ export default function SideChatDrawer({
       <div className="sc-thread" role="log" aria-live="polite" aria-label="Side chat messages">
         {messages.length === 0 ? (
           <p className="sc-empty">
-            Ask a quick side question (or type <code>/btw &lt;question&gt;</code>) to explore an
-            idea without derailing the active turn.
+            Ask a quick side question without touching files or the main thread.
           </p>
         ) : (
           messages.map((msg, idx) => {
@@ -305,21 +299,6 @@ export default function SideChatDrawer({
         </p>
       )}
 
-      {takeawayCandidate && onSendToMain && (
-        <div className="sc-takeaway-bar">
-          <button
-            type="button"
-            className="rw-btn rw-btn--primary sc-takeaway-btn"
-            onClick={() =>
-              sendConclusion(takeawayCandidate.conclusion, takeawayCandidate.question)
-            }
-          >
-            <ArrowBendUpLeft size={13} weight="bold" aria-hidden="true" />
-            Send takeaway to main
-          </button>
-        </div>
-      )}
-
       <form className="sc-composer" onSubmit={handleSubmit}>
         <textarea
           ref={inputRef}
@@ -338,12 +317,25 @@ export default function SideChatDrawer({
               handleSubmit()
             }
           }}
-          placeholder="Ask /btw a side question..."
+          placeholder="Ask a side question (/btw)..."
           aria-label="Ask a side question"
           disabled={busy}
         />
         <div className="sc-composer-foot">
-          <span className="sc-composer-hint">Enter to ask - Shift+Enter for newline</span>
+          {takeawayCandidate && onSendToMain ? (
+            <button
+              type="button"
+              className="rw-btn sc-takeaway-inline"
+              onClick={() =>
+                sendConclusion(takeawayCandidate.conclusion, takeawayCandidate.question)
+              }
+            >
+              <ArrowBendUpLeft size={12} aria-hidden="true" />
+              Send takeaway to main
+            </button>
+          ) : (
+            <span />
+          )}
           <button
             type="submit"
             className="rw-btn rw-btn--primary"

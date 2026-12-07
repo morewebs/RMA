@@ -93,6 +93,7 @@ export default function BoardView({
   mode = 'local',
   onOpenChat,
   onStartTask,
+  searchTarget = null,
   renamedTitles = NO_TITLES,
 }) {
   const {
@@ -124,6 +125,18 @@ export default function BoardView({
   const formProjectRef = useRef(null)
   const formAppRef = useRef(null)
   const titleInputRef = useRef(null)
+  const searchedCard = useRef(null)
+  useEffect(() => {
+    if (!searchTarget?.record) return
+    setQuery('')
+    setProjectFilter(null)
+    setExpandedId(searchTarget.record)
+    const frame = requestAnimationFrame(() => {
+      searchedCard.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      searchedCard.current?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [searchTarget])
 
   // Refresh unread marks alongside session polls because Sidebar writes the
   // seen map to localStorage whenever a chat is read or marked unread.
@@ -312,10 +325,9 @@ export default function BoardView({
         <header className="bd-head">
           <div className="bd-head-copy">
             <h1>Board</h1>
-            <p>
-              {mode === 'cloud' ? 'Synced chats' : 'Local chats'} and saved tasks grouped by stage.
-              Use arrow buttons, drag, or Alt+Left / Alt+Right to move a card.
-            </p>
+            <span className="bd-total">
+              {isFiltered && cards.length !== filtered.length ? `${filtered.length} of ${cards.length}` : filtered.length} items
+            </span>
           </div>
           <button
             type="button"
@@ -387,14 +399,9 @@ export default function BoardView({
                 setProjectFilter(null)
               }}
             >
-              Clear filters
+              Clear
             </button>
           )}
-
-          <span className="bd-total">
-            {filtered.length} {filtered.length === 1 ? 'item' : 'items'}
-            {isFiltered && cards.length !== filtered.length ? ` of ${cards.length}` : ''}
-          </span>
         </div>
 
         {editor && (
@@ -409,7 +416,7 @@ export default function BoardView({
             }}
           >
             <div className="bd-editor-head">
-              <h2>{editor.id ? 'Edit saved task' : 'New Pending task'}</h2>
+              <h2>{editor.id ? 'Edit task' : 'New task'}</h2>
               <button
                 type="button"
                 className="bd-icon-btn"
@@ -484,7 +491,6 @@ export default function BoardView({
               </div>
             </div>
             <div className="bd-editor-foot">
-              <span className="bd-editor-hint">Ctrl+Enter to save - stored on this computer</span>
               <div className="bd-editor-actions">
                 <button type="button" className="bd-btn" onClick={closeEditor}>
                   Cancel
@@ -494,7 +500,7 @@ export default function BoardView({
                   className="bd-btn bd-btn--primary"
                   disabled={!editor.title.trim() && !editor.prompt.trim()}
                 >
-                  {editor.id ? 'Save task' : 'Add to Pending'}
+                  {editor.id ? 'Save task' : 'Add task'}
                 </button>
               </div>
             </div>
@@ -582,6 +588,7 @@ export default function BoardView({
                           <button
                             type="button"
                             className="bd-card-main"
+                            ref={card.kind === 'backlog' && card.id === searchTarget?.record ? searchedCard : undefined}
                             aria-expanded={card.kind === 'backlog' ? isExpanded : undefined}
                             onClick={() => {
                               if (card.kind === 'chat') {
@@ -591,20 +598,12 @@ export default function BoardView({
                               }
                             }}
                           >
-                            <div className="bd-card-top">
-                              <span className={`bd-status bd-status--${tone}`}>
-                                {card.archived ? (
-                                  <Archive size={11} aria-hidden="true" />
-                                ) : (
-                                  <span className="bd-status-dot" aria-hidden="true" />
-                                )}
-                                {cardStatusLabel(card)}
-                              </span>
-                              {timeText && <span className="bd-time">{timeText}</span>}
-                            </div>
-
                             <div className="bd-card-title-row">
-                              {card.harness && <HarnessMark harness={card.harness} size={14} />}
+                              {card.harness && (
+                                <span className="bd-card-mark" title={card.appLabel ?? undefined}>
+                                  <HarnessMark harness={card.harness} size={14} />
+                                </span>
+                              )}
                               <span className="bd-card-title pv">{card.title}</span>
                               {mode === 'local' && card.synced && (
                                 <Cloud size={11} className="bd-synced" aria-label="Syncs to your devices" />
@@ -617,23 +616,30 @@ export default function BoardView({
                               </p>
                             )}
 
-                            {(card.projectLabel || card.appLabel || card.device) && (
-                              <div className="bd-card-meta">
-                                {card.projectLabel && (
-                                  <span className="bd-chip pv" title={card.workspace ?? card.projectLabel}>
-                                    <FolderSimple size={11} aria-hidden="true" />
-                                    {card.projectLabel}
-                                  </span>
-                                )}
-                                {card.appLabel && <span className="bd-chip">{card.appLabel}</span>}
-                                {mode === 'cloud' && card.device && (
-                                  <span className="bd-chip pv">{card.device}</span>
-                                )}
-                              </div>
-                            )}
+                            <div className="bd-card-meta">
+                              {(card.waiting || card.failed || card.busy || card.unread || card.archived || card.offline) && (
+                                <span className={`bd-status bd-status--${tone}`}>
+                                  {card.archived ? (
+                                    <Archive size={11} aria-hidden="true" />
+                                  ) : (
+                                    <span className="bd-status-dot" aria-hidden="true" />
+                                  )}
+                                  {cardStatusLabel(card)}
+                                </span>
+                              )}
+                              {card.projectLabel && (
+                                <span className="bd-meta-text pv" title={card.workspace ?? card.projectLabel}>
+                                  {card.projectLabel}
+                                </span>
+                              )}
+                              {mode === 'cloud' && card.device && (
+                                <span className="bd-meta-text pv">{card.device}</span>
+                              )}
+                              {timeText && <span className="bd-time">{timeText}</span>}
+                            </div>
                           </button>
 
-                          <div className="bd-card-foot">
+                          <div className={`bd-card-foot${armed ? ' is-pinned' : ''}`}>
                             <div className="bd-move-group">
                               <button
                                 type="button"

@@ -317,6 +317,18 @@ impl Driver {
 /// so a word outside that schema refuses to start rather than run on rules
 /// nobody chose. A chat with no word has the variable removed, so one set in
 /// the daemon's own environment never stands in for the chat's choice.
+/// Translate OpenRemote's four base canonical permission modes into OpenCode's
+/// `OPENCODE_PERMISSION` JSON config object.
+fn canonical_opencode_permission(mode: &str) -> Option<&'static str> {
+    match mode {
+        "manual" => Some(r#"{"*":"ask","read":"allow"}"#),
+        "accept_edits" => Some(r#"{"*":"ask","read":"allow","edit":"allow","write":"allow"}"#),
+        "plan" => Some(r#"{"*":"ask","read":"allow","edit":"deny","write":"deny"}"#),
+        "bypass_permissions" => Some(r#"{"*":"allow"}"#),
+        _ => None,
+    }
+}
+
 fn apply_permission(
     command: &mut Command,
     opts: &SpawnOptions,
@@ -330,11 +342,16 @@ fn apply_permission(
         command.env_remove("OPENCODE_PERMISSION");
         return Ok(None);
     };
+    if let Some(config) = canonical_opencode_permission(word) {
+        command.env("OPENCODE_PERMISSION", config);
+        return Ok(Some(word.to_string()));
+    }
     if !serde_json::from_str::<Value>(word).is_ok_and(|v| is_permission_config(&v)) {
         return Err(DriverError::Spawn(
-            "opencode takes its permission setting as its own permission config: a JSON \
-             object whose values are \"ask\", \"allow\" or \"deny\", or a map of patterns \
-             to those, such as {\"edit\":\"ask\",\"bash\":{\"git *\":\"allow\"}}"
+            "opencode takes an OpenRemote permission mode (manual, accept_edits, plan, \
+             bypass_permissions) or its own permission config: a JSON object whose values \
+             are \"ask\", \"allow\" or \"deny\", or a map of patterns to those, such as \
+             {\"edit\":\"ask\",\"bash\":{\"git *\":\"allow\"}}"
                 .into(),
         ));
     }
@@ -1443,6 +1460,33 @@ mod tests {
             permission_env(&command),
             Some(Some(r#"{"edit":"ask","bash":"ask"}"#.to_string()))
         );
+    }
+
+    #[test]
+    fn canonical_permission_modes_translate_to_opencode_permission_json() {
+        for (canonical, expected_json) in [
+            ("manual", r#"{"*":"ask","read":"allow"}"#),
+            (
+                "accept_edits",
+                r#"{"*":"ask","read":"allow","edit":"allow","write":"allow"}"#,
+            ),
+            (
+                "plan",
+                r#"{"*":"ask","read":"allow","edit":"deny","write":"deny"}"#,
+            ),
+            ("bypass_permissions", r#"{"*":"allow"}"#),
+        ] {
+            let mut command = Command::new("opencode");
+            let echoed = apply_permission(&mut command, &opts_with(Some(canonical)))
+                .expect("canonical mode maps");
+            assert_eq!(echoed.as_deref(), Some(canonical));
+            assert_eq!(
+                permission_env(&command),
+                Some(Some(expected_json.to_string()))
+            );
+            let parsed: Value = serde_json::from_str(expected_json).expect("valid json");
+            assert!(is_permission_config(&parsed), "{expected_json}");
+        }
     }
 
     #[test]

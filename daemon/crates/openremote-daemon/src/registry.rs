@@ -954,64 +954,24 @@ fn custom_endpoint_supported(id: &str) -> bool {
     matches!(id, "claude")
 }
 
-/// The permission words each harness's own CLI takes, in its spelling -
-/// terminology parity: claude `--permission-mode default …`, codex
-/// `approvalPolicy untrusted …` (the app-server's thread words), grok
-/// `--permission-mode` (the six its own docs name), and agy `--mode` (the
-/// three its CLI documents). Pi and opencode have no enumerable words -
-/// empty, so the console renders no picker for them. (Opencode's driver does
-/// pass a chat's word, which is OpenCode's own permission config, a JSON
-/// object rather than a word from a list.) Each
-/// word carries a human label the console shows instead of the raw CLI flag.
-static CLAUDE_PERMISSION_MODES: std::sync::LazyLock<[PermissionWord; 4]> =
-    std::sync::LazyLock::new(|| {
-        [
-            PermissionWord::new("default", "Ask for approval"),
-            PermissionWord::new("acceptEdits", "Apply edits"),
-            PermissionWord::new("bypassPermissions", "Skip approvals"),
-            PermissionWord::new("plan", "Plan only"),
-        ]
-    });
+/// Canonical OpenRemote permission modes exposed for every built-in App
+/// that supports permission controls. Each driver translates these canonical
+/// ids into the underlying App's native CLI flags or protocol fields.
+/// Apps with an AI-reviewed Auto mode (Claude Code, Codex, Grok, Antigravity)
+/// also expose `auto`; OpenCode exposes the four base modes; Pi has no
+/// interactive approval system and stays empty.
+static CANONICAL_MODES_BASE: std::sync::LazyLock<Vec<PermissionWord>> =
+    std::sync::LazyLock::new(|| openremote_core::model::canonical_permission_modes(false));
 
-static CODEX_PERMISSION_MODES: std::sync::LazyLock<[PermissionWord; 4]> =
-    std::sync::LazyLock::new(|| {
-        [
-            PermissionWord::new("untrusted", "Ask first"),
-            PermissionWord::new("on-failure", "Ask when it fails"),
-            PermissionWord::new("on-request", "Ask as needed"),
-            PermissionWord::new("never", "Never ask"),
-        ]
-    });
+static CANONICAL_MODES_WITH_AUTO: std::sync::LazyLock<Vec<PermissionWord>> =
+    std::sync::LazyLock::new(|| openremote_core::model::canonical_permission_modes(true));
 
-static GROK_PERMISSION_MODES: std::sync::LazyLock<[PermissionWord; 6]> =
-    std::sync::LazyLock::new(|| {
-        [
-            PermissionWord::new("default", "Ask for approval"),
-            PermissionWord::new("acceptEdits", "Apply edits"),
-            PermissionWord::new("auto", "Auto-approve"),
-            PermissionWord::new("dontAsk", "Never ask"),
-            PermissionWord::new("bypassPermissions", "Skip approvals"),
-            PermissionWord::new("plan", "Plan only"),
-        ]
-    });
-
-static AGY_PERMISSION_MODES: std::sync::LazyLock<[PermissionWord; 3]> =
-    std::sync::LazyLock::new(|| {
-        [
-            PermissionWord::new("accept-edits", "Accept edits"),
-            PermissionWord::new("auto", "Auto-approve"),
-            PermissionWord::new("plan", "Plan only"),
-        ]
-    });
-
-/// The word the harness runs when nothing is picked - its own default,
-/// not ours: claude and grok run `default`, codex's app-server thread
-/// starts `on-request`. `None` where the harness has no words at all.
+/// The canonical permission mode each App runs when none is explicitly picked.
+/// `None` where the App has no permission controls at all (Pi).
 fn default_permission(id: &str) -> Option<&'static str> {
     match id {
-        "claude" => Some("default"),
-        "codex" => Some("on-request"),
-        "grok" => Some("default"),
+        "claude" | "grok" | "agy" | "opencode" => Some(openremote_core::model::PERMISSION_MANUAL),
+        "codex" => Some(openremote_core::model::PERMISSION_ACCEPT_EDITS),
         _ => None,
     }
 }
@@ -1183,10 +1143,8 @@ async fn probe_words(resolution: &Resolution, args: &[&str]) -> Option<String> {
 /// text, a command the binary does not have - is unknown, not signed out.
 fn permission_modes(id: &str) -> &'static [PermissionWord] {
     match id {
-        "claude" => &*CLAUDE_PERMISSION_MODES,
-        "codex" => &*CODEX_PERMISSION_MODES,
-        "grok" => &*GROK_PERMISSION_MODES,
-        "agy" => &*AGY_PERMISSION_MODES,
+        "claude" | "codex" | "grok" | "agy" => CANONICAL_MODES_WITH_AUTO.as_slice(),
+        "opencode" => CANONICAL_MODES_BASE.as_slice(),
         _ => &[],
     }
 }
@@ -1276,64 +1234,35 @@ mod tests {
     }
 
     #[test]
-    fn permission_words_come_from_each_harnesss_own_vocab() {
-        // claude's own --permission-mode words, with human labels
-        assert_eq!(
-            permission_modes("claude"),
-            &[
-                PermissionWord::new("default", "Ask for approval"),
-                PermissionWord::new("acceptEdits", "Apply edits"),
-                PermissionWord::new("bypassPermissions", "Skip approvals"),
-                PermissionWord::new("plan", "Plan only"),
-            ]
-        );
-        assert_eq!(default_permission("claude"), Some("default"));
-        // codex's own approvalPolicy words - the app-server's thread
-        // vocabulary, `on-request` its default
-        assert_eq!(
-            permission_modes("codex"),
-            &[
-                PermissionWord::new("untrusted", "Ask first"),
-                PermissionWord::new("on-failure", "Ask when it fails"),
-                PermissionWord::new("on-request", "Ask as needed"),
-                PermissionWord::new("never", "Never ask"),
-            ]
-        );
-        assert_eq!(default_permission("codex"), Some("on-request"));
-        // grok's own --permission-mode words, as its docs spell them
-        assert_eq!(
-            permission_modes("grok"),
-            &[
-                PermissionWord::new("default", "Ask for approval"),
-                PermissionWord::new("acceptEdits", "Apply edits"),
-                PermissionWord::new("auto", "Auto-approve"),
-                PermissionWord::new("dontAsk", "Never ask"),
-                PermissionWord::new("bypassPermissions", "Skip approvals"),
-                PermissionWord::new("plan", "Plan only"),
-            ]
-        );
-        assert_eq!(default_permission("grok"), Some("default"));
-        // Antigravity's own --mode words. Its driver already passes them;
-        // the registry is the only thing that was missing.
-        assert_eq!(
-            permission_modes("agy"),
-            &[
-                PermissionWord::new("accept-edits", "Accept edits"),
-                PermissionWord::new("auto", "Auto-approve"),
-                PermissionWord::new("plan", "Plan only"),
-            ]
-        );
-        // No default: the CLI's own behavior is not ours to guess.
-        assert_eq!(default_permission("agy"), None);
-        // Neither has a list of words to offer: no words, no
-        // default, no picker in the console.
-        for id in ["pi", "opencode"] {
-            assert_eq!(permission_modes(id).len(), 0, "{id} has no words");
-            assert_eq!(default_permission(id), None);
+    fn permission_words_use_canonical_modes_with_auto_where_supported() {
+        let with_auto = openremote_core::model::canonical_permission_modes(true);
+        let without_auto = openremote_core::model::canonical_permission_modes(false);
+
+        for id in ["claude", "codex", "grok", "agy"] {
+            assert_eq!(
+                permission_modes(id),
+                with_auto.as_slice(),
+                "{id} exposes the four base modes plus Auto"
+            );
         }
-        // every default must be one of its own words - a default outside
-        // the vocabulary would be a picker that can't render it
-        for id in ["claude", "codex", "grok"] {
+        assert_eq!(default_permission("claude"), Some("manual"));
+        assert_eq!(default_permission("codex"), Some("accept_edits"));
+        assert_eq!(default_permission("grok"), Some("manual"));
+        assert_eq!(default_permission("agy"), Some("manual"));
+
+        assert_eq!(
+            permission_modes("opencode"),
+            without_auto.as_slice(),
+            "opencode exposes the four base modes without AI-reviewed Auto"
+        );
+        assert_eq!(default_permission("opencode"), Some("manual"));
+
+        // Pi has no interactive permission prompt system.
+        assert_eq!(permission_modes("pi").len(), 0, "pi has no words");
+        assert_eq!(default_permission("pi"), None);
+
+        // Every default must be one of its own advertised modes.
+        for id in ["claude", "codex", "grok", "agy", "opencode"] {
             let default = default_permission(id).expect("words but no default");
             assert!(
                 permission_modes(id).iter().any(|w| w.word == default),

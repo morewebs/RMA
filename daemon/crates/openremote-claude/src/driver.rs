@@ -709,28 +709,40 @@ fn catalog_list(response: &Value) -> Option<&Vec<Value>> {
 /// version ("Opus 5.5 · Best for everyday, complex tasks"). Where that
 /// opening extends the display name, it *is* the row's full name - the
 /// version in the harness's own words, never parsed out of an id. The
-/// `default` row's description opens with the resolved model's name
-/// ("Opus 5.5 · …") while its display name is the marker "Default
-/// (recommended)" - the opening doesn't extend the marker, so the marker
-/// stands. `resolvedModel` rides along verbatim: the id a running session
-/// reports back, so the console can match a resolved id to its row.
+/// `default` row arrives on the wire as "Default (recommended)" and is
+/// shortened to "Default" so Claude Code's picker and chips always read
+/// "Default"; its description opens with the resolved model's name
+/// ("Opus 5.5 · …") and never overwrites the default label. `resolvedModel`
+/// rides along verbatim: the id a running session reports back, so the
+/// console can match a resolved id to its row.
 fn catalog_entry(entry: &Value) -> Option<openremote_harness::ModelDescriptor> {
     let value = entry.get("value").and_then(Value::as_str)?;
+    let is_default = value == "default";
     let display = entry
         .get("displayName")
         .and_then(Value::as_str)
-        .map(String::from);
-    let versioned = entry
-        .get("description")
-        .and_then(Value::as_str)
-        .and_then(|d| d.split('·').next())
-        .map(str::trim)
-        .filter(|first| {
-            display
-                .as_deref()
-                .is_some_and(|base| first.starts_with(base) && first.len() > base.len())
-        })
-        .map(String::from);
+        .map(|name| {
+            if name.trim().eq_ignore_ascii_case("default (recommended)") {
+                "Default".to_string()
+            } else {
+                name.to_string()
+            }
+        });
+    let versioned = if is_default {
+        None
+    } else {
+        entry
+            .get("description")
+            .and_then(Value::as_str)
+            .and_then(|d| d.split('·').next())
+            .map(str::trim)
+            .filter(|first| {
+                display
+                    .as_deref()
+                    .is_some_and(|base| first.starts_with(base) && first.len() > base.len())
+            })
+            .map(String::from)
+    };
     let efforts = entry
         .get("supportedEffortLevels")
         .and_then(Value::as_array)
@@ -750,7 +762,7 @@ fn catalog_entry(entry: &Value) -> Option<openremote_harness::ModelDescriptor> {
             .and_then(Value::as_str)
             .map(String::from),
         reasoning_efforts: efforts,
-        is_default: value == "default",
+        is_default,
         // Claude's catalog has no cost line and no notice to show.
         detail: None,
         note: None,
@@ -779,7 +791,7 @@ fn build_argv(opts: &SpawnOptions) -> Result<Vec<std::ffi::OsString>, DriverErro
         push_word(&mut argv, "--model", model)?;
     }
     if let Some(mode) = &opts.permission_mode {
-        push_word(&mut argv, "--permission-mode", mode)?;
+        push_word(&mut argv, "--permission-mode", claude_permission_flag(mode))?;
     }
     if let Some(effort) = &opts.effort {
         push_word(&mut argv, "--effort", effort)?;
@@ -841,6 +853,19 @@ fn build_argv(opts: &SpawnOptions) -> Result<Vec<std::ffi::OsString>, DriverErro
     Ok(argv)
 }
 
+/// Translate OpenRemote's canonical permission mode ids into Claude Code's
+/// `--permission-mode` CLI values while accepting legacy native words verbatim.
+fn claude_permission_flag(mode: &str) -> &str {
+    match mode {
+        "manual" => "default",
+        "accept_edits" => "acceptEdits",
+        "plan" => "plan",
+        "auto" => "auto",
+        "bypass_permissions" => "bypassPermissions",
+        other => other,
+    }
+}
+
 /// One flag and its value, refused when the value could be read as grammar
 /// instead of as a name.
 fn push_word(
@@ -890,6 +915,11 @@ async fn read_stdout(
                 permission_mode,
                 slash_commands,
             } => {
+                let permission_mode = permission_mode.map(|mode| {
+                    openremote_core::model::normalize_canonical_permission(&mode)
+                        .map(str::to_string)
+                        .unwrap_or(mode)
+                });
                 if tx
                     .send(DriverEvent::Initialized {
                         session_ref: session_id,
@@ -1203,6 +1233,33 @@ mod tests {
     }
 
     #[test]
+    fn canonical_permission_modes_translate_to_claude_cli_flags() {
+        for (canonical, expected_flag) in [
+            ("manual", "default"),
+            ("accept_edits", "acceptEdits"),
+            ("plan", "plan"),
+            ("auto", "auto"),
+            ("bypass_permissions", "bypassPermissions"),
+        ] {
+            let opts = SpawnOptions {
+                cwd: std::path::PathBuf::from("/w"),
+                permission_mode: Some(canonical.into()),
+                ..Default::default()
+            };
+            let argv: Vec<String> = build_argv(&opts)
+                .expect("argv builds")
+                .into_iter()
+                .map(|w| w.to_string_lossy().into_owned())
+                .collect();
+            let pos = argv
+                .iter()
+                .position(|w| w == "--permission-mode")
+                .expect("--permission-mode flag");
+            assert_eq!(argv[pos + 1], expected_flag, "{canonical} -> {argv:?}");
+        }
+    }
+
+    #[test]
     fn fast_mode_rides_claudes_own_settings_flag() {
         let mut opts = SpawnOptions {
             cwd: std::path::PathBuf::from("/w"),
@@ -1357,10 +1414,9 @@ mod tests {
     fn the_default_alias_marks_the_recommended_row() {
         // The picker's own recommended row, observed on the wire: the
         // alias `default` plus the id it resolves to. The array carries no
-        // explicit default flag, so the alias is the marker. The
-        // description's opening names the resolved model ("Opus 5.5 · …"),
-        // which does not extend the display name's marker - the marker
-        // stands, the resolved id rides its own field.
+        // explicit default flag, so the alias is the marker. Claude's wire
+        // label "Default (recommended)" is shortened to "Default", and the
+        // resolved id rides its own field.
         let descriptor = catalog_entry(&json!({
             "value": "default",
             "resolvedModel": "claude-opus-5-5",
@@ -1371,15 +1427,22 @@ mod tests {
         .expect("the default row maps");
         assert!(descriptor.is_default);
         assert_eq!(descriptor.model, "default");
-        assert_eq!(
-            descriptor.display_name.as_deref(),
-            Some("Default (recommended)")
-        );
+        assert_eq!(descriptor.display_name.as_deref(), Some("Default"));
         assert_eq!(
             descriptor.resolved_model.as_deref(),
             Some("claude-opus-5-5")
         );
         assert_eq!(descriptor.reasoning_efforts, ["low", "high"]);
+
+        // Even if the description opens with "Default ...", the default
+        // alias stays "Default" rather than expanding back out.
+        let with_default_desc = catalog_entry(&json!({
+            "value": "default",
+            "displayName": "Default (Recommended)",
+            "description": "Default (recommended) · Best for everyday tasks"
+        }))
+        .expect("the default row with default-prefixed description maps");
+        assert_eq!(with_default_desc.display_name.as_deref(), Some("Default"));
     }
 
     #[test]

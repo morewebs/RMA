@@ -7,7 +7,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowElbowDownLeft,
   ArrowRight,
+  BookOpen,
   BookmarkSimple,
   ChartBar,
   Check,
@@ -20,24 +22,31 @@ import {
   FloppyDisk,
   FolderOpen,
   Gear,
+  GitPullRequest,
   Globe,
   HardDrives,
   Keyboard,
+  Kanban,
   MagnifyingGlass,
+  ChatCircleText,
   PencilSimple,
   Play,
   Plus,
   PuzzlePiece,
   Repeat,
+  Robot,
   SquaresFour,
   StopCircle,
   TrashSimple,
   UserCircle,
+  UsersThree,
+  X,
 } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { useDialog } from './dialog-focus.js'
 import { useKeyboard, isMac } from './keyboard.jsx'
-import { ACTIONS, comboFromEvent, comboLabel, rankMatches, tieRule } from './shortcuts.js'
+import { ACTIONS, comboFromEvent, comboLabel, rankMatches } from './shortcuts.js'
+import { rankSearchRows, scopeSearchRows, searchMessageRows, SEARCH_SCOPES } from './app-search.js'
 import { reopenAvailable, reopenClosed, browserMounted, getState, setState, subscribe } from './browser-store.js'
 import { BROWSER_GROUP, browserTabs } from './palette-tabs.js'
 import { chatTitle } from './shape.js'
@@ -73,13 +82,14 @@ import {
 import { sessionGone } from './api/daemon.js'
 import { harnessName } from './harness-names.js'
 import { HarnessMark } from './brand-marks.jsx'
-import { isPhone } from './cloud.js'
+import { isPhone, sessionsForMode } from './cloud.js'
 import { chatStatus } from './state/reducer.js'
 import { loadSeen, recordSeen, storeSeen } from './unread.js'
 import { markAllSeen, movedLine, sinceLastLook, whatHappened, whenLabel } from './since-last-look.js'
 import { SAVED_LAYOUTS_NONE, capacityLine, loadLayouts, restoreShape, saveLayouts, withoutLayout } from './layouts.js'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import { projectName } from './projects.js'
+import { useBack } from './use-back.js'
 import {
   RULES_SECTION,
   ruleAnswer,
@@ -98,6 +108,13 @@ const VIEW_ICONS = {
   'view-account': <UserCircle size={16} weight="duotone" />,
   'view-mobile': <DeviceMobile size={16} weight="duotone" />,
   'view-metrics': <ChartBar size={16} weight="duotone" />,
+  'view-board': <Kanban size={16} />,
+  'view-feed': <ClockCounterClockwise size={16} />,
+  'view-issues': <GitPullRequest size={16} />,
+  'view-skills': <BookOpen size={16} />,
+  'view-bots': <Robot size={16} />,
+  'view-teams': <UsersThree size={16} />,
+  'view-team-new': <UsersThree size={16} />,
 }
 
 // The lists an action opens inside the palette, and what each is called.
@@ -107,22 +124,35 @@ const PAGES = [
   { kind: 'permission', name: 'Set permission…' },
 ]
 
-// Rules sit right under Actions: a person who opens the palette to run one has
-// ten of them, and the alternative is scrolling past every chat first.
-const SECTION_ORDER = ['Actions', 'Rules', 'Chats', 'Views', 'Projects', 'Machines', 'Browser']
+// Each group stays readable even when the catalog has hundreds of matches.
 const SECTION_CAP = 8
+const NO_ROWS = []
 
 // The pages with no keyboard source behind them, so the crumb has a name.
 const PAGE_TITLES = { since: 'Since your last look', 'caught-up': 'Since your last look', layouts: 'Layouts', 'rule-run': 'Rules' }
 
-export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onOpenProject, onOpenMachine, onRace, raceFree, panes = 1, paneCapacity = 4, onSaveLayout, onRestoreLayout, onRenameChat = null, onNewWithSetup = null, focusedChatId = null, onWorkspaceLayout = null, canRestoreLayout = null }) {
+export default function CommandPalette({
+  recentChatIds, onClose, onOpenChat, onOpenProject, onOpenMachine, onRace, raceFree,
+  panes = 1, paneCapacity = 4, onSaveLayout, onRestoreLayout, onRenameChat = null,
+  onNewWithSetup = null, focusedChatId = null, onWorkspaceLayout = null, canRestoreLayout = null,
+  destinations = NO_ROWS, onOpenDestination, projectCatalog = null, workspaceActions = true,
+  includeChats = true, cloudChatsOnly = false,
+}) {
   // One line on purpose: the stop-everything wiring test reads this call to
   // prove the palette stops chats through the action a single chat already
   // uses. The two new names sit before `stopChat`, which stays last.
-  const { sessions, chats, archived, projects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, stopChat } = useConsole()
+  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, stopChat } = useConsole()
+  const sessions = useMemo(() => {
+    if (!includeChats) return NO_ROWS
+    return cloudChatsOnly ? sessionsForMode(consoleSessions, 'cloud', thisDevice) : consoleSessions
+  }, [cloudChatsOnly, consoleSessions, includeChats, thisDevice])
+  const projects = projectCatalog ?? consoleProjects
+  const canOpenProjects = Boolean(onOpenProject)
+  const canOpenMachines = Boolean(onOpenMachine)
   const kb = useKeyboard()
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(null)
+  const [scope, setScope] = useState('all')
   const [cursor, setCursor] = useState(0)
   // The one line after a copy: kept inside the palette rather than closing to
   // say it somewhere else.
@@ -210,6 +240,8 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
         section: BROWSER_GROUP,
         name: tab.name,
         sub: tab.sub,
+        veiled: true,
+        subVeiled: true,
         icon: <Globe size={15} />,
         run: { tab: tab.key },
       })),
@@ -345,15 +377,16 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
       veiled: true,
       run: { chat: s.id },
     }))
-    const projectRows = (projects ?? []).map((p) => ({
+    const projectRows = !canOpenProjects ? [] : (projects ?? []).map((p) => ({
       key: `project:${p.id}`,
       section: 'Projects',
       name: projectName(p),
-      sub: p.folders[0],
+      sub: devices?.find(({ id }) => id === p.projectMachine)?.name ?? p.folders?.[0],
+      terms: p.folders,
       subVeiled: true,
       icon: <FolderOpen size={15} />,
       veiled: true,
-      run: { project: p.id },
+      run: { project: p.remoteProjectId ?? p.id, projectMachine: p.projectMachine },
     }))
     // The Machines group's rows, built from the account's devices. Named apart
     // from the console's own `machines` on purpose: that list is what the rule
@@ -361,7 +394,7 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
     // local `machines` shadowing it made every rule look like it named a machine
     // the account no longer has, so the Rules group could never appear and
     // "Plan this chat as a rule" was refused with "machine" in every profile.
-    const machineRows = (devices ?? [])
+    const machineRows = (!canOpenMachines ? NO_ROWS : devices ?? [])
       .filter((d) => !isPhone(d))
       .map((d) => ({
         key: `machine:${d.id}`,
@@ -574,21 +607,48 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
       ? ruleRunRows(automations, machines, { answered: machinesAnswered }).map((rule) => ({
           key: `rule-run:${rule.id}`,
           section: RULES_SECTION,
-          name: rule.name,
+            name: `Run ${rule.name}`,
+            ruleName: rule.name,
           sub: rule.sub,
           icon: <Play size={15} weight="fill" />,
           run: { ruleRun: rule.id },
         }))
       : []
     return {
-      actions: [...stopRow, ...harnessRow, ...raceRow, ...sinceRow, ...workspaceRow, ...layoutRow, ...layoutsRow, ...renameRow, ...setupRow, ...presetRow, ...reopenRow, ...review, ...markdown, ...jobRow, ...pages, ...actions],
+      actions: [...(workspaceActions
+        ? [...stopRow, ...harnessRow, ...raceRow, ...sinceRow, ...workspaceRow, ...layoutRow, ...layoutsRow, ...renameRow, ...setupRow, ...presetRow, ...reopenRow, ...review, ...markdown, ...jobRow]
+        : []), ...pages, ...actions],
       chats: chatRows,
       projectRows,
       machines: machineRows,
       harnessRows,
-      ruleRows,
+      ruleRows: workspaceActions ? ruleRows : NO_ROWS,
     }
-  }, [kb, sessions, archived, projects, devices, thisDevice, capabilities, machines, raceFree, moved, panes, savedLayouts, onScreen, reviewChat, markdownChat, hasFileChanges, focusedChatId, onRenameChat, rowSetup, onNewWithSetup, rulesCanRun, automations, machinesAnswered, onWorkspaceLayout])
+  }, [kb, sessions, archived, projects, devices, thisDevice, capabilities, machines, raceFree, moved, panes, savedLayouts, onScreen, reviewChat, markdownChat, hasFileChanges, focusedChatId, onRenameChat, rowSetup, onNewWithSetup, rulesCanRun, automations, machinesAnswered, onWorkspaceLayout, canOpenProjects, canOpenMachines, workspaceActions])
+
+  // Shell destinations and shortcuts can lead to the same view. Keep one
+  // row, with the matching terms from the destination and the live key.
+  const navigation = useMemo(() => destinations.map((row) => {
+    const id = row.run.view
+    const actionKey = id === 'new' ? 'action:new-chat' : `action:view-${id}`
+    const action = id && everything.actions.find((entry) => entry.key === actionKey)
+    const icon = row.run.setting ? VIEW_ICONS['view-settings']
+      : id === 'new' ? <Plus size={16} /> : VIEW_ICONS[`view-${id}`] ?? <ArrowRight size={16} />
+    return { ...row, replaces: row.run.record ? undefined : action?.key, actionKey: row.run.record ? undefined : actionKey, keys: row.run.record ? undefined : action?.keys, icon }
+  }), [destinations, everything.actions])
+
+  const all = useMemo(() => {
+    const replaced = new Set(navigation.map((row) => row.replaces))
+    const actions = everything.actions.filter((row) => !replaced.has(row.key))
+    return [...actions, ...everything.chats, ...everything.projectRows, ...everything.machines, ...everything.ruleRows, ...tabRows, ...navigation]
+  }, [everything, tabRows, navigation])
+  const scopes = SEARCH_SCOPES.filter(({ id }) => id === 'all' || id === scope || scopeSearchRows(id, all).length)
+  const messages = useMemo(() => {
+    if (page || !['all', 'chats'].includes(scope)) return NO_ROWS
+    return searchMessageRows(query, activeSessions(sessions, archived), chats).map((row) => ({
+      ...row, icon: <ChatCircleText size={15} />,
+    }))
+  }, [query, page, scope, sessions, archived, chats])
 
   const sections = useMemo(() => {
     if (page === 'layouts') {
@@ -746,7 +806,7 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
       const shown = query.trim() ? rankMatches(query, rows, (r) => r.name) : rows
       return shown.length ? [{ label: src.title, items: shown }] : []
     }
-    if (!query.trim()) {
+    if (!query.trim() && scope === 'all') {
       const byId = new Map(everything.chats.map((c) => [c.run.chat, c]))
       const recent = recentChatIds.map((id) => byId.get(id)).filter(Boolean).slice(0, 5)
       // The review belongs in the suggestions when there is something to
@@ -759,19 +819,21 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
         'action:view-settings',
         'action:cheat-sheet',
       ]
-        .map((k) => everything.actions.find((a) => a.key === k))
+        .map((k) => navigation.find((row) => row.actionKey === k) ?? everything.actions.find((a) => a.key === k))
         .filter(Boolean)
+      if (!suggested.length) suggested.push(...navigation.filter((row) => row.run.view).slice(0, 5))
       return [
-        ...(recent.length ? [{ label: 'Recent', items: recent }] : []),
-        ...(suggested.length ? [{ label: 'Suggestions', items: suggested }] : []),
+        ...(recent.length ? [{ label: 'Recent chats', items: recent }] : []),
+        ...(suggested.length ? [{ label: 'Jump to', items: suggested }] : []),
       ]
     }
-    const all = [...everything.actions, ...everything.chats, ...everything.projectRows, ...everything.machines, ...everything.ruleRows, ...tabRows]
-    // The score ranks; the tie rule only settles two rows that scored the
-    // same - a label the query begins, then a chat over an action.
-    const ranked = rankMatches(query, all, (r) => r.name, tieRule(query, (row) => row.section === 'Chats'))
-    return SECTION_ORDER.map((label) => {
-      const forSection = ranked.filter((r) => r.section === label)
+    const groups = new Map()
+    const scoped = scopeSearchRows(scope, all)
+    for (const row of query.trim() ? [...rankSearchRows(query, scoped), ...messages] : scoped) {
+      if (!groups.has(row.section)) groups.set(row.section, [])
+      groups.get(row.section).push(row)
+    }
+    return [...groups].map(([label, forSection]) => {
       const items = forSection.slice(0, SECTION_CAP)
       // A capped group says so in its own last row: with fifty chats or ten
       // rules, the ninth match used to be dropped in silence and the field
@@ -789,17 +851,19 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
       }
       return { label, items }
     }).filter((s) => s.items.length)
-  }, [page, query, everything, tabRows, recentChatIds, kb, stopPhase, moved, harnessStopId, harnessPhase, savedLayouts, armedLayout, currentChat, paneCapacity, canRestoreLayout])
+  }, [page, query, scope, everything, all, navigation, messages, recentChatIds, kb, stopPhase, moved, harnessStopId, harnessPhase, savedLayouts, armedLayout, currentChat, paneCapacity, canRestoreLayout])
 
   const flat = sections.flatMap((s) => s.items)
+  const selectable = flat.flatMap((row, i) => row.run && !row.disabled ? [i] : [])
+  const active = selectable.includes(cursor) ? cursor : selectable[0] ?? -1
 
-  useEffect(() => setCursor(0), [query, page])
+  useEffect(() => setCursor(0), [query, page, scope])
   // A look at another list is a decision to keep every layout: the armed row
   // never survives a page change or a new search.
   useEffect(() => setArmedLayout(clearRow()), [page, query])
   useEffect(() => {
     listRef.current?.querySelector('.kb-item.cursor')?.scrollIntoView({ block: 'nearest' })
-  }, [cursor])
+  }, [active, query, scope])
 
   // The stop itself, per chat, through the action a single chat already
   // uses (`stopChat` calls the daemon's own stop route; no new route, no
@@ -865,10 +929,10 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
       // Run now, lent through rule-run.js's seam, so this branch carries no
       // run path of its own - only the two things the palette owns: the line
       // and the wait.
-      setRuleRunState({ phase: 'running', name: row.name })
+      setRuleRunState({ phase: 'running', name: row.ruleName })
       setPage('rule-run')
       runRule(r.ruleRun).then((result) => {
-        setRuleRunState({ phase: result.ok ? 'started' : 'refused', name: row.name, error: result.error })
+        setRuleRunState({ phase: result.ok ? 'started' : 'refused', name: row.ruleName, error: result.error })
       })
       return
     }
@@ -1092,8 +1156,8 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
       else if (r.job) {
         requestJob(r.job)
         kb.run('view-automations')
-      } else if (r.chat) onOpenChat(r.chat)
-      else if (r.project) onOpenProject(r.project)
+      } else if (r.chat) onOpenChat(r.chat, r.message)
+      else if (r.project) onOpenProject(r.project, r.projectMachine)
       else if (r.machine) onOpenMachine(r.machine)
       // The rename dialog belongs to the shell (it hosts it above every
       // surface that offers renaming), so the palette closes first and then
@@ -1101,8 +1165,9 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
       else if (r.renameChat) onRenameChat?.(r.renameChat)
     // "New chat with this setup" navigates, and navigation belongs to the
     // shell: the palette closes and asks, the same shape as the rename arm.
-    else if (r.newWithSetup) onNewWithSetup?.(r.newWithSetup)
-    else if (r.reopenClosed) reopenClosed()
+      else if (r.newWithSetup) onNewWithSetup?.(r.newWithSetup)
+      else if (r.reopenClosed) reopenClosed()
+      else onOpenDestination?.(r)
     })
   }
 
@@ -1131,6 +1196,7 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
   // keep working there. Arrows, Enter and Backspace stay with the search
   // field, so a focused row keeps its own native Enter.
   const onKeyDown = (e) => {
+    if (e.nativeEvent.isComposing) return
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
@@ -1138,7 +1204,7 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
       else onClose()
       return
     }
-    if (comboFromEvent(e, isMac) === kb.bindings.palette) {
+    if (kb.bindings.palette && comboFromEvent(e, isMac) === kb.bindings.palette) {
       // The palette's own key closes it again.
       e.preventDefault()
       onClose()
@@ -1147,18 +1213,20 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
     if (e.target !== inputRef.current) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setCursor((c) => (flat.length ? (c + 1) % flat.length : 0))
+      if (selectable.length) setCursor(selectable[(selectable.indexOf(active) + 1) % selectable.length])
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setCursor((c) => (flat.length ? (c - 1 + flat.length) % flat.length : 0))
+      if (selectable.length) setCursor(selectable[(selectable.indexOf(active) - 1 + selectable.length) % selectable.length])
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      choose(flat[cursor])
+      choose(flat[active])
     } else if (e.key === 'Backspace' && !query && page) {
       e.preventDefault()
       pageBack()
     }
   }
+
+  useBack(true, onClose)
 
   let index = -1
   const stopNames = stopPlan ? namedChats(stopPlan.stoppable) : null
@@ -1181,20 +1249,37 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
         onKeyDown={onKeyDown}
       >
         <div className="kb-search">
-          <MagnifyingGlass size={15} />
+          <span className="kb-search-mark"><MagnifyingGlass size={19} aria-hidden="true" /></span>
           {page && <span className="kb-crumb">{kb.source(page)?.title ?? PAGE_TITLES[page]}</span>}
           <input
             ref={inputRef}
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={page ? 'Search' : 'Type a command or search'}
+            placeholder={page ? 'Search' : 'Search everything…'}
             spellCheck={false}
             role="combobox"
+            aria-label={page ? 'Search this list' : 'Search everything'}
+            aria-autocomplete="list"
+            aria-activedescendant={active === -1 ? undefined : `kb-option-${active}`}
             aria-expanded="true"
             aria-controls="kb-list"
           />
+          <button type="button" className="kb-close" onClick={onClose} aria-label="Close search"><X size={16} /></button>
         </div>
+        {!page && scopes.length > 1 && (
+          <div className="kb-scopes" role="group" aria-label="Search scope">
+            {scopes.map(({ id, label }) => (
+              <button type="button" key={id} className="kb-scope" aria-pressed={scope === id}
+                onClick={() => {
+                  setScope(id)
+                  inputRef.current?.focus({ preventScroll: true })
+                }}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {copied && (
           <p className="kb-copied" role="status">
             {copied}
@@ -1306,7 +1391,7 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
             </div>
           )}
           {sections.map((section) => (
-            <div key={section.label} className="kb-group">
+            <div key={section.label} className="kb-group" role="group" aria-label={section.label}>
               <div className="kb-group-label">{section.label}</div>
               {section.items.map((row) => {
                 index += 1
@@ -1314,26 +1399,31 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
                 return (
                   <button
                     key={row.key}
+                    id={`kb-option-${i}`}
                     type="button"
                     role="option"
-                    aria-selected={i === cursor}
-                    disabled={row.disabled || undefined}
-                    className={`kb-item${i === cursor ? ' cursor' : ''}`}
-                    onMouseMove={() => i !== cursor && setCursor(i)}
+                    aria-selected={i === active}
+                    disabled={row.disabled || !row.run}
+                    className={`kb-item${i === active ? ' cursor' : ''}`}
+                    onMouseMove={() => i !== active && !row.disabled && row.run && setCursor(i)}
                     onClick={() => choose(row)}
                   >
-                    {row.icon && <span className="kb-icon">{row.icon}</span>}
-                    <span className={row.veiled ? 'kb-name pv' : 'kb-name'}>{row.name}</span>
-                    {row.sub && <span className={row.subVeiled ? 'kb-sub pv' : 'kb-sub'}>{row.sub}</span>}
+                    <span className="kb-icon" aria-hidden="true">{row.icon}</span>
+                    <span className="kb-result-copy">
+                      <span className={row.veiled ? 'kb-name pv' : 'kb-name'}>{row.name}</span>
+                      {row.sub && <span className={row.subVeiled ? 'kb-sub pv' : 'kb-sub'}>{row.sub}</span>}
+                    </span>
                     {row.selected && <Check size={13} className="kb-check" />}
                     {row.keys && <kbd className="kb-keys">{row.keys}</kbd>}
+                    {!row.keys && !row.selected && row.run && !row.disabled &&
+                      <ArrowElbowDownLeft className="kb-enter-mark" size={15} aria-hidden="true" />}
                   </button>
                 )
               })}
             </div>
           ))}
           {flat.length === 0 && page !== 'stop-all' && page !== 'stop-harness' && (
-            <div className="kb-empty">
+            <div className="kb-empty" role="status">
               {/* The layouts page says what is missing in its own words, the
                   same sentence the pane header's menu uses (layouts.js), not
                   the generic line for a page that has nothing at all. */}
@@ -1345,16 +1435,16 @@ export default function CommandPalette({ recentChatIds, onClose, onOpenChat, onO
             </div>
           )}
         </div>
-        <div className="kb-foot">
+        <div className="kb-foot" aria-hidden="true">
           <span>
             <kbd>↑</kbd>
-            <kbd>↓</kbd> move
+            <kbd>↓</kbd> Navigate
           </span>
           <span>
-            <kbd>Enter</kbd> {page ? 'choose' : 'open'}
+            <kbd>Enter</kbd> {page ? 'Choose' : 'Open'}
           </span>
           <span>
-            <kbd>Esc</kbd> {page ? 'back' : 'close'}
+            <kbd>Esc</kbd> {page ? 'Back' : 'Close'}
           </span>
         </div>
       </div>

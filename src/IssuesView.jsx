@@ -1,6 +1,5 @@
-// GitHub & Linear Issues / PR CI Checks panel: filter by tab, state, label,
-// and source; 1-click Start chat from issue; inspect PR CI checks and review
-// comments and send failing checks or review comments straight to a chat.
+// GitHub & Linear Issues / PR CI Checks panel: clean underline tabs, title-first
+// divided rows, quiet inline metadata, and 1-click chat handoff actions.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -11,8 +10,6 @@ import {
   ChatCircleText,
   CheckCircle,
   Clock,
-  GitPullRequest,
-  ListChecks,
   MagnifyingGlass,
   PaperPlaneTilt,
   Tag,
@@ -191,8 +188,8 @@ export default function IssuesView({
         )
         setFeedback(
           outcome === 'sent'
-            ? `Seeded New chat draft from ${issue.key}.`
-            : `Copied prompt for ${issue.key} to clipboard.`,
+            ? `Started draft from ${issue.key}.`
+            : `Copied prompt for ${issue.key}.`,
         )
       } catch (err) {
         setError(errorCopy(err))
@@ -218,7 +215,7 @@ export default function IssuesView({
         setFeedback(
           outcome === 'sent'
             ? `Sent ${subject} from ${pr.key} to chat.`
-            : `Copied ${subject} from ${pr.key} to clipboard.`,
+            : `Copied ${subject} from ${pr.key}.`,
         )
       } catch (err) {
         setError(errorCopy(err))
@@ -227,29 +224,26 @@ export default function IssuesView({
     [client, onSendToChat, repo],
   )
 
+  const hasFilters =
+    stateFilter !== 'open' || labelFilter !== 'all' || sourceFilter !== 'all' || Boolean(query.trim())
+
   return (
     <div className="op-page">
       <div className="op-wrap">
         <header className="op-head">
-          <div>
-            <h1>Issues &amp; Pull Requests</h1>
-            <p>
-              Browse GitHub and Linear issues, inspect PR CI checks and review comments, and send
-              context straight into a chat.
-            </p>
-          </div>
+          <h1>Issues &amp; pull requests</h1>
           <button
             type="button"
-            className="op-btn"
+            className="op-btn op-btn--sm"
             onClick={refresh}
             disabled={loading}
           >
-            <ArrowsClockwise size={14} aria-hidden="true" />
+            <ArrowsClockwise size={13} aria-hidden="true" />
             {loading ? 'Refreshing...' : 'Refresh'}
           </button>
         </header>
 
-        <div className="op-tabs" role="tablist" aria-label="Tracker sections">
+        <div className="op-tabs" role="group" aria-label="Tracker sections">
           {ISSUE_TABS.map((entry) => {
             const count = entry.id === 'issues' ? issues.length : prs.length
             const active = tab === entry.id
@@ -257,8 +251,7 @@ export default function IssuesView({
               <button
                 key={entry.id}
                 type="button"
-                role="tab"
-                aria-selected={active}
+                aria-pressed={active}
                 className={`op-tab${active ? ' is-on' : ''}`}
                 onClick={() => {
                   setTab(entry.id)
@@ -266,13 +259,8 @@ export default function IssuesView({
                   setLabelMenuOpen(false)
                 }}
               >
-                {entry.id === 'issues' ? (
-                  <ListChecks size={14} aria-hidden="true" />
-                ) : (
-                  <GitPullRequest size={14} aria-hidden="true" />
-                )}
                 <span>{entry.label}</span>
-                <span className="op-tab-count">{count}</span>
+                {count > 0 && <span className="op-tab-count">{count}</span>}
               </button>
             )
           })}
@@ -282,17 +270,10 @@ export default function IssuesView({
           <div className="op-notice" role="status">
             <Terminal size={14} aria-hidden="true" />
             <span>
-              GitHub CLI (<code>gh</code>) is not installed or not signed in on this host. Install{' '}
-              <code>gh</code> and run <code>gh auth login</code>, then click Refresh.
+              Install GitHub CLI (<code>gh</code>) and run <code>gh auth login</code>, then click
+              Refresh.
             </span>
           </div>
-        )}
-
-        {status === 'unmounted' && (
-          <p className="op-notice" role="status">
-            Daemon <code>/github/*</code> endpoints are not connected yet. Connect a local daemon
-            with GitHub tracker routes enabled to load live issues and PR checks.
-          </p>
         )}
 
         {feedback && (
@@ -315,166 +296,184 @@ export default function IssuesView({
           </p>
         )}
 
-        <div className="op-toolbar">
-          <label className="op-search">
-            <MagnifyingGlass size={14} aria-hidden="true" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault()
-                  if (query) setQuery('')
-                  else e.currentTarget.blur()
-                }
-              }}
-              placeholder={tab === 'issues' ? 'Search issues...' : 'Search pull requests...'}
-              aria-label={tab === 'issues' ? 'Search issues' : 'Search pull requests'}
-              spellCheck={false}
-            />
-            {query && (
-              <button
-                type="button"
-                className="op-search-clear"
-                onClick={() => setQuery('')}
-                aria-label="Clear search"
-              >
-                <X size={12} weight="bold" />
-              </button>
-            )}
-          </label>
+        {activeItems.length > 0 && (
+          <div className="op-toolbar">
+            <label className="op-search">
+              <MagnifyingGlass size={14} aria-hidden="true" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    if (query) setQuery('')
+                    else e.currentTarget.blur()
+                  }
+                }}
+                placeholder={tab === 'issues' ? 'Search issues...' : 'Search pull requests...'}
+                aria-label={tab === 'issues' ? 'Search issues' : 'Search pull requests'}
+                spellCheck={false}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="op-search-clear"
+                  onClick={() => setQuery('')}
+                  aria-label="Clear search"
+                >
+                  <X size={12} weight="bold" />
+                </button>
+              )}
+            </label>
 
-          <div className="op-pills" role="group" aria-label="Filter by state">
-            {ISSUE_STATES.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                className={`op-pill${stateFilter === entry.id ? ' is-on' : ''}`}
-                aria-pressed={stateFilter === entry.id}
-                onClick={() => setStateFilter(entry.id)}
-              >
-                {entry.label}
-              </button>
-            ))}
-          </div>
-
-          {tab === 'issues' && hasLinear && (
-            <div className="op-pills" role="group" aria-label="Filter by source">
-              {ISSUE_SOURCES.map((entry) => (
+            <div className="op-pills" role="group" aria-label="Filter by state">
+              {ISSUE_STATES.map((entry) => (
                 <button
                   key={entry.id}
                   type="button"
-                  className={`op-pill${sourceFilter === entry.id ? ' is-on' : ''}`}
-                  aria-pressed={sourceFilter === entry.id}
-                  onClick={() => setSourceFilter(entry.id)}
+                  className={`op-pill${stateFilter === entry.id ? ' is-on' : ''}`}
+                  aria-pressed={stateFilter === entry.id}
+                  onClick={() => setStateFilter(entry.id)}
                 >
                   {entry.label}
                 </button>
               ))}
             </div>
-          )}
 
-          <div className="op-picker-anchor">
-            <button
-              ref={labelBtnRef}
-              type="button"
-              className={`op-btn op-btn--sm${labelFilter !== 'all' ? ' is-on' : ''}`}
-              aria-haspopup="listbox"
-              aria-expanded={labelMenuOpen}
-              data-picker="issue-label"
-              onClick={() => setLabelMenuOpen((open) => !open)}
-            >
-              <Tag size={12} aria-hidden="true" />
-              <span>{labelFilter === 'all' ? 'All labels' : labelFilter}</span>
-              <CaretDown size={11} aria-hidden="true" />
-            </button>
-            {labelMenuOpen && (
-              <PickerMenu
-                label="label"
-                searchPlaceholder="Filter labels..."
-                items={labelPickerItems}
-                selectedId={labelFilter}
-                opener={labelBtnRef.current}
-                onChoose={(id) => {
-                  setLabelFilter(id)
-                  setLabelMenuOpen(false)
-                }}
-                onClose={() => setLabelMenuOpen(false)}
-              />
+            {tab === 'issues' && hasLinear && (
+              <div className="op-pills" role="group" aria-label="Filter by source">
+                {ISSUE_SOURCES.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    className={`op-pill${sourceFilter === entry.id ? ' is-on' : ''}`}
+                    aria-pressed={sourceFilter === entry.id}
+                    onClick={() => setSourceFilter(entry.id)}
+                  >
+                    {entry.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {allLabels.length > 0 && (
+              <div className="op-picker-anchor">
+                <button
+                  ref={labelBtnRef}
+                  type="button"
+                  className={`op-btn op-btn--sm${labelFilter !== 'all' ? ' is-on' : ''}`}
+                  aria-haspopup="listbox"
+                  aria-expanded={labelMenuOpen}
+                  data-picker="issue-label"
+                  onClick={() => setLabelMenuOpen((open) => !open)}
+                >
+                  <Tag size={12} aria-hidden="true" />
+                  <span>{labelFilter === 'all' ? 'Label' : labelFilter}</span>
+                  <CaretDown size={11} aria-hidden="true" />
+                </button>
+                {labelMenuOpen && (
+                  <PickerMenu
+                    label="label"
+                    searchPlaceholder="Filter labels..."
+                    items={labelPickerItems}
+                    selectedId={labelFilter}
+                    opener={labelBtnRef.current}
+                    onChoose={(id) => {
+                      setLabelFilter(id)
+                      setLabelMenuOpen(false)
+                    }}
+                    onClose={() => setLabelMenuOpen(false)}
+                  />
+                )}
+              </div>
             )}
           </div>
-        </div>
+        )}
 
         {visible.length === 0 ? (
           <section className="op-empty-box">
-            {tab === 'issues' ? (
-              <ListChecks size={20} aria-hidden="true" />
-            ) : (
-              <GitPullRequest size={20} aria-hidden="true" />
-            )}
             <p>
               {activeItems.length === 0
                 ? status === 'gh-missing'
-                  ? 'Sign in with gh auth login to list repository issues and pull requests.'
+                  ? 'Sign in with gh auth login to view issues and pull requests.'
                   : tab === 'issues'
-                    ? 'No issues loaded for this repository yet.'
-                    : 'No pull requests loaded for this repository yet.'
-                : 'No items match the current state, label, or search filter.'}
+                    ? 'No issues found for this repository.'
+                    : 'No pull requests found for this repository.'
+                : 'No items match the current filters.'}
             </p>
+            {activeItems.length > 0 && hasFilters ? (
+              <button
+                type="button"
+                className="op-btn op-btn--sm"
+                onClick={() => {
+                  setQuery('')
+                  setStateFilter('all')
+                  setLabelFilter('all')
+                  setSourceFilter('all')
+                }}
+              >
+                Clear filters
+              </button>
+            ) : (
+              <button type="button" className="op-btn op-btn--sm" onClick={refresh} disabled={loading}>
+                Refresh
+              </button>
+            )}
           </section>
         ) : tab === 'issues' ? (
           <ul className="op-list" aria-label="Issues">
             {visible.map((issue) => {
               const issueHref = safeExternalUrl(issue.url)
               return (
-              <li key={issue.id} className="op-list-item">
-                <div className="op-row-main">
-                  <div className="op-row-copy op-row-copy--padded">
-                    <div className="op-meta-row">
-                      <span
-                        className={`op-state-dot${issue.state === 'open' ? ' is-open' : ' is-closed'}`}
-                        aria-hidden="true"
-                      />
-                      <span className="op-chip op-mono">{issue.key}</span>
-                      {issue.source === 'linear' && (
-                        <span className="op-chip is-accent">Linear</span>
-                      )}
-                      {issue.labels.map((lbl) => (
-                        <span key={lbl} className="op-chip pv">
-                          {lbl}
-                        </span>
-                      ))}
-                      {issue.author && <span className="op-hint pv">by {issue.author}</span>}
+                <li key={issue.id} className="op-list-item">
+                  <div className="op-row-main">
+                    <span
+                      className={`op-state-dot${issue.state === 'open' ? ' is-open' : ' is-closed'}`}
+                      aria-hidden="true"
+                    />
+                    <div className="op-row-copy">
+                      <span className="op-row-title pv">{issue.title}</span>
+                      <div className="op-meta-row">
+                        <span className="op-mono">{issue.key}</span>
+                        {issue.source === 'linear' && (
+                          <span className="op-tone-accent">Linear</span>
+                        )}
+                        {issue.labels.slice(0, 3).map((lbl) => (
+                          <span key={lbl} className="op-chip pv">
+                            {lbl}
+                          </span>
+                        ))}
+                        {issue.author && <span className="pv">by {issue.author}</span>}
+                      </div>
                     </div>
-                    <span className="op-row-title pv">{issue.title}</span>
-                    {issue.body && <span className="op-row-desc pv">{issue.body}</span>}
-                  </div>
 
-                  <div className="op-row-trailing">
-                    {issueHref && (
-                      <a
-                        className="op-icon-btn"
-                        href={issueHref}
-                        target="_blank"
-                        rel="noreferrer"
-                        aria-label={`Open ${issue.key} in browser`}
-                        title="Open in browser"
+                    <div className="op-row-trailing">
+                      {issueHref && (
+                        <a
+                          className="op-icon-btn"
+                          href={issueHref}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={`Open ${issue.key} in browser`}
+                          title="Open in browser"
+                        >
+                          <ArrowSquareOut size={14} />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        className="op-btn op-btn--sm"
+                        title="Start chat from issue"
+                        aria-label={`Start chat from issue ${issue.key}`}
+                        onClick={() => handleStartFromIssue(issue)}
                       >
-                        <ArrowSquareOut size={14} />
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      className="op-btn op-btn--primary op-btn--sm"
-                      onClick={() => handleStartFromIssue(issue)}
-                    >
-                      <PaperPlaneTilt size={12} aria-hidden="true" />
-                      Start chat from issue
-                    </button>
+                        <PaperPlaneTilt size={12} aria-hidden="true" />
+                        Start chat
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </li>
+                </li>
               )
             })}
           </ul>
@@ -498,32 +497,28 @@ export default function IssuesView({
                       ) : (
                         <CaretRight size={12} weight="bold" aria-hidden="true" />
                       )}
+                      <span
+                        className={`op-state-dot${pr.state === 'open' ? ' is-open' : ' is-closed'}`}
+                        aria-hidden="true"
+                      />
                       <span className="op-row-copy">
+                        <span className="op-row-title pv">{pr.title}</span>
                         <span className="op-meta-row">
-                          <span
-                            className={`op-state-dot${pr.state === 'open' ? ' is-open' : ' is-closed'}`}
-                            aria-hidden="true"
-                          />
-                          <span className="op-chip op-mono">{pr.key}</span>
-                          {pr.draft && <span className="op-chip">Draft</span>}
+                          <span className="op-mono">{pr.key}</span>
+                          {pr.draft && <span>Draft</span>}
                           {pr.branch && (
-                            <span className="op-chip op-mono pv">
+                            <span className="op-mono pv">
                               {pr.branch}
                               {pr.baseBranch ? ` -> ${pr.baseBranch}` : ''}
                             </span>
                           )}
                           {failingCount > 0 && (
-                            <span className="op-chip is-danger">
-                              {failingCount} failing
-                            </span>
+                            <span className="op-tone-danger">{failingCount} failing</span>
                           )}
                           {failingCount === 0 && passingCount > 0 && (
-                            <span className="op-chip is-ok">
-                              {passingCount} passing
-                            </span>
+                            <span className="op-tone-ok">{passingCount} passing</span>
                           )}
                         </span>
-                        <span className="op-row-title pv">{pr.title}</span>
                       </span>
                     </button>
 
@@ -531,18 +526,22 @@ export default function IssuesView({
                       <button
                         type="button"
                         className={`op-btn op-btn--sm${failingCount > 0 ? ' op-btn--danger' : ''}`}
+                        title="Send failing check to chat"
+                        aria-label={`Send failing check to chat for ${pr.key}`}
                         onClick={() => handleSendPrContext(pr, 'checks')}
                       >
                         <WarningCircle size={13} aria-hidden="true" />
-                        Send failing check to chat
+                        Fix checks
                       </button>
                       <button
                         type="button"
                         className="op-btn op-btn--sm"
+                        title="Send review comments to chat"
+                        aria-label={`Send review comments to chat for ${pr.key}`}
                         onClick={() => handleSendPrContext(pr, 'comments')}
                       >
                         <ChatCircleText size={13} aria-hidden="true" />
-                        Send review comments to chat
+                        Comments
                       </button>
                     </div>
                   </div>
@@ -556,32 +555,32 @@ export default function IssuesView({
                           <section className="op-subpanel">
                             <h3>CI Checks ({pr.checks.length})</h3>
                             {pr.checks.length === 0 ? (
-                              <p className="op-hint">No CI checks reported for this pull request.</p>
+                              <p className="op-hint">No CI checks reported.</p>
                             ) : (
                               <ul className="op-sublist">
                                 {pr.checks.map((check) => (
                                   <li key={check.id} className="op-check-row">
                                     {check.status === 'passing' ? (
                                       <CheckCircle
-                                        size={14}
+                                        size={13}
                                         className="op-tone-ok"
                                         aria-hidden="true"
                                       />
                                     ) : check.status === 'failing' ? (
                                       <XCircle
-                                        size={14}
+                                        size={13}
                                         className="op-tone-danger"
                                         aria-hidden="true"
                                       />
                                     ) : (
                                       <Clock
-                                        size={14}
+                                        size={13}
                                         className="op-tone-muted"
                                         aria-hidden="true"
                                       />
                                     )}
                                     <span className="op-check-name pv">{check.name}</span>
-                                    <span className="op-chip op-mono">{check.conclusion}</span>
+                                    <span className="op-hint op-mono">{check.conclusion}</span>
                                   </li>
                                 ))}
                               </ul>
@@ -591,18 +590,18 @@ export default function IssuesView({
                           <section className="op-subpanel">
                             <h3>Review Comments ({pr.comments.length})</h3>
                             {pr.comments.length === 0 ? (
-                              <p className="op-hint">No inline review comments yet.</p>
+                              <p className="op-hint">No inline review comments.</p>
                             ) : (
                               <ul className="op-sublist">
                                 {pr.comments.map((comment) => (
                                   <li key={comment.id} className="op-comment-row">
                                     <div className="op-meta-row">
-                                      <span className="op-chip op-mono pv">
+                                      <span className="op-mono pv">
                                         {comment.path
                                           ? `${comment.path}${comment.line ? `:L${comment.line}` : ''}`
                                           : 'General'}
                                       </span>
-                                      <span className="op-hint pv">@{comment.author}</span>
+                                      <span className="pv">@{comment.author}</span>
                                     </div>
                                     <p className="op-comment-body pv">{comment.body}</p>
                                   </li>

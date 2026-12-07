@@ -1,16 +1,15 @@
-// Bot home surface: identity bar, Safety Guard precedence summary, and three
-// panels beside the sidebar list:
-//   1. Needs You (with quick-reply chips + inline custom reply)
-//   2. In Progress / Waiting
-//   3. Automations & Suggestions
+// Bot detail surface: compact header, quiet Safety Guard disclosure, focused
+// activity sections (Needs You, In Progress / Waiting, Automations &
+// Suggestions), and on-demand SOUL.md / MEMORY.md previews.
 
 import { useMemo, useState } from 'react'
 import {
   ArrowCounterClockwise,
-  Bell,
+  ArrowLeft,
   Brain,
+  CaretDown,
+  CaretRight,
   Check,
-  Clock,
   FileText,
   PaperPlaneTilt,
   Pause,
@@ -20,11 +19,11 @@ import {
   PushPin,
   PushPinSlash,
   ShieldCheck,
-  Sparkle,
   TrashSimple,
   Warning,
   X,
 } from '@phosphor-icons/react'
+import BotFace from './BotFace.jsx'
 import Toggle from './Toggle.jsx'
 import { HarnessMark } from './brand-marks.jsx'
 import {
@@ -48,18 +47,17 @@ function formatStamp(ms) {
   return relativeTime(ms)
 }
 
-function previewSnippet(text, maxLines = 4) {
+function previewSnippet(text, maxLines = 8) {
   const clean = String(text ?? '').trim()
   if (!clean) return '(Empty)'
-  const lines = clean.split('\n').slice(0, maxLines)
-  return lines.join('\n')
+  return clean.split('\n').slice(0, maxLines).join('\n')
 }
 
 export default function BotHome({
   bot,
   pinned = false,
   harnesses = [],
-  source = 'local-fallback',
+  onBack = null,
   onTogglePin,
   onTogglePause,
   onEdit,
@@ -75,6 +73,7 @@ export default function BotHome({
   const [replyDrafts, setReplyDrafts] = useState({})
   const [armedDelete, setArmedDelete] = useState(null)
   const [guardOpen, setGuardOpen] = useState(false)
+  const [openDoc, setOpenDoc] = useState(null)
 
   const config = bot.config
   const { needsYou, active, closed } = useMemo(() => partitionBotThreads(bot.threads), [bot.threads])
@@ -88,6 +87,8 @@ export default function BotHome({
   const isActive = config.enabled && !config.paused
   const appName = harnessLabel(config.harness_id, harnesses) || config.harness_id
   const armed = rowIsArmed(armedDelete, config.id)
+  const automations = bot.automations ?? []
+  const suggestions = bot.suggestions ?? []
 
   const submitReply = (threadId, text) => {
     const clean = String(text ?? '').trim()
@@ -100,16 +101,21 @@ export default function BotHome({
 
   return (
     <div className="bt-home">
+      {onBack && (
+        <button type="button" className="bt-back-btn" onClick={onBack}>
+          <ArrowLeft size={14} aria-hidden="true" />
+          All bots
+        </button>
+      )}
+
       <header className="bt-home-head">
         <div className="bt-home-ident">
-          <span className="bt-avatar bt-avatar--lg" aria-hidden="true">
-            {config.avatar || config.name.slice(0, 2).toUpperCase()}
-          </span>
+          <BotFace botId={config.id} avatar={config.avatar} dim={!isActive} showMark className="bt-face--home" />
           <div className="bt-home-titles">
             <div className="bt-home-title-row">
               <h1 className="pv">{config.name}</h1>
               <span className="bt-handle">@{config.handle}</span>
-              <span className={`bt-status-pill${isActive ? ' is-active' : ' is-paused'}`}>
+              <span className={`bt-state-label${isActive ? ' is-active' : ''}`}>
                 <span className="bt-dot" aria-hidden="true" />
                 {!config.enabled ? 'Disabled' : config.paused ? 'Paused' : 'Active'}
               </span>
@@ -119,18 +125,24 @@ export default function BotHome({
                 {config.harness_id && <HarnessMark harness={config.harness_id} size={13} />}
                 <span>{appName}</span>
               </span>
-              <span className="bt-meta-sep" aria-hidden="true">/</span>
-              <span className="bt-meta-item">{permissionModeLabel(config.permission_mode)}</span>
-              <span className="bt-meta-sep" aria-hidden="true">/</span>
-              <span className="bt-meta-item">{memoryModeLabel(config.memory_mode)}</span>
+              <span className="bt-sep" aria-hidden="true">·</span>
+              <span>{permissionModeLabel(config.permission_mode)}</span>
               {enabledConnectors.length > 0 && (
                 <>
-                  <span className="bt-meta-sep" aria-hidden="true">/</span>
-                  <span className="bt-meta-item">
-                    {enabledConnectors.map((c) => connectorLabel(c.kind)).join(', ')}
-                  </span>
+                  <span className="bt-sep" aria-hidden="true">·</span>
+                  <span>{enabledConnectors.map((c) => connectorLabel(c.kind)).join(', ')}</span>
                 </>
               )}
+              <span className="bt-sep" aria-hidden="true">·</span>
+              <button
+                type="button"
+                className="bt-guard-link"
+                aria-expanded={guardOpen}
+                onClick={() => setGuardOpen((open) => !open)}
+              >
+                <ShieldCheck size={12} aria-hidden="true" />
+                Safety Guard
+              </button>
             </div>
           </div>
         </div>
@@ -147,12 +159,12 @@ export default function BotHome({
           </button>
           <button
             type="button"
-            className="bt-btn"
+            className="bt-icon-btn"
             onClick={() => onTogglePause(config.id)}
-            title={config.paused ? 'Resume scheduled bot activity' : 'Pause scheduled bot activity'}
+            title={config.paused ? 'Resume bot' : 'Pause bot'}
+            aria-label={config.paused ? `Resume ${config.name}` : `Pause ${config.name}`}
           >
-            {config.paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
-            {config.paused ? 'Resume' : 'Pause'}
+            {config.paused ? <Play size={14} /> : <Pause size={14} />}
           </button>
           <button
             type="button"
@@ -162,74 +174,36 @@ export default function BotHome({
             aria-label={pinned ? `Unpin ${config.name}` : `Pin ${config.name}`}
             aria-pressed={pinned}
           >
-            {pinned ? <PushPinSlash size={15} /> : <PushPin size={15} />}
+            {pinned ? <PushPinSlash size={14} /> : <PushPin size={14} />}
           </button>
-          {armed ? (
-            <button
-              type="button"
-              className="bt-btn bt-btn--danger"
-              autoFocus
-              onBlur={() => setArmedDelete(clearRow())}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault()
-                  setArmedDelete(clearRow())
-                }
-              }}
-              onClick={() => {
-                setArmedDelete(clearRow())
-                onDelete(config.id)
-              }}
-            >
-              Delete?
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="bt-icon-btn bt-icon-btn--danger"
-              onClick={() => setArmedDelete(armRow(armedDelete, config.id))}
-              title="Delete bot"
-              aria-label={`Delete ${config.name}`}
-            >
-              <TrashSimple size={15} />
-            </button>
-          )}
+
         </div>
       </header>
-
-      {source === 'local-fallback' && (
-        <p className="bt-notice" role="status">
-          Drafts are saved locally in this window while daemon bot routes are not mounted yet.
-          Connector fields store OS keychain reference ids only.
-        </p>
-      )}
 
       {showExposureWarning && (
         <div className="bt-alert" role="alert">
           <Warning size={15} aria-hidden="true" />
           <span>
-            Full access is active alongside {enabledConnectors.length}{' '}
+            Full access is active with {enabledConnectors.length}{' '}
             {enabledConnectors.length === 1 ? 'external connector' : 'external connectors'}. Review
-            your &quot;Who can ask&quot; allowlist and switch to Ask for approval unless broad
-            access is intentional.
+            your Access allowlist or switch to Ask for approval.
           </span>
         </div>
       )}
 
-      <div className="bt-guard-strip">
-        <button
-          type="button"
-          className="bt-guard-toggle"
-          aria-expanded={guardOpen}
-          onClick={() => setGuardOpen((open) => !open)}
-        >
-          <ShieldCheck size={14} aria-hidden="true" />
-          <span>Safety Guard active</span>
-          <span className="bt-guard-order">
-            Deny &gt; High-risk &gt; Lasting-only &gt; Allow &gt; Ask
-          </span>
-        </button>
-        {guardOpen && (
+      {guardOpen && (
+        <section className="bt-guard-drawer" aria-label="Safety Guard precedence">
+          <div className="bt-guard-drawer-head">
+            <strong>Safety Guard precedence</strong>
+            <button
+              type="button"
+              className="bt-icon-btn"
+              aria-label="Close Safety Guard details"
+              onClick={() => setGuardOpen(false)}
+            >
+              <X size={12} weight="bold" />
+            </button>
+          </div>
           <ol className="bt-guard-list">
             {GUARD_PRECEDENCE.map((tier) => {
               const meta = GUARD_ACTIONS[tier.action]
@@ -242,306 +216,326 @@ export default function BotHome({
               )
             })}
           </ol>
-        )}
-      </div>
-
-      <div className="bt-panels" role="region" aria-label="Bot activity panels">
-        {/* Panel 1: Needs You */}
-        <section className="bt-panel bt-panel--needs" aria-label={`Needs You, ${needsYou.length}`}>
-          <header className="bt-panel-head">
-            <div className="bt-panel-title">
-              <Bell size={14} aria-hidden="true" />
-              <h2>Needs You</h2>
-            </div>
-            <span className={`bt-count${needsYou.length > 0 ? ' is-accent' : ''}`}>
-              {needsYou.length}
-            </span>
-          </header>
-          <div className="bt-panel-body">
-            {needsYou.length === 0 ? (
-              <p className="bt-empty-panel">
-                Nothing waiting on you. Approvals, Safety Guard prompts, and questions land here
-                oldest first.
-              </p>
-            ) : (
-              needsYou.map((thread) => {
-                const replies =
-                  Array.isArray(thread.quick_replies) && thread.quick_replies.length > 0
-                    ? thread.quick_replies
-                    : DEFAULT_QUICK_REPLIES
-                const guardMeta = thread.guard_action ? GUARD_ACTIONS[thread.guard_action] : null
-                const draft = replyDrafts[thread.id] ?? ''
-                const stamp = formatStamp(thread.updated_at)
-                return (
-                  <article key={thread.id} className="bt-card bt-card--needs">
-                    <div className="bt-card-head">
-                      <span className="bt-card-title pv">{thread.title}</span>
-                      <button
-                        type="button"
-                        className="bt-icon-btn"
-                        title="Mark closed"
-                        aria-label={`Close ${thread.title}`}
-                        onClick={() => onCloseThread(config.id, thread.id)}
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                    {thread.summary && <p className="bt-card-copy pv">{thread.summary}</p>}
-                    <div className="bt-card-meta">
-                      {guardMeta && (
-                        <span className={`bt-guard-badge bt-guard-badge--${guardMeta.tone}`}>
-                          {guardMeta.label}
-                        </span>
-                      )}
-                      {thread.connector && (
-                        <span className="bt-chip">{connectorLabel(thread.connector)}</span>
-                      )}
-                      {thread.requester && (
-                        <span className="bt-chip pv">by {thread.requester}</span>
-                      )}
-                      {stamp && <span className="bt-time">{stamp}</span>}
-                    </div>
-                    <div className="bt-quick-chips" role="group" aria-label="Quick replies">
-                      {replies.map((label) => (
-                        <button
-                          key={label}
-                          type="button"
-                          className="bt-reply-chip"
-                          onClick={() => submitReply(thread.id, label)}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                    <form
-                      className="bt-reply-form"
-                      onSubmit={(e) => {
-                        e.preventDefault()
-                        submitReply(thread.id, draft)
-                      }}
-                    >
-                      <input
-                        type="text"
-                        value={draft}
-                        onChange={(e) =>
-                          setReplyDrafts({ ...replyDrafts, [thread.id]: e.target.value })
-                        }
-                        placeholder="Write a reply..."
-                        aria-label={`Reply to ${thread.title}`}
-                      />
-                      <button
-                        type="submit"
-                        className="bt-icon-btn"
-                        disabled={!draft.trim()}
-                        title="Send reply"
-                        aria-label="Send reply"
-                      >
-                        <PaperPlaneTilt size={13} weight="bold" />
-                      </button>
-                    </form>
-                  </article>
-                )
-              })
-            )}
-          </div>
         </section>
+      )}
 
-        {/* Panel 2: In Progress / Waiting */}
-        <section
-          className="bt-panel bt-panel--active"
-          aria-label={`In Progress and Waiting, ${active.length}`}
-        >
-          <header className="bt-panel-head">
-            <div className="bt-panel-title">
-              <Clock size={14} aria-hidden="true" />
-              <h2>In Progress / Waiting</h2>
-            </div>
-            <span className="bt-count">{active.length}</span>
-          </header>
-          <div className="bt-panel-body">
-            {active.length === 0 ? (
-              <p className="bt-empty-panel">
-                No active bot threads right now.
-                {closed.length > 0
-                  ? ` ${closed.length} completed ${closed.length === 1 ? 'thread' : 'threads'} recorded.`
-                  : ''}
-              </p>
-            ) : (
-              active.map((thread) => {
-                const stamp = formatStamp(thread.updated_at)
-                const running = thread.status === 'in_progress'
-                return (
-                  <article key={thread.id} className="bt-card">
-                    <div className="bt-card-head">
-                      <span className={`bt-thread-state${running ? ' is-running' : ' is-waiting'}`}>
-                        <span className="bt-dot" aria-hidden="true" />
-                        {running ? 'In progress' : 'Waiting'}
-                      </span>
-                      <button
-                        type="button"
-                        className="bt-icon-btn"
-                        title="Mark closed"
-                        aria-label={`Close ${thread.title}`}
-                        onClick={() => onCloseThread(config.id, thread.id)}
-                      >
-                        <Check size={12} />
-                      </button>
-                    </div>
-                    <p className="bt-card-title pv">{thread.title}</p>
-                    {thread.last_reply && (
-                      <p className="bt-card-copy pv">Last reply: {thread.last_reply}</p>
-                    )}
-                    <div className="bt-card-meta">
-                      {thread.connector && (
-                        <span className="bt-chip">{connectorLabel(thread.connector)}</span>
-                      )}
-                      {stamp && <span className="bt-time">{stamp}</span>}
-                    </div>
-                  </article>
-                )
-              })
-            )}
-            {active.length > 0 && closed.length > 0 && (
-              <p className="bt-panel-foot">
-                {closed.length} closed {closed.length === 1 ? 'thread' : 'threads'}
-              </p>
-            )}
-          </div>
+      {needsYou.length === 0 && active.length === 0 && (
+        <section className="bt-section" aria-label="Activity">
+          <div className="bt-section-head"><h2>Activity</h2></div>
+          <p className="bt-quiet-line">
+            {closed.length === 0
+              ? 'No open threads or requests for approval.'
+              : `No open threads. ${closed.length} completed.`}
+          </p>
         </section>
+      )}
 
-        {/* Panel 3: Automations & Suggestions */}
-        <section
-          className="bt-panel bt-panel--auto"
-          aria-label="Automations and Suggestions"
-        >
-          <header className="bt-panel-head">
-            <div className="bt-panel-title">
-              <Sparkle size={14} aria-hidden="true" />
-              <h2>Automations &amp; Suggestions</h2>
-            </div>
-            <span className="bt-count">{(bot.automations ?? []).length}</span>
-          </header>
-          <div className="bt-panel-body">
-            {(bot.automations ?? []).length === 0 ? (
-              <p className="bt-empty-panel">
-                No automations attached yet. Imported schedules always start paused.
-              </p>
-            ) : (
-              (bot.automations ?? []).map((auto) => (
-                <article key={auto.id} className="bt-card">
-                  <div className="bt-card-head">
-                    <span className="bt-card-title pv">{auto.name}</span>
-                    <Toggle
-                      checked={!auto.paused}
-                      onChange={() => onToggleAutomation(config.id, auto.id)}
-                      label={`${auto.paused ? 'Resume' : 'Pause'} ${auto.name}`}
-                      title={auto.paused ? 'Paused - click to enable' : 'Enabled - click to pause'}
-                    />
-                  </div>
-                  <div className="bt-card-meta">
-                    <span className="bt-chip bt-chip--mono">
-                      {auto.schedule_or_event || auto.trigger_type}
+      {needsYou.length > 0 && <section className="bt-section" aria-label={`Needs You, ${needsYou.length}`}>
+        <div className="bt-section-head">
+          <h2>Needs you</h2>
+          {needsYou.length > 0 && <span className="bt-count is-accent">{needsYou.length}</span>}
+        </div>
+        <div className="bt-stack">
+          {needsYou.map((thread) => {
+            const replies =
+              Array.isArray(thread.quick_replies) && thread.quick_replies.length > 0
+                ? thread.quick_replies
+                : DEFAULT_QUICK_REPLIES
+            const guardMeta = thread.guard_action ? GUARD_ACTIONS[thread.guard_action] : null
+            const draft = replyDrafts[thread.id] ?? ''
+            const stamp = formatStamp(thread.updated_at)
+            return (
+              <article key={thread.id} className="bt-thread-card bt-thread-card--needs">
+                <div className="bt-card-head">
+                  <span className="bt-card-title pv">{thread.title}</span>
+                  <button
+                    type="button"
+                    className="bt-icon-btn"
+                    title="Mark closed"
+                    aria-label={`Close ${thread.title}`}
+                    onClick={() => onCloseThread(config.id, thread.id)}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+                {thread.summary && <p className="bt-card-copy pv">{thread.summary}</p>}
+                <div className="bt-inline-meta">
+                  {guardMeta && (
+                    <span className={`bt-guard-badge bt-guard-badge--${guardMeta.tone}`}>
+                      {guardMeta.label}
                     </span>
-                    <span className="bt-chip">{auto.paused ? 'Paused' : 'Active'}</span>
-                  </div>
-                  {auto.prompt && <p className="bt-card-copy pv">{auto.prompt}</p>}
-                </article>
-              ))
-            )}
+                  )}
+                  {thread.connector && <span>{connectorLabel(thread.connector)}</span>}
+                  {thread.requester && <span className="pv">by {thread.requester}</span>}
+                  {stamp && <span className="bt-time">{stamp}</span>}
+                </div>
+                <div className="bt-quick-chips" role="group" aria-label="Quick replies">
+                  {replies.map((label) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="bt-reply-chip"
+                      onClick={() => submitReply(thread.id, label)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <form
+                  className="bt-reply-form"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    submitReply(thread.id, draft)
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={draft}
+                    onChange={(e) =>
+                      setReplyDrafts({ ...replyDrafts, [thread.id]: e.target.value })
+                    }
+                    placeholder="Write a reply..."
+                    aria-label={`Reply to ${thread.title}`}
+                  />
+                  <button
+                    type="submit"
+                    className="bt-icon-btn"
+                    disabled={!draft.trim()}
+                    title="Send reply"
+                    aria-label="Send reply"
+                  >
+                    <PaperPlaneTilt size={13} weight="bold" />
+                  </button>
+                </form>
+              </article>
+            )
+          })}
+        </div>
+      </section>}
 
-            {(bot.suggestions ?? []).length > 0 && (
-              <div className="bt-suggestions">
-                <h3>Suggestions</h3>
-                {(bot.suggestions ?? []).map((item) => (
-                  <article key={item.id} className="bt-card bt-card--suggestion">
-                    <div className="bt-card-head">
-                      <span className="bt-card-title">{item.title}</span>
-                      <button
-                        type="button"
-                        className="bt-icon-btn"
-                        aria-label={`Dismiss ${item.title}`}
-                        title="Dismiss"
-                        onClick={() => onDismissSuggestion(config.id, item.id)}
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                    {item.detail && <p className="bt-card-copy">{item.detail}</p>}
-                    <div className="bt-suggestion-actions">
-                      {item.action_kind === 'connectors' ? (
-                        <button
-                          type="button"
-                          className="bt-mini-btn"
-                          onClick={() => onEdit('connectors')}
-                        >
-                          <Plugs size={11} aria-hidden="true" />
-                          Open Connectors
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="bt-mini-btn"
-                          onClick={() => onPromoteSuggestion(config.id, item.id)}
-                        >
-                          Add paused rule
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-      </div>
-
-      <div className="bt-files-grid">
-        <section className="bt-file-card">
-          <header>
-            <span className="bt-file-name">
-              <FileText size={13} aria-hidden="true" />
-              SOUL.md
-            </span>
-            <button type="button" className="bt-mini-btn" onClick={() => onEdit('soul')}>
-              Edit
-            </button>
-          </header>
-          <pre className="bt-file-preview pv">{previewSnippet(bot.soul_md)}</pre>
-        </section>
-
-        <section className="bt-file-card">
-          <header>
-            <span className="bt-file-name">
-              <Brain size={13} aria-hidden="true" />
-              MEMORY.md
-              {config.memory_mode === 'harness_native' && (
-                <span className="bt-chip">App native</span>
-              )}
-            </span>
-            <div className="bt-file-actions">
-              {snapshots.length > 0 && (
+      {active.length > 0 && <section className="bt-section" aria-label={`Open work, ${active.length}`}>
+        <div className="bt-section-head">
+          <h2>Open work</h2>
+          {active.length > 0 && <span className="bt-count">{active.length}</span>}
+        </div>
+        <div className="bt-list">
+          {active.map((thread) => {
+            const stamp = formatStamp(thread.updated_at)
+            const running = thread.status === 'in_progress'
+            return (
+              <div key={thread.id} className="bt-list-row">
+                <div className="bt-list-copy">
+                  <span className="bt-list-title-row">
+                    <span className={`bt-dot${running ? ' is-active' : ''}`} aria-hidden="true" />
+                    <span className="bt-list-name pv">{thread.title}</span>
+                  </span>
+                  <span className="bt-list-meta">
+                    <span>{running ? 'In progress' : 'Waiting'}</span>
+                    {thread.connector && (
+                      <>
+                        <span className="bt-sep" aria-hidden="true">·</span>
+                        <span>{connectorLabel(thread.connector)}</span>
+                      </>
+                    )}
+                    {stamp && (
+                      <>
+                        <span className="bt-sep" aria-hidden="true">·</span>
+                        <span>{stamp}</span>
+                      </>
+                    )}
+                    {thread.last_reply && (
+                      <>
+                        <span className="bt-sep" aria-hidden="true">·</span>
+                        <span className="pv">{thread.last_reply}</span>
+                      </>
+                    )}
+                  </span>
+                </div>
                 <button
                   type="button"
-                  className="bt-mini-btn"
-                  onClick={() => onUndoMemory(config.id)}
-                  title={`Restore ${snapshots[0].id}`}
+                  className="bt-icon-btn"
+                  title="Mark closed"
+                  aria-label={`Close ${thread.title}`}
+                  onClick={() => onCloseThread(config.id, thread.id)}
                 >
-                  <ArrowCounterClockwise size={11} aria-hidden="true" />
-                  Undo
+                  <Check size={13} />
                 </button>
-              )}
-              <button type="button" className="bt-mini-btn" onClick={() => onEdit('memory')}>
-                {snapshots.length > 0 ? `History (${snapshots.length})` : 'Edit'}
+              </div>
+            )
+          })}
+        </div>
+      </section>}
+
+      {(automations.length > 0 || suggestions.length > 0) && <section className="bt-section" aria-label="Automations and Suggestions">
+        <div className="bt-section-head">
+          <h2>Automations and suggestions</h2>
+          {automations.length > 0 && <span className="bt-count">{automations.length}</span>}
+        </div>
+
+        <div className="bt-list">
+          {automations.map((auto) => (
+            <div key={auto.id} className="bt-list-row">
+              <div className="bt-list-copy">
+                <span className="bt-list-name pv">{auto.name}</span>
+                <span className="bt-list-meta">
+                  <span className="bt-mono">{auto.schedule_or_event || auto.trigger_type}</span>
+                  {auto.prompt && (
+                    <>
+                      <span className="bt-sep" aria-hidden="true">·</span>
+                      <span className="pv">{auto.prompt}</span>
+                    </>
+                  )}
+                </span>
+              </div>
+              <Toggle
+                checked={!auto.paused}
+                onChange={() => onToggleAutomation(config.id, auto.id)}
+                label={`${auto.paused ? 'Resume' : 'Pause'} ${auto.name}`}
+                title={auto.paused ? 'Paused - click to enable' : 'Enabled - click to pause'}
+              />
+            </div>
+          ))}
+
+          {suggestions.map((item) => (
+            <div key={item.id} className="bt-list-row">
+              <div className="bt-list-copy">
+                <span className="bt-list-name">{item.title}</span>
+                {item.detail && <span className="bt-list-meta">{item.detail}</span>}
+              </div>
+              <div className="bt-list-trailing">
+                {item.action_kind === 'connectors' ? (
+                  <button
+                    type="button"
+                    className="bt-btn bt-btn--sm"
+                    onClick={() => onEdit('connectors')}
+                  >
+                    <Plugs size={12} aria-hidden="true" />
+                    Connectors
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="bt-btn bt-btn--sm"
+                    onClick={() => onPromoteSuggestion(config.id, item.id)}
+                  >
+                    Add paused rule
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="bt-icon-btn"
+                  aria-label={`Dismiss ${item.title}`}
+                  title="Dismiss"
+                  onClick={() => onDismissSuggestion(config.id, item.id)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>}
+
+
+      {/* Instructions & Memory (collapsed previews on demand) */}
+      <section className="bt-section" aria-label="Files">
+        <div className="bt-section-head">
+          <h2>Files</h2>
+        </div>
+        <div className="bt-list">
+          <div className="bt-doc-item">
+            <div className="bt-list-row">
+              <button
+                type="button"
+                className="bt-list-main"
+                aria-expanded={openDoc === 'soul'}
+                onClick={() => setOpenDoc(openDoc === 'soul' ? null : 'soul')}
+              >
+                {openDoc === 'soul' ? (
+                  <CaretDown size={12} weight="bold" aria-hidden="true" />
+                ) : (
+                  <CaretRight size={12} weight="bold" aria-hidden="true" />
+                )}
+                <FileText size={14} className="bt-doc-icon" aria-hidden="true" />
+                <span className="bt-list-copy">
+                  <span className="bt-list-name">Instructions</span>
+                  <span className="bt-list-meta">SOUL.md</span>
+                </span>
+              </button>
+              <button type="button" className="bt-btn bt-btn--sm" onClick={() => onEdit('soul')}>
+                Edit
               </button>
             </div>
-          </header>
-          <pre className="bt-file-preview pv">
-            {config.memory_mode === 'harness_native'
-              ? 'Injected MEMORY.md is off while App native memory is selected.'
-              : previewSnippet(bot.memory_md)}
-          </pre>
-        </section>
-      </div>
+            {openDoc === 'soul' && (
+              <pre className="bt-file-preview pv">{previewSnippet(bot.soul_md)}</pre>
+            )}
+          </div>
+
+          <div className="bt-doc-item">
+            <div className="bt-list-row">
+              <button
+                type="button"
+                className="bt-list-main"
+                aria-expanded={openDoc === 'memory'}
+                onClick={() => setOpenDoc(openDoc === 'memory' ? null : 'memory')}
+              >
+                {openDoc === 'memory' ? (
+                  <CaretDown size={12} weight="bold" aria-hidden="true" />
+                ) : (
+                  <CaretRight size={12} weight="bold" aria-hidden="true" />
+                )}
+                <Brain size={14} className="bt-doc-icon" aria-hidden="true" />
+                <span className="bt-list-copy">
+                  <span className="bt-list-name">Memory</span>
+                  <span className="bt-list-meta">{memoryModeLabel(config.memory_mode)}</span>
+                </span>
+              </button>
+              <div className="bt-list-trailing">
+                {snapshots.length > 0 && (
+                  <button
+                    type="button"
+                    className="bt-btn bt-btn--sm"
+                    onClick={() => onUndoMemory(config.id)}
+                    title={`Restore ${snapshots[0].id}`}
+                  >
+                    <ArrowCounterClockwise size={12} aria-hidden="true" />
+                    Undo
+                  </button>
+                )}
+                <button type="button" className="bt-btn bt-btn--sm" onClick={() => onEdit('memory')}>
+                  {snapshots.length > 0 ? `History (${snapshots.length})` : 'Edit'}
+                </button>
+              </div>
+            </div>
+            {openDoc === 'memory' && (
+              <pre className="bt-file-preview pv">
+                {config.memory_mode === 'harness_native'
+                  ? 'Injected MEMORY.md is off while App native memory is selected.'
+                  : previewSnippet(bot.memory_md)}
+              </pre>
+            )}
+          </div>
+        </div>
+      </section>
+      <footer className="bt-home-footer">
+        {armed ? (
+          <button type="button" className="bt-btn bt-btn--danger bt-btn--sm" autoFocus
+            onBlur={() => setArmedDelete(clearRow())}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                setArmedDelete(clearRow())
+              }
+            }}
+            onClick={() => { setArmedDelete(clearRow()); onDelete(config.id) }}>
+            Confirm delete
+          </button>
+        ) : (
+          <button type="button" className="bt-text-btn" onClick={() => setArmedDelete(armRow(armedDelete, config.id))}>
+            <TrashSimple size={15} aria-hidden="true" /> Delete bot
+          </button>
+        )}
+      </footer>
     </div>
   )
 }

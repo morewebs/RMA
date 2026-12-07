@@ -42,6 +42,7 @@
 }
 
 .rw-snap-meta {
+  background: transparent;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -51,14 +52,11 @@
 }
 
 .rw-mono {
-  padding: 1px 6px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--bg-app);
-  color: var(--text-2);
+  color: var(--text-3);
   font-family: var(--font-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  flex: none;
 }
 
 .rw-snap-prompt {
@@ -80,9 +78,8 @@
   flex-direction: column;
   gap: 4px;
   padding: 10px 11px;
-  border: 1px solid var(--line);
   border-radius: 9px;
-  background: var(--bg-app);
+  background: var(--surface-control);
   color: var(--text-2);
   text-align: left;
   cursor: pointer;
@@ -156,9 +153,8 @@
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  border: 1px solid rgba(248, 113, 113, 0.45);
   border-radius: 9px;
-  background: rgba(248, 113, 113, 0.08);
+  background: color-mix(in srgb, var(--red) 9%, var(--surface-field));
 }
 
 .rw-conflict-head {
@@ -218,9 +214,8 @@
   gap: 10px;
   margin-top: 14px;
   padding: 12px;
-  border: 1px solid rgba(76, 180, 135, 0.4);
   border-radius: 9px;
-  background: rgba(76, 180, 135, 0.08);
+  background: var(--surface-control);
 }
 
 .rw-result-head {
@@ -346,14 +341,9 @@
   color: var(--text-1);
 }
 
-.sc-badge {
-  padding: 1px 6px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--bg-app);
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+.sc-sub-tag {
+  font-size: 11px;
+  color: var(--text-3);
 }
 
 .sc-head-actions {
@@ -400,10 +390,9 @@
 .sc-anchor {
   margin: 10px 12px 0;
   padding: 8px 10px;
-  border: 1px solid var(--line);
   border-left: 2px solid var(--accent);
   border-radius: 8px;
-  background: var(--bg-app);
+  background: var(--surface-field);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -473,12 +462,12 @@
   flex-direction: column;
   gap: 5px;
   padding: 9px 10px;
-  border: 1px solid var(--line);
   border-radius: 9px;
-  background: var(--bg-app);
+  background: transparent;
 }
 
 .sc-msg--user {
+  background: var(--surface-control);
   border-color: rgba(163, 155, 184, 0.28);
 }
 
@@ -532,21 +521,19 @@
   color: var(--green);
 }
 
-.sc-takeaway-bar {
-  padding: 8px 12px 0;
-  border-top: 1px solid var(--line);
-}
-
-.sc-takeaway-btn {
-  width: 100%;
+.sc-takeaway-inline {
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  color: var(--text-2);
 }
 
 .sc-composer {
+  background: var(--surface-field);
   display: flex;
   flex-direction: column;
   gap: 7px;
   padding: 10px 12px 12px;
-  border-top: 1px solid var(--line);
 }
 
 .sc-composer textarea {

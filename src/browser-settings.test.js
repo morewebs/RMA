@@ -10,11 +10,11 @@ import { SECTIONS, SETTINGS_ENTRIES, searchSettings } from './settings-search.js
 
 const browserRows = SETTINGS_ENTRIES.filter((e) => e.section === 'browser')
 
-test('the Browser section exists, in the System group, with its own tab', () => {
+test('the Browser is a category of its own', () => {
   const section = SECTIONS.find((s) => s.id === 'browser')
   assert.ok(section, 'a Browser section is in the tab list')
   assert.equal(section.label, 'Browser')
-  assert.equal(section.group, 'system')
+  assert.equal(section.group, 'browser')
   assert.equal(section.phone, false)
   // The section's own row answers the words a person types for its contents.
   const own = SETTINGS_ENTRIES.find((e) => e.key === 'browser')

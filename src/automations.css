@@ -844,9 +844,8 @@
 .am-suggestions,
 .af-section,
 .af-advanced {
-  margin-top: 15px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
+  margin-top: 22px;
+  padding-top: 4px;
 }
 
 .am-starter-section h3,
@@ -955,9 +954,9 @@
   min-width: 0;
   height: 34px;
   padding: 0 9px;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 7px;
-  background: transparent;
+  background: var(--surface-control);
   color: var(--text-1);
   font: inherit;
   font-size: 12px;
@@ -971,8 +970,8 @@
 }
 
 .af-modal .af-chip[aria-pressed="true"] {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  background: var(--surface-selected);
+  color: var(--text-accent);
 }
 
 .af-modal .af-pick:hover,

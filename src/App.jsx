@@ -36,7 +36,10 @@ import { hasTauri, isMobile } from './platform.js'
 import { connectionNotice } from './connection-notice.js'
 import { keepNav, pruneNav } from './nav.js'
 import { paneChatId } from './pane-header.js'
-import { hashWriteReady } from './settings.js'
+import { hashWriteReady, loadPrefs } from './settings.js'
+import { archivedSessions } from './archive.js'
+import { searchSettingRows, searchViewRows, searchWorkspaceRows } from './app-search.js'
+import { useSearchWorkspace } from './use-search-workspace.js'
 import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, X } from '@phosphor-icons/react'
 import { pushBack, useBack } from './use-back.js'
 import { useMobileDrawer } from './use-mobile-drawer.js'
@@ -170,6 +173,8 @@ function Shell() {
     api,
     sessions,
     chats,
+    archived,
+    automations,
     connection,
     daemon,
     ensureChat,
@@ -566,6 +571,20 @@ function Shell() {
     setLayout((l) => focusLeaf(l, leaves(l.root).find((p) => p.view === null).id))
     openSession(id)
   }
+  const [searchMessage, setSearchMessage] = useState(null)
+  const clearSearchMessage = useCallback(() => setSearchMessage(null), [])
+  const openSearchChat = (id, message) => {
+    const session = sessions.find((row) => row.id === id)
+    if (!session) return
+    setSearchMessage(message ? { chat: id, message } : null)
+    if (sessionsForMode([session], mode, thisDevice).length) return openInFocus(id)
+    if (isMobile) return
+    // The palette can find chats in either mode. The ordinary view checks
+    // that boundary, so cross it explicitly before showing the result.
+    keepMode(session.executor ? 'cloud' : 'local')
+    setLayout((l) => focusLeaf(l, leaves(l.root).find((p) => p.view === null).id))
+    openSession(id)
+  }
 
   // Open the rename dialog on one chat: the sidebar passes its row's id, and a
   // palette row passes the focused pane's, which is the default here so the
@@ -860,7 +879,14 @@ function Shell() {
   // crossover to Machines.
   const kb = useKeyboard()
   const desk = onboarded && !isMobile
-  const [palette, setPalette] = useState(false)
+  const [palette, setPalette] = useState(null)
+  const [sidebarSearchMode, setSidebarSearchMode] = useState(() => loadPrefs().sidebar_search)
+  const [searchTarget, setSearchTarget] = useState(null)
+  useEffect(() => {
+    if (searchTarget && searchTarget.view !== view) setSearchTarget(null)
+  }, [searchTarget, view])
+  const openSearch = (catalog = null) => setPalette({ catalog })
+  const searchWorkspace = useSearchWorkspace(Boolean(palette) && !isMobile, api)
   // The race modal: the palette's row opens it, and it hands back the chats it
   // created so the shell can lay them out in the panes it already owns.
   const [racing, setRacing] = useState(false)
@@ -871,8 +897,10 @@ function Shell() {
   const [pendingRestore, setPendingRestore] = useState(null)
   // The view open over the app, if any: settings, metrics or mobile.
   const [popup, setPopup] = useState(null)
-  const showPopup = useCallback((name) => {
+  const [settingsTarget, setSettingsTarget] = useState(null)
+  const showPopup = useCallback((name, options) => {
     if (isMobile) setSidebarOpen(false)
+    if (name === 'settings') setSettingsTarget(options?.section ? { ...options } : null)
     setPopup(name)
   }, [])
   useEffect(() => onPopup(showPopup), [showPopup])
@@ -898,9 +926,9 @@ function Shell() {
   // its block of Settings > Plugins (ui.openSettings, the Installed tab's
   // Settings button). Set on every render: the handlers read this render's
   // layout.
-  const [settingsTarget, setSettingsTarget] = useState(null)
-  const setPluginNavigation = usePlugins()?.setNavigation
-  const pluginViewInfo = usePlugins()?.viewInfo
+  const pluginHost = usePlugins()
+  const setPluginNavigation = pluginHost?.setNavigation
+  const pluginViewInfo = pluginHost?.viewInfo
   // What the sidebar shows as current: a popup over the focused pane's view.
   const sidebarActive = popup ?? ((focused?.view ?? view) === 'new' ? null : (focused?.view ?? view))
   useEffect(() => {
@@ -908,8 +936,7 @@ function Shell() {
       openView: (key) => openInFocus(key),
       frontProject: () => frontProject(sidebarActive, { sessions, projects, viewInfo: pluginViewInfo }),
       openSettings: (pluginId) => {
-        setSettingsTarget({ section: 'plugins', key: settingsKey(pluginId), at: Date.now() })
-        goView('settings')
+        showPopup('settings', { section: 'plugins', key: settingsKey(pluginId) })
       },
     })
   })
@@ -1065,7 +1092,7 @@ function Shell() {
     },
     desk,
   )
-  useShortcut('palette', () => setPalette(true), desk && !teamSurface)
+  useShortcut('palette', () => openSearch(), desk)
   useShortcut('cheat-sheet', () => setSheet(true), desk)
   useShortcut('view-settings', () => goView('settings'), desk)
   useShortcut('view-automations', () => goView('automations'), desk)
@@ -1167,11 +1194,10 @@ function Shell() {
     <SettingsView
       onReplay={replayOnboarding}
       onOpenChat={openSession}
-      // The Daemon section gets a row that opens the manual connect form: the
-      // connection errors say "reconnect from Settings", and Settings has to
-      // be able to do it.
       onManualConnect={() => setManualConnect(true)}
-      target={settingsTarget}
+      onAddProject={addProject}
+      onBrowsePlugins={() => goView('plugins')}
+      onSidebarSearchChange={setSidebarSearchMode}
     />
   ) : isPluginView(view) ? (
     // A plugin's view runs in this console, in Local and Cloud alike.
@@ -1192,6 +1218,7 @@ function Shell() {
   ) : view === 'board' ? (
     <BoardView
       mode={mode}
+      searchTarget={searchTarget?.view === 'board' ? searchTarget : null}
       onOpenChat={openSession}
       onStartTask={startBoardTask}
       renamedTitles={Object.fromEntries(
@@ -1214,6 +1241,7 @@ function Shell() {
     />
   ) : view === 'bots' ? (
     <BotsView
+      searchTarget={searchTarget?.view === 'bots' ? searchTarget : null}
       onStartChat={(bundle) =>
         launchPromptInNewChat(
           bundle?.config?.handle ? `@${bundle.config.handle} ` : '',
@@ -1222,14 +1250,14 @@ function Shell() {
       }
     />
   ) : view === 'skills' ? (
-    <SkillsView />
+    <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />
   ) : view === 'issues' ? (
     <IssuesView
       onStartChatFromIssue={(prompt) => launchPromptInNewChat(prompt)}
       onSendToChat={(prompt) => launchPromptInNewChat(prompt)}
     />
   ) : view === 'automations' ? (
-    <AutomationsView onOpenChat={openSession} />
+    <AutomationsView onOpenChat={openSession} searchTarget={searchTarget?.view === 'automations' ? searchTarget : null} />
   ) : mode === 'cloud' && needsSignIn(cloud) && view === 'new' ? (
     <CloudMode onBackToLocal={isMobile ? null : () => switchMode('local')} />
   ) : (
@@ -1263,6 +1291,8 @@ function Shell() {
         (chat ? (
           <ChatView key={chat.id} chat={chat} focused={primaryFocused} onOpenPlugins={() => goView('plugins')}
             onRename={() => openRename(chat.id)}
+            searchMessage={searchMessage?.chat === chat.id ? searchMessage : null}
+            onSearchMessageRevealed={clearSearchMessage}
             onChooseApp={selection => choosePaneApp(primaryLeafId, chat.id, selection)} />
         ) : (
           <div className="cv-none">That chat is no longer in this workspace.</div>
@@ -1335,6 +1365,8 @@ function Shell() {
     return paneChat ? (
       <ChatView key={paneChat.id} chat={paneChat} focused={leaf.id === layout.focus} onOpenPlugins={() => goView('plugins')} composerScope={scope} compact={paneCount(layout) > 1}
         onRename={() => openRename(paneChat.id)}
+        searchMessage={searchMessage?.chat === paneChat.id ? searchMessage : null}
+        onSearchMessageRevealed={clearSearchMessage}
         onChooseApp={selection => choosePaneApp(leaf.id, paneChat.id, selection)} />
     ) : (
       <div className="cv-none">That chat is no longer in this workspace.</div>
@@ -1389,6 +1421,8 @@ function Shell() {
       onAddProject={addProject}
       onNewChatIn={newChatIn}
       onReveal={() => setSidebarOpen(true)}
+      searchMode={sidebarSearchMode}
+      onOpenSearch={openSearch}
       onBrowser={canBrowse ? toggleBrowser : null}
       browserOpen={browserOpen}
       onWorkspaceLayout={openWorkspaceLayout}
@@ -1402,6 +1436,57 @@ function Shell() {
     />
     </ComponentBoundary>
   ) : null
+
+  const searchDialog = palette && workspaceReady && (
+    <CommandPalette
+      recentChatIds={recentChatIds}
+      onClose={() => setPalette(null)}
+      onOpenChat={openSearchChat}
+      onOpenProject={teamSurface ? null : newChatIn}
+      projectCatalog={isMobile ? palette.catalog ?? [] : null}
+      onRace={() => setRacing(true)}
+      raceFree={freePanes(layout)}
+      panes={paneCount(layout)}
+      paneCapacity={isMobile ? 1 : MAX_PANES}
+      onWorkspaceLayout={!isMobile ? openWorkspaceLayout : null}
+      canRestoreLayout={canRestoreWorkspace}
+      onSaveLayout={() => setSavingLayout(true)}
+      onRestoreLayout={applySavedLayout}
+      onRenameChat={openRename}
+      onNewWithSetup={newChatWithSetup}
+      focusedChatId={focusedChatId}
+      workspaceActions={!isMobile && !teamSurface}
+      includeChats={!teamSurface}
+      cloudChatsOnly={isMobile}
+      onOpenMachine={teamSurface ? null : (id) => {
+        setOpenDevice({ id, nonce: Date.now() })
+        goView('machines')
+      }}
+      destinations={[
+        ...searchViewRows(
+          [...STATIC_VIEWS.filter((id) => !['team-new', 'teams'].includes(id) &&
+            (!isMobile || !['bots', 'board', 'feed', 'issues', 'skills', 'plugins', 'automations', 'metrics', 'mobile'].includes(id))),
+          ...(directory.teams.length ? ['team-new', 'teams'] : [])],
+          isMobile || teamSurface ? [] : pluginHost?.viewsFor(frontProject(sidebarActive, { sessions, projects, viewInfo: pluginViewInfo })),
+        ),
+        ...searchSettingRows({
+          mobile: isMobile,
+          browser: canBrowse,
+          archived: teamSurface ? [] : archivedSessions(isMobile ? sessionsForMode(sessions, 'cloud', thisDevice) : sessions, archived),
+          chats,
+          plugins: pluginHost?.settingsPlugins?.map(({ plugin, name, ui }) => ({ id: plugin.id, name, settings: ui.settings })),
+        }),
+        ...(!isMobile ? searchWorkspaceRows({ ...searchWorkspace, rules: automations }) : []),
+      ]}
+      onOpenDestination={({ view: next, setting, record }) => {
+        if (setting) showPopup('settings', setting)
+        else if (next) {
+          setSearchTarget(record ? { view: next, record } : null)
+          goView(next === 'new' && teamsActive ? 'team-new' : next)
+        }
+      }}
+    />
+  )
 
   const body = () => (
     <div
@@ -1576,34 +1661,6 @@ function Shell() {
               onClose={() => setTextMenu(null)}
             />
           )}
-          {palette && (
-            <CommandPalette
-              recentChatIds={recentChatIds}
-              onClose={() => setPalette(false)}
-              onOpenChat={openInFocus}
-              onOpenProject={newChatIn}
-              onRace={() => setRacing(true)}
-              raceFree={freePanes(layout)}
-              panes={paneCount(layout)}
-              paneCapacity={isMobile ? 1 : MAX_PANES}
-              onWorkspaceLayout={!isMobile ? openWorkspaceLayout : null}
-              canRestoreLayout={canRestoreWorkspace}
-              onSaveLayout={() => setSavingLayout(true)}
-              onRestoreLayout={applySavedLayout}
-              // A saved "chat" pane comes back holding the chat on screen, which
-              // is the value the palette hands the same restore.
-              currentChat={isChatView(view) ? view : null}
-              // Renaming from the palette: the focused pane's chat, and the
-              // opener the sidebar already uses (the dialog is hosted below).
-              onRenameChat={openRename}
-              onNewWithSetup={newChatWithSetup}
-              focusedChatId={focusedChatId}
-              onOpenMachine={(id) => {
-                setOpenDevice({ id, nonce: Date.now() })
-                goView('machines')
-              }}
-            />
-          )}
           {racing && (
             <RaceModal
               free={freePanes(layout)}
@@ -1656,6 +1713,7 @@ function Shell() {
               transcript the person was not looking at. */}
           {(chats[focusedChatId] ?? chat) && <ChangesModal chat={chats[focusedChatId] ?? chat} />}
           {accountManager && <HarnessManagerModal onClose={() => setAccountManager(false)} />}
+          {!isMobile && searchDialog}
           {popup && (
             <ViewPopup
               label={{ settings: 'Settings', metrics: 'Metrics', mobile: 'Mobile' }[popup]}
@@ -1665,6 +1723,20 @@ function Shell() {
               {popup === 'settings' ? (
                 <SettingsView
                   onClose={() => setPopup(null)}
+                  target={settingsTarget}
+                  onSidebarSearchChange={setSidebarSearchMode}
+                  onManualConnect={() => {
+                    setPopup(null)
+                    setManualConnect(true)
+                  }}
+                  onAddProject={() => {
+                    setPopup(null)
+                    addProject()
+                  }}
+                  onBrowsePlugins={() => {
+                    setPopup(null)
+                    goView('plugins')
+                  }}
                   onReplay={() => {
                     setPopup(null)
                     replayOnboarding()
@@ -1684,6 +1756,7 @@ function Shell() {
         </div>
       )}
       </div>
+      {isMobile && searchDialog}
     </div>
   )
 

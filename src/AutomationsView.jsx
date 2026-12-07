@@ -18,7 +18,7 @@ import './automations.css'
 
 const VIEWS = [{ id: 'rules', label: 'Rules' }, { id: 'activity', label: 'Run activity' }]
 
-export default function AutomationsView({ onOpenChat }) {
+export default function AutomationsView({ onOpenChat, searchTarget = null }) {
   const {
     api, automations, automationsAnswered, automationsError, capabilities, cloud,
     machines, machinesAnswered, projects, removeAutomation, enableAutomation, runAutomation,
@@ -38,6 +38,14 @@ export default function AutomationsView({ onOpenChat }) {
   const lastFailure = useRef(null)
   const tabRefs = useRef({})
   const ruleRefs = useRef(new Map())
+  useEffect(() => {
+    if (!searchTarget?.record) return
+    setView('rules')
+    setQuery('')
+    setSelected(searchTarget.record)
+    const frame = requestAnimationFrame(() => ruleRefs.current.get(searchTarget.record)?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [searchTarget])
 
   // A chat can stage a draft before navigation or send one to this open view.
   useEffect(() => {

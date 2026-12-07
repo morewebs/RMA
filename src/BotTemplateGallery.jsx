@@ -1,8 +1,6 @@
-// Twelve curated starter templates mirroring `openremote-bots::templates`.
-// Filterable by category or keyword, with 1-click draft creation.
-
 import { useMemo, useState } from 'react'
-import { Clock, MagnifyingGlass, Plus, UploadSimple, X } from '@phosphor-icons/react'
+import { CaretRight, MagnifyingGlass, X } from '@phosphor-icons/react'
+import BotFace from './BotFace.jsx'
 import {
   STARTER_TEMPLATES,
   TEMPLATE_CATEGORIES,
@@ -11,155 +9,69 @@ import {
   filterTemplates,
 } from './bots.js'
 
+const STARTER_BRIEFS = {
+  'pr-reviewer': 'Find regressions and missing tests before you merge.',
+  'ci-flake-investigator': 'Tell a flaky check from a real failure.',
+  'morning-repo-digest': 'Catch up on merges, blockers, and broken checks.',
+}
+
 export default function BotTemplateGallery({
   templates = STARTER_TEMPLATES,
   onUseTemplate,
-  onCreateBlank = null,
-  onOpenImport = null,
-  onClose = null,
+  compact = false,
 }) {
   const [category, setCategory] = useState('all')
   const [query, setQuery] = useState('')
-
-  const visible = useMemo(
-    () => filterTemplates(templates, { category, query }),
-    [templates, category, query],
-  )
+  const visible = useMemo(() => filterTemplates(templates, { category, query }), [templates, category, query])
+  const clear = () => { setQuery(''); setCategory('all') }
 
   return (
     <section className="bt-gallery" aria-label="Bot starter templates">
-      <header className="bt-gallery-head">
-        <div>
-          <h2>Starter templates</h2>
-          <p>
-            Pick a curated starting point with SOUL.md duties, initial memory notes, and safe
-            Ask-for-approval defaults.
-          </p>
-        </div>
-        <div className="bt-gallery-actions">
-          {onOpenImport && (
-            <button type="button" className="bt-btn" onClick={onOpenImport}>
-              <UploadSimple size={14} aria-hidden="true" />
-              Import folder
-            </button>
-          )}
-          {onCreateBlank && (
-            <button type="button" className="bt-btn" onClick={onCreateBlank}>
-              <Plus size={14} weight="bold" aria-hidden="true" />
-              Blank bot
-            </button>
-          )}
-          {onClose && (
-            <button
-              type="button"
-              className="bt-icon-btn"
-              onClick={onClose}
-              aria-label="Close templates"
-              title="Close templates"
-            >
-              <X size={14} weight="bold" />
-            </button>
-          )}
-        </div>
-      </header>
-
-      <div className="bt-gallery-bar">
-        <label className="bt-search">
-          <MagnifyingGlass size={14} aria-hidden="true" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.preventDefault()
-                if (query) setQuery('')
-                else e.currentTarget.blur()
-              }
-            }}
-            placeholder="Filter 12 templates..."
-            aria-label="Filter starter templates"
-            spellCheck={false}
-          />
-          {query && (
-            <button
-              type="button"
-              className="bt-search-clear"
-              onClick={() => setQuery('')}
-              aria-label="Clear template filter"
-            >
-              <X size={12} weight="bold" />
-            </button>
-          )}
-        </label>
-
-        <div className="bt-cat-strip" role="group" aria-label="Template categories">
-          {TEMPLATE_CATEGORIES.map((cat) => {
-            const active = category === cat
-            return (
-              <button
-                key={cat}
-                type="button"
-                className={`bt-cat-pill${active ? ' is-on' : ''}`}
-                aria-pressed={active}
-                onClick={() => setCategory(cat)}
-              >
+      {!compact && (
+        <div className="bt-gallery-bar">
+          <label className="bt-search">
+            <MagnifyingGlass size={16} aria-hidden="true" />
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)}
+              placeholder="Find a template" aria-label="Filter starter templates" spellCheck={false} />
+            {query && (
+              <button type="button" className="bt-search-clear" onClick={() => setQuery('')}
+                aria-label="Clear template filter"><X size={13} /></button>
+            )}
+          </label>
+          <div className="bt-cat-strip" role="group" aria-label="Template categories">
+            {TEMPLATE_CATEGORIES.map((cat) => (
+              <button key={cat} type="button" className={`bt-cat-pill${category === cat ? ' is-on' : ''}`}
+                aria-pressed={category === cat} onClick={() => setCategory(cat)}>
                 {categoryLabel(cat)}
               </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {visible.length === 0 ? (
+        <div className="bt-empty-line-row">
+          <p className="bt-empty-line">No templates match that filter.</p>
+          <button type="button" className="bt-btn bt-btn--sm" onClick={clear}>Clear filter</button>
+        </div>
+      ) : (
+        <ul className={`bt-template-list${compact ? ' is-compact' : ''}`}>
+          {visible.map((template) => {
+            const connectors = (template.recommended_connectors ?? []).map(connectorLabel)
+            return (
+              <li key={template.id}>
+                <button type="button" className="bt-template" onClick={() => onUseTemplate(template)}>
+                  <BotFace botId={template.id} />
+                  <span className="bt-template-copy">
+                    <strong>{template.name}</strong>
+                    <span>{compact ? STARTER_BRIEFS[template.id] ?? template.summary : template.summary}</span>
+                    {!compact && connectors.length > 0 && <small>Works with {connectors.join(', ')}</small>}
+                  </span>
+                  <CaretRight size={16} className="bt-template-arrow" aria-hidden="true" />
+                </button>
+              </li>
             )
           })}
-        </div>
-      </div>
-
-      {visible.length === 0 ? (
-        <p className="bt-empty-line">
-          No starter templates match that filter. Clear the search or start from a blank bot.
-        </p>
-      ) : (
-        <div className="bt-tpl-grid">
-          {visible.map((template) => (
-            <article key={template.id} className="bt-tpl-card">
-              <div className="bt-tpl-top">
-                <span className="bt-avatar" aria-hidden="true">
-                  {template.avatar}
-                </span>
-                <div className="bt-tpl-ident">
-                  <h3>{template.name}</h3>
-                  <span className="bt-handle">@{template.default_handle}</span>
-                </div>
-                <span className="bt-chip">{categoryLabel(template.category)}</span>
-              </div>
-
-              <p className="bt-tpl-summary">{template.summary}</p>
-
-              <div className="bt-tpl-meta">
-                {(template.recommended_connectors ?? []).map((kind) => (
-                  <span key={kind} className="bt-chip">
-                    {connectorLabel(kind)}
-                  </span>
-                ))}
-                {template.default_look_around_cron && (
-                  <span className="bt-chip bt-chip--mono" title="Suggested read-only Look-around cron">
-                    <Clock size={10} aria-hidden="true" />
-                    {template.default_look_around_cron}
-                  </span>
-                )}
-              </div>
-
-              <div className="bt-tpl-foot">
-                <span className="bt-tpl-perm">Ask for approval</span>
-                <button
-                  type="button"
-                  className="bt-btn bt-btn--primary"
-                  onClick={() => onUseTemplate(template)}
-                >
-                  <Plus size={13} weight="bold" aria-hidden="true" />
-                  Create draft
-                </button>
-              </div>
-            </article>
-          ))}
-        </div>
+        </ul>
       )}
     </section>
   )

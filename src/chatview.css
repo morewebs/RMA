@@ -1482,3 +1482,7 @@ html[data-reduce-motion] .cv-user-actions,
 html[data-reduce-motion] .cv-user-action {
   transition: none;
 }
+[data-search-message]:focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}

@@ -8,7 +8,6 @@ import {
   ArrowRight,
   ArrowUp,
   ArrowsInLineVertical,
-  BookOpen,
   CaretDown,
   ChatCircle,
   CheckCircle,
@@ -21,18 +20,12 @@ import {
   FolderOpen,
   FolderSimple,
   GitBranch,
-  GitPullRequest,
   House,
-  Kanban,
   PushPin,
   PushPinSlash,
   MagnifyingGlass,
-  Globe,
   PencilSimple,
   Plus,
-  PuzzlePiece,
-  Repeat,
-  Robot,
   TrashSimple,
   UsersThree,
   X,
@@ -40,6 +33,7 @@ import {
 import PickerMenu from './PickerMenu.jsx'
 import AttentionRowContent from './AttentionRowContent.jsx'
 import SidebarFooter from './SidebarFooter.jsx'
+import SidebarTools from './SidebarTools.jsx'
 import { useConsole } from './state/console.jsx'
 import { chatStatus } from './state/reducer.js'
 import { attentionForSession, attentionTitle, needsYou } from './needs-you.js'
@@ -66,7 +60,7 @@ import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { errorCopy } from './error-copy.js'
 import { CHATS_PAGE, PROJECT_PAGE, arrangeChatRows, chatDropIntent, loadChatOrders, loadPins, moreHint, placePin, planList, relocatedChatsLine, reorderChatRows, splitPinnedRows, storeChatOrders, storePins, togglePin } from './sidebar-list.js'
 import { usePrivacyMode } from './privacy.js'
-import { useHint, useShortcut } from './keyboard.jsx'
+import { useHint, useKeyLabel, useShortcut } from './keyboard.jsx'
 import { rolledStatus } from './team.js'
 import { usePlugins } from './plugins-host.jsx'
 import { PluginGlyph } from './plugin-icons.jsx'
@@ -158,6 +152,8 @@ export default function Sidebar({
   onAddProject,
   onNewChatIn,
   onReveal,
+  searchMode = 'palette',
+  onOpenSearch,
   // The browser's pane: the tile in this column asks for it, and the shell owns
   // whether it is open (the pane sits beside the chat, not inside it).
   onBrowser = null,
@@ -233,6 +229,14 @@ export default function Sidebar({
     return next
   })
   const [searchOn, setSearchOn] = useState(false)
+  // The project menu can still filter its own chats without changing the
+  // global preference. An inline query never silently filters palette mode.
+  const inlineSearch = searchMode === 'inline' || !onOpenSearch || Boolean(projectFilter)
+  useEffect(() => {
+    if (inlineSearch) return
+    setQuery('')
+    setSearchOn(false)
+  }, [inlineSearch])
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   const [revealedProject, setRevealedProject] = useState(null)
   // The leads whose workers are folded away (open by default).
@@ -702,6 +706,7 @@ export default function Sidebar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderKey])
   useShortcut('search-chats', () => {
+    if (!inlineSearch) return onOpenSearch()
     if (!open) onReveal?.()
     // After the reveal renders, so the field is there to take focus.
     requestAnimationFrame(() => {
@@ -711,6 +716,7 @@ export default function Sidebar({
   })
   const hintNew = useHint('new-chat')
   const hintSearch = useHint('search-chats')
+  const paletteKey = useKeyLabel('palette')
 
   // Attention without a toast: while the window cannot be looked at, the
   // document title carries how many chats are waiting. Looking at the window
@@ -1465,7 +1471,15 @@ export default function Sidebar({
             <UsersThree size={18} aria-hidden="true" />Team management
           </button>
         )}
-        <label className="side-tile search">
+        {!inlineSearch ? (
+          <button type="button" className="side-tile sb-search-launch" onClick={() => onOpenSearch(projects)}
+            aria-label="Search everything" aria-haspopup="dialog"
+            title={paletteKey ? `Search everything (${paletteKey})` : 'Search everything'}>
+            <MagnifyingGlass size={16} weight="bold" aria-hidden="true" />
+            Search
+            {paletteKey && <kbd className="kb-keys" aria-hidden="true">{paletteKey}</kbd>}
+          </button>
+        ) : <label className="side-tile search">
           <MagnifyingGlass size={16} weight="bold" className="search-icon" />
           <input
             ref={searchRef}
@@ -1491,7 +1505,7 @@ export default function Sidebar({
               <X size={12} weight="bold" />
             </button>
           )}
-        </label>
+        </label>}
         {filterProject && (
           <div className="sb-project-filter">
             <FolderSimple size={13} />
@@ -1499,95 +1513,10 @@ export default function Sidebar({
             <button type="button" aria-label="Clear project filter" title="Clear project filter" onClick={() => setProjectFilter(null)}><X size={12} /></button>
           </div>
         )}
-        {/* Plugins and automations act on this computer, so the desktop
-            shows them in Local and Cloud alike (a phone runs no chats and
-            has neither); Machines belongs to Cloud and reveals and
-            collapses with the mode switch (the grid-rows transition). */}
-        {!teamsActive && <div className={`machines-reveal${isMobile ? ' closed' : ''}`}>
-          <div className="machines-clip">
-            {!web && (
-              <button
-                className={`side-tile${active === 'board' && !searchOn ? ' on' : ''}`}
-                onClick={() => onSelect('board')}
-              >
-                <Kanban size={18} weight="duotone" aria-hidden="true" />
-                Board
-              </button>
-            )}
-            {!web && (
-              <button
-                className={`side-tile${active === 'feed' && !searchOn ? ' on' : ''}`}
-                onClick={() => onSelect('feed')}
-              >
-                <ClockCounterClockwise size={18} weight="duotone" aria-hidden="true" />
-                Feed
-              </button>
-            )}
-            {!web && (
-              <button
-                className={`side-tile${active === 'bots' && !searchOn ? ' on' : ''}`}
-                onClick={() => onSelect('bots')}
-              >
-                <Robot size={18} weight="duotone" aria-hidden="true" />
-                Bots
-              </button>
-            )}
-            {!web && (
-              <button
-                className={`side-tile${active === 'skills' && !searchOn ? ' on' : ''}`}
-                onClick={() => onSelect('skills')}
-              >
-                <BookOpen size={18} weight="duotone" aria-hidden="true" />
-                Skills
-              </button>
-            )}
-            {!web && (
-              <button
-                className={`side-tile${active === 'issues' && !searchOn ? ' on' : ''}`}
-                onClick={() => onSelect('issues')}
-              >
-                <GitPullRequest size={18} weight="duotone" aria-hidden="true" />
-                Issues
-              </button>
-            )}
-            {!web && (
-              <button
-                className={`side-tile${active === 'plugins' && !searchOn ? ' on' : ''}`}
-                onClick={() => onSelect('plugins')}
-              >
-                <PuzzlePiece size={18} weight="duotone" />
-                Plugins
-              </button>
-            )}
-            {/* The browser had one entry point, a globe among the floating icons, and a
-                person looking for it found nothing. It is a tile now, beside the two views
-                it works with, and the tile says whether the pane is open. */}
-            {onBrowser && (
-              <button
-                className={`side-tile${browserOpen ? ' on' : ''}`}
-                onClick={onBrowser}
-                aria-pressed={Boolean(browserOpen)}
-                title={
-                  browserOpen
-                    ? 'Close the browser pane'
-                    : 'Open a browser beside the chat - its pages are the ones an agent can drive'
-                }
-              >
-                <Globe size={17} weight="light" />
-                Browser
-              </button>
-            )}
-            {!web && (
-              <button
-                className={`side-tile${active === 'automations' && !searchOn ? ' on' : ''}`}
-                onClick={() => onSelect('automations')}
-              >
-                <Repeat size={18} aria-hidden="true" />
-                Automations
-              </button>
-            )}
-          </div>
-        </div>}
+        {!teamsActive && !web && !isMobile && (
+          <SidebarTools active={searchOn ? null : active} onSelect={onSelect}
+            onBrowser={onBrowser} browserOpen={browserOpen} />
+        )}
         {!teamsActive && <div className={`machines-reveal sb-machines${mode === 'cloud' ? '' : ' closed'}`}>
           <div className="machines-clip">
             <button

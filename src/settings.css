@@ -1,22 +1,44 @@
-/* Settings as a window: a search-and-tabs sidebar on the left, the
-   selected section alone on the right. The panel scrolls; the tabs stay. */
+/* The directory is stable while settings scroll. A narrow pane uses the same
+   categories as a directory instead of squeezing them into a dropdown. */
 
 .settings {
   display: grid;
-  grid-template-columns: 208px minmax(0, 1fr);
+  grid-template-columns: 220px minmax(0, 1fr);
   width: 100%;
   height: 100%;
+  min-height: 0;
   overflow: hidden;
+  background: var(--bg-app);
+}
+
+.settings :is(.stg-side, .stg-nav, .stg-panel, .stg-section, .stg-results-view)[hidden] {
+  display: none;
 }
 
 .stg-side {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   min-height: 0;
-  padding: 18px 12px;
+  overflow-y: auto;
+  padding: 26px 14px;
   border-right: 1px solid var(--line);
   background: var(--bg-side);
+  scrollbar-width: thin;
+}
+
+.stg-side-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 8px;
+}
+
+.stg-side-title {
+  margin: 0;
+  color: var(--text-1);
+  font: 650 var(--type-title) var(--font-sans);
+  letter-spacing: -0.03em;
 }
 
 /* ── search ── */
@@ -25,16 +47,17 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  height: 32px;
-  padding: 0 9px;
+  min-height: 38px;
+  flex: none;
+  padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  background: transparent;
+  border-radius: var(--radius-control);
+  background: var(--surface-field);
   cursor: text;
 }
 
 .stg-search:focus-within {
-  border-color: rgba(255, 255, 255, 0.2);
+  border-color: var(--focus-ring);
   background: var(--bg-hover);
 }
 
@@ -67,8 +90,8 @@
 .stg-search-clear {
   display: grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: 26px;
+  height: 26px;
   flex: none;
   padding: 0;
   border: 0;
@@ -101,98 +124,72 @@
   text-align: center;
 }
 
-/* ── tabs ── */
+/* The rail answers “where?”; the subsection controls answer “what?”. */
 
 .stg-nav {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
+  gap: 3px;
 }
 
-.stg-nav-group {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.stg-nav-group + .stg-nav-group {
-  margin-top: 10px;
-}
-
-.stg-nav-group-label {
-  padding: 0 9px 4px;
-  color: var(--text-3);
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-}
-
-.stg-nav-btn {
-  position: relative;
+.stg-nav-btn,
+.stg-subnav-btn,
+.stg-back {
   display: flex;
   align-items: center;
   gap: 9px;
-  width: 100%;
-  height: 32px;
-  padding: 0 9px;
+  min-height: 38px;
+  padding: 7px 10px;
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-2);
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
+  font: 550 var(--type-ui) var(--font-sans);
   text-align: left;
-  white-space: nowrap;
-  cursor: default;
+  cursor: pointer;
 }
 
-.stg-nav-btn:hover {
+.stg-nav-btn:hover,
+.stg-subnav-btn:hover,
+.stg-back:hover {
   background: var(--bg-hover);
   color: var(--text-1);
 }
 
-.stg-nav-btn.on {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-1);
+.stg-nav-btn[aria-current],
+.stg-subnav-btn[aria-current] {
+  background: var(--surface-selected);
+  color: var(--text-accent);
 }
 
-.stg-nav-btn.on::before {
-  display: none;
-}
-
-.stg-nav-icon {
+.stg-nav-icon,
+.stg-nav-chevron {
   flex: none;
-  color: var(--text-3);
 }
 
-.stg-nav-btn.on .stg-nav-icon {
-  color: var(--text-2);
+.stg-nav-chevron {
+  margin-left: auto;
+  opacity: 0.65;
 }
 
-.stg-nav-label {
-  flex: 1;
+.stg-nav-text {
+  display: grid;
+  gap: 3px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.stg-nav-count {
-  flex: none;
-  color: var(--text-3);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
+.stg-nav-detail {
+  color: var(--text-2);
+  font: 400 var(--type-ui) var(--font-sans);
+  overflow-wrap: anywhere;
 }
-
-/* ── panel ── */
 
 .panel.stg-panel {
   min-height: 0;
+  min-width: 0;
   align-items: stretch;
-  padding: 24px 20px 40px;
+  padding: 30px clamp(24px, 4vw, 56px) 48px;
+  overflow-x: hidden;
   scrollbar-gutter: stable;
 }
 
@@ -200,13 +197,37 @@
   outline: none;
 }
 
-.stg-results-view,
-.stg-section {
+.stg-content {
   width: 100%;
+  max-width: 770px;
+  margin-inline: auto;
+}
+
+.stg-category {
+  padding-bottom: 14px;
+  margin-bottom: 28px;
+  border-bottom: 1px solid var(--line);
+}
+
+.stg-category-title {
+  margin: 0 0 12px;
+  color: var(--text-1);
+  font: 600 var(--type-label) var(--font-sans);
+}
+
+.stg-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.stg-subnav-btn {
+  min-height: 32px;
+  padding-block: 4px;
 }
 
 .stg-head {
-  margin-bottom: 16px;
+  margin-bottom: 20px;
 }
 
 /* Give a category change a cue without moving or fading its controls. */
@@ -227,22 +248,18 @@
   gap: 6px;
 }
 
-.stg-project-list {
-  margin-top: 12px;
-}
-
 .stg-title {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
   color: var(--text-1);
+  font: 650 26px/1.15 var(--font-sans);
+  letter-spacing: -0.035em;
 }
 
 .stg-lead {
-  margin: 5px 0 0;
-  color: var(--text-3);
-  font-size: 12.5px;
-  line-height: 1.5;
+  max-width: 62ch;
+  margin: 8px 0 0;
+  color: var(--text-2);
+  font: 400 var(--type-ui) var(--font-sans);
 }
 
 /* the MCP section brings its own lead under the bare title */
@@ -255,6 +272,21 @@
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text-1);
+}
+
+.stg-list-heading {
+  margin: 0;
+  padding: 14px 16px 0;
+  color: var(--text-2);
+  font: 600 var(--type-caption) var(--font-sans);
+}
+
+.stg-list-heading:not(:first-child) {
+  border-top: 1px solid var(--line);
+}
+
+.stg-project-error {
+  margin-inline: 16px;
 }
 
 .ep-empty {
@@ -273,9 +305,12 @@
   gap: 0;
   margin-top: 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.02);
-  overflow: hidden;
+  border-radius: var(--radius-panel);
+  background: var(--surface-field);
+}
+
+.stg-panel .pn-list + .pn-list {
+  margin-top: 20px;
 }
 
 .stg-panel .pn-row {
@@ -298,10 +333,15 @@
   gap: 10px;
 }
 
-/* the row a search result landed on, until the next tab or search */
-.stg-panel .pn-row.stg-found {
-  background: rgba(122, 92, 255, 0.06);
+/* Leave the search landing visible without moving any controls. */
+.stg-section.stg-found > .stg-head .stg-title {
+  color: var(--text-accent);
+}
+
+.stg-panel .stg-found:not(.stg-section) {
+  background: var(--surface-selected);
   box-shadow: inset 2px 0 0 var(--accent);
+  border-radius: var(--radius-control);
 }
 
 /* the keyboard section's groups are their own cards, each led by its name */
@@ -319,11 +359,6 @@
 
 .stg-panel .pn-btn:has(> .kb-keys):hover {
   background: transparent;
-}
-
-.stg-panel button:focus,
-.stg-panel button:focus-visible {
-  outline: none;
 }
 
 /* The empty sentence lives in the add card. No second hairline above it. */
@@ -368,9 +403,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 18px;
+  gap: 12px 20px;
   width: 100%;
-  padding: 11px 16px;
+  padding: 13px 16px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -405,17 +440,17 @@
 }
 
 .stg-result-detail {
-  overflow: hidden;
-  color: var(--text-3);
-  font-size: 12px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  color: var(--text-2);
+  font: 400 var(--type-caption) var(--font-sans);
+  overflow-wrap: anywhere;
 }
 
 .stg-result-where {
   flex: none;
+  max-width: 42%;
   color: var(--text-3);
-  font-size: 11.5px;
+  font: 400 var(--type-caption) var(--font-sans);
+  text-align: right;
 }
 
 .stg-more {
@@ -465,7 +500,7 @@
 }
 
 .stg-kb-filter:focus-within {
-  border-color: rgba(255, 255, 255, 0.2);
+  border-color: var(--focus-ring);
   background: var(--bg-hover);
 }
 
@@ -531,14 +566,6 @@ html[data-density='compact'] .pn-list {
   gap: 0;
 }
 
-html[data-density='compact'] .stg-nav-btn {
-  height: 28px;
-}
-
-html[data-density='compact'] .stg-side {
-  gap: 10px;
-}
-
 html[data-density='compact'] .stg-panel .pn-row {
   padding-top: 9px;
   padding-bottom: 9px;
@@ -549,195 +576,108 @@ html[data-density='compact'] .am-rule {
   padding-bottom: 8px;
 }
 
-/* ── phone: search and a horizontal tab strip above the pane ── */
-
-@media (max-width: 700px) {
-  .settings {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-
-  .stg-side {
-    gap: 8px;
-    padding: 12px 14px 8px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .stg-search {
-    height: 34px;
-  }
-
-  .stg-nav {
-    flex-direction: row;
-    gap: 2px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding-bottom: 2px;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  /* the strip is flat: the group wrappers dissolve into the row */
-  .stg-nav-group {
-    display: contents;
-  }
-
-  .stg-nav-group + .stg-nav-group {
-    margin-top: 0;
-  }
-
-  .stg-nav-group-label {
-    display: none;
-  }
-
-  .stg-nav-btn {
-    width: auto;
-    height: 30px;
-    padding: 0 10px;
-  }
-
-  .stg-nav-btn.on::before {
-    top: auto;
-    right: 10px;
-    bottom: 0;
-    left: 10px;
-    width: auto;
-    height: 2px;
-  }
-
-  .stg-panel {
-    padding: 18px 16px 32px;
-  }
-}
-
-/* Phone: Settings is a category list. A category opens its own page. */
-.settings--phone {
+/* Use the pane's width, not the viewport: Settings also lives in split panes. */
+.settings--compact {
   display: flex;
   flex-direction: column;
-  height: 100%;
+}
+
+.settings--compact .stg-side {
+  flex: none;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 0;
   background: var(--bg-app);
 }
 
-.settings--phone .stg-phone-bar {
-  display: flex;
-  align-items: center;
-  flex: none;
-  height: 56px;
-  padding-right: 16px;
-}
-
-.settings--phone .stg-phone-back {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  margin-left: 4px;
-  border: 0;
-  border-radius: 24px;
-  background: transparent;
-  color: var(--text-1);
-  cursor: default;
-}
-
-.settings--phone .stg-phone-title {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 500;
-}
-
-.settings--phone .stg-side {
+.settings--compact:has(.stg-panel[hidden]) .stg-side {
   flex: 1;
-  gap: 12px;
-  padding: 4px 0 24px;
-  border: 0;
-  background: transparent;
 }
 
-.settings--phone .stg-search {
-  height: 44px;
-  margin: 0 16px;
-  padding: 0 12px;
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.05);
+.settings--compact .stg-side-head {
+  padding-inline: 0;
 }
 
-.settings--phone .stg-search input {
+.settings--compact .stg-side-title {
+  padding-block: 7px;
+}
+
+.settings--compact .stg-search {
+  min-height: var(--control-touch);
+}
+
+.settings--compact :is(.stg-search input, .stg-kb-filter input) {
   font-size: 16px;
 }
 
-.settings--phone .stg-search-key {
-  display: none;
-}
-
-.settings--phone .stg-nav {
-  flex-direction: column;
+.settings--compact .stg-nav {
+  margin-top: 5px;
   gap: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding-bottom: 0;
 }
 
-.settings--phone .stg-nav-group {
-  display: flex;
-  flex-direction: column;
-}
-
-.settings--phone .stg-nav-group + .stg-nav-group {
-  margin-top: 8px;
-}
-
-.settings--phone .stg-nav-group-label {
-  display: block;
-  padding: 16px 20px 4px;
-  color: var(--text-2);
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: 0;
-}
-
-.settings--phone .stg-nav-btn {
-  width: 100%;
-  height: 56px;
-  padding: 0 16px;
+.settings--compact .stg-nav-btn {
+  gap: 12px;
+  min-height: 62px;
+  padding: 10px 12px;
   border-radius: 0;
   color: var(--text-1);
-  font-size: 16px;
-  white-space: nowrap;
+  font: 600 var(--type-label) var(--font-sans);
 }
 
-.settings--phone .stg-nav-btn.on,
-.settings--phone .stg-nav-btn:hover {
-  background: transparent;
+.settings--compact .stg-nav-btn:not(:last-child) {
+  border-bottom: 1px solid var(--line);
 }
 
-.settings--phone .stg-nav-btn:active {
-  background: rgba(255, 255, 255, 0.06);
+.settings--compact .stg-nav-icon {
+  color: var(--text-accent);
 }
 
-.settings--phone .stg-nav-btn.on::before {
-  display: none;
+.settings--compact .stg-panel {
+  padding: 12px 16px 36px;
+  scrollbar-gutter: auto;
 }
 
-.settings--phone .stg-nav-icon {
-  color: var(--text-2);
+.settings--compact .stg-back {
+  flex: none;
+  min-height: var(--control-touch);
+  margin-left: -4px;
 }
 
-.settings--phone .stg-nav-chevron {
-  margin-left: auto;
-  color: var(--text-3);
+.settings--compact .stg-directory-back {
+  margin-bottom: 12px;
 }
 
-.settings--phone .stg-panel {
-  flex: 1;
-  padding: 8px 8px 32px;
+.settings--compact .stg-subnav-btn,
+.settings--compact .stg-panel .pn-btn {
+  min-height: var(--control-touch);
 }
 
-.settings--phone.is-category .stg-section .stg-title {
-  display: none;
+.settings--compact .stg-category {
+  margin-bottom: 22px;
 }
 
-.stg-category-picker { display: none; }
-@media (max-width: 480px) {
-  .stg-category-picker { display: grid; gap: 4px; padding: 8px 16px; color: var(--text-2); font-size: 12px; }
-  .stg-category-picker + .stg-nav { display: none; }
+.settings--compact .stg-panel .pn-row {
+  padding-inline: 12px;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.settings--compact .stg-panel .pn-row > div:first-child {
+  flex-basis: min(150px, 100%);
+}
+
+.settings--compact .stg-panel .pn-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.settings--compact .stg-result {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.settings--compact .stg-result-where {
+  max-width: 100%;
+  text-align: left;
 }

@@ -14,15 +14,20 @@ import { scopeLabel } from './plugins.js'
 import { projectName } from './projects.js'
 import { errorCopy } from './error-copy.js'
 
-export default function PluginSettings() {
+export default function PluginSettings({ onBrowse = null }) {
   const host = usePlugins()
   const list = host?.settingsPlugins ?? []
   if (list.length === 0) {
     return (
-      <p className="stg-lead">
-        No plugin installed here has settings of its own. A plugin that has some lists them here once it is
-        installed.
-      </p>
+      <div className="pn-list pn-list--tight">
+        <div className="pn-row">
+          <div>
+            <div className="pn-name">No plugin settings yet</div>
+            <div className="pn-detail">A plugin's settings appear here after you install it.</div>
+          </div>
+          {onBrowse && <button type="button" className="pn-btn" onClick={onBrowse}>Browse plugins</button>}
+        </div>
+      </div>
     )
   }
   return list.map((record) => <PluginBlock key={record.plugin.id} record={record} host={host} />)

@@ -110,20 +110,19 @@ export default function TeleportOptionCard({
       <div className="tf-card-top">
         <div className="tf-card-copy">
           <div className="tf-card-title-row">
-            <span className="tf-card-title">Include uncommitted changes and live App state</span>
+            <span className="tf-card-title">Move the chat with its changes</span>
             {sourceState !== TELEPORT_STATES.active && (
               <span className="tf-chip is-accent">{teleportStateLabel(sourceState)}</span>
             )}
           </div>
           <p className="tf-hint">
-            Packs tracked diffs, non-ignored untracked files, and App state with a SHA-256 check,
-            then freezes this source chat so copies cannot diverge.
+            Moves local changes and live App state to the target machine. This copy then freezes.
           </p>
         </div>
         <Toggle
           checked={Boolean(enabled)}
           onChange={() => onToggleEnabled?.(!enabled)}
-          label="Include uncommitted changes and live App state"
+          label="Move the chat with its changes"
         />
       </div>
 
@@ -131,18 +130,18 @@ export default function TeleportOptionCard({
         <div className="tf-card-body">
           <div className="tf-meta-row">
             {targetMachineName && (
-              <span className="tf-chip pv">
-                <Desktop size={11} aria-hidden="true" />
+              <span className="tf-meta-inline pv">
+                <Desktop size={12} aria-hidden="true" />
                 {targetMachineName}
               </span>
             )}
             {appDisplay && (
-              <span className="tf-chip">
+              <span className="tf-meta-inline">
                 <HarnessMark harness={appId} size={12} />
                 {appDisplay}
               </span>
             )}
-            {baseSha && <span className="tf-chip tf-mono">base {shortSha(baseSha)}</span>}
+            {baseSha && <span className="tf-meta-inline tf-mono">base {shortSha(baseSha)}</span>}
             {typeof onRunPreflight === 'function' && (
               <button
                 type="button"
@@ -150,7 +149,7 @@ export default function TeleportOptionCard({
                 disabled={checking}
                 onClick={handleRecheck}
               >
-                {checking ? 'Checking...' : 'Re-check target'}
+                {checking ? 'Checking...' : 'Re-check'}
               </button>
             )}
           </div>
@@ -226,8 +225,7 @@ export default function TeleportOptionCard({
                   Isolate dirty target in a fresh branch worktree
                 </span>
                 <span className="tf-hint">
-                  Sets <code>create_branch_if_dirty</code> so uncommitted files on the target stay
-                  untouched.
+                  Creates a fresh branch worktree so uncommitted files on the target stay untouched.
                 </span>
               </div>
               <Toggle

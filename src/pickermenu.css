@@ -187,6 +187,56 @@
   width: 340px;
 }
 
+.nc-menu--compact {
+  width: 236px;
+  padding: 4px;
+}
+
+.nc-menu--compact:not(.is-phone) .nc-search {
+  height: 26px;
+  margin-bottom: 3px;
+  padding: 0 7px;
+  gap: 6px;
+}
+
+.nc-menu--compact:not(.is-phone) .nc-search input {
+  font-size: 12px;
+}
+
+.nc-menu--compact:not(.is-phone) .nc-group-label {
+  padding: 3px 8px 2px;
+}
+
+.nc-menu--compact:not(.is-phone) .nc-item {
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+}
+
+.nc-menu--compact:not(.is-phone) .nc-item-main {
+  min-height: 18px;
+  gap: 7px;
+}
+
+.nc-menu--compact .nc-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nc-menu--compact:not(.is-phone) .nc-footer {
+  margin-top: 3px;
+  padding-top: 4px;
+}
+
+.nc-menu--compact:not(.is-phone) .nc-footer button {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
 .nc-item.cursor {
   background: rgba(255, 255, 255, 0.05);
   color: var(--text-1);

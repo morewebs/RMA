@@ -47,6 +47,19 @@ test('prefs round-trip through the single key', () => {
   assert.equal(p.startup_view, 'last')
 })
 
+test('sidebar search defaults to the palette and preserves an explicit inline choice', () => {
+  localStorage.clear()
+  assert.equal(loadPrefs().sidebar_search, 'palette')
+  localStorage.setItem('openremote-prefs', JSON.stringify({ density: 'compact', sidebar_search: 'unknown' }))
+  assert.equal(loadPrefs().sidebar_search, 'palette')
+  assert.equal(savePrefs({ sidebar_search: 'inline' }), true)
+  assert.equal(savePrefs({ reduce_motion: true }), true)
+  assert.equal(loadPrefs().sidebar_search, 'inline')
+  assert.equal(loadPrefs().density, 'compact')
+  assert.equal(savePrefs({ sidebar_search: 'palette' }), true)
+  assert.equal(loadPrefs().sidebar_search, 'palette')
+})
+
 test('the old reduce-motion key migrates when the new key is absent', () => {
   localStorage.clear()
   localStorage.setItem('openremote-reduce-motion', '1')

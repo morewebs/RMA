@@ -317,7 +317,7 @@ fn build_args(
         push_word(&mut args, "--model", model)?;
     }
     if let Some(mode) = &opts.permission_mode {
-        push_word(&mut args, "--permission-mode", mode)?;
+        push_word(&mut args, "--permission-mode", grok_permission_flag(mode))?;
     }
     if let Some(effort) = &opts.effort {
         // The harness's own effort word, verbatim. The console offers the
@@ -339,6 +339,19 @@ fn build_args(
     args.push("--prompt-file".into());
     args.push(prompt_file.as_os_str().to_owned());
     Ok(args)
+}
+
+/// Translate OpenRemote's canonical permission mode ids into Grok Build's
+/// `--permission-mode` CLI values while accepting legacy native words verbatim.
+fn grok_permission_flag(mode: &str) -> &str {
+    match mode {
+        "manual" => "default",
+        "accept_edits" => "acceptEdits",
+        "plan" => "plan",
+        "auto" => "auto",
+        "bypass_permissions" => "bypassPermissions",
+        other => other,
+    }
 }
 
 /// One flag and its value, refused when the value could be read as grammar
@@ -472,6 +485,11 @@ async fn read_prompt(
                 let first = shared.session_ref.lock().unwrap().is_none();
                 *shared.session_ref.lock().unwrap() = Some(session_id.clone());
                 if first {
+                    let permission_mode = permission_mode.map(|mode| {
+                        openremote_core::model::normalize_canonical_permission(&mode)
+                            .map(str::to_string)
+                            .unwrap_or(mode)
+                    });
                     let _ = tx
                         .send(DriverEvent::Initialized {
                             session_ref: session_id,
@@ -713,6 +731,31 @@ mod tests {
         for word in &words {
             assert!(!word.contains("--dangerously-skip-permissions"), "{word}");
             assert!(!word.contains("fix the build"), "{word}");
+        }
+    }
+
+    #[test]
+    fn canonical_permission_modes_translate_to_grok_cli_flags() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("prompt.txt");
+        write_prompt(&path, "hi").expect("prompt file");
+        for (canonical, expected_flag) in [
+            ("manual", "default"),
+            ("accept_edits", "acceptEdits"),
+            ("plan", "plan"),
+            ("auto", "auto"),
+            ("bypass_permissions", "bypassPermissions"),
+        ] {
+            let words: Vec<String> = build_args(&opts(None, Some(canonical)), None, &path, false)
+                .expect("args build")
+                .into_iter()
+                .map(|w| w.to_string_lossy().into_owned())
+                .collect();
+            let pos = words
+                .iter()
+                .position(|w| w == "--permission-mode")
+                .expect("--permission-mode flag");
+            assert_eq!(words[pos + 1], expected_flag, "{canonical} -> {words:?}");
         }
     }
 

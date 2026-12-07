@@ -321,7 +321,7 @@ export function presetFromChat(chat, world = {}) {
 
   const labels = world.labels ?? {}
   const suggestedName = suggestedPresetName({
-    modelLabel: labels.modelLabel ?? (model ? prettyModelName(model) : null),
+    modelLabel: labels.modelLabel ?? (model ? prettyModelName(model, harnessId) : null),
     harnessLabel: labels.harnessLabel ?? row.name ?? harnessName(harnessId),
     effort,
     projectLabel: labels.projectLabel ?? (project ? projectName(project) : null),

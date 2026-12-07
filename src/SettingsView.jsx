@@ -1,22 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
-  Archive,
-  CheckCircle,
   CaretLeft,
   CaretRight,
   Cloud,
+  FolderSimple,
+  GearSix,
   Globe,
   Info,
-  Keyboard as KeyboardIcon,
   MagnifyingGlass,
-  Palette,
-  Plugs,
-  Power,
   PuzzlePiece,
-  Robot,
-  UsersThree,
-  Shapes,
-  Sparkle,
   X,
 } from '@phosphor-icons/react'
 import AboutModal from './AboutModal.jsx'
@@ -35,8 +27,10 @@ import DeleteChatModal from './DeleteChatModal.jsx'
 import SignInModal from './SignInModal.jsx'
 import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
-import { SECTIONS, SETTING_GROUPS, SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, visibleSections } from './settings-search.js'
+import SidebarSearchSetting from './SidebarSearchSetting.jsx'
+import { SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, settingLocation, visibleSettingGroups } from './settings-search.js'
 import { projectName } from './projects.js'
+import { focusables } from './dialog-focus.js'
 import { chatTitle } from './shape.js'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import { browserCall, call as callShell, clearHistory, getState as getBrowserState, removeBookmark, subscribe as subscribeBrowser } from './browser-store.js'
@@ -56,6 +50,7 @@ import { harnessName } from './harness-names.js'
 import { SIGNIN_HARNESSES, pickable } from './harness-manager.js'
 import { loadDefaults, saveDefaults } from './defaults.js'
 import { modelDisplayName, prettyModelName } from './model-display.js'
+import { permissionModeItems, resolvePermissionWord } from './permission-modes.js'
 import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
 import {
@@ -83,28 +78,18 @@ const playUpdates = distribution === 'play' && playAndroidUpdates({
   distribution,
 })
 
-// The harnesses whose own login command the daemon can relay - the
-// Sign-in action renders only there (no dead UI elsewhere).
-
-// The tab icon per section. The sections themselves and the search index
-// live in settings-search.js, so a new tab is one entry there.
-const SECTION_ICONS = {
-  'new-tasks': Sparkle,
-  appearance: Palette,
-  startup: Power,
-  keyboard: KeyboardIcon,
-  cloud: Cloud,
-  harnesses: Robot,
-  agents: UsersThree,
-  'mcp-servers': Plugs,
-  plugins: PuzzlePiece,
-  models: Shapes,
+const CATEGORY_ICONS = {
+  chats: FolderSimple,
+  preferences: GearSix,
+  integrations: PuzzlePiece,
+  account: Cloud,
   browser: Globe,
-  archived: Archive,
-  confirmations: CheckCircle,
-  'this-install': Info,
+  support: Info,
 }
-
+const CATEGORIES = visibleSettingGroups(isMobile)
+const SECTIONS = CATEGORIES.flatMap((category) => category.sections)
+const SECTION_IDS = new Set(SECTIONS.map(({ id }) => id))
+const COMPACT_WIDTH = 680
 const MAX_RESULTS = 24
 
 // The browser's keys are listed only where there is a browser: the desktop
@@ -121,7 +106,10 @@ const checkedAt = (at) =>
 // with a default keeps the shell's prop check honest - it reads these
 // declarations, and a required-looking prop that is never passed is how a
 // call site goes unchecked.
-export default function SettingsView({ onReplay, onOpenChat, onClose = null, onManualConnect = null, target = null }) {
+export default function SettingsView({
+  onReplay, onOpenChat, onClose = null, onManualConnect = null,
+  onAddProject = null, onBrowsePlugins = null, target = null, onSidebarSearchChange,
+}) {
   const privacy = usePrivacyMode()
   const {
     connection,
@@ -271,7 +259,7 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
     models.find((m) => m.is_default) ??
     null
   const resolvedModelName = defaultModel?.resolved_model && defaultModel.resolved_model !== defaultModel.model
-    ? modelDisplayName(models, defaultModel.resolved_model)
+    ? modelDisplayName(models, defaultModel.resolved_model, defaultHarness?.id)
     : null
   const defaultModelMaker = modelMaker(defaultHarness?.id, defaultModel?.model, defaultModel?.resolved_model)
   const effortTiers = defaultModel?.reasoning_efforts ?? []
@@ -282,9 +270,11 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
   // shown only while the harness still offers it, so a word from another
   // harness reads as unset rather than as a choice that would not apply.
   const permissionWords = defaultHarness?.permission_modes ?? []
+  const permissionItems = permissionModeItems(permissionWords)
+  const defaultPermission = resolvePermissionWord(permissionWords, defaultHarness?.default_permission)
   const savedPermission = defaults.permissions?.[defaultHarness?.id] ?? null
-  const chosenPermissionOption = permissionWords.find((w) => w.w === savedPermission)
-  const chosenPermission = chosenPermissionOption?.w ?? null
+  const chosenPermission = resolvePermissionWord(permissionWords, savedPermission)
+  const chosenPermissionOption = permissionItems.find((item) => item.id === chosenPermission) ?? null
 
   // The one line for a setting whose write did not land: a startup row the
   // shell refused, or a preference the storage refused. Both used to fail
@@ -526,26 +516,25 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
     }
   }, [connection.state, focusTick])
 
-  // Tabs and search: the panel shows one section at a time, and a query
-  // replaces it with results gathered from every section this device has.
-  const [tab, setTab] = useState(isMobile ? 'appearance' : 'new-tasks')
-  // On a phone the list is the screen. A category opens over it, and a search
-  // replaces it; one back ladder covers both, so a search is never a dead end:
-  // clear the query, then leave the category, then leave Settings.
-  const [category, setCategory] = useState(null)
+  const [active, setActive] = useState(SECTIONS[0].id)
+  const [compact, setCompact] = useState(isMobile)
+  const [categoryOpen, setCategoryOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const phoneBack = () => {
+  const backToDirectory = () => {
     if (query) {
       setQuery('')
       return
     }
-    if (category != null) {
-      setCategory(null)
+    if (categoryOpen) {
+      focusNext.current = currentCategory.id
+      setCategoryOpen(false)
+      setFlash(null)
+      setPicker(null)
       return
     }
     onClose?.()
   }
-  useBack(isMobile && (category != null || query !== ''), phoneBack)
+  useBack(isMobile && (categoryOpen || query !== ''), backToDirectory)
   const [shortcutQuery, setShortcutQuery] = useState('')
   const [flash, setFlash] = useState(null)
   // The project waiting on a "remove?" answer. Removing one keeps its chats
@@ -553,10 +542,22 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
   // row first. row-confirm.js owns the rule (one armed row at a time, no id,
   // no arming) so this list and the sidebar cannot drift apart.
   const [armedProject, setArmedProject] = useState(null)
-  // The armed project's name, for the sentence and the label that ask.
-  const armedProjectName = armedProject
-    ? projectName((projectsList ?? []).find((p) => p.id === armedProject))
-    : null
+  const [removingProject, setRemovingProject] = useState(null)
+  const [projectError, setProjectError] = useState(null)
+  const confirmProjectRemoval = async (id) => {
+    if (removingProject != null) return
+    setArmedProject(clearRow())
+    setRemovingProject(id)
+    setProjectError(null)
+    panelRef.current?.focus({ preventScroll: true })
+    try {
+      await removeProject(id)
+    } catch (err) {
+      setProjectError(errorCopy(err))
+    } finally {
+      setRemovingProject(null)
+    }
+  }
   // The browser's own answers to "what is kept here": its store already holds
   // the bookmarks, the reading record and the download ledger on this
   // computer, so the section reads that store rather than a second copy. The
@@ -671,32 +672,21 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
     callShell('browser_reveal', { path: lastDownload.path })
   }
   const panelRef = useRef(null)
+  const viewRef = useRef(null)
+  const directoryRef = useRef(null)
+  const focusNext = useRef(null)
   const searchRef = useRef(null)
-  const shortcutSearchRef = useRef(null)
-  const navRef = useRef(null)
-  const tabs = useMemo(() => visibleSections(isMobile), [])
-  // Lay the strip out the way the stylesheet does (settings.css turns it into a
-  // horizontal row at 700px), so the tablist can announce what it really is.
-  const [narrow, setNarrow] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 700px)').matches,
-  )
-  useEffect(() => {
-    const query = window.matchMedia('(max-width: 700px)')
-    const onChange = () => setNarrow(query.matches)
-    onChange()
-    query.addEventListener('change', onChange)
-    return () => query.removeEventListener('change', onChange)
+  useLayoutEffect(() => {
+    if (isMobile || !viewRef.current) return
+    const view = viewRef.current
+    const measure = () => setCompact(view.clientWidth < COMPACT_WIDTH)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(view)
+    return () => observer.disconnect()
   }, [])
-  const active = tabs.some((s) => s.id === tab) ? tab : tabs[0].id
-  const navGroups = useMemo(
-    () =>
-      SETTING_GROUPS.map((group) => ({
-        ...group,
-        sections: tabs.filter((section) => section.group === group.id),
-      })).filter((group) => group.sections.length > 0),
-    [tabs],
-  )
-  const sectionLabel = (id) => SECTIONS.find((s) => s.id === id)?.label ?? id
+  const currentCategory = CATEGORIES.find((category) => category.sections.some(({ id }) => id === active))
+  const directoryOpen = compact && !categoryOpen && !query
 
   // The rows whose list is daemon data are built by the module from these same
   // arrays (settings-search.js), so a seventh harness or a freshly archived
@@ -744,6 +734,7 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
     // the shell can offer the form; the stale-key row only while there is a
     // stale key to clear.
     if (!onManualConnect || connection.state === 'connected') keys.add('daemon-connect')
+    if (isMobile) keys.add('new-tasks-projects')
     if (!(kb?.staleBindings?.length > 0)) keys.add('keyboard-stale')
     // "Reset every shortcut" is in the bar only while some key has been
     // changed with the defaults gone, there is nothing to reset.
@@ -767,8 +758,6 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
     }
     // The Browser key group is listed only where there is a browser.
     if (!BROWSER_KEYS) for (const a of BROWSER_ACTIONS) keys.add(`keyboard-${a.id}`)
-    // This install is a phone tab, but the daemon rows and the first-run step
-    // are drawn on the desktop only: a result that lands nowhere is dead UI.
     if (isMobile || !hasTauri) {
       keys.add('install-updates')
       keys.add('install-updates-auto')
@@ -776,32 +765,15 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
     if (!playUpdates) keys.add('install-updates-play')
     // A build that cannot update itself hides the automatic-look row.
     if (!updates.enabled) keys.add('install-updates-auto')
-    if (isMobile) {
-      for (const key of [
-        'install-first-run',
-        'daemon-connection',
-        'daemon-connect',
-        'daemon-chats',
-        'daemon-address',
-        'daemon-restart',
-      ]) {
-        keys.add(key)
-      }
-    }
     return keys
   }, [models, effortTiers, permissionWords, autoStart, tray, above, daemonDetail, onManualConnect, connection.state, kb, profileClearable, adblockShown, updates.enabled])
 
-  const searchable = useMemo(() => {
-    const ids = new Set(tabs.map((s) => s.id))
-    return index.filter((e) => ids.has(e.section) && !absent.has(e.key))
-  }, [index, absent, tabs])
+  const searchable = useMemo(
+    () => index.filter((e) => SECTION_IDS.has(e.section) && !absent.has(e.key)),
+    [index, absent],
+  )
   const results = useMemo(() => searchSettings(query, searchable), [query, searchable])
   const shown = results.slice(0, MAX_RESULTS)
-  const counts = useMemo(() => {
-    const map = {}
-    for (const entry of results) map[entry.section] = (map[entry.section] ?? 0) + 1
-    return map
-  }, [results])
 
   // The Keyboard tab's own filter: an action answers by its name, its
   // group, and both spellings of its key, and the row being rebound stays
@@ -830,69 +802,66 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
   }, [keyboardFilter, kb, capturing])
   const shortcutCount = keyboardGroups.reduce((sum, group) => sum + group.actions.length, 0)
 
-  const selectTab = (id) => {
-    setTab(id)
-    if (isMobile) setCategory(id)
+  const selectSection = (id, key = null) => {
+    if (!SECTION_IDS.has(id)) return
+    setActive(id)
+    setCategoryOpen(true)
     setQuery('')
     setShortcutQuery('')
     setPicker(null)
-    setFlash(null)
+    setArmedProject(clearRow())
+    setArmedBrowser(clearRow())
+    setConfirmSignOut(false)
+    setConfirmDisconnect(false)
+    setStartupNote(null)
+    setFlash(key)
   }
 
-  // A plugin asked for its own settings (or the Installed tab's Settings
-  // button did): the Plugins tab, with that plugin's block marked.
   useEffect(() => {
-    if (!target?.section) return
-    setQuery('')
-    setTab(target.section)
-    if (isMobile) setCategory(target.section)
-    setFlash(target.key ?? null)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target?.at])
+    if (!target?.section || !SECTION_IDS.has(target.section)) return
+    focusNext.current = 'panel'
+    selectSection(target.section, target.key ?? null)
+  }, [target])
 
   const openResult = (entry) => {
-    setQuery('')
-    setShortcutQuery('')
-    setTab(entry.section)
-    if (isMobile) setCategory(entry.section)
-    setFlash(entry.key)
-    setPicker(null)
+    focusNext.current = 'panel'
+    selectSection(entry.section, entry.key)
   }
 
-  const onTabKey = (e) => {
-    const at = tabs.findIndex((s) => s.id === active)
-    let next = null
-    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = (at + 1) % tabs.length
-    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = (at - 1 + tabs.length) % tabs.length
-    else if (e.key === 'Home') next = 0
-    else if (e.key === 'End') next = tabs.length - 1
-    else return
-    e.preventDefault()
-    const id = tabs[next].id
-    selectTab(id)
-    // The tab buttons stay mounted, so moving focus now survives the
-    // render the selection starts.
-    navRef.current?.querySelector(`#stg-tab-${id}`)?.focus()
-  }
-
-  // Every new tab or query starts at the top; a chosen result then finds
-  // its own row.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (panelRef.current) panelRef.current.scrollTop = 0
-  }, [active, query])
+  }, [active, query, directoryOpen])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const next = focusNext.current
+    if (!next) return
+    focusNext.current = null
+    const destination = next === 'panel' ? panelRef.current
+      : next === 'search' ? searchRef.current
+      : directoryRef.current?.querySelector('[data-category="' + next + '"]')
+    destination?.focus({ preventScroll: true })
+  }, [active, query, directoryOpen, categoryOpen, flash, target])
+
+  useLayoutEffect(() => {
     const panel = panelRef.current
     if (!panel) return
-    panel.querySelectorAll('.stg-found').forEach((el) => el.classList.remove('stg-found'))
-    if (!flash || query) return
-    const target = panel.querySelector(`[data-stg="${flash}"]`)
-    if (target) {
-      target.classList.add('stg-found')
-      panel.focus({ preventScroll: true })
-      target.scrollIntoView({ block: 'center' })
+    if (!flash || query || directoryOpen) return
+    const match = panel.querySelector(`[data-stg="${CSS.escape(flash)}"]`)
+    if (match && !match.closest('[hidden]')) {
+      match.classList.add('stg-found')
+      const anchor = match.matches('.stg-section')
+        ? match.querySelector('.stg-title') ?? match
+        : focusables(match)[0] ?? match
+      const wasFocusable = anchor.matches('button, a[href], input, [tabindex]')
+      if (!wasFocusable) anchor.tabIndex = -1
+      anchor.focus({ preventScroll: true })
+      anchor.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      return () => {
+        match.classList.remove('stg-found')
+        if (!wasFocusable) anchor.removeAttribute('tabindex')
+      }
     }
-  }, [flash, active, query])
+  }, [flash, active, query, directoryOpen, target])
 
   // "/" reaches the settings search from anywhere in the window, except
   // from a field that is already typing and while a key is being bound.
@@ -908,40 +877,32 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
         return
       }
       e.preventDefault()
-      const field =
-        active === 'keyboard' ? shortcutSearchRef.current ?? searchRef.current : searchRef.current
-      field?.focus()
+      if (compact && categoryOpen) {
+        focusNext.current = 'search'
+        setCategoryOpen(false)
+        setPicker(null)
+        setFlash(null)
+      } else {
+        searchRef.current?.focus()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [capturing, picker, deleting, about, signInFor, active])
-
-  const phoneHome = isMobile && category == null
-  const phoneCategory = isMobile && category != null
+  }, [capturing, picker, deleting, about, signInFor, compact, categoryOpen])
 
   return (
-    <div className={`settings${isMobile ? ' settings--phone' : ''}${phoneCategory ? ' is-category' : ''}`}>
-      {isMobile && (
-        <header className="stg-phone-bar">
-          {(phoneCategory || query || onClose) && (
-            <button
-              type="button"
-              className="stg-phone-back"
-              onClick={phoneBack}
-              aria-label={query ? 'Clear the search' : 'Back'}
-            >
-              <CaretLeft size={22} />
+    <div ref={viewRef} className={`settings${compact ? ' settings--compact' : ''}`}>
+      <aside className="stg-side" hidden={compact && categoryOpen && !query}>
+        <header className="stg-side-head">
+          {isMobile && onClose && (
+            <button type="button" className="stg-back" onClick={backToDirectory} aria-label={query ? 'Clear the search' : 'Close settings'}>
+              <CaretLeft size={20} aria-hidden="true" />
             </button>
           )}
-          <h1 className="stg-phone-title">
-            {phoneCategory ? sectionLabel(category) : query ? 'Search' : 'Settings'}
-          </h1>
+          <h1 className="stg-side-title">Settings</h1>
         </header>
-      )}
-      {!phoneCategory && (
-      <aside className="stg-side">
-        <label className="stg-search">
-          <MagnifyingGlass size={14} className="stg-search-icon" />
+        <div className="stg-search" onClick={() => searchRef.current?.focus()}>
+          <MagnifyingGlass size={14} className="stg-search-icon" aria-hidden="true" />
           <input
             ref={searchRef}
             type="search"
@@ -951,6 +912,7 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
               setFlash(null)
             }}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return
               if (e.key === 'Escape') {
                 // Clear first, leave the field second. The window's own Escape
                 // layer closes Settings; stopping the event here is what keeps
@@ -987,73 +949,79 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
             <button
               type="button"
               className="stg-search-clear"
-              onClick={() => setQuery('')}
+              onClick={() => {
+                setQuery('')
+                searchRef.current?.focus()
+              }}
               title="Clear the search"
               aria-label="Clear the search"
             >
               <X size={11} weight="bold" />
             </button>
-          ) : null}
-        </label>
-        {!isMobile && <div className="stg-category-picker">
-          <button type="button" className="pn-btn" onClick={openPicker('category')}
-            aria-haspopup="listbox" aria-expanded={picker?.kind === 'category'}>
-            Settings category: {sectionLabel(active)}
-          </button>
-          {picker?.kind === 'category' && (
-            <PickerMenu label="Settings category" items={tabs.map(({ id, label }) => ({ id, name: label }))}
-              selectedId={active} onChoose={selectTab} onClose={hidePicker}
-              anchor={{ left: picker.x, top: picker.y }} />
-          )}
-        </div>}
-        <nav
-          ref={navRef}
-          className="stg-nav"
-          role="tablist"
-          aria-label="Settings sections"
-          // The strip is a vertical rail on a wide window and a horizontal row
-          // under 700px (settings.css), so the announced orientation follows the
-          // same breakpoint rather than claiming vertical in both.
-          aria-orientation={narrow ? 'horizontal' : 'vertical'}
-          hidden={isMobile && !!query}
-          onKeyDown={onTabKey}
-        >
-          {navGroups.map((group) => (
-            <div key={group.id} className="stg-nav-group">
-              <div className="stg-nav-group-label">{group.label}</div>
-              {group.sections.map((s) => {
-                const Icon = SECTION_ICONS[s.id] ?? Info
-                const count = counts[s.id] ?? 0
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    id={`stg-tab-${s.id}`}
-                    role="tab"
-                    aria-selected={active === s.id}
-                    aria-controls={`stg-${s.id}`}
-                    tabIndex={active === s.id ? 0 : -1}
-                    className={active === s.id ? 'stg-nav-btn on' : 'stg-nav-btn'}
-                    onClick={() => selectTab(s.id)}
-                  >
-                    <Icon size={isMobile ? 22 : 15} className="stg-nav-icon" />
-                    <span className="stg-nav-label">{s.label}</span>
-                    {isMobile && <CaretRight size={16} className="stg-nav-chevron" />}
-                    {query && count > 0 && (
-                      <span className="stg-nav-count" aria-hidden="true">
-                        {count}
-                      </span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          ))}
+          ) : !compact ? <kbd className="stg-search-key" aria-hidden="true">/</kbd> : null}
+        </div>
+        <nav ref={directoryRef} className="stg-nav" aria-label="Settings categories" hidden={compact && !!query}>
+          {CATEGORIES.map((category) => {
+            const Icon = CATEGORY_ICONS[category.id]
+            const selected = !query && !compact && currentCategory.id === category.id
+            return (
+              <button
+                type="button"
+                key={category.id}
+                data-category={category.id}
+                className="stg-nav-btn"
+                aria-current={selected ? 'true' : undefined}
+                onClick={() => {
+                  if (selected) return
+                  if (compact) focusNext.current = 'panel'
+                  selectSection(category.sections[0].id)
+                }}
+              >
+                <Icon size={compact ? 21 : 18} className="stg-nav-icon" aria-hidden="true" />
+                <span className="stg-nav-text">
+                  <span className="stg-nav-label">{category.label}</span>
+                  {compact && (
+                    <span className="stg-nav-detail">
+                      {isMobile ? category.phoneDetail ?? category.detail : category.detail}
+                    </span>
+                  )}
+                </span>
+                {compact && <CaretRight size={14} className="stg-nav-chevron" aria-hidden="true" />}
+              </button>
+            )
+          })}
         </nav>
       </aside>
-      )}
-      {(!phoneHome || query) && (
-      <div className="panel stg-panel" ref={panelRef} tabIndex={-1}>
+      <div className="panel stg-panel" ref={panelRef} tabIndex={-1} role="region" aria-label="Settings content" hidden={directoryOpen}>
+        <div className="stg-content">
+          {!query && (
+            <>
+              {compact && (
+                <button type="button" className="stg-back stg-directory-back" onClick={backToDirectory} aria-label="Back to settings categories">
+                  <CaretLeft size={18} aria-hidden="true" />
+                  Settings
+                </button>
+              )}
+              {currentCategory.sections.length > 1 && (
+                <div className="stg-category">
+                  <p className="stg-category-title">{currentCategory.label}</p>
+                  <nav className="stg-subnav" aria-label={currentCategory.label}>
+                    {currentCategory.sections.map(({ id, label }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className="stg-subnav-btn"
+                        aria-current={active === id ? 'page' : undefined}
+                        onClick={() => selectSection(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </nav>
+                </div>
+              )}
+            </>
+          )}
         <div
           className="stg-results-view"
           role="region"
@@ -1102,7 +1070,7 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
                       <span className="stg-result-name pv">{entry.label}</span>
                       <span className="stg-result-detail pv">{entry.detail}</span>
                     </span>
-                    <span className="stg-result-where">{sectionLabel(entry.section)}</span>
+                    <span className="stg-result-where">{settingLocation(entry.section)}</span>
                   </button>
                 ))}
               </div>
@@ -1119,13 +1087,12 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
           <section
             className="stg-section"
             id="stg-new-tasks"
-            role="tabpanel"
-            aria-labelledby="stg-tab-new-tasks"
+            aria-labelledby="stg-title-new-tasks"
             data-stg="new-tasks"
             hidden={!!query || active !== 'new-tasks'}
           >
             <header className="stg-head">
-              <h2 className="stg-title">Defaults</h2>
+              <h2 className="stg-title" id="stg-title-new-tasks">New chat defaults</h2>
               <p className="stg-lead">These settings apply when you start a new chat. You can change them before sending your first message. Existing chats are unchanged.</p>
             </header>
             <div className="pn-list pn-list--tight">
@@ -1174,17 +1141,17 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
                   >
                     {defaultModelMaker && <ModelMark maker={defaultModelMaker} size={14} />}
                     {defaults.model && models.some((m) => m.model === defaults.model)
-                      ? modelDisplayName(models, defaults.model)
+                      ? modelDisplayName(models, defaults.model, defaultHarness?.id)
                       : 'App default'}
                   </button>
                   {picker?.kind === 'model' && (
                     <PickerMenu
                       label="Model"
                       searchPlaceholder="Search models"
-                      wide
+                      compact
                       items={models.map((m) => ({
                         id: m.model,
-                        name: prettyModelName(m.display_name ?? m.model),
+                        name: prettyModelName(m.display_name ?? m.model, defaultHarness?.id),
                         resolved_model: m.resolved_model,
                       }))}
                       groups={null}
@@ -1243,7 +1210,7 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
                   )}
                 </div>
               )}
-              {permissionWords.length > 0 && (
+              {permissionItems.length > 0 && (
                 <div className="pn-row" data-stg="new-tasks-permission">
                   <div>
                     <div className="pn-name">Permission</div>
@@ -1258,13 +1225,14 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
                     aria-haspopup="listbox"
                     aria-expanded={picker?.kind === 'permission'}
                   >
-                    {chosenPermissionOption?.l ?? 'App default'}
+                    {chosenPermissionOption?.name ?? 'App default'}
                   </button>
                   {picker?.kind === 'permission' && (
                     <PickerMenu
                       label="Permission"
-                    searchPlaceholder="Search permission modes"
-                      items={permissionWords.map((word) => ({ id: word.w, name: word.l }))}
+                      wide
+                      hideSearch
+                      items={permissionItems}
                       groups={null}
                       selectedId={chosenPermission ?? ''}
                       onChoose={(id) =>
@@ -1273,7 +1241,7 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
                       onClose={hidePicker}
                       anchor={{ left: picker.x, top: picker.y }}
                       renderSubline={(item) =>
-                        item.id === defaultHarness?.default_permission ? (
+                        item.id === defaultPermission ? (
                           <span className="nc-item-sub">
                             {defaultHarness?.name} runs this by default
                           </span>
@@ -1284,99 +1252,24 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
                 </div>
               )}
             </div>
-            <div className="pn-list pn-list--tight stg-project-list">
-              <div
-                className="pn-row"
-                data-stg="new-tasks-projects"
-                // Focus or a click leaving the row is a decision to keep it:
-                // the armed project never survives a look away.
-                onBlur={(e) => {
-                  if (armedProject && !e.currentTarget.contains(e.relatedTarget)) {
-                    setArmedProject(clearRow())
-                  }
-                }}
-              >
-                <div>
-                  <div className="pn-name">Projects</div>
-                  <div className="pn-detail">
-                    {armedProject != null
-                      ? `Remove “${armedProjectName}”? The project goes; its chats move to Chats and the folder on disk is never touched.`
-                      : projectsList.length
-                        ? 'The folders whose chats group under their project. Removing a project keeps every chat.'
-                        : 'No projects yet. Add one from the home screen.'}
-                  </div>
-                </div>
-                <div className="pn-actions">
-                  {/* The trash that used to sit here removed a project on the
-                      first click, with no undo. It asks once now, through the
-                      same armed-row rules the sidebar and the panes use, so
-                      one project at a time can be waiting on an answer. */}
-                  {armedProject != null ? (
-                    <>
-                      <button
-                        type="button"
-                        className="pn-btn"
-                        autoFocus
-                        onClick={() => setArmedProject(clearRow())}
-                      >
-                        Keep
-                      </button>
-                      <button
-                        type="button"
-                        className="pn-btn pn-btn--danger"
-                        aria-label={`Remove the project ${armedProjectName}`}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') {
-                            e.preventDefault()
-                            setArmedProject(clearRow())
-                          }
-                        }}
-                        onClick={() => {
-                          setArmedProject(clearRow())
-                          removeProject(armedProject)
-                        }}
-                      >
-                        Remove it
-                      </button>
-                    </>
-                  ) : (
-                    projectsList.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className="pn-btn"
-                        title={privacy ? 'Remove the project - it asks once, and its chats stay' : `Remove the project - it asks once, and its chats stay. Folder: ${p.folders[0]}`}
-                        onClick={() => setArmedProject((current) => armRow(current, p.id))}
-                      >
-                        <span className="pv">{projectName(p)}</span>
-                        {/* The cross sits in its own span so it can be spaced: run
-                            straight after the name it read as part of it
-                            ("Obsidian×"), while it means something separate. */}
-                        <span className="pn-chip-x" aria-hidden="true">
-                          ✕
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
           </section>
         )}
 
         <section
           className="stg-section"
           id="stg-appearance"
-          role="tabpanel"
-          aria-labelledby="stg-tab-appearance"
+          aria-labelledby="stg-title-appearance"
           data-stg="appearance"
           hidden={!!query || active !== 'appearance'}
         >
           <header className="stg-head">
-            <h2 className="stg-title">Appearance</h2>
-            <p className="stg-lead">Spacing, motion and privacy.</p>
+            <h2 className="stg-title" id="stg-title-appearance">Appearance</h2>
+            <p className="stg-lead">Adjust spacing, motion and what shows up in screen recordings.</p>
           </header>
           <div className="pn-list pn-list--tight">
+            <SidebarSearchSetting mode={prefs.sidebar_search} onChange={(mode) => {
+              if (setPref({ sidebar_search: mode })) onSidebarSearchChange?.(mode)
+            }} />
             <div className="pn-row" data-stg="appearance-density">
               <div>
                 <div className="pn-name">Compact density</div>
@@ -1399,7 +1292,7 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
             <div className="pn-row" data-stg="appearance-motion">
               <div>
                 <div className="pn-name">Reduce motion</div>
-                <div className="pn-detail">Stops the running-dot breathe and picker transitions.</div>
+              <div className="pn-detail">Turns off decorative motion and picker transitions.</div>
               </div>
               <Toggle checked={prefs.reduce_motion} onChange={toggleReduce} label="Reduce motion" />
             </div>
@@ -1428,14 +1321,13 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
           <section
             className="stg-section"
             id="stg-startup"
-            role="tabpanel"
-            aria-labelledby="stg-tab-startup"
+            aria-labelledby="stg-title-startup"
             data-stg="startup"
             hidden={!!query || active !== 'startup'}
           >
             <header className="stg-head">
-              <h2 className="stg-title">Startup</h2>
-              <p className="stg-lead">What the app does when it opens.</p>
+              <h2 className="stg-title" id="stg-title-startup">Window &amp; startup</h2>
+              <p className="stg-lead">Choose what opens and what happens when you close the window.</p>
             </header>
             <div className="pn-list pn-list--tight">
               <div className="pn-row" data-stg="startup-reopen">
@@ -1527,13 +1419,12 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
           <section
             className="stg-section"
             id="stg-keyboard"
-            role="tabpanel"
-            aria-labelledby="stg-tab-keyboard"
+            aria-labelledby="stg-title-keyboard"
             data-stg="keyboard"
             hidden={!!query || active !== 'keyboard'}
           >
             <header className="stg-head">
-              <h2 className="stg-title">Keyboard</h2>
+              <h2 className="stg-title" id="stg-title-keyboard">Keyboard shortcuts</h2>
               <p className="stg-lead">
                 Click an action, then press its new keys. A key another action holds moves here.
                 Backspace clears a key, Esc cancels.
@@ -1543,7 +1434,6 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
               <label className="stg-kb-filter">
                 <MagnifyingGlass size={13} className="stg-search-icon" />
                 <input
-                  ref={shortcutSearchRef}
                   type="search"
                   value={shortcutQuery}
                   onChange={(e) => setShortcutQuery(e.target.value)}
@@ -1679,13 +1569,12 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
         <section
           className="stg-section"
           id="stg-cloud"
-          role="tabpanel"
-          aria-labelledby="stg-tab-cloud"
+          aria-labelledby="stg-title-cloud"
           data-stg="cloud"
           hidden={!!query || active !== 'cloud'}
         >
           <header className="stg-head">
-            <h2 className="stg-title">Cloud</h2>
+            <h2 className="stg-title" id="stg-title-cloud">Cloud account</h2>
             <p className="stg-lead">Your moreweb account, and {isMobile ? "this phone's" : "this computer's"} place in it.</p>
           </header>
           <div className="pn-list pn-list--tight">
@@ -1733,6 +1622,9 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
               </button>
             ))}
             </div>
+          </div>
+          <div className="pn-list pn-list--tight">
+            <h3 className="stg-list-heading">Privacy &amp; terms</h3>
             <CloudLegalSettings />
           </div>
         </section>
@@ -1742,13 +1634,12 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
           <section
             className="stg-section"
             id="stg-harnesses"
-            role="tabpanel"
-            aria-labelledby="stg-tab-harnesses"
+            aria-labelledby="stg-title-harnesses"
             data-stg="harnesses"
             hidden={!!query || active !== 'harnesses'}
           >
             <header className="stg-head">
-              <h2 className="stg-title">Apps</h2>
+              <h2 className="stg-title" id="stg-title-harnesses">Apps</h2>
               <p className="stg-lead">The apps OpenRemote can drive on this computer. Install an app's own CLI and it appears here.</p>
             </header>
             <div className="pn-list pn-list--tight">
@@ -1780,13 +1671,12 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
           <section
             className="stg-section"
             id="stg-agents"
-            role="tabpanel"
-            aria-labelledby="stg-tab-agents"
+            aria-labelledby="stg-title-agents"
             data-stg="agents"
             hidden={!!query || active !== 'agents'}
           >
             <header className="stg-head">
-              <h2 className="stg-title">Agents</h2>
+              <h2 className="stg-title" id="stg-title-agents">Agent delegation</h2>
             </header>
             <AgentsSection />
           </section>
@@ -1796,13 +1686,12 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
           <section
             className="stg-section"
             id="stg-mcp-servers"
-            role="tabpanel"
-            aria-labelledby="stg-tab-mcp-servers"
+            aria-labelledby="stg-title-mcp-servers"
             data-stg="mcp-servers"
             hidden={!!query || active !== 'mcp-servers'}
           >
             <header className="stg-head">
-              <h2 className="stg-title">MCP servers</h2>
+              <h2 className="stg-title" id="stg-title-mcp-servers">MCP servers</h2>
             </header>
             <McpServersSection />
           </section>
@@ -1812,19 +1701,18 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
           <section
             className="stg-section"
             id="stg-plugins"
-            role="tabpanel"
-            aria-labelledby="stg-tab-plugins"
+            aria-labelledby="stg-title-plugins"
             data-stg="plugins"
             hidden={!!query || active !== 'plugins'}
           >
             <header className="stg-head">
-              <h2 className="stg-title">Plugins</h2>
+              <h2 className="stg-title" id="stg-title-plugins">Plugin settings</h2>
               <p className="stg-lead">
                 Each plugin&apos;s own settings. A secret, like an API key, stays with this computer&apos;s
                 OpenRemote: it is never shown again, and goes only into the plugin&apos;s own requests.
               </p>
             </header>
-            <PluginSettings />
+            <PluginSettings onBrowse={onBrowsePlugins} />
           </section>
         )}
 
@@ -1832,13 +1720,12 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
           <section
             className="stg-section"
             id="stg-models"
-            role="tabpanel"
-            aria-labelledby="stg-tab-models"
+            aria-labelledby="stg-title-models"
             data-stg="models"
             hidden={!!query || active !== 'models'}
           >
             <header className="stg-head">
-              <h2 className="stg-title">Models</h2>
+              <h2 className="stg-title" id="stg-title-models">Model endpoints</h2>
               <p className="stg-lead">
                 Custom model endpoints on this computer - a self-hosted gateway or a relay
                 on this network that speaks an OpenAI-compatible models API. Keys stay in
@@ -1874,13 +1761,12 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
           <section
             className="stg-section"
             id="stg-browser"
-            role="tabpanel"
-            aria-labelledby="stg-tab-browser"
+            aria-labelledby="stg-title-browser"
             data-stg="browser"
             hidden={!!query || active !== 'browser'}
           >
             <header className="stg-head">
-              <h2 className="stg-title">Browser</h2>
+              <h2 className="stg-title" id="stg-title-browser">Browser</h2>
               <p className="stg-lead">
                 How the built-in browser searches, what it keeps on this computer, and
                 where to take it back. With this computer in Cloud, bookmarks and these
@@ -1890,6 +1776,7 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
             </header>
             {hasTauri && !isMobile && (
               <div className="pn-list pn-list--tight">
+                <h3 className="stg-list-heading">Browsing</h3>
                 <div className="pn-row" data-stg="browser-search">
                   <div>
                     <div className="pn-name">Search engine</div>
@@ -1964,20 +1851,6 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
                     label="Show bookmarks bar"
                   />
                 </div>
-                <div className="pn-row" data-stg="browser-agent-tabs">
-                  <div>
-                    <div className="pn-name">Give every chat my tabs and browser tools</div>
-                    <div className="pn-detail">
-                      Every chat can see your open tabs and use the browser. Off, only chats that already used the
-                      browser can. Running chats pick this up shortly.
-                    </div>
-                  </div>
-                  <Toggle
-                    checked={agentTabs}
-                    onChange={() => changeBrowserSetting('agent_tabs', !agentTabs)}
-                    label="Give every chat my tabs and browser tools"
-                  />
-                </div>
                 <div className="pn-row" data-stg="browser-import">
                   <div>
                     <div className="pn-name">Import from another browser</div>
@@ -1996,6 +1869,21 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
                   >
                     Import…
                   </button>
+                </div>
+                <h3 className="stg-list-heading">Site access &amp; privacy</h3>
+                <div className="pn-row" data-stg="browser-agent-tabs">
+                  <div>
+                    <div className="pn-name">Give every chat my tabs and browser tools</div>
+                    <div className="pn-detail">
+                      Every chat can see your open tabs and use the browser. Off, only chats that already used the
+                      browser can. Running chats pick this up shortly.
+                    </div>
+                  </div>
+                  <Toggle
+                    checked={agentTabs}
+                    onChange={() => changeBrowserSetting('agent_tabs', !agentTabs)}
+                    label="Give every chat my tabs and browser tools"
+                  />
                 </div>
                 {adblockShown && (
                   <>
@@ -2091,8 +1979,7 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
                 </div>
               </div>
             )}
-            {/* The facts first: each names what is kept and where it lives, so
-                a person can find out before they find the buttons. */}
+            <h3 className="stg-subhead">Stored on this device</h3>
             <div className="pn-list pn-list--tight">
               <div className="pn-row" data-stg="browser-bookmarks">
                 <div>
@@ -2136,6 +2023,7 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
               </div>
             </div>
             <div className="pn-list pn-list--tight">
+              <h3 className="stg-list-heading">Manage browsing data</h3>
               <div className="pn-row" data-stg="browser-history-clear">
                 <div>
                   <div className="pn-name">Clear history</div>
@@ -2258,15 +2146,81 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
         <section
           className="stg-section"
           id="stg-confirmations"
-          role="tabpanel"
-          aria-labelledby="stg-tab-confirmations"
+          aria-labelledby="stg-title-confirmations"
           data-stg="confirmations"
           hidden={!!query || active !== 'confirmations'}
         >
           <header className="stg-head">
-            <h2 className="stg-title">Confirmations</h2>
-            <p className="stg-lead">What OpenRemote asks before it acts on a chat. Kept on this device.</p>
+            <h2 className="stg-title" id="stg-title-confirmations">Projects</h2>
+            <p className="stg-lead">{isMobile ? "Choose whether to confirm chat moves on this device." : "Manage the folders that organize your chats and what happens when chats move."}</p>
           </header>
+          {!isMobile && (
+            <div className="pn-list pn-list--tight" data-stg="new-tasks-projects">
+              <h3 className="stg-list-heading">Project folders</h3>
+              {projectError && <p className="pn-error stg-project-error" role="alert">{projectError}</p>}
+              {projectsList.length ? projectsList.map((p) => {
+                const name = projectName(p)
+                const armed = rowIsArmed(armedProject, p.id)
+                return (
+                  <div
+                    className="pn-row"
+                    key={p.id}
+                    onBlur={(e) => {
+                      if (armed && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) {
+                        setArmedProject(clearRow())
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (armed && e.key === 'Escape') {
+                        e.preventDefault()
+                        setArmedProject(clearRow())
+                        e.currentTarget.querySelector('[data-project-remove]')?.focus()
+                      }
+                    }}
+                  >
+                    <div>
+                      <div className="pn-name pv">{name}</div>
+                      <div className="pn-detail">
+                        {armed
+                          ? 'The project goes; its chats move to Chats and the folder on disk is never touched.'
+                          : <span className="pv">{p.folders[0]}</span>}
+                      </div>
+                    </div>
+                    <div className="pn-actions">
+                      <button
+                        type="button"
+                        className="pn-btn"
+                        data-project-remove
+                        disabled={removingProject != null}
+                        aria-label={armed ? 'Keep project' : privacy ? 'Remove project' : `Remove project ${name}`}
+                        onClick={() => setArmedProject((current) => armed ? clearRow() : armRow(current, p.id))}
+                      >
+                        {armed ? 'Keep' : removingProject === p.id ? 'Removing…' : 'Remove'}
+                      </button>
+                      {armed && (
+                        <button
+                          type="button"
+                          className="pn-btn pn-btn--danger"
+                          aria-label={privacy ? 'Remove this project' : `Remove the project ${name}`}
+                          onClick={() => confirmProjectRemoval(p.id)}
+                        >
+                          Remove it
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              }) : (
+                <div className="pn-row">
+                  <div>
+                    <div className="pn-name">No projects yet</div>
+                    <div className="pn-detail">Add a folder to organize chats by project.</div>
+                  </div>
+                  {onAddProject && <button type="button" className="pn-btn" onClick={onAddProject}>Add project</button>}
+                </div>
+              )}
+            </div>
+          )}
           <div className="pn-list pn-list--tight">
             <div className="pn-row" data-stg="confirmations-move">
               <div>
@@ -2294,13 +2248,12 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
         <section
           className="stg-section"
           id="stg-archived"
-          role="tabpanel"
-          aria-labelledby="stg-tab-archived"
+          aria-labelledby="stg-title-archived"
           data-stg="archived"
           hidden={!!query || active !== 'archived'}
         >
           <header className="stg-head">
-            <h2 className="stg-title">Archived chats</h2>
+            <h2 className="stg-title" id="stg-title-archived">Archived chats</h2>
             <p className="stg-lead">
               Hidden on this computer only. They keep running and syncing; Delete removes a synced
               chat from your other devices the next time each one syncs, and a private chat can't be
@@ -2359,16 +2312,12 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
         <section
           className="stg-section"
           id="stg-this-install"
-          role="tabpanel"
-          aria-labelledby="stg-tab-this-install"
+          aria-labelledby="stg-title-this-install"
           data-stg="this-install"
           hidden={!!query || active !== 'this-install'}
         >
           <header className="stg-head">
-            <h2 className="stg-title">This install</h2>
-            <p className="stg-lead">
-              The build you're running, the service behind it, and the first-run steps.
-            </p>
+            <h2 className="stg-title" id="stg-title-this-install">Version &amp; updates</h2>
           </header>
           <div className="pn-list pn-list--tight">
             <div className="pn-row" data-stg="install-version">
@@ -2388,106 +2337,116 @@ export default function SettingsView({ onReplay, onOpenChat, onClose = null, onM
               </div>
             )}
             {!isMobile && hasTauri && <UpdatesRow />}
-            {/* The daemon is this install's own process, not a tab of its own:
-                its rows read here, beside the build they belong to. All of
-                them are desktop-only - a phone runs no local daemon, and this
-                tab stays readable there. */}
-            {!isMobile && (
-              <>
-                <div className="pn-row" data-stg="daemon-connection">
-                  <div>
-                    <div className="pn-name">{connection.state === 'connected' ? 'Connected' : 'Not connected'}</div>
-                    <div className="pn-detail">
-                      {connection.state === 'connected'
-                        ? confirmDisconnect
-                          ? 'The saved address and token are forgotten; your chats, plugins and settings stay.'
-                          : "Connected to OpenRemote's background service on this computer."
-                        : connection.error ?? 'Start the app, or use Connect by address below.'}
-                    </div>
-                  </div>
-                  {/* A disabled button labelled with a dash read as a rendering
-                      fault rather than as "nothing to forget". The detail line
-                      above says why there is nothing to do, so the control is
-                      absent until there is something to forget. */}
-                  {confirmDisconnect ? (
-                    <div className="pn-actions">
-                      <button type="button" className="pn-btn" onClick={() => setConfirmDisconnect(false)}>Cancel</button>
-                      <button type="button" className="pn-btn" onClick={disconnect}>Forget</button>
-                    </div>
-                  ) : connection.state === 'connected' ? (
-                    <button
-                      type="button"
-                      className="pn-btn"
-                      onClick={() => setConfirmDisconnect(true)}
-                    >
-                      Forget
-                    </button>
-                  ) : null}
-                </div>
-                {/* Only while nothing is connected: the form it opens says the
-                    daemon did not answer, which is not true of a connection
-                    that works. Forget is the row above. */}
-                {onManualConnect && connection.state !== 'connected' && (
-                  <div className="pn-row" data-stg="daemon-connect">
-                    <div>
-                      <div className="pn-name">Connect by address</div>
-                      <div className="pn-detail">Connect to an OpenRemote service you run yourself, by its address and access key.</div>
-                    </div>
-                    <button type="button" className="pn-btn" onClick={onManualConnect}>
-                      Connect
-                    </button>
-                  </div>
-                )}
-                <div className="pn-row" data-stg="daemon-chats">
-                  <div>
-                    <div className="pn-name">{(sessions ?? []).length} {(sessions ?? []).length === 1 ? 'chat' : 'chats'} on record</div>
-                    <div className="pn-detail">Chats survive a restart of the background service; stopped ones can resume.</div>
-                  </div>
-                </div>
-                {daemonDetail?.url && (
-                  <div className="pn-row" data-stg="daemon-address">
-                    <div>
-                      <div className="pn-name">{daemonDetail.url.replace(/^https?:\/\//, '')}</div>
-                      <div className="pn-detail">
-                        {daemonDetail.data_dir ? <span className="pv">{daemonDetail.data_dir}</span> : 'The local address the console talks to.'}
-                      </div>
-                    </div>
-                  </div>
-                )}
-                {hasTauri && (
-                  <div className="pn-row" data-stg="daemon-restart">
-                    <div>
-                      <div className="pn-name">Restart the background service</div>
-                      <div className="pn-detail">
-                        {restarting
-                          ? 'The background service is coming back; this window reconnects on its own.'
-                          : 'Stops running chats (stopped ones can resume) and starts the service again.'}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="pn-btn"
-                      onClick={restartDaemon}
-                      disabled={restarting}
-                    >
-                      {restarting ? 'Restarting' : 'Restart'}
-                    </button>
-                  </div>
-                )}
-                <div className="pn-row" data-stg="install-first-run">
-                  <div>
-                    <div className="pn-name">First-run steps</div>
-                    <div className="pn-detail">Shows them again. The chats stay.</div>
-                  </div>
-                  <button type="button" className="pn-btn" onClick={onReplay}>Show</button>
-                </div>
-              </>
-            )}
           </div>
         </section>
 
+        {!isMobile && (
+          <section
+            className="stg-section"
+            id="stg-diagnostics"
+            aria-labelledby="stg-title-diagnostics"
+            data-stg="diagnostics"
+            hidden={!!query || active !== 'diagnostics'}
+          >
+            <header className="stg-head">
+              <h2 className="stg-title" id="stg-title-diagnostics">Diagnostics</h2>
+              <p className="stg-lead">Check the service that runs chats on this computer, or revisit first-run setup.</p>
+            </header>
+            <div className="pn-list pn-list--tight">
+              <div className="pn-row" data-stg="daemon-connection">
+                <div>
+                  <div className="pn-name">{connection.state === 'connected' ? 'Connected' : 'Not connected'}</div>
+                  <div className="pn-detail">
+                    {connection.state === 'connected'
+                      ? confirmDisconnect
+                        ? 'The saved address and token are forgotten; your chats, plugins and settings stay.'
+                        : "Connected to OpenRemote's background service on this computer."
+                      : connection.error ?? 'Start the app, or use Connect by address below.'}
+                  </div>
+                </div>
+                {/* A disabled button labelled with a dash read as a rendering
+                    fault rather than as "nothing to forget". The detail line
+                    above says why there is nothing to do, so the control is
+                    absent until there is something to forget. */}
+                {confirmDisconnect ? (
+                  <div className="pn-actions">
+                    <button type="button" className="pn-btn" onClick={() => setConfirmDisconnect(false)}>Cancel</button>
+                    <button type="button" className="pn-btn" onClick={disconnect}>Forget</button>
+                  </div>
+                ) : connection.state === 'connected' ? (
+                  <button
+                    type="button"
+                    className="pn-btn"
+                    onClick={() => setConfirmDisconnect(true)}
+                  >
+                    Forget
+                  </button>
+                ) : null}
+              </div>
+              {/* Only while nothing is connected: the form it opens says the
+                  daemon did not answer, which is not true of a connection
+                  that works. Forget is the row above. */}
+              {onManualConnect && connection.state !== 'connected' && (
+                <div className="pn-row" data-stg="daemon-connect">
+                  <div>
+                    <div className="pn-name">Connect by address</div>
+                    <div className="pn-detail">Connect to an OpenRemote service you run yourself, by its address and access key.</div>
+                  </div>
+                  <button type="button" className="pn-btn" onClick={onManualConnect}>
+                    Connect
+                  </button>
+                </div>
+              )}
+              <div className="pn-row" data-stg="daemon-chats">
+                <div>
+                  <div className="pn-name">{(sessions ?? []).length} {(sessions ?? []).length === 1 ? 'chat' : 'chats'} on record</div>
+                  <div className="pn-detail">Chats survive a restart of the background service; stopped ones can resume.</div>
+                </div>
+              </div>
+              {daemonDetail?.url && (
+                <div className="pn-row" data-stg="daemon-address">
+                  <div>
+                    <div className="pn-name">{daemonDetail.url.replace(/^https?:\/\//, '')}</div>
+                    <div className="pn-detail">
+                      {daemonDetail.data_dir ? <span className="pv">{daemonDetail.data_dir}</span> : 'The local address the console talks to.'}
+                    </div>
+                  </div>
+                </div>
+              )}
+              {hasTauri && (
+                <div className="pn-row" data-stg="daemon-restart">
+                  <div>
+                    <div className="pn-name">Restart the background service</div>
+                    <div className="pn-detail">
+                      {restarting
+                        ? 'The background service is coming back; this window reconnects on its own.'
+                        : 'Stops running chats (stopped ones can resume) and starts the service again.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="pn-btn"
+                    onClick={restartDaemon}
+                    disabled={restarting}
+                  >
+                    {restarting ? 'Restarting' : 'Restart'}
+                  </button>
+                </div>
+              )}
+              <div className="pn-row" data-stg="install-first-run">
+                <div>
+                  <div className="pn-name">First-run steps</div>
+                  <div className="pn-detail">Shows them again. The chats stay.</div>
+                </div>
+                <button type="button" className="pn-btn" onClick={onReplay}>Show</button>
+              </div>
+            </div>
+          </section>
+        )}
+
+
+        </div>
       </div>
-      )}
       {deleting && (
         <DeleteChatModal
           title={chats[deleting.id]?.title ?? deleting.title ?? 'This chat'}

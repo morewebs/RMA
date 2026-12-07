@@ -943,17 +943,39 @@ fn thread_request(opts: &SpawnOptions) -> (&'static str, Value, String) {
     }
 }
 
+/// Translate OpenRemote's canonical permission mode into Codex's app-server
+/// `(approvalPolicy, sandbox, approvalsReviewer)` fields. Legacy raw Codex
+/// approval words (`untrusted`, `on-failure`, `on-request`, `never`) pass
+/// through unchanged in `workspace-write` so existing sessions keep their exact
+/// behavior.
+fn codex_permission_params(mode: Option<&str>) -> (&str, &str, Option<&str>) {
+    match mode {
+        None => (DEFAULT_APPROVAL_POLICY, DEFAULT_SANDBOX, None),
+        Some("manual") => ("untrusted", DEFAULT_SANDBOX, None),
+        Some("accept_edits") => ("on-request", DEFAULT_SANDBOX, None),
+        Some("plan") => ("on-request", "read-only", None),
+        Some("auto") => ("on-request", DEFAULT_SANDBOX, Some("auto_review")),
+        Some("bypass_permissions") => ("never", "danger-full-access", None),
+        Some(other) => (other, DEFAULT_SANDBOX, None),
+    }
+}
+
 /// The `thread/start` (and `thread/resume`) params. Fast mode rides
 /// Codex's own service-tier word on the thread - `serviceTier: "fast"`
 /// (v0.110.0+; a model that doesn't advertise the tier drops it with a
 /// warning, so it is safe to always pass when asked).
 fn thread_params(opts: &SpawnOptions) -> Value {
+    let (approval_policy, sandbox, approvals_reviewer) =
+        codex_permission_params(opts.permission_mode.as_deref());
     let mut params = json!({
         "cwd": opts.cwd,
-        "approvalPolicy": opts.permission_mode.clone().unwrap_or_else(|| DEFAULT_APPROVAL_POLICY.to_string()),
-        "sandbox": DEFAULT_SANDBOX,
+        "approvalPolicy": approval_policy,
+        "sandbox": sandbox,
         "ephemeral": false,
     });
+    if let Some(reviewer) = approvals_reviewer {
+        params["approvalsReviewer"] = json!(reviewer);
+    }
     if let Some(model) = &opts.model {
         params["model"] = json!(model);
     }
@@ -1941,6 +1963,41 @@ mod tests {
                 "{word:?} must keep the workspace sandbox"
             );
         }
+    }
+
+    #[test]
+    fn canonical_permission_modes_translate_to_codex_thread_params() {
+        let make = |mode: &str| {
+            thread_params(&SpawnOptions {
+                cwd: PathBuf::from("/w"),
+                permission_mode: Some(mode.into()),
+                ..Default::default()
+            })
+        };
+        let manual = make("manual");
+        assert_eq!(manual["approvalPolicy"].as_str(), Some("untrusted"));
+        assert_eq!(manual["sandbox"].as_str(), Some("workspace-write"));
+        assert!(manual.get("approvalsReviewer").is_none());
+
+        let accept_edits = make("accept_edits");
+        assert_eq!(accept_edits["approvalPolicy"].as_str(), Some("on-request"));
+        assert_eq!(accept_edits["sandbox"].as_str(), Some("workspace-write"));
+        assert!(accept_edits.get("approvalsReviewer").is_none());
+
+        let plan = make("plan");
+        assert_eq!(plan["approvalPolicy"].as_str(), Some("on-request"));
+        assert_eq!(plan["sandbox"].as_str(), Some("read-only"));
+        assert!(plan.get("approvalsReviewer").is_none());
+
+        let auto = make("auto");
+        assert_eq!(auto["approvalPolicy"].as_str(), Some("on-request"));
+        assert_eq!(auto["sandbox"].as_str(), Some("workspace-write"));
+        assert_eq!(auto["approvalsReviewer"].as_str(), Some("auto_review"));
+
+        let bypass = make("bypass_permissions");
+        assert_eq!(bypass["approvalPolicy"].as_str(), Some("never"));
+        assert_eq!(bypass["sandbox"].as_str(), Some("danger-full-access"));
+        assert!(bypass.get("approvalsReviewer").is_none());
     }
 
     #[test]

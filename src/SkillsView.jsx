@@ -5,7 +5,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BookOpen,
   CaretDown,
   CaretRight,
   FolderSimple,
@@ -20,7 +19,6 @@ import { errorCopy } from './error-copy.js'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import {
   SKILL_SCOPES,
-  STANDARD_SKILL_ROOTS,
   createSkillsClient,
   filterSkills,
   loadLocalSkills,
@@ -40,7 +38,7 @@ const EMPTY_INSTALL = {
   description: '',
 }
 
-export default function SkillsView({ projectPath = null, projectId = null }) {
+export default function SkillsView({ projectPath = null, projectId = null, searchTarget = null }) {
   const consoleState = useConsole()
   const api = consoleState?.api ?? null
   const client = useMemo(() => createSkillsClient({ api }), [api])
@@ -49,7 +47,6 @@ export default function SkillsView({ projectPath = null, projectId = null }) {
   const skillsRef = useRef(skills)
   skillsRef.current = skills
 
-  const [source, setSource] = useState('local-fallback')
   const [storageWarning, setStorageWarning] = useState(false)
   const [error, setError] = useState(null)
   const [scope, setScope] = useState('all')
@@ -59,6 +56,16 @@ export default function SkillsView({ projectPath = null, projectId = null }) {
   const [draft, setDraft] = useState(EMPTY_INSTALL)
   const [draftError, setDraftError] = useState(null)
   const [armedRemove, setArmedRemove] = useState(null)
+  const searchedSkill = useRef(null)
+  const searchedSkillExists = skills.some(({ id }) => id === searchTarget?.record)
+  useEffect(() => {
+    if (!searchedSkillExists) return
+    setScope('all')
+    setQuery('')
+    setExpandedId(searchTarget.record)
+    const frame = requestAnimationFrame(() => searchedSkill.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [searchTarget, searchedSkillExists])
 
   useEffect(() => {
     let cancelled = false
@@ -68,7 +75,6 @@ export default function SkillsView({ projectPath = null, projectId = null }) {
         if (cancelled) return
         skillsRef.current = res.skills
         setSkills(res.skills)
-        setSource(res.source)
         setError(null)
       })
       .catch((err) => {
@@ -93,7 +99,6 @@ export default function SkillsView({ projectPath = null, projectId = null }) {
         const res = await client.toggle(skill.id, !skill.enabled, skillsRef.current)
         skillsRef.current = res.skills
         setSkills(res.skills)
-        setSource(res.source)
         setStorageWarning(!res.saved)
       } catch (err) {
         setError(errorCopy(err))
@@ -138,11 +143,15 @@ export default function SkillsView({ projectPath = null, projectId = null }) {
       <div className="op-wrap">
         <header className="op-head">
           <div>
-            <h1>Skills</h1>
-            <p>
-              Discover and toggle cross-App <code>SKILL.md</code> instructions across{' '}
-              {STANDARD_SKILL_ROOTS.join(', ')} and custom folders.
-            </p>
+            <div className="op-head-title">
+              <h1>Skills</h1>
+              {skills.length > 0 && (
+                <span className="op-stat">
+                  {enabledCount} / {skills.length} on
+                </span>
+              )}
+            </div>
+            <p>Reusable SKILL.md instructions shared across your Apps.</p>
           </div>
           <button
             type="button"
@@ -153,15 +162,10 @@ export default function SkillsView({ projectPath = null, projectId = null }) {
             }}
           >
             <Plus size={14} weight="bold" aria-hidden="true" />
-            {installOpen ? 'Close form' : 'Install skill'}
+            {installOpen ? 'Close' : 'Add skill'}
           </button>
         </header>
 
-        {source === 'local-fallback' && (
-          <p className="op-notice" role="status">
-            Showing locally staged skills until daemon <code>/skills</code> discovery is connected.
-          </p>
-        )}
         {storageWarning && (
           <p className="op-notice" role="status">
             Could not save skill changes to local storage. Edits remain for this session only.
@@ -176,7 +180,7 @@ export default function SkillsView({ projectPath = null, projectId = null }) {
         {installOpen && (
           <form className="op-card op-form" onSubmit={handleInstallSubmit}>
             <div className="op-card-head">
-              <h2>Add skill from folder or HTTPS URL</h2>
+              <h2>Add skill</h2>
               <button
                 type="button"
                 className="op-icon-btn"
@@ -193,97 +197,97 @@ export default function SkillsView({ projectPath = null, projectId = null }) {
               </p>
             )}
 
-            <div className="op-pills" role="group" aria-label="Install source type">
-              <button
-                type="button"
-                className={`op-pill${draft.sourceType === 'folder' ? ' is-on' : ''}`}
-                aria-pressed={draft.sourceType === 'folder'}
-                onClick={() => setDraft({ ...draft, sourceType: 'folder' })}
-              >
-                <FolderSimple size={12} aria-hidden="true" />
-                Local folder
-              </button>
-              <button
-                type="button"
-                className={`op-pill${draft.sourceType === 'url' ? ' is-on' : ''}`}
-                aria-pressed={draft.sourceType === 'url'}
-                onClick={() => setDraft({ ...draft, sourceType: 'url' })}
-              >
-                <Globe size={12} aria-hidden="true" />
-                HTTPS URL
-              </button>
-            </div>
+            <div className="op-inline-controls">
+              <div className="op-pills" role="group" aria-label="Install source type">
+                <button
+                  type="button"
+                  className={`op-pill${draft.sourceType === 'folder' ? ' is-on' : ''}`}
+                  aria-pressed={draft.sourceType === 'folder'}
+                  onClick={() => setDraft({ ...draft, sourceType: 'folder' })}
+                >
+                  <FolderSimple size={12} aria-hidden="true" />
+                  Folder
+                </button>
+                <button
+                  type="button"
+                  className={`op-pill${draft.sourceType === 'url' ? ' is-on' : ''}`}
+                  aria-pressed={draft.sourceType === 'url'}
+                  onClick={() => setDraft({ ...draft, sourceType: 'url' })}
+                >
+                  <Globe size={12} aria-hidden="true" />
+                  URL
+                </button>
+              </div>
 
-            <div className="op-grid-2">
-              <label className="op-field">
-                <span>{draft.sourceType === 'url' ? 'Skill URL (https://)' : 'Folder path'}</span>
-                <input
-                  type="text"
-                  className="op-mono"
-                  value={draft.source}
-                  onChange={(e) => {
-                    setDraftError(null)
-                    setDraft({ ...draft, source: e.target.value })
-                  }}
-                  placeholder={
-                    draft.sourceType === 'url'
-                      ? 'https://github.com/org/skills/tree/main/review'
-                      : 'C:/Users/me/.agents/skills/my-skill'
-                  }
-                  spellCheck={false}
-                />
-              </label>
-              <label className="op-field">
-                <span>Display name (optional)</span>
-                <input
-                  type="text"
-                  value={draft.name}
-                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                  placeholder="Derived from folder or SKILL.md"
-                />
-              </label>
-            </div>
-
-            <div className="op-grid-2">
-              <label className="op-field">
-                <span>Summary (optional)</span>
-                <input
-                  type="text"
-                  value={draft.description}
-                  onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-                  placeholder="When Apps should apply this skill"
-                />
-              </label>
-              <div className="op-field">
-                <span>Scope</span>
-                <div className="op-pills" role="group" aria-label="Skill scope">
-                  <button
-                    type="button"
-                    className={`op-pill${draft.scope === 'global' ? ' is-on' : ''}`}
-                    aria-pressed={draft.scope === 'global'}
-                    onClick={() => setDraft({ ...draft, scope: 'global' })}
-                  >
-                    Global
-                  </button>
-                  <button
-                    type="button"
-                    className={`op-pill${draft.scope === 'project' ? ' is-on' : ''}`}
-                    aria-pressed={draft.scope === 'project'}
-                    onClick={() => setDraft({ ...draft, scope: 'project' })}
-                  >
-                    Project
-                  </button>
-                </div>
+              <div className="op-pills" role="group" aria-label="Skill scope">
+                <button
+                  type="button"
+                  className={`op-pill${draft.scope === 'global' ? ' is-on' : ''}`}
+                  aria-pressed={draft.scope === 'global'}
+                  onClick={() => setDraft({ ...draft, scope: 'global' })}
+                >
+                  Global
+                </button>
+                <button
+                  type="button"
+                  className={`op-pill${draft.scope === 'project' ? ' is-on' : ''}`}
+                  aria-pressed={draft.scope === 'project'}
+                  onClick={() => setDraft({ ...draft, scope: 'project' })}
+                >
+                  Project
+                </button>
               </div>
             </div>
 
+            <label className="op-field">
+              <span>{draft.sourceType === 'url' ? 'Skill URL (https://)' : 'Folder path'}</span>
+              <input
+                type="text"
+                className="op-mono"
+                value={draft.source}
+                onChange={(e) => {
+                  setDraftError(null)
+                  setDraft({ ...draft, source: e.target.value })
+                }}
+                placeholder={
+                  draft.sourceType === 'url'
+                    ? 'https://github.com/org/skills/tree/main/review'
+                    : 'C:/Users/me/.agents/skills/my-skill'
+                }
+                spellCheck={false}
+              />
+            </label>
+
+            <details className="op-advanced">
+              <summary>Optional name &amp; summary</summary>
+              <div className="op-grid-2">
+                <label className="op-field">
+                  <span>Display name</span>
+                  <input
+                    type="text"
+                    value={draft.name}
+                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                    placeholder="Derived from folder or SKILL.md"
+                  />
+                </label>
+                <label className="op-field">
+                  <span>Summary</span>
+                  <input
+                    type="text"
+                    value={draft.description}
+                    onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                    placeholder="When Apps should apply this skill"
+                  />
+                </label>
+              </div>
+            </details>
+
             <div className="op-form-foot">
-              <span className="op-hint">Validated locally before adding to your skill list.</span>
               <div className="op-btn-row">
-                <button type="button" className="op-btn" onClick={() => setInstallOpen(false)}>
+                <button type="button" className="op-btn op-btn--sm" onClick={() => setInstallOpen(false)}>
                   Cancel
                 </button>
-                <button type="submit" className="op-btn op-btn--primary">
+                <button type="submit" className="op-btn op-btn--primary op-btn--sm">
                   Save skill
                 </button>
               </div>
@@ -291,63 +295,80 @@ export default function SkillsView({ projectPath = null, projectId = null }) {
           </form>
         )}
 
-        <div className="op-toolbar">
-          <label className="op-search">
-            <MagnifyingGlass size={14} aria-hidden="true" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault()
-                  if (query) setQuery('')
-                  else e.currentTarget.blur()
-                }
-              }}
-              placeholder="Search skills..."
-              aria-label="Search skills"
-              spellCheck={false}
-            />
-            {query && (
-              <button
-                type="button"
-                className="op-search-clear"
-                onClick={() => setQuery('')}
-                aria-label="Clear skill search"
-              >
-                <X size={12} weight="bold" />
-              </button>
-            )}
-          </label>
+        {skills.length > 0 && (
+          <div className="op-toolbar">
+            <label className="op-search">
+              <MagnifyingGlass size={14} aria-hidden="true" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    if (query) setQuery('')
+                    else e.currentTarget.blur()
+                  }
+                }}
+                placeholder="Search skills..."
+                aria-label="Search skills"
+                spellCheck={false}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="op-search-clear"
+                  onClick={() => setQuery('')}
+                  aria-label="Clear skill search"
+                >
+                  <X size={12} weight="bold" />
+                </button>
+              )}
+            </label>
 
-          <div className="op-pills" role="group" aria-label="Filter by scope">
-            {SKILL_SCOPES.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                className={`op-pill${scope === entry.id ? ' is-on' : ''}`}
-                aria-pressed={scope === entry.id}
-                onClick={() => setScope(entry.id)}
-              >
-                {entry.label}
-              </button>
-            ))}
+            <div className="op-pills" role="group" aria-label="Filter by scope">
+              {SKILL_SCOPES.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={`op-pill${scope === entry.id ? ' is-on' : ''}`}
+                  aria-pressed={scope === entry.id}
+                  onClick={() => setScope(entry.id)}
+                >
+                  {entry.label}
+                </button>
+              ))}
+            </div>
           </div>
-
-          <span className="op-stat">
-            {enabledCount} of {skills.length} enabled
-          </span>
-        </div>
+        )}
 
         {visible.length === 0 ? (
           <section className="op-empty-box">
-            <BookOpen size={20} aria-hidden="true" />
             <p>
               {skills.length === 0
-                ? 'No skills discovered yet. Place SKILL.md folders in .agents/skills, .claude/skills, or .codex/skills, or click Install skill.'
+                ? 'No skills found yet. Add a folder or HTTPS URL to register a skill.'
                 : 'No skills match that filter.'}
             </p>
+            {skills.length === 0 ? (
+              <button
+                type="button"
+                className="op-btn op-btn--sm"
+                onClick={() => setInstallOpen(true)}
+              >
+                Add skill
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="op-btn op-btn--sm"
+                onClick={() => {
+                  setQuery('')
+                  setScope('all')
+                }}
+              >
+                Clear filter
+              </button>
+            )}
           </section>
         ) : (
           <ul className="op-list" aria-label="Discovered skills">
@@ -360,6 +381,7 @@ export default function SkillsView({ projectPath = null, projectId = null }) {
                     <button
                       type="button"
                       className="op-disclosure"
+                      ref={skill.id === searchTarget?.record ? searchedSkill : undefined}
                       aria-expanded={expanded}
                       onClick={() => setExpandedId(expanded ? null : skill.id)}
                     >
@@ -377,9 +399,9 @@ export default function SkillsView({ projectPath = null, projectId = null }) {
                     </button>
 
                     <div className="op-row-trailing">
-                      <span className={`op-chip${skill.scope === 'project' ? ' is-accent' : ''}`}>
-                        {skill.scope === 'project' ? 'Project' : 'Global'}
-                      </span>
+                      {skill.scope === 'project' && (
+                        <span className="op-scope-label">Project</span>
+                      )}
                       <Toggle
                         checked={skill.enabled}
                         onChange={() => handleToggle(skill)}
@@ -419,18 +441,14 @@ export default function SkillsView({ projectPath = null, projectId = null }) {
                   {expanded && (
                     <div className="op-row-detail">
                       <div className="op-meta-row">
-                        <span className="op-chip op-mono">{skill.id}</span>
-                        {skill.root && <span className="op-chip op-mono pv">{skill.root}</span>}
-                        {skill.path && skill.path !== skill.root && (
-                          <span className="op-chip op-mono pv">{skill.path}</span>
-                        )}
+                        <span className="op-mono">{skill.id}</span>
+                        {skill.path && <span className="op-mono pv">{skill.path}</span>}
                       </div>
                       {skill.body ? (
                         <pre className="op-code-preview pv">{skill.body}</pre>
                       ) : (
                         <p className="op-hint">
-                          Apps without a native skill folder receive this skill&apos;s summary in
-                          their system brief when enabled.
+                          Apps without a native skill folder receive this summary when enabled.
                         </p>
                       )}
                     </div>

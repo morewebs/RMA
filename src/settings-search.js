@@ -14,30 +14,33 @@ import { harnessName } from './harness-names.js'
 import { chatTitle, text } from './shape.js'
 import { pluginSlug } from './plugin-runtime.js'
 
-// The sidebar's category order. A section names its group by id; the tab
-// list renders one small label per group.
+// Category order and section order are shared by the rail, the compact
+// directory, and search. Section ids are stable even when labels change.
 export const SETTING_GROUPS = [
-  { id: 'general', label: 'General' },
-  { id: 'system', label: 'System' },
-  { id: 'chats', label: 'Chats' },
-  { id: 'about', label: 'About' },
+  { id: 'chats', label: 'Chats & projects', detail: 'Defaults, project folders and archive', phoneDetail: 'Chat moves and archived chats' },
+  { id: 'preferences', label: 'App preferences', detail: 'Display, window and shortcuts', phoneDetail: 'Spacing, motion and screen privacy' },
+  { id: 'integrations', label: 'Apps & integrations', detail: 'Coding apps, models and tools' },
+  { id: 'account', label: 'Account & devices', detail: 'Cloud sign-in, sync and privacy' },
+  { id: 'browser', label: 'Browser', detail: 'Search, site access and data' },
+  { id: 'support', label: 'About & support', detail: 'Version, updates and diagnostics', phoneDetail: 'Version and update options' },
 ]
 
 export const SECTIONS = [
-  { id: 'new-tasks', label: 'Defaults', icon: 'sparkle', group: 'general', phone: false },
-  { id: 'appearance', label: 'Appearance', icon: 'palette', group: 'general', phone: true },
-  { id: 'startup', label: 'Startup', icon: 'power', group: 'general', phone: false },
-  { id: 'keyboard', label: 'Keyboard', icon: 'keyboard', group: 'general', phone: false },
-  { id: 'cloud', label: 'Cloud', icon: 'cloud', group: 'system', phone: true },
-  { id: 'harnesses', label: 'Apps', icon: 'robot', group: 'system', phone: false },
-  { id: 'agents', label: 'Agents', icon: 'users', group: 'system', phone: false },
-  { id: 'mcp-servers', label: 'MCP servers', icon: 'plugs', group: 'system', phone: false },
-  { id: 'plugins', label: 'Plugins', icon: 'puzzle-piece', group: 'system', phone: false },
-  { id: 'models', label: 'Models', icon: 'shapes', group: 'system', phone: false },
-  { id: 'browser', label: 'Browser', icon: 'globe', group: 'system', phone: false },
-  { id: 'archived', label: 'Archived chats', icon: 'archive', group: 'chats', phone: true },
-  { id: 'confirmations', label: 'Confirmations', icon: 'check-circle', group: 'chats', phone: true },
-  { id: 'this-install', label: 'This install', icon: 'info', group: 'about', phone: true },
+  { id: 'new-tasks', label: 'New chat defaults', group: 'chats', phone: false },
+  { id: 'confirmations', label: 'Projects', group: 'chats', phone: true },
+  { id: 'archived', label: 'Archived chats', group: 'chats', phone: true },
+  { id: 'appearance', label: 'Appearance', group: 'preferences', phone: true },
+  { id: 'startup', label: 'Window & startup', group: 'preferences', phone: false },
+  { id: 'keyboard', label: 'Keyboard shortcuts', group: 'preferences', phone: false },
+  { id: 'harnesses', label: 'Apps', group: 'integrations', phone: false },
+  { id: 'models', label: 'Model endpoints', group: 'integrations', phone: false },
+  { id: 'agents', label: 'Agent delegation', group: 'integrations', phone: false },
+  { id: 'mcp-servers', label: 'MCP servers', group: 'integrations', phone: false },
+  { id: 'plugins', label: 'Plugin settings', group: 'integrations', phone: false },
+  { id: 'cloud', label: 'Cloud account', group: 'account', phone: true },
+  { id: 'browser', label: 'Browser', group: 'browser', phone: false },
+  { id: 'this-install', label: 'Version & updates', group: 'support', phone: true },
+  { id: 'diagnostics', label: 'Diagnostics', group: 'support', phone: false },
 ]
 
 // A section's own search result: the tab itself is a destination, even
@@ -45,7 +48,7 @@ export const SECTIONS = [
 const BLURBS = {
   'new-tasks': 'Choose the app, model, effort and permissions for new chats.',
   appearance: 'How the console looks and moves.',
-  startup: 'What the app does when it opens.',
+  startup: 'Controls what opens and what happens when you close the window.',
   keyboard: 'Keys for every action.',
   cloud: 'Your account and this device.',
   harnesses: 'The apps OpenRemote can drive on this computer.',
@@ -55,11 +58,13 @@ const BLURBS = {
   models: 'Custom model endpoints on this computer, which a chat can run through.',
   browser: 'How the built-in browser searches, what it keeps on this computer, and where to clear it.',
   archived: 'Chats hidden on this computer.',
-  confirmations: 'What OpenRemote asks before it acts on a chat.',
-  'this-install': 'The build you are running, its background service, and the first-run steps.',
+  confirmations: 'Manage project folders and choose whether to confirm chat moves.',
+  'this-install': 'Your OpenRemote version and updates.',
+  diagnostics: 'Check your connection to the background service or reopen first-run setup.',
 }
 
 const SECTION_LABEL = Object.fromEntries(SECTIONS.map((s) => [s.id, s.label]))
+const CATEGORY_LABEL = Object.fromEntries(SETTING_GROUPS.map((group) => [group.id, group.label]))
 const GROUP_LABEL = Object.fromEntries(GROUPS.map((g) => [g.id, g.label]))
 
 const row = (key, section, label, detail, terms) => ({ key, section, label, detail, terms })
@@ -69,13 +74,13 @@ const ROWS = [
   row('new-tasks-model', 'new-tasks', 'Model', 'Which model answers in the chat.', ['default', 'catalog']),
   row('new-tasks-effort', 'new-tasks', 'Effort', 'How much reasoning the model does before answering.', ['reasoning', 'tier', 'thinking', 'depth']),
   row('new-tasks-permission', 'new-tasks', 'Permission', 'When the app must ask before taking an action.', ['approval', 'ask', 'mode']),
-  row('new-tasks-projects', 'new-tasks', 'Projects', 'The folders whose chats group under their project.', ['folder', 'workspace', 'group', 'remove', 'unregister', 'delete']),
-
   row('appearance-density', 'appearance', 'Compact density', 'Pulls the rows and gutters in.', ['spacing', 'layout', 'comfortable']),
-  row('appearance-motion', 'appearance', 'Reduce motion', 'Stops the running-dot breathe and picker transitions.', ['animation', 'accessibility', 'transition']),
+  row('appearance-motion', 'appearance', 'Reduce motion', 'Turns off decorative motion and picker transitions.', ['animation', 'accessibility', 'transition']),
   row('appearance-privacy', 'appearance', 'Privacy mode', 'Blurs titles, paths, and the transcript for recordings.', ['blur', 'recording', 'stream', 'hide', 'screen']),
+  row('appearance-sidebar-search', 'appearance', 'Use inline sidebar search', 'Filter chats and projects in the sidebar instead of opening app-wide search.', ['search mode', 'global search', 'command palette', 'ctrl k', 'cmd k']),
 
-  // Confirmations: what the console asks before it acts on a chat.
+  // Project folders and the confirmation for moving chats between them.
+  row('new-tasks-projects', 'confirmations', 'Project folders', 'The folders whose chats group under their project.', ['folder', 'workspace', 'group', 'remove project', 'unregister', 'delete']),
   row('confirmations-move', 'confirmations', 'Ask before moving a chat', 'A move to another project asks first, with what changes.', ['move', 'project', 'confirm', 'dialog', "don't show", 'ask', 'folder', 'drag']),
 
   row('startup-reopen', 'startup', 'Reopen', 'The view you left, or always New chat.', ['startup', 'last view', 'new chat', 'boot']),
@@ -97,19 +102,16 @@ const ROWS = [
   row('mcp-add', 'mcp-servers', 'Add an MCP server', 'Its launch command, as the machine would start it.', ['tool', 'add', 'command', 'server']),
   row('models-endpoint-add', 'models', 'Add a model endpoint', 'A base URL on this machine or network that lists models.', ['endpoint', 'gateway', 'custom', 'model', 'base url', 'relay', 'self-hosted']),
 
-  // The daemon is part of this install, not a tab of its own: the rows read in
-  // the section that says which build and which process are running, in the
-  // order the section draws them.
-  row('install-version', 'this-install', 'OpenRemote version', 'The build and the background service it talks to.', ['about', 'build', 'release', 'update', 'daemon']),
+  row('install-version', 'this-install', 'OpenRemote version', 'The build you are running.', ['about', 'build', 'release', 'update']),
   row('install-updates', 'this-install', 'Updates', 'Looks for a newer signed release, and installs it when you say so.', ['update', 'updates', 'upgrade', 'new version', 'release', 'check']),
   row('install-updates-play', 'this-install', 'Updates on Google Play', 'Google Play handles updates for this build.', ['update', 'upgrade', 'new version', 'check', 'play store']),
   row('install-updates-auto', 'this-install', 'Look for updates automatically', 'On launch and every 2 hours. Installing still waits for you.', ['update', 'updates', 'automatic', 'launch', 'check']),
-  row('daemon-connection', 'this-install', 'Connection', 'The background service the chats run through.', ['connect', 'connection', 'token', 'local']),
-  row('daemon-connect', 'this-install', 'Connect by address', 'An OpenRemote service you run yourself, by its address and access key.', ['connect', 'address', 'token', 'manual', 'elsewhere']),
-  row('daemon-chats', 'this-install', 'Chats on record', 'Chats survive a restart of the background service; stopped ones can resume.', ['sessions', 'record', 'history', 'resume']),
-  row('daemon-address', 'this-install', 'Service address', 'The local address this window talks to.', ['url', 'port', 'data', 'folder', 'path']),
-  row('daemon-restart', 'this-install', 'Restart the background service', 'Stops running chats and starts the service again.', ['stop', 'start', 'daemon']),
-  row('install-first-run', 'this-install', 'First-run steps', 'Shows them again. The chats stay.', ['onboarding', 'setup', 'replay', 'welcome']),
+  row('daemon-connection', 'diagnostics', 'Connection', 'The background service the chats run through.', ['connect', 'connection', 'token', 'local']),
+  row('daemon-connect', 'diagnostics', 'Connect by address', 'An OpenRemote service you run yourself, by its address and access key.', ['connect', 'address', 'token', 'manual', 'elsewhere']),
+  row('daemon-chats', 'diagnostics', 'Chats on record', 'Chats survive a restart of the background service; stopped ones can resume.', ['sessions', 'record', 'history', 'resume']),
+  row('daemon-address', 'diagnostics', 'Service address', 'The local address this window talks to.', ['url', 'port', 'data', 'folder', 'path']),
+  row('daemon-restart', 'diagnostics', 'Restart the background service', 'Stops running chats and starts the service again.', ['stop', 'start', 'daemon']),
+  row('install-first-run', 'diagnostics', 'First-run steps', 'Shows them again. The chats stay.', ['onboarding', 'setup', 'replay', 'welcome']),
 
   // The built-in browser's own settings (the daemon keeps them, the open
   // browser reads them), then the four things it keeps on this computer. The
@@ -152,16 +154,21 @@ const KEYBOARD = CATALOG.map((a) =>
 // for what lives inside it are the section's too, so "cookies" reaches the
 // Browser tab before it reaches a row inside it.
 const SECTION_TERMS = {
-  'new-tasks': ['new chat defaults', 'new tasks'],
+  'new-tasks': ['defaults', 'new tasks'],
   browser: ['history', 'cookies', 'bookmarks', 'downloads', 'clear', 'profile', 'search engine'],
-  // The daemon lives inside This install now: someone typing "daemon" should
-  // not have to know that the tab it moved into is named after the build.
-  'this-install': ['daemon', 'sidecar', 'build', 'update', 'first-run', 'onboarding'],
-  plugins: ['plugin', 'extension', 'api key', 'secret'],
+  'this-install': ['this install', 'about', 'build', 'update'],
+  diagnostics: ['daemon', 'sidecar', 'background service', 'first-run', 'onboarding'],
+  confirmations: ['confirmations', 'move chat'],
+  agents: ['agents', 'workers', 'subagents'],
+  harnesses: ['coding apps', 'harness'],
+  models: ['models', 'custom models', 'custom endpoint'],
+  plugins: ['plugins', 'extension', 'api key', 'secret'],
 }
 
 // The section's own result points at the tab's element (data-stg="<id>").
-const SECTION_ROWS = SECTIONS.map((s) => row(s.id, s.id, s.label, BLURBS[s.id] ?? '', [s.id, ...(SECTION_TERMS[s.id] ?? [])]))
+const SECTION_ROWS = SECTIONS.map((s) =>
+  row(s.id, s.id, s.label, BLURBS[s.id] ?? '', [s.id, CATEGORY_LABEL[s.group], ...(SECTION_TERMS[s.id] ?? [])]),
+)
 
 export const SETTINGS_ENTRIES = [...SECTION_ROWS, ...ROWS, ...KEYBOARD]
 
@@ -375,6 +382,21 @@ export function searchSettings(query, entries = SETTINGS_ENTRIES) {
 
 export function visibleSections(mobile) {
   return mobile ? SECTIONS.filter((s) => s.phone) : SECTIONS
+}
+
+export function visibleSettingGroups(mobile) {
+  const sections = visibleSections(mobile)
+  return SETTING_GROUPS.map((group) => ({
+    ...group,
+    sections: sections.filter((section) => section.group === group.id),
+  })).filter((group) => group.sections.length > 0)
+}
+
+export function settingLocation(sectionId) {
+  const section = SECTIONS.find((entry) => entry.id === sectionId)
+  if (!section) return sectionId
+  const category = CATEGORY_LABEL[section.group]
+  return category === section.label ? section.label : `${category} / ${section.label}`
 }
 
 // ---- the keyboard's share of the search ----

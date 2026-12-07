@@ -1479,13 +1479,19 @@ impl Supervisor {
     }
 
     /// The word workers on a harness run with, when the user set one the
-    /// harness knows.
+    /// harness knows (accepting legacy native words by translating them to
+    /// their canonical OpenRemote mode).
     fn worker_permission(&self, harness: &Harness, settings: &TeamSettings) -> Option<String> {
-        settings
-            .permissions
-            .get(&harness.id)
-            .filter(|word| harness.permission_modes.iter().any(|w| &w.word == *word))
-            .cloned()
+        let word = settings.permissions.get(&harness.id)?;
+        if harness.permission_modes.iter().any(|w| &w.word == word) {
+            return Some(word.clone());
+        }
+        let canonical = openremote_core::model::normalize_canonical_permission(word)?;
+        harness
+            .permission_modes
+            .iter()
+            .find(|w| w.word == canonical)
+            .map(|w| w.word.clone())
     }
 
     /// A harness's models, from the last look (ten minutes) or a fresh

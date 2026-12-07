@@ -8,6 +8,8 @@ import {
   hostOf,
   resultToOpen,
   searchSettings,
+  settingLocation,
+  visibleSettingGroups,
   visibleSections,
 } from './settings-search.js'
 
@@ -21,11 +23,11 @@ test('section ids are unique and every entry points at one', () => {
   assert.equal(keys.size, SETTINGS_ENTRIES.length, 'entry keys are unique')
 })
 
-test('Defaults is searchable by its current and previous section names', () => {
+test('New chat defaults is searchable by its current and previous names', () => {
   for (const query of ['defaults', 'new chat defaults', 'new tasks']) {
     const result = searchSettings(query, SETTINGS_ENTRIES)[0]
     assert.equal(result.key, 'new-tasks')
-    assert.equal(result.label, 'Defaults')
+    assert.equal(result.label, 'New chat defaults')
   }
 })
 
@@ -42,7 +44,7 @@ test('every section sits in a declared group and no group is empty', () => {
   }
 })
 
-test('the daemon lives inside This install, not in a tab of its own', () => {
+test('service controls live in Diagnostics, apart from version and updates', () => {
   assert.equal(
     SECTIONS.some((section) => section.id === 'daemon'),
     false,
@@ -57,8 +59,10 @@ test('the daemon lives inside This install, not in a tab of its own', () => {
   ]) {
     const entry = SETTINGS_ENTRIES.find((e) => e.key === key)
     assert.ok(entry, `${key} is indexed`)
-    assert.equal(entry.section, 'this-install', `${key} points into This install`)
+    assert.equal(entry.section, 'diagnostics', `${key} points into Diagnostics`)
   }
+  assert.equal(settingLocation('diagnostics'), 'About & support / Diagnostics')
+  assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'install-version').section, 'this-install')
 })
 
 test('an empty or whitespace query matches nothing', () => {
@@ -80,14 +84,14 @@ test('a synonym finds the row that means it', () => {
 
 test('a section name opens that section first', () => {
   assert.equal(searchSettings('archived')[0].key, 'archived')
-  // The daemon is not a tab any more: its rows live in This install, so the
-  // word lands on the connection row there rather than on a tab that is gone.
+  // "Daemon" still reaches service controls even though the label is
+  // Diagnostics, and the section itself answers too.
   const daemon = searchSettings('daemon')
   assert.ok(daemon.length > 0, 'the word still finds something')
-  assert.equal(daemon[0].section, 'this-install', 'and it sits in This install')
+  assert.equal(daemon[0].section, 'diagnostics')
   assert.ok(
-    daemon.some((entry) => entry.section === 'this-install' && entry.key === 'this-install'),
-    'the tab itself answers "daemon" too',
+    daemon.some((entry) => entry.key === 'diagnostics'),
+    'the section itself answers "daemon" too',
   )
 })
 
@@ -98,9 +102,21 @@ test('nonsense matches nothing rather than guessing', () => {
 test('a phone sees the phone tabs, a desktop sees them all', () => {
   assert.deepEqual(
     visibleSections(true).map((s) => s.id),
-    ['appearance', 'cloud', 'archived', 'confirmations', 'this-install'],
+    ['confirmations', 'archived', 'appearance', 'cloud', 'this-install'],
   )
   assert.deepEqual(visibleSections(false), SECTIONS)
+})
+
+test('both layouts share the same destinations without exposing empty categories', () => {
+  const desktop = visibleSettingGroups(false)
+  assert.deepEqual(desktop.map(({ id }) => id), ['chats', 'preferences', 'integrations', 'account', 'browser', 'support'])
+  assert.deepEqual(desktop.flatMap(({ sections }) => sections), SECTIONS)
+  const phone = visibleSettingGroups(true)
+  assert.deepEqual(phone.map(({ id }) => id), ['chats', 'preferences', 'account', 'support'])
+  assert.deepEqual(phone.flatMap(({ sections }) => sections), visibleSections(true))
+  assert.equal(searchSettings('Apps & integrations')[0].section, 'harnesses')
+  assert.equal(settingLocation('models'), 'Apps & integrations / Model endpoints')
+  assert.equal(settingLocation('browser'), 'Browser')
 })
 
 // ---- the rows whose list is daemon data ----
@@ -266,7 +282,7 @@ test('Enter opens the first row, and nothing at all when there is no row', () =>
 
 test('asking before a chat moves is found by the words a person would use', () => {
   const section = SECTIONS.find((s) => s.id === 'confirmations')
-  assert.ok(section, 'Confirmations is a tab')
+  assert.equal(section.label, 'Projects')
   assert.equal(section.group, 'chats')
   assert.equal(section.phone, true, 'the phone moves chats too')
   for (const q of ['move', 'confirm', "don't show", 'project']) {
@@ -277,12 +293,15 @@ test('asking before a chat moves is found by the words a person would use', () =
   }
 })
 
-test('the Confirmations row sits in its own block, not among Appearance', () => {
+test('project folders and move confirmations resolve to the same section', () => {
   // A row filed among another tab's rows is one the next reader misses.
   const together = (section) => {
     const at = SETTINGS_ENTRIES.map((e, i) => (e.section === section && e.key !== section ? i : -1)).filter((i) => i >= 0)
     return at.length > 0 && at.at(-1) - at[0] === at.length - 1
   }
   assert.ok(together('appearance'), 'the Appearance rows are one run')
-  assert.ok(together('confirmations'), 'the Confirmations rows are one run')
+  assert.ok(together('confirmations'), 'the Projects rows are one run')
+  assert.equal(searchSettings('remove project')[0].section, 'confirmations')
+  assert.equal(searchSettings('ask before moving a chat')[0].section, 'confirmations')
+  assert.equal(settingLocation('confirmations'), 'Chats & projects / Projects')
 })

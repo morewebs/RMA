@@ -251,6 +251,7 @@ try {
   const recovery = visible('#ui-recovery a[href]')
   const workspace = `${visible('.titlebar')} && ${visible('.sidebar')} && ${visible('main.main')}`
   const check = async (label, run) => {
+    if (process.env.OPENREMOTE_UI_SMOKE_FILTER && !label.includes(process.env.OPENREMOTE_UI_SMOKE_FILTER)) return
     try { await run(); console.log('PASS', label) }
     catch (error) { console.error('FAIL', label, error.message); process.exitCode = 1 }
   }
@@ -298,6 +299,122 @@ try {
   const resetPreview = (scenario) => fetch(`${origin}/__fixture/__preview/reset`, {
     method: 'POST', body: JSON.stringify({ scenario }),
   })
+  await check('sidebar opens app-wide search by default and remembers the inline opt-out', async () => {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 850, deviceScaleFactor: 1, mobile: false })
+    const shot = async (name) => {
+      const dir = process.env.OPENREMOTE_SEARCH_SCREENSHOTS
+      if (!dir) return
+      const { data } = await send('Page.captureScreenshot', { format: 'png' })
+      await writeFile(join(dir, `openremote-search-${name}.png`), Buffer.from(data, 'base64'))
+    }
+    const key = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
+      const params = { key, code, windowsVirtualKeyCode, modifiers }
+      await send('Input.dispatchKeyEvent', { ...params, type: 'keyDown' })
+      await send('Input.dispatchKeyEvent', { ...params, type: 'keyUp' })
+    }
+    const openSearch = async () => {
+      await evalPage("document.querySelector('.sb-search-launch').focus(); document.querySelector('.sb-search-launch').click()")
+      await wait("document.activeElement.matches('.kb-palette input')")
+    }
+    await navigate('/', '#new')
+    await wait(`${visible('.sb-search-launch')} && Boolean(document.querySelector('[data-chat-row="navigation"]'))`)
+    assert.equal(await evalPage("document.querySelector('.sb-search-launch kbd').textContent"), 'Ctrl+K')
+    await openSearch()
+    await shot('desktop')
+    await key('Escape', 'Escape', 27)
+    await wait("!document.querySelector('.kb-palette') && document.activeElement.matches('.sb-search-launch')")
+
+    await openSearch()
+    await send('Input.insertText', { text: 'Simplify navigation' })
+    await wait("document.querySelector('.kb-item.cursor .kb-name')?.textContent === 'Simplify navigation'")
+    await key('Enter', 'Enter', 13)
+    await wait("location.hash === '#navigation' && !document.querySelector('.kb-palette')")
+
+    await wait("document.querySelector('.cv-thread')?.textContent.includes('sample conversation data')")
+    await key('k', 'KeyK', 75, 2)
+    await wait("document.activeElement.matches('.kb-palette input')")
+    await evalPage("document.querySelectorAll('.kb-scope')[1].click()")
+    await send('Input.insertText', { text: 'sample conversation data' })
+    await wait("document.querySelector('.kb-item.cursor .kb-name')?.textContent.includes('sample conversation data')")
+    await key('Enter', 'Enter', 13)
+    await wait("document.activeElement.matches('[data-search-message]')")
+
+    await evalPage(`localStorage.setItem('openremote-task-board', JSON.stringify({
+      backlog: [{ id: 'fixture-board-card', title: 'Prepare the release notes', prompt: 'Draft the changelog' }]
+    }))`)
+    await key('k', 'KeyK', 75, 2)
+    await wait("document.activeElement.matches('.kb-palette input')")
+    await send('Input.insertText', { text: 'Prepare the release notes' })
+    await wait("document.querySelector('.kb-item.cursor .kb-name')?.textContent === 'Prepare the release notes'")
+    await shot('result')
+    await key('Enter', 'Enter', 13)
+    await wait("location.hash === '#board' && document.activeElement.matches('.bd-card-main[aria-expanded=true]')")
+
+    await key('k', 'KeyK', 75, 2)
+    await wait("document.activeElement.matches('.kb-palette input')")
+    await send('Input.insertText', { text: 'inline sidebar search' })
+    await wait("document.querySelector('.kb-item.cursor .kb-name')?.textContent === 'Use inline sidebar search'")
+    await key('Enter', 'Enter', 13)
+    await wait(visible('[aria-label="Use inline sidebar search"]'))
+    await evalPage(`document.querySelector('[aria-label="Use inline sidebar search"]').click()`)
+    await wait("Boolean(document.querySelector('.side-tile.search input'))")
+    await key('Escape', 'Escape', 27)
+    await wait("!document.querySelector('.kb-palette') && !document.querySelector('[aria-modal=true]')")
+
+    await navigate('/', '#new')
+    await wait(visible('.side-tile.search input'))
+    await evalPage("document.querySelector('.side-tile.search input').focus()")
+    await send('Input.insertText', { text: 'Simplify navigation' })
+    await wait("Boolean(document.querySelector('[data-chat-row=navigation]')) && !document.querySelector('[data-chat-row=landing-page]')")
+    await key('Escape', 'Escape', 27)
+    await wait("Boolean(document.querySelector('[data-chat-row=landing-page]'))")
+    await key('k', 'KeyK', 75, 2)
+    await wait(visible('.kb-palette'))
+    await send('Input.insertText', { text: 'inline sidebar search' })
+    await wait("document.querySelector('.kb-item.cursor .kb-name')?.textContent === 'Use inline sidebar search'")
+    await key('Enter', 'Enter', 13)
+    await wait(visible('[aria-label="Use inline sidebar search"]'))
+    await evalPage(`document.querySelector('[aria-label="Use inline sidebar search"]').click()`)
+    await wait("Boolean(document.querySelector('.sb-search-launch'))")
+    await key('Escape', 'Escape', 27)
+    await evalPage("localStorage.removeItem('openremote-prefs'); localStorage.removeItem('openremote-task-board')")
+    await send('Emulation.clearDeviceMetricsOverride')
+  })
+  await check('web drawer opens search over the page, with a reachable close control', async () => {
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+    try {
+      await navigate('/web.html', '#fixture-pane-crash')
+      await wait(visible('.web-tb-toggle'))
+      await evalPage("document.querySelector('.web-tb-toggle').click()")
+      await wait(visible('.sb-search-launch'))
+      await evalPage("document.querySelector('.sb-search-launch').click()")
+      try {
+        await wait("document.activeElement.matches('.kb-palette input')")
+      } catch (error) {
+        const state = await evalPage(`({
+          dialog: !!document.querySelector('.kb-palette'),
+          focus: document.activeElement?.outerHTML.slice(0, 150),
+          recovery: document.querySelector('#root')?.textContent.slice(0, 180),
+        })`)
+        throw new Error(`${error.message} (${JSON.stringify(state)})`)
+      }
+      assert.equal(await evalPage(`(() => {
+        const rect = document.querySelector('.kb-palette').getBoundingClientRect()
+        return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0
+      })()`), true)
+      if (process.env.OPENREMOTE_SEARCH_SCREENSHOTS) {
+        const { data } = await send('Page.captureScreenshot', { format: 'png' })
+        await writeFile(join(process.env.OPENREMOTE_SEARCH_SCREENSHOTS, 'openremote-search-narrow.png'), Buffer.from(data, 'base64'))
+      }
+      await send('Input.insertText', { text: 'Privacy mode' })
+      await wait("document.querySelector('.kb-item.cursor .kb-name')?.textContent === 'Privacy mode'")
+      await evalPage("document.querySelector('.kb-item.cursor').click()")
+      await wait(`document.activeElement.matches('[aria-label="Privacy mode"]')`)
+      assert.equal(await evalPage("Boolean(document.querySelector('.drawer-open, .kb-palette'))"), false)
+    } finally {
+      await send('Emulation.clearDeviceMetricsOverride')
+    }
+  })
   await check('Needs you distinguishes questions and approvals without separate decision reads', async () => {
     assert.equal((await resetPreview('attention')).status, 200)
     const shot = async (name) => {
@@ -308,6 +425,7 @@ try {
     }
     try {
       await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 850, deviceScaleFactor: 1, mobile: false })
+      await evalPage("localStorage.setItem('openremote-prefs', JSON.stringify({ sidebar_search: 'inline' }))")
       decisionReads = 0
       await navigate('/', '#new')
       await wait("document.querySelectorAll('.sb-needs [data-chat-row]').length === 2")
@@ -350,6 +468,7 @@ try {
         el.scrollWidth <= el.clientWidth)`), true, 'the narrow sidebar keeps the content inside the row')
       await shot('narrow')
     } finally {
+      await evalPage("localStorage.removeItem('openremote-prefs')")
       await send('Emulation.clearDeviceMetricsOverride')
       await resetPreview('default')
     }
@@ -593,6 +712,13 @@ try {
       for (const id of ['desktop', 'laptop', 'workstation']) {
         assert.equal(await evalPage(`document.querySelector('[data-project-machine="${id}"]').innerText.match(/project chat/g)?.length`), 1)
       }
+      await evalPage("document.querySelector('.sb-search-launch').click()")
+      await wait(visible('.kb-palette'))
+      await send('Input.insertText', { text: 'Private chat should not appear' })
+      await wait(visible('.kb-empty'))
+      assert.equal(await evalPage("Boolean(document.querySelector('.kb-item.cursor'))"), false)
+      await evalPage("history.back(); void 0")
+      await wait("!document.querySelector('.kb-palette') && document.querySelector('.app-frame').classList.contains('drawer-open')")
       // The shortcut also has to seed a fresh composer, not just a mounted one.
       await evalPage("void document.querySelector('[data-chat-row=desktop]').click()")
       await wait(visible('[aria-label="Open the sidebar"]'))

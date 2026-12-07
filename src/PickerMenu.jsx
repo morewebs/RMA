@@ -32,6 +32,7 @@ export default function PickerMenu({
   renderTrailing,
   renderSubline, // a muted second line inside the item (efforts, paths)
   wide, // room for sublines without cramped trailing text
+  compact = false, // tighter row density and width (e.g. model selector)
   className, // surface-specific styling without a separate dropdown engine
   footer, // a pinned action row under the list; renders in the empty state too
   note, // one line under the search field, for a list the caller knows is stale
@@ -119,7 +120,7 @@ export default function PickerMenu({
         offsetTop: visual?.offsetTop ?? 0,
         offsetLeft: visual?.offsetLeft ?? 0,
       }
-      const heightLimit = Math.max(0, Math.min(actions ? 620 : 380, viewport.height - 16))
+      const heightLimit = Math.max(0, Math.min(actions ? 620 : compact ? 280 : 380, viewport.height - 16))
       el.style.maxHeight = `${heightLimit}px`
       if (actions && phone) {
         el.style.left = '0px'
@@ -233,7 +234,7 @@ export default function PickerMenu({
   const menu = (
     <div
       ref={panelRef}
-      className={`nc-menu${phone ? ' is-phone' : ''}${wide ? ' nc-menu--wide' : ''}${leaving ? ' is-out' : ''}${side === 'above' ? ' is-above' : ''}${actions ? ' ca-add-menu' : ''}${className ? ` ${className}` : ''}`}
+      className={`nc-menu${phone ? ' is-phone' : ''}${wide ? ' nc-menu--wide' : ''}${compact ? ' nc-menu--compact' : ''}${leaving ? ' is-out' : ''}${side === 'above' ? ' is-above' : ''}${actions ? ' ca-add-menu' : ''}${className ? ` ${className}` : ''}`}
       role={actions ? (phone ? 'dialog' : 'menu') : 'listbox'}
       aria-modal={actions && phone ? true : undefined}
       tabIndex={-1}
