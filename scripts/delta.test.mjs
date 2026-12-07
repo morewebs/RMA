@@ -81,7 +81,7 @@ test('a stable manifest carries the patch, the full package and the installer si
   assert.equal(m.platforms['windows-x86_64'].signature, 'sig-installer')
 })
 
-test('a nightly manifest names the rolling release for its delta files', () => {
+test('a nightly manifest names the dated release for its delta files', () => {
   const version = '0.5.1-nightly.202611130215'
   const m = updaterManifest({
     channel: 'nightly',
@@ -90,7 +90,7 @@ test('a nightly manifest names the rolling release for its delta files', () => {
     sigs: { 'OpenRemote-Nightly-Setup-x64.update.zst': 's' },
     delta: { ...delta, version, full: 'OpenRemote-Nightly-Setup-x64.update.zst', patch: null, from: null },
   })
-  assert.equal(m.delta.full.url, 'https://github.com/morewebs/OpenRemote/releases/download/nightly/OpenRemote-Nightly-Setup-x64.update.zst')
+  assert.equal(m.delta.full.url, 'https://github.com/morewebs/OpenRemote/releases/download/nightly-202611130215/OpenRemote-Nightly-Setup-x64.update.zst')
   assert.equal(m.delta.patch, undefined, 'no patch when the build made none')
   assert.equal(m.delta.from, undefined)
 })

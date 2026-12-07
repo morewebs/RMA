@@ -7,7 +7,8 @@
 #   stem        the release's installer name without .exe, e.g. OpenRemote-Setup-x64
 #   version     the version the installer announces, as the feed names it
 #   feed        the URL the channel's files are served from: the previous
-#               release's latest.json and <stem>.update.zst sit beside it
+#               release's latest.json and <stem>.update.zst sit beside it;
+#               empty if there is no previous release to use as a base
 #   raw-config  a full Tauri config with the NSIS installer uncompressed
 #               (scripts/delta.mjs uncompressed writes one)
 #   stage       the directory the files travel from to the publish job
@@ -57,7 +58,7 @@ fi
 # only.
 base=()
 from=""
-if curl -fsSL "$feed/latest.json" -o "$work/previous-latest.json" \
+if [ -n "$feed" ] && curl -fsSL "$feed/latest.json" -o "$work/previous-latest.json" \
   && curl -fsSL "$feed/$stem.update.zst" -o "$work/previous.update.zst"; then
   # The path goes in as an argument, not inside the script: a Windows path in
   # a quoted require() string would lose its backslashes.

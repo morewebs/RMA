@@ -1,8 +1,8 @@
 name: Nightly
 
-# The nightly channel. A build of main that passed CI is published as the
-# rolling `nightly` release, which the nightly app reads, and as a dated
-# `nightly-<stamp>` release; the newest 20 dated releases are kept. Windows
+# The nightly channel. A build of main that passed CI is published as a dated
+# `nightly-<stamp>` release. The app reads latest.json on the nightly-feed
+# branch; the newest 20 dated releases are kept. Windows
 # (NSIS), Linux (AppImage), and Android (signed APKs).
 #
 # It runs after CI, not beside it. workflow_run starts it when the CI run for
@@ -17,8 +17,8 @@ name: Nightly
 #
 # Nothing is published until all platforms have built. Their files travel to
 # the publish job as this run's artifacts, and only that job writes a release,
-# so a failed build leaves the last nightly in place. The rolling release keeps
-# its page and its URLs; its tag and its files move to the new build.
+# so a failed build leaves the last nightly in place. Only latest.json on the
+# feed branch changes; the release and its signed files stay at their dated URLs.
 #
 # The build steps follow release.yml: the sidecar staged with the release
 # profile, the pinned Rust toolchain and cache, and the Linux webkit packages.
@@ -134,7 +134,7 @@ jobs:
         run: |
           set -euo pipefail
           app=src-tauri/target/release/openremote-ui-desktop.exe
-          if ! grep -a -q 'releases/download/nightly/latest.json' "$app"; then
+          if ! grep -aFq 'https://raw.githubusercontent.com/morewebs/RMA/nightly-feed/latest.json' "$app"; then
             echo "::error::the app does not carry the nightly feed"
             exit 1
           fi
@@ -168,8 +168,16 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/delta.mjs uncompressed src-tauri/target/nightly-tauri.conf.json src-tauri/target/nightly-raw-tauri.conf.json
+          # The feed points to a dated release; the packed base lives beside
+          # that release's own manifest, not on the feed branch.
+          previous_base=""
+          if previous_version="$(curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/nightly-feed/latest.json" |
+            node -pe 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).version')" &&
+            [[ "$previous_version" =~ -nightly\.([0-9]{12})$ ]]; then
+            previous_base="https://github.com/${GITHUB_REPOSITORY}/releases/download/nightly-${BASH_REMATCH[1]}"
+          fi
           scripts/make-update-delta.sh OpenRemote-Nightly-Setup-x64 "$VERSION" \
-            "https://github.com/${GITHUB_REPOSITORY}/releases/download/nightly" \
+            "$previous_base" \
             src-tauri/target/nightly-raw-tauri.conf.json staged
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -225,7 +233,7 @@ jobs:
         run: |
           set -euo pipefail
           app=src-tauri/target/release/openremote-ui-desktop
-          if ! grep -a -q 'releases/download/nightly/latest.json' "$app"; then
+          if ! grep -aFq 'https://raw.githubusercontent.com/morewebs/RMA/nightly-feed/latest.json' "$app"; then
             echo "::error::the app does not carry the nightly feed"
             exit 1
           fi
@@ -436,7 +444,7 @@ jobs:
             fi
           } > nightly-notes.md
           cat nightly-notes.md
-      - name: publish the dated and rolling releases
+      - name: publish the dated release and advance the nightly feed
         run: bash scripts/publish-nightly.sh
       # The dated releases are kept to the newest 20 by stamp. The stamp is
       # fixed-width, so a reverse string sort is newest first. Only names of

@@ -19,7 +19,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
 const readRepoJson = (path) => JSON.parse(readFileSync(join(root, path), 'utf8'))
 
-const NIGHTLY_FEED = 'https://github.com/morewebs/OpenRemote/releases/download/nightly/latest.json'
+const NIGHTLY_FEED = 'https://raw.githubusercontent.com/morewebs/RMA/nightly-feed/latest.json'
 const DATE = new Date('2026-11-13T02:15:00Z')
 
 test('the stamp is the UTC minute', () => {
@@ -161,6 +161,15 @@ test('the nightly config takes the overlay identity, the nightly version and the
 test('the overlay on disk never carries a version, since the build sets it', () => {
   const overlay = readRepoJson('src-tauri/tauri.nightly.conf.json')
   assert.equal('version' in overlay, false)
+})
+
+test('desktop nightly builds and the Android updater check the same feed', () => {
+  const read = (path) => readFileSync(join(root, path), 'utf8')
+  const android = read('src-tauri/gen/android/app/src/main/java/space/moreweb/openremote/NightlyUpdatePlugin.kt')
+  const workflow = read('.github/workflows/nightly.yml')
+  assert.ok(android.includes(`NIGHTLY_FEED = "${NIGHTLY_FEED}"`))
+  assert.ok(android.includes('download(NIGHTLY_FEED)'))
+  assert.equal(workflow.split(`grep -aFq '${NIGHTLY_FEED}'`).length - 1, 2)
 })
 
 test('a nightly config that shares the stable identity or feed is refused', () => {

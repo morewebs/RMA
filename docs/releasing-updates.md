@@ -63,14 +63,18 @@ their wiring. No signed stable or nightly release has gone through it end to end
 
 | | stable | nightly |
 |---|---|---|
-| feed (`latest.json`) | `https://github.com/morewebs/OpenRemote/releases/latest/download/latest.json` | `https://github.com/morewebs/OpenRemote/releases/download/nightly/latest.json` |
-| Windows installer | `.../releases/latest/download/OpenRemote-Setup-x64.exe` | `.../releases/download/nightly/OpenRemote-Nightly-Setup-x64.exe` |
-| Linux AppImage | `.../releases/latest/download/OpenRemote-x86_64.AppImage` | `.../releases/download/nightly/OpenRemote-Nightly-x86_64.AppImage` |
-| release page (the badge opens it) | `.../releases/tag/vX.Y.Z` | `.../releases/tag/nightly` |
+| feed (`latest.json`) | `https://github.com/morewebs/OpenRemote/releases/latest/download/latest.json` | `https://raw.githubusercontent.com/morewebs/RMA/nightly-feed/latest.json` |
+| Windows installer | `.../releases/latest/download/OpenRemote-Setup-x64.exe` | `.../releases/download/nightly-<stamp>/OpenRemote-Nightly-Setup-x64.exe` |
+| Linux AppImage | `.../releases/latest/download/OpenRemote-x86_64.AppImage` | `.../releases/download/nightly-<stamp>/OpenRemote-Nightly-x86_64.AppImage` |
+| release page (the badge opens it) | `.../releases/tag/vX.Y.Z` | `.../releases/tag/nightly-<stamp>` |
 
 The feed is the one endpoint in `src-tauri/tauri.conf.json` (stable) or
 `src-tauri/tauri.nightly.conf.json` (nightly). `latest.json` carries Tauri's
 fields plus `page`, which the plugin ignores.
+
+The nightly job updates the feed only after the dated prerelease is public.
+The stable feed is unchanged. Earlier nightlies that read the frozen `nightly`
+release must install a newer dated build once to switch feeds.
 
 ## Keys
 
@@ -102,7 +106,7 @@ to run without its key.
    builds and publishes, but its app says updates aren't switched on.
 3. Add the two `NIGHTLY_` secrets.
 4. Actions > Nightly > Run workflow, on `main`. Check that the run passes, that
-   the rolling `nightly` release holds both installers, their `.sig` files and
+   the dated `nightly-<stamp>` release holds both installers, their `.sig` files and
    `latest.json`, and that the feed URL above lists `windows-x86_64` and
    `linux-x86_64`.
 5. Install the nightly installer. After the next push to main passes CI, check
@@ -126,7 +130,7 @@ still builds and carries its signatures.
 `.github/workflows/nightly.yml` builds after CI passes on a push to `main`, and on
 a manual run from `main`. It builds the Windows installer (NSIS) and the Linux
 AppImage, signed with the nightly updater key. It also builds signed Android
-APKs for universal, ARM64 and ARMv7. Android checks the rolling feed in About
+APKs for universal, ARM64 and ARMv7. Android checks the nightly feed in About
 and downloads the universal APK from that version's dated release. It checks
 the package, version and signing certificate against the installed nightly
 before handing the APK to Android's installer. Android still requires user
@@ -138,11 +142,10 @@ is not shipped in stable or Play builds.
   `tauri.conf.json` with its patch number raised by one, and the stamp is the UTC
   build time as `YYYYMMDDHHmm`. For 0.5.0 at 02:15 UTC on 13 November 2026:
   `0.5.1-nightly.202611130215`.
-- The rolling `nightly` release is re-pointed to the built commit, and its
-  installers and `latest.json` are replaced.
-- Each build is also a dated release, `nightly-<stamp>`. The newest 20 are kept;
+- Each build is a dated release, `nightly-<stamp>`. The newest 20 are kept;
   older ones are deleted with their tags.
-- Both are prereleases, so no nightly ever becomes `releases/latest`.
+- The job copies the manifest to the `nightly-feed` branch after publication.
+- Dated nightlies are prereleases and never become `releases/latest`.
 - A failed build publishes nothing, so the last nightly stays up.
 
 ## Proving it

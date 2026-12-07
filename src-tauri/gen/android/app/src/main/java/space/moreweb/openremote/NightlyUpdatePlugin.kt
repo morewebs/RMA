@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
 
 private const val NIGHTLY_PACKAGE = "space.moreweb.openremote.nightly"
+private const val NIGHTLY_FEED = "https://raw.githubusercontent.com/morewebs/RMA/nightly-feed/latest.json"
 private const val DOWNLOADS = "https://github.com/morewebs/OpenRemote/releases/download"
 private const val APK_NAME = "OpenRemote-Nightly-universal.apk"
 private const val MAX_APK_SIZE = 256L * 1024 * 1024
@@ -81,7 +82,7 @@ class NightlyUpdatePlugin(private val activity: Activity) : Plugin(activity) {
     Thread {
       try {
         val current = PackageInfoCompat.getLongVersionCode(installed())
-        val version = download("$DOWNLOADS/nightly/latest.json") { input ->
+        val version = download(NIGHTLY_FEED) { input ->
           JSONObject(input.reader(Charsets.UTF_8).readText()).getString("version")
         }
         val latest = NightlyApk.parse(version)

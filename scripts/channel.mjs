@@ -26,10 +26,9 @@ import { fileURLToPath } from 'node:url'
 const STABLE_CONFIG = fileURLToPath(new URL('../src-tauri/tauri.conf.json', import.meta.url))
 const NIGHTLY_OVERLAY = fileURLToPath(new URL('../src-tauri/tauri.nightly.conf.json', import.meta.url))
 
-// The feed a nightly reads: this repository's rolling nightly release, and
-// nothing else. A nightly that named the stable feed would be offered stable
-// builds.
-const NIGHTLY_FEED = /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\/nightly\/latest\.json$/
+// A nightly never reads the stable feed. The nightly-feed branch points to
+// immutable, dated releases without having to replace their assets.
+const NIGHTLY_FEED = 'https://raw.githubusercontent.com/morewebs/RMA/nightly-feed/latest.json'
 
 const PLAIN_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const NIGHTLY_VERSION =
@@ -97,8 +96,8 @@ export function nightlyConfig({ base, overlay, version }) {
     throw new Error('the nightly product name must differ from the stable one')
   }
   const feeds = merged.plugins?.updater?.endpoints ?? []
-  if (feeds.length === 0 || !feeds.every((url) => NIGHTLY_FEED.test(url))) {
-    throw new Error('every nightly updater endpoint must be the nightly feed (releases/download/nightly/latest.json)')
+  if (feeds.length !== 1 || feeds[0] !== NIGHTLY_FEED) {
+    throw new Error(`the only nightly updater endpoint must be the nightly feed (${NIGHTLY_FEED})`)
   }
   return {
     ...merged,

@@ -139,23 +139,20 @@ branch.
 ## Nightly
 
 Built by `.github/workflows/nightly.yml` after CI passes on a push to `main`.
-Nightlies ship a Windows NSIS installer, a Linux AppImage and signed Android APKs.
-
-```
-https://github.com/morewebs/OpenRemote/releases/download/nightly/OpenRemote-Nightly-Setup-x64.exe
-https://github.com/morewebs/OpenRemote/releases/download/nightly/OpenRemote-Nightly-x86_64.AppImage
-https://github.com/morewebs/OpenRemote/releases/download/nightly/OpenRemote-Nightly-universal.apk
-https://github.com/morewebs/OpenRemote/releases/download/nightly/OpenRemote-Nightly-arm64.apk
-https://github.com/morewebs/OpenRemote/releases/download/nightly/OpenRemote-Nightly-armv7.apk
-```
+For a fresh install, open the newest `nightly-<stamp>` on the
+[releases page](https://github.com/morewebs/RMA/releases). Its assets include
+the Windows NSIS installer, Linux AppImage and signed Android APKs. If you
+installed a nightly that still checks the old `nightly` release, install a
+newer dated build over it once to switch to the new update feed.
 
 - The version is `<base>-nightly.<stamp>`, described in `docs/releasing-updates.md`.
   The app reports that version, so each build names itself.
-- One rolling release at the tag `nightly`. Its tag moves to the built commit and
-  its installers and `latest.json` are replaced, so its URLs never change while
-  the binaries follow `main`.
-- Every build is also a dated release, `nightly-<stamp>`. The newest 20 are kept,
-  and older ones are deleted with their tags.
+- The publisher stages all installers and `latest.json` in the dated draft,
+  then publishes it. The newest 20 dated releases are kept; older ones are
+  deleted with their tags.
+- Once the release is public, the publisher copies its manifest to the
+  `nightly-feed` branch. This keeps the feed URL fixed while the release assets
+  stay immutable. The old `nightly` release is frozen and no longer receives updates.
 - **Always a prerelease.** That keeps `releases/latest`, and with it the site's
   download buttons, on the stable channel.
 - A failed build publishes nothing, so the last nightly stays up.

@@ -219,18 +219,15 @@ an old process is still alive; find it before re-running).
   `npm test` runs before the build. Then the sidecar is staged, `npx tauri
   build`, `gh release create` with the notes from `release-notes/<tag>.md`.
   Nightly builds are their own workflow, `.github/workflows/nightly.yml`:
-  they run when CI passes on the default branch and publish the dated
-  `nightly-<stamp>` release and the rolling `nightly` pre-release. A manual
-  `release.yml` run stays build-only. Every stable release carries the eight
+  they run when CI passes on the default branch, publish a dated
+  `nightly-<stamp>` prerelease, then advance `latest.json` on `nightly-feed`.
+  A manual `release.yml` run stays build-only. Every stable release carries the eight
   version-free asset names (`OpenRemote-Setup-x64.exe`, `-Setup-x64.msi`,
   `-x86_64.AppImage`, `-amd64.deb`, `-universal.dmg`, `-universal.apk`,
   `-arm64.apk`, `-armv7.apk`) so
-  `releases/latest/download/<name>` is the stable channel. The nightly
-  channel uses `OpenRemote-Nightly-Setup-x64.exe` and
-  `OpenRemote-Nightly-x86_64.AppImage` under `releases/download/nightly/`.
-  The Android APK is the one that also ships under its versioned name beside
-  them. `docs/release-channels.md` has the details and the nightly's
-  retention rule. The Linux job also uploads the
+  `releases/latest/download/<name>` is the stable channel. Nightly installers
+  are attached to their dated prerelease. For feed migration and retention, see
+  `docs/release-channels.md`. The Linux job also uploads the
   machine installer's download: `openremote-daemon-linux-x86_64` plus
   `SHA256SUMS`, cross-built with zig pinned to glibc 2.28 (a runner
   build links a glibc old servers don't have; install.sh verifies the
@@ -243,7 +240,7 @@ an old process is still alive; find it before re-running).
   `tauri.conf.json` for stable, in `tauri.nightly.conf.json` for nightly) and
   looks at its own feed on launch and every 2 hours:
   `releases/latest/download/latest.json` for stable,
-  `releases/download/nightly/latest.json` for nightly. The private keys live
+  `latest.json` on the `nightly-feed` branch for nightly. The private keys live
   only in the repo's secrets. Windows fetches the update in the background (a
   signed patch when the app has its base, else a packed full installer, else the
   release's own installer) and installs it when the user confirms; Linux only links to the

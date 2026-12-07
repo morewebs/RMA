@@ -6,9 +6,8 @@
 // - stable: the release workflow's `publish` job runs it for a vX.Y.Z tag and
 //   ships latest.json in the same release, so `releases/latest/download/latest.json`
 //   (the endpoint in tauri.conf.json) always describes the release it sits in.
-// - nightly: .github/workflows/nightly.yml runs it for the rolling `nightly`
-//   release, whose feed is releases/download/nightly/latest.json (the endpoint
-//   in tauri.nightly.conf.json).
+// - nightly: .github/workflows/nightly.yml attaches it to the dated release,
+//   then copies it to the nightly-feed branch that the app reads.
 //
 // Usage:
 //   node scripts/updater-manifest.mjs <tag> <owner/repo> <sig-dir>
@@ -44,7 +43,7 @@ const OWNER_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 
 /// The manifest for one release, from `sigs` ({ asset name: signature text }).
 /// Stable: `tag` is vX.Y.Z. Nightly: `channel: 'nightly'` and `version` is the
-/// nightly version string, and the release is the rolling `nightly` one.
+/// nightly version string, which supplies the dated release's tag.
 /// `delta` is the delta.json the release's build wrote (see scripts/delta.mjs),
 /// when it made one. Throws on anything that would make a manifest point
 /// somewhere else.
@@ -59,10 +58,8 @@ export function updaterManifest({ channel = 'stable', tag, version, repo, sigs, 
     release = tag
     shownVersion = v
   } else if (channel === 'nightly') {
-    // A nightly is the rolling release, and its version is the one the build
-    // stamped. The version is checked, so a malformed one never reaches a feed.
-    parseNightlyVersion(version)
-    release = 'nightly'
+    const { stamp } = parseNightlyVersion(version)
+    release = `nightly-${stamp}`
     shownVersion = version
   } else {
     throw new Error(`unknown channel: ${channel}`)

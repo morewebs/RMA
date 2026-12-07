@@ -45,7 +45,7 @@ test('a stable manifest refuses any tag that is not vX.Y.Z', () => {
   }
 })
 
-test('a nightly manifest names the rolling release and its own assets only', () => {
+test('a nightly manifest names the dated release and its own assets only', () => {
   const m = updaterManifest({
     channel: 'nightly',
     version: NIGHTLY,
@@ -63,10 +63,10 @@ test('a nightly manifest names the rolling release and its own assets only', () 
   assert.deepEqual(Object.keys(m.platforms).sort(), ['linux-x86_64', 'windows-x86_64'])
   assert.deepEqual(m.platforms['windows-x86_64'], {
     signature: 'sig-win',
-    url: 'https://github.com/morewebs/OpenRemote/releases/download/nightly/OpenRemote-Nightly-Setup-x64.exe',
+    url: 'https://github.com/morewebs/OpenRemote/releases/download/nightly-202611130215/OpenRemote-Nightly-Setup-x64.exe',
   })
-  assert.equal(m.platforms['linux-x86_64'].url, 'https://github.com/morewebs/OpenRemote/releases/download/nightly/OpenRemote-Nightly-x86_64.AppImage')
-  assert.equal(m.page, 'https://github.com/morewebs/OpenRemote/releases/tag/nightly')
+  assert.equal(m.platforms['linux-x86_64'].url, 'https://github.com/morewebs/OpenRemote/releases/download/nightly-202611130215/OpenRemote-Nightly-x86_64.AppImage')
+  assert.equal(m.page, 'https://github.com/morewebs/OpenRemote/releases/tag/nightly-202611130215')
 })
 
 test('a nightly manifest refuses a version that is not a nightly version', () => {

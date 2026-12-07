@@ -39,9 +39,11 @@ done
 test -s latest.json
 
 ensure_release() {
-  gh release view "$1" --json isDraft --jq .isDraft 2>/dev/null ||
+  if ! gh release view "$1" --json isDraft --jq .isDraft 2>/dev/null; then
     gh release create "$1" --target "$SHA" --draft --prerelease \
-      --title "$title" --notes-file nightly-notes.md >&2
+      --title "$title" --notes-file nightly-notes.md >&2 || return
+    echo true
+  fi
 }
 
 upload_installers() {
@@ -53,31 +55,49 @@ upload_installers() {
 
 dated="nightly-$STAMP"
 title="OpenRemote nightly $VERSION"
-# Keep the dated release private until every installer is present. A failed
-# publish can resume the same draft, or skip a dated release already published.
+check_manifest() {
+  node -e 'if (require("./latest.json").version !== process.env.VERSION) throw Error("Nightly manifest version mismatch")'
+}
+
+# A published release and its assets may be immutable. Complete the draft first;
+# on rerun, read its original manifest rather than promote rebuilt signatures.
 dated_draft="$(retry ensure_release "$dated")"
-if [[ "$dated_draft" != false ]]; then
+if [[ "$dated_draft" == false ]]; then
+  retry gh release download "$dated" --pattern latest.json --clobber
+else
+  check_manifest
   upload_installers "$dated"
+  retry gh release upload "$dated" --clobber latest.json
   retry gh release edit "$dated" --draft=false
 fi
+check_manifest
 
-retry ensure_release nightly > /dev/null
-rolling_title="$(retry gh release view nightly --json name --jq .name)"
-if [[ "$rolling_title" =~ -nightly\.([0-9]{12})$ ]] && [[ "${BASH_REMATCH[1]}" > "$STAMP" ]]; then
-  echo "Leaving newer rolling release in place: $rolling_title"
-  exit 0
-fi
-upload_installers nightly
-# Publish the feed after the files it names.
-retry gh release upload nightly --clobber latest.json
-retry gh release edit nightly --title "$title" --notes-file nightly-notes.md --prerelease --draft=false
-retry gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/nightly" \
-  -f sha="$SHA" -F force=true > /dev/null
-
-keep=" ${installers[*]} latest.json "
-rolling_assets="$(retry gh release view nightly --json assets --jq '.assets[].name')"
-while IFS= read -r name; do
-  if [ -n "$name" ] && [[ "$keep" != *" $name "* ]]; then
-    retry gh release delete-asset nightly "$name" --yes
+# Update only the feed branch, never a published release. A read of the exact
+# current blob yields both its version and the SHA GitHub uses for the write.
+repo="repos/$GITHUB_REPOSITORY"
+branch=nightly-feed
+ref="refs/heads/$branch"
+publish_feed() {
+  local existing feed_sha previous content
+  local -a old=()
+  existing="$(gh api "$repo/git/matching-refs/heads/$branch" --jq '.[] | select(.ref == "refs/heads/nightly-feed") | .ref')" || return
+  if [[ "$existing" != "$ref" ]]; then
+    gh api --method POST "$repo/git/refs" -f ref="$ref" -f sha="$SHA" > /dev/null || return
   fi
-done <<< "$rolling_assets"
+  feed_sha="$(gh api "$repo/contents?ref=$branch" --jq '.[] | select(.name == "latest.json") | .sha')" || return
+  if [[ -n "$feed_sha" ]]; then
+    previous="$(gh api "$repo/git/blobs/$feed_sha" --jq .content |
+      node -pe 'JSON.parse(Buffer.from(require("node:fs").readFileSync(0, "utf8"), "base64")).version')" || return
+    if [[ "$previous" =~ -nightly\.([0-9]{12})$ ]] && [[ ! "${BASH_REMATCH[1]}" < "$STAMP" ]]; then
+      echo "Leaving current nightly feed in place: $previous"
+      return 0
+    fi
+    old=(-f sha="$feed_sha")
+  fi
+  content="$(node -pe 'require("node:fs").readFileSync("latest.json").toString("base64")')" || return
+  gh api --method PUT "$repo/contents/latest.json" -f branch="$branch" \
+    -f message="Publish OpenRemote nightly $VERSION feed" -f content="$content" \
+    "${old[@]}" > /dev/null
+}
+
+retry publish_feed

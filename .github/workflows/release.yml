@@ -24,7 +24,7 @@ name: Release
 # release, so `releases/latest/download/<name>` follows it, and the desktop
 # app reads `latest.json` from there (the endpoint in tauri.conf.json). The
 # nightly channel is .github/workflows/nightly.yml, with its own identity,
-# feed and rolling release. Nothing here publishes to it.
+# feed and dated prereleases. Nothing here publishes to it.
 #
 # Every published release carries version-free names beside the versioned
 # assets (OpenRemote-Setup-x64.exe, -x64.msi, -x86_64.AppImage,
