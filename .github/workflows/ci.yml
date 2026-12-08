@@ -49,6 +49,7 @@ jobs:
           node-version: lts/*
           cache: npm
       - run: npm ci
+      - run: npm run lint
       - run: npm test
       - name: the workspace survives daemon and React faults
         if: runner.os == 'Linux'
@@ -67,6 +68,7 @@ jobs:
         if: runner.os == 'Linux'
         run: node scripts/check-tab-acl.mjs --self-test
       - run: npm run build
+      - run: npm run build:web
 
   daemon:
     name: daemon (${{ matrix.os }})
@@ -109,6 +111,8 @@ jobs:
       # those tests print "skipped:" and pass. The text-tools one needs the
       # wasm32-unknown-unknown target, which this job installs above.
       - run: cargo build -p fixture-agent --locked
+      - name: runtime MCP prompt token budget
+        run: cargo test --locked -p openremote-daemon --lib what_a_chat_pays -- --nocapture
       - run: cargo test --locked
 
   # The SSH example plugin is its own crate (examples/plugins/ssh/program,
@@ -155,7 +159,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # The shell crate links GTK/WebKit on Linux; the runner image
@@ -222,3 +226,16 @@ jobs:
         with:
           workspaces: daemon
       - run: cargo check --locked --all-targets
+
+  security:
+    name: security audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - name: audit production npm dependencies
+        run: npm audit --omit=dev --audit-level=high

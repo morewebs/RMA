@@ -11,12 +11,15 @@
     "preview": "vite preview",
     "build:web": "vite build --config vite.web.config.js",
     "preview:web": "vite preview --config vite.web.config.js --port 5177 --strictPort",
-    "test": "node --test \"src/**/*.test.js\" \"npm/**/*.test.mjs\" \"scripts/**/*.test.mjs\"",
+    "test": "node --test \"src/**/*.test.js\" \"npm/**/*.test.mjs\" \"scripts/**/*.test.mjs\" \"packages/**/*.test.mjs\"",
+    "lint": "biome lint src scripts npm packages",
+    "verify": "node scripts/verify.mjs",
     "daemon": "node scripts/sync-daemon.mjs",
     "tauri": "tauri",
     "tauri:dev": "node scripts/dev-app.mjs"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@fontsource/geist-mono": "^5.3.0",
     "@fontsource/geist-sans": "^5.3.0",
     "@fontsource/inter": "^5.3.0",

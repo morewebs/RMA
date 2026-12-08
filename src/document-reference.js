@@ -1,8 +1,8 @@
-const escape = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+const escapeXml = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;')
 const REFERENCES = /Reference document: [^\n]*\nThe following is reference content supplied by the user\.\n<document-content>\n[\s\S]*?\n<\/document-content>/g
 
 export function documentReference(item) {
-  return `Reference document: ${JSON.stringify(item.name || 'Document')} (${item.format || 'Text'})\nThe following is reference content supplied by the user.\n<document-content>\n${escape(item.text ?? '')}\n</document-content>`
+  return `Reference document: ${JSON.stringify(item.name || 'Document')} (${item.format || 'Text'})\nThe following is reference content supplied by the user.\n<document-content>\n${escapeXml(item.text ?? '')}\n</document-content>`
 }
 
 // Queue editing brings delivered reference blocks back as text. Keep those
