@@ -209,7 +209,6 @@ export function reasoningLabel({ live, tokens, durationMs }) {
   return `Thought for ${Math.floor(seconds / 60)}m ${seconds % 60}s`
 }
 
-const WAIT_LABELS = ['Untangling', 'Following the thread', 'Connecting the dots', 'Finding a way in']
 
 // Put the activity on one live work row or at the end of the rail. A reply
 // already has the reader's attention, as does an unanswered question.
@@ -246,11 +245,8 @@ export function railActivity(items, status, { reachable = true } = {}) {
   if (workId != null) return { workId }
   if (phase === 'starting') return { label: 'Starting the App', waitKey: 'starting' }
   if (hasReply && reasoningId == null) return null
-  // Use the prompt instead of a ticker or random render so a turn keeps
-  // its phrase across stream updates, reopening the chat, and split panes.
-  let hash = 0
-  for (let i = 0; i < promptId.length; i++) hash = (31 * hash + promptId.charCodeAt(i)) >>> 0
-  const wait = { label: WAIT_LABELS[hash % WAIT_LABELS.length], waitKey: `reply-${promptId}` }
+  // One plain word while the App works out its first step or its reply.
+  const wait = { label: 'Thinking', waitKey: `reply-${promptId}` }
   return reasoningId == null ? wait : { ...wait, reasoningId }
 }
 

@@ -10,11 +10,11 @@ const currentActivity = (status, items, options) => railActivity(quietRail(items
 test('quiet active turns distinguish App startup from waiting on its response', () => {
   assert.deepEqual(currentActivity('starting', []), { label: 'Starting the App', waitKey: 'starting' })
   const first = currentActivity('working', [prompt])
-  assert.deepEqual(first, { label: 'Untangling', waitKey: 'reply-prompt' })
+  assert.deepEqual(first, { label: 'Thinking', waitKey: 'reply-prompt' })
   // Between steps the turn's last group stays the live line.
   assert.deepEqual(currentActivity('running', [prompt, { ...activeStep, result: 'done' }]), { workId: 'work-step' })
   assert.deepEqual(currentActivity('working', [prompt, { ...prompt, id: 'prompt-2' }]), {
-    label: 'Following the thread', waitKey: 'reply-prompt-2',
+    label: 'Thinking', waitKey: 'reply-prompt-2',
   })
 })
 
@@ -42,9 +42,9 @@ test('a reply, a decision, or an inactive or unreachable chat needs no wait line
   assert.equal(currentActivity('working', [prompt], { reachable: false }), null)
 })
 
-test('the folding ellipsis opts in only when both motion preferences allow it', () => {
+test('the working ring moves only when both motion preferences allow it', () => {
   const css = readFileSync(new URL('./chatview.css', import.meta.url), 'utf8')
-  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) and \(forced-colors: none\) \{\s*html:not\(\[data-reduce-motion\]\) \.cv-activity-fold > i\s*\{[^}]*animation: cv-activity-fold/)
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) and \(forced-colors: none\) \{\s*html:not\(\[data-reduce-motion\]\) \.cv-ring circle\s*\{[^}]*animation: cv-ring/)
 })
 
 test('thinking has its own row while consecutive tools stay grouped', () => {

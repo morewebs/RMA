@@ -216,15 +216,22 @@ function MarkdownBody({ text, live = false, className, tail = '', messageId }) {
     dangerouslySetInnerHTML={{ __html: html + tail }} />
 }
 
-function ActivityFold() {
-  return <span className="cv-activity-fold" aria-hidden="true"><i /><i /><i /></span>
+const RING = [[16, 4], [24.5, 7.5], [28, 16], [24.5, 24.5], [16, 28], [7.5, 24.5], [4, 16], [7.5, 7.5]]
+
+/// The agent is working: a ring of dots that light up in turn.
+function WorkingRing() {
+  return (
+    <svg className="cv-ring" viewBox="0 0 32 32" aria-hidden="true">
+      {RING.map(([cx, cy]) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="2" />)}
+    </svg>
+  )
 }
 
 function ChatWait({ label }) {
   return (
     <p className="cv-node cv-activity-note" role="status">
+      <WorkingRing />
       {label}
-      <ActivityFold />
     </p>
   )
 }
@@ -354,7 +361,7 @@ function WorkCluster({ items, active, chat }) {
     <div className={`cv-node cv-work${active ? ' is-live' : ''}`}>
       <button type="button" className="cv-work-head" aria-expanded={open} aria-controls={open ? id : undefined}
         onClick={() => setOpen(!open)}>
-        {active && <ActivityFold />}
+        {active && <WorkingRing />}
         <SwapText text={words} />
         {active && <Elapsed since={Math.min(since, Date.now())} />}
         <Caret className="cv-work-caret" size={12} aria-hidden="true" />

@@ -75,9 +75,12 @@
 }
 
 .cv-activity-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--text-2);
-  font-size: 13px;
-  line-height: 24px;
+  font-size: 14px;
+  line-height: 30px;
 }
 
 .cv-activity-step {
@@ -86,64 +89,38 @@
   overflow-wrap: anywhere;
 }
 
-/* The ellipsis folds into the same caret that follows the live reply.
-   Each piece exits into the next slot. The pieces are identical, so the
-   loop can restart without making them trace their path backwards. */
-.cv-activity-fold {
-  position: relative;
-  display: inline-block;
-  width: 16px;
-  height: 12px;
-  margin-left: 5px;
-  vertical-align: -1px;
-  color: var(--green);
+/* The agent is working: eight dots round a ring, each swelling and
+   brightening in turn. Still (all dots half lit) under either reduced
+   motion setting. */
+.cv-ring {
+  flex: none;
+  width: 22px;
+  height: 22px;
 }
 
-.cv-activity-fold > i {
-  position: absolute;
-  bottom: 0;
-  width: 4px;
-  height: 4px;
-  border-radius: 0.75px;
-  background: currentColor;
-}
-
-.cv-activity-fold > i:nth-child(1) {
-  left: 0;
-  --cv-fold-in: translate(2px, -6px);
-  --cv-fold-to: translate(6px, -8px);
-  --cv-fold-out: translate(6px, -5px);
-  --cv-fold-next: translateX(6px);
-}
-
-.cv-activity-fold > i:nth-child(2) {
-  left: 6px;
-  --cv-fold-in: translate(1px, -2px);
-  --cv-fold-to: translateY(-4px);
-  --cv-fold-out: translate(5px, -3px);
-  --cv-fold-next: translateX(6px);
-}
-
-.cv-activity-fold > i:nth-child(3) {
-  left: 12px;
-  --cv-fold-in: translate(-3px, 1px);
-  --cv-fold-to: translateX(-6px);
-  --cv-fold-out: translate(-9px, 2px);
-  --cv-fold-next: translateX(-12px);
+.cv-ring circle {
+  fill: #c5b6ff;
+  opacity: 0.55;
+  r: 1.9;
 }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  html:not([data-reduce-motion]) .cv-activity-fold > i {
-    animation: cv-activity-fold 1.65s cubic-bezier(0.3, 0.8, 0.3, 1) infinite;
+  html:not([data-reduce-motion]) .cv-ring circle {
+    animation: cv-ring 1.5s ease-in-out infinite;
   }
 }
 
-@keyframes cv-activity-fold {
-  0%, 12% { transform: none; }
-  28% { transform: var(--cv-fold-in); }
-  45%, 56% { transform: var(--cv-fold-to); }
-  74% { transform: var(--cv-fold-out); }
-  92%, 100% { transform: var(--cv-fold-next); }
+.cv-ring circle:nth-child(2) { animation-delay: -1.3125s; }
+.cv-ring circle:nth-child(3) { animation-delay: -1.125s; }
+.cv-ring circle:nth-child(4) { animation-delay: -0.9375s; }
+.cv-ring circle:nth-child(5) { animation-delay: -0.75s; }
+.cv-ring circle:nth-child(6) { animation-delay: -0.5625s; }
+.cv-ring circle:nth-child(7) { animation-delay: -0.375s; }
+.cv-ring circle:nth-child(8) { animation-delay: -0.1875s; }
+
+@keyframes cv-ring {
+  0%, 100% { opacity: 0.15; r: 1.5; }
+  45% { opacity: 1; r: 2.3; }
 }
 
 .cv-agent {
@@ -982,7 +959,7 @@ html[data-reduce-motion] .cv-stop-group > .cv-run-button {
 }
 
 @media (forced-colors: active) {
-  .cv-activity-fold > i,
+  .cv-ring circle { fill: CanvasText; }
   .cv-caret {
     background: CanvasText;
     forced-color-adjust: none;
@@ -1500,6 +1477,7 @@ html[data-reduce-motion] .cv-user-action {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   max-width: 100%;
   min-height: 30px;
   padding: 2px 0;
@@ -1518,7 +1496,6 @@ html[data-reduce-motion] .cv-user-action {
 .cv-work-head:focus-visible,
 .cv-work-head[aria-expanded="true"] { color: var(--text-1); }
 
-.cv-work-head .cv-activity-fold { margin-left: 0; flex: none; }
 
 /* The words' box is what the swap shrinks and wipes; the words inside
    shrink toward their left edge. Long words end in an ellipsis. */
