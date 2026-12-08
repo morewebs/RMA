@@ -22,18 +22,45 @@ export function toolLabel(tool) {
   return browserTool(tool.name, tool.input).label
 }
 
-/// Project the transcript for reading without changing the stored items.
-/// A prompt, decision, note, or attachment always keeps its own place.
-export function quietRail(items, { status, lastIdlePromptId } = {}) {
-  // Claude records both a permission callback and its tool call. Only
-  // hide the raw tool when the same turn has the actual question card.
+// Claude records both a permission callback and its tool call. Only
+// hide the raw tool when the same turn has the actual question card.
+function withoutQuestionCalls(items) {
   const questionCalls = new Set(items.filter((item) =>
     item.kind === 'decision' && item.toolName === 'AskUserQuestion' && chatQuestion(item),
   ).map((item) => `${item.turn}|${JSON.stringify(item.input)}`))
-  if (questionCalls.size) {
-    items = items.filter((item) => item.kind !== 'tool' || item.name !== 'AskUserQuestion'
-      || !questionCalls.has(`${item.turn}|${JSON.stringify(item.input)}`))
+  if (!questionCalls.size) return items
+  return items.filter((item) => item.kind !== 'tool' || item.name !== 'AskUserQuestion'
+    || !questionCalls.has(`${item.turn}|${JSON.stringify(item.input)}`))
+}
+
+/// The conversation as the chat view shows it. Everything the agent says
+/// stays in the thread; only its work folds. A run of tool calls, with the
+/// thinking between them, becomes one work group that reads as a sentence
+/// ("Read chatview.css, ran 2 commands") and opens to one row per step.
+/// Thinking with no tool beside it keeps its own row.
+export function workRail(items) {
+  const out = []
+  let run = []
+  const flush = () => {
+    if (run.some((item) => item.kind === 'tool')) out.push({ kind: 'work', id: `work-${run[0].id}`, items: run })
+    else out.push(...run)
+    run = []
   }
+  for (const item of withoutQuestionCalls(items)) {
+    if (item.kind === 'tool' || item.kind === 'reasoning' || item.kind === 'reasoning-stream') run.push(item)
+    else {
+      flush()
+      out.push(item)
+    }
+  }
+  flush()
+  return out
+}
+
+/// Project the transcript for reading without changing the stored items.
+/// A prompt, decision, note, or attachment always keeps its own place.
+export function quietRail(items, { status, lastIdlePromptId } = {}) {
+  items = withoutQuestionCalls(items)
   if (status == null) return groupTools(items)
   const out = []
   let segment = []
@@ -167,7 +194,8 @@ export function workStep(item) {
 }
 
 export function workIsLive(items, running) {
-  return running && items.some((item) => item.kind === 'tool' && item.result == null)
+  return running && (items.some((item) => item.kind === 'tool' && item.result == null)
+    || items.at(-1)?.kind === 'reasoning-stream')
 }
 
 export function reasoningLabel({ live, tokens, durationMs }) {
@@ -208,7 +236,9 @@ export function railActivity(items, status, { reachable = true } = {}) {
     if (hasReply || reasoningId != null || workId != null) continue
     if (item.kind === 'work') {
       pastWork = true
-      if (workIsLive(item.items, true)) workId = item.id
+      // The last group of the turn stays the live line between its steps,
+      // the way a person keeps talking while they look for the next thing.
+      if (workIsLive(item.items, true) || i === items.length - 1) workId = item.id
     } else if (item.kind === 'reasoning-stream' && !pastWork) {
       reasoningId = item.id
     }

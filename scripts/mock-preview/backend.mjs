@@ -263,6 +263,44 @@ export function createMockBackend() {
           chat.title ||= body.text?.split('\n')[0]?.slice(0, 44) || 'New chat'
           addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'user', text: body.text || '[Attachment]', turn: chat.events.length } })
           status(chat, 'running')
+          // "demo work" plays a turn with steps, thinking and a sentence
+          // between them, so the live work line can be watched.
+          if (/^demo work\b/i.test(body.text ?? '')) {
+            const turn = chat.events.length
+            const say = (text) => ({ type: 'message.added', message: { id: randomUUID(), role: 'assistant', text, turn } })
+            const run = (name, input) => ({ type: 'tool.started', name, turn, input })
+            const done = (name, output, isError = false) => ({ type: 'tool.result', name, turn, output, is_error: isError })
+            const script = [
+              run('Bash', { command: 'git status --short', description: 'Check the working tree' }),
+              done('Bash', ' M src/ChatView.jsx'),
+              run('Read', { file_path: '/preview/openremote/src/ChatView.jsx' }),
+              done('Read', 'export default function ChatView() {}'),
+              { type: 'reasoning.delta', turn, text: 'The rail folds the replies. ' },
+              run('Grep', { pattern: 'workLabel' }),
+              done('Grep', 'src/quiet-rail.js:122'),
+              say('The rail folds the agent\'s own replies away. I\'m checking which tests pin that next.'),
+              run('Bash', { command: 'npm test -- quiet-rail', description: 'Run the rail tests' }),
+              done('Bash', 'pass 19'),
+              run('Edit', { file_path: '/preview/openremote/src/quiet-rail.js', old_string: 'fold(items)', new_string: 'group(items)' }),
+              done('Edit', 'Updated successfully'),
+              run('Bash', { command: 'npm run build', description: 'Build the console' }),
+              done('Bash', 'error: missing export', true),
+              say('Done. The replies stay in the thread now; the build error is a missing export I will fix next.'),
+            ]
+            const next = (index) => {
+              const timer = setTimeout(() => {
+                timers.delete(timer)
+                if (!sessions.includes(chat) || chat.status !== 'running') return
+                if (index >= script.length) return status(chat, 'idle')
+                addEvent(chat, script[index])
+                next(index + 1)
+              }, script[index]?.type === 'tool.result' ? 1600 : 500)
+              timers.add(timer)
+            }
+            next(0)
+            chat.updated_at = Date.now()
+            return reply(res, chat)
+          }
           const timer = setTimeout(() => {
             timers.delete(timer)
             if (!sessions.includes(chat) || chat.status !== 'running') return

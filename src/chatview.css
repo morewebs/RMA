@@ -49,17 +49,20 @@
   gap: 13px;
 }
 
+/* The person's message is a plain rounded bubble. Its hover actions hang
+   below it, out of its box, so an action row that is not showing never
+   leaves the bubble tall and empty. */
 .cv-user {
+  position: relative;
   align-self: flex-end;
-  max-width: min(89%, 62ch);
-  margin-block: 18px 5px;
-  padding: 9px 13px;
-  border-inline-end: 2px solid var(--line);
-  border-radius: 7px 2px 2px 7px;
+  max-width: min(85%, 62ch);
+  margin-block: 18px 22px;
+  padding: 9px 14px;
+  border-radius: 14px;
   background: var(--cv-raised);
   color: var(--text-1);
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: 15px;
+  line-height: 1.55;
   white-space: pre-wrap;
 }
 
@@ -145,7 +148,7 @@
 
 .cv-agent {
   color: var(--text-1);
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.65;
 }
 
@@ -284,10 +287,10 @@
   letter-spacing: -0.01em;
 }
 
-.cv-agent .md-h1 { font-size: 15px; }
-.cv-agent .md-h2 { font-size: 14.5px; }
+.cv-agent .md-h1 { font-size: 17px; }
+.cv-agent .md-h2 { font-size: 16px; }
 .cv-agent .md-h3,
-.cv-agent .md-h4 { font-size: 14px; }
+.cv-agent .md-h4 { font-size: 15px; }
 
 .cv-agent .md-li {
   display: block;
@@ -1416,11 +1419,15 @@ html[data-reduce-motion] .ci-thumb {
 }
 
 .cv-user-actions {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 100%;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 6px;
+  padding-top: 3px;
+  white-space: nowrap;
   opacity: 0;
   transition: opacity 0.12s cubic-bezier(0.2, 0, 0, 1);
 }
@@ -1486,3 +1493,132 @@ html[data-reduce-motion] .cv-user-action {
   outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
 }
+
+/* ── the agent's work: one line per run of steps ── */
+
+.cv-work-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: start;
+  cursor: pointer;
+}
+
+.cv-work-head:hover,
+.cv-work-head:focus-visible,
+.cv-work-head[aria-expanded="true"] { color: var(--text-1); }
+
+.cv-work-head .cv-activity-fold { margin-left: 0; flex: none; }
+
+/* The words' box is what the swap shrinks and wipes; the words inside
+   shrink toward their left edge. Long words end in an ellipsis. */
+.cv-swap {
+  display: inline-block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  vertical-align: top;
+}
+
+.cv-swap-text {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transform-origin: 0 50%;
+}
+
+.cv-work-time {
+  flex: none;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cv-work-caret { flex: none; color: var(--text-3); }
+
+.cv-steps {
+  margin: 6px 0 2px;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.cv-step + .cv-step { border-top: 1px solid var(--line); }
+
+.cv-step-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.45;
+  text-align: start;
+  cursor: pointer;
+}
+
+.cv-step-line:disabled { cursor: default; }
+.cv-step-line:not(:disabled):hover,
+.cv-step-line:focus-visible,
+.cv-step-line[aria-expanded="true"] { color: var(--text-1); background: rgba(255, 255, 255, 0.025); }
+.cv-step-line svg { flex: none; color: var(--text-3); }
+
+.cv-step-words { min-width: 0; overflow-wrap: anywhere; }
+
+.cv-step-state { flex: none; color: var(--text-3); font-size: 12px; }
+.cv-step-state.is-failed { color: var(--red); }
+
+.cv-step-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 2px 14px 12px;
+}
+
+.cv-step-cmd {
+  max-height: 220px;
+  margin: 0;
+  padding: 9px 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.2);
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cv-step-cmd > span { color: var(--text-3); }
+
+.cv-step-hint {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.is-mobile .cv-work-head,
+.is-mobile .cv-step-line { min-height: 44px; }

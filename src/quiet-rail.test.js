@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { activitySummary, quietRail, railActivity, reasoningLabel, toolHint, workLabel, workStep } from './quiet-rail.js'
+import { activitySummary, quietRail, railActivity, reasoningLabel, toolHint, workIsLive, workLabel, workRail, workStep } from './quiet-rail.js'
 
 const prompt = { kind: 'message', id: 'prompt', role: 'user' }
 const activeStep = { kind: 'tool', id: 'step', name: 'Read', result: null }
@@ -11,7 +11,8 @@ test('quiet active turns distinguish App startup from waiting on its response', 
   assert.deepEqual(currentActivity('starting', []), { label: 'Starting the App', waitKey: 'starting' })
   const first = currentActivity('working', [prompt])
   assert.deepEqual(first, { label: 'Untangling', waitKey: 'reply-prompt' })
-  assert.deepEqual(currentActivity('running', [prompt, { ...activeStep, result: 'done' }]), first)
+  // Between steps the turn's last group stays the live line.
+  assert.deepEqual(currentActivity('running', [prompt, { ...activeStep, result: 'done' }]), { workId: 'work-step' })
   assert.deepEqual(currentActivity('working', [prompt, { ...prompt, id: 'prompt-2' }]), {
     label: 'Following the thread', waitKey: 'reply-prompt-2',
   })
@@ -197,4 +198,24 @@ test('activity reads as a short inventory of actual commands, other actions, and
   })
   assert.deepEqual(activitySummary([{ kind: 'reasoning', id: 'thought' }]), { label: 'Thinking', failures: 0 })
   assert.deepEqual(activitySummary(quietRail([activeStep])), { label: '1 action', failures: 0 })
+})
+
+test('the chat view keeps every word the agent says and folds only its work', () => {
+  const update = { kind: 'message', id: 'update', role: 'agent', text: 'Checking the logs next.' }
+  const thought = { kind: 'reasoning', id: 'thought', text: 'hmm' }
+  const read = { kind: 'tool', id: 'read', name: 'Read', input: { file_path: 'a.js' }, result: 'x' }
+  const command = run('test', 'npm test')
+  const reply = { kind: 'message', id: 'reply', role: 'agent', text: 'CI is green.' }
+  const rail = workRail([prompt, update, read, thought, command, reply])
+  assert.deepEqual(rail.map((item) => item.id), ['prompt', 'update', 'work-read', 'reply'])
+  assert.deepEqual(rail[2].items.map((item) => item.id), ['read', 'thought', 'test'], 'thinking between steps rides in the group')
+  // Thinking alone keeps its own row.
+  assert.deepEqual(workRail([prompt, thought, reply]).map((item) => item.id), ['prompt', 'thought', 'reply'])
+})
+
+test('a group whose last item is live thinking is still running', () => {
+  const read = { kind: 'tool', id: 'read', name: 'Read', input: {}, result: 'x' }
+  assert.equal(workIsLive([read, { kind: 'reasoning-stream', id: 's' }], true), true)
+  assert.equal(workIsLive([read], true), false)
+  assert.equal(workIsLive([{ ...read, result: null }], false), false)
 })

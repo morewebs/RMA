@@ -5,8 +5,6 @@ import {
   ArrowCounterClockwise,
   ArrowUpRight,
   Globe,
-  ListBullets,
-  Terminal,
   ChatCircleText,
   ChatDots,
   CaretDown,
@@ -20,7 +18,8 @@ import {
 import { useConsole } from './state/console.jsx'
 import { chatAccess, deviceName, signedIn } from './cloud.js'
 import { railItems } from './state/reducer.js'
-import { activitySummary, quietRail, railActivity, reasoningLabel, workIsLive, workLabel, workStep } from './quiet-rail.js'
+import { railActivity, reasoningLabel, workRail, workStep } from './quiet-rail.js'
+import { elapsedLabel, groupSentence, stepLine } from './step-words.js'
 import { browserTool, isBrowserTool } from './browser-tools.js'
 import { harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
@@ -30,7 +29,7 @@ import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { pickable } from './harness-manager.js'
 import { appSelection } from './app-selection.js'
 import { useAppAccounts } from './use-app-accounts.js'
-import { isCommandRun } from './command-card.js'
+import { isCommandRun, shellInner } from './command-card.js'
 import { renderMarkdown } from './markdown.js'
 import { bodyPreview, MAX_RENDER_LINES, shouldRenderLive } from './render-budget.js'
 import { jsonCaption, jsonIsLarge, jsonShape, readJson } from './json-card.js'
@@ -242,89 +241,190 @@ function TraceToggle({ icon: Icon, open, onToggle, controls, children }) {
   )
 }
 
-function TurnActivity({ items, renderItem }) {
-  const [open, setOpen] = useState(false)
-  const id = useId()
-  const { label, failures } = activitySummary(items)
+// The live line's words change with a quick shrink to the left and a wipe
+// back in: the old step leaves in 100ms, the new one is uncovered in 140ms,
+// and the timer rides along with the words. Reduced motion swaps at once.
+const SWAP_OUT = 'cubic-bezier(0.55, 0, 0.9, 0.4)'
+const SWAP_IN = 'cubic-bezier(0.16, 1, 0.3, 1)'
+const reducedMotion = () => typeof window !== 'undefined' && (
+  window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  || document.documentElement.hasAttribute('data-reduce-motion')
+)
+
+function SwapText({ text }) {
+  const [shown, setShown] = useState(text)
+  const boxRef = useRef(null)
+  const innerRef = useRef(null)
+  const latest = useRef(text)
+  const wipeIn = useRef(false)
+  latest.current = text
+  useEffect(() => {
+    if (text === shown) return undefined
+    const box = boxRef.current
+    const inner = innerRef.current
+    if (!box || !inner || typeof box.animate !== 'function' || reducedMotion()) {
+      setShown(text)
+      return undefined
+    }
+    let live = true
+    const width = box.getBoundingClientRect().width
+    const out = [
+      box.animate([{ width: `${width}px` }, { width: '0px' }], { duration: 100, easing: SWAP_OUT, fill: 'forwards' }),
+      inner.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(0.7)', opacity: 0.5 }],
+        { duration: 100, easing: SWAP_OUT, fill: 'forwards' }),
+    ]
+    Promise.all(out.map((anim) => anim.finished)).then(() => {
+      if (!live) return
+      box.style.width = '0px'
+      out.forEach((anim) => anim.cancel())
+      wipeIn.current = true
+      setShown(latest.current)
+    }, () => {})
+    return () => {
+      live = false
+      out.forEach((anim) => anim.cancel())
+      box.style.width = ''
+    }
+  }, [text]) // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    if (!wipeIn.current) return
+    wipeIn.current = false
+    const box = boxRef.current
+    const inner = innerRef.current
+    if (!box || !inner) return
+    const width = inner.scrollWidth
+    box.style.width = ''
+    box.animate([{ width: '0px' }, { width: `${width}px` }], { duration: 140, easing: SWAP_IN })
+  }, [shown])
   return (
-    <div className="cv-node cv-turn-activity">
-      <TraceToggle icon={ListBullets} open={open} onToggle={() => setOpen(!open)} controls={id}>
-        <span className="cv-trace-title">Activity</span>
-        <span className="cv-trace-detail">{label}</span>
-        {failures > 0 && <span className="cv-trace-failed">{failures} failed</span>}
-      </TraceToggle>
-      {open && <div className="cv-turn-steps" id={id}>{items.map(renderItem)}</div>}
-    </div>
+    <span className="cv-swap" ref={boxRef}>
+      <span className="cv-swap-text" ref={innerRef}>{shown}</span>
+    </span>
   )
 }
 
-/// Nearby tool calls share a row so they don't bury the conversation.
-/// Opened, each step is its name and
-/// a hint, a browser or team tool's facts in words, and what it answered
-/// (Out, through OutRow: fields, text folded behind its size, a page read
-/// as text folded whole) - never a JSON dump of its input.
+/// The live line's timer, counted from when the group's first step began.
+function Elapsed({ since }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(tick)
+  }, [])
+  return <span className="cv-work-time">{elapsedLabel(now - since)}</span>
+}
+
+/// What a live group says right now: the step that is running, in the
+/// agent's own words where it gave them, or Thinking between steps.
+function liveWords(items, { sessions, chatId }) {
+  const running = items.findLast((item) => item.kind === 'tool' && item.result == null)
+  if (!running || items.at(-1)?.kind === 'reasoning-stream') return 'Thinking'
+  if (isTeamTool(running.name)) return teamTool(running.name, running.input, { ask: true, sessions, chatId }).label
+  return stepLine(running, true)
+}
+
+/// Between two quick steps the live line keeps the step it showed, so it
+/// does not flicker to Thinking for half a second each time. Only a pause
+/// longer than a beat reads as thinking.
+function useSteadyWords(words, live) {
+  const [held, setHeld] = useState(words)
+  useEffect(() => {
+    if (!live || words !== 'Thinking' || held === 'Thinking') {
+      setHeld(words)
+      return undefined
+    }
+    const wait = setTimeout(() => setHeld(words), 1200)
+    return () => clearTimeout(wait)
+  }, [words, live]) // eslint-disable-line react-hooks/exhaustive-deps
+  return live ? held : words
+}
+
+/// A run of the agent's work: one line that says what it did (or, while it
+/// runs, what it is doing and for how long), opening to one row per step.
 // Work row for a turn. Named at module scope so the rail can render it.
 function WorkCluster({ items, active, chat }) {
   const { sessions } = useConsole()
   const [open, setOpen] = useState(false)
   const id = useId()
-  const files = []
-  const tools = []
-  for (const item of items) {
-    const changes = fileChangeCards(item)
-    if (!changes.length) tools.push(item)
-    else for (const file of changes) files.push({ file, item })
-  }
-  const live = workIsLive(tools, active)
-  const failures = tools.filter(item => item.state === 'failed').length
+  const mounted = useRef(Date.now())
+  const tools = items.filter((item) => item.kind === 'tool')
+  const words = useSteadyWords(active ? liveWords(items, { sessions, chatId: chat.id }) : groupSentence(tools), active)
+  const since = items.find((item) => Number.isFinite(item.startedAt))?.startedAt ?? mounted.current
+  const Caret = open ? CaretDown : CaretRight
   return (
-    <div className="cv-node cv-work">
-      {tools.length > 0 && <TraceToggle icon={Terminal} open={open} onToggle={() => setOpen(!open)} controls={id}>
-        <span className={live ? 'cv-activity-step pv' : undefined}>
-          {workLabel(tools, live)}
-          {live && <ActivityFold />}
-        </span>
-        {failures > 0 && <span className="cv-trace-failed">{failures} failed</span>}
-      </TraceToggle>}
-      {open && tools.length > 0 && (
-        <ul className="cv-work-list" id={id}>
-          {tools.map((item) => {
-            const step = workStep(item)
-            // A team tool reads as "Started a Codex worker" with its brief.
-            const team = isTeamTool(item.name)
-              ? teamTool(item.name, item.input, { sessions, chatId: chat.id, result: item.result })
-              : null
-            return (
-              <li key={item.id}>
-                <div className="cv-work-line">
-                  {/* A browser or team step reads in words; its MCP name stays on hover. */}
-                  <span className="cv-work-name" title={step.browser || team ? item.name : undefined}>
-                    {team ? team.label : step.label}
-                  </span>
-                  {step.hint && !team && <span className="cv-work-hint pv" title={step.hint}>{step.hint}</span>}
-                  {item.state === 'failed' && <span className="cv-trace-failed">Failed</span>}
-                </div>
-                {(step.browser || team || step.out) && (
-                  <div className="cv-work-body">
-                    {step.browser && <BrowserFacts facts={step.browser} />}
-                    {team && <TeamFacts facts={team} />}
-                    {step.out && <StepOut step={step} />}
-                  </div>
-                )}
-                {/* What the tool answered with besides words - an agent's
-                    screenshot of a page - large on a click. */}
-                <ChatImages images={item.images} chat={chat} label="Screenshot" />
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      {files.length > 0 && (
-        <section className="cv-file-list" aria-label="File changes">
-          {files.map(({ file, item }, i) => <FileChangeCard key={`${item.id}-${i}`} file={file} result={item.result} />)}
-        </section>
+    <div className={`cv-node cv-work${active ? ' is-live' : ''}`}>
+      <button type="button" className="cv-work-head" aria-expanded={open} aria-controls={open ? id : undefined}
+        onClick={() => setOpen(!open)}>
+        {active && <ActivityFold />}
+        <SwapText text={words} />
+        {active && <Elapsed since={Math.min(since, Date.now())} />}
+        <Caret className="cv-work-caret" size={12} aria-hidden="true" />
+      </button>
+      {open && (
+        <ol className="cv-steps" id={id}>
+          {items.map((item) => <WorkStepRow key={item.id} item={item} live={active} chat={chat} />)}
+        </ol>
       )}
     </div>
+  )
+}
+
+/// One step in an opened group: a line in words, and on a click what it
+/// ran and what came back. A browser or team step reads in words; its MCP
+/// name stays on hover. Never a JSON dump of its input.
+function WorkStepRow({ item, live, chat }) {
+  const { sessions } = useConsole()
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  if (item.kind !== 'tool') {
+    const thinking = item.kind === 'reasoning-stream' && live
+    return (
+      <li className="cv-step">
+        <button type="button" className="cv-step-line" aria-expanded={open} aria-controls={open ? id : undefined}
+          onClick={() => setOpen(!open)} disabled={!item.text}>
+          <span className="cv-step-words">{reasoningLabel({ live: thinking, durationMs: item.durationMs })}</span>
+          {item.text && (open ? <CaretDown size={11} aria-hidden="true" /> : <CaretRight size={11} aria-hidden="true" />)}
+        </button>
+        {open && <div id={id} className="cv-step-body"><MarkdownBody text={item.text} live={thinking} className="cv-reasoning-body pv" /></div>}
+      </li>
+    )
+  }
+  const step = workStep(item)
+  // A team tool reads as "Started a Codex worker" with its brief.
+  const team = isTeamTool(item.name)
+    ? teamTool(item.name, item.input, { sessions, chatId: chat.id, result: item.result })
+    : null
+  const running = item.result == null && live
+  const words = team ? team.label : stepLine(item, running)
+  const files = fileChangeCards(item)
+  const command = isCommandRun(item.input) ? item.input.command : null
+  const state = item.state === 'failed' ? 'Failed' : item.result == null ? (live ? 'Running' : 'Stopped') : null
+  const Caret = open ? CaretDown : CaretRight
+  return (
+    <li className="cv-step">
+      <button type="button" className="cv-step-line" aria-expanded={open} aria-controls={open ? id : undefined}
+        onClick={() => setOpen(!open)} title={step.browser || team ? item.name : undefined}>
+        <span className="cv-step-words pv">{words}</span>
+        {state && <span className={`cv-step-state${state === 'Failed' ? ' is-failed' : ''}`}>{state}</span>}
+        <Caret size={11} aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="cv-step-body cv-work-body" id={id}>
+          {command && <pre className="cv-step-cmd pv"><span aria-hidden="true">$ </span>{shellInner(command)}</pre>}
+          {!command && step.hint && !team && !step.browser && <code className="cv-step-hint pv">{step.hint}</code>}
+          {step.browser && <BrowserFacts facts={step.browser} />}
+          {team && <TeamFacts facts={team} />}
+          {files.length > 0 && (
+            <section className="cv-file-list" aria-label="File changes">
+              {files.map((file, i) => <FileChangeCard key={`${item.id}-${i}`} file={file} result={item.result} />)}
+            </section>
+          )}
+          {step.out && !files.length && <StepOut step={step} />}
+          {/* What the tool answered with besides words - an agent's
+              screenshot of a page - large on a click. */}
+          <ChatImages images={item.images} chat={chat} label="Screenshot" />
+        </div>
+      )}
+    </li>
   )
 }
 
@@ -704,7 +804,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
   const threadRef = useRef(null)
   const followLatest = useRef(true)
   const rail = railItems(chat)
-  const quiet = quietRail(rail, chat)
+  const quiet = workRail(rail)
   const activity = railActivity(quiet, chat.status, { reachable })
   // A worker's first message is the brief its lead gave it.
   const firstBrief = chat.parent
@@ -1456,9 +1556,6 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
   )
 
   const drawRailItem = (item) => {
-    if (item.kind === 'activity') {
-      return <TurnActivity key={item.id} items={item.items} renderItem={renderRailItem} />
-    }
     if (item.kind === 'work') {
       return <WorkCluster key={item.id} items={item.items} active={activity?.workId === item.id} chat={chat} />
     }

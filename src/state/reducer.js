@@ -454,6 +454,9 @@ export function foldEvent(chat, event) {
         state: 'ok',
         result: null,
         images: [],
+        // When the step began, for the live line's timer. A replayed chat
+        // keeps the daemon's own time, so the timer is right after a reload.
+        startedAt: Number.isFinite(event.at) ? event.at : null,
       })
       break
     }
