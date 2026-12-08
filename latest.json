@@ -1,0 +1,25 @@
+{
+  "version": "0.6.14-nightly.202612081013",
+  "notes": "",
+  "pub_date": "2026-12-08T10:29:56.152Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTemxkajZLeW5hNHNQK0JPdzZ6YUFmS1FDdWsxeG5WNGk4ODlRVzVRd2xTZk9Ya2JnTFI5NVZUc1lPQ0MxL2szM0hUdWphNjc0UHBNRVRWY21KbU8xSDhDK0lCUk02eXdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzI1MjQ3CWZpbGU6T3BlblJlbW90ZSBOaWdodGx5XzAuNi4xNC1uaWdodGx5LjIwMjYxMjA4MTAxM194NjQtc2V0dXAuZXhlCXZlcnNpb246MC42LjE0LW5pZ2h0bHkuMjAyNjEyMDgxMDEzCkpFaHkvTFdsUStRMVRFU1RCeXE2ZXJ4dlFzNEs0ZWVhVC9SVFN5dnRhSDJtM1p6K3pLZlVHcncwZlVpVnpwUUlUYWFEeGlLSXRkemcyY0VOY0t5aUR3PT0K",
+      "url": "https://github.com/morewebs/RMA/releases/download/nightly-202612081013/OpenRemote-Nightly-Setup-x64.exe"
+    },
+    "linux-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTemxkajZLeW5hNHN3ekp3aUE3L2o4bzgvZktUZHdIYnR3YW9RWmJ3MDJXa3JPbXJ4Y1Z3cE4yeWVpVUJZWDVrM1VHVmx1YURUVi9RMWpJc1o4YjBsSVFaM21CUUYyN0FZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzI1MDg3CWZpbGU6T3BlblJlbW90ZSBOaWdodGx5XzAuNi4xNC1uaWdodGx5LjIwMjYxMjA4MTAxM19hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjAuNi4xNC1uaWdodGx5LjIwMjYxMjA4MTAxMwoxZ2c0OWhxTlVmcE4wQWo4VEVZSWFXYmJ2REl1d1RRSnM0RjhhRG1IV0d5V2V1TW4rLzhBVktORlE0dTZCTWRvL3U5Rk9KMUJMTUlGcWFpSjFFVGZBQT09Cg==",
+      "url": "https://github.com/morewebs/RMA/releases/download/nightly-202612081013/OpenRemote-Nightly-x86_64.AppImage"
+    }
+  },
+  "page": "https://github.com/morewebs/RMA/releases/tag/nightly-202612081013",
+  "delta": {
+    "installer": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTemxkajZLeW5hNG04ZUhXaHlmZTdOb214c3pZTFpOaHZHUC9pNVZBS1pjZ1hibkRRTmJ4Z09MTGxydFBzV0lwYlFaOEJoRERKaVYrLy96QmVHSjJSMGRRMTJZN3JuM2cwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzI1MzgyCWZpbGU6aW5zdGFsbGVyLmV4ZQl2ZXJzaW9uOjAuNi4xNC1uaWdodGx5LjIwMjYxMjA4MTAxMwpad3pndEN0U2FBQUNyNWM3bzVieGNveE9MTVB4VEVTWElha242Q0p0M0Z1cDZMNnhwbkI3R0FnTmoveVhtZTlHU1FGc0VCM0dMS0xKK29PeEZKOXFCdz09Cg=="
+    },
+    "full": {
+      "url": "https://github.com/morewebs/RMA/releases/download/nightly-202612081013/OpenRemote-Nightly-Setup-x64.update.zst",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTemxkajZLeW5hNG9iVnI2WWJJWGtLczl1clFvYWpCQ0JvMnVNU3E5MzJ5V2FhSTZSb3Yvd042cTNPZkZLcjBvVEJRcEhJRVkrVHd4ZS9Zb2p4KzlnR1h6eGFVczFWTVFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzI1MzgzCWZpbGU6T3BlblJlbW90ZS1OaWdodGx5LVNldHVwLXg2NC51cGRhdGUuenN0CXZlcnNpb246MC42LjE0LW5pZ2h0bHkuMjAyNjEyMDgxMDEzCmZtZW9CMkJEaG84R2dkZVBGTEdpYlU5R1pOUXBQT1psWm45YWtueUxFN1lhMllqVVZNWENNQ284eVFRVmM0aGgxWC9KQnoreG9PWHYwN2VnZjJMY0RnPT0K"
+    }
+  }
+}
