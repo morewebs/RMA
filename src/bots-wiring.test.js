@@ -14,6 +14,7 @@ const JSX_FILES = [
   'BotHome.jsx',
   'BotTemplateGallery.jsx',
   'BotEditorModal.jsx',
+  'BotSchedule.jsx',
 ]
 
 const ALL_FILES = [...JSX_FILES, 'bots.js', 'bots.css', 'bots.test.js', 'bots-wiring.test.js']

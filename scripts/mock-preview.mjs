@@ -3,8 +3,9 @@ import { createMockBackend } from './mock-preview/backend.mjs'
 
 // Separate origin/storage and opt-in process; normal dev and production are untouched.
 const backend = createMockBackend()
+const port = Number(process.env.OPENREMOTE_MOCK_PORT ?? 5176)
 const server = await createServer({
-  server: { host: '127.0.0.1', port: 5176, strictPort: true },
+  server: { host: '127.0.0.1', port, strictPort: true },
   plugins: [{
     name: 'openremote-mock-preview',
     transformIndexHtml: { order: 'pre', handler: () => [{
@@ -24,7 +25,7 @@ const server = await createServer({
   }],
 })
 await server.listen()
-console.log('\nOpenRemote mock preview: http://127.0.0.1:5176/#new\nReal UI + Vite hot reload. Sample API data only. No daemon or agents.\n')
+console.log(`\nOpenRemote mock preview: http://127.0.0.1:${port}/#new\nReal UI + Vite hot reload. Sample API data only. No daemon or agents.\n`)
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {
   backend.close()
   await server.close()

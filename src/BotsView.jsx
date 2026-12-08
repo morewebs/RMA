@@ -561,6 +561,8 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
           existingIds={existingIds}
           harnesses={allHarnesses}
           availableApps={availableApps}
+          modelsFor={consoleState?.modelsFor}
+          connectionState={consoleState?.connection?.state}
           onSave={saveBundle}
           onImportComplete={saveBundle}
           onClose={() => setModal(null)}

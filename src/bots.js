@@ -8,6 +8,7 @@
 // where drafts live.
 
 import { consoleError } from './error-copy.js'
+import { AUTO_SCHEDULE } from './bot-schedule.js'
 
 export const SCHEMA_VERSION = 1
 export const MAX_HANDOFF_HOPS = 3
@@ -1188,8 +1189,8 @@ export function createBotFromTemplate(
       effort: null,
       permission_mode: tpl?.default_permission_mode ?? 'ask_for_approval',
       memory_mode: 'openremote',
-      look_around_cron: tpl?.default_look_around_cron ?? null,
-      memory_upkeep_cron: tpl?.default_memory_upkeep_cron ?? NIGHTLY_UPKEEP,
+      look_around_cron: AUTO_SCHEDULE,
+      memory_upkeep_cron: AUTO_SCHEDULE,
       enabled: true,
       paused: false,
       owner_name: owner,
@@ -1200,18 +1201,7 @@ export function createBotFromTemplate(
     memory_history: [],
     connectors: { version: SCHEMA_VERSION, connectors: [] },
     acl: emptyAcl(owner ?? ''),
-    automations: tpl?.default_look_around_cron
-      ? [
-          {
-            id: `${botId}-look-around`,
-            name: 'Look around',
-            trigger_type: 'cron',
-            schedule_or_event: tpl.default_look_around_cron,
-            prompt: 'Inspect watched repositories and channels (read-only) and surface items that need attention.',
-            paused: true,
-          },
-        ]
-      : [],
+    automations: [],
     threads: [],
     suggestions: tpl
       ? [

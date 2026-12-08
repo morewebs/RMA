@@ -996,6 +996,98 @@
   min-width: 0;
 }
 
+.bt-select-val > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bt-schedules-panel {
+  display: grid;
+  gap: 10px;
+  padding-block-start: 6px;
+}
+
+.bt-schedules-panel > p { margin: 0; line-height: 1.45; }
+.bt-schedule-status {
+  margin-inline-start: auto;
+  color: var(--text-3);
+  font-size: var(--type-caption);
+  font-weight: 400;
+}
+.bt-schedule {
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface-field);
+}
+.bt-schedule-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.bt-schedule-head h3 {
+  margin: 0;
+  color: var(--text-1);
+  font: 600 var(--type-ui)/1.3 var(--font-sans);
+}
+.bt-schedule-modes { display: flex; align-items: center; gap: 2px; }
+.bt-schedule-modes > label { position: relative; display: grid; }
+.bt-schedule-modes input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.bt-schedule-modes span,
+.bt-schedule-days button,
+.bt-schedule-quick button,
+.bt-schedule-source {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: none;
+  color: var(--text-2);
+  font: 500 var(--type-caption)/1.4 var(--font-sans);
+}
+.bt-schedule button { cursor: pointer; }
+.bt-schedule-modes input:hover + span,
+.bt-schedule button:hover { color: var(--text-1); background: var(--surface-hover); }
+.bt-schedule-modes input:checked + span,
+.bt-schedule-days button[aria-pressed='true'] { background: var(--surface-selected); color: var(--text-accent); }
+.bt-schedule-modes input:focus-visible + span,
+.bt-schedule button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.bt-schedule-editor {
+  display: grid;
+  gap: 8px;
+  margin-block-start: 10px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--line);
+}
+.bt-schedule-quick { display: flex; gap: 4px; }
+.bt-schedule-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  width: min(100%, 320px);
+}
+.bt-schedule-days button { background: var(--surface-control); padding-inline: 0; }
+.bt-schedule-days button[aria-disabled='true'] { cursor: default; }
+.bt-schedule-time { width: min(100%, 164px); color-scheme: dark; }
+.bt-schedule-time input { min-height: 36px; font-variant-numeric: tabular-nums; }
+.bt-schedule .bt-field input.bt-mono-input { font-family: var(--font-mono); }
+.bt-schedule-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.bt-schedule-source { gap: 6px; margin-inline-start: auto; }
+
 .bt-field-note {
   font: 400 var(--type-caption) var(--font-sans);
   color: var(--text-3);
@@ -1448,7 +1540,7 @@ html[data-reduce-motion] .bt-face-choice {
 .bt-face-choice:hover { background: var(--surface-hover); }
 .bt-face-choice[aria-pressed='true'] { background: #443755; }
 .bt-face-choice .bt-face { --face-size: 42px; }
-.bt-modal :where(.bt-field input, .bt-field textarea, .bt-inline-add input):focus-visible {
+.bt-modal :where(.bt-field input, .bt-field textarea, .bt-inline-add input, button.dv-select):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -1468,6 +1560,7 @@ html[data-reduce-motion] .bt-face-choice {
 @media (max-width: 420px) {
   .dv-modal.bt-modal { padding: 16px; }
   .bt-modal-foot .bt-btn { min-height: 38px; }
+  .bt-schedule-modes span, .bt-schedule button { min-height: 40px; }
 }
 
 .bt-btn--primary:disabled {

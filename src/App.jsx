@@ -1009,7 +1009,7 @@ function Shell() {
       setSidebarOpen(false)
   }
   // Seed a new chat draft from BotsView or IssuesView without losing unsaved text.
-  const launchPromptInNewChat = (prompt, { harnessId = null } = {}) => {
+  const launchPromptInNewChat = (prompt, { harnessId = null, model = null } = {}) => {
     const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
     const leafId = primaryLeaf?.id ?? layout.focus
     const scope = primaryLeaf && Object.hasOwn(primaryLeaf, 'scope') ? primaryLeaf.scope : null
@@ -1022,7 +1022,7 @@ function Shell() {
       : null
     if (allowedApp) {
       setPresetProject(null)
-      setSetupSeed({ nonce: Date.now(), leafId, harness: allowedApp })
+      setSetupSeed({ nonce: Date.now(), leafId, harness: allowedApp, ...(model ? { model } : {}) })
     } else {
       setSetupSeed(null)
       setPresetProject(null)
@@ -1245,7 +1245,7 @@ function Shell() {
       onStartChat={(bundle) =>
         launchPromptInNewChat(
           bundle?.config?.handle ? `@${bundle.config.handle} ` : '',
-          { harnessId: bundle?.config?.harness_id ?? null },
+          { harnessId: bundle?.config?.harness_id ?? null, model: bundle?.config?.model ?? null },
         )
       }
     />

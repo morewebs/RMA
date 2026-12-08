@@ -162,6 +162,15 @@ test('checkBotAccess fails closed, respects explicit deny over owner, and suppor
   )
 })
 
+test('blank and template-based bot creation leave both schedules to the bot', () => {
+  for (const template of [null, 'pr-reviewer']) {
+    const { config, automations } = createBotFromTemplate(template)
+    assert.equal(config.look_around_cron, '@auto')
+    assert.equal(config.memory_upkeep_cron, '@auto')
+    assert.deepEqual(automations, [])
+  }
+})
+
 test('memory snapshot history records pre-write snapshots and supports reversible 1-click Undo', () => {
   let bot = createBotFromTemplate('pr-reviewer', { now: 1_700_000_000_000 })
   const original = bot.memory_md
@@ -230,6 +239,7 @@ test('sidebar grouping, thread actions, suggestion promotion, and local fallback
   assert.deepEqual(loadLocalBotsState(storage), emptyBotsWorkspace())
 
   let a = createBotFromTemplate('pr-reviewer', { now: 100 })
+  a.automations = [{ id: 'test-automation', paused: true }]
   a.threads = [
     { id: 'th-1', title: 'Approve PR #42 comment', status: 'needs_you', updated_at: 10, quick_replies: ['Approve', 'Revise'] },
     { id: 'th-2', title: 'Checking CI logs', status: 'in_progress', updated_at: 20 },
@@ -330,6 +340,8 @@ test('createBotsClient aligns with daemon /bots?include=full, hydrates bare summ
             harness_id: body.harness_id,
             permission_mode: body.permission_mode,
             memory_mode: body.memory_mode,
+            look_around_cron: body.look_around_cron,
+            memory_upkeep_cron: body.memory_upkeep_cron,
             enabled: true,
             paused: false,
           },
@@ -359,11 +371,19 @@ test('createBotsClient aligns with daemon /bots?include=full, hydrates bare summ
   assert.ok(postCall)
   assert.equal(postCall.body.id, 'pr-reviewer')
   assert.equal(postCall.body.harness_id, 'claude')
+  assert.equal(created.workspace.bots.find((b) => b.config.id === 'pr-reviewer').config.look_around_cron, '@auto')
+  assert.equal(postCall.body.memory_upkeep_cron, '@auto')
   assert.equal(typeof postCall.body.soul_md, 'string')
 
-  const edited = { ...fresh, soul_md: '# Updated Soul\n' }
+  const edited = {
+    ...fresh,
+    config: { ...fresh.config, look_around_cron: null, memory_upkeep_cron: '0 8 * * 1-5' },
+    soul_md: '# Updated Soul\n',
+  }
   await client.saveBot(edited, created.workspace)
-  assert.ok(calls.some((c) => c.method === 'PUT' && c.path === '/bots/pr-reviewer'))
+  const putCall = calls.find((c) => c.method === 'PUT' && c.path === '/bots/pr-reviewer')
+  assert.equal(putCall.body.look_around_cron, null, 'Off is distinct from Auto')
+  assert.equal(putCall.body.memory_upkeep_cron, '0 8 * * 1-5')
   assert.ok(calls.some((c) => c.method === 'PUT' && c.path === '/bots/pr-reviewer/soul'))
   assert.equal(calls.some((c) => c.method === 'PUT' && c.path === '/bots/pr-reviewer/memory'), false)
 })

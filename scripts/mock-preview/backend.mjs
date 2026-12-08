@@ -188,7 +188,11 @@ export function createMockBackend() {
       }
       if (/^\/harnesses\/[^/]+\/models$/.test(path)) {
         const id = path.split('/')[2]
-        return reply(res, [{ model: `${id}-sample`, display_name: `${harnesses.find(h => h.id === id)?.name ?? id} sample model`, is_default: true, reasoning_efforts: ['low', 'medium', 'high'] }])
+        const name = harnesses.find(h => h.id === id)?.name ?? id
+        return reply(res, [
+          { model: `${id}-sample`, display_name: `${name} sample model`, is_default: true, reasoning_efforts: ['low', 'medium', 'high'] },
+          { model: `${id}-alternate`, display_name: `${name} alternate model` },
+        ])
       }
       if (path === '/commands') return reply(res, { commands: [{ name: 'review', description: 'Review changes', kind: 'command', available: true }], agents: [] })
       if (path === '/files') return reply(res, { entries: ['README.md', 'src/App.jsx', 'src/sidebar.css'].filter(p => p.toLowerCase().includes((url.searchParams.get('q') ?? '').toLowerCase())).map(path => ({ path, kind: 'file' })) })

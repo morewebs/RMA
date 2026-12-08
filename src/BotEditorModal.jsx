@@ -1,5 +1,5 @@
 // Bot configuration modal in the shared `dv-modal` family with progressive
-// disclosure: essential fields upfront (Name, App, Approval policy,
+// disclosure: essential fields upfront (Name, App, Model, Approval policy,
 // Instructions), with advanced metadata, schedules, memory history, connectors,
 // fail-closed access rules, and secret-stripping import cleanly tucked away.
 
@@ -22,6 +22,8 @@ import {
   X,
 } from '@phosphor-icons/react'
 import BotFace from './BotFace.jsx'
+import BotSchedule from './BotSchedule.jsx'
+import { AUTO_SCHEDULE, hasCronInput } from './bot-schedule.js'
 import { BOT_FACES, botFace, faceAvatar, isFaceAvatar } from './bot-faces.js'
 import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
@@ -62,6 +64,7 @@ import {
 import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
 import { harnessLabel } from './harness-names.js'
+import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { useBack } from './use-back.js'
 import './devices.css'
 
@@ -71,6 +74,11 @@ const TABS = [
   { id: 'connectors', label: 'Connectors', Icon: Plugs },
   { id: 'acl', label: 'Access', Icon: Lock },
   { id: 'import', label: 'Import', Icon: UploadSimple },
+]
+
+const BOT_SCHEDULE_FIELDS = [
+  ['look_around_cron', 'Look-around'],
+  ['memory_upkeep_cron', 'Memory upkeep'],
 ]
 
 function cloneBundle(bundle) {
@@ -91,12 +99,15 @@ export default function BotEditorModal({
   existingIds = [],
   harnesses = [],
   availableApps = [],
+  modelsFor = null,
+  connectionState = null,
   onSave,
   onImportComplete = null,
   onClose,
 }) {
   const panelRef = useRef(null)
   const appBtnRef = useRef(null)
+  const modelBtnRef = useRef(null)
   const permBtnRef = useRef(null)
   const addConnBtnRef = useRef(null)
   const ownerConnBtnRef = useRef(null)
@@ -114,7 +125,9 @@ export default function BotEditorModal({
   const [error, setError] = useState(null)
   const [saving, setSaving] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [schedulesOpen, setSchedulesOpen] = useState(false)
   const [expandedSnap, setExpandedSnap] = useState(null)
+  const [catalog, setCatalog] = useState(null)
 
   // ACL quick inputs and live access checker state.
   const [ownerConn, setOwnerConn] = useState('github')
@@ -137,12 +150,24 @@ export default function BotEditorModal({
     setError(null)
     setSaving(false)
     setHistoryOpen(false)
+    setSchedulesOpen(false)
     setExpandedSnap(null)
     setImportPreview(null)
   }, [open, initialBot, initialTab])
 
   useBack(open, onClose)
   useDialog(panelRef, onClose, { open, esc: !picker })
+
+  const appId = draft?.config.harness_id
+  useEffect(() => {
+    if (!open || !appId || !modelsFor) return
+    let cancelled = false
+    const settle = (models) => {
+      if (!cancelled) setCatalog({ appId, models })
+    }
+    modelsFor(appId).then((models) => settle(models ?? []), () => settle([]))
+    return () => { cancelled = true }
+  }, [open, appId, modelsFor, connectionState])
 
   const snapshots = useMemo(() => listMemorySnapshots(draft?.memory_history), [draft?.memory_history])
   const appChoices = useMemo(() => {
@@ -179,6 +204,12 @@ export default function BotEditorModal({
     JSON.stringify(draft) === JSON.stringify(initialBot)
   const chosenFace = botFace(draft.config.id, draft.config.avatar)
   const draftAppName = harnessLabel(draft.config.harness_id, harnesses) || draft.config.harness_id
+  const models = catalog?.appId === appId ? catalog.models : []
+  const selectedModel = findModel(models, draft.config.model)?.model ?? draft.config.model ?? ''
+  const draftModelName = modelDisplayName(models, draft.config.model, appId) ?? 'App default'
+  const scheduleValues = BOT_SCHEDULE_FIELDS.map(([field]) => draft.config[field])
+  const scheduleStatus = scheduleValues.every((value) => value === AUTO_SCHEDULE) ? 'Both on Auto'
+    : scheduleValues.every((value) => value == null) ? 'Both off' : 'Custom settings'
   const dialogTitle = creating ? 'Create a bot' : isNew ? 'Import bot' : `Configure ${draft.config.name}`
 
   const updateConfig = (patch) => {
@@ -240,6 +271,17 @@ export default function BotEditorModal({
     if (!handleRes.ok) {
       setTab('soul')
       setError(handleRes.error)
+      return
+    }
+
+    const invalidSchedule = BOT_SCHEDULE_FIELDS.find(([field]) => {
+      const value = draft.config[field]
+      return value != null && value !== AUTO_SCHEDULE && value !== initialBot?.config[field] && !hasCronInput(value)
+    })
+    if (invalidSchedule) {
+      setTab('soul')
+      setSchedulesOpen(true)
+      setError(`${invalidSchedule[1]}: enter a five-field cron expression or choose Auto or Off.`)
       return
     }
 
@@ -460,8 +502,25 @@ export default function BotEditorModal({
                   >
                     <span className="bt-select-val">
                       <HarnessMark harness={draft.config.harness_id} size={14} />
-                      {draftAppName}
+                      <span>{draftAppName}</span>
                     </span>
+                    <CaretDown size={12} aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="bt-field">
+                  <span>Model</span>
+                  <button
+                    ref={modelBtnRef}
+                    type="button"
+                    className="dv-select"
+                    data-picker="bot-model"
+                    aria-label={`Choose model, ${draftModelName}`}
+                    aria-haspopup="listbox"
+                    aria-expanded={picker === 'model'}
+                    onClick={() => setPicker(picker === 'model' ? null : 'model')}
+                  >
+                    <span className="bt-select-val"><span>{draftModelName}</span></span>
                     <CaretDown size={12} aria-hidden="true" />
                   </button>
                 </div>
@@ -493,6 +552,23 @@ export default function BotEditorModal({
                   </span>
                 </div>
               )}
+
+              <details className="bt-advanced bt-schedules" open={schedulesOpen}
+                onToggle={(event) => setSchedulesOpen(event.currentTarget.open)}>
+                <summary>
+                  <CaretDown size={14} aria-hidden="true" />
+                  <span>Schedules</span>
+                  <span className="bt-schedule-status">{scheduleStatus}</span>
+                </summary>
+                <div className="bt-schedules-panel">
+                  <p className="bt-field-note">On Auto, the bot decides when to run.</p>
+                  {BOT_SCHEDULE_FIELDS.map(([field, label]) => (
+                    <BotSchedule key={field} label={label} value={draft.config[field]}
+                      onChange={(value) => updateConfig({ [field]: value })} />
+                  ))}
+                  <p className="bt-field-note">Preferences are saved. Background runs aren’t active in this build.</p>
+                </div>
+              </details>
 
               <details className="bt-advanced">
                 <summary><CaretDown size={14} aria-hidden="true" /> Advanced settings</summary>
@@ -536,26 +612,6 @@ export default function BotEditorModal({
                           updateConfig({ avatar: e.target.value })
                         }}
                         placeholder="PR"
-                      />
-                    </label>
-                    <label className="bt-field">
-                      <span>Look-around cron</span>
-                      <input
-                        type="text"
-                        className="bt-mono-input"
-                        value={draft.config.look_around_cron ?? ''}
-                        onChange={(e) => updateConfig({ look_around_cron: e.target.value })}
-                        placeholder="0 */4 * * 1-5"
-                      />
-                    </label>
-                    <label className="bt-field">
-                      <span>Memory upkeep cron</span>
-                      <input
-                        type="text"
-                        className="bt-mono-input"
-                        value={draft.config.memory_upkeep_cron ?? ''}
-                        onChange={(e) => updateConfig({ memory_upkeep_cron: e.target.value })}
-                        placeholder="0 3 * * *"
                       />
                     </label>
                   </div>
@@ -1355,8 +1411,35 @@ export default function BotEditorModal({
             anchor={anchorFor(appBtnRef)}
             opener={appBtnRef.current}
             renderIcon={(item) => <HarnessMark harness={item.id} size={14} />}
-            onChoose={(item) => {
-              updateConfig({ harness_id: item.id })
+            onChoose={(id) => {
+              if (id !== appId) {
+                setCatalog(null)
+                updateConfig({ harness_id: id, model: null, effort: null })
+              }
+              setPicker(null)
+            }}
+            onClose={() => setPicker(null)}
+          />
+        )}
+
+        {picker === 'model' && (
+          <PickerMenu
+            label="Model"
+            searchPlaceholder="Search models"
+            compact
+            hideSearch={!models.length}
+            note={modelsFor && catalog?.appId !== appId
+              ? 'Loading models…'
+              : !models.length ? 'No model list is available for this App.' : null}
+            items={[{ id: '', name: 'App default' }, ...models.map((model) => ({
+              id: model.model,
+              name: prettyModelName(model.display_name ?? model.model, appId),
+            }))]}
+            selectedId={selectedModel}
+            anchor={anchorFor(modelBtnRef)}
+            opener={modelBtnRef.current}
+            onChoose={(id) => {
+              if (id !== selectedModel) updateConfig({ model: id || null, effort: null })
               setPicker(null)
             }}
             onClose={() => setPicker(null)}
@@ -1372,8 +1455,8 @@ export default function BotEditorModal({
             selectedId={draft.config.permission_mode}
             anchor={anchorFor(permBtnRef)}
             opener={permBtnRef.current}
-            onChoose={(item) => {
-              updateConfig({ permission_mode: item.id })
+            onChoose={(id) => {
+              updateConfig({ permission_mode: id })
               setPicker(null)
             }}
             onClose={() => setPicker(null)}
@@ -1388,8 +1471,8 @@ export default function BotEditorModal({
             items={CONNECTOR_SPECS.map((s) => ({ id: s.kind, name: s.label, detail: s.summary }))}
             anchor={anchorFor(addConnBtnRef)}
             opener={addConnBtnRef.current}
-            onChoose={(item) => {
-              const spec = connectorSpec(item.id)
+            onChoose={(id) => {
+              const spec = connectorSpec(id)
               if (spec) {
                 const entry = spec.defaults()
                 if (spec.kind === 'webhook') {
@@ -1416,8 +1499,8 @@ export default function BotEditorModal({
             selectedId={ownerConn}
             anchor={anchorFor(ownerConnBtnRef)}
             opener={ownerConnBtnRef.current}
-            onChoose={(item) => {
-              setOwnerConn(item.id)
+            onChoose={(id) => {
+              setOwnerConn(id)
               setPicker(null)
             }}
             onClose={() => setPicker(null)}
@@ -1431,8 +1514,8 @@ export default function BotEditorModal({
             items={addableAclSpecs.map((s) => ({ id: s.kind, name: s.label }))}
             anchor={anchorFor(addAclBtnRef)}
             opener={addAclBtnRef.current}
-            onChoose={(item) => {
-              updateAcl(upsertConnectorAcl(draft.acl, createConnectorAcl(item.id)))
+            onChoose={(id) => {
+              updateAcl(upsertConnectorAcl(draft.acl, createConnectorAcl(id)))
               setPicker(null)
             }}
             onClose={() => setPicker(null)}
@@ -1447,8 +1530,8 @@ export default function BotEditorModal({
             selectedId={testReq.connector}
             anchor={anchorFor(testConnBtnRef)}
             opener={testConnBtnRef.current}
-            onChoose={(item) => {
-              setTestReq({ ...testReq, connector: item.id })
+            onChoose={(id) => {
+              setTestReq({ ...testReq, connector: id })
               setPicker(null)
             }}
             onClose={() => setPicker(null)}
