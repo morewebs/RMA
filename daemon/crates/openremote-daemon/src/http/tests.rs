@@ -1,0 +1,334 @@
+use super::*;
+
+/// docs/cloud-trust-model.md is the route-by-route table of what a peer
+/// may ask: every row of `PEER_ROUTES` is on it, and its count matches.
+#[test]
+fn the_trust_model_page_lists_every_peer_route() {
+    let page = include_str!("../../../../../docs/cloud-trust-model.md");
+    let count = |tier: Tier| PEER_ROUTES.iter().filter(|(_, _, t)| *t == tier).count();
+    let line = format!(
+        "{} rows: {} Sync, {} Machine, {} Chat, {} Read.",
+        PEER_ROUTES.len(),
+        count(Tier::Sync),
+        count(Tier::Machine),
+        count(Tier::Chat),
+        count(Tier::Read),
+    );
+    assert!(page.contains(&line), "the page should say: {line}");
+    assert!(page.contains("## The four tiers"));
+    for (method, path, _) in PEER_ROUTES {
+        let row = format!("| `{method} {path}` |");
+        assert!(
+            page.contains(&row),
+            "the page has no row for {method} {path}"
+        );
+    }
+}
+
+/// The browser's routes are this device's alone: its bookmarks, settings,
+/// history and the import that reads other browsers' files here. A peer
+/// reaches none of them (the `sync.browser` note is not a route).
+#[test]
+fn no_browser_route_is_open_to_another_device() {
+    for (method, path, _) in PEER_ROUTES {
+        assert!(
+            !path.starts_with("/browser") && !path.contains("/browser/"),
+            "{method} {path} is a peer route"
+        );
+    }
+}
+
+#[test]
+fn no_snapshot_or_fork_route_is_open_to_another_device() {
+    for (method, path, _) in PEER_ROUTES {
+        assert!(
+            !path.starts_with("/api/chats")
+                && !path.contains("/snapshots")
+                && !path.contains("/revert")
+                && !path.ends_with("/fork"),
+            "{method} {path} is a peer route"
+        );
+    }
+}
+
+#[test]
+fn no_bots_openapi_or_lifecycle_route_is_open_to_another_device() {
+    for (method, path, _) in PEER_ROUTES {
+        assert!(
+            !path.starts_with("/bots")
+                && !path.starts_with("/push")
+                && !path.starts_with("/github")
+                && !path.starts_with("/skills")
+                && *path != "/openapi.json"
+                && !path.ends_with("/wake")
+                && !path.ends_with("/recovery"),
+            "{method} {path} is a peer route"
+        );
+    }
+}
+
+#[tokio::test]
+async fn console_mounts_bots_openapi_and_lifecycle_behind_bearer_auth_only() {
+    use axum::body::to_bytes;
+    use tower::ServiceExt;
+
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let token = "test-console-token".to_string();
+    let store = Arc::new(std::sync::Mutex::new(
+        openremote_core::Store::open(dir.path().to_path_buf()).expect("store"),
+    ));
+    let supervisor = crate::supervisor::Supervisor::new(
+        Arc::clone(&store),
+        crate::registry::HarnessRegistry::none(),
+    );
+    let app = App::assemble(
+        crate::app::AppOptions {
+            data_dir: dir.path().to_path_buf(),
+            token: token.clone(),
+            cloud: openremote_cloud::CloudConfig::from_env(),
+        },
+        store,
+        supervisor,
+    );
+    let console = router(Arc::clone(&app));
+    let peer = peer_router(Arc::clone(&app));
+    let auth_header = format!("Bearer {token}");
+    let missing_id = SessionId::new().to_string();
+
+    // /healthz stays open without a bearer token.
+    let res = console
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/healthz")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // /openapi.json, /bots, /push, /github, /skills, /wake, and /recovery all require Bearer auth.
+    for (method, uri) in [
+        (Method::GET, "/openapi.json".to_string()),
+        (Method::GET, "/bots".to_string()),
+        (Method::GET, "/bots?include=full".to_string()),
+        (Method::GET, "/push/subscriptions".to_string()),
+        (Method::GET, "/push/policy".to_string()),
+        (Method::GET, "/github/issues".to_string()),
+        (Method::GET, "/github/prs".to_string()),
+        (Method::GET, "/skills".to_string()),
+        (Method::POST, "/skills/toggle".to_string()),
+        (Method::POST, format!("/sessions/{missing_id}/wake")),
+        (Method::GET, format!("/sessions/{missing_id}/recovery")),
+    ] {
+        let unauth = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method.clone())
+                    .uri(&uri)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED, "{method} {uri}");
+
+        // Never exposed on peer_router either.
+        let peer_res = peer
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(&uri)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            peer_res.status() == StatusCode::NOT_FOUND
+                || peer_res.status() == StatusCode::FORBIDDEN,
+            "peer_router unexpectedly answered {} for {uri}",
+            peer_res.status()
+        );
+    }
+
+    // Authenticated GET /openapi.json serves OpenAPI 3.1.0.
+    let spec_res = console
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/openapi.json")
+                .header(header::AUTHORIZATION, &auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(spec_res.status(), StatusCode::OK);
+    let spec_bytes = to_bytes(spec_res.into_body(), 2 * 1024 * 1024)
+        .await
+        .unwrap();
+    let spec: Value = serde_json::from_slice(&spec_bytes).unwrap();
+    assert_eq!(spec["openapi"], "3.1.0");
+
+    // Authenticated POST /bots + GET /bots vs GET /bots?include=full.
+    let create_res = console
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/bots")
+                .header(header::AUTHORIZATION, &auth_header)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "id": "review-bot",
+                        "name": "Review Bot",
+                        "handle": "review-bot",
+                        "harness_id": "claude",
+                        "soul_md": "# Soul\nBe concise.\n",
+                        "memory_md": "# Memory\n- ok\n"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_res.status(), StatusCode::CREATED);
+
+    let full_res = console
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/bots?include=full")
+                .header(header::AUTHORIZATION, &auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(full_res.status(), StatusCode::OK);
+    let full_bytes = to_bytes(full_res.into_body(), 2 * 1024 * 1024)
+        .await
+        .unwrap();
+    let full_json: Value = serde_json::from_slice(&full_bytes).unwrap();
+    assert_eq!(full_json["bots"][0]["config"]["id"], "review-bot");
+    assert_eq!(full_json["bots"][0]["soul_md"], "# Soul\nBe concise.\n");
+
+    // Authenticated /wake and /recovery on missing session return 404.
+    let wake_res = console
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/sessions/{missing_id}/wake"))
+                .header(header::AUTHORIZATION, &auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wake_res.status(), StatusCode::NOT_FOUND);
+
+    let recovery_res = console
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/sessions/{missing_id}/recovery"))
+                .header(header::AUTHORIZATION, &auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(recovery_res.status(), StatusCode::NOT_FOUND);
+
+    // Authenticated /push/policy and /skills answer cleanly on the console router.
+    let push_policy_res = console
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/push/policy")
+                .header(header::AUTHORIZATION, &auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(push_policy_res.status(), StatusCode::OK);
+
+    assert!(
+        !PEER_ROUTES.iter().any(|(_, p, _)| p.starts_with("/cloud")),
+        "no /cloud route is ever open to peers"
+    );
+    let skills_res = console
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/skills")
+                .header(header::AUTHORIZATION, &auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(skills_res.status(), StatusCode::OK);
+
+    // /cloud/trust round-trips behind bearer auth.
+    let trust_get = console
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/cloud/trust")
+                .header(header::AUTHORIZATION, &auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(trust_get.status(), StatusCode::OK);
+    let trust_put = console
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri("/cloud/trust")
+                .header(header::AUTHORIZATION, &auth_header)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "allow_remote_control": false,
+                        "accept_browser_sync": false,
+                        "auto_rerun_plugin_commands": false,
+                        "require_plugin_sha256": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(trust_put.status(), StatusCode::OK);
+    let trust_bytes = to_bytes(trust_put.into_body(), 64 * 1024).await.unwrap();
+    let trust_json: Value = serde_json::from_slice(&trust_bytes).unwrap();
+    assert_eq!(trust_json["allow_remote_control"], false);
+    assert_eq!(trust_json["require_plugin_sha256"], true);
+}
+
+#[test]
+fn an_absent_cursor_is_a_full_replay_and_a_garbage_one_is_invalid() {
+    assert!(matches!(after_cursor(""), Cursor::Absent));
+    assert!(matches!(after_cursor("x=1&y=2"), Cursor::Absent));
+    assert!(matches!(after_cursor("after=41"), Cursor::Seq(41)));
+    assert!(matches!(after_cursor("x=1&after=7"), Cursor::Seq(7)));
+    // A present-but-garbage cursor must not fold into "absent": that
+    // silently replayed the whole history to a struggling client.
+    assert!(matches!(after_cursor("after=oops"), Cursor::Invalid));
+    assert!(matches!(after_cursor("after="), Cursor::Invalid));
+    assert!(matches!(after_cursor("after"), Cursor::Invalid));
+    assert!(matches!(after_cursor("after=-1"), Cursor::Invalid));
+    assert!(matches!(after_cursor("after=41x"), Cursor::Invalid));
+}

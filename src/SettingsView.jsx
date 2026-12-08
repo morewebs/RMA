@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   CaretLeft,
-  CaretRight,
   Cloud,
   FolderSimple,
   GearSix,
@@ -14,6 +13,9 @@ import {
 import AboutModal from './AboutModal.jsx'
 import DiagnosticsActions from './DiagnosticsActions.jsx'
 import CloudLegalSettings from './CloudLegalSettings.jsx'
+import { SettingsCategoryHeader, SettingsCategoryNav } from './SettingsCategoryNav.jsx'
+import SettingsModelsSection from './SettingsModelsSection.jsx'
+import SettingsSearchResults from './SettingsSearchResults.jsx'
 import UpdatesRow from './UpdatesRow.jsx'
 import PlayStoreUpdateButton from './PlayStoreUpdateButton.jsx'
 import { playAndroidUpdates } from './android-updates.js'
@@ -21,7 +23,6 @@ import { subscribeUpdates, updateState } from './updates.js'
 import McpServersSection from './McpServersSection.jsx'
 import PluginSettings from './PluginSettings.jsx'
 import { usePlugins } from './plugins-host.jsx'
-import EndpointManager from './EndpointManager.jsx'
 import { EndpointManagerModal } from './EndpointManager.jsx'
 import AgentsSection from './AgentsSection.jsx'
 import DeleteChatModal from './DeleteChatModal.jsx'
@@ -29,7 +30,7 @@ import SignInModal from './SignInModal.jsx'
 import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
 import SidebarSearchSetting from './SidebarSearchSetting.jsx'
-import { SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, settingLocation, visibleSettingGroups } from './settings-search.js'
+import { SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, visibleSettingGroups } from './settings-search.js'
 import { projectName } from './projects.js'
 import { focusables } from './dialog-focus.js'
 import { chatTitle } from './shape.js'
@@ -964,128 +965,39 @@ export default function SettingsView({
             </button>
           ) : !compact ? <kbd className="stg-search-key" aria-hidden="true">/</kbd> : null}
         </div>
-        <nav ref={directoryRef} className="stg-nav" aria-label="Settings categories" hidden={compact && !!query}>
-          {CATEGORIES.map((category) => {
-            const Icon = CATEGORY_ICONS[category.id]
-            const selected = !query && !compact && currentCategory.id === category.id
-            return (
-              <button
-                type="button"
-                key={category.id}
-                data-category={category.id}
-                className="stg-nav-btn"
-                aria-current={selected ? 'true' : undefined}
-                onClick={() => {
-                  if (selected) return
-                  if (compact) focusNext.current = 'panel'
-                  selectSection(category.sections[0].id)
-                }}
-              >
-                <Icon size={compact ? 21 : 18} className="stg-nav-icon" aria-hidden="true" />
-                <span className="stg-nav-text">
-                  <span className="stg-nav-label">{category.label}</span>
-                  {compact && (
-                    <span className="stg-nav-detail">
-                      {isMobile ? category.phoneDetail ?? category.detail : category.detail}
-                    </span>
-                  )}
-                </span>
-                {compact && <CaretRight size={14} className="stg-nav-chevron" aria-hidden="true" />}
-              </button>
-            )
-          })}
-        </nav>
+        <SettingsCategoryNav
+          directoryRef={directoryRef}
+          categories={CATEGORIES}
+          categoryIcons={CATEGORY_ICONS}
+          currentCategory={currentCategory}
+          compact={compact}
+          isMobile={isMobile}
+          query={query}
+          focusNext={focusNext}
+          selectSection={selectSection}
+        />
       </aside>
       <div className="panel stg-panel" ref={panelRef} tabIndex={-1} role="region" aria-label="Settings content" hidden={directoryOpen}>
         <div className="stg-content">
           {!query && (
-            <>
-              {compact && (
-                <button type="button" className="stg-back stg-directory-back" onClick={backToDirectory} aria-label="Back to settings categories">
-                  <CaretLeft size={18} aria-hidden="true" />
-                  Settings
-                </button>
-              )}
-              {currentCategory.sections.length > 1 && (
-                <div className="stg-category">
-                  <p className="stg-category-title">{currentCategory.label}</p>
-                  <nav className="stg-subnav" aria-label={currentCategory.label}>
-                    {currentCategory.sections.map(({ id, label }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        className="stg-subnav-btn"
-                        aria-current={active === id ? 'page' : undefined}
-                        onClick={() => selectSection(id)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </nav>
-                </div>
-              )}
-            </>
+            <SettingsCategoryHeader
+              compact={compact}
+              currentCategory={currentCategory}
+              active={active}
+              backToDirectory={backToDirectory}
+              selectSection={selectSection}
+            />
           )}
-        <div
-          className="stg-results-view"
-          role="region"
-          aria-label="Search results"
-          hidden={!query}
-          onKeyDown={(e) => {
-            // A query's Esc clears the search even after the arrow keys
-            // moved focus into the results; it never closes the window.
-            if (e.key === 'Escape' && query) {
-              e.preventDefault()
-              e.stopPropagation()
-              setQuery('')
-              searchRef.current?.focus()
-            }
+        <SettingsSearchResults
+          query={query}
+          results={results}
+          shown={shown}
+          onClear={() => {
+            setQuery('')
+            searchRef.current?.focus()
           }}
-        >
-          <header className="stg-head">
-            <h2 className="stg-title">Search results</h2>
-            <p className="stg-lead" aria-live="polite">
-              {results.length
-                ? `${results.length} ${results.length === 1 ? 'setting matches' : 'settings match'} "${query.trim()}".`
-                : ''}
-            </p>
-          </header>
-          {results.length === 0 ? (
-            <div className="stg-empty">
-              <p className="stg-empty-name">Nothing matches "{query.trim()}".</p>
-              <p className="stg-empty-detail">
-                Try a section name, or a word like "motion", "shortcut", or "privacy".
-              </p>
-            </div>
-          ) : (
-            <>
-              <div className="stg-result-list">
-                {shown.map((entry) => (
-                  <button
-                    key={entry.key}
-                    type="button"
-                    className="stg-result"
-                    onClick={() => openResult(entry)}
-                  >
-                    <span className="stg-result-main">
-                      {/* Behind privacy mode, like every other place those strings appear:
-                          an archived chat's title or a folder path was blurred in the list
-                          one tab over and readable here the moment a search was typed. */}
-                      <span className="stg-result-name pv">{entry.label}</span>
-                      <span className="stg-result-detail pv">{entry.detail}</span>
-                    </span>
-                    <span className="stg-result-where">{settingLocation(entry.section)}</span>
-                  </button>
-                ))}
-              </div>
-              {results.length > shown.length && (
-                <p className="stg-more">
-                  Showing the first {shown.length}. Refine the search to narrow it.
-                </p>
-              )}
-            </>
-          )}
-        </div>
+          openResult={openResult}
+        />
 
         {!isMobile && (
           <section
@@ -1721,44 +1633,11 @@ export default function SettingsView({
         )}
 
         {!isMobile && (
-          <section
-            className="stg-section"
-            id="stg-models"
-            aria-labelledby="stg-title-models"
-            data-stg="models"
+          <SettingsModelsSection
             hidden={!!query || active !== 'models'}
-          >
-            <header className="stg-head">
-              <h2 className="stg-title" id="stg-title-models">Model endpoints</h2>
-              <p className="stg-lead">
-                Custom model endpoints on this computer - a self-hosted gateway or a relay
-                on this network that speaks an OpenAI-compatible models API. Keys stay in
-                RMA's background service and are never shown again.
-              </p>
-            </header>
-            {(harnessList ?? []).filter((h) => h.custom_endpoint_supported).length === 0 ? (
-              <div className="pn-list pn-list--tight">
-                <div className="pn-row">
-                  <div>
-                    <div className="pn-name">No supported app</div>
-                    <div className="pn-detail">Custom endpoints need {harnessName('claude')}. Install it to add one.</div>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              (harnessList ?? [])
-                .filter((h) => h.custom_endpoint_supported)
-                .map((h) => (
-                  <div key={h.id} data-stg={`models-${h.id}`}>
-                    <h3 className="stg-subhead">{harnessName(h.id)}</h3>
-                    <EndpointManager
-                      harness={h.id}
-                      onEndpoints={(list) => reportEndpoints(h.id, list)}
-                    />
-                  </div>
-                ))
-            )}
-          </section>
+            harnessList={harnessList}
+            reportEndpoints={reportEndpoints}
+          />
         )}
 
         {!isMobile && (

@@ -28,7 +28,9 @@ test('the field Enter opens a row through the same opener the rows use', () => {
   assert.match(field, /if \(e\.key === 'Enter'\)/, 'Enter is handled in the field')
   assert.match(field, /resultToOpen\(shown\)/, 'and asks the one rule which row it means')
   assert.match(field, /openResult\(entry\)/, 'and opens it with the rows own opener')
-  assert.match(view, /onClick=\{\(\) => openResult\(entry\)\}/, 'the rows call that same opener')
+  const resultsView = read('SettingsSearchResults.jsx')
+  assert.match(view, /openResult=\{openResult\}/, 'SettingsView hands openResult to the results view')
+  assert.match(resultsView, /onClick=\{\(\) => openResult\(entry\)\}/, 'the rows call that same opener')
   // No second path: the old inline "the first one" would let a click and a
   // keystroke drift apart.
   assert.doesNotMatch(view, /openResult\(shown\[0\]\)/, 'the field does not pick its own row')

@@ -1,0 +1,1033 @@
+use super::*;
+
+#[test]
+fn a_call_id_rides_the_wire_only_when_the_driver_has_one() {
+    assert_eq!(call_id_of("item-7".into()), Some("item-7".to_string()));
+    assert_eq!(call_id_of(String::new()), None);
+}
+
+/// A supervisor over a throwaway store with no harnesses: enough for
+/// the maps and rule removal - nothing here spawns a session.
+/// Records what the supervisor asks of the tabs note.
+#[derive(Default)]
+struct Notes(StdMutex<Vec<String>>);
+
+impl PromptNotes for Notes {
+    fn note(&self, _: &SessionId) -> Option<String> {
+        self.0.lock().unwrap().push("note".into());
+        Some("<tabs>".into())
+    }
+    fn settled(&self, _: &SessionId, delivered: bool) {
+        self.0.lock().unwrap().push(format!("settled {delivered}"));
+    }
+    fn forget(&self, _: &SessionId) {
+        self.0.lock().unwrap().push("forget".into());
+    }
+}
+
+use std::path::PathBuf;
+
+#[tokio::test]
+async fn a_note_counts_only_once_delivered_and_a_cleared_conversation_forgets_it() {
+    let supervisor = supervisor();
+    supervisor.set_controls(PathBuf::from("openremote-daemon"), 1);
+    let notes = Arc::new(Notes::default());
+    supervisor.set_prompt_notes(notes.clone());
+    let id = SessionId::new();
+    let calls = || std::mem::take(&mut *notes.0.lock().unwrap());
+
+    let (text, noted, briefed) = supervisor.with_prompt_note(&id, true, "hi", None);
+    assert_eq!(
+        (text.as_str(), noted, briefed),
+        ("hi\n\n<tabs>", true, false)
+    );
+    supervisor.note_delivered(&id, noted, false);
+    assert_eq!(calls(), ["note", "settled false"]);
+    supervisor.note_delivered(&id, true, true);
+    assert_eq!(calls(), ["settled true"]);
+
+    // /clear starts the conversation over: what it was told is gone, and
+    // the command itself carries no note.
+    let (text, noted, briefed) = supervisor.with_prompt_note(&id, true, "/clear", None);
+    assert_eq!((text.as_str(), noted, briefed), ("/clear", false, false));
+    assert_eq!(calls(), ["forget"]);
+    // An App without OpenRemote's tools is never asked.
+    let (_, noted, briefed) = supervisor.with_prompt_note(&id, false, "hi", None);
+    assert!(!briefed);
+    supervisor.note_delivered(&id, noted, true);
+    assert!(calls().is_empty());
+}
+
+fn supervisor() -> Arc<Supervisor> {
+    let dir = std::env::temp_dir().join(format!("or-supervisor-{}", Uuid::new_v4()));
+    let store = Arc::new(StdMutex::new(Store::open(dir).expect("store opens")));
+    let supervisor = Supervisor::new(store, HarnessRegistry::none());
+    // The engines tick in the background and would hold the store's
+    // directory open; the test asserts only the in-memory maps, so
+    // the directory outlives the run as junk in temp. No cleanup to
+    // race.
+    supervisor
+}
+
+/// The move's quiet-chat rule, including the case a route test cannot
+/// catch: a spawn still under way. A chat whose harness is up and only
+/// waiting for its first message moves; one with no harness yet does not.
+#[test]
+fn a_chat_spawning_is_refused_and_one_waiting_for_its_first_message_is_not() {
+    let session = |status: SessionStatus| Session {
+        app_account_id: None,
+        id: SessionId::new(),
+        harness: "claude".into(),
+        workspace: None,
+        status,
+        model: None,
+        endpoint_id: None,
+        effort: None,
+        permission_mode: None,
+        harness_session_ref: None,
+        created_at: 0,
+        updated_at: 0,
+        last_error: None,
+        next_turn: 0,
+        fast: false,
+        approved_tools: Vec::new(),
+        executor: None,
+        title: None,
+        queue: Vec::new(),
+        queue_paused: false,
+        mentioned_chats: Vec::new(),
+        carry_transcript: None,
+        bot_id: None,
+        parent: None,
+    };
+    // A spawn still under way is refused, and the word says why.
+    let err = refuse_busy(&session(SessionStatus::Starting), false).unwrap_err();
+    assert!(err.to_string().contains("this chat is starting"), "{err}");
+    // The same status with the harness up is only waiting for its first
+    // message (claude, grok and agy name their conversation then).
+    assert!(refuse_busy(&session(SessionStatus::Starting), true).is_ok());
+    // A turn in flight is refused, whatever the process is doing.
+    for status in [SessionStatus::Working, SessionStatus::Waiting] {
+        let err = refuse_busy(&session(status), true).unwrap_err();
+        assert!(
+            err.to_string().contains("a turn is running in this chat"),
+            "{err}"
+        );
+    }
+    // Everything else moves.
+    for status in [
+        SessionStatus::Idle,
+        SessionStatus::Stopped,
+        SessionStatus::Failed,
+    ] {
+        assert!(refuse_busy(&session(status), true).is_ok(), "{status:?}");
+    }
+}
+
+/// A schedule rule on this machine, saved through the real path.
+async fn schedule_rule(supervisor: &Arc<Supervisor>) -> RuleId {
+    let ws = std::env::temp_dir().join(format!("or-rule-ws-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&ws).expect("workspace dir");
+    let machine = supervisor.this_machine;
+    let rule = AutomationRule {
+        id: RuleId::new(),
+        name: "a rule".into(),
+        trigger: openremote_core::Trigger {
+            kind: TriggerKind::Schedule,
+            time: Some("09:00".into()),
+            every_minutes: None,
+            once_at: None,
+            key: None,
+        },
+        harness: "claude".into(),
+        model: None,
+        effort: None,
+        permission_mode: None,
+        workspace: ws,
+        machine,
+        task: "a task".into(),
+        enabled: true,
+        priority: None,
+        pause_on_failures: false,
+        consecutive_failures: 0,
+        runs: Vec::new(),
+        last_chat: None,
+        last_run: None,
+        created_at: 0,
+        updated_at: 0,
+    };
+    supervisor
+        .save_rule(rule, None, None)
+        .expect("rule saves")
+        .id
+}
+
+fn interval_rule(every: u32, last_run: Option<i64>, created_at: i64) -> AutomationRule {
+    AutomationRule {
+        id: RuleId::new(),
+        name: "an interval".into(),
+        trigger: openremote_core::Trigger {
+            kind: TriggerKind::Schedule,
+            time: None,
+            every_minutes: Some(every),
+            once_at: None,
+            key: None,
+        },
+        harness: "claude".into(),
+        model: None,
+        effort: None,
+        permission_mode: None,
+        workspace: std::env::temp_dir(),
+        machine: MachineId::new(),
+        task: "a task".into(),
+        enabled: true,
+        priority: None,
+        pause_on_failures: false,
+        consecutive_failures: 0,
+        runs: Vec::new(),
+        last_chat: None,
+        last_run,
+        created_at,
+        updated_at: 0,
+    }
+}
+
+#[test]
+fn an_interval_schedule_is_due_exactly_one_cadence_after_its_last_run() {
+    let now = 1_000_000_000i64;
+    let minute = 60_000i64;
+    assert!(schedule_due(
+        &interval_rule(30, Some(now - 30 * minute), 0),
+        now,
+        "00:00"
+    ));
+    assert!(!schedule_due(
+        &interval_rule(30, Some(now - 29 * minute - 59_999), 0),
+        now,
+        "00:00"
+    ));
+    // No recorded run: the cadence counts from creation, not from zero.
+    assert!(schedule_due(
+        &interval_rule(30, None, now - 30 * minute),
+        now,
+        "00:00"
+    ));
+    assert!(!schedule_due(
+        &interval_rule(30, None, now - 29 * minute),
+        now,
+        "00:00"
+    ));
+    // The daily path is unchanged, and a disabled rule is never due.
+    let mut daily = interval_rule(30, None, 0);
+    daily.trigger.every_minutes = None;
+    daily.trigger.time = Some("09:00".into());
+    assert!(schedule_due(&daily, now, "09:00"));
+    assert!(!schedule_due(&daily, now, "09:01"));
+    daily.enabled = false;
+    assert!(!schedule_due(&daily, now, "09:00"));
+}
+
+/// A deleted rule leaves nothing behind in the clock's arming map:
+/// removal drops the rule's entry, or the map ratchets with every
+/// rule the account ever deleted.
+#[tokio::test]
+async fn removing_a_rule_evicts_its_fired_arming_entry() {
+    let supervisor = supervisor();
+    let id = schedule_rule(&supervisor).await;
+    lock_recovering(&supervisor.fired).insert(id, "2001-01-01 09:00".into());
+    supervisor.remove_rule(&id).expect("rule removes");
+    assert!(
+        lock_recovering(&supervisor.fired).get(&id).is_none(),
+        "the removed rule's arming entry is evicted"
+    );
+}
+
+/// The day prune: an entry from an earlier day is garbage the moment
+/// the day changes - the engine arms per day, so it can never match
+/// again - while the current day's arming survives to keep its
+/// once-per-day guarantee.
+#[test]
+fn the_day_prune_drops_only_other_days_arming_entries() {
+    let mut fired = HashMap::new();
+    let old = RuleId::new();
+    let today = RuleId::new();
+    fired.insert(old, "2001-01-01 09:00".into());
+    fired.insert(today, "2001-01-02 09:00".into());
+    prune_fired(&mut fired, "2001-01-02");
+    assert!(fired.contains_key(&today), "today's arming survives");
+    assert!(!fired.contains_key(&old), "the old day's arming is gone");
+}
+
+/// The poisoning policy is real, not aspirational: a panic while the
+/// lock is held poisons the mutex, and the shared acquisition must
+/// recover the guard so the next request is served, not bricked.
+#[test]
+fn a_poisoned_store_lock_is_recovered_not_fatal() {
+    let dir = std::env::temp_dir().join(format!("or-poisoned-lock-{}", Uuid::new_v4()));
+    let store = Arc::new(StdMutex::new(
+        Store::open(dir.clone()).expect("store opens"),
+    ));
+    let poisoned = Arc::clone(&store);
+    // A real panic under the lock is what poisons a std mutex: the
+    // spawned thread's unwind drops the guard on its way out.
+    let panicked = std::thread::spawn(move || {
+        let _guard = poisoned.lock().unwrap();
+        panic!("boom under the store lock");
+    })
+    .join();
+    assert!(panicked.is_err(), "the setup thread must have panicked");
+    assert!(store.is_poisoned(), "the lock must be poisoned by now");
+    // The shared policy: the next acquisition recovers the guard and
+    // serves instead of taking the daemon's whole API down with it.
+    let guard = lock_recovering(&store);
+    let sessions = guard.sessions();
+    assert!(
+        sessions.is_empty(),
+        "the recovered guard must read the store"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- supervisor lifecycle hardening ----
+//
+// The quiet-session stop path is covered end to end by e2e.rs's
+// `stop_retires_pending_decisions_and_the_late_answer_conflicts`; the
+// unit tests here drive the internals the e2e harness cannot stage
+// deterministically - a wedged drain, a channel that ends without
+// StdoutClosed, the ring's bounds, and the dead-write window.
+
+/// A supervisor with a session created through the real path and a
+/// map entry holding a stand-in driver whose process is already
+/// gone. The registry stays empty - these tests drive the
+/// supervisor's own settle paths, not any real harness's.
+async fn lifecycle_supervisor() -> (Arc<Supervisor>, SessionId) {
+    let supervisor = supervisor();
+    let session = Session {
+        app_account_id: None,
+        id: SessionId::new(),
+        harness: "claude".into(),
+        workspace: None,
+        status: SessionStatus::Starting,
+        model: None,
+        endpoint_id: None,
+        effort: None,
+        permission_mode: None,
+        harness_session_ref: None,
+        created_at: now_ms(),
+        updated_at: now_ms(),
+        last_error: None,
+        next_turn: 0,
+        fast: false,
+        approved_tools: Vec::new(),
+        executor: None,
+        title: None,
+        queue: Vec::new(),
+        queue_paused: false,
+        mentioned_chats: Vec::new(),
+        carry_transcript: None,
+        bot_id: None,
+        parent: None,
+    };
+    let id = session.id;
+    supervisor
+        .emit_all(&id, vec![EventPayload::SessionCreated { session }])
+        .expect("session created");
+    supervisor
+        .sessions
+        .lock()
+        .await
+        .insert(id, SessionEntry::new(dead_driver(), None));
+    (supervisor, id)
+}
+
+#[tokio::test]
+async fn a_resume_or_steer_mid_move_is_refused_and_the_slot_freed_lets_it_through() {
+    let supervisor = supervisor();
+    let session = Session {
+        app_account_id: None,
+        id: SessionId::new(),
+        harness: "claude".into(),
+        workspace: None,
+        status: SessionStatus::Stopped,
+        model: None,
+        endpoint_id: None,
+        effort: None,
+        permission_mode: None,
+        harness_session_ref: Some("c-1".into()),
+        created_at: now_ms(),
+        updated_at: now_ms(),
+        last_error: None,
+        next_turn: 1,
+        fast: false,
+        approved_tools: Vec::new(),
+        executor: None,
+        title: None,
+        queue: Vec::new(),
+        queue_paused: false,
+        mentioned_chats: Vec::new(),
+        carry_transcript: None,
+        bot_id: None,
+        parent: None,
+    };
+    let id = session.id;
+    supervisor
+        .emit_all(&id, vec![EventPayload::SessionCreated { session }])
+        .expect("session created");
+    let slot = {
+        lock_recovering(moving_chats()).insert(id);
+        Moving(id)
+    };
+    let moving = |result: Result<(), SupervisorError>, what: &str| match result {
+        Err(SupervisorError::Conflict(words)) => {
+            assert!(words.contains("being moved"), "{what}: {words}")
+        }
+        other => panic!("{what} mid-move must be refused: {other:?}"),
+    };
+    moving(supervisor.resume(&id).await.map(|_| ()), "resume");
+    moving(supervisor.steer(&id, "hi").await.map(|_| ()), "steer");
+    moving(
+        supervisor.queue_resume(&id).await.map(|_| ()),
+        "queue resume",
+    );
+    // Once the move is over, the same resume gets past the move check
+    // (and on to the harness, which this test has none of).
+    drop(slot);
+    if let Err(SupervisorError::Conflict(words)) = supervisor.resume(&id).await {
+        assert!(!words.contains("being moved"), "{words}")
+    }
+}
+
+/// A claude driver over a process that is gone: spawned through the
+/// real path against this test binary run with argv that makes it
+/// exit immediately - a dead harness process whose stdin write
+/// fails, the shape the dead-write paths exercise. The binary runs
+/// its own exe with `--version`-style argv; the test binary with an
+/// unknown arg exits with the harness-error path quickly. Using the
+/// real spawn keeps the channel, readers, and stdin all real.
+fn dead_driver() -> crate::registry::SessionDriver {
+    let resolution = Resolution::Executable(std::env::current_exe().expect("test exe"));
+    let opts = openremote_harness::SpawnOptions {
+        cwd: std::env::temp_dir(),
+        // A nonexistent harness flag is irrelevant - the argv only
+        // needs the claude stream-json shape so the spawn takes it.
+        ..Default::default()
+    };
+    let (driver, rx) = openremote_claude::Driver::spawn(&resolution, opts)
+        .map(|(d, r)| (crate::registry::SessionDriver::Claude(d), r))
+        .expect("spawn the dead-driver stand-in");
+    // Keep the receiver alive but unread; the driver's process exits
+    // on its own (the test binary answers the claude argv's stdin EOF
+    // by exiting), leaving the dead-driver state.
+    std::mem::forget(rx);
+    driver
+}
+
+/// A stopped session leaves no map entry behind, and a later prompt
+/// on it answers NotFound by name - the supervisor's side of the
+/// no-zombie contract. The stand-in driver has
+/// no live process, so stop's fallback settle is the path taken -
+/// the same path a print-mode harness between prompts takes.
+#[tokio::test]
+async fn a_settled_stop_leaves_no_answerable_entry_behind() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    let stopped = supervisor.stop(&id).await.expect("stop settles");
+    assert_eq!(stopped.status, SessionStatus::Stopped, "settled stopped");
+    assert!(
+        supervisor.sessions.lock().await.get(&id).is_none(),
+        "the entry is removed - no zombie keeps the dead session answerable"
+    );
+    let err = supervisor.prompt(&id, "late").await.expect_err("refused");
+    assert!(
+        err.to_string().contains("not running"),
+        "the error names the contract: {err}"
+    );
+}
+
+/// The fallback settle must not duplicate what the pump already
+/// wrote: when the entry is gone by the time the fallback looks
+/// (the pump settled it during the drain window), the fallback
+/// stands down - one boundary, one status event, no duplicates.
+#[tokio::test]
+async fn the_fallback_settle_stands_down_when_the_pump_settled_first() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    // Open a turn so a settle would append a boundary if it ran.
+    supervisor
+        .emit_all(
+            &id,
+            vec![EventPayload::SessionStatusChanged {
+                status: SessionStatus::Working,
+                reason: None,
+            }],
+        )
+        .expect("working");
+    // The pump's own settle path runs first and removes the entry.
+    supervisor
+        .settle_terminal_locked(&id, true)
+        .await
+        .expect("pump settles");
+    // The fallback arrives with the stale entry handle stop holds:
+    // the sessions map no longer has the id, so it must stand down.
+    let stale = SessionEntry::new(dead_driver(), None);
+    stale.stopping.store(true, AtomicOrdering::SeqCst);
+    let before = supervisor
+        .with_store(|s| s.events_after(&id, None))
+        .expect("events")
+        .len();
+    let settled = supervisor.settle_stopped(&id, &stale).await;
+    assert!(!settled, "the fallback stands down: the entry is gone");
+    let after = supervisor
+        .with_store(|s| s.events_after(&id, None))
+        .expect("events");
+    assert_eq!(after.len(), before, "no duplicate events were appended");
+}
+
+/// A zombie driver - the channel ends without StdoutClosed (harness
+/// audit F10) - must not leave the entry: the pump's channel-end
+/// path settles the session Failed, closes the dangling turn, and
+/// removes the entry, so nothing stays answerable against a dead
+/// driver.
+#[tokio::test]
+async fn a_channel_that_ends_without_stdoutclosed_still_removes_the_entry() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    // Leave a turn open so the settle must close it - the dangling
+    // turn is half the finding. bump_turn is the real flow's own
+    // numbering (prompt calls it before the events).
+    let turn = supervisor.with_store(|s| s.bump_turn(&id)).expect("turn");
+    supervisor
+        .emit_all(
+            &id,
+            vec![
+                EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Working,
+                    reason: None,
+                },
+                EventPayload::TurnStarted { turn },
+            ],
+        )
+        .expect("open turn");
+    // The pump task's own channel-end path, staged directly.
+    let entry = supervisor.entry(&id).await.expect("live entry");
+    let generation = lock_recovering(&entry.process).generation;
+    supervisor.settle_process_gone(&id, generation).await;
+    let session = supervisor.session(&id).expect("session lives in the store");
+    assert_eq!(
+        session.status,
+        SessionStatus::Failed,
+        "a driver that vanished without a word failed its session"
+    );
+    assert!(
+        supervisor.sessions.lock().await.get(&id).is_none(),
+        "the zombie entry is gone"
+    );
+    assert!(
+        lock_recovering(&supervisor.stderr_ring).get(&id).is_none(),
+        "the stderr ring went with the entry"
+    );
+    let events = supervisor
+        .with_store(|s| s.events_after(&id, None))
+        .expect("events");
+    let kinds: Vec<&str> = events.iter().map(|e| e.kind()).collect();
+    assert!(
+        kinds.contains(&"turn.completed"),
+        "the dangling turn got a synthetic boundary; kinds: {kinds:?}"
+    );
+    // A second call is a no-op: already settled and removed.
+    supervisor.settle_process_gone(&id, generation).await;
+    let session = supervisor.session(&id).expect("session still in the store");
+    assert_eq!(session.status, SessionStatus::Failed, "unchanged");
+}
+
+/// The stderr ring keeps a bounded tail and the death reason splices
+/// its last lines: a harness that dies
+/// explaining itself on stderr leaves its own words in the Failed
+/// reason, and a chatty harness cannot grow the ring without bound.
+#[tokio::test]
+async fn a_dying_harnesss_last_stderr_words_reach_the_failed_reason() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    for i in 0..(STDERR_RING_LINES + 4) {
+        supervisor
+            .pump_one(
+                &id,
+                DriverEvent::Stderr {
+                    line: format!("chatter {i}"),
+                },
+            )
+            .await
+            .expect("stderr pump");
+    }
+    // The ring kept only the tail (the guard never crosses the await
+    // points below).
+    let kept = {
+        let ring = lock_recovering(&supervisor.stderr_ring);
+        ring.get(&id).expect("ring exists").clone()
+    };
+    assert_eq!(kept.len(), STDERR_RING_LINES, "the ring is bounded");
+    assert_eq!(
+        kept.front().map(String::as_str),
+        Some("chatter 4"),
+        "the oldest beyond the bound was dropped"
+    );
+    assert_eq!(
+        kept.back().map(String::as_str),
+        Some(&*format!("chatter {}", STDERR_RING_LINES + 3)),
+        "the newest is the ring's tail"
+    );
+    // The death reason quotes the ring's last few lines, in order.
+    // The ring holds chatter 4..=11 (12 lines, ring of 8), so the
+    // last 4 are 8..=11.
+    let reason = supervisor.death_reason(&id);
+    assert!(
+        reason.contains("chatter 8 | chatter 9 | chatter 10 | chatter 11"),
+        "the reason splices the last {STDERR_REASON_LINES} lines in order; got: {reason}"
+    );
+    // And the settle puts them into the Failed reason on the record.
+    supervisor
+        .emit_all(
+            &id,
+            vec![EventPayload::SessionStatusChanged {
+                status: SessionStatus::Working,
+                reason: None,
+            }],
+        )
+        .expect("alive");
+    supervisor
+        .settle_terminal_locked(&id, false)
+        .await
+        .expect("settle");
+    let session = supervisor.session(&id).expect("session");
+    assert_eq!(session.status, SessionStatus::Failed);
+    assert!(
+        session
+            .last_error
+            .as_deref()
+            .is_some_and(|r| r.contains("chatter 11")),
+        "the harness's own last words are the failure reason; got: {:?}",
+        session.last_error
+    );
+    // An empty ring keeps the honest generic fact.
+    let (supervisor2, id2) = lifecycle_supervisor().await;
+    assert_eq!(
+        supervisor2.death_reason(&id2),
+        "harness process exited",
+        "no stderr, no invented words"
+    );
+}
+
+/// One runaway stderr line must not ride into the session record
+/// whole: the ring bounds the line itself, not just the count.
+#[tokio::test]
+async fn a_runaway_stderr_line_is_truncated_into_the_ring() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    let runaway: String = "x".repeat(STDERR_LINE_BOUND + 500);
+    supervisor
+        .pump_one(
+            &id,
+            DriverEvent::Stderr {
+                line: runaway.clone(),
+            },
+        )
+        .await
+        .expect("stderr pump");
+    let kept = {
+        let ring = lock_recovering(&supervisor.stderr_ring);
+        ring.get(&id).expect("ring exists").clone()
+    };
+    let line = kept.back().expect("the line was kept").clone();
+    assert!(
+        line.chars().count() <= STDERR_LINE_BOUND + 4,
+        "the runaway line is bounded; len: {}",
+        line.chars().count()
+    );
+    assert!(line.ends_with(" ..."), "the truncation says so");
+    let reason = supervisor.death_reason(&id);
+    assert!(
+        reason.chars().count() < STDERR_LINE_BOUND + 100,
+        "the reason carries the truncated line only; got {} chars",
+        reason.chars().count()
+    );
+}
+
+/// A slow-draining pump: stop must wait for the
+/// transcript to stop advancing - not a flat clock - so the tail
+/// lands. A fake pump applies events slower than the old 3s fallback
+/// could tolerate... no: slower than one quiet window, exactly the
+/// pace a chatty stream on a slow disk produces. Every event must be
+/// in the log, the open turn closed, and the pending decision
+/// retired when stop returns.
+#[tokio::test]
+async fn stop_drains_a_slow_backlog_before_settling() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    let turn = supervisor.with_store(|s| s.bump_turn(&id)).expect("turn");
+    supervisor
+        .emit_all(
+            &id,
+            vec![
+                EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Working,
+                    reason: None,
+                },
+                EventPayload::TurnStarted { turn },
+            ],
+        )
+        .expect("open turn");
+    // A pending decision the stop must retire: decisions left
+    // answerable against a dead process are the other half of the
+    // finding.
+    supervisor
+        .emit_all(
+            &id,
+            vec![EventPayload::DecisionRequested {
+                decision: Decision {
+                    id: DecisionId::new(),
+                    session_id: id,
+                    turn,
+                    kind: openremote_core::DecisionKind::Approval,
+                    state: DecisionState::Pending,
+                    harness_request: Value::Null,
+                    harness_ref: Some("cr-1".into()),
+                    tool_name: Some("Bash".into()),
+                    options: Vec::new(),
+                    created_at: now_ms(),
+                    answer: None,
+                },
+            }],
+        )
+        .expect("pending decision");
+    // The fake pump: six tail events, one per 300ms - each slower
+    // than a quiet slice but faster than the quiet window, so the
+    // drain's seq evidence keeps it waiting exactly as a real
+    // mid-drain backlog would.
+    let pumper = Arc::clone(&supervisor);
+    let pump_id = id;
+    let pump = tokio::spawn(async move {
+        for i in 0..6 {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if let Err(err) = pumper.emit_all(
+                &pump_id,
+                vec![EventPayload::MessageAdded {
+                    message: openremote_core::ChatMessage {
+                        id: Uuid::new_v4().to_string(),
+                        turn,
+                        role: openremote_core::MessageRole::Assistant,
+                        text: format!("tail {i}"),
+                        origin: None,
+                        images: Vec::new(),
+                    },
+                }],
+            ) {
+                eprintln!("fake pump: {err}");
+            }
+        }
+    });
+    let stopped = supervisor.stop(&id).await.expect("stop settles");
+    assert_eq!(stopped.status, SessionStatus::Stopped);
+    // The pump finished before the settle - every tail event landed.
+    pump.await.expect("fake pump done");
+    let events = supervisor
+        .with_store(|s| s.events_after(&id, None))
+        .expect("events");
+    let texts: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            EventPayload::MessageAdded { message } => Some(message.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    for i in 0..6 {
+        assert!(
+            texts.contains(&format!("tail {i}").as_str()),
+            "tail {i} landed; texts: {texts:?}"
+        );
+    }
+    let kinds: Vec<&str> = events.iter().map(|e| e.kind()).collect();
+    let boundary = kinds
+        .iter()
+        .position(|k| *k == "turn.completed")
+        .expect("the open turn was closed");
+    let last_tail = texts.len();
+    assert!(
+        kinds[..boundary].contains(&"message.added"),
+        "the boundary follows the drained tail; kinds: {kinds:?}, {last_tail} messages"
+    );
+    // The decision retired with the process.
+    let decisions = supervisor.decisions(&id);
+    assert_eq!(
+        decisions[0].state,
+        DecisionState::Retired,
+        "retired, not answerable"
+    );
+    assert!(
+        supervisor.sessions.lock().await.get(&id).is_none(),
+        "the entry is removed after the drain"
+    );
+}
+
+/// A closed turn followed by its trailing events (a failed turn's
+/// error note, a status change) must not be closed twice: the
+/// boundary decision scans to the last turn-scoped event, not the
+/// log's last line. This is the grok `die` shape end to end - a
+/// failed turn with its note, then a stop that finds nothing to
+/// close.
+#[tokio::test]
+async fn a_closed_turn_with_trailing_events_is_not_closed_twice() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    let turn = supervisor.with_store(|s| s.bump_turn(&id)).expect("turn");
+    supervisor
+        .emit_all(
+            &id,
+            vec![
+                EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Working,
+                    reason: None,
+                },
+                EventPayload::TurnStarted { turn },
+                EventPayload::TurnCompleted {
+                    turn,
+                    outcome: "failed".into(),
+                    coarse: TurnOutcome::Failed,
+                },
+                // The failed turn's own note lands after the boundary
+                // - trailing, never deciding.
+                EventPayload::DaemonError {
+                    message: "grok exited before the turn finished".into(),
+                },
+            ],
+        )
+        .expect("turn closed with a trailing note");
+    assert!(
+        supervisor.open_turn_boundary(&id).is_empty(),
+        "the closed turn is not closed twice"
+    );
+    // The next turn's events then open a fresh decision point.
+    let next = supervisor
+        .with_store(|s| s.bump_turn(&id))
+        .expect("next turn");
+    supervisor
+        .emit_all(&id, vec![EventPayload::TurnStarted { turn: next }])
+        .expect("next turn started");
+    assert_eq!(
+        supervisor.open_turn_boundary(&id).len(),
+        1,
+        "the new open turn is closable"
+    );
+}
+
+/// A prompt whose write fails after the turn's events are durable:
+/// the turn must not dangle - a synthetic
+/// failed boundary lands for the just-bumped turn, and the session
+/// settles Failed with the write's own reason.
+#[tokio::test]
+async fn a_failed_prompt_write_closes_the_justbumped_turn() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    // The session must be alive for prompt to proceed past its checks.
+    supervisor
+        .emit_all(
+            &id,
+            vec![EventPayload::SessionStatusChanged {
+                status: SessionStatus::Idle,
+                reason: None,
+            }],
+        )
+        .expect("idle");
+    // The stand-in driver's process exits on its own soon after the
+    // spawn (the test binary under claude argv answers stdin EOF by
+    // exiting); give it a moment to be gone, then send into the
+    // dead-driver window the audit describes.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let result = supervisor.prompt(&id, "retry into a dead harness").await;
+    // Whatever the write did, the turn cannot dangle.
+    let events = supervisor
+        .with_store(|s| s.events_after(&id, None))
+        .expect("events");
+    let kinds: Vec<&str> = events.iter().map(|e| e.kind()).collect();
+    assert!(
+        kinds.contains(&"turn.started"),
+        "the turn was recorded; kinds: {kinds:?}"
+    );
+    assert!(
+        kinds.contains(&"turn.completed"),
+        "the failed write still closed the turn; kinds: {kinds:?}"
+    );
+    let session = supervisor.session(&id).expect("session");
+    assert_eq!(
+        session.status,
+        SessionStatus::Failed,
+        "the session settles Failed with the write's own reason; kinds: {kinds:?}"
+    );
+    let reason = session.last_error.unwrap_or_default();
+    assert!(
+        !reason.is_empty(),
+        "the failure names the write error, not nothing"
+    );
+    // A write that raced the process's last moment still left the
+    // closed turn and the settled session - the contract holds
+    // either way, so the error arm only asserts the caller sees
+    // something; the Ok arm needs nothing more.
+    let _ = result;
+}
+
+/// The failed-write arm and the pump's StdoutClosed settle race for
+/// the same session when the process death behind the write also
+/// delivers its close event. Whichever settles first is the record;
+/// the loser must append nothing on top - one boundary for the turn,
+/// one terminal status for the session, whichever order they run in.
+/// The arm routes its boundary through open_turn_boundary (a no-op
+/// on a closed turn) and its status only while the session reads
+/// alive; the pump's settle skips its status the same way.
+#[tokio::test]
+async fn a_failed_prompt_write_racing_the_pumps_close_settles_once() {
+    // Pump first: the StdoutClosed settle closes the turn and fails
+    // the session before the prompt arm takes the order lock back.
+    let (supervisor, id) = lifecycle_supervisor().await;
+    supervisor
+        .emit_all(
+            &id,
+            vec![EventPayload::SessionStatusChanged {
+                status: SessionStatus::Working,
+                reason: None,
+            }],
+        )
+        .expect("working");
+    let turn = supervisor.with_store(|s| s.bump_turn(&id)).expect("turn");
+    supervisor
+        .emit_all(&id, vec![EventPayload::TurnStarted { turn }])
+        .expect("turn started");
+    supervisor
+        .settle_terminal_locked(&id, false)
+        .await
+        .expect("pump settles first");
+    // The prompt arm arrives late with its write already failed; its
+    // own route reads the store, not the entry, and must find
+    // nothing left to append.
+    let mut payloads = supervisor.open_turn_boundary(&id);
+    if supervisor
+        .session(&id)
+        .map(|s| s.status.is_alive())
+        .unwrap_or(false)
+    {
+        payloads.push(EventPayload::SessionStatusChanged {
+            status: SessionStatus::Failed,
+            reason: Some("write failed".into()),
+        });
+    }
+    assert!(
+        payloads.is_empty(),
+        "the loser appends nothing: the turn is closed and the status is terminal; got {payloads:?}"
+    );
+
+    // Arm first: the prompt arm settles, then the pump's close
+    // event finds the session already terminal and appends no
+    // second status.
+    let (supervisor, id) = lifecycle_supervisor().await;
+    supervisor
+        .emit_all(
+            &id,
+            vec![EventPayload::SessionStatusChanged {
+                status: SessionStatus::Working,
+                reason: None,
+            }],
+        )
+        .expect("working");
+    let turn = supervisor.with_store(|s| s.bump_turn(&id)).expect("turn");
+    supervisor
+        .emit_all(&id, vec![EventPayload::TurnStarted { turn }])
+        .expect("turn started");
+    // The arm's own route: boundary via the scan, status while alive.
+    let mut payloads = supervisor.open_turn_boundary(&id);
+    assert_eq!(payloads.len(), 1, "the open turn is closable");
+    if supervisor
+        .session(&id)
+        .map(|s| s.status.is_alive())
+        .unwrap_or(false)
+    {
+        payloads.push(EventPayload::SessionStatusChanged {
+            status: SessionStatus::Failed,
+            reason: Some("write failed".into()),
+        });
+    }
+    supervisor
+        .emit_all(&id, payloads)
+        .expect("arm settles first");
+    // Now the pump's settle arrives.
+    supervisor
+        .settle_terminal_locked(&id, false)
+        .await
+        .expect("pump settles second");
+    let events = supervisor
+        .with_store(|s| s.events_after(&id, None))
+        .expect("events");
+    let kinds: Vec<&str> = events.iter().map(|e| e.kind()).collect();
+    let boundaries = kinds.iter().filter(|k| **k == "turn.completed").count();
+    // The arm's Failed status is the last word: the pump's late
+    // settle found the session terminal and appended nothing after
+    // it. (The Working status the test emitted while opening the
+    // turn is a live status, not a settle - it does not count.)
+    let settles = kinds
+        .iter()
+        .filter(|k| **k == "session.status_changed")
+        .count();
+    assert_eq!(
+        boundaries, 1,
+        "one boundary whichever settled first; kinds: {kinds:?}"
+    );
+    assert_eq!(
+        settles, 2,
+        "the setup's Working plus exactly one terminal settle; kinds: {kinds:?}"
+    );
+    assert_eq!(
+        kinds.last(),
+        Some(&"session.status_changed"),
+        "the arm's settle is the final event; the pump appended nothing after it"
+    );
+}
+
+/// A live harness is refused mid-turn before the driver is written to,
+/// because the driver reads its own screen between turns. A start-time
+/// harness keeps its own path: the driver answers, and an idle process
+/// is restarted (a working one gets the same sentence).
+#[test]
+fn a_live_model_change_is_refused_while_a_turn_works() {
+    for status in [
+        SessionStatus::Starting,
+        SessionStatus::Working,
+        SessionStatus::Waiting,
+    ] {
+        let err = refuse_live_mid_turn(true, status).expect("a live harness is refused");
+        assert!(err.contains("wait for this turn to finish"), "{err}");
+        // A start-time harness is not refused here; its driver decides.
+        assert!(refuse_live_mid_turn(false, status).is_none(), "{status:?}");
+    }
+    for status in [
+        SessionStatus::Idle,
+        SessionStatus::Stopped,
+        SessionStatus::Failed,
+    ] {
+        assert!(refuse_live_mid_turn(true, status).is_none(), "{status:?}");
+    }
+}
+
+/// Wiring pin, source text. The race a refusal could win is an order of
+/// statements: the change must be stored and its prior held before the
+/// driver is written to, or a fast refusal restores first and the late
+/// store write puts the refused model back. No test can schedule the
+/// pump between two awaits on demand, so the order itself is pinned.
+#[test]
+fn a_live_change_is_stored_and_held_before_the_driver_write() {
+    let src = include_str!("../supervisor.rs");
+    let body = src
+        .split("async fn apply_live_settings(")
+        .nth(1)
+        .expect("apply_live_settings is in this file")
+        .split("/// Point a stopped chat")
+        .next()
+        .expect("the function has a body");
+    let stored = body
+        .find("self.store_settings(id, settings)?")
+        .expect("stored");
+    let held = body.find("prior_live_settings()).insert(").expect("held");
+    let written = body.find(".apply_settings(live)").expect("written");
+    assert!(stored < held && held < written, "store, hold, then write");
+    // The delete path and both ends of a driver forget the held values.
+    assert!(include_str!("../sync.rs").contains("forget_live_settings(&id)"));
+    assert!(src.matches("forget_live_settings(id);").count() >= 3);
+}
