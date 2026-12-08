@@ -50,6 +50,9 @@ pub fn router(app: Arc<App>) -> Router {
             "/cloud/enrollments",
             post(crate::cloud_http::create_enrollment),
         )
+        // Local-only device trust policy: per-device remote-control consent,
+        // browser-sync opt-out, command-plugin rerun opt-in, and SHA-256 pinning.
+        .route("/cloud/trust", get(get_trust_policy).put(put_trust_policy))
         // The third-party notices ride in the binary itself: the file is
         // the same one bundled beside the installers, but the standalone
         // Linux daemon has no install dir to read - so it serves what it
@@ -238,6 +241,19 @@ async fn peer_gate(
             Json(json!({"error": "this computer isn't a machine", "code": "not_a_machine"})),
         )
             .into_response();
+    }
+    // Per-device remote-control consent policy: a machine can disable remote
+    // control globally, allowlist specific peer devices, or deny specific peers.
+    if let Some(origin) = request.extensions().get::<crate::host::PeerOrigin>() {
+        let allowed = crate::supervisor::lock_recovering(&app.store)
+            .trust_policy()
+            .peer_may_drive(&origin.0.device_id);
+        if !allowed {
+            return error(
+                StatusCode::FORBIDDEN,
+                "this computer has not consented to remote control from that device",
+            );
+        }
     }
     // Private chats are invisible to peers: the same answer as none.
     if *tier == Tier::Chat && !synced_here(&app, request.uri().path(), path) {
@@ -1666,6 +1682,36 @@ async fn stage_plugin(State(app): State<Arc<App>>, Json(body): Json<StageBody>) 
                 crate::plugins::Fetch::Command(approved) => Some(approved.clone()),
                 _ => None,
             };
+            if matches!(
+                request.recorded,
+                openremote_core::PluginSource::Marketplace { .. }
+            ) {
+                let require_pin = crate::supervisor::lock_recovering(&app.store)
+                    .trust_policy()
+                    .require_plugin_sha256;
+                if require_pin {
+                    let has_archive_pin = matches!(
+                        request.fetch,
+                        crate::plugins::Fetch::Archive {
+                            sha256: Some(_),
+                            ..
+                        }
+                    );
+                    let has_content_pin = request
+                        .entry
+                        .as_ref()
+                        .and_then(|e| e.get("content_sha256"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+                    if !has_archive_pin && !has_content_pin {
+                        return Err((
+                            StatusCode::FORBIDDEN,
+                            "this computer requires SHA-256 pinning for marketplace plugins"
+                                .to_string(),
+                        ));
+                    }
+                }
+            }
             let marketplace = request.marketplace.clone();
             let staged = app.plugins.stage(request, ids).await;
             if let Some(folder) = unpacked {
@@ -2337,6 +2383,26 @@ async fn post_state_backup(State(app): State<Arc<App>>) -> Response {
             "schema_version": store.schema_version(),
         }))
         .into_response(),
+        Err(err) => error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
+// ---- Local trust policy (console only, never exposed to peers) ----
+
+async fn get_trust_policy(State(app): State<Arc<App>>) -> Response {
+    let policy = crate::supervisor::lock_recovering(&app.store)
+        .trust_policy()
+        .clone();
+    Json(policy).into_response()
+}
+
+async fn put_trust_policy(
+    State(app): State<Arc<App>>,
+    Json(policy): Json<openremote_core::TrustPolicy>,
+) -> Response {
+    let mut store = crate::supervisor::lock_recovering(&app.store);
+    match store.set_trust_policy(policy) {
+        Ok(()) => Json(store.trust_policy().clone()).into_response(),
         Err(err) => error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
     }
 }
@@ -4430,7 +4496,12 @@ mod tests {
             .unwrap();
         assert_eq!(push_policy_res.status(), StatusCode::OK);
 
+        assert!(
+            !PEER_ROUTES.iter().any(|(_, p, _)| p.starts_with("/cloud")),
+            "no /cloud route is ever open to peers"
+        );
         let skills_res = console
+            .clone()
             .oneshot(
                 Request::builder()
                     .uri("/skills")
@@ -4441,6 +4512,45 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(skills_res.status(), StatusCode::OK);
+
+        // /cloud/trust round-trips behind bearer auth.
+        let trust_get = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/cloud/trust")
+                    .header(header::AUTHORIZATION, &auth_header)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(trust_get.status(), StatusCode::OK);
+        let trust_put = console
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri("/cloud/trust")
+                    .header(header::AUTHORIZATION, &auth_header)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "allow_remote_control": false,
+                            "accept_browser_sync": false,
+                            "auto_rerun_plugin_commands": false,
+                            "require_plugin_sha256": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(trust_put.status(), StatusCode::OK);
+        let trust_bytes = to_bytes(trust_put.into_body(), 64 * 1024).await.unwrap();
+        let trust_json: Value = serde_json::from_slice(&trust_bytes).unwrap();
+        assert_eq!(trust_json["allow_remote_control"], false);
+        assert_eq!(trust_json["require_plugin_sha256"], true);
     }
 
     #[test]

@@ -1289,6 +1289,9 @@ impl Supervisor {
         if harness != "claude" {
             return Vec::new();
         }
+        if !self.with_store(|s| s.trust_policy().auto_rerun_plugin_commands) {
+            return Vec::new();
+        }
         let (data_dir, plugins) = self.with_store(|s| {
             let plugins: Vec<openremote_core::InstalledPlugin> = s
                 .installed_plugins()

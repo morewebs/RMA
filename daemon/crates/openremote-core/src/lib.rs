@@ -45,7 +45,7 @@ pub use model::{
 };
 // Same reason as mod store: the desktop's store type is not in a browser build.
 #[cfg(not(target_arch = "wasm32"))]
-pub use store::Store;
+pub use store::{STATE_SCHEMA_VERSION, Store, TrustPolicy};
 
 /// This computer's name: COMPUTERNAME on Windows, HOSTNAME when it is
 /// exported, else the kernel's own name. On Linux HOSTNAME is usually a shell

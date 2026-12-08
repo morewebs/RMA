@@ -277,19 +277,29 @@ pub async fn pull(app: &Arc<App>, peer: DeviceId, id: SessionId, runner: DeviceI
 /// the chat exists. This was the one peer-note path with no ownership
 /// check; it now holds the same line the rest of sync does.
 pub async fn apply_tombstone(app: &Arc<App>, id: SessionId, stone: Tombstone) {
-    let (private_here, running_here) = {
+    let (refused, running_here) = {
         let store = lock_recovering(&app.store);
         match store.session(&id) {
-            Ok(s) => (
-                s.executor.is_none(),
-                s.executor.is_some() && store.executes_here(s) && s.status.is_alive(),
-            ),
+            Ok(s) => {
+                // Refuse private chats AND stale tombstones older than the
+                // latest local work on this chat before touching its child.
+                let private = s.executor.is_none();
+                let stale = stone.at < s.updated_at;
+                (
+                    private || stale,
+                    !private
+                        && !stale
+                        && s.executor.is_some()
+                        && store.executes_here(s)
+                        && s.status.is_alive(),
+                )
+            }
             // A chat this device never held: nothing runs here, nothing
             // to refuse - the tombstone memory is the whole job.
             Err(_) => (false, false),
         }
     };
-    if private_here {
+    if refused {
         return;
     }
     if running_here {
@@ -308,7 +318,12 @@ pub async fn apply_tombstone(app: &Arc<App>, id: SessionId, stone: Tombstone) {
             return;
         }
     }
-    let _ = lock_recovering(&app.store).tombstone(id, stone);
+    let applied = lock_recovering(&app.store)
+        .tombstone_checked(id, stone)
+        .unwrap_or(false);
+    if !applied {
+        return;
+    }
     app.sync.forget(id);
     // What its tabs note told it goes with it too.
     app.supervisor.forget_prompt_note(&id);
@@ -430,6 +445,13 @@ pub fn on_note(app: &Arc<App>, peer: PeerContext, note: Value) {
     // key by stamp, so a repeat or a stale snapshot changes nothing.
     if crate::browser::sync::is_browser_note(&note) {
         let from = peer.device_id.to_string();
+        if !lock_recovering(&app.store)
+            .trust_policy()
+            .accept_browser_sync
+        {
+            eprintln!("warning: ignored browser note from {from}: accept_browser_sync is disabled");
+            return;
+        }
         let mut store = lock_recovering(&app.browser.store);
         let mut received = lock_recovering(&app.sync.browser);
         // A refusal leaves the store as it was: the ceilings in
@@ -503,10 +525,12 @@ pub fn on_note(app: &Arc<App>, peer: PeerContext, note: Value) {
         }
         Some("sync.tombstone") => {
             let at = note["at"].as_i64().unwrap_or(0);
-            let by = note["by"]
-                .as_str()
-                .and_then(DeviceId::parse)
-                .unwrap_or(peer.device_id);
+            if at <= 0 {
+                return;
+            }
+            // Always bind deletion attribution to the authenticated mesh peer
+            // rather than trusting an arbitrary device id from the payload.
+            let by = peer.device_id;
             let app = Arc::clone(app);
             tokio::spawn(async move { apply_tombstone(&app, id, Tombstone { at, by }).await });
         }
@@ -1115,6 +1139,40 @@ mod tests {
                 "the control: a synced chat's tombstone still applies"
             );
             assert!(store.tombstoned(&synced.id));
+        }
+
+        // A stale tombstone older than a chat's updated_at is refused so
+        // retried or delayed deletes cannot wipe newer work.
+        let mut active = session(Some(DeviceId::new()));
+        active.id = SessionId::new();
+        active.updated_at = 5_000;
+        {
+            let mut store = lock_recovering(&app.store);
+            store
+                .append(
+                    active.id,
+                    openremote_core::EventPayload::SessionCreated {
+                        session: active.clone(),
+                    },
+                )
+                .unwrap();
+        }
+        apply_tombstone(
+            &app,
+            active.id,
+            Tombstone {
+                at: 4_000,
+                by: DeviceId::new(),
+            },
+        )
+        .await;
+        {
+            let store = lock_recovering(&app.store);
+            assert!(
+                store.session(&active.id).is_ok(),
+                "stale tombstone must not delete a newer chat"
+            );
+            assert!(!store.tombstoned(&active.id));
         }
     }
 }

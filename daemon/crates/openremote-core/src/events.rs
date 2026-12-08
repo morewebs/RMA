@@ -15,6 +15,10 @@ pub struct Event {
     /// not by when the event reached it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<i64>,
+    /// Cloud device that initiated or recorded this event, for audit
+    /// attribution across synced devices. None for local-only chats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_device_id: Option<crate::ids::DeviceId>,
     #[serde(flatten)]
     pub payload: EventPayload,
 }

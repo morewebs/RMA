@@ -1271,6 +1271,27 @@ impl PluginHost {
             if matches!(request.fetch, Fetch::Npm { .. }) {
                 install_node_packages(&root).await?;
             }
+            // Optional catalog content SHA-256 pin: verify the fetched plugin
+            // tree before any local adaptation or manifest overlay modifies it.
+            if let Some(pin) = request
+                .entry
+                .as_ref()
+                .and_then(|e| e.get("content_sha256"))
+                .and_then(Value::as_str)
+            {
+                if pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(PluginError::Invalid(
+                        "catalog content_sha256 must be a 64-character hex SHA-256 digest"
+                            .to_string(),
+                    ));
+                }
+                let actual = content_hash(&root)?;
+                if !actual.eq_ignore_ascii_case(pin) {
+                    return Err(PluginError::Invalid(format!(
+                        "plugin content hash mismatch against catalog pin: expected {pin}, got {actual}"
+                    )));
+                }
+            }
             // A plugin in the sibling layout is rewritten into Claude's
             // first, so the entry and the review both read what Claude
             // Code will run.
@@ -4254,5 +4275,65 @@ mod tests {
                 .any(|w| w == ["-c", "core.symlinks=false"]),
             "{GIT_NEUTRAL:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn catalog_content_sha256_pin_verifies_fetched_plugin_tree() {
+        let data = tempfile::tempdir().unwrap();
+        let src = folder(&[
+            (
+                "openremote.json",
+                r#"{"api": 1, "name": "pinned", "version": "1.0.0", "runtime": "process", "powers": []}"#,
+            ),
+            (
+                ".claude-plugin/plugin.json",
+                r#"{"name": "pinned", "version": "1.0.0"}"#,
+            ),
+            ("skills/a/SKILL.md", "# a"),
+        ]);
+        let expected = content_hash(src.path()).unwrap();
+        let host = PluginHost::new(data.path());
+
+        // Matching pin succeeds.
+        let ok = host
+            .stage(
+                StageRequest {
+                    fetch: Fetch::Folder(src.path().to_path_buf()),
+                    recorded: openremote_core::PluginSource::Marketplace {
+                        marketplace: "m".into(),
+                        plugin: "pinned".into(),
+                        from: "local".into(),
+                    },
+                    marketplace: "m".into(),
+                    entry_name: Some("pinned".into()),
+                    entry: Some(json!({"name": "pinned", "content_sha256": expected})),
+                },
+                Vec::new(),
+            )
+            .await;
+        assert!(ok.is_ok(), "matching pin should stage: {ok:?}");
+
+        // Mismatched pin is rejected before install.
+        let bad = host
+            .stage(
+                StageRequest {
+                    fetch: Fetch::Folder(src.path().to_path_buf()),
+                    recorded: openremote_core::PluginSource::Marketplace {
+                        marketplace: "m".into(),
+                        plugin: "pinned".into(),
+                        from: "local".into(),
+                    },
+                    marketplace: "m".into(),
+                    entry_name: Some("pinned".into()),
+                    entry: Some(json!({
+                        "name": "pinned",
+                        "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                    })),
+                },
+                Vec::new(),
+            )
+            .await;
+        let err = bad.unwrap_err().to_string();
+        assert!(err.contains("content hash mismatch"), "{err}");
     }
 }

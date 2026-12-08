@@ -112,10 +112,71 @@ struct SeqLine {
 /// files (0) are backed up before migrating to version 1.
 pub const STATE_SCHEMA_VERSION: u32 = 1;
 
+fn default_true() -> bool {
+    true
+}
+
+/// Per-machine Cloud trust and plugin supply-chain policy, persisted in
+/// owner-only `state.json` and editable only through the local console
+/// (`GET/PUT /cloud/trust`, never reachable over peer routes).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TrustPolicy {
+    /// Whether peer devices of the account may drive Machine/Chat routes here.
+    #[serde(default = "default_true")]
+    pub allow_remote_control: bool,
+    /// When non-empty, only these peer device IDs may drive Machine/Chat routes.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub allowed_remote_peers: BTreeSet<DeviceId>,
+    /// Explicitly blocked peer device IDs, refused even when `allow_remote_control` is true.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub denied_remote_peers: BTreeSet<DeviceId>,
+    /// Whether incoming `sync.browser` notes may update this device's browser settings/bookmarks.
+    #[serde(default = "default_true")]
+    pub accept_browser_sync: bool,
+    /// Whether command-sourced plugins re-run their command automatically at chat start.
+    /// Off by default so chat launch never executes external plugin refresh commands silently.
+    #[serde(default)]
+    pub auto_rerun_plugin_commands: bool,
+    /// When true, marketplace plugin installs require a verified catalog SHA-256 pin.
+    #[serde(default)]
+    pub require_plugin_sha256: bool,
+}
+
+impl Default for TrustPolicy {
+    fn default() -> Self {
+        Self {
+            allow_remote_control: true,
+            allowed_remote_peers: BTreeSet::new(),
+            denied_remote_peers: BTreeSet::new(),
+            accept_browser_sync: true,
+            auto_rerun_plugin_commands: false,
+            require_plugin_sha256: false,
+        }
+    }
+}
+
+impl TrustPolicy {
+    /// Whether `peer` is permitted to invoke Machine/Chat routes on this computer.
+    pub fn peer_may_drive(&self, peer: &DeviceId) -> bool {
+        if !self.allow_remote_control {
+            return false;
+        }
+        if self.denied_remote_peers.contains(peer) {
+            return false;
+        }
+        if !self.allowed_remote_peers.is_empty() && !self.allowed_remote_peers.contains(peer) {
+            return false;
+        }
+        true
+    }
+}
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct State {
     #[serde(default)]
     schema_version: u32,
+    #[serde(default)]
+    trust_policy: TrustPolicy,
     sessions: BTreeMap<SessionId, Session>,
     decisions: BTreeMap<DecisionId, Decision>,
     receipts: BTreeMap<String, Receipt>,
@@ -279,6 +340,17 @@ impl Store {
     /// Current persisted schema version of `state.json`.
     pub fn schema_version(&self) -> u32 {
         self.state.schema_version
+    }
+
+    /// Current per-machine Cloud trust and plugin supply-chain policy.
+    pub fn trust_policy(&self) -> &TrustPolicy {
+        &self.state.trust_policy
+    }
+
+    /// Update and persist this computer's trust policy (local-only).
+    pub fn set_trust_policy(&mut self, policy: TrustPolicy) -> Result<(), StoreError> {
+        self.state.trust_policy = policy;
+        self.persist()
     }
 
     /// Write an atomic owner-only backup copy (`state.json.bak`) beside `state.json`.
@@ -2086,6 +2158,18 @@ impl Store {
         session_id: SessionId,
         payloads: Vec<EventPayload>,
     ) -> Result<Vec<Event>, StoreError> {
+        let actor = self.state.this_device;
+        self.append_batch_as(session_id, actor, payloads)
+    }
+
+    /// Append a batch of events attributed to `actor` (the local device or a
+    /// verified Cloud peer device).
+    pub fn append_batch_as(
+        &mut self,
+        session_id: SessionId,
+        actor: Option<DeviceId>,
+        payloads: Vec<EventPayload>,
+    ) -> Result<Vec<Event>, StoreError> {
         let Some(first) = payloads.first() else {
             return Ok(Vec::new());
         };
@@ -2116,6 +2200,7 @@ impl Store {
                 seq: *seq,
                 session_id,
                 at: Some(at),
+                actor_device_id: actor,
                 payload,
             };
             *seq += 1;
@@ -2302,6 +2387,32 @@ impl Store {
         self.forget_session(&session_id)?;
         self.state.tombstones.insert(session_id, stone);
         self.persist()
+    }
+
+    /// Guarded remote tombstone application: refuses to delete private chats,
+    /// refuses stale timestamps older than an active session's `updated_at`,
+    /// and never downgrades a newer existing tombstone. Returns `Ok(true)` if
+    /// applied, `Ok(false)` if safely ignored.
+    pub fn tombstone_checked(
+        &mut self,
+        session_id: SessionId,
+        stone: Tombstone,
+    ) -> Result<bool, StoreError> {
+        if let Some(session) = self.state.sessions.get(&session_id) {
+            if session.executor.is_none() {
+                return Ok(false);
+            }
+            if stone.at > 0 && stone.at < session.updated_at {
+                return Ok(false);
+            }
+        }
+        if let Some(existing) = self.state.tombstones.get(&session_id) {
+            if existing.at >= stone.at {
+                return Ok(false);
+            }
+        }
+        self.tombstone(session_id, stone)?;
+        Ok(true)
     }
 
     /// This device was removed from the account: every synced chat goes
@@ -3420,6 +3531,7 @@ mod tests {
             seq: 0,
             session_id: later.id,
             at: None,
+            actor_device_id: None,
             payload: EventPayload::SessionCreated {
                 session: later.clone(),
             },
@@ -3529,6 +3641,7 @@ mod tests {
                 seq: seq as u64,
                 session_id: mirrored.id,
                 at: Some(1),
+                actor_device_id: None,
                 payload,
             })
             .unwrap()
@@ -3575,6 +3688,7 @@ mod tests {
             seq: 1,
             session_id: s.id,
             at: Some(5),
+            actor_device_id: None,
             payload: user_message(1, "Rename the module"),
         })
         .unwrap();
@@ -3644,6 +3758,7 @@ mod tests {
                 seq,
                 session_id: s.id,
                 at: Some(9),
+                actor_device_id: None,
                 payload: user_message(seq, text),
             })
             .unwrap()
@@ -4648,6 +4763,87 @@ mod tests {
             err.to_string().contains("newer than this daemon supports"),
             "{err}"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trust_policy_and_guarded_tombstones_enforce_consent_and_monotonic_timestamps() {
+        let dir = std::env::temp_dir().join(format!("or-trust-{}", uuid::Uuid::new_v4()));
+        let mut store = Store::open(dir.clone()).unwrap();
+        let peer_a = DeviceId::new();
+        let peer_b = DeviceId::new();
+        let mut policy = TrustPolicy::default();
+        assert!(policy.peer_may_drive(&peer_a));
+        assert!(!policy.auto_rerun_plugin_commands);
+        policy.denied_remote_peers.insert(peer_b);
+        assert!(policy.peer_may_drive(&peer_a));
+        assert!(!policy.peer_may_drive(&peer_b));
+        policy.allowed_remote_peers.insert(peer_a);
+        assert!(policy.peer_may_drive(&peer_a));
+        policy.allow_remote_control = false;
+        assert!(!policy.peer_may_drive(&peer_a));
+        store.set_trust_policy(policy.clone()).unwrap();
+        drop(store);
+
+        let mut reopened = Store::open(dir.clone()).unwrap();
+        assert_eq!(reopened.trust_policy(), &policy);
+        let me = DeviceId::new();
+        reopened.set_this_device(Some(me)).unwrap();
+
+        // Synced session carries actor_device_id and rejects stale tombstones.
+        let mut s = session();
+        s.executor = Some(me);
+        s.updated_at = 5_000;
+        let sid = s.id;
+        let events = reopened
+            .append_batch(sid, vec![EventPayload::SessionCreated { session: s }])
+            .unwrap();
+        assert_eq!(events[0].actor_device_id, Some(me));
+
+        // Stale remote tombstone older than updated_at is ignored.
+        let applied_stale = reopened
+            .tombstone_checked(
+                sid,
+                Tombstone {
+                    at: 4_000,
+                    by: peer_a,
+                },
+            )
+            .unwrap();
+        assert!(!applied_stale);
+        assert!(reopened.session(&sid).is_ok());
+
+        // Newer tombstone deletes cleanly.
+        let applied_fresh = reopened
+            .tombstone_checked(
+                sid,
+                Tombstone {
+                    at: 6_000,
+                    by: peer_a,
+                },
+            )
+            .unwrap();
+        assert!(applied_fresh);
+        assert!(reopened.session(&sid).is_err());
+
+        // Private session is never deleted by tombstone_checked.
+        let p = session();
+        let pid = p.id;
+        reopened
+            .append_batch(pid, vec![EventPayload::SessionCreated { session: p }])
+            .unwrap();
+        assert!(
+            !reopened
+                .tombstone_checked(
+                    pid,
+                    Tombstone {
+                        at: 9_999,
+                        by: peer_a
+                    }
+                )
+                .unwrap()
+        );
+        assert!(reopened.session(&pid).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 }

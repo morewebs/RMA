@@ -29,8 +29,8 @@ from a peer's client. That is a property of the design, not an oversight to patc
 | tier | what the gate checks on top of the pinned link |
 |---|---|
 | Sync | nothing. Any device of the account may copy synced chat logs, and the account's Global plugin records and copies. |
-| Machine | this computer must be a machine. The check is on the receiver (`mesh().kind() == "machine"`), not on the caller: a phone may drive a machine. |
-| Chat | this computer must be a machine, and the chat must be synced and executing here. A private chat answers 404, the same answer as a chat that does not exist. |
+| Machine | this computer must be a machine (`mesh().kind() == "machine"`), and its local `/cloud/trust` policy must consent to the calling peer (`peer_may_drive`). A phone may drive a machine when consented. |
+| Chat | this computer must be a machine, its `/cloud/trust` policy must consent to the calling peer, and the chat must be synced and executing here. A private chat answers 404, the same answer as a chat that does not exist. |
 | Read | the chat must be synced and executing here (`synced_here`, checked in `peer_gate` before the handler runs), the same 404 as the Chat tier otherwise. This computer need not be a machine: any device that shows a synced chat may read its pictures, as any device may copy its events. |
 
 ## The rows
@@ -124,8 +124,8 @@ chat; the fifth carries no chat at all and is the one described after the table.
 | `sync.watch` | subscribes the sender to a chat's live events, so its turns stream to that device. Accepted only when this computer runs the chat (`executes_here`); the same note with `on: false` unsubscribes | ignored: a private chat has no executor, so the note fails the `runs_here` check |
 | `sync.events` | appends events to a chat's log, attributed to the sender. The store takes them only from the chat's executor and only in sequence, and a gap makes this computer pull the missing range (`store.rs`, `append_replicated`) | refused: a private chat names no executor, so the attribution cannot match |
 | `sync.head` | makes this computer pull from the sender when the sender's head is ahead of its own (`pull`) | nothing happens: it writes nothing itself, and what comes back is checked the same way as an append |
-| `sync.tombstone` | deletes a synced chat: stops it if it is running here, records the tombstone, and stops syncing it (`apply_tombstone`) | returns before it stops, tombstones or forgets anything |
-| `sync.browser` | rewrites this computer's browser settings and bookmark tree: every row newer than the local one is taken, key by key, deletions (a bookmark removed) included. Any device of the account may send it (`browser/sync.rs`, `on_note`) | nothing at all: the note names no session, so it never reaches chat data, and history, cookies, site storage and the tabs to restore are not in it |
+| `sync.tombstone` | deletes a synced chat when `at >= session.updated_at`: stops it if it is running here, records the tombstone with `by` bound to the authenticated sender (`peer.device_id`), and stops syncing it (`apply_tombstone` + `tombstone_checked`) | returns before it stops, tombstones or forgets anything |
+| `sync.browser` | when `accept_browser_sync` is enabled in `/cloud/trust`, merges this computer's browser settings and bookmark tree key by key by stamp (`browser/sync.rs`, `on_note`); when disabled, the note is refused and logged | nothing at all: the note names no session, so it never reaches chat data, and history, cookies, site storage and the tabs to restore are not in it |
 | `sync.browser.tabs` | replaces the sender's list of open web tabs under Recent tabs when the user enables tab sharing. The mesh identifies the sender. An off note removes that device's list | the note contains no chat data or private browser tabs |
 | `plugins.global` | keeps the account's newer record of a Global plugin. A live record installs, updates and grants nothing: the user is shown it under Plugins, and installing it means fetching the copy, checking it is exactly the recorded bytes, reviewing it and approving it here, where its powers are read from the copy. A removed record dated after this computer last installed or changed the plugin turns its Global copy off, and the Plugins page lists it as removed on another device: its files, settings and secrets go only when the user here removes it. A record's date is held to at most five minutes past this computer's clock, and a note's writer is the device that sent it. A copy installed here for this machine or a project is never touched. Records name a folder or file on the sending computer by its kind only | nothing at all: the note names no session |
 
@@ -138,11 +138,9 @@ that syncs here later is refused from then on. Nothing in the route table above 
 route undoes it: after a tombstone, `/sync/sessions/{id}/events` answers 410 and every summary skips
 the chat, so deletion here is a one-way door.
 
-A tombstone also carries the time it was made, and nothing compares that time with the row it lands
-on: a deletion kept here because the chat would not stop, or simply offered again on the retry
-beat, removes a chat that has been worked in since. A delete only wins if it is newer than the work
-it destroys, and today the code does not ask. The comparison belongs in `Store::tombstone` so every
-writer path gets it, with a local delete always stamping the present.
+A tombstone carries the time it was made, and both `apply_tombstone` and `Store::tombstone_checked` compare `stone.at` against `session.updated_at`: a stale or retried tombstone older than newer work on the chat is refused without stopping the running chat or deleting its data, and `on_note` always binds `stone.by` to the authenticated mesh sender (`peer.device_id`) rather than trusting an arbitrary id inside the payload.
+
+`sync.browser` can be opted out locally through `PUT /cloud/trust` (`accept_browser_sync: false`), in which case incoming browser notes are logged and ignored without modifying bookmarks or settings.
 
 One thing follows that a reader should not have to discover: `sync.events` naming an id this
 computer does not hold is not only an append. The store accepts a copy that opens with a
@@ -216,6 +214,8 @@ chat.
   channel refuses them too (see One-way notes).
 - A chat runs where it was created, and only on machines. A desktop that is not a machine refuses to
   be driven at all (409 `not_a_machine`). A phone cannot run chats.
+- Local trust controls (`GET`/`PUT /cloud/trust`, console-only, never in `PEER_ROUTES`): this computer can disable remote control globally (`allow_remote_control`), restrict driving to an explicit peer allowlist (`allowed_remote_peers`), block specific peers (`denied_remote_peers`), opt out of `sync.browser` (`accept_browser_sync`), keep command-plugin auto-reruns disabled by default (`auto_rerun_plugin_commands: false`), and require SHA-256 pinning for marketplace plugins (`require_plugin_sha256`).
+- Actor attribution on events: `Event` carries an optional `actor_device_id` (`openremote-core/src/events.rs`), stamped by default with the writing device on `Store::append_batch` and overrideable via `Store::append_batch_as` for remote callers.
 - Every action lands in the chat's own event stream: prompts, queueing, interrupts, settings
   changes, decision requests and answers are events the user's console renders.
 - The console talks only to its own daemon on 127.0.0.1, with an owner-only token. A peer is never
@@ -223,12 +223,9 @@ chat.
 
 ## What does not protect the user
 
-- The approval gate, as above: it is a gate against a harness that asks, not against a device that
+- The approval gate, as above: it is a gate against a harness that asks, not against a consented device that
   answers.
-- Attribution. Events record what happened, never who did it: no event carries a device id
-  (`openremote-core/src/events.rs`, `EventPayload`), so "a prompt arrived" cannot be traced to the
-  device that sent it. The event stream is an audit trail of actions, not of actors. Adding peers to
-  it would be a design change.
+- Per-handler remote actor propagation: `Event.actor_device_id` defaults to the executing device unless a handler explicitly forwards the calling `PeerOrigin` through `append_batch_as`.
 - The permission word as a safety control. It is the harness's vocabulary, chosen by whoever creates
   or stops the chat, and no layer checks that the word is a cautious one.
 - Anything on this page being "not available to your other devices". The gate is a list; a route

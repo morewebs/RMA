@@ -634,9 +634,38 @@ async fn a_command_entry_runs_only_as_approved_and_again_at_each_claude_chat() {
     let copy = daemon.data_dir().join("plugins/generated/gen");
     assert!(copy.join("skills/a/SKILL.md").is_file());
 
-    // The tool's output changed: the next claude chat start takes it.
+    // By default, auto_rerun_plugin_commands is off so starting a chat does
+    // not silently execute plugin commands without opt-in.
     write(&folder, &[("skills/b/SKILL.md", "# b")]);
     let ws = workspace(Some("plain"));
+    let created_default = post(
+        &daemon,
+        "/sessions",
+        "x-c0",
+        json!({"harness": "claude", "workspace": ws.path()}),
+    )
+    .await;
+    assert_eq!(created_default.status, 201, "{}", created_default.raw);
+    assert!(
+        !copy.join("skills/b/SKILL.md").is_file(),
+        "default trust policy must not rerun command plugins silently on chat start"
+    );
+
+    // Opt in via local /cloud/trust: now the next claude chat start refreshes it.
+    let enable = call(
+        &daemon,
+        "PUT",
+        "/cloud/trust",
+        Some(json!({
+            "allow_remote_control": true,
+            "accept_browser_sync": true,
+            "auto_rerun_plugin_commands": true,
+            "require_plugin_sha256": false
+        })),
+    )
+    .await;
+    assert_eq!(enable.status, 200, "{}", enable.raw);
+
     let created = post(
         &daemon,
         "/sessions",
