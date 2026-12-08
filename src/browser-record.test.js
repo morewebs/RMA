@@ -25,7 +25,7 @@ const ended = () => {
 }
 
 test('a recording is named for when it started, with no colons, and its clock counts up', () => {
-  assert.equal(recordingName(new Date(2026, 10, 11, 9, 5, 7)), 'OpenRemote recording 2026-11-11 09.05.07.webm')
+  assert.equal(recordingName(new Date(2026, 10, 11, 9, 5, 7)), 'RMA recording 2026-11-11 09.05.07.webm')
   assert.equal(recordingClock(null, 5000), '0:00')
   assert.equal(recordingClock(1000, 66_000), '1:05')
   assert.equal(LIMIT_MS, 90_000)

@@ -352,7 +352,7 @@ jobs:
           if [ "${#sigs[@]}" -gt 0 ]; then
             cp "${sigs[0]}" OpenRemote-Setup-x64.exe.sig
           fi
-      # The portable pair that `npm install -g morewebs/OpenRemote` downloads:
+      # The portable pair that `npm install -g @morewebs/rma` downloads:
       # the same two binaries the installer carries, staged under version-free
       # names so the launcher never has to know a version.
       #

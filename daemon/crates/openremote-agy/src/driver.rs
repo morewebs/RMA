@@ -76,6 +76,12 @@ impl Driver {
         ))
     }
 
+    /// Update the permission mode for the next per-prompt process without
+    /// tearing down the idle driver shell.
+    pub fn set_next_permission(&mut self, permission: Option<String>) {
+        self.opts.permission_mode = permission;
+    }
+
     /// Run one prompt as its own agy process.
     ///
     /// The prompt (words and any base64 pictures) enters on stdin as one

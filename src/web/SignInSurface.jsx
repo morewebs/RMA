@@ -33,7 +33,7 @@ import { assertDashboardAccount, dashboardPopup } from './dashboard-embed.js'
 import './web-signin.css'
 
 const LINKS_MISSING =
-  'The secure link to your machines is not part of this build yet. Signing in works, but this page cannot reach a computer until that link ships.'
+  'The secure browser link could not load in this session. Reload the page or check that WebAssembly is enabled.'
 
 // What one refused answer says, in the words a person can use. The gateway
 // answers OAuth refusals as a form body and API refusals as JSON, so both are

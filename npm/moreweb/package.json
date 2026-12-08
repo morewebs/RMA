@@ -4,9 +4,10 @@
   "description": "Launch the RMA desktop app with npx moreweb.",
   "license": "AGPL-3.0-only",
   "bin": {
-    "moreweb": "bin/openremote.mjs"
+    "moreweb": "bin/moreweb.mjs"
   },
   "files": [
+    "bin/moreweb.mjs",
     "bin/openremote.mjs"
   ],
   "engines": {

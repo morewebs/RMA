@@ -126,9 +126,9 @@ impl App {
             for preset in crate::marketplace::presets(openremote_core::now_ms()) {
                 let _ = store.seed_marketplace(preset);
             }
-            // Migrate an existing official marketplace record pointing at the
-            // older separate morewebs/openremote-plugins repository, resetting its
-            // source to the project's own repository and clearing any fetch error.
+            // Migrate an existing official marketplace record that pointed at
+            // a legacy URL or another repo onto `OFFICIAL_REPO` and clear any
+            // stale fetch error.
             if let Ok(record) = store.marketplace(crate::marketplace::OFFICIAL) {
                 let stale = match &record.source {
                     openremote_core::MarketplaceSource::Github { repo, .. } => {

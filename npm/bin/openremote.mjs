@@ -35,7 +35,7 @@ const LOCAL_DAEMON = "openremote-daemon.exe";
 const STATE_FILE = "current.json";
 const DIR_RECORD = "checksums.json";
 
-const help = (command) => `${command} - the harness console for this computer
+const help = (command) => `${command} - the RMA App console for this computer
 
 usage: ${command} [--update | --version | --where | --help] [-- <app args>]
 

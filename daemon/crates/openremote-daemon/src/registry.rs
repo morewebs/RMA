@@ -509,7 +509,7 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             fast,
             mcp: true,
             plugins: false,
-            tools: false,
+            tools: true,
             attachments: true,
         },
         "grok" => openremote_core::HarnessHonors {
@@ -556,6 +556,7 @@ fn plugin_honors(spec: &HarnessSpec) -> openremote_core::HarnessHonors {
         effort,
         fast: spec.traits.fast,
         mcp: spec.traits.mcp,
+        tools: spec.traits.takes_openremote_tools(),
         ..Default::default()
     }
 }
@@ -1283,8 +1284,8 @@ mod tests {
         );
         assert!(claude.attachments, "claude reads pictures: {claude:?}");
         let codex = honors("codex", Some("0.160.0"));
-        assert!(codex.effort && codex.mcp && codex.fast && codex.attachments);
-        assert!(!codex.plugins && !codex.tools);
+        assert!(codex.effort && codex.mcp && codex.fast && codex.tools && codex.attachments);
+        assert!(!codex.plugins);
         let grok = honors("grok", None);
         assert!(grok.effort && grok.attachments);
         assert!(!grok.fast && !grok.mcp && !grok.plugins && !grok.tools);

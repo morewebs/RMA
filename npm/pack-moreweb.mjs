@@ -23,6 +23,7 @@ function pack(destination) {
     for (const [source, target] of [
       ["./moreweb/package.json", "package.json"],
       ["./moreweb/README.md", "README.md"],
+      ["./bin/moreweb.mjs", "bin/moreweb.mjs"],
       ["./bin/openremote.mjs", "bin/openremote.mjs"],
       ["../LICENSE", "LICENSE"],
     ]) {

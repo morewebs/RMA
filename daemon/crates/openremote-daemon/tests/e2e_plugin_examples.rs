@@ -521,14 +521,20 @@ async fn the_text_tools_module_answers_from_a_chat_and_reaches_public_addresses_
 /// `OPENREMOTE_PLUGINS_DIR` or beside this repository, or None when this
 /// machine has no copy (the test that needs it then says so and stops).
 fn plugins_repo() -> Option<PathBuf> {
-    let found = std::env::var("OPENREMOTE_PLUGINS_DIR")
-        .map(PathBuf::from)
-        .ok()
-        .or_else(|| Some(repo().join("../OpenRemote-plugins")))?;
-    found
-        .join(".claude-plugin/marketplace.json")
-        .is_file()
-        .then_some(found)
+    if let Ok(env_path) = std::env::var("OPENREMOTE_PLUGINS_DIR") {
+        let p = PathBuf::from(env_path);
+        return p
+            .join(".claude-plugin/marketplace.json")
+            .is_file()
+            .then_some(p);
+    }
+    for sibling in ["../RMA-plugins", "../OpenRemote-plugins"] {
+        let candidate = repo().join(sibling);
+        if candidate.join(".claude-plugin/marketplace.json").is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// OpenRemote's official Worktrunk plugin, installed from a copy of the

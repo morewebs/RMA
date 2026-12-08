@@ -18,6 +18,7 @@ test("the packed moreweb CLI can be resolved and run by npm without dependencies
   assert.deepEqual(report.files.map(({ path }) => path).sort(), [
     "LICENSE",
     "README.md",
+    "bin/moreweb.mjs",
     "bin/openremote.mjs",
     "package.json",
   ]);
@@ -28,7 +29,7 @@ test("the packed moreweb CLI can be resolved and run by npm without dependencies
   const extract = (path) => execFileSync("tar", ["-xOf", report.filename, "package/" + path], { cwd: root });
   const manifest = JSON.parse(extract("package.json"));
   assert.equal(manifest.name, "moreweb");
-  assert.deepEqual(manifest.bin, { moreweb: "bin/openremote.mjs" });
+  assert.deepEqual(manifest.bin, { moreweb: "bin/moreweb.mjs" });
   assert.equal(manifest.dependencies, undefined);
   assert.equal(manifest.scripts, undefined);
   assert.deepEqual(extract("bin/openremote.mjs"), readFileSync(source));
@@ -38,6 +39,6 @@ test("the packed moreweb CLI can be resolved and run by npm without dependencies
     "exec", "--offline", "--yes", "--ignore-scripts", "--cache", join(root, "cache"),
     "--package", archive, "--", "moreweb", "--help",
   ], { cwd: root });
-  assert.match(help, /usage: openremote/);
+  assert.match(help, /usage: moreweb/);
   assert.match(help, /start the app/);
 });

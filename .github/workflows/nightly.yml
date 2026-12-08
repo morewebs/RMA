@@ -425,13 +425,13 @@ jobs:
           set -euo pipefail
           previous="$(git tag --list 'nightly-[0-9]*' --sort=-refname | sed -n '1p')"
           {
-            echo "# OpenRemote nightly ${VERSION}"
+            echo "# RMA nightly ${VERSION}"
             echo
             echo "Built from \`main\` at \`${SHA:0:7}\` on $(date -u +'%Y-%m-%d %H:%M UTC')."
             echo
             echo "Windows SmartScreen may prompt for More info, then Run anyway."
-            echo "OpenRemote Nightly checks for updates in About. Android asks for confirmation before installing."
-            echo "Android installs as OpenRemote Nightly alongside stable. If prompted during Cloud sign-in, choose the app that started sign-in."
+            echo "RMA Nightly checks for updates in About. Android asks for confirmation before installing."
+            echo "Android installs as RMA Nightly alongside stable. If prompted during Cloud sign-in, choose the app that started sign-in."
             echo
             if [ -n "$previous" ]; then
               echo "## Since ${previous}"

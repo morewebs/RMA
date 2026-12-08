@@ -658,11 +658,11 @@ mod tests {
     fn the_release_page_is_read_from_the_feed() {
         let feed = json!({
             "version": "0.5.1",
-            "page": "https://github.com/morewebs/OpenRemote/releases/tag/v0.5.1"
+            "page": "https://github.com/morewebs/RMA/releases/tag/v0.5.1"
         });
         assert_eq!(
             page_from(&feed).as_deref(),
-            Some("https://github.com/morewebs/OpenRemote/releases/tag/v0.5.1")
+            Some("https://github.com/morewebs/RMA/releases/tag/v0.5.1")
         );
     }
 

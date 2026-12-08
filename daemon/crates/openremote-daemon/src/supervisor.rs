@@ -3016,6 +3016,11 @@ impl Supervisor {
             lock_recovering(&entry.process).permission = session.permission_mode;
             return Ok(());
         }
+        if let SessionDriver::Agy(agy) = &mut *driver {
+            agy.set_next_permission(session.permission_mode.clone());
+            lock_recovering(&entry.process).permission = session.permission_mode;
+            return Ok(());
+        }
         let (backend, opts) =
             self.relaunch_options(&session, session.harness_session_ref.clone())?;
         let supervisor = self.this.upgrade().expect("live supervisor");

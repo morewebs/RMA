@@ -104,7 +104,7 @@ publish_feed() {
   fi
   content="$(node -pe 'require("node:fs").readFileSync("latest.json").toString("base64")')" || return
   gh api "${update_args[@]}" \
-    -f message="Publish OpenRemote nightly $VERSION feed" -f content="$content" \
+    -f message="Publish RMA nightly $VERSION feed" -f content="$content" \
     > /dev/null
 }
 

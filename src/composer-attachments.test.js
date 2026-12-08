@@ -41,7 +41,9 @@ test("picture support is the daemon's honors.attachments, with a fallback for an
   assert.equal(takesPictures(undefined, 'pi'), true)
   assert.equal(takesPictures(undefined, 'opencode'), true)
   assert.equal(takesPictures({ id: 'opencode', honors: { attachments: false } }, 'opencode'), false)
-  assert.equal(takesPictures(undefined, 'grok'), false)
+  assert.equal(takesPictures(undefined, 'grok'), true)
+  assert.equal(takesPictures(undefined, 'agy'), true)
+  assert.equal(takesPictures(undefined, 'unknown-app'), false)
 })
 
 test('a data URL splits into its type and base64 bytes, and the bytes are counted', () => {
