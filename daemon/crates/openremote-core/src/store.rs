@@ -2057,11 +2057,31 @@ impl Store {
         session_id: SessionId,
         stone: Tombstone,
     ) -> Result<bool, StoreError> {
+        self.tombstone_checked_inner(session_id, stone, false)
+    }
+
+    /// Variant for `apply_tombstone` after it already checked `stone.at >= updated_at`
+    /// and stopped a running local child (stopping the child advances `updated_at`
+    /// with the stop event, which must not reject the delete that caused it).
+    pub fn tombstone_checked_after_stop(
+        &mut self,
+        session_id: SessionId,
+        stone: Tombstone,
+    ) -> Result<bool, StoreError> {
+        self.tombstone_checked_inner(session_id, stone, true)
+    }
+
+    fn tombstone_checked_inner(
+        &mut self,
+        session_id: SessionId,
+        stone: Tombstone,
+        stopped_for_delete: bool,
+    ) -> Result<bool, StoreError> {
         if let Some(session) = self.state.sessions.get(&session_id) {
             if session.executor.is_none() {
                 return Ok(false);
             }
-            if stone.at > 0 && stone.at < session.updated_at {
+            if !stopped_for_delete && stone.at > 0 && stone.at < session.updated_at {
                 return Ok(false);
             }
         }

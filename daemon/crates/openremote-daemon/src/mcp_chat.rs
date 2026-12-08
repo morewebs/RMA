@@ -156,34 +156,7 @@ pub async fn run(args: &[String]) -> ExitCode {
         Gates::default()
     };
     let mut listed: Option<Gates> = None;
-    loop {
-        let next_line = if config.staged && listed.is_some() && !open.all_open() {
-            tokio::select! {
-                line = lines.next_line() => match line {
-                    Ok(Some(line)) => Some(line),
-                    _ => None,
-                },
-                waited = wait_gates(&config, &token, open) => {
-                    open = open.with(waited);
-                    if listed.is_some_and(|was| was != open) {
-                        listed = Some(open);
-                        let note = json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"});
-                        if !write_frame(&mut stdout, &note).await {
-                            break;
-                        }
-                    }
-                    continue;
-                }
-            }
-        } else {
-            match lines.next_line().await {
-                Ok(Some(line)) => Some(line),
-                _ => None,
-            }
-        };
-        let Some(line) = next_line else {
-            break;
-        };
+    while let Ok(Some(line)) = lines.next_line().await {
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
@@ -311,40 +284,6 @@ fn parse_gates(body: &Value) -> Gates {
         browser: body.get("browser").and_then(Value::as_bool) == Some(true),
         team: body.get("team").and_then(Value::as_bool) == Some(true),
         sideways: body.get("sideways").and_then(Value::as_bool) == Some(true),
-    }
-}
-
-/// Long-poll the daemon for a gate opening past `seen`, sleeping briefly on
-/// transient transport errors so a daemon restart never spins.
-async fn wait_gates(config: &Config, token: &str, seen: Gates) -> Gates {
-    let url = format!(
-        "http://127.0.0.1:{}/sessions/{}/tools/gates/wait?browser={}&team={}&sideways={}",
-        config.port(),
-        encode(&config.session),
-        seen.browser,
-        seen.team,
-        seen.sideways,
-    );
-    let bearer = format!("Bearer {token}");
-    let http = openremote_cloud::https::Http::new();
-    match http
-        .request_within(
-            std::time::Duration::from_secs(30),
-            "GET",
-            &url,
-            &[("authorization", bearer.as_str())],
-            None,
-        )
-        .await
-    {
-        Ok(response) if response.status == 200 => {
-            let body: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
-            parse_gates(&body)
-        }
-        _ => {
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            Gates::default()
-        }
     }
 }
 

@@ -318,9 +318,15 @@ pub async fn apply_tombstone(app: &Arc<App>, id: SessionId, stone: Tombstone) {
             return;
         }
     }
-    let applied = lock_recovering(&app.store)
-        .tombstone_checked(id, stone)
-        .unwrap_or(false);
+    let applied = {
+        let mut store = lock_recovering(&app.store);
+        if running_here {
+            store.tombstone_checked_after_stop(id, stone)
+        } else {
+            store.tombstone_checked(id, stone)
+        }
+    }
+    .unwrap_or(false);
     if !applied {
         return;
     }
