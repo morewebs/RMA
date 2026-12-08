@@ -127,7 +127,7 @@ async fn a_fake_phone_pairs_and_can_reach_only_its_own_route() {
             .unwrap_or_default()
             .starts_with("text/html")
     );
-    assert!(page.text().contains("OpenRemote"));
+    assert!(page.text().contains("<title>RMA</title>"));
     assert!(
         !page.text().contains(OWNER_TOKEN),
         "the page leaks the owner token"
