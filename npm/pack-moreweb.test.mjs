@@ -23,7 +23,9 @@ test("the packed moreweb CLI can be resolved and run by npm without dependencies
   ]);
 
   const archive = join(root, report.filename);
-  const extract = (path) => execFileSync("tar", ["-xOf", archive, "package/" + path]);
+  // GNU tar interprets the drive letter in an absolute Windows path as a
+  // remote host. The filename relative to this fixture works with both tars.
+  const extract = (path) => execFileSync("tar", ["-xOf", report.filename, "package/" + path], { cwd: root });
   const manifest = JSON.parse(extract("package.json"));
   assert.equal(manifest.name, "moreweb");
   assert.deepEqual(manifest.bin, { moreweb: "bin/openremote.mjs" });
