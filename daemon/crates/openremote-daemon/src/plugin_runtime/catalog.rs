@@ -9,9 +9,12 @@ use serde_json::{Value, json};
 use super::{error_result, tool_result};
 
 pub(crate) const INFO_TOOL: &str = "plugin_tool_info";
-const RICH_BYTES: usize = 12 * 1024;
-const DESCRIPTION_BYTES: usize = 64;
+const RICH_BYTES: usize = 8 * 1024;
+const DESCRIPTION_BYTES: usize = 48;
 const DETAIL_BYTES: usize = 6 * 1024;
+/// Global safety cap on compact plugin tool stubs listed in `tools/list`,
+/// preventing a large set of installed plugins from inflating every turn.
+const MAX_COMPACT_TOOLS: usize = 64;
 
 fn utf8_prefix(text: &str, bytes: usize) -> &str {
     let mut end = bytes.min(text.len());
@@ -37,7 +40,7 @@ fn info_definition() -> Value {
     })
 }
 
-pub(super) fn listing(tools: Vec<Value>) -> Vec<Value> {
+pub(crate) fn listing(tools: Vec<Value>) -> Vec<Value> {
     let mut bytes = 2_usize; // Brackets around the tool array.
     let rich = tools.iter().all(|tool| {
         bytes = bytes.saturating_add(tool.to_string().len() + 1);
@@ -46,14 +49,21 @@ pub(super) fn listing(tools: Vec<Value>) -> Vec<Value> {
     if rich {
         return tools;
     }
-    let mut compact = Vec::with_capacity(tools.len() + 1);
-    for tool in tools {
+    let total = tools.len();
+    let shown = total.min(MAX_COMPACT_TOOLS);
+    if total > shown {
+        eprintln!(
+            "plugins: listing first {shown} of {total} plugin tools in compact mode to protect prompt budget"
+        );
+    }
+    let mut compact = Vec::with_capacity(shown + 1);
+    for tool in tools.into_iter().take(shown) {
         let description = tool["description"].as_str().unwrap_or("").trim();
         let short = utf8_prefix(description, DESCRIPTION_BYTES).trim_end();
         let summary = if short.len() < description.len() {
-            format!("{short}... Get arguments with plugin_tool_info.")
+            format!("{short}... Use plugin_tool_info for args.")
         } else {
-            format!("{short} Get arguments with plugin_tool_info.")
+            format!("{short} Use plugin_tool_info for args.")
         };
         compact.push(json!({
             "name": tool["name"],
@@ -137,5 +147,22 @@ mod tests {
         assert_eq!(many[2]["name"], INFO_TOOL);
         assert!(many[0]["inputSchema"].get("description").is_none());
         assert_eq!(many[0]["annotations"]["readOnlyHint"], true);
+    }
+
+    #[test]
+    fn compact_listing_caps_total_stubs_for_plugin_heavy_installs() {
+        let tools: Vec<Value> = (0..90)
+            .map(|i| {
+                json!({
+                    "name": format!("p{}__t{i}", i / 10),
+                    "description": "A plugin tool with a long enough description to trigger compact mode.",
+                    "inputSchema": {"type": "object", "properties": {"q": {"type": "string", "description": "x".repeat(120)}}},
+                    "annotations": {"readOnlyHint": true}
+                })
+            })
+            .collect();
+        let listed = listing(tools);
+        assert_eq!(listed.len(), MAX_COMPACT_TOOLS + 1);
+        assert_eq!(listed.last().unwrap()["name"], INFO_TOOL);
     }
 }

@@ -571,7 +571,8 @@ impl BrowserService {
                 let body = if lines.is_empty() {
                     "Nothing new since the last read.".to_string()
                 } else {
-                    tools::untrusted(&lines)
+                    let bounded = cap_tool_output(&lines, MAX_TOOL_OUTPUT_BYTES, "browser_logs");
+                    tools::untrusted(&bounded)
                 };
                 tools::text_result(format!("{header}\n{body}"))
             }
@@ -581,7 +582,8 @@ impl BrowserService {
                     Some(other) => other.to_string(),
                     None => "undefined".into(),
                 };
-                tools::text_result(format!("{header}\n{}", tools::untrusted(&shown)))
+                let bounded = cap_tool_output(&shown, MAX_TOOL_OUTPUT_BYTES, "browser_evaluate");
+                tools::text_result(format!("{header}\n{}", tools::untrusted(&bounded)))
             }
             "browser_wait" => tools::text_result(format!("{header}\n{}", field("text"))),
             _ => {
@@ -841,6 +843,29 @@ pub fn start_sweeper(app: &Arc<crate::app::App>) {
             app.browser.sweep();
         }
     });
+}
+
+/// Maximum UTF-8 bytes returned by `browser_logs` or `browser_evaluate`
+/// so noisy console dumps or large JS payloads cannot exhaust model context.
+const MAX_TOOL_OUTPUT_BYTES: usize = 16_000;
+
+fn cap_tool_output(text: &str, max_bytes: usize, kind: &str) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut end = max_bytes;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    if let Some(nl) = text[..end].rfind('\n') {
+        if nl > max_bytes / 2 {
+            end = nl;
+        }
+    }
+    format!(
+        "{}\n[{kind} output truncated to {max_bytes} bytes]",
+        &text[..end]
+    )
 }
 
 #[cfg(test)]
@@ -1107,5 +1132,32 @@ mod tests {
         assert!(note.ends_with("</openremote-browser>"));
         assert_eq!(tabs_note_text(Some(&now), &now), None);
         assert_eq!(tabs_note_text(None, &[]), None);
+    }
+
+    #[test]
+    fn browser_logs_and_evaluate_outputs_are_bounded_utf8() {
+        let (_dir, service, _) = service();
+        let big = "line 🍀\n".repeat(4_000);
+        let logs = service
+            .result("browser_logs", "1", &json!({"lines": [big.clone()]}), None)
+            .unwrap();
+        let logs_text = logs["content"][0]["text"].as_str().unwrap();
+        assert!(
+            logs_text.len() <= MAX_TOOL_OUTPUT_BYTES + 512,
+            "{}",
+            logs_text.len()
+        );
+        assert!(logs_text.contains("browser_logs output truncated"));
+
+        let eval = service
+            .result("browser_evaluate", "1", &json!({"result": big}), None)
+            .unwrap();
+        let eval_text = eval["content"][0]["text"].as_str().unwrap();
+        assert!(
+            eval_text.len() <= MAX_TOOL_OUTPUT_BYTES + 512,
+            "{}",
+            eval_text.len()
+        );
+        assert!(eval_text.contains("browser_evaluate output truncated"));
     }
 }

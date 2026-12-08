@@ -193,13 +193,18 @@ impl Supervisor {
         servers
     }
 
-    /// The tools a chat runs without asking: OpenRemote's browser tools
-    /// that only read (reading, hovering, scrolling, switching tabs), named
-    /// as its MCP server's tools.
+    /// The tools a chat runs without asking: OpenRemote's read-only browser,
+    /// team, mention, and plugin-schema inspection tools, named as its MCP
+    /// server's tools.
     pub(super) fn allowed_tools(&self, harness: &str) -> Vec<String> {
         if self.controls.get().is_some() {
             let mut names = crate::browser::tools::reading_tool_names("openremote");
             names.extend(crate::team::reading_tool_names("openremote"));
+            names.push("mcp__openremote__read_chat".into());
+            names.push(format!(
+                "mcp__openremote__{}",
+                crate::plugin_runtime::catalog::INFO_TOOL
+            ));
             allowed_for(harness, names)
         } else {
             Vec::new()
@@ -896,14 +901,23 @@ mod tests {
         let names = |harness| {
             let mut names = crate::browser::tools::reading_tool_names("openremote");
             names.extend(crate::team::reading_tool_names("openremote"));
+            names.push("mcp__openremote__read_chat".into());
+            names.push(format!(
+                "mcp__openremote__{}",
+                crate::plugin_runtime::catalog::INFO_TOOL
+            ));
             allowed_for(harness, names)
         };
         let report = "mcp__openremote__agents_report".to_string();
         assert!(names("claude").contains(&report));
+        assert!(names("claude").contains(&"mcp__openremote__read_chat".to_string()));
+        assert!(names("claude").contains(&"mcp__openremote__plugin_tool_info".to_string()));
         let codex = names("codex");
         assert!(!codex.contains(&report), "{codex:?}");
         assert!(codex.contains(&"mcp__openremote__browser_snapshot".to_string()));
         assert!(codex.contains(&"mcp__openremote__agents_wait".to_string()));
+        assert!(codex.contains(&"mcp__openremote__read_chat".to_string()));
+        assert!(codex.contains(&"mcp__openremote__plugin_tool_info".to_string()));
     }
 
     #[test]

@@ -103,6 +103,31 @@ pub struct BotBrief {
     pub constraints: BriefConstraints,
 }
 
+/// Maximum UTF-8 bytes of `SOUL.md` included in a rendered Bot Brief.
+pub const MAX_SOUL_BYTES: usize = 6_000;
+/// Maximum UTF-8 bytes of `MEMORY.md` included in a rendered Bot Brief.
+pub const MAX_MEMORY_BYTES: usize = 8_000;
+
+fn truncate_utf8_section(raw: &str, max_bytes: usize, label: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() <= max_bytes {
+        return trimmed.to_string();
+    }
+    let mut end = max_bytes;
+    while !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    if let Some(nl) = trimmed[..end].rfind('\n') {
+        if nl > max_bytes / 2 {
+            end = nl;
+        }
+    }
+    format!(
+        "{}\n\n[{label} truncated to {max_bytes} bytes for context budget]",
+        trimmed[..end].trim_end()
+    )
+}
+
 /// Builds a structured Bot Brief from `SOUL.md`, optional `MEMORY.md`, active
 /// connector etiquette, strict prompt-injection guardrails, and mode flags.
 ///
@@ -181,7 +206,7 @@ pub fn build_bot_brief(input: &BotBriefInput<'_>) -> BotBrief {
     let _ = writeln!(out);
     let _ = writeln!(out, "## Identity (SOUL.md)");
     let _ = writeln!(out);
-    let soul = input.soul_md.trim();
+    let soul = truncate_utf8_section(input.soul_md, MAX_SOUL_BYTES, "SOUL.md");
     if soul.is_empty() {
         let _ = writeln!(out, "(No SOUL.md content configured yet.)");
     } else {
@@ -192,7 +217,8 @@ pub fn build_bot_brief(input: &BotBriefInput<'_>) -> BotBrief {
         let _ = writeln!(out);
         let _ = writeln!(out, "## Durable Memory (MEMORY.md)");
         let _ = writeln!(out);
-        let memory = input.memory_md.unwrap_or("").trim();
+        let memory =
+            truncate_utf8_section(input.memory_md.unwrap_or(""), MAX_MEMORY_BYTES, "MEMORY.md");
         if memory.is_empty() {
             let _ = writeln!(out, "(No durable memories recorded yet.)");
         } else {
@@ -320,5 +346,34 @@ fn sanitize_single_line(raw: &str, fallback: &str) -> String {
         fallback.to_string()
     } else {
         trimmed.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::BotConfig;
+
+    #[test]
+    fn build_bot_brief_caps_large_soul_and_memory_sections() {
+        let mut config = BotConfig::new("bot-1", "Triage", "triage", "claude").unwrap();
+        config.memory_mode = MemoryMode::Openremote;
+        let big_soul = "Soul line 🍀\n".repeat(2_000);
+        let big_memory = "Memory fact 🍀\n".repeat(2_000);
+        let brief = build_bot_brief(&BotBriefInput {
+            config: &config,
+            soul_md: &big_soul,
+            memory_md: Some(&big_memory),
+            active_connectors: &[],
+            mode: BriefMode::Interactive,
+            external_trigger: None,
+        });
+        assert!(brief.text.contains("SOUL.md truncated"));
+        assert!(brief.text.contains("MEMORY.md truncated"));
+        assert!(
+            brief.text.len() <= MAX_SOUL_BYTES + MAX_MEMORY_BYTES + 2_500,
+            "brief exceeded budget: {} bytes",
+            brief.text.len()
+        );
     }
 }

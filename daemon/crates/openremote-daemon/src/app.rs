@@ -44,6 +44,9 @@ pub struct App {
     pub github: crate::github::GithubState,
     /// Local-only cross-App `SKILL.md` discovery and toggle state.
     pub skills: crate::skills::SkillsState,
+    /// Wakes staged `mcp-chat` clients when a chat's tool gates open
+    /// (browser shared, `agent_tabs` toggled, etc.) without timer polling.
+    pub gate_notify: Arc<tokio::sync::Notify>,
 }
 
 pub struct AppOptions {
@@ -170,6 +173,7 @@ impl App {
             push,
             github,
             skills,
+            gate_notify: Arc::new(tokio::sync::Notify::new()),
             browser,
             token: options.token,
             data_dir: options.data_dir,

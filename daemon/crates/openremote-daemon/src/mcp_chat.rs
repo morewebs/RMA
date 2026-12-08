@@ -156,7 +156,34 @@ pub async fn run(args: &[String]) -> ExitCode {
         Gates::default()
     };
     let mut listed: Option<Gates> = None;
-    while let Ok(Some(line)) = lines.next_line().await {
+    loop {
+        let next_line = if config.staged && listed.is_some() && !open.all_open() {
+            tokio::select! {
+                line = lines.next_line() => match line {
+                    Ok(Some(line)) => Some(line),
+                    _ => None,
+                },
+                waited = wait_gates(&config, &token, open) => {
+                    open = open.with(waited);
+                    if listed.is_some_and(|was| was != open) {
+                        listed = Some(open);
+                        let note = json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"});
+                        if !write_frame(&mut stdout, &note).await {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+            }
+        } else {
+            match lines.next_line().await {
+                Ok(Some(line)) => Some(line),
+                _ => None,
+            }
+        };
+        let Some(line) = next_line else {
+            break;
+        };
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
@@ -274,10 +301,48 @@ async fn gates(config: &Config, token: &str) -> Gates {
         return Gates::default();
     };
     let body: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
+    parse_gates(&body)
+}
+
+fn parse_gates(body: &Value) -> Gates {
     Gates {
         browser: body.get("browser").and_then(Value::as_bool) == Some(true),
         team: body.get("team").and_then(Value::as_bool) == Some(true),
         sideways: body.get("sideways").and_then(Value::as_bool) == Some(true),
+    }
+}
+
+/// Long-poll the daemon for a gate opening past `seen`, sleeping briefly on
+/// transient transport errors so a daemon restart never spins.
+async fn wait_gates(config: &Config, token: &str, seen: Gates) -> Gates {
+    let url = format!(
+        "http://127.0.0.1:{}/sessions/{}/tools/gates/wait?browser={}&team={}&sideways={}",
+        config.port(),
+        encode(&config.session),
+        seen.browser,
+        seen.team,
+        seen.sideways,
+    );
+    let bearer = format!("Bearer {token}");
+    let http = openremote_cloud::https::Http::new();
+    match http
+        .request_within(
+            std::time::Duration::from_secs(30),
+            "GET",
+            &url,
+            &[("authorization", bearer.as_str())],
+            None,
+        )
+        .await
+    {
+        Ok(response) if response.status == 200 => {
+            let body: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
+            parse_gates(&body)
+        }
+        _ => {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            Gates::default()
+        }
     }
 }
 
@@ -649,14 +714,58 @@ mod tests {
             ),
             true,
         );
+        let mut worker_all = vec![tool()];
+        worker_all.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
+        worker_all.extend(crate::team::listing(crate::supervisor::Offer {
+            spawn: false,
+            manage: false,
+            report: true,
+            sideways: false,
+        }));
+        let worker = cost(staged(worker_all, Gates::default()), true);
+        let mut sideways_all = vec![tool()];
+        sideways_all.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
+        sideways_all.extend(crate::team::listing(crate::supervisor::Offer {
+            spawn: false,
+            manage: false,
+            report: true,
+            sideways: true,
+        }));
+        let worker_sideways = cost(
+            staged(
+                sideways_all,
+                Gates {
+                    sideways: true,
+                    ..Gates::default()
+                },
+            ),
+            true,
+        );
+        let fixture_plugins: Vec<Value> = (0..32)
+            .map(|i| {
+                json!({
+                    "name": format!("fixture{}__item{}", i / 8, i % 8),
+                    "description": "A local fixture tool with a normal description",
+                    "inputSchema": {"type": "object", "description": "schema ".repeat(135), "properties": {"input": {"type": "string"}}},
+                    "annotations": {"readOnlyHint": i % 8 == 0}
+                })
+            })
+            .collect();
+        let compact_plugins_32 = cost(
+            crate::plugin_runtime::catalog::listing(fixture_plugins),
+            false,
+        );
         println!(
-            "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} lead={lead} tools={}",
+            "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} lead={lead} worker={worker} worker_sideways={worker_sideways} compact_plugins_32={compact_plugins_32} tools={}",
             all.len()
         );
         assert!(unstaged <= 3_000, "{unstaged}");
         assert!(plain <= 750, "{plain}");
         assert!(browsing <= 2_500, "{browsing}");
         assert!(lead <= 1_300, "{lead}");
+        assert!(worker <= 500, "{worker}");
+        assert!(worker_sideways <= 700, "{worker_sideways}");
+        assert!(compact_plugins_32 <= 2_000, "{compact_plugins_32}");
     }
 
     #[test]

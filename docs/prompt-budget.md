@@ -11,8 +11,9 @@ two ways, and both are kept small because they are paid again and again:
    (`browser/mod.rs`, `tabs_note`). It stays in the conversation, so every
    note is paid for the rest of the chat.
 
-Claude Code, Codex and plugin Apps whose manifest says `"mcp": true` get
-both. OpenCode, Pi, Antigravity and Grok get neither.
+Claude Code, Codex, OpenCode, ACP and plugin Apps whose manifest says
+`"mcp": true` (and granted `AgentTools`) get both. Pi, Antigravity and Grok
+get neither.
 
 ## How each part is kept small
 
@@ -39,13 +40,14 @@ is started with `--staged` for Claude Code only
   `agents_list` and `agents_message` without needing children of its own.
 - Plugin agent tools, as before.
 
-The daemon answers what is open at `GET /sessions/{id}/tools/gates`. The
-server reads it when it starts, when the client lists, and after each tool
-call while a gate is still shut, and sends
-`notifications/tools/list_changed` when one opened. Nothing runs on a
-timer, so the Settings switch reaches a running chat at its next OpenRemote
-tool call, or when it next starts (the switch says so). What the server has seen open stays open, so a tool a
-running chat has used is never taken away.
+The daemon answers what is open at `GET /sessions/{id}/tools/gates` and wakes
+waiting staged servers via `GET /sessions/{id}/tools/gates/wait` (`App::gate_notify`).
+The server reads gates when it starts, when the client lists, after each tool
+call, and while idle on `wait` (bounded 25s long-poll) whenever a gate is still
+shut, sending `notifications/tools/list_changed` immediately when the user
+shares a browser tab or toggles `agent_tabs` — with no background polling timer.
+What the server has seen open stays open, so a tool a running chat has used is
+never taken away.
 
 Why only Claude Code: its client re-lists on `list_changed` for a server
 that declares `tools.listChanged` (checked in Claude Code 2.1.317). Codex
@@ -90,7 +92,10 @@ characters; explicit `agents_message` handoffs retain their separate limit.
 at once, plus a tab header and untrusted-content wrapper. Pass its returned
 `cursor` for the next chunk on the same tab. If the snapshot changed, start
 again without the cursor. The underlying renderer's 60,000-character
-limit still applies, and refs are still the renderer's.
+limit still applies, and refs are still the renderer's. `browser_logs` and
+`browser_evaluate` outputs are bounded at 16,000 UTF-8 bytes with an explicit
+truncation notice. Bot briefs (`openremote-bots`) cap `SOUL.md` at 6,000 bytes
+and `MEMORY.md` at 8,000 bytes.
 
 **The tabs note is change-only.** A chat without the browser in play gets no
 note. A chat with it gets every tab the first time (at most 5, then "and N
@@ -112,19 +117,19 @@ not handed to agents never reach the daemon, so they are never in a note.
 the caps keeps working; the daemon notes on stderr that it is over.
 
 **Plugin-heavy chats get compact definitions.** If a chat's approved plugin
-definitions together exceed 12 KiB of serialized JSON, OpenRemote lists
-each original tool by name with a short description and a generic argument
+definitions together exceed 8 KiB of serialized JSON, RMA lists up to 64
+original tools by name with a 48-byte description prefix and a generic argument
 object. `plugin_tool_info` reads the exact reviewed schema on demand, one
 tool at a time, in pages of at most 6 KiB. It can't run tools or read
 another project's catalog. The agent still calls the original tool name,
-so granting a call does not grant a gateway to other tools. The per-tool
-names still cost some context, and third-party MCP servers are not
-compressed by OpenRemote.
+so granting a call does not grant a gateway to other tools. Third-party MCP
+servers are not compressed by RMA.
 
-**Codex reads without asking.** The read-only OpenRemote tools that Claude
-Code gets through `--allowedTools` reach Codex as
+**Read-only tools run without asking.** The read-only RMA tools (browser reads,
+team reads, `read_chat`, and `plugin_tool_info`) reach Claude Code through
+`--allowedTools` and Codex as
 `mcp_servers.<server>.tools.<tool>.approval_mode = "approve"`, except
-`agents_report`, which sends a note to the lead and so still asks.
+`agents_report`, which sends a note to the lead and so still asks on Codex.
 
 ## Measured cost per model request
 
@@ -137,11 +142,14 @@ they grow past its bounds:
 cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocapture
 ```
 
-| Chat | Before (`cad3ff6`) | Before this sweep, staged / full | Now, Claude Code (staged) | Now, Codex and plugin Apps (full) |
-|---|---|---|---|---|
-| Plain chat (never browses, no workers) | 3,725 (30 tools) | 717 / 2,985 | 605 | 2,683 (26 tools) |
-| Chat that browses | 3,725 | 2,489 / 2,985 | 2,205 | 2,683 |
-| Team lead (has workers, no browser) | 3,725 | 1,260 / 2,985 | 1,100 | 2,683 |
+| Chat | Before (`cad3ff6`) | Now, Claude Code (staged) | Now, unstaged (Codex / OpenCode / ACP / plugin Apps) |
+|---|---|---|---|
+| Plain chat (never browses, no workers) | 3,725 (30 tools) | 605 | 2,683 (26 tools) |
+| Chat that browses | 3,725 | 2,205 | 2,683 |
+| Team lead (has workers, no browser) | 3,725 | 1,100 | 2,683 |
+| Worker (reports up, no browser) | - | 428 | - |
+| Worker with sibling messaging | - | 603 | - |
+| 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) |
 
 These are what the server sends. Claude Code's own default deferral on
 Anthropic's API may keep some of it out of a given request; OpenRemote does
