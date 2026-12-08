@@ -63,12 +63,17 @@ pub async fn models(resolution: &Resolution) -> Result<Vec<ModelDescriptor>, Dri
             }
         };
         let client = crate::http::HttpClient::new(port, &password);
-        // v2 is `/api/model`. v1 served the same list at `/model`.
-        let listed = match client.get("/api/model").await {
-            Ok(value) => value,
-            Err(_) => client.get("/model").await?,
-        };
-        Ok::<_, DriverError>(descriptors(&listed))
+        settled(
+            || async {
+                // v2 is `/api/model`. v1 served the same list at `/model`.
+                match client.get("/api/model").await {
+                    Ok(value) => Ok(value),
+                    Err(_) => client.get("/model").await,
+                }
+            },
+            &SETTLE_WAITS,
+        )
+        .await
     };
     let answer = tokio::time::timeout(Duration::from_secs(30), ask).await;
     let _ = child.start_kill();
@@ -78,6 +83,45 @@ pub async fn models(resolution: &Resolution) -> Result<Vec<ModelDescriptor>, Dri
             "opencode did not list models in time".into(),
         )),
     }
+}
+
+/// The pauses before asking a fresh server again while its list is empty:
+/// about 6 s in all, well inside the probe's 30 s cap. The list has been
+/// seen to land within a second of the first empty answer.
+pub(crate) const SETTLE_WAITS: [Duration; 7] = [
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+    Duration::from_millis(800),
+    Duration::from_millis(1500),
+    Duration::from_millis(1500),
+    Duration::from_millis(1500),
+];
+
+/// The catalog from a freshly started server. OpenCode 2.4 starts
+/// listening, and answers `/api/model`, before its providers have loaded:
+/// the first answer can be an empty list that is the whole catalog a
+/// moment later. Read once, that `[]` reaches the console as "this App
+/// lists no models" and the model picker disappears. So an empty list is
+/// asked again after each wait, and is the answer only once they run out.
+/// A failed ask is returned at once: it is the probe failing, not a list.
+pub(crate) async fn settled<F, Fut>(
+    mut fetch: F,
+    waits: &[Duration],
+) -> Result<Vec<ModelDescriptor>, DriverError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<Value, DriverError>>,
+{
+    let mut rows = descriptors(&fetch().await?);
+    for wait in waits {
+        if !rows.is_empty() {
+            break;
+        }
+        tokio::time::sleep(*wait).await;
+        rows = descriptors(&fetch().await?);
+    }
+    Ok(rows)
 }
 
 /// `providerID/id` is the pick word. The session reports `id` back, so
@@ -160,6 +204,61 @@ mod tests {
         assert_eq!(rows[0].model, "opencode/flint-40b-free");
         assert_eq!(rows[0].resolved_model.as_deref(), Some("flint-40b-free"));
         assert_eq!(rows[0].display_name.as_deref(), Some("Flint 40B Free"));
+    }
+
+    /// A fetch that answers each listed value in turn and counts its calls.
+    fn answers(
+        values: Vec<Value>,
+    ) -> (
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        impl FnMut() -> std::future::Ready<Result<Value, DriverError>>,
+    ) {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = std::sync::Arc::clone(&calls);
+        let fetch = move || {
+            let i = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::future::ready(Ok(values[i.min(values.len() - 1)].clone()))
+        };
+        (calls, fetch)
+    }
+
+    #[tokio::test]
+    async fn an_empty_list_from_a_fresh_server_is_asked_again() {
+        // OpenCode 2.4 answers `/api/model` before its providers have
+        // loaded: `[]` first, the whole list a moment later.
+        let empty = json!({"data": []});
+        let full = json!({"data": [{"id": "flint-40b-free", "providerID": "opencode"}]});
+        let (calls, fetch) = answers(vec![empty.clone(), empty, full]);
+        let waits = [Duration::ZERO; 4];
+        let rows = settled(fetch, &waits).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].model, "opencode/flint-40b-free");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_list_that_stays_empty_is_the_answer_once_the_waits_run_out() {
+        let (calls, fetch) = answers(vec![json!({"data": []})]);
+        let waits = [Duration::ZERO; 3];
+        let rows = settled(fetch, &waits).await.unwrap();
+        assert!(rows.is_empty());
+        // The first ask, then one more per wait.
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn a_full_first_answer_is_not_asked_again() {
+        let full = json!({"data": [{"id": "flint-40b-free", "providerID": "opencode"}]});
+        let (calls, fetch) = answers(vec![full]);
+        let rows = settled(fetch, &[Duration::ZERO; 3]).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_ask_is_the_probe_failing_not_an_empty_list() {
+        let fetch = || std::future::ready(Err(DriverError::Protocol("refused".into())));
+        assert!(settled(fetch, &[Duration::ZERO; 3]).await.is_err());
     }
 
     #[test]
