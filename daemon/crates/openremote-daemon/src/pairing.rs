@@ -15,7 +15,7 @@
 //! SHA-256 digest, in an owner-only file, and exactly one route accepts it.
 //!
 //! The threat model and the wire shapes are written up in
-//! `docs/superpowers/specs/2026-10-26-qr-pairing-design.md`.
+//! `Archive/docs/superpowers/specs/2026-10-26-qr-pairing-design.md`.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};

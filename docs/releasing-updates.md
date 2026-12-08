@@ -1,6 +1,8 @@
 # In-app updates
 
-Two apps come from this codebase: OpenRemote (stable) and OpenRemote Nightly.
+Two apps come from this codebase: RMA (stable) and RMA Nightly (installer
+artifacts retain the legacy `OpenRemote-*` filenames alongside `RMA-*` aliases
+for updater continuity).
 They are separate installs with their own product name, identifier, data folder,
 feed and updater key, so a nightly install is never offered a stable build, or
 the reverse.
@@ -47,17 +49,10 @@ Measured on this machine: a 2 KiB change to the uncompressed installer gives a
 memory on the release machine. Each Windows build now also runs a second NSIS
 build and builds `scripts/delta-tool`, so a release takes longer.
 
-**Not yet proven.** The codec is tested in Rust (`src-tauri/src/delta_codec.rs`),
-the release side in Node (`scripts/delta.test.mjs`), and the signatures were
-checked with a throwaway key on a scratch build. No CI run has made a delta, and
-no update has gone through the app's patch path on a real install.
-
-An app built with an empty public key says updates aren't switched on, and never
-asks the network. That is the state of a channel until its key is set.
-
-**Not yet proven by a release.** The release side is checked as source: the
-workflows parse, and `src/updater-manifest.test.js` and `scripts/*.test.mjs` pin
-their wiring. No signed stable or nightly release has gone through it end to end.
+Both stable and nightly updater public keys are committed in
+`src-tauri/tauri.conf.json` and `src-tauri/tauri.nightly.conf.json`. An app
+built with an empty public key says updates aren't switched on and never asks
+the network.
 
 ## Feeds and pages
 

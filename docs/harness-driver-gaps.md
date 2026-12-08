@@ -11,6 +11,21 @@ plugin driver seam.
 
 ---
 
+## Status on 2026-12-08 (Harness Engineering Sweep)
+
+Re-verified against `RMA-app` `main`:
+
+| Item | Now |
+|---|---|
+| G3 (OpenCode MCP & `allowed_tools`) | Registry `honors("opencode").mcp = true` and `rides_mcp() = true` are live (`registry.rs`). Grok, Pi, and Agy still do not inject `mcp_servers`; only Claude reads `plugin_dirs`. |
+| G9 (Grok & Agy attachments) | Registry `honors("grok").attachments = true` and `honors("agy").attachments = true` are live; `src/composer-attachments.js` fallback aligned to include `grok` and `agy`. |
+| G13 (Sandbox / extra roots) | `SpawnOptions` still has no dedicated `sandbox` or `extra_dirs` field; Codex maps `plan` -> `read-only` and `bypass_permissions` -> `danger-full-access`. |
+| G14 (ACP) | `daemon/crates/openremote-acp` implemented and wired into daemon boot, reprobe, HTTP routes, and UI (`AcpManagerSection.jsx`). |
+| G16 (Pi RPC) | `compact` and `session` (`get_session_stats`) are now wired in `openremote-pi/src/driver.rs`; `get_available_models` and branch/fork RPCs remain unused. |
+| G19 (Plugin seam) | `plugin_driver.rs` now passes `mcp_servers` and `allowed_tools` (power-gated) and handles `model_reported`, `settings_refused`, `commands_listed`, `compacted`, and `answer`. Still missing: `ThinkingTokens`, `DecisionClosed`, and prompt/tool images. |
+
+---
+
 ## Status on 2026-12-06
 
 Updated for the `openremote-opencode`, `openremote-grok`, and `openremote-agy` parity pass (verified by unit tests and `fixture-agent` e2e suites; items that still depend on a live signed-in CLI run are explicitly noted):
