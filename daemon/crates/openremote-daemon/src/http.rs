@@ -271,6 +271,12 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/sessions/{id}/mentions/{chat}", get(get_mentioned_chat))
         .route("/sessions/{id}/tools/gates", get(get_tool_gates))
         .route("/sessions/{id}/tools/gates/wait", get(wait_tool_gates))
+        .route(
+            "/acp/harnesses",
+            get(get_acp_harnesses).put(put_acp_harnesses),
+        )
+        .route("/sessions/{id}/bots/tools", get(get_session_bot_tools))
+        .route("/sessions/{id}/bots/call", post(call_session_bot_tool))
         .route("/sessions/{id}/title", post(post_title))
         .route("/sync/summary", get(sync_summary))
         .route("/sync/sessions/{id}/events", get(sync_range))
@@ -2252,6 +2258,144 @@ async fn wait_tool_gates(
     }
 }
 
+// ---- Declarative ACP harnesses (local only) ----
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PutAcpHarnessesBody {
+    List(Vec<openremote_acp::AcpHarnessConfig>),
+    Wrapped {
+        harnesses: Vec<openremote_acp::AcpHarnessConfig>,
+    },
+}
+
+async fn get_acp_harnesses(State(app): State<Arc<App>>) -> Response {
+    match openremote_acp::load_from_data_dir(&app.data_dir) {
+        Ok(harnesses) => Json(json!({"harnesses": harnesses})).into_response(),
+        Err(err) => error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
+async fn put_acp_harnesses(
+    State(app): State<Arc<App>>,
+    Json(body): Json<PutAcpHarnessesBody>,
+) -> Response {
+    let harnesses = match body {
+        PutAcpHarnessesBody::List(list) => list,
+        PutAcpHarnessesBody::Wrapped { harnesses } => harnesses,
+    };
+    if let Err(err) = openremote_acp::config::validate_all(&harnesses) {
+        return error(StatusCode::UNPROCESSABLE_ENTITY, &err.to_string());
+    }
+    let payload = match serde_json::to_vec_pretty(&json!({"harnesses": harnesses})) {
+        Ok(bytes) => bytes,
+        Err(err) => return error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    };
+    let path = openremote_acp::config_path(&app.data_dir);
+    if let Err(err) = openremote_core::fsx::write_private(&path, &payload) {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("could not save acp-harnesses.json: {err}"),
+        );
+    }
+    app.supervisor.reprobe_harnesses().await;
+    Json(json!({"harnesses": harnesses})).into_response()
+}
+
+// ---- Per-session Bot MCP tools (local only, empty for non-bot chats) ----
+
+async fn get_session_bot_tools(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let Some(chat) = SessionId::parse(&id) else {
+        return error(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    let bot_id = {
+        let store = crate::supervisor::lock_recovering(&app.store);
+        store.session(&chat).ok().and_then(|s| s.bot_id.clone())
+    };
+    let Some(bot_id) = bot_id else {
+        return Json(json!({"tools": []})).into_response();
+    };
+    let Ok(cfg) = app.bots.store.get_bot(&bot_id) else {
+        return Json(json!({"tools": []})).into_response();
+    };
+    let constraints = openremote_bots::BriefConstraints::for_mode(
+        openremote_bots::BriefMode::Interactive,
+        cfg.memory_mode,
+    );
+    Json(json!({"tools": crate::bots::mcp::tool_schemas(constraints)})).into_response()
+}
+
+#[derive(Deserialize)]
+struct BotToolCallBody {
+    name: String,
+    #[serde(default)]
+    arguments: Value,
+}
+
+async fn call_session_bot_tool(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<BotToolCallBody>,
+) -> Response {
+    let Some(chat) = SessionId::parse(&id) else {
+        return error(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    let bot_id = {
+        let store = crate::supervisor::lock_recovering(&app.store);
+        store.session(&chat).ok().and_then(|s| s.bot_id.clone())
+    };
+    let Some(bot_id) = bot_id else {
+        return Json(json!({
+            "content": [{"type": "text", "text": "this chat is not bound to a bot"}],
+            "isError": true
+        }))
+        .into_response();
+    };
+    // Evaluate bot SafetyGuard rules before executing any bot MCP tool.
+    if let Ok(rules) = app.bots.read_guard_rules(&bot_id) {
+        let guard = openremote_bots::SafetyGuard::new(rules);
+        let guard_req = openremote_bots::GuardRequest {
+            bot_id: bot_id.clone(),
+            tool: body.name.clone(),
+            command_or_target: body.name.clone(),
+            args: vec![body.arguments.to_string()],
+            lasting_only: false,
+            actor: Some(format!("session:{chat}")),
+            connector: None,
+        };
+        let (decision, _audit) = guard.evaluate_with_audit(&guard_req);
+        if decision.action.is_denied() {
+            let mut entry = crate::bots::BotActivityEntry::new(
+                &bot_id,
+                "guard.denied",
+                format!("Denied tool {}: {}", body.name, decision.reason),
+            );
+            entry.approval_decision = Some("deny".into());
+            let _ = app.bots.record_activity(&entry);
+            return Json(json!({
+                "content": [{"type": "text", "text": format!("Blocked by Safety Guard: {}", decision.reason)}],
+                "isError": true
+            }))
+            .into_response();
+        }
+    }
+    let ctx = crate::bots::mcp::BotMcpContext::interactive(&bot_id);
+    match crate::bots::mcp::dispatch_tool(&app.bots, &ctx, &body.name, body.arguments) {
+        Ok(result) => Json(json!({
+            "content": [{"type": "text", "text": result.to_string()}]
+        }))
+        .into_response(),
+        Err(err) => Json(json!({
+            "content": [{"type": "text", "text": err.to_string()}],
+            "isError": true
+        }))
+        .into_response(),
+    }
+}
+
 // ---- MCP servers ----
 
 async fn list_mcp_servers(State(app): State<Arc<App>>) -> Response {
@@ -2873,6 +3017,9 @@ struct CreateSessionBody {
     /// Cloud: sync the chat to the user's other devices.
     #[serde(default)]
     synced: bool,
+    /// Local RMA Bot id to bind this chat to (never accepted over Cloud peer routes).
+    #[serde(default)]
+    bot_id: Option<String>,
 }
 
 /// Older daemons cannot understand a selected App account, so an account-bearing
@@ -2957,22 +3104,63 @@ async fn create_session(
             );
         }
     }
-    match app
-        .supervisor
-        .create_session(
-            &body.harness,
-            workspace,
-            body.model.clone(),
-            body.effort.clone(),
-            body.permission_mode.clone(),
-            body.fast,
-            executor,
-            body.endpoint_id.clone(),
-            body.app_account_id.clone(),
-        )
-        .await
-    {
+    let bot_id = body
+        .bot_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref bid) = bot_id {
+        if peer.is_some() || body.synced || target.is_some() {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "bot chats are local-only on this machine",
+            );
+        }
+        if let Err(err) = app.bots.store.get_bot(bid) {
+            return error(StatusCode::NOT_FOUND, &format!("bot not found: {err}"));
+        }
+    }
+    let created = if let Some(bid) = bot_id.clone() {
+        app.supervisor
+            .create_bot_session(
+                &body.harness,
+                workspace,
+                body.model.clone(),
+                body.effort.clone(),
+                body.permission_mode.clone(),
+                body.fast,
+                body.endpoint_id.clone(),
+                body.app_account_id.clone(),
+                bid,
+            )
+            .await
+    } else {
+        app.supervisor
+            .create_session(
+                &body.harness,
+                workspace,
+                body.model.clone(),
+                body.effort.clone(),
+                body.permission_mode.clone(),
+                body.fast,
+                executor,
+                body.endpoint_id.clone(),
+                body.app_account_id.clone(),
+            )
+            .await
+    };
+    match created {
         Ok(session) => {
+            if let Some(bid) = bot_id {
+                let _ = app
+                    .bots
+                    .record_activity(&crate::bots::BotActivityEntry::new(
+                        &bid,
+                        "session.started",
+                        format!("Started chat {} on {}", session.id, session.harness),
+                    ));
+            }
             let receipt = Receipt {
                 request_id: body.request_id.clone(),
                 session_id: Some(session.id),

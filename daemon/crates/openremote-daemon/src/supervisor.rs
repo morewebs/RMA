@@ -564,6 +564,13 @@ pub trait PromptNotes: Send + Sync {
     /// The chat's conversation starts over (a fresh start, /clear) or the
     /// chat is gone: it was told nothing.
     fn forget(&self, id: &SessionId);
+    /// One-time Bot Brief for a bot-bound session (applies to every App, MCP or
+    /// not). Returns None for normal chats or once already delivered.
+    fn bot_brief(&self, _id: &SessionId) -> Option<String> {
+        None
+    }
+    /// Whether the prompt carrying the one-time Bot Brief reached the harness.
+    fn bot_brief_settled(&self, _id: &SessionId, _delivered: bool) {}
 }
 
 type PluginChanged =
@@ -1101,13 +1108,21 @@ impl Supervisor {
     /// registry is swapped in.
     async fn swap_in_fresh_registry(&self) {
         let plugins = self.plugin_harnesses();
+        let data_dir = self.with_store(|store| store.dir().to_path_buf());
+        let acp = match crate::registry::load_acp_harnesses(&data_dir) {
+            Ok(list) => list,
+            Err(err) => {
+                eprintln!("warning: ignoring invalid acp-harnesses.json during reprobe: {err}");
+                Vec::new()
+            }
+        };
         let overrides = self
             .registry
             .read()
             .expect("registry lock")
             .overrides()
             .clone();
-        let fresh = HarnessRegistry::probe(&overrides, &plugins).await;
+        let fresh = HarnessRegistry::probe_with_acp(&overrides, &plugins, &acp).await;
         *self.registry.write().expect("registry lock") = fresh;
     }
 
@@ -1808,6 +1823,39 @@ impl Supervisor {
             app_account_id,
             None,
             None,
+            None,
+        )
+        .await
+    }
+
+    /// Create a local session bound to an RMA Bot (`bot_id`), so the bot's
+    /// capped brief and self-scoped MCP tools attach automatically.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_bot_session(
+        self: &Arc<Self>,
+        harness: &str,
+        workspace: Option<std::path::PathBuf>,
+        model: Option<String>,
+        effort: Option<String>,
+        permission_mode: Option<String>,
+        fast: bool,
+        endpoint_id: Option<String>,
+        app_account_id: Option<String>,
+        bot_id: String,
+    ) -> Result<Session, SupervisorError> {
+        self.create_session_in(
+            harness,
+            workspace,
+            model,
+            effort,
+            permission_mode,
+            fast,
+            None,
+            endpoint_id,
+            app_account_id,
+            None,
+            None,
+            Some(bot_id),
         )
         .await
     }
@@ -1829,6 +1877,7 @@ impl Supervisor {
         app_account_id: Option<String>,
         parent: Option<ParentLink>,
         title: Option<String>,
+        bot_id: Option<String>,
     ) -> Result<Session, SupervisorError> {
         // A custom model id is free text in the harness's own spelling -
         // the only bar is shape, never the catalog. An empty pick means
@@ -1896,6 +1945,7 @@ impl Supervisor {
             queue_paused: false,
             mentioned_chats: Vec::new(),
             carry_transcript: None,
+            bot_id,
             parent,
         };
         let id = session.id;
@@ -2323,7 +2373,7 @@ impl Supervisor {
         rides_mcp: bool,
         text: &str,
         origin: Option<&Origin>,
-    ) -> (String, bool) {
+    ) -> (String, bool, bool) {
         // Another agent's message is read behind a line that says so: an
         // agent must never take it for the user's word.
         let mut words = match origin {
@@ -2331,22 +2381,33 @@ impl Supervisor {
             None => text.to_string(),
         };
         let mut noted = false;
+        let mut briefed = false;
         let command = text.trim_start();
-        if !rides_mcp || self.controls.get().is_none() {
-            return (words, noted);
-        }
         if command.starts_with('/') {
             if command.split_whitespace().next() == Some("/clear") {
                 self.forget_prompt_note(id);
             }
-        } else if let Some(note) = self.prompt_note.get().and_then(|notes| notes.note(id)) {
+            return (words, noted, briefed);
+        }
+        if let Some(brief) = self.prompt_note.get().and_then(|notes| notes.bot_brief(id)) {
+            words = if words.is_empty() {
+                brief
+            } else {
+                format!("{brief}\n\n{words}")
+            };
+            briefed = true;
+        }
+        if !rides_mcp || self.controls.get().is_none() {
+            return (words, noted, briefed);
+        }
+        if let Some(note) = self.prompt_note.get().and_then(|notes| notes.note(id)) {
             if !words.is_empty() {
                 words.push_str("\n\n");
             }
             words.push_str(&note);
             noted = true;
         }
-        (words, noted)
+        (words, noted, briefed)
     }
 
     /// Write a prompt whose turn is already open to the harness. A failed
@@ -2365,11 +2426,16 @@ impl Supervisor {
         // transcript keeps the message as the user wrote it.
         let carried = self.carried_prompt(id, text, driver.per_prompt_process());
         let said = carried.as_deref().unwrap_or(text);
-        let (text, noted) = self.with_prompt_note(id, driver.rides_mcp(), said, origin);
+        let (text, noted, briefed) = self.with_prompt_note(id, driver.rides_mcp(), said, origin);
         let prompt = openremote_harness::Prompt { text, images };
         let sent = driver.send_prompt(&prompt).await;
         drop(driver);
         self.note_delivered(id, noted, sent.is_ok());
+        if briefed {
+            if let Some(notes) = self.prompt_note.get() {
+                notes.bot_brief_settled(id, sent.is_ok());
+            }
+        }
         if carried.is_some() && sent.is_ok() {
             self.settle_carry(id);
         }
@@ -4484,8 +4550,11 @@ mod tests {
         let id = SessionId::new();
         let calls = || std::mem::take(&mut *notes.0.lock().unwrap());
 
-        let (text, noted) = supervisor.with_prompt_note(&id, true, "hi", None);
-        assert_eq!((text.as_str(), noted), ("hi\n\n<tabs>", true));
+        let (text, noted, briefed) = supervisor.with_prompt_note(&id, true, "hi", None);
+        assert_eq!(
+            (text.as_str(), noted, briefed),
+            ("hi\n\n<tabs>", true, false)
+        );
         supervisor.note_delivered(&id, noted, false);
         assert_eq!(calls(), ["note", "settled false"]);
         supervisor.note_delivered(&id, true, true);
@@ -4493,11 +4562,12 @@ mod tests {
 
         // /clear starts the conversation over: what it was told is gone, and
         // the command itself carries no note.
-        let (text, noted) = supervisor.with_prompt_note(&id, true, "/clear", None);
-        assert_eq!((text.as_str(), noted), ("/clear", false));
+        let (text, noted, briefed) = supervisor.with_prompt_note(&id, true, "/clear", None);
+        assert_eq!((text.as_str(), noted, briefed), ("/clear", false, false));
         assert_eq!(calls(), ["forget"]);
         // An App without OpenRemote's tools is never asked.
-        let (_, noted) = supervisor.with_prompt_note(&id, false, "hi", None);
+        let (_, noted, briefed) = supervisor.with_prompt_note(&id, false, "hi", None);
+        assert!(!briefed);
         supervisor.note_delivered(&id, noted, true);
         assert!(calls().is_empty());
     }
@@ -4541,6 +4611,7 @@ mod tests {
             queue_paused: false,
             mentioned_chats: Vec::new(),
             carry_transcript: None,
+            bot_id: None,
             parent: None,
         };
         // A spawn still under way is refused, and the word says why.
@@ -4768,6 +4839,7 @@ mod tests {
             queue_paused: false,
             mentioned_chats: Vec::new(),
             carry_transcript: None,
+            bot_id: None,
             parent: None,
         };
         let id = session.id;
@@ -4808,6 +4880,7 @@ mod tests {
             queue_paused: false,
             mentioned_chats: Vec::new(),
             carry_transcript: None,
+            bot_id: None,
             parent: None,
         };
         let id = session.id;

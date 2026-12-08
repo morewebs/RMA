@@ -2,7 +2,7 @@
 // quick-add presets, clean configured list, custom entry form, and tucked JSON
 // export/import disclosure.
 
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Copy,
   PencilSimple,
@@ -14,6 +14,7 @@ import {
 import { HarnessMark } from './brand-marks.jsx'
 import { errorCopy } from './error-copy.js'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
+import { useConsole } from './state/console.jsx'
 import {
   ACP_HARNESSES_FILE,
   ACP_PRESETS,
@@ -42,6 +43,9 @@ export default function AcpManagerSection({
   initialConfigs = null,
   onConfigsChange = null,
 }) {
+  const consoleState = useConsole()
+  const api = consoleState?.api ?? null
+  const refreshCapabilities = consoleState?.refreshCapabilities ?? null
   const [configs, setConfigs] = useState(() =>
     Array.isArray(initialConfigs) ? initialConfigs : loadLocalAcpConfigs(),
   )
@@ -59,6 +63,25 @@ export default function AcpManagerSection({
   const [importDraft, setImportDraft] = useState('')
   const [importError, setImportError] = useState(null)
 
+  useEffect(() => {
+    if (Array.isArray(initialConfigs) || !api?.listAcpHarnesses) return
+    let cancelled = false
+    api
+      .listAcpHarnesses()
+      .then((res) => {
+        if (cancelled || !Array.isArray(res?.harnesses)) return
+        configsRef.current = res.harnesses
+        setConfigs(res.harnesses)
+        saveLocalAcpConfigs(res.harnesses)
+      })
+      .catch((err) => {
+        if (!cancelled) setError(errorCopy(err))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [api, initialConfigs])
+
   const commitConfigs = useCallback(
     (next) => {
       configsRef.current = next
@@ -66,8 +89,14 @@ export default function AcpManagerSection({
       const saved = saveLocalAcpConfigs(next)
       setStorageWarning(!saved)
       onConfigsChange?.(next)
+      if (api?.saveAcpHarnesses) {
+        api
+          .saveAcpHarnesses(next)
+          .then(() => refreshCapabilities?.())
+          .catch((err) => setError(errorCopy(err)))
+      }
     },
-    [onConfigsChange],
+    [api, onConfigsChange, refreshCapabilities],
   )
 
   const configuredIds = useMemo(() => new Set(configs.map((entry) => entry.id)), [configs])

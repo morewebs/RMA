@@ -162,8 +162,12 @@ export default function MetricsView() {
         </>
       )}
 
-      <h2 className="pn-section">App account capacity</h2>
-      <QuotaBar quotas={quotas} />
+      {quotas.length > 0 && (
+        <>
+          <h2 className="pn-section">App account capacity</h2>
+          <QuotaBar quotas={quotas} />
+        </>
+      )}
     </div>
   )
 }

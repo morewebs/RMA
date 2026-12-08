@@ -151,7 +151,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
                 </span>
               )}
             </div>
-            <p>Reusable SKILL.md instructions shared across your Apps.</p>
+            <p>Discovered SKILL.md folders read natively by each App (inventory view).</p>
           </div>
           <button
             type="button"

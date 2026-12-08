@@ -537,6 +537,10 @@ pub struct Session {
     /// condensed and marked as context. Cleared once that message is sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carry_transcript: Option<u64>,
+    /// Local bot id when this chat was started for an RMA Bot. None for normal
+    /// chats (which never receive a bot brief or bot MCP tools).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
 }
 
 /// Where a team member stands: the chat that started it, how many steps

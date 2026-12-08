@@ -1009,7 +1009,7 @@ function Shell() {
       setSidebarOpen(false)
   }
   // Seed a new chat draft from BotsView or IssuesView without losing unsaved text.
-  const launchPromptInNewChat = (prompt, { harnessId = null, model = null } = {}) => {
+  const launchPromptInNewChat = (prompt, { harnessId = null, model = null, botId = null, botName = null } = {}) => {
     const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
     const leafId = primaryLeaf?.id ?? layout.focus
     const scope = primaryLeaf && Object.hasOwn(primaryLeaf, 'scope') ? primaryLeaf.scope : null
@@ -1020,9 +1020,16 @@ function Shell() {
     const allowedApp = harnessId
       ? (capabilities?.harnesses ?? []).filter(pickable).find((h) => h.id === harnessId)?.id ?? null
       : null
-    if (allowedApp) {
+    if (botId && mode !== 'local') switchMode('local')
+    if (allowedApp || botId) {
       setPresetProject(null)
-      setSetupSeed({ nonce: Date.now(), leafId, harness: allowedApp, ...(model ? { model } : {}) })
+      setSetupSeed({
+        nonce: Date.now(),
+        leafId,
+        ...(allowedApp ? { harness: allowedApp } : {}),
+        ...(model ? { model } : {}),
+        ...(botId ? { botId, botName: botName ?? botId } : {}),
+      })
     } else {
       setSetupSeed(null)
       setPresetProject(null)
@@ -1244,8 +1251,13 @@ function Shell() {
       searchTarget={searchTarget?.view === 'bots' ? searchTarget : null}
       onStartChat={(bundle) =>
         launchPromptInNewChat(
-          bundle?.config?.handle ? `@${bundle.config.handle} ` : '',
-          { harnessId: bundle?.config?.harness_id ?? null, model: bundle?.config?.model ?? null },
+          '',
+          {
+            harnessId: bundle?.config?.harness_id ?? null,
+            model: bundle?.config?.model ?? null,
+            botId: bundle?.config?.id ?? null,
+            botName: bundle?.config?.name ?? bundle?.config?.handle ?? null,
+          },
         )
       }
     />

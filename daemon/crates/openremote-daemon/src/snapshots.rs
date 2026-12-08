@@ -1635,6 +1635,7 @@ mod tests {
             mentioned_chats: Vec::new(),
             parent: None,
             carry_transcript: None,
+            bot_id: None,
         };
         store
             .append_batch(

@@ -1999,6 +1999,7 @@ impl Store {
             mentioned_chats: Vec::new(),
             parent: None,
             carry_transcript: Some(carry_seq),
+            bot_id: source.bot_id.clone(),
         };
 
         let mut payloads = Vec::with_capacity(1 + copied_messages);
@@ -2629,6 +2630,7 @@ mod tests {
             queue_paused: false,
             mentioned_chats: Vec::new(),
             carry_transcript: None,
+            bot_id: None,
             parent: None,
         }
     }

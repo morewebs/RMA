@@ -674,6 +674,7 @@ impl Supervisor {
                 None,
                 Some(parent),
                 Some(title.clone()),
+                None,
             )
             .await
             .map_err(|e| format!("The worker could not be created: {e}"))?;

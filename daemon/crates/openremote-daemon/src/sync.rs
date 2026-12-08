@@ -1044,6 +1044,7 @@ mod tests {
             queue_paused: false,
             mentioned_chats: Vec::new(),
             carry_transcript: None,
+            bot_id: None,
             parent: None,
         };
         let private = session(None);

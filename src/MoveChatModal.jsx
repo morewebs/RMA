@@ -8,7 +8,6 @@ import { busyReason, moveSentence, setAskBeforeMove } from './move-chat.js'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
-import TeleportOptionCard from './TeleportOptionCard.jsx'
 import './devices.css'
 import './panels.css'
 import './contextmenu.css'
@@ -33,7 +32,6 @@ export default function MoveChatModal({ move, failure = null, onMoved, onClose }
   const panelRef = useRef(null)
   useDialog(panelRef, onClose)
   const [skip, setSkip] = useState(false)
-  const [teleportEnabled, setTeleportEnabled] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(failure)
   const { chat, to, from, device } = move
@@ -98,14 +96,6 @@ export default function MoveChatModal({ move, failure = null, onMoved, onClose }
         </p>
         {blocked && !error && <p className="cv-error-line">{blocked}</p>}
         {error && <p className="cv-error-line">{error}</p>}
-        {!failure && (
-          <TeleportOptionCard
-            enabled={teleportEnabled}
-            onToggleEnabled={setTeleportEnabled}
-            appId={chatRecord?.harness ?? null}
-            targetMachineName={device ?? null}
-          />
-        )}
         {!failure && (
           <label className="mv-skip">
             <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} />

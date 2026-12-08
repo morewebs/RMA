@@ -47,6 +47,9 @@ pub struct App {
     /// Wakes staged `mcp-chat` clients when a chat's tool gates open
     /// (browser shared, `agent_tabs` toggled, etc.) without timer polling.
     pub gate_notify: Arc<tokio::sync::Notify>,
+    /// Tracks bot-bound sessions whose one-time `<rma-bot-brief>` was already
+    /// delivered so the brief is never repeated on later turns (cleared on `/clear`).
+    bot_brief_sent: StdMutex<std::collections::HashSet<SessionId>>,
 }
 
 pub struct AppOptions {
@@ -74,6 +77,40 @@ impl crate::supervisor::PromptNotes for TabsNotes {
     fn forget(&self, id: &openremote_core::SessionId) {
         if let Some(app) = self.0.upgrade() {
             app.browser.forget_chat(&id.to_string());
+            crate::supervisor::lock_recovering(&app.bot_brief_sent).remove(id);
+        }
+    }
+
+    fn bot_brief(&self, id: &openremote_core::SessionId) -> Option<String> {
+        let app = self.0.upgrade()?;
+        if crate::supervisor::lock_recovering(&app.bot_brief_sent).contains(id) {
+            return None;
+        }
+        let bot_id = crate::supervisor::lock_recovering(&app.store)
+            .session(id)
+            .ok()
+            .and_then(|s| s.bot_id.clone())?;
+        let record = app.bots.store.load_bot(&bot_id).ok()?;
+        let active_connectors = record.connectors.enabled_kinds();
+        let brief = openremote_bots::build_bot_brief(&openremote_bots::BotBriefInput {
+            config: &record.config,
+            soul_md: &record.soul_md,
+            memory_md: Some(&record.memory_md),
+            active_connectors: &active_connectors,
+            mode: openremote_bots::BriefMode::Interactive,
+            external_trigger: None,
+        });
+        Some(format!(
+            "<rma-bot-brief>\n{}\n</rma-bot-brief>",
+            brief.text.trim()
+        ))
+    }
+
+    fn bot_brief_settled(&self, id: &openremote_core::SessionId, delivered: bool) {
+        if delivered {
+            if let Some(app) = self.0.upgrade() {
+                crate::supervisor::lock_recovering(&app.bot_brief_sent).insert(*id);
+            }
         }
     }
 }
@@ -99,9 +136,16 @@ impl App {
             let store = crate::supervisor::lock_recovering(&store);
             crate::plugins::installed_harnesses(&options.data_dir, &store.installed_plugins())
         };
+        let acp = match registry::load_acp_harnesses(&options.data_dir) {
+            Ok(list) => list,
+            Err(err) => {
+                eprintln!("warning: ignoring invalid acp-harnesses.json: {err}");
+                Vec::new()
+            }
+        };
         let supervisor = Supervisor::new(
             store.clone(),
-            HarnessRegistry::probe(&registry::env_overrides(), &plugins).await,
+            HarnessRegistry::probe_with_acp(&registry::env_overrides(), &plugins, &acp).await,
         );
         Self::assemble(options, store, supervisor)
     }
@@ -174,6 +218,7 @@ impl App {
             github,
             skills,
             gate_notify: Arc::new(tokio::sync::Notify::new()),
+            bot_brief_sent: StdMutex::new(std::collections::HashSet::new()),
             browser,
             token: options.token,
             data_dir: options.data_dir,

@@ -385,7 +385,7 @@ export class DaemonApi {
 
   // Creating the chat boots the harness (up to 60 s of CLI cold start
   // daemon-side) - the boot budget, not the normal one.
-  createSession({ harness, workspace, model, effort, permissionMode, fast, endpointId, appAccountId, deviceId, synced }) {
+  createSession({ harness, workspace, model, effort, permissionMode, fast, endpointId, appAccountId, deviceId, synced, botId }) {
     return this.call(
       'POST',
       appAccountId ? '/sessions/with-app-account' : '/sessions',
@@ -401,9 +401,20 @@ export class DaemonApi {
         ...(appAccountId ? { app_account_id: appAccountId } : {}),
         ...(deviceId ? { device_id: deviceId } : {}),
         ...(synced ? { synced: true } : {}),
+        ...(botId ? { bot_id: botId } : {}),
       },
       { timeoutMs: BOOT_TIMEOUT_MS },
     )
+  }
+
+  /** Declarative ACP App configs stored in `<data_dir>/acp-harnesses.json`. */
+  listAcpHarnesses() {
+    return this.call('GET', '/acp/harnesses')
+  }
+
+  /** Replace `<data_dir>/acp-harnesses.json` and reprobe Apps immediately. */
+  saveAcpHarnesses(harnesses) {
+    return this.call('PUT', '/acp/harnesses', { harnesses })
   }
 
   /** Syncs a private chat to the user's other devices (it keeps running here). */

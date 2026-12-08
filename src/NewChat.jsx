@@ -366,6 +366,20 @@ export default function NewChat({
     return setupSeed && Object.hasOwn(setupSeed, 'target')
       ? setupSeed.target : presetProject?.target ?? null
   })
+  const [botTarget, setBotTarget] = useState(() =>
+    setupSeed?.botId ? { id: setupSeed.botId, name: setupSeed.botName ?? setupSeed.botId } : null,
+  )
+  useEffect(() => {
+    if (setupSeed?.botId) {
+      setBotTarget({ id: setupSeed.botId, name: setupSeed.botName ?? setupSeed.botId })
+    } else if (setupSeed?.nonce) {
+      setBotTarget(null)
+    }
+  }, [setupSeed?.nonce, setupSeed?.botId, setupSeed?.botName])
+  useEffect(() => {
+    if (cloudMode || target) setBotTarget(null)
+  }, [cloudMode, target])
+
   const [targetInventory, setTargetInventory] = useState(null)
   const [targetRevision, setTargetRevision] = useState(0)
   const targetCaps = targetInventory?.deviceId === target ? targetInventory?.capabilities : null
@@ -1490,6 +1504,7 @@ export default function NewChat({
           endpointId: endpointId ?? undefined,
           appAccountId: managedAccountId,
           attachments: payload.attachments,
+          botId: !cloudMode && !target ? botTarget?.id ?? null : null,
           returnDelivery: true,
         },
       )
@@ -2254,6 +2269,16 @@ export default function NewChat({
                 <span className="nc-context-label">This computer</span>
               </span>
             </div>
+          )}
+          {botTarget && !cloudMode && !target && (
+            <button
+              type="button"
+              className="nc-meta"
+              onClick={() => setBotTarget(null)}
+              title="Click to start a normal chat instead of a bot session"
+            >
+              <span className="nc-context-label">Bot: {botTarget.name} ×</span>
+            </button>
           )}
           {savePreset}
         </div>

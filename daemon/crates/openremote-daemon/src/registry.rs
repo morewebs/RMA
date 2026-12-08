@@ -844,7 +844,7 @@ impl HarnessRegistry {
                     permission_modes: Vec::new(),
                     default_permission: None,
                     models_captured_at: None,
-                    settings_live: false,
+                    settings_live: true,
                 },
                 backend: available.then(|| {
                     Backend::Acp(Box::new(AcpBackend {
@@ -866,6 +866,15 @@ impl HarnessRegistry {
     /// changed what's on this machine.
     pub async fn reprobe(&self, plugins: &[HarnessSpec]) -> Self {
         Self::probe(&self.overrides, plugins).await
+    }
+
+    /// Re-run the probe including declarative ACP harnesses.
+    pub async fn reprobe_with_acp(
+        &self,
+        plugins: &[HarnessSpec],
+        acp: &[openremote_acp::AcpHarnessConfig],
+    ) -> Self {
+        Self::probe_with_acp(&self.overrides, plugins, acp).await
     }
 
     /// The overrides this registry was probed with.

@@ -219,15 +219,17 @@ pub async fn run(args: &[String]) -> ExitCode {
                         Gates::default()
                     }
                 };
-                let (browser, agents, plugins, current) = tokio::join!(
+                let (browser, agents, plugins, bots, current) = tokio::join!(
                     browser_tools(&config, &token),
                     agent_tools(&config, &token),
                     plugin_tools(&config, &token),
+                    bot_tools(&config, &token),
                     gate,
                 );
                 tools.extend(browser);
                 tools.extend(agents);
                 tools.extend(plugins);
+                tools.extend(bots);
                 if config.staged {
                     open = open.with(current);
                     listed = Some(open);
@@ -426,6 +428,28 @@ async fn plugin_tools(config: &Config, token: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Self-scoped Bot MCP tools: empty for normal chats (0 tokens), populated
+/// only for sessions bound to a local RMA Bot.
+async fn bot_tools(config: &Config, token: &str) -> Vec<Value> {
+    let url = format!(
+        "http://127.0.0.1:{}/sessions/{}/bots/tools",
+        config.port(),
+        encode(&config.session)
+    );
+    let bearer = format!("Bearer {token}");
+    let http = openremote_cloud::https::Http::new();
+    let Ok(response) = http
+        .request("GET", &url, &[("authorization", bearer.as_str())], None)
+        .await
+    else {
+        return Vec::new();
+    };
+    serde_json::from_slice::<Value>(&response.body)
+        .ok()
+        .and_then(|v| v.get("tools").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+}
+
 /// A browser tool: the daemon runs it in the app's browser and answers the
 /// tool's result as MCP shapes it.
 async fn browser_call(config: &Config, token: &str, params: &Value) -> Value {
@@ -488,6 +512,7 @@ async fn call(config: &Config, token: &str, params: &Value) -> Value {
         Route::Plugin => return call_daemon(config, token, "plugins", params).await,
         Route::Browser => return browser_call(config, token, params).await,
         Route::Agents => return agents_call(config, token, params).await,
+        Route::Bots => return call_daemon(config, token, "bots", params).await,
         Route::ReadChat => {}
         Route::Unknown => return failure(&format!("there is no tool named {name}")),
     }
@@ -529,13 +554,14 @@ enum Route {
     Plugin,
     Browser,
     Agents,
+    Bots,
     ReadChat,
     Unknown,
 }
 
 /// Plugin tools use `<plugin>__<tool>`; their built-in metadata reader
-/// takes the same route. A plugin named `agents` or `browser` can't reach
-/// either built-in family.
+/// takes the same route. A plugin named `agents`, `browser` or `bot` can't
+/// reach built-in families.
 fn route(name: &str) -> Route {
     if name.contains("__") || name == crate::plugin_runtime::catalog::INFO_TOOL {
         Route::Plugin
@@ -543,6 +569,8 @@ fn route(name: &str) -> Route {
         Route::Browser
     } else if name.starts_with("agents_") {
         Route::Agents
+    } else if name.starts_with("bot_") {
+        Route::Bots
     } else if name == "read_chat" {
         Route::ReadChat
     } else {
@@ -755,8 +783,16 @@ mod tests {
             crate::plugin_runtime::catalog::listing(fixture_plugins),
             false,
         );
+        let mut bot_all = staged(all.clone(), Gates::default());
+        bot_all.extend(crate::bots::mcp::tool_schemas(
+            openremote_bots::BriefConstraints::for_mode(
+                openremote_bots::BriefMode::Interactive,
+                openremote_bots::MemoryMode::Openremote,
+            ),
+        ));
+        let bot_session = cost(bot_all, true);
         println!(
-            "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} lead={lead} worker={worker} worker_sideways={worker_sideways} compact_plugins_32={compact_plugins_32} tools={}",
+            "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} lead={lead} worker={worker} worker_sideways={worker_sideways} bot_session={bot_session} compact_plugins_32={compact_plugins_32} tools={}",
             all.len()
         );
         assert!(unstaged <= 3_000, "{unstaged}");
@@ -765,6 +801,7 @@ mod tests {
         assert!(lead <= 1_300, "{lead}");
         assert!(worker <= 500, "{worker}");
         assert!(worker_sideways <= 700, "{worker_sideways}");
+        assert!(bot_session <= 1_400, "{bot_session}");
         assert!(compact_plugins_32 <= 2_000, "{compact_plugins_32}");
     }
 
@@ -775,6 +812,7 @@ mod tests {
         assert_eq!(route("plugin_tool_info"), Route::Plugin);
         assert_eq!(route("agents_spawn"), Route::Agents);
         assert_eq!(route("browser_click"), Route::Browser);
+        assert_eq!(route("bot_memory_search"), Route::Bots);
         assert_eq!(route("read_chat"), Route::ReadChat);
         assert_eq!(route("rm_rf"), Route::Unknown);
         // No built-in tool name carries `__`, so none is routed to plugins,

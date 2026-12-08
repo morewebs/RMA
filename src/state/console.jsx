@@ -806,10 +806,10 @@ export function ConsoleProvider({ children }) {
   const createChat = useCallback(
     async (
       text, workspace, harness, model, fast, effort, permissionMode,
-      { deviceId = null, synced = false, mentionedChats = [], endpointId = null, appAccountId = null, attachments = [], returnDelivery = false } = {},
+      { deviceId = null, synced = false, mentionedChats = [], endpointId = null, appAccountId = null, attachments = [], returnDelivery = false, botId = null } = {},
     ) => {
       const session = await api.createSession({
-        harness, workspace, model, effort, fast, permissionMode, endpointId, appAccountId, deviceId, synced,
+        harness, workspace, model, effort, fast, permissionMode, endpointId, appAccountId, deviceId, synced, botId,
       })
       ensureChat(session)
       // The prompt can take a moment. The caller opens the chat from the id
