@@ -1867,6 +1867,7 @@ export default function NewChat({
             <HarnessMark harness={currentHarness?.id} size={16} /><span>{model ? shownModelName : defaultLabel ?? 'Model'}</span>
           </button>}
           <div className="nc-pickers">
+            {harnessPicker}
             {modelsPending ? (
               <span className="nc-skeleton" aria-hidden="true" />
             ) : hasModel && (
@@ -1995,7 +1996,7 @@ export default function NewChat({
                     title="Which model server this chat runs through"
                   >
                     <span className="nc-mobile-field-label">Provider</span>
-                    <span className="nc-control-label">{phone && optionsOpen ? endpointWord : `via ${endpointWord}`}</span>
+                    <span className="nc-control-label">{endpointWord}</span>
                   </button>
                 )}
                 {picker?.kind === 'endpoint' && (
@@ -2039,10 +2040,8 @@ export default function NewChat({
                     }
                   />
                 )}
-                <span className="nc-via">via</span>
               </>
             )}
-            {harnessPicker}
             {phone && permissionPicker}
           </div>
           {phone && (

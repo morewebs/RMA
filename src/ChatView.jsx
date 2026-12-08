@@ -1754,6 +1754,35 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
               <HarnessMark harness={chat.harness} size={16} /><span>{chat.model ? modelDisplayName(models, chat.model, chat.harness) : 'Model'}</span>
             </button>}
             <div className="nc-pickers">
+              {/* A different App prepares a new chat in this pane. The picker
+                  states that transition before the person chooses. */}
+              <button
+                type="button"
+                className="nc-meta"
+                onClick={togglePicker('harness')}
+                disabled={!onChooseApp}
+                aria-haspopup="listbox"
+                aria-expanded={picker?.kind === 'harness'}
+                data-picker="harness"
+                title={`App - ${harnessText}`}
+              >
+                <HarnessMark harness={chat.harness} size={16} />
+                {harnessText}
+              </button>
+              {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
+                items={elsewhere && !appCaps && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), disabled: app.id !== chat.harness && !onChooseApp }))}
+                groups={null} selectedId={chat.harness} leaving={pickerLeaving} onClose={hidePicker} opener={picker.opener}
+                note={appError ?? 'Choose another App to prepare a new chat with your draft and project.'}
+                renderIcon={app => <HarnessMark harness={app.id} size={16} />}
+                onChoose={id => {
+                  if (id === chat.harness) { hidePicker(); return }
+                  const seed = appSelection(chat, availableApps.find(app => app.id === id), { projects, thisDevice })
+                  if (!seed || !onChooseApp) return
+                  onChooseApp({ seed, composerKey })
+                }}
+                footer={appError ? <button type="button" onClick={() => setAppAttempt(n => n + 1)}>Retry</button>
+                  : !web && !isMobile && reachable ? <button type="button" onClick={() => { hidePicker(); setManagingHarnesses(true) }}>Manage apps…</button> : null}
+              />}
               {modelsPending && !chat.model ? (
                 <span className="nc-skeleton" aria-hidden="true" />
               ) : canChange.model ? (
@@ -1847,9 +1876,6 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
                   )}
                 </div>
               )}
-              {(canChange.model ? modelItems.length > 0 : Boolean(chat.model)) && (
-                <span className="nc-via">via</span>
-              )}
               {customEndpoints && (chat.endpoint_id || endpoints.length > 0) && (
                 canSwitchEndpoint ? (
                   <button
@@ -1866,7 +1892,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
                 ) : (
                   chatEndpointName && (
                     <span className="nc-meta nc-static" title="The model server this chat runs through">
-                      via {chatEndpointName}
+                      {chatEndpointName}
                     </span>
                   )
                 )
@@ -1903,35 +1929,6 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
                   }
                 />
               )}
-              {/* A different App prepares a new chat in this pane. The picker
-                  states that transition before the person chooses. */}
-              <button
-                type="button"
-                className="nc-meta"
-                onClick={togglePicker('harness')}
-                disabled={!onChooseApp}
-                aria-haspopup="listbox"
-                aria-expanded={picker?.kind === 'harness'}
-                data-picker="harness"
-                title={`App - ${harnessText}`}
-              >
-                <HarnessMark harness={chat.harness} size={16} />
-                {harnessText}
-              </button>
-              {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
-                items={elsewhere && !appCaps && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), disabled: app.id !== chat.harness && !onChooseApp }))}
-                groups={null} selectedId={chat.harness} leaving={pickerLeaving} onClose={hidePicker} opener={picker.opener}
-                note={appError ?? 'Choose another App to prepare a new chat with your draft and project.'}
-                renderIcon={app => <HarnessMark harness={app.id} size={16} />}
-                onChoose={id => {
-                  if (id === chat.harness) { hidePicker(); return }
-                  const seed = appSelection(chat, availableApps.find(app => app.id === id), { projects, thisDevice })
-                  if (!seed || !onChooseApp) return
-                  onChooseApp({ seed, composerKey })
-                }}
-                footer={appError ? <button type="button" onClick={() => setAppAttempt(n => n + 1)}>Retry</button>
-                  : !web && !isMobile && reachable ? <button type="button" onClick={() => { hidePicker(); setManagingHarnesses(true) }}>Manage apps…</button> : null}
-              />}
             </div>
             {compactControls && <ComposerOptions items={[
               { label: `App: ${harnessText}`, disabled: !onChooseApp, onSelect: togglePicker('harness') },

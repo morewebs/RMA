@@ -173,11 +173,6 @@ html[data-reduce-motion] .nc-picker-caret {
   transform: scale(var(--mark-scale, 1));
 }
 
-.nc-via {
-  color: rgba(153, 163, 174, 0.55);
-  font-size: 11px;
-}
-
 /* The model slot while its catalog is still on the wire - a slow sweep
    standing in for the chip that fills it. */
 .nc-skeleton {

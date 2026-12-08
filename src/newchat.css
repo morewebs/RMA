@@ -1188,10 +1188,6 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   white-space: nowrap;
 }
 
-.is-phone .nc-via {
-  display: none;
-}
-
 .is-phone .nc-foot .nc-meta:disabled {
   color: var(--text-3);
 }
@@ -1217,7 +1213,6 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 }
 
 .is-phone:not([data-options-open]) .nc-pickers > .nc-meta:not([data-picker='harness']),
-.is-phone:not([data-options-open]) .nc-via,
 .is-phone:not([data-options-open]) .nc-effort-wrap,
 .is-phone:not([data-options-open]) .nc-skeleton,
 .is-phone:not([data-options-open]) .nc-send-group > [data-picker='permission'] {
