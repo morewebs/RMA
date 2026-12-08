@@ -346,6 +346,9 @@ export class OpenRemoteClient {
         if (opts.permissionMode !== undefined || opts.permission_mode !== undefined) {
           body.permission_mode = opts.permissionMode ?? opts.permission_mode;
         }
+        if (opts.botId !== undefined || opts.bot_id !== undefined) {
+          body.bot_id = opts.botId ?? opts.bot_id;
+        }
         return this.#requestJson('POST', '/sessions', { body });
       },
       get: (id) => this.#requestJson('GET', `/sessions/${encodeSegment(id, 'chat id')}`),
@@ -453,6 +456,11 @@ export class OpenRemoteClient {
         this.#requestJson('POST', `/harnesses/${encodeSegment(id, 'harness id')}/catalog/refresh`, {
           body: {},
         }),
+    };
+
+    this.acp = {
+      list: () => this.#requestJson('GET', '/acp/harnesses'),
+      save: (harnesses) => this.#requestJson('PUT', '/acp/harnesses', { body: { harnesses } }),
     };
 
     this.plugins = {

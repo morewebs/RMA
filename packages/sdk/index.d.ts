@@ -51,6 +51,8 @@ export interface CreateChatOptions {
   effort?: string | null;
   permissionMode?: string | null;
   permission_mode?: string | null;
+  botId?: string | null;
+  bot_id?: string | null;
   fast?: boolean;
   requestId?: string;
   request_id?: string;
@@ -239,6 +241,11 @@ export class OpenRemoteClient {
   readonly harnesses: {
     models(id: string): Promise<Record<string, unknown>[]>;
     refreshCatalog(id: string): Promise<Record<string, unknown>>;
+  };
+
+  readonly acp: {
+    list(): Promise<{ harnesses: Record<string, unknown>[] }>;
+    save(harnesses: Record<string, unknown>[]): Promise<Record<string, unknown>>;
   };
 
   readonly plugins: {

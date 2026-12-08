@@ -104,11 +104,19 @@ test('chat, harness, plugin, marketplace, mcp, automation, project, skill, bot, 
     },
   });
 
-  await client.chats.create({ app: 'claude', workspace: '/repo', fast: true });
+  await client.chats.create({ app: 'claude', workspace: '/repo', fast: true, botId: 'triage' });
   assert.equal(calls.at(-1).url, 'http://127.0.0.1:5000/sessions');
   assert.equal(calls.at(-1).body.harness, 'claude');
   assert.equal(calls.at(-1).body.fast, true);
+  assert.equal(calls.at(-1).body.bot_id, 'triage');
   assert.ok(typeof calls.at(-1).body.request_id === 'string' && calls.at(-1).body.request_id.length > 0);
+
+  await client.acp.list();
+  assert.equal(calls.at(-1).url, 'http://127.0.0.1:5000/acp/harnesses');
+
+  await client.acp.save([{ id: 'echo-acp', label: 'Echo', command: 'echo-acp' }]);
+  assert.equal(calls.at(-1).url, 'http://127.0.0.1:5000/acp/harnesses');
+  assert.equal(calls.at(-1).method, 'PUT');
 
   await client.chats.get('s/1');
   assert.equal(calls.at(-1).url, 'http://127.0.0.1:5000/sessions/s%2F1');
