@@ -135,7 +135,7 @@ test('math renders through KaTeX - inline, display, and dollars stay prose', () 
   assert.ok(!inlineMath.includes('$e^{'), 'the delimiters are consumed')
 
   // Display math, the real transcript formula's shape.
-  const display = renderMarkdown('$$\n\text{hop}(d) = \arg\max_{p \in \text{table}} |p|\n$$')
+  const display = renderMarkdown(['$$', String.raw`\text{hop}(d) = \arg\max_{p \in \text{table}} |p|`, '$$'].join('\n'))
   assert.ok(display.includes('md-math-block'), 'display math gets its block')
   assert.ok(display.includes('katex-display'), 'KaTeX display mode')
 
@@ -145,12 +145,63 @@ test('math renders through KaTeX - inline, display, and dollars stay prose', () 
   assert.ok(price.includes('$5 and $10'), 'the dollars survive')
 
   // A mid-formula stream cut still shows its math so far.
-  const cut = renderMarkdown('$$\nx = \frac{1}{2}')
-  assert.ok(cut.includes('katex'), 'an unclosed $$ still renders its content')
+  const cut = renderMarkdown(['$$', String.raw`x = \frac{1}{2}`].join('\n'))
+  assert.match(cut, /class="katex-display"/, 'a valid formula renders before the closing $$ arrives')
+  assert.doesNotMatch(cut, /katex-error/)
 
   // Code spans protect their dollars from the math pass.
   const code = renderMarkdown('`$not math$`')
   assert.ok(!code.includes('katex'), 'code spans beat math')
+})
+
+test('streamed fractions show the numbers as they arrive, before either brace closes', () => {
+  const stream = (tex) => renderMarkdown(`$$\n${tex}`, { live: true })
+  const numerator = stream(String.raw`x = \frac{12`)
+  assert.match(numerator, /<mfrac><mn>12<\/mn><mrow><\/mrow><\/mfrac>/)
+  const denominator = stream(String.raw`x = \frac{12}{34`)
+  assert.match(denominator, /<mfrac><mn>12<\/mn><mn>34<\/mn><\/mfrac>/)
+  // Neither a half-written command nor half a closing delimiter should
+  // replace readable math with a TeX error or a code block.
+  assert.match(stream(String.raw`x = \fra`), /<mi>x<\/mi><mo>=<\/mo>/)
+  const closed = String.raw`x = \frac{12}{34}`
+  assert.equal(stream(`${closed}\n$`), stream(closed))
+  assert.equal(renderMarkdown(`$$\n${closed}\n$$`, { live: true }), stream(closed))
+})
+
+test('an aligned block stays typeset through an incomplete radical and end command', () => {
+  const complete = '$$\nx = 1\n$$\n\nNext:\n'
+  const second = [String.raw`\begin{aligned}`, String.raw`x &= \sqrt{3} \\`, String.raw`y &= x^{12}`, String.raw`\end{aligned}`].join('\n')
+  const stream = (tex) => renderMarkdown(`${complete}$$\n${tex}`, { live: true })
+  for (let i = 1; i < second.length; i++) {
+    const prefix = second.slice(0, i)
+    assert.doesNotMatch(stream(prefix), /katex-error|#cc0000/, `stream prefix: ${prefix}`)
+  }
+  const radical = stream([String.raw`\begin{aligned}`, String.raw`x &= \sqrt{3`].join('\n'))
+  assert.match(radical, /<msqrt><mn>3<\/mn><\/msqrt>/)
+  const ending = stream(second.slice(0, -3))
+  assert.match(ending, /<msup><mi>x<\/mi><mn>12<\/mn><\/msup>/)
+  assert.equal((ending.match(/class="katex-display"/g) ?? []).length, 2)
+})
+
+test('stopped or unsupported math keeps its original source rather than a repaired preview', () => {
+  const incomplete = ['$$', String.raw`x = \frac{12}{34`].join('\n')
+  assert.match(renderMarkdown(incomplete, { live: true }), /<mfrac>/)
+  const stopped = renderMarkdown(incomplete)
+  assert.doesNotMatch(stopped, /<mfrac>|katex-error/)
+  assert.ok(stopped.includes(String.raw`x = \frac{12}{34`))
+
+  const unsupported = ['$$', String.raw`x = \notARealTexCommand{12} <b>&`].join('\n')
+  const pending = renderMarkdown(unsupported, { live: true })
+  assert.doesNotMatch(pending, /<b>|katex-error|#cc0000/)
+  assert.ok(pending.includes('&lt;b&gt;&amp;'))
+})
+
+test('display math escapes unfinished input and still reports a closed syntax error', () => {
+  const source = ['$$', String.raw`\frac{1}{<b>&`].join('\n')
+  const pending = renderMarkdown(source)
+  assert.doesNotMatch(pending, /katex-error|<b>/)
+  assert.ok(pending.includes('&lt;b&gt;&amp;'))
+  assert.match(renderMarkdown(`${source}\n$$`), /katex-error/)
 })
 
 test('shell code in prose is not typeset as math', () => {

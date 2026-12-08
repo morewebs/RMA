@@ -206,11 +206,12 @@ function DevServerChips({ text, chatId }) {
 }
 
 function MarkdownBody({ text, live = false, className, tail = '', messageId }) {
-  const cache = useRef({ text: null, html: '', at: 0 })
+  const cache = useRef({ text: null, live: false, html: '', at: 0 })
   let html = cache.current.html
-  if (cache.current.text !== text && (!live || shouldRenderLive(cache.current.at))) {
-    html = renderMarkdown(text)
-    cache.current = { text, html, at: Date.now() }
+  if ((cache.current.text !== text || cache.current.live !== live) &&
+      (!live || shouldRenderLive(cache.current.at))) {
+    html = renderMarkdown(text, { live })
+    cache.current = { text, live, html, at: Date.now() }
   }
   return <p className={className} data-search-message={messageId} tabIndex={messageId ? -1 : undefined}
     dangerouslySetInnerHTML={{ __html: html + tail }} />

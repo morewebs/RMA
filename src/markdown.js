@@ -11,6 +11,7 @@
 // footnotes, definition lists, mermaid.
 
 import katex from 'katex'
+import { streamingMathCandidates } from './streaming-math.js'
 
 const ESCAPE = {
   '&': '&amp;',
@@ -21,6 +22,27 @@ const ESCAPE = {
 
 function escapeHtml(text) {
   return String(text ?? '').replace(/[&<>"]/g, (c) => ESCAPE[c])
+}
+
+function displayMathHtml(lines, { closed, live = false }) {
+  const tex = lines.join('\n')
+  const render = (source) => {
+    try {
+      const html = katex.renderToString(source, { displayMode: true, throwOnError: !closed })
+      return `<div class="md-math-block">${html}</div>`
+    } catch {
+      return null
+    }
+  }
+  const exact = render(tex)
+  if (exact) return exact
+  if (live && !closed) {
+    for (const preview of streamingMathCandidates(tex)) {
+      const html = render(preview)
+      if (html) return html
+    }
+  }
+  return `<pre class="md-pre"><code>${escapeHtml(tex)}</code></pre>`
 }
 
 /// A safe href: http(s) only - javascript:, data:, and everything else
@@ -186,7 +208,7 @@ function parseListItem(line) {
 /// Render a markdown string to an HTML fragment. Blank lines separate
 /// blocks; a fence left open at the end still shows its code (a streaming
 /// reply may be mid-fence).
-export function renderMarkdown(text) {
+export function renderMarkdown(text, { live = false } = {}) {
   // A harness that echoes a file hands us whatever the editor wrote, and
   // an editor may open with a UTF-8 byte order mark. Left in place the
   // mark rides on the first line, where the heading, fence and table
@@ -258,12 +280,7 @@ export function renderMarkdown(text) {
     // ── display math: $$ opens, $$ closes, everything between is TeX ──
     if (displayMath != null) {
       if (/^\s*\$\$\s*$/.test(line)) {
-        const tex = displayMath.join('\n')
-        try {
-          out.push(`<div class="md-math-block">${katex.renderToString(tex, { displayMode: true, throwOnError: false })}</div>`)
-        } catch {
-          out.push(`<p>${escapeHtml(tex)}</p>`)
-        }
+        out.push(displayMathHtml(displayMath, { closed: true }))
         displayMath = null
       } else {
         displayMath.push(line)
@@ -386,12 +403,7 @@ export function renderMarkdown(text) {
     out.push(`<pre class="md-pre"><code>${escapeHtml(fence.lines.join('\n'))}</code></pre>`)
   }
   if (displayMath != null && displayMath.length > 0) {
-    const tex = displayMath.join('\n')
-    try {
-      out.push(`<div class="md-math-block">${katex.renderToString(tex, { displayMode: true, throwOnError: false })}</div>`)
-    } catch {
-      out.push(`<p>${escapeHtml(tex)}</p>`)
-    }
+    out.push(displayMathHtml(displayMath, { closed: false, live }))
   }
   flushAll()
   return out.join('')
