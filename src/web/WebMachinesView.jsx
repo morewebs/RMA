@@ -53,7 +53,7 @@ export default function WebMachinesView({ onPick }) {
         ))}
         {devicesAnswered && machines.length === 0 && (
           <p className="dv-meta">
-            No machines yet. On one of your computers, open OpenRemote and choose Machines, then
+            No machines yet. On one of your computers, open RMA and choose Machines, then
             Make this computer a machine.
           </p>
         )}

@@ -149,8 +149,8 @@ export default function MachinesView({ openDevice = null }) {
               </div>
               <p>
                 {hosting
-                  ? 'Your other devices can start and continue chats here while OpenRemote is open.'
-                  : 'Turn on hosting to let your other devices run chats here while OpenRemote is open.'}
+                  ? 'Your other devices can start and continue chats here while RMA is open.'
+                  : 'Turn on hosting to let your other devices run chats here while RMA is open.'}
               </p>
               {error && <p className="machines-error" role="alert">{error}</p>}
             </div>

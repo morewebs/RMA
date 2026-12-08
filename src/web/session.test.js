@@ -18,7 +18,7 @@ const { clearPending, loadPending, savePending } = await import('./session.js')
 const pending = (state, verifier = `v-${state}`) => ({
   state,
   verifier,
-  redirect: 'https://openremote.moreweb.space/app/',
+  redirect: 'https://rma.moreweb.space/app/',
   api: 'https://api.moreweb.space/v1/openremote',
   issuer: 'https://auth.moreweb.space/v1/auth',
 })

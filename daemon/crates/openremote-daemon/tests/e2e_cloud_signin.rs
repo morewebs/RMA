@@ -309,7 +309,7 @@ async fn a_desktop_mints_an_install_command_for_a_machine() {
     assert_eq!(minted.status, 201, "{}", minted.raw);
     let command = minted.body["install_command"].as_str().unwrap();
     let code = minted.body["code"].as_str().unwrap();
-    assert!(command.starts_with("curl -fsSL https://moreweb.space/openremote/install.sh |"));
+    assert!(command.starts_with("curl -fsSL https://rma.moreweb.space/install.sh |"));
     assert!(command.ends_with(&format!("sh -s -- {code}")), "{command}");
     assert!(
         command.contains(&format!("OPENREMOTE_CLOUD_API={}", cloud.api())),

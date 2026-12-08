@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="1024" height="1024" role="img" aria-label="OpenRemote">
-  <!-- OpenRemote's mark: five arcs and three dots, one colour each. This is the
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="1024" height="1024" role="img" aria-label="RMA">
+  <!-- RMA's mark: five arcs and three dots, one colour each. This is the
        same geometry the console draws on launch (src/Splash.jsx), kept here so
        the mark exists as a file: an installable icon, a slide, a post.
        Transparent background; the strokes are round-capped so the arcs read as
        one broken ring. -->
-  <title>OpenRemote</title>
+  <title>RMA</title>
   <g fill="none" stroke-width="24" stroke-linecap="round">
     <path d="M117.8 26.11A76 76 0 0 1 139.66 35.17" stroke="#FF5A2C"/>
     <path d="M164.83 60.34A76 76 0 0 1 173.89 82.2" stroke="#FFC324"/>

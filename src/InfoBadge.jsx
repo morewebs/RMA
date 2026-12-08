@@ -42,8 +42,8 @@ export default function InfoBadge({ onAbout }) {
           type="button"
           className={`ib-badge ib-badge--${badge.tone}`}
           onClick={() => setConfirming(true)}
-          title={`OpenRemote ${version} is available`}
-          aria-label={`${badge.label}: OpenRemote ${version}`}
+          title={`RMA ${version} is available`}
+          aria-label={`${badge.label}: RMA ${version}`}
           aria-haspopup="dialog"
         >
           {badge.label}
@@ -53,8 +53,8 @@ export default function InfoBadge({ onAbout }) {
           type="button"
           className="tb-info"
           onClick={onAbout}
-          title="About OpenRemote"
-          aria-label="About OpenRemote"
+          title="About RMA"
+          aria-label="About RMA"
         >
           <Info size={14} weight="duotone" />
         </button>

@@ -28,7 +28,7 @@ export default function AccountView({ onOpenMachines, onOpenTeams, onOpenAppAcco
       <div className="account-content">
         <header className="account-header">
           <h1>Account</h1>
-          <p>Manage your OpenRemote sign-in, teams, and connected devices.</p>
+          <p>Manage your RMA sign-in, teams, and connected devices.</p>
         </header>
 
         <section className="account-cloud" aria-labelledby={id + '-cloud'}>

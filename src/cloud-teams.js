@@ -23,5 +23,5 @@ export function teamAnswer(payload) {
 
 export function teamsProblem(error, listing = false) {
   if (error?.status === 404 && listing) return 'Teams is not available on this Cloud server yet.'
-  return error?.message || 'Could not reach OpenRemote Teams. Try again.'
+  return error?.message || 'Could not reach RMA Teams. Try again.'
 }

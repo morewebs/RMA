@@ -603,7 +603,7 @@ async fn create_enrollment(State(cloud): State<FakeCloud>, headers: HeaderMap) -
             "id": uuid::Uuid::new_v4().to_string(),
             "code": code,
             "expires_at": expires_at,
-            "install_command": format!("curl -fsSL https://moreweb.space/openremote/install.sh | sh -s -- {code}"),
+            "install_command": format!("curl -fsSL https://rma.moreweb.space/install.sh | sh -s -- {code}"),
         })),
     )
         .into_response()

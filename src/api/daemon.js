@@ -1218,7 +1218,7 @@ export class DaemonApi {
             // forever.
             skipped += 1
             if (skipped === 1 || skipped === 10) {
-              console.error(`OpenRemote: skipped ${skipped} unreadable event frames in session ${id}`)
+              console.error(`RMA: skipped ${skipped} unreadable event frames in session ${id}`)
             }
             // The transcript hears about the hole once per run: the reducer
             // turns this into one note, so the gap is visible instead of

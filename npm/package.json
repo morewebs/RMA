@@ -1,12 +1,13 @@
 {
-  "name": "@morewebs/openremote",
-  "version": "0.6.10",
-  "description": "The terminal door into OpenRemote: one window for the agent harnesses on this computer. Installs a launcher that fetches the prebuilt desktop app.",
+  "name": "@morewebs/rma",
+  "version": "0.6.11",
+  "description": "The terminal door into RMA: one window for the agent harnesses on this computer. Installs a launcher that fetches the prebuilt desktop app.",
   "license": "AGPL-3.0-only",
   "bin": {
-    "openremote": "bin/openremote.mjs"
+    "rma": "bin/rma.mjs"
   },
   "files": [
+    "bin/rma.mjs",
     "bin/openremote.mjs",
     "README.md"
   ],
@@ -15,14 +16,15 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/morewebs/OpenRemote.git",
+    "url": "git+https://github.com/morewebs/RMA.git",
     "directory": "npm"
   },
-  "homepage": "https://github.com/morewebs/OpenRemote",
+  "homepage": "https://github.com/morewebs/RMA",
   "bugs": {
-    "url": "https://github.com/morewebs/OpenRemote/issues"
+    "url": "https://github.com/morewebs/RMA/issues"
   },
   "keywords": [
+    "rma",
     "openremote",
     "desktop",
     "console",

@@ -86,7 +86,7 @@ export default function SignInSurface({ onLinked, onSignOut, embeddedAccount, op
       try {
         response = await accountFetch(target.current, '/devices')
       } catch (error) {
-        setProblem(error?.code === 'session_expired' ? error.message : 'OpenRemote Cloud could not be reached. Your sign-in is saved. Check your connection and try again.')
+        setProblem(error?.code === 'session_expired' ? error.message : 'RMA Cloud could not be reached. Your sign-in is saved. Check your connection and try again.')
         setStep(error?.code === 'session_expired' ? 'intro' : 'error')
         return
       }
@@ -96,7 +96,7 @@ export default function SignInSurface({ onLinked, onSignOut, embeddedAccount, op
         return
       }
       if (!response.ok) {
-        setProblem(`OpenRemote Cloud could not list your devices (error ${response.status}). Try again in a minute.`)
+        setProblem(`RMA Cloud could not list your devices (error ${response.status}). Try again in a minute.`)
         setStep('error')
         return
       }
@@ -309,7 +309,7 @@ export default function SignInSurface({ onLinked, onSignOut, embeddedAccount, op
     // The parent supplies a destination, never permission to use it. Match
     // against the authenticated account's live registry and apply the same
     // checks as a normal machine click before calling the secure peer layer.
-    if (!requested) setProblem('This cloud machine is not available on your OpenRemote account.')
+    if (!requested) setProblem('This cloud machine is not available on your RMA account.')
     else void pick(requested)
   }, [requestedMachine, step, requested, pick])
 
@@ -322,7 +322,7 @@ export default function SignInSurface({ onLinked, onSignOut, embeddedAccount, op
           <div className="web-signin-topbar-inner">
             <div className="web-signin-brand">
               <SplashMark className="web-signin-mark" />
-              <span>OpenRemote</span>
+              <span>RMA</span>
             </div>
             <nav className="web-signin-nav" aria-label="Main navigation">
               <button type="button" aria-current={!openDevices && view === 'machines' ? 'page' : undefined} onClick={openDevices || (() => setView('machines'))}>
@@ -365,7 +365,7 @@ export default function SignInSurface({ onLinked, onSignOut, embeddedAccount, op
           ) : step === 'devices' && openDevices ? (
             <div className="web-signin-door">
               <MachineDisplay />
-              <h1 id="web-signin-heading">OpenRemote workspace</h1>
+              <h1 id="web-signin-heading">RMA workspace</h1>
               <p>{requestedMachine ? 'Connecting to the selected cloud machine.' : 'Choose a cloud machine from Devices to open its workspace.'}</p>
               {!requestedMachine && !connecting && (
                 <button type="button" className="web-signin-primary" onClick={openDevices}>Open Devices</button>
@@ -388,7 +388,7 @@ export default function SignInSurface({ onLinked, onSignOut, embeddedAccount, op
                 <div className="web-signin-empty">
                   <MachineDisplay />
                   <h3>Add your first machine</h3>
-                  <p>Open OpenRemote on your computer and choose Machines, then Make this computer a machine. A Linux server can be added from dash.moreweb.space instead.</p>
+                  <p>Open RMA on your computer and choose Machines, then Make this computer a machine. A Linux server can be added from dash.moreweb.space instead.</p>
                 </div>
               ) : (
                 <ul className="web-signin-machines">
@@ -407,7 +407,7 @@ export default function SignInSurface({ onLinked, onSignOut, embeddedAccount, op
                             {connecting === machine.id ? 'Connecting...' : 'Open'}
                           </button>
                         </div>
-                        {!machine.online && <div className="web-signin-machine-note"><Info size={16} aria-hidden="true" /><p>Turn on this computer and start OpenRemote to connect.</p></div>}
+                        {!machine.online && <div className="web-signin-machine-note"><Info size={16} aria-hidden="true" /><p>Turn on this computer and start RMA to connect.</p></div>}
                       </li>
                     )
                   })}
@@ -418,15 +418,15 @@ export default function SignInSurface({ onLinked, onSignOut, embeddedAccount, op
             <div className="web-signin-door-wrap">
               <div className="web-signin-brand is-centered">
                 <SplashMark className="web-signin-mark" />
-                <span>OpenRemote</span>
+                <span>RMA</span>
               </div>
               <div className="web-signin-door">
-                <h1 id="web-signin-heading">{embeddedAccount ? 'Connect OpenRemote' : 'Sign in to OpenRemote'}</h1>
+                <h1 id="web-signin-heading">{embeddedAccount ? 'Connect RMA' : 'Sign in to RMA'}</h1>
                 {step === 'checking' ? (
                   <LoadingStatus>Checking your sign-in...</LoadingStatus>
                 ) : step === 'intro' ? (
                   <>
-                    <p>{embeddedAccount ? 'Connect your dashboard account to your OpenRemote computers.' : 'Connect to your computers with your moreweb account.'}</p>
+                    <p>{embeddedAccount ? 'Connect your dashboard account to your RMA computers.' : 'Connect to your computers with your moreweb account.'}</p>
                     <button type="button" className="web-signin-primary" onClick={signIn} disabled={starting}>
                       {starting ? 'Connecting...' : embeddedAccount ? 'Connect console' : 'Continue with moreweb'}
                     </button>
@@ -449,7 +449,7 @@ export default function SignInSurface({ onLinked, onSignOut, embeddedAccount, op
               </div>
               {!embeddedAccount && (
                 <div className="web-signin-foot">
-                  <button type="button" className="web-signin-site" onClick={() => openExternal('https://openremote.moreweb.space').catch(() => {})}>openremote.moreweb.space</button>
+                  <button type="button" className="web-signin-site" onClick={() => openExternal('https://rma.moreweb.space').catch(() => {})}>rma.moreweb.space</button>
                   <span aria-hidden="true">·</span>
                   <button type="button" className="web-signin-site" onClick={() => openExternal('https://moreweb.space').catch(() => {})}>moreweb.space</button>
                 </div>

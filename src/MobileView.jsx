@@ -20,7 +20,7 @@ function NoPhonesYet() {
           <div className="pn-detail">
             {isMobile
               ? 'A Cloud phone lists the chats you sync and can drive your machines.'
-              : 'Install OpenRemote on the phone and sign in with the same account. It lists the chats you sync and can drive your machines.'}
+              : 'Install RMA on the phone and sign in with the same account. It lists the chats you sync and can drive your machines.'}
           </div>
         </div>
       </div>
@@ -67,7 +67,7 @@ export default function MobileView() {
             ) : !devicesAnswered ? (
               stalled ? (
                 <p className="guest-feedback guest-error" role="alert">
-                  OpenRemote could not list your Cloud phones. {connection?.error ?? 'Try again when the connection is back.'}
+                  RMA could not list your Cloud phones. {connection?.error ?? 'Try again when the connection is back.'}
                 </p>
               ) : (
                 <CheckingPhones />

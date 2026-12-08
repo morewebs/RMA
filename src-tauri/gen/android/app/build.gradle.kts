@@ -51,8 +51,8 @@ android {
         // Keep the Kotlin and Tauri JNI namespace while installing into
         // a separate Android package and data directory for nightly.
         applicationId = if (isNightly) "space.moreweb.openremote.nightly" else "space.moreweb.openremote"
-        manifestPlaceholders["appLabel"] = if (isNightly) "OpenRemote Nightly" else "@string/app_name"
-        manifestPlaceholders["activityLabel"] = if (isNightly) "OpenRemote Nightly" else "@string/main_activity_title"
+        manifestPlaceholders["appLabel"] = if (isNightly) "RMA Nightly" else "@string/app_name"
+        manifestPlaceholders["activityLabel"] = if (isNightly) "RMA Nightly" else "@string/main_activity_title"
         // API 26 (Android 8) is the release floor - decision D9 in
         // Documentation/openremote-android.md.
         minSdk = 26

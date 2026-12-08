@@ -28,7 +28,7 @@ test('the empty row says what a phone is for and what to do first', () => {
   assert.match(empty, /lists the chats you sync/)
   assert.match(empty, /drive your machines/)
   // What to do first: install it, then sign in with the same account.
-  assert.match(empty, /Install OpenRemote on the phone/)
+  assert.match(empty, /Install RMA on the phone/)
   assert.match(empty, /sign in[^.]*same account/)
 })
 

@@ -254,7 +254,7 @@ test('the updater verifies against the config key and reads only this project\'s
   assert.ok(updater, 'plugins.updater is configured')
   assert.equal(typeof updater.pubkey, 'string', 'the public key lives in the config')
   assert.deepEqual(updater.endpoints, [
-    'https://github.com/morewebs/OpenRemote/releases/latest/download/latest.json',
+    'https://github.com/morewebs/RMA/releases/latest/download/latest.json',
   ])
   assert.equal(updater.dangerousInsecureTransportProtocol, undefined, 'https only')
   // No private key, ever: not in the config, not anywhere in the shell.
@@ -320,7 +320,7 @@ test('the badge hides while an install runs, since the app is about to restart',
 
 test('the built-in install confirmation says the app restarts, and warns about running chats', () => {
   assert.deepEqual(confirmCopy({ available: offer, runningChats: 0, canInstall: true }), {
-    title: 'OpenRemote 0.6.0 is ready',
+    title: 'RMA 0.6.0 is ready',
     body: ['The app restarts to install it.'],
     warning: null,
     primary: 'Install and restart',
@@ -333,12 +333,12 @@ test('the built-in install confirmation says the app restarts, and warns about r
   assert.equal(one.primary, 'Install and restart')
   const three = confirmCopy({ available: offer, runningChats: 3, canInstall: true })
   assert.equal(three.warning, '3 running chats will stop when the app restarts.')
-  assert.equal(three.title, 'OpenRemote 0.6.0 is ready')
+  assert.equal(three.title, 'RMA 0.6.0 is ready')
 })
 
 test('the confirmation for Linux links to the release page, and says when chats stop', () => {
   const idle = confirmCopy({ available: offer, runningChats: 0, canInstall: false })
-  assert.equal(idle.title, 'OpenRemote 0.6.0 is on the release page')
+  assert.equal(idle.title, 'RMA 0.6.0 is on the release page')
   assert.equal(idle.primary, 'Open release page')
   assert.equal(idle.warning, null)
   assert.equal(idle.danger, false)
@@ -347,10 +347,10 @@ test('the confirmation for Linux links to the release page, and says when chats 
   // Linux is the one the user makes after installing by hand, so the warning
   // names that restart rather than claiming the link stops them.
   const busy = confirmCopy({ available: offer, runningChats: 2, canInstall: false })
-  assert.equal(busy.warning, '2 running chats will stop when you restart OpenRemote after installing.')
+  assert.equal(busy.warning, '2 running chats will stop when you restart RMA after installing.')
   assert.equal(busy.danger, true)
   assert.equal(busy.primary, 'Open release page')
-  assert.equal(confirmCopy({ available: offer, runningChats: 1, canInstall: false }).warning, '1 running chat will stop when you restart OpenRemote after installing.')
+  assert.equal(confirmCopy({ available: offer, runningChats: 1, canInstall: false }).warning, '1 running chat will stop when you restart RMA after installing.')
 })
 
 test('the copy has no em dashes', () => {
@@ -371,9 +371,9 @@ test('the badge is the info button in the same place, counting only this compute
   // A restart stops the chats this computer runs; a chat on another device is not one.
   assert.match(badge, /stopTargets\(sessions \?\? \[\], \{ thisDevice \}\)\.stoppable\.length/)
   // The info button keeps its name while there is no update.
-  assert.match(badge, /aria-label="About OpenRemote"/)
+  assert.match(badge, /aria-label="About RMA"/)
   // The badge's name starts with its visible label.
-  assert.match(badge, /aria-label=\{`\$\{badge\.label\}: OpenRemote \$\{version\}`\}/)
+  assert.match(badge, /aria-label=\{`\$\{badge\.label\}: RMA \$\{version\}`\}/)
   // The confirmation shares the dialog family and its plumbing.
   assert.match(badge, /className="dv-modal-backdrop"/)
   assert.match(badge, /className="dv-modal"/)

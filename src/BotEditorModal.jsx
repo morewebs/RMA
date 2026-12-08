@@ -697,7 +697,7 @@ export default function BotEditorModal({
 
               {connectorList.length === 0 ? (
                 <p className="bt-quiet-line">
-                  No connectors added. This bot stays local inside OpenRemote.
+                  No connectors added. This bot stays local inside RMA.
                 </p>
               ) : (
                 connectorList.map((conn, index) => {

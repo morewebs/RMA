@@ -20,9 +20,9 @@ export function detailOf(text) {
 // and quiet are three different pieces of news. Only the last is not
 // already being retried by the shell, so the second sentence differs.
 const TITLES = {
-  start: "OpenRemote's background service did not start",
-  stopped: "OpenRemote's background service stopped",
-  silent: "OpenRemote's background service is running but not answering",
+  start: "RMA's background service did not start",
+  stopped: "RMA's background service stopped",
+  silent: "RMA's background service is running but not answering",
 }
 
 const RETRIED = 'It keeps trying on its own, every half minute at worst. Try now skips the wait.'
@@ -58,13 +58,13 @@ export function daemonStatus(info) {
       tone: 'failed',
       title: TITLES[kind],
       detail,
-      note: mobile ? 'Close OpenRemote and open it again.' : NOTES[kind],
+      note: mobile ? 'Close RMA and open it again.' : NOTES[kind],
       action: mobile ? null : 'try-now',
     }
   }
   return {
     tone: 'starting',
-    title: "Waiting for OpenRemote's background service",
+    title: "Waiting for RMA's background service",
     detail: null,
     note: 'It starts with the app and usually takes a moment.',
     action: mobile ? null : 'try-now',

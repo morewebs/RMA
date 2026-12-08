@@ -10,19 +10,19 @@ A `v*` tag. Its release is the newest release in the repo, so these URLs
 always point at the latest stable build:
 
 ```
-https://github.com/morewebs/OpenRemote/releases/latest/download/OpenRemote-Setup-x64.exe
-https://github.com/morewebs/OpenRemote/releases/latest/download/OpenRemote-Setup-x64.msi
-https://github.com/morewebs/OpenRemote/releases/latest/download/OpenRemote-x86_64.AppImage
-https://github.com/morewebs/OpenRemote/releases/latest/download/OpenRemote-amd64.deb
-https://github.com/morewebs/OpenRemote/releases/latest/download/OpenRemote-universal.dmg
-https://github.com/morewebs/OpenRemote/releases/latest/download/OpenRemote-arm64.apk
-https://github.com/morewebs/OpenRemote/releases/latest/download/OpenRemote-armv7.apk
-https://github.com/morewebs/OpenRemote/releases/latest/download/OpenRemote-universal.apk
-https://github.com/morewebs/OpenRemote/releases/latest/download/openremote-daemon-linux-x86_64
-https://github.com/morewebs/OpenRemote/releases/latest/download/SHA256SUMS
-https://github.com/morewebs/OpenRemote/releases/latest/download/OpenRemote-windows-x64.exe
-https://github.com/morewebs/OpenRemote/releases/latest/download/openremote-daemon-windows-x64.exe
-https://github.com/morewebs/OpenRemote/releases/latest/download/SHA256SUMS-portable-windows-x64
+https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-Setup-x64.exe
+https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-Setup-x64.msi
+https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-x86_64.AppImage
+https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-amd64.deb
+https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-universal.dmg
+https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-arm64.apk
+https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-armv7.apk
+https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-universal.apk
+https://github.com/morewebs/RMA/releases/latest/download/openremote-daemon-linux-x86_64
+https://github.com/morewebs/RMA/releases/latest/download/SHA256SUMS
+https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-windows-x64.exe
+https://github.com/morewebs/RMA/releases/latest/download/openremote-daemon-windows-x64.exe
+https://github.com/morewebs/RMA/releases/latest/download/SHA256SUMS-portable-windows-x64
 ```
 
 Every published release carries both names for each bundle: the versioned
@@ -54,13 +54,13 @@ predates them, so its release page has only the versioned assets.
 
 ## The npm channel
 
-`npm install -g @morewebs/openremote` installs the launcher in `npm/`, a
-package of three files (its manifest, this description, and
-`npm/bin/openremote.mjs`) published separately from the app.
+`npm install -g @morewebs/rma` installs the `rma` launcher from `npm/` once
+that package is published. The old `@morewebs/openremote` package and the new
+launcher use the same portable cache. Each is published separately from the app.
 
 `npx moreweb` is the no-global-install entry point on Windows x64. The public
 `moreweb` package ships the same launcher, uses the same cache, and is versioned
-and published separately from `@morewebs/openremote`.
+and published separately from `@morewebs/rma`.
 
 To publish an update to `moreweb`, bump `npm/moreweb/package.json`, run
 `node --test npm/pack-moreweb.test.mjs npm/bin/openremote.test.mjs`, then pack

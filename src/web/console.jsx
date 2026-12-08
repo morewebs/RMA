@@ -105,7 +105,7 @@ export function WebConsoleProvider({
         setThisDevice(me?.id ?? null)
         setCloud((current) => ({
           ...current,
-          device: { id: me?.id ?? null, name: me?.name ?? 'OpenRemote Web' },
+          device: { id: me?.id ?? null, name: me?.name ?? 'RMA Web' },
         }))
       } catch (err) {
         if (!cancelled && alive.current) {

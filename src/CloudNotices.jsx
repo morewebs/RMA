@@ -235,7 +235,7 @@ export default function CloudNotices({ reviewTarget }) {
           {madeMachine && (
             <div className="cn-row">
               <span className="cn-text">
-                This computer was made a machine: your other devices can run chats here while OpenRemote is open.
+                This computer was made a machine: your other devices can run chats here while RMA is open.
               </span>
               <button
                 type="button"

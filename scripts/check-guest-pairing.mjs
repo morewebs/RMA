@@ -158,7 +158,7 @@ try {
   await desktop.api('/sessions/' + chat.id + '/prompts', 'POST', { request_id: crypto.randomUUID(), text: 'Seed QR conversation' })
   await until(async () => (await desktop.api('/sessions/' + chat.id)).status === 'idle', 'fixture App did not settle')
 
-  let appUrl = 'https://openremote.moreweb.space/app/'
+  let appUrl = 'https://rma.moreweb.space/app/'
   if (!production) {
     const port = await unusedPort()
     appUrl = 'http://127.0.0.1:' + port + '/app/web.html'
@@ -186,7 +186,7 @@ try {
   const room = invite.pathname.split('/').pop()
   const redirect = await fetch(invite, { redirect: 'manual' })
   assert.equal(redirect.status, 307)
-  assert.equal(redirect.headers.get('location'), 'https://openremote.moreweb.space/app/?pair=' + room)
+  assert.equal(redirect.headers.get('location'), 'https://rma.moreweb.space/app/?pair=' + room)
   if (!production) {
     const probe = await fetch(new URL('/app/__pairing-fixture/g/' + room, appUrl), {
       method: 'POST', body: 'invalid fixture content type',

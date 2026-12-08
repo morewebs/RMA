@@ -399,7 +399,7 @@ export default function SettingsView({
     }
   }
 
-  // Keeping OpenRemote in the tray when the window closes: the shell's own
+  // Keeping RMA in the tray when the window closes: the shell's own
   // setting (on by default when this computer is a machine). Absent in the
   // browser, and where no tray can be shown. Re-asked on focus, because the
   // close behaviour can change it while Settings sits open behind another
@@ -433,7 +433,7 @@ export default function SettingsView({
       // other way round means the change did not take, and the row must not
       // look as though it did.
       if (next && typeof next.keep_running === 'boolean' && next.keep_running !== wanted) {
-        setStartupNote('Keep running in the tray is unchanged: OpenRemote could not change this setting.')
+        setStartupNote('Keep running in the tray is unchanged: RMA could not change this setting.')
       }
     } catch (err) {
       setStartupNote(errorCopy(err))
@@ -472,7 +472,7 @@ export default function SettingsView({
       // other way round means the change did not take, and the row must not
       // look as though it did.
       if (next && typeof next.keep_above === 'boolean' && next.keep_above !== wanted) {
-        setStartupNote('Keep above other windows is unchanged: OpenRemote could not change this setting.')
+        setStartupNote('Keep above other windows is unchanged: RMA could not change this setting.')
       }
     } catch (err) {
       setStartupNote(errorCopy(err))
@@ -1365,7 +1365,7 @@ export default function SettingsView({
                   <div>
                     <div className="pn-name">Launch at login</div>
                     <div className="pn-detail">
-                      Starts OpenRemote when you sign in to this computer.
+                      Starts RMA when you sign in to this computer.
                       {autoStartAt ? ` Checked at ${checkedAt(autoStartAt)}.` : ''}
                     </div>
                   </div>
@@ -1378,8 +1378,8 @@ export default function SettingsView({
                     <div className="pn-name">Keep running in the tray</div>
                     <div className="pn-detail">
                       {tray.machine
-                        ? 'Closing the window leaves OpenRemote running, so your other devices can still reach this one. Quit from the tray icon.'
-                        : 'Closing the window leaves OpenRemote running, so chats here keep going. Quit from the tray icon.'}
+                        ? 'Closing the window leaves RMA running, so your other devices can still reach this one. Quit from the tray icon.'
+                        : 'Closing the window leaves RMA running, so chats here keep going. Quit from the tray icon.'}
                     </div>
                   </div>
                   <Toggle
@@ -1394,7 +1394,7 @@ export default function SettingsView({
                   <div>
                     <div className="pn-name">Keep above other windows</div>
                     <div className="pn-detail">
-                      The window stays in front of other apps while OpenRemote is open.
+                      The window stays in front of other apps while RMA is open.
                     </div>
                   </div>
                   <Toggle
@@ -1640,7 +1640,7 @@ export default function SettingsView({
           >
             <header className="stg-head">
               <h2 className="stg-title" id="stg-title-harnesses">Apps</h2>
-              <p className="stg-lead">The apps OpenRemote can drive on this computer. Install an app's own CLI and it appears here.</p>
+              <p className="stg-lead">The apps RMA can drive on this computer. Install an app's own CLI and it appears here.</p>
             </header>
             <div className="pn-list pn-list--tight">
               {harnessList.map((h) => (
@@ -1709,7 +1709,7 @@ export default function SettingsView({
               <h2 className="stg-title" id="stg-title-plugins">Plugin settings</h2>
               <p className="stg-lead">
                 Each plugin&apos;s own settings. A secret, like an API key, stays with this computer&apos;s
-                OpenRemote: it is never shown again, and goes only into the plugin&apos;s own requests.
+                RMA: it is never shown again, and goes only into the plugin&apos;s own requests.
               </p>
             </header>
             <PluginSettings onBrowse={onBrowsePlugins} />
@@ -1729,7 +1729,7 @@ export default function SettingsView({
               <p className="stg-lead">
                 Custom model endpoints on this computer - a self-hosted gateway or a relay
                 on this network that speaks an OpenAI-compatible models API. Keys stay in
-                OpenRemote's background service and are never shown again.
+                RMA's background service and are never shown again.
               </p>
             </header>
             {(harnessList ?? []).filter((h) => h.custom_endpoint_supported).length === 0 ? (
@@ -2322,7 +2322,7 @@ export default function SettingsView({
           <div className="pn-list pn-list--tight">
             <div className="pn-row" data-stg="install-version">
               <div>
-                <div className="pn-name">OpenRemote {version}</div>
+                <div className="pn-name">RMA {version}</div>
                 <div className="pn-detail">Background service {capabilities?.daemon ?? '-'}</div>
               </div>
               <button type="button" className="pn-btn" onClick={() => setAbout(true)}>About</button>
@@ -2360,7 +2360,7 @@ export default function SettingsView({
                     {connection.state === 'connected'
                       ? confirmDisconnect
                         ? 'The saved address and token are forgotten; your chats, plugins and settings stay.'
-                        : "Connected to OpenRemote's background service on this computer."
+                        : "Connected to RMA's background service on this computer."
                       : connection.error ?? 'Start the app, or use Connect by address below.'}
                   </div>
                 </div>
@@ -2390,7 +2390,7 @@ export default function SettingsView({
                 <div className="pn-row" data-stg="daemon-connect">
                   <div>
                     <div className="pn-name">Connect by address</div>
-                    <div className="pn-detail">Connect to an OpenRemote service you run yourself, by its address and access key.</div>
+                    <div className="pn-detail">Connect to an RMA service you run yourself, by its address and access key.</div>
                   </div>
                   <button type="button" className="pn-btn" onClick={onManualConnect}>
                     Connect

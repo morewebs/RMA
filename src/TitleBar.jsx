@@ -104,7 +104,7 @@ export default function TitleBar({
             <MenuGlyph />
           </button>
         )}
-        <div className="tb-title">OpenRemote</div>
+        <div className="tb-title">RMA</div>
         {onBrowser && (
           <button
             className="tb-toggle"
@@ -119,8 +119,8 @@ export default function TitleBar({
         <button
           className="tb-toggle"
           onClick={() => setAbout(true)}
-          title="About OpenRemote"
-          aria-label="About OpenRemote"
+          title="About RMA"
+          aria-label="About RMA"
         >
           <Info size={18} weight="duotone" />
         </button>
@@ -149,7 +149,7 @@ export default function TitleBar({
         </button>
       </div>
       <div className="tb-title" data-tauri-drag-region>
-        OpenRemote
+        RMA
         <InfoBadge onAbout={() => setAbout(true)} />
       </div>
       {/* The split sits at the bar's right end, where VS Code keeps its own

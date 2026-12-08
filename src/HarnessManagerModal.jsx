@@ -402,7 +402,7 @@ function RuntimeConfirm({ name, machineName, onCancel, onConfirm }) {
           </button>
         </div>
         <p className="dv-modal-hint">
-          {name} needs Node.js 22. OpenRemote will install both on <span className="pv">{machineName}</span>.
+          {name} needs Node.js 22. RMA will install both on <span className="pv">{machineName}</span>.
         </p>
         <div className="dv-actions">
           <button type="button" className="dv-act" autoFocus onClick={onCancel}>Cancel</button>

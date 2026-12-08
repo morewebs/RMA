@@ -1,5 +1,5 @@
 // Pure rules, validation, starter templates, ACL checker, memory snapshot undo,
-// secret-stripping import preview, and client adapter for OpenRemote Bots.
+// secret-stripping import preview, and client adapter for RMA Bots.
 //
 // Shapes, enum variants, connector field names, template ids, Guard labels, and
 // validation rules match `daemon/crates/openremote-bots` 1:1. Until the daemon
@@ -30,8 +30,8 @@ export const PERMISSION_MODES = [
 export const MEMORY_MODES = [
   {
     id: 'openremote',
-    label: 'OpenRemote MEMORY.md',
-    note: 'OpenRemote injects MEMORY.md and keeps pre-write snapshots for 1-click Undo.',
+    label: 'RMA MEMORY.md',
+    note: 'RMA injects MEMORY.md and keeps pre-write snapshots for 1-click Undo.',
   },
   {
     id: 'harness_native',
@@ -145,7 +145,7 @@ export function requiresExternalExposureWarning(mode) {
 }
 
 export function memoryModeLabel(mode) {
-  return MEMORY_MODES.find((entry) => entry.id === mode)?.label ?? 'OpenRemote MEMORY.md'
+  return MEMORY_MODES.find((entry) => entry.id === mode)?.label ?? 'RMA MEMORY.md'
 }
 
 const WINDOWS_RESERVED_NAMES = new Set([
@@ -434,8 +434,8 @@ function sanitizeInline(raw) {
 export function aclOwnerHint(acl) {
   const owner = sanitizeInline(acl?.owner ?? '')
   return owner
-    ? `Ask ${owner} to authorize you in OpenRemote`
-    : 'Ask the bot owner to authorize you in OpenRemote'
+    ? `Ask ${owner} to authorize you in RMA`
+    : 'Ask the bot owner to authorize you in RMA'
 }
 
 function matchesEventFilter(filters, event) {

@@ -110,7 +110,7 @@ export default function WebPushSection({
           <ol className="web-push-steps">
             <li>Tap the Safari Share button at the bottom of the screen.</li>
             <li>Choose Add to Home Screen, then tap Add.</li>
-            <li>Open OpenRemote from your Home Screen icon and switch Push notifications on here.</li>
+            <li>Open RMA from your Home Screen icon and switch Push notifications on here.</li>
           </ol>
         </div>
       )}

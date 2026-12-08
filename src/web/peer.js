@@ -99,5 +99,5 @@ export function browserDeviceName(nav = typeof navigator === 'undefined' ? null 
         : /safari/i.test(ua)
           ? 'Safari'
           : 'a browser'
-  return `OpenRemote Web (${family})`
+  return `RMA Web (${family})`
 }

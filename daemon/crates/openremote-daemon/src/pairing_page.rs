@@ -19,7 +19,7 @@ pub const PAGE: &str = r##"<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>OpenRemote</title>
+<title>RMA</title>
 <style>
   :root {
     --bg: #0a0c0f;
@@ -197,7 +197,7 @@ pub const PAGE: &str = r##"<!doctype html>
 <main>
   <header>
     <span class="mark"></span>
-    <h1>OpenRemote</h1>
+    <h1>RMA</h1>
     <span class="sub" id="sub">Local pairing</span>
   </header>
 
@@ -208,7 +208,7 @@ pub const PAGE: &str = r##"<!doctype html>
 
   <section class="state state--bad" id="bad" hidden>
     <h2 id="bad-title">That pairing code is not valid</h2>
-    <p id="bad-body">Show a new pairing code in OpenRemote on the computer, then scan it again.</p>
+    <p id="bad-body">Show a new pairing code in RMA on the computer, then scan it again.</p>
   </section>
 
   <section id="live" hidden>
@@ -223,7 +223,7 @@ pub const PAGE: &str = r##"<!doctype html>
     <p class="empty" id="no-chats" hidden>No chats on this computer yet.</p>
     <p class="empty" id="warn" hidden></p>
     <footer>
-      To undo this, open OpenRemote on the computer and remove this phone from Mobile.
+      To undo this, open RMA on the computer and remove this phone from Mobile.
       Nothing here is stored anywhere else: there is no account and no server.
       This page talks to the computer over the local network in the clear, so a device that can
       watch this network's traffic can see the pairing and what is shown here. Pair on a network
@@ -343,7 +343,7 @@ pub const PAGE: &str = r##"<!doctype html>
             forget()
             clearInterval(timer)
             showBad('This computer removed this phone',
-              'Scan a new pairing code from OpenRemote on the computer to pair again.')
+              'Scan a new pairing code from RMA on the computer to pair again.')
             return null
           }
           if (!res.ok) throw new Error('HTTP ' + res.status)
@@ -394,16 +394,16 @@ pub const PAGE: &str = r##"<!doctype html>
         }
         if (answer.status === 410) {
           showBad('That pairing code expired',
-            'Codes last five minutes. Show a new one in OpenRemote on the computer.')
+            'Codes last five minutes. Show a new one in RMA on the computer.')
           return
         }
         if (answer.status === 500) {
           showBad('The computer could not save the pairing',
-            'Nothing was paired. Show a new code in OpenRemote on the computer and scan again.')
+            'Nothing was paired. Show a new code in RMA on the computer and scan again.')
           return
         }
         showBad('That pairing code is not valid',
-          'Show a new pairing code in OpenRemote on the computer, then scan it again.')
+          'Show a new pairing code in RMA on the computer, then scan it again.')
       })
       .catch(function () {
         showBad('This phone could not reach the computer',
@@ -416,7 +416,7 @@ pub const PAGE: &str = r##"<!doctype html>
   if (code) claim(code)
   else if (saved) poll(saved)
   else showBad('No pairing code on this page',
-    'Open OpenRemote on the computer, choose Mobile, and scan the code it shows.')
+    'Open RMA on the computer, choose Mobile, and scan the code it shows.')
 })()
 </script>
 </body>

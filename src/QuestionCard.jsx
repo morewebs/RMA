@@ -134,8 +134,8 @@ function QuestionForm({ item, model, onAnswer, busy, reachable }) {
         )}
         {!field.options.length && !field.textOnly && !field.other &&
           <p className="cv-question-hint">{model.unsupportedForm
-            ? 'OpenRemote can’t answer this form. You can stop the reply.'
-            : 'This App didn’t offer an answer OpenRemote can send. You can stop the reply.'}</p>}
+            ? 'RMA can’t answer this form. You can stop the reply.'
+            : 'This App didn’t offer an answer RMA can send. You can stop the reply.'}</p>}
       </fieldset>
       {!reachable && <p className="cv-question-hint">Reconnect to the device running this chat to answer.</p>}
       {error && <p className="cv-question-error" role="alert">{error}</p>}

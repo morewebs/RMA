@@ -63,7 +63,7 @@ their wiring. No signed stable or nightly release has gone through it end to end
 
 | | stable | nightly |
 |---|---|---|
-| feed (`latest.json`) | `https://github.com/morewebs/OpenRemote/releases/latest/download/latest.json` | `https://raw.githubusercontent.com/morewebs/RMA/nightly-feed/latest.json` |
+| feed (`latest.json`) | `https://github.com/morewebs/RMA/releases/latest/download/latest.json` | `https://raw.githubusercontent.com/morewebs/RMA/nightly-feed/latest.json` |
 | Windows installer | `.../releases/latest/download/OpenRemote-Setup-x64.exe` | `.../releases/download/nightly-<stamp>/OpenRemote-Nightly-Setup-x64.exe` |
 | Linux AppImage | `.../releases/latest/download/OpenRemote-x86_64.AppImage` | `.../releases/download/nightly-<stamp>/OpenRemote-Nightly-x86_64.AppImage` |
 | release page (the badge opens it) | `.../releases/tag/vX.Y.Z` | `.../releases/tag/nightly-<stamp>` |

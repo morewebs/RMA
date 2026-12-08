@@ -1,7 +1,7 @@
 // What /help and /status show: the terminal's help screen and status panel,
 // as the console's own dialogs. /help lists every command the chat's App
 // has here, grouped and searchable, with how each one runs; /status is what
-// OpenRemote knows about the chat.
+// RMA knows about the chat.
 
 import { useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'

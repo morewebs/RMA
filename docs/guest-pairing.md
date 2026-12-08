@@ -5,7 +5,7 @@ and send messages to local chats, then choose **Create pairing code**. Scan
 with your phone's camera and choose **Connect phone** in OpenRemote Web.
 
 The QR opens the same sidebar, New Chat view, transcript and composer as
-sign-in at `openremote.moreweb.space/app/`. The connection is to one
+sign-in at `rma.moreweb.space/app/`. The connection is to one
 computer. An account is not created or required. Keep OpenRemote running on
 the computer; either device can be on a different network.
 

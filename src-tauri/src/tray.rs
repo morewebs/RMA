@@ -1,5 +1,5 @@
-//! Keeping OpenRemote in the tray when its window closes. A computer that is
-//! a machine serves the user's other devices only while OpenRemote runs, and
+//! Keeping RMA in the tray when its window closes. A computer that is
+//! a machine serves the user's other devices only while RMA runs, and
 //! synced chats running here stop with it - so closing the window can leave
 //! it running in the tray instead. A setting, on by default when this
 //! computer is a machine; Quit is always one click away in the tray menu.
@@ -86,11 +86,11 @@ pub fn show_main(app: &AppHandle) {
 }
 
 fn build(app: &AppHandle) -> tauri::Result<TrayIcon> {
-    let open = MenuItem::with_id(app, "open", "Open OpenRemote", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit OpenRemote", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open RMA", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit RMA", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;
     let mut builder = TrayIconBuilder::with_id("main")
-        .tooltip("OpenRemote")
+        .tooltip("RMA")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {

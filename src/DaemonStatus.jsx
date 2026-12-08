@@ -65,7 +65,7 @@ export default function DaemonStatus({ onManualConnect = null }) {
           </button>
         )}
         <button type="button" className="ds-link ds-reload" onClick={() => window.location.reload()}>
-          Reload OpenRemote
+          Reload RMA
         </button>
         {onManualConnect && !isMobile && (
           <button className="ds-link" onClick={onManualConnect}>

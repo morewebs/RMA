@@ -174,7 +174,7 @@ test('a daemon with no bookmarks route says so, and one that is silent says that
   try {
     assert.equal(await refreshBookmarks(), false)
     assert.equal(getState().bookmarksStale, true)
-    assert.match(getState().bookmarksNote, /until OpenRemote is updated/)
+    assert.match(getState().bookmarksNote, /until RMA is updated/)
   } finally {
     delete globalThis.localStorage
     delete globalThis.fetch

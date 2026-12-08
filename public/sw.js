@@ -1,10 +1,10 @@
-// OpenRemote minimal Service Worker for Web Push notifications and standalone
+// RMA minimal Service Worker for Web Push notifications and standalone
 // launch focus. Deliberately omits aggressive HTML or bundle caching so web
 // console updates take effect immediately on reload.
 
 const EVENT_COPY = {
   approval_needed: {
-    title: 'OpenRemote - Approval needed',
+    title: 'RMA - Approval needed',
     body: 'An App is waiting for your approval.',
     actions: [
       { action: 'approve', title: 'Approve' },
@@ -13,24 +13,24 @@ const EVENT_COPY = {
     ],
   },
   question: {
-    title: 'OpenRemote - Question waiting',
+    title: 'RMA - Question waiting',
     body: 'An App asked a question in your workspace.',
     actions: [{ action: 'open', title: 'Open' }],
   },
   turn_done: {
-    title: 'OpenRemote - Turn finished',
+    title: 'RMA - Turn finished',
     body: 'Your App finished its run.',
     actions: [{ action: 'open', title: 'Open' }],
   },
   automation_failed: {
-    title: 'OpenRemote - Automation failed',
+    title: 'RMA - Automation failed',
     body: 'A scheduled run needs attention.',
     actions: [{ action: 'open', title: 'Open' }],
   },
 }
 
 const DEFAULT_COPY = {
-  title: 'OpenRemote',
+  title: 'RMA',
   body: 'New activity in your workspace.',
   actions: [{ action: 'open', title: 'Open' }],
 }

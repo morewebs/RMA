@@ -58,7 +58,7 @@ export const SCOPE_HINT = {
   global:
     'For every device on your account. Each of your other devices lists it for its own review before it installs there, and any device can turn it off for itself.',
   machine: 'Only this computer gets it.',
-  project_local: "Only chats in the project get it. Its files stay in OpenRemote's folder.",
+  project_local: "Only chats in the project get it. Its files stay in RMA's folder.",
   project:
     'Only chats in the project get it. Its files go into the project at .openremote/plugins, so whoever clones it has them - and reviews it before it runs.',
 }
@@ -81,7 +81,7 @@ export function defaultScope(staged) {
   return allowed.includes(wanted) ? wanted : allowed.includes('machine') ? 'machine' : allowed[0]
 }
 
-// What a plugin adds to OpenRemote, a line per kind, for the review. A
+// What a plugin adds to RMA, a line per kind, for the review. A
 // harness a plugin drives is an App, as everywhere a person reads.
 export function contributionLines(contributes) {
   const c = contributes ?? {}

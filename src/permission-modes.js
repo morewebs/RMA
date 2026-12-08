@@ -1,6 +1,6 @@
-// Canonical OpenRemote permission modes exposed in the UI for every App.
+// Canonical RMA permission modes exposed in the UI for every App.
 // Regardless of what the underlying App calls its modes on the wire,
-// OpenRemote translates them into these four modes plus Auto where the
+// RMA translates them into these four modes plus Auto where the
 // underlying App supports AI-reviewed per-command permissions.
 
 export const CANONICAL_PERMISSION_MODES = Object.freeze([
@@ -34,7 +34,7 @@ export const CANONICAL_PERMISSION_MODES = Object.freeze([
 const BY_ID = new Map(CANONICAL_PERMISSION_MODES.map((mode) => [mode.id, mode]))
 
 // Preference order when an older daemon or plugin advertises multiple native
-// words that collapse into the same canonical OpenRemote permission mode.
+// words that collapse into the same canonical RMA permission mode.
 const WIRE_PREFERENCE = {
   manual: ['manual', 'default', 'untrusted', 'ask', 'on-failure'],
   accept_edits: ['accept_edits', 'acceptEdits', 'accept-edits', 'on-request'],
@@ -88,7 +88,7 @@ function rawWordIsExplicitBypass(word) {
 
 /**
  * Translate any canonical or native App permission word into its canonical
- * OpenRemote permission id (`manual`, `accept_edits`, `plan`, `auto`, or
+ * RMA permission id (`manual`, `accept_edits`, `plan`, `auto`, or
  * `bypass_permissions`), or `null` when unrecognized.
  */
 export function canonicalPermissionId(word, row = null, allRows = null) {
@@ -173,7 +173,7 @@ function wireRank(canonical, word) {
 
 /**
  * Translate a harness's `permission_modes` capability list into the canonical
- * picker rows (`{ id, canonical, name, detail, wireWords }`) in OpenRemote's
+ * picker rows (`{ id, canonical, name, detail, wireWords }`) in RMA's
  * standard display order.
  */
 export function permissionModeItems(rawModes) {
@@ -226,7 +226,7 @@ export function resolvePermissionWord(rawModes, savedWord) {
 
 /**
  * Human label for a permission word (or the harness's default permission when
- * unset), always translated into OpenRemote's canonical names.
+ * unset), always translated into RMA's canonical names.
  */
 export function permissionModeLabel(rawModes, word, defaultPermission = null) {
   const target = (typeof word === 'string' && word.trim())

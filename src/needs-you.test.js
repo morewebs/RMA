@@ -144,17 +144,17 @@ test('older chat lists get an honest placeholder until a transcript is available
 })
 
 test('the title carries the counts only while the window is not looked at', () => {
-  assert.equal(attentionTitle('OpenRemote', 0, 0, false), 'OpenRemote')
-  assert.equal(attentionTitle('OpenRemote', 2, 3, true), 'OpenRemote', 'looking clears it')
-  assert.equal(attentionTitle('OpenRemote', 2, 0, false), '2 waiting - OpenRemote')
-  assert.equal(attentionTitle('OpenRemote', 1, 0, false), '1 waiting - OpenRemote')
-  assert.equal(attentionTitle('OpenRemote', 1, 1, false), '1 waiting, 1 unread - OpenRemote')
+  assert.equal(attentionTitle('RMA', 0, 0, false), 'RMA')
+  assert.equal(attentionTitle('RMA', 2, 3, true), 'RMA', 'looking clears it')
+  assert.equal(attentionTitle('RMA', 2, 0, false), '2 waiting - RMA')
+  assert.equal(attentionTitle('RMA', 1, 0, false), '1 waiting - RMA')
+  assert.equal(attentionTitle('RMA', 1, 1, false), '1 waiting, 1 unread - RMA')
   assert.equal(
-    attentionTitle('OpenRemote', 2, 3, false),
-    '2 waiting, 3 unread - OpenRemote',
+    attentionTitle('RMA', 2, 3, false),
+    '2 waiting, 3 unread - RMA',
     'waiting and unread are different facts, and the title names both',
   )
-  assert.equal(attentionTitle('OpenRemote', 0, 3, false), '3 unread - OpenRemote')
+  assert.equal(attentionTitle('RMA', 0, 3, false), '3 unread - RMA')
 })
 
 test('the title is never invented when the document has none', () => {
@@ -166,9 +166,9 @@ test('the title is never invented when the document has none', () => {
 })
 
 test('a count that is not a number reads as nothing to say', () => {
-  assert.equal(attentionTitle('OpenRemote', undefined, undefined, false), 'OpenRemote')
-  assert.equal(attentionTitle('OpenRemote', Number.NaN, 0, false), 'OpenRemote')
-  assert.equal(attentionTitle('OpenRemote', -1, 0, false), 'OpenRemote')
-  assert.equal(attentionTitle('OpenRemote', 0, -3, false), 'OpenRemote')
-  assert.equal(attentionTitle('OpenRemote', 2.7, 0, false), '2 waiting - OpenRemote', 'a count is whole')
+  assert.equal(attentionTitle('RMA', undefined, undefined, false), 'RMA')
+  assert.equal(attentionTitle('RMA', Number.NaN, 0, false), 'RMA')
+  assert.equal(attentionTitle('RMA', -1, 0, false), 'RMA')
+  assert.equal(attentionTitle('RMA', 0, -3, false), 'RMA')
+  assert.equal(attentionTitle('RMA', 2.7, 0, false), '2 waiting - RMA', 'a count is whole')
 })

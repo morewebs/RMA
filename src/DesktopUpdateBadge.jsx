@@ -33,8 +33,8 @@ export default function DesktopUpdateBadge() {
             className="ab-update-badge ab-update-badge--available"
             onClick={() => setConfirming(true)}
             aria-haspopup="dialog"
-            aria-label={`Update available: OpenRemote ${state.available.version}`}
-            title={`OpenRemote ${state.available.version} is available`}
+            aria-label={`Update available: RMA ${state.available.version}`}
+            title={`RMA ${state.available.version} is available`}
           >
             <ArrowCircleUp size={16} weight="fill" aria-hidden="true" /> Update available
           </button>

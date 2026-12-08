@@ -1,12 +1,12 @@
 // The composer's / and @ menus: when one opens, what it offers for what
 // was typed, what a pick puts in the text, and - when the message is sent
-// - the OpenRemote commands taken out of it to run in the app. A pick is
+// - the RMA commands taken out of it to run in the app. A pick is
 // plain text: what you see is what is sent. Pure: tested without a DOM.
 import { maskReferences, normalizeAuthoredText } from './document-reference.js'
 
-// OpenRemote's own commands. They run in the app when the message is
+// RMA's own commands. They run in the app when the message is
 // sent and never reach the harness; on a name the harness also has
-// (claude's /model, /effort, /fast, /rename) OpenRemote's takes over, so
+// (claude's /model, /effort, /fast, /rename) RMA's takes over, so
 // the app's own model, effort and name stay true. `arg` names what
 // follows the command; `chat` ones need a running chat; `cloud` ones need
 // Cloud.
@@ -21,7 +21,7 @@ export const OPENREMOTE_COMMANDS = [
   { name: 'sync', description: 'Put the chat on Cloud - your other devices see it after their next sync, and it keeps running here', cloud: true },
   { name: 'cloud', description: 'Put the chat on Cloud (the same as /sync)', cloud: true },
   // Every App gets these, whatever its own list says: each is something
-  // OpenRemote shows or does better than a terminal could.
+  // RMA shows or does better than a terminal could.
   { name: 'new', action: 'new', description: 'Start a new chat with this App and folder', chat: true },
   { name: 'help', action: 'help', description: 'List every command this App has here' },
   { name: 'status', action: 'status', description: "Show this chat's App, model and settings", chat: true },
@@ -45,7 +45,7 @@ export function words(text) {
 
 // The menu the caret is in, if any: a / or @ word at the caret that
 // starts the message or follows whitespace (both open anywhere), or the
-// argument of an OpenRemote command just picked (`/model ` then a model).
+// argument of an RMA command just picked (`/model ` then a model).
 export function menuAt(text, caret, extra = []) {
   let start = caret
   while (start > 0 && !/\s/.test(text[start - 1])) start -= 1
@@ -56,7 +56,7 @@ export function menuAt(text, caret, extra = []) {
   if (word.startsWith('@')) {
     return { kind: '@', query: word.slice(1).replace(/^"/, ''), start, end: caret }
   }
-  // The word before: an OpenRemote command that takes a pickable argument.
+  // The word before: an RMA command that takes a pickable argument.
   const before = text.slice(0, start).trimEnd()
   const previous = before.slice(before.search(/\S+$/))
   const name = previous.startsWith('/') ? previous.slice(1) : null
@@ -129,7 +129,7 @@ export function mentionedChats(text, chats) {
   return [...ids]
 }
 
-// Which OpenRemote commands this composer offers: no chat-only ones before
+// Which RMA commands this composer offers: no chat-only ones before
 // a chat exists, no Cloud ones without Cloud.
 export function ownCommands({ inChat = true, cloud = false } = {}) {
   return OPENREMOTE_COMMANDS.filter((c) => (inChat || !c.chat) && (cloud || !c.cloud))
@@ -274,7 +274,7 @@ function note(text) {
   return { key: `note:${text}`, kind: 'note', note: true, detail: text, disabled: true, insertion: '' }
 }
 
-// The / menu. Before any typing: OpenRemote's own commands, the ones used
+// The / menu. Before any typing: RMA's own commands, the ones used
 // lately, a few everyday harness commands, and how much more a search
 // finds. While typing: the best matches, grouped, a dozen or so at most.
 // `unavailable` is the line the menu shows in place of a list that could not
@@ -287,7 +287,7 @@ export function commandItems(query, { harnessCommands = [], own = [], recent = [
   const ownRow = (c, score) => ({
     key: `own:${c.name}`,
     kind: 'openremote',
-    group: 'OpenRemote',
+    group: 'RMA',
     label: `/${c.name}`,
     detail: c.description,
     hint: '',
@@ -473,7 +473,7 @@ export function mentionItems(
   return [...rows, ...notes]
 }
 
-// The argument menu after an OpenRemote command: the choices it takes.
+// The argument menu after an RMA command: the choices it takes.
 export function argItems(query, choices = []) {
   return choices
     .filter((c) => rankBy(query, c.id, c.name ?? ''))
@@ -487,7 +487,7 @@ export function argItems(query, choices = []) {
     }))
 }
 
-// At send: the OpenRemote commands in the message, in order, each with its
+// At send: the RMA commands in the message, in order, each with its
 // argument, and the message without them. Anything else - the harness's
 // own commands included - stays as typed.
 export function takeCommands(text, own = OPENREMOTE_COMMANDS) {

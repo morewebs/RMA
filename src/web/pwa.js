@@ -1,5 +1,5 @@
 // Pure PWA, Web Push subscription, and mobile visualViewport keyboard pinning
-// helpers for the OpenRemote web console.
+// helpers for the RMA web console.
 
 import { consoleError } from '../error-copy.js'
 
@@ -55,7 +55,7 @@ export function detectPushSupport(
 
   let reason = null
   if (iosInstallRequired) {
-    reason = 'Add OpenRemote to your Home Screen first to turn on push notifications on iOS.'
+    reason = 'Add RMA to your Home Screen first to turn on push notifications on iOS.'
   } else if (!serviceWorker || !pushManager || !notifications) {
     reason = 'This browser does not support Web Push notifications.'
   } else if (permission === 'denied') {
@@ -173,7 +173,7 @@ export function serializePushSubscription(subscription, label) {
 }
 
 /**
- * Registers the OpenRemote Service Worker when supported by the browser.
+ * Registers the RMA Service Worker when supported by the browser.
  */
 export async function registerServiceWorker(swUrl = './sw.js', nav = globalThis.navigator) {
   if (!nav?.serviceWorker || typeof nav.serviceWorker.register !== 'function') {

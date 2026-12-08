@@ -27,7 +27,7 @@ import javax.net.ssl.HttpsURLConnection
 
 private const val NIGHTLY_PACKAGE = "space.moreweb.openremote.nightly"
 private const val NIGHTLY_FEED = "https://raw.githubusercontent.com/morewebs/RMA/nightly-feed/latest.json"
-private const val DOWNLOADS = "https://github.com/morewebs/OpenRemote/releases/download"
+private const val DOWNLOADS = "https://github.com/morewebs/RMA/releases/download"
 private const val APK_NAME = "OpenRemote-Nightly-universal.apk"
 private const val MAX_APK_SIZE = 256L * 1024 * 1024
 
@@ -41,7 +41,7 @@ internal data class NightlyApk(val version: String, val stamp: String, val versi
 
     fun parse(version: String): NightlyApk {
       val stamp = pattern.matchEntire(version)?.groupValues?.get(1)
-        ?: error("Not an OpenRemote nightly version")
+        ?: error("Not an RMA nightly version")
       // Match Gradle's versionCode, which is what Android compares on install.
       val code = LocalDateTime.parse(stamp, format).toEpochSecond(ZoneOffset.UTC) / 60
       require(code in 1..2_100_000_000L) { "Invalid nightly version code" }
@@ -59,7 +59,7 @@ class NightlyUpdatePlugin(private val activity: Activity) : Plugin(activity) {
 
   @Suppress("DEPRECATION")
   private fun installed(): PackageInfo {
-    check(activity.packageName == NIGHTLY_PACKAGE) { "This updater is only for OpenRemote Nightly" }
+    check(activity.packageName == NIGHTLY_PACKAGE) { "This updater is only for RMA Nightly" }
     return packages.getPackageInfo(activity.packageName, signingFlags())
   }
 
@@ -152,7 +152,7 @@ class NightlyUpdatePlugin(private val activity: Activity) : Plugin(activity) {
       require(archive.packageName == NIGHTLY_PACKAGE && archive.versionName == offer.version &&
         PackageInfoCompat.getLongVersionCode(archive) == offer.versionCode &&
         trusted.isNotEmpty() && signers(archive) == trusted) {
-        "The download does not match the signed OpenRemote Nightly update"
+        "The download does not match the signed RMA Nightly update"
       }
       // Keep only the APK being offered to Android. The system still verifies
       // the APK and requires the person's confirmation before replacing the app.

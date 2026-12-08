@@ -2,7 +2,7 @@
 // marketplace is a Claude Code catalog - or one in a similar layout, which
 // the daemon reads the same way - added from owner/repo, a git URL, a
 // folder or a link to a marketplace.json. Off hides it from Discover;
-// removing it keeps what was installed from it. OpenRemote's own can be
+// removing it keeps what was installed from it. RMA's own can be
 // turned off, not removed.
 
 import { useState } from 'react'

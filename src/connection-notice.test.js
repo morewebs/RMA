@@ -20,7 +20,7 @@ test('the two states that are not a fault yet say nothing', () => {
 test('a daemon that answered and then stopped says so, with the way to start it again', () => {
   const stopped = notice({ everConnected: true })
   assert.equal(stopped.tone, 'stopped')
-  assert.equal(stopped.title, "OpenRemote's background service stopped answering")
+  assert.equal(stopped.title, "RMA's background service stopped answering")
   assert.equal(stopped.note, 'It may have exited. Starting it again usually brings the lists back.')
   assert.equal(stopped.action, 'restart')
 })
@@ -44,7 +44,7 @@ test('a second failure during reconnect is reported in the workspace with a reco
 test('a daemon this window never reached has its own words, not the stopped ones', () => {
   const never = notice({ everConnected: false })
   assert.equal(never.tone, 'never')
-  assert.equal(never.title, "OpenRemote is not connected to its background service")
+  assert.equal(never.title, "RMA is not connected to its background service")
   assert.notEqual(never.title, notice({ everConnected: true }).title, 'the two are never the same sentence')
   assert.equal(never.action, 'restart')
 })
@@ -59,10 +59,10 @@ test('the console argument words are quoted instead of being replaced by ours', 
 test('without a restart call the row offers none and tells the person what to do instead', () => {
   const stopped = notice({ everConnected: true, restartable: false })
   assert.equal(stopped.action, null)
-  assert.equal(stopped.note, 'It may have exited. Close OpenRemote and open it again.')
+  assert.equal(stopped.note, 'It may have exited. Close RMA and open it again.')
   const never = notice({ everConnected: false, restartable: false })
   assert.equal(never.action, null)
-  assert.equal(never.note, 'It starts with the app. Open OpenRemote again if it does not appear.')
+  assert.equal(never.note, 'It starts with the app. Open RMA again if it does not appear.')
 })
 
 test('a view that already prints the daemon sentence keeps the row away', () => {

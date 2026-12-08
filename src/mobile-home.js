@@ -24,7 +24,7 @@ export function mobileHomeState({ machine, apps, appsFailed = false, cloudState,
   if (!machine.online) return {
     kind: 'offline',
     title: 'Your computer is offline',
-    detail: 'Open OpenRemote on your computer, or choose another one. Your draft will stay here.',
+    detail: 'Open RMA on your computer, or choose another one. Your draft will stay here.',
     action: 'machine',
   }
   if (appsFailed) return {

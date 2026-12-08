@@ -88,10 +88,10 @@ export default function AboutModal({ onClose, daemonVersion, api }) {
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label={view === 'licenses' ? 'Third-party licenses' : 'About OpenRemote'}
+        aria-label={view === 'licenses' ? 'Third-party licenses' : 'About RMA'}
       >
         <div className="ab-head">
-          <h2 className="ab-wordmark">{view === 'licenses' ? 'Third-party licenses' : 'OpenRemote'}</h2>
+          <h2 className="ab-wordmark">{view === 'licenses' ? 'Third-party licenses' : 'RMA'}</h2>
           <button className="ab-close" onClick={onClose} title="Close">
             <X size={14} weight="bold" />
           </button>
@@ -159,7 +159,7 @@ function AboutScreen({
         <div className="ab-body">
           <div className="ab-identity">
             <SplashMark className="ab-mark" />
-            <p className="ab-name">OpenRemote</p>
+            <p className="ab-name">RMA</p>
           </div>
           <div className="ab-list">
             <div className="ab-row">

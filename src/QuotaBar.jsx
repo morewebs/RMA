@@ -42,7 +42,7 @@ export default function QuotaBar({
           <span>
             {summary.attentionCount}{' '}
             {summary.attentionCount === 1 ? 'account is' : 'accounts are'} at or below{' '}
-            {QUOTA_WARNING_PCT}% capacity. Switch manually - OpenRemote never auto-hops between personal accounts.
+            {QUOTA_WARNING_PCT}% capacity. Switch manually - RMA never auto-hops between personal accounts.
           </span>
         </div>
       )}

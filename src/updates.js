@@ -165,7 +165,7 @@ export function confirmCopy({ available = null, runningChats = 0, canInstall = f
   const chats = count === 1 ? '1 running chat' : `${count} running chats`
   if (canInstall === true) {
     return {
-      title: `OpenRemote ${version} is ready`,
+      title: `RMA ${version} is ready`,
       body: ['The app restarts to install it.'],
       warning: danger ? `${chats} will stop when the app restarts.` : null,
       primary: 'Install and restart',
@@ -174,9 +174,9 @@ export function confirmCopy({ available = null, runningChats = 0, canInstall = f
     }
   }
   return {
-    title: `OpenRemote ${version} is on the release page`,
+    title: `RMA ${version} is on the release page`,
     body: ['This build cannot install updates itself. Open the release page to download the new version.'],
-    warning: danger ? `${chats} will stop when you restart OpenRemote after installing.` : null,
+    warning: danger ? `${chats} will stop when you restart RMA after installing.` : null,
     primary: 'Open release page',
     danger,
     secondary: 'Not now',

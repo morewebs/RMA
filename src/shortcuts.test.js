@@ -199,7 +199,7 @@ test('a capture refuses the keys that would only ever be typed into a box', () =
   assert.match(captureRefusal('Backspace'), /no modifier|typed/)
   assert.match(captureRefusal(''), /not a key/)
   // "bind" was the provider's word for it; a person types a key combination.
-  assert.equal(captureRefusal(null), 'That is not a key combination OpenRemote can use.')
+  assert.equal(captureRefusal(null), 'That is not a key combination RMA can use.')
 })
 
 test('a capture takes the keys the dispatcher delivers, Esc and the function keys included', () => {

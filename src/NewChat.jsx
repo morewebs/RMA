@@ -1109,7 +1109,7 @@ export default function NewChat({
   ]
   const hasModel = modelItems.length > 0 || Boolean(resolvedDefault)
   // A captured catalog carries the moment it was captured (a harness that
-  // ships its list with OpenRemote has no capture and so no age to show).
+  // ships its list with RMA has no capture and so no age to show).
   const catalogCapturedAt = currentHarness?.models_captured_at ?? null
   // Capture this harness's catalog again from the model menu's footer. Only
   // this machine can: the daemon runs the harness's own CLI. The list is
@@ -1417,7 +1417,7 @@ export default function NewChat({
     setBusy(true)
     setError(null)
     try {
-      // OpenRemote's commands set this chat's start (model, effort, fast,
+      // RMA's commands set this chat's start (model, effort, fast,
       // permissions), its name, and whether it goes on Cloud; the rest is
       // the first message.
       // A command the App can only run in its terminal is refused, with the
@@ -1425,7 +1425,7 @@ export default function NewChat({
       const refused = refusalFor(text.trim(), menus.commands)
       if (refused) throw new Error(refused)
       // The App's own words for what this screen sets (/models, /thinking)
-      // count as OpenRemote's; the ones that need a chat wait for one.
+      // count as RMA's; the ones that need a chat wait for one.
       const before = ['model', 'effort', 'fast', 'permissions', 'rename', 'help', ...Object.keys(ACTION_TARGETS)]
       const { run, text: message } = takeCommands(text.trim(), [
         ...ownCommands({ inChat: false, cloud: cloudReady }),

@@ -5,7 +5,7 @@
     "url": "https://moreweb.space"
   },
   "metadata": {
-    "description": "OpenRemote's own plugins, each reviewed by moreweb before it is listed.",
+    "description": "RMA's own plugins, each reviewed by moreweb before it is listed.",
     "version": "0.1.0"
   },
   "plugins": [
@@ -18,7 +18,7 @@
         "name": "moreweb",
         "url": "https://moreweb.space"
       },
-      "homepage": "https://github.com/morewebs/OpenRemote/tree/main/examples/plugins/dictation",
+      "homepage": "https://github.com/morewebs/RMA/tree/main/examples/plugins/dictation",
       "license": "AGPL-3.0-only",
       "category": "productivity",
       "keywords": [

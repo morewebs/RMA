@@ -1,13 +1,13 @@
-# @morewebs/openremote-sdk
+# @morewebs/rma-sdk
 
-Zero-dependency JavaScript and TypeScript client for the local OpenRemote daemon HTTP and Server-Sent Events API.
+Zero-dependency JavaScript and TypeScript client for the local RMA daemon HTTP and Server-Sent Events API.
 
 Licensed under `AGPL-3.0-only`.
 
 ## Usage
 
 ```js
-import { OpenRemoteClient } from '@morewebs/openremote-sdk';
+import { OpenRemoteClient } from '@morewebs/rma-sdk';
 
 const client = new OpenRemoteClient({
   baseUrl: 'http://127.0.0.1:4096',

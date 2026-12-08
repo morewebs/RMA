@@ -1,4 +1,4 @@
-// The one-time command installs OpenRemote on a Linux computer and joins it to Cloud.
+// The one-time command installs RMA on a Linux computer and joins it to Cloud.
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { ArrowSquareOut, CaretDown, Check, Copy, Terminal, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
@@ -57,7 +57,7 @@ export default function AddMachineModal({ onClose }) {
         setSignInPage(null)
         setError(signInPage
           ? 'Cloud didn’t accept the new sign-in. Sign in again to get an install command.'
-          : 'Sign in to OpenRemote Cloud to get an install command.')
+          : 'Sign in to RMA Cloud to get an install command.')
       } else {
         setError(errorCopy(err))
       }
@@ -94,7 +94,7 @@ export default function AddMachineModal({ onClose }) {
       if (!url) throw consoleError('No Cloud sign-in link was returned.')
       setSignInPage({ url, opened: Boolean(started.opened), revision: started.sign_in_revision })
       if (!Number.isSafeInteger(started.sign_in_revision)) {
-        setError('Update or restart OpenRemote to finish adding a machine automatically.')
+        setError('Update or restart RMA to finish adding a machine automatically.')
       }
     } catch (err) {
       setError(errorCopy(err))

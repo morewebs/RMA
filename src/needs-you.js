@@ -1,7 +1,7 @@
 import { chatQuestion } from './chat-question.js'
 
 /// The name a title falls back to when the document carries none.
-export const BASE_TITLE = 'OpenRemote'
+export const BASE_TITLE = 'RMA'
 
 /// Whether one chat is waiting on a person.
 ///
@@ -77,7 +77,7 @@ export function needsYou(rows) {
 ///
 /// Two facts, not one: a chat whose harness is blocked on an answer is a
 /// different thing from a chat whose work moved while nobody was reading, and
-/// the title names both when both exist ("2 waiting, 3 unread - OpenRemote").
+/// the title names both when both exist ("2 waiting, 3 unread - RMA").
 /// A zero half is left out rather than printed, so the title never says "0".
 export function attentionTitle(base, waiting, unread, visible) {
   const title = String(base ?? '')

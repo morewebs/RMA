@@ -26,14 +26,14 @@ export default function WebTitleBar({
           aria-label={sidebarLabel} aria-expanded={sidebarOpen}>
           <List size={23} />
         </button>
-        <div className="web-tb-title">OpenRemote</div>
+        <div className="web-tb-title">RMA</div>
         {canBack && <button type="button" className="web-tb-toggle" onClick={onBack} aria-label="Back">
           <ArrowLeft size={21} />
         </button>}
         <button type="button" className="web-tb-toggle" onClick={onNewChat} aria-label="New chat">
           <Plus size={23} />
         </button>
-        <button type="button" className="web-tb-toggle" onClick={() => setAbout(true)} aria-label="About OpenRemote">
+        <button type="button" className="web-tb-toggle" onClick={() => setAbout(true)} aria-label="About RMA">
           <Info size={21} />
         </button>
         {about && <AboutModal onClose={() => setAbout(false)} daemonVersion={capabilities?.daemon ?? null} />}
@@ -75,13 +75,13 @@ export default function WebTitleBar({
         </button>
       </div>
       <div className="web-tb-title">
-        OpenRemote
+        RMA
         <button
           type="button"
           className="web-tb-info"
           onClick={() => setAbout(true)}
-          title="About OpenRemote"
-          aria-label="About OpenRemote"
+          title="About RMA"
+          aria-label="About RMA"
         >
           <Info size={14} weight="duotone" />
         </button>

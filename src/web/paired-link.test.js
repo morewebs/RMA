@@ -5,11 +5,11 @@ import { createPairedLink, pairingRoute } from './paired-link.js'
 test('QR room selects pairing without passing the invite secret into history', () => {
   const room = 'A'.repeat(22)
   const invite = 'A'.repeat(43)
-  const url = new URL(`https://openremote.moreweb.space/app/?pair=${room}#${invite}`)
+  const url = new URL(`https://rma.moreweb.space/app/?pair=${room}#${invite}`)
   let next
   assert.deepEqual(pairingRoute(url, { replaceState: (_a, _b, target) => { next = target } }), { room, invite })
   assert.equal(next, `/app/?pair=${room}`)
-  assert.equal(pairingRoute(new URL('https://openremote.moreweb.space/app/?code=oauth'), {}), null)
+  assert.equal(pairingRoute(new URL('https://rma.moreweb.space/app/?code=oauth'), {}), null)
 })
 
 test('the paired transport is bound to one machine, without account credentials', async () => {

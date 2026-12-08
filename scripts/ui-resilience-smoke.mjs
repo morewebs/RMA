@@ -264,7 +264,7 @@ try {
       await wait(`
         (() => {
           const ring = document.querySelector('#ui-recovery .boot-ring')
-          return ring?.getAttribute('aria-label') === 'Starting OpenRemote' &&
+          return ring?.getAttribute('aria-label') === 'Starting RMA' &&
             ring.offsetWidth === 32
         })()
       `, 'the startup fallback retains the regular loading indicator')

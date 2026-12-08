@@ -48,7 +48,7 @@ function byName(commands, name) {
   return (commands ?? []).find((c) => c.name === name || (c.aliases ?? []).includes(name)) ?? null
 }
 
-// The App's rows the console runs itself, shaped like OpenRemote's own
+// The App's rows the console runs itself, shaped like RMA's own
 // commands so the composer's send path takes them out of the message.
 // `arg` is the choice list the argument comes from, when it has one.
 export function consoleCommands(commands = []) {
@@ -74,7 +74,7 @@ export function consoleCommands(commands = []) {
 export function refusalFor(text, commands = []) {
   const lead = leadingCommand(text)
   if (!lead) return null
-  // OpenRemote runs /btw locally as a read-only side-chat drawer for every App.
+  // RMA runs /btw locally as a read-only side-chat drawer for every App.
   if (lead.name.toLowerCase() === 'btw') return null
   const row = byName(commands, lead.name)
   if (!row || row.route !== 'refuse') return null
@@ -90,13 +90,13 @@ const SOURCE_WORDS = {
 }
 
 // /help: every command the menu knows, grouped the way the menu badges
-// them, each with how it runs here. OpenRemote's own come first.
+// them, each with how it runs here. RMA's own come first.
 export function helpGroups({ own = [], commands = [] } = {}) {
   const groups = []
   if (own.length) {
     groups.push({
-      title: 'OpenRemote',
-      rows: own.map((c) => ({ name: `/${c.name}`, detail: c.description ?? '', how: 'Runs in OpenRemote' })),
+      title: 'RMA',
+      rows: own.map((c) => ({ name: `/${c.name}`, detail: c.description ?? '', how: 'Runs in RMA' })),
     })
   }
   const ownNames = new Set(own.map((c) => c.name))
@@ -123,7 +123,7 @@ export function helpGroups({ own = [], commands = [] } = {}) {
 
 export function howItRuns(c) {
   if (c.available === false) return c.why ?? 'Not available here'
-  if (c.route === 'console') return 'Runs in OpenRemote'
+  if (c.route === 'console') return 'Runs in RMA'
   if (c.route === 'refuse') return c.why ?? 'Only in the App\'s terminal'
   return 'Sent to the App'
 }
@@ -140,7 +140,7 @@ export function filterHelp(groups, query) {
     .filter((g) => g.rows.length)
 }
 
-// /status: what OpenRemote knows about this chat, as label and value rows.
+// /status: what RMA knows about this chat, as label and value rows.
 export function statusRows(chat, { app = null, permissionLabel = null, modelLabel = null, device = null } = {}) {
   const rows = [['App', app ?? chat?.harness ?? 'Unknown']]
   if (chat?.model) rows.push(['Model', modelLabel ?? chat.model])

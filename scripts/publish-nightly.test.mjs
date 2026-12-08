@@ -76,6 +76,12 @@ test('publishes a complete dated draft before advancing the feed without touchin
   const release = calls.indexOf(`release edit ${tag} --draft=false`)
   const advance = calls.findIndex((call) => call.startsWith(`api --method PUT ${repo}/contents/latest.json `))
   assert.ok(upload !== -1 && upload < release && release < advance, calls.join('\n'))
+  for (const suffix of ['Setup-x64.exe', 'x86_64.AppImage', 'universal.apk', 'arm64.apk', 'armv7.apk']) {
+    for (const prefix of ['OpenRemote', 'RMA']) {
+      const installer = calls.indexOf(`release upload ${tag} --clobber assets/${prefix}-Nightly-${suffix}`)
+      assert.ok(installer !== -1 && installer < release, calls.join('\n'))
+    }
+  }
   assert.ok(calls.some((call) => call.startsWith(`api --method POST ${repo}/git/refs `)))
   assert.ok(fields.includes('branch=nightly-feed'))
   assert.deepEqual(feed, { version, signature: 'rebuilt' })

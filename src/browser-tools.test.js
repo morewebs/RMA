@@ -1,4 +1,4 @@
-// How OpenRemote's browser tools read in a chat's cards and approvals.
+// How RMA's browser tools read in a chat's cards and approvals.
 
 import assert from 'node:assert/strict'
 import test from 'node:test'

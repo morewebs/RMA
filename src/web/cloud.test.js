@@ -51,8 +51,12 @@ test('an address a page supplies can never be plaintext or junk', () => {
 })
 
 test('the redirect is the registered page, or the loopback port it is served from', () => {
-  assert.equal(redirectFor({ protocol: 'https:', hostname: 'openremote.moreweb.space', origin: 'https://openremote.moreweb.space' }), APP_REDIRECT)
-  assert.equal(APP_REDIRECT, 'https://openremote.moreweb.space/app/')
+  assert.equal(redirectFor({ protocol: 'https:', hostname: 'rma.moreweb.space', origin: 'https://rma.moreweb.space' }), APP_REDIRECT)
+  assert.equal(APP_REDIRECT, 'https://rma.moreweb.space/app/')
+  assert.equal(
+    redirectFor({ hostname: 'openremote.moreweb.space', origin: 'https://openremote.moreweb.space' }),
+    'https://openremote.moreweb.space/app/',
+  )
   // A loopback server serves this page under the same `/app/` path the shipped
   // one lives at, so the sign-in comes back to the console and not to the
   // server's root, which has nothing there.

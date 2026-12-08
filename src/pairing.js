@@ -60,7 +60,7 @@ async function guestView(method, path) {
   const result = await call(method, path)
   if (!Array.isArray(result.phones) || typeof result.invite_active !== 'boolean'
     || typeof result.relay_online !== 'boolean') {
-    throw new Error('OpenRemote could not read its relay guest state. Make sure the app and daemon are up to date.')
+    throw new Error('RMA could not read its relay guest state. Make sure the app and daemon are up to date.')
   }
   return result
 }
@@ -71,7 +71,7 @@ export function pairingApi() {
     start: async () => {
       const result = await guestView('POST', '/pairing/workspace-code')
       if (typeof result.url !== 'string' || !Number.isFinite(result.expires_at)) {
-        throw new Error('OpenRemote could not read the new pairing code. Try again.')
+        throw new Error('RMA could not read the new pairing code. Try again.')
       }
       return result
     },

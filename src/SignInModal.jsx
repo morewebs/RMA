@@ -151,7 +151,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, deviceId = null, accountId 
       : stopped ? 'Sign-in stopped'
         : ended ? `Couldn't sign in to ${name}` : `Sign in to ${name}`
   const description = expired ? 'Start a new attempt to get a fresh link.'
-    : settled?.ok ? 'You can return to OpenRemote.'
+    : settled?.ok ? 'You can return to RMA.'
       : stopped ? 'You can start a new sign-in whenever you’re ready.'
         : ended ? (error || 'The App ended this attempt. Try again, or check the sign-in details.')
           : stopping ? 'Stopping this sign-in attempt.'

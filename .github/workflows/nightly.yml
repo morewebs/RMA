@@ -357,7 +357,7 @@ jobs:
             "$tools/apksigner" verify --verbose --print-certs "$APK"
             badging="$("$tools/aapt" dump badging "$APK")"
             grep -F "package: name='space.moreweb.openremote.nightly' versionCode='$version_code' versionName='$VERSION'" <<< "$badging"
-            grep -Fx "application-label:'OpenRemote Nightly'" <<< "$badging"
+            grep -Fx "application-label:'RMA Nightly'" <<< "$badging"
             grep -Fx "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'" <<< "$badging"
             abis="$(unzip -Z1 "$APK" | sed -n 's|^lib/\([^/]*\)/.*\.so$|\1|p' | sort -u)"
             case "$name" in

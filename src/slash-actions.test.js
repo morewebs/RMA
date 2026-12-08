@@ -49,7 +49,7 @@ test('a terminal-only command is refused with its reason, and the rest pass', ()
   assert.equal(refusalFor('just words', commands), null)
 })
 
-test("an App's console rows run as OpenRemote's own, under every name they answer to", () => {
+test("an App's console rows run as RMA's own, under every name they answer to", () => {
   const rows = consoleCommands(commands)
   assert.deepEqual(
     rows.map((r) => [r.name, r.action]),
@@ -106,10 +106,10 @@ test('/help groups every command by where it came from and says how it runs', ()
   const groups = helpGroups({ own: [{ name: 'model', description: 'Switch the model' }], commands })
   assert.deepEqual(
     groups.map((g) => g.title),
-    ['OpenRemote', 'Built in', 'Your commands', 'Skills', 'MCP prompts'],
+    ['RMA', 'Built in', 'Your commands', 'Skills', 'MCP prompts'],
   )
   const builtIn = groups.find((g) => g.title === 'Built in').rows
-  assert.equal(builtIn.find((r) => r.name === '/clear').how, 'Runs in OpenRemote')
+  assert.equal(builtIn.find((r) => r.name === '/clear').how, 'Runs in RMA')
   assert.equal(builtIn.find((r) => r.name === '/compact').how, 'Sent to the App')
   assert.equal(builtIn.find((r) => r.name === '/theme').disabled, true)
   assert.deepEqual(
@@ -118,7 +118,7 @@ test('/help groups every command by where it came from and says how it runs', ()
   )
 })
 
-test('/status reads what OpenRemote knows about the chat', () => {
+test('/status reads what RMA knows about the chat', () => {
   const rows = statusRows(
     { harness: 'codex', model: 'gpt-5', effort: 'high', fast: false, permissionMode: 'on-request', workspace: 'C:/w', status: 'idle', context: { used: 1200, window: 200000 }, costUsd: 0.5 },
     { app: 'Codex', permissionLabel: 'Ask' },

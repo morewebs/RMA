@@ -248,7 +248,7 @@ export default function TeamsView({ directory, email, signedIn, onAccount, onWor
         </header>
         {!signedIn ? (
           <section className="teams-empty">
-            <h2>Sign in to use Teams</h2><p>Use your own OpenRemote account to create a team or accept an invitation.</p>
+            <h2>Sign in to use Teams</h2><p>Use your own RMA account to create a team or accept an invitation.</p>
             {onAccount && <button type="button" className="pn-btn primary" onClick={onAccount}>Open Account</button>}
           </section>
         ) : !state ? (

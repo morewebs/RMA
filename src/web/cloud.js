@@ -18,8 +18,9 @@ export const PRODUCTION = {
 export const CLIENT_ID = 'openremote-desktop'
 
 /// Where the shipped web console lives, and where the browser comes back.
-export const APP_ORIGIN = 'https://openremote.moreweb.space'
+export const APP_ORIGIN = 'https://rma.moreweb.space'
 export const APP_REDIRECT = `${APP_ORIGIN}/app/`
+const LEGACY_APP_ORIGIN = 'https://openremote.moreweb.space'
 
 /// Whether an address is https, or http on this machine. A page may only
 /// narrow the gateway to a secure address (or to a loopback one for a local
@@ -75,7 +76,7 @@ export function redirectFor({ protocol = '', hostname = '', port = '', origin = 
     const host = hostname === 'localhost' ? 'localhost' : hostname
     return `http://${host}${port ? `:${port}` : ''}/app/`
   }
-  if (`${protocol}//${hostname}` === APP_ORIGIN) return APP_REDIRECT
+  if (origin === APP_ORIGIN || origin === LEGACY_APP_ORIGIN) return `${origin}/app/`
   return origin ? `${origin.replace(/\/+$/, '')}/` : APP_REDIRECT
 }
 

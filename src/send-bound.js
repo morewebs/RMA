@@ -46,12 +46,12 @@ export function wireBytes(text) {
 /// the limit, because "too long" without either number leaves the person
 /// guessing which half to cut.
 export function tooLongMessage(bytes) {
-  return `That message is ${megabytes(bytes)}. OpenRemote sends at most ${megabytes(MAX_MESSAGE_BYTES)} in one message. Split it, or attach it as a file.`
+  return `That message is ${megabytes(bytes)}. RMA sends at most ${megabytes(MAX_MESSAGE_BYTES)} in one message. Split it, or attach it as a file.`
 }
 
 /// What the client says when a body was refused before it could read a size
 /// from the answer: the same limit, without a number for this message.
-export const TOO_LONG_SENTENCE = `That message is too long. OpenRemote sends at most ${megabytes(MAX_MESSAGE_BYTES)} in one message. Split it, or attach it as a file.`
+export const TOO_LONG_SENTENCE = `That message is too long. RMA sends at most ${megabytes(MAX_MESSAGE_BYTES)} in one message. Split it, or attach it as a file.`
 
 /// Null while the message fits, the sentence when it does not. A composer
 /// disables its send control on this and shows the sentence above it.

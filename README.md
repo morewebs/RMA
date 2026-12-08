@@ -1,4 +1,4 @@
-# OpenRemote
+# RMA
 
 One window for your coding agents: run Claude Code, Codex, Grok Build and more
 side by side, approve what they do, and put routine work on a schedule.
@@ -8,25 +8,25 @@ your own computers, end to end encrypted.
 ## Install
 
 Grab the latest installer from
-[Releases](https://github.com/morewebs/OpenRemote/releases) (Windows 10+,
+[Releases](https://github.com/morewebs/RMA/releases) (Windows 10+,
 MSI or the NSIS setup exe). The installers are unsigned - SmartScreen
 will ask; choose More info > Run anyway.
 
 Or, from a terminal with Node 18.17 or newer:
 
 ```sh
-npm install -g @morewebs/openremote
-openremote
+npm install -g @morewebs/rma
+rma
 ```
 
-That installs a launcher, not the app. The first `openremote` downloads the
+That installs a launcher, not the app. The first `rma` downloads the
 portable build from the current release (about 28MB, into
 `%LOCALAPPDATA%\moreweb\openremote\<release>\`), checks it against the
 release's own checksums, and starts it; later runs use that copy and need no
-network, and `openremote --update` moves to a newer release. It is the same
+network, and `rma --update` moves to a newer release. It is the same
 binary the installer carries, under the same identity, so whichever way you
 install it you get the same chats, settings and paired phone. Windows x64
-only for now - `openremote --help` says so, and names the installer for
+only for now - `rma --help` says so, and names the installer for
 macOS and Linux. The package itself is [npm/](npm); `docs/release-channels.md`
 says how a release publishes it.
 
@@ -111,7 +111,7 @@ of them, end to end encrypted. moreweb's relay only ever forwards
 ciphertext and stores no chats.
 
 Add a Linux machine from Cloud > Machines > Add a machine: it gives you a
-one-time command that installs OpenRemote as a background service and
+one-time command that installs RMA as a background service and
 joins it to your Cloud. To try Cloud mode without moreweb, run the
 stand-in and point the daemon at it:
 
@@ -121,7 +121,7 @@ cd daemon && cargo run -p fake-cloud   # prints the OPENREMOTE_* exports
 
 ## License
 
-OpenRemote is licensed AGPL-3.0-only - see [LICENSE](LICENSE).
+RMA is licensed AGPL-3.0-only - see [LICENSE](LICENSE).
 
 ## Conventions
 
@@ -130,7 +130,7 @@ OpenRemote is licensed AGPL-3.0-only - see [LICENSE](LICENSE).
   one green.
 - `PickerMenu.jsx` is the one dropdown engine everywhere; modals all share the
   `dv-modal` family (Esc / backdrop / X to close).
-- Harness names and marks belong to their owners; OpenRemote is not
+- Harness names and marks belong to their owners; RMA is not
   affiliated with them.
 - Everything above is checked by the commands under Tests: if a claim here
   and a command's output disagree, the command is right.

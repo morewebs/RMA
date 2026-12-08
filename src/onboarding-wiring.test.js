@@ -57,7 +57,7 @@ test('the ready screen speaks from the rules, and the old screens still work', (
   assert.match(view, /ob-harness--quiet/)
   // The welcome, the quiet beat and the manual form are untouched.
   assert.match(view, /One window for all your coding agents/)
-  assert.match(view, /Getting OpenRemote ready/)
+  assert.match(view, /Getting RMA ready/)
   assert.match(view, /Connect by address/)
   assert.match(view, /onClick=\{onDismiss\}/)
 })

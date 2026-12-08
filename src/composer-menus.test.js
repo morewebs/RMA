@@ -29,7 +29,7 @@ test('the / and @ menus open at the start of a word, anywhere in the message', (
   assert.equal(menuAt('src/app.js', 10), null)
   assert.equal(menuAt('/usr/bin', 8), null)
   assert.equal(menuAt('me@example.com', 14), null)
-  // after an OpenRemote command that takes a choice, the choices open
+  // after an RMA command that takes a choice, the choices open
   assert.deepEqual(menuAt('/model ', 7), { kind: 'arg', command: 'model', arg: 'model', query: '', start: 7, end: 7 })
   assert.deepEqual(menuAt('/effort hi', 10), {
     kind: 'arg',
@@ -71,7 +71,7 @@ test('a message names the chats it points at by their ids', () => {
   assert.deepEqual(mentionedChats(text, keyed), ['3f2a9c1e-aaaa', '9b8c7d6e-bbbb'])
 })
 
-test("OpenRemote's commands run at send and leave the rest of the message", () => {
+test("RMA's commands run at send and leave the rest of the message", () => {
   assert.deepEqual(takeCommands('/model opus fix the bug'), {
     run: [{ name: 'model', arg: 'opus' }],
     text: 'fix the bug',
@@ -94,7 +94,7 @@ test("OpenRemote's commands run at send and leave the rest of the message", () =
   assert.deepEqual(takeCommands('/compact please'), { run: [], text: '/compact please' })
 })
 
-test('the / menu hides harness names OpenRemote takes over and dims what cannot run', () => {
+test('the / menu hides harness names RMA takes over and dims what cannot run', () => {
   const own = ownCommands({ inChat: true, cloud: false })
   assert.ok(!own.some((c) => c.name === 'sync'), 'no Cloud, no /sync')
   assert.ok(!ownCommands({ inChat: false, cloud: true }).some((c) => c.name === 'stop'))
@@ -109,7 +109,7 @@ test('the / menu hides harness names OpenRemote takes over and dims what cannot 
   const labels = items.map((i) => i.label)
   assert.ok(labels.includes('/compact'), 'an everyday command shows before typing')
   assert.equal(items.filter((i) => i.label === '/model').length, 1)
-  assert.equal(items.find((i) => i.label === '/model').group, 'OpenRemote')
+  assert.equal(items.find((i) => i.label === '/model').group, 'RMA')
   assert.ok(!labels.includes('/notes:jot'), 'skills wait for a search')
   assert.ok(items.at(-1).note, 'and the menu says how much a search finds')
   const jot = commandItems('jot', {

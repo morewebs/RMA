@@ -51,11 +51,11 @@ test("the cache is per tag under LOCALAPPDATA", windowsOnly, () => {
 
 test("the tag comes from the redirect, and a URL without one yields null", () => {
   assert.equal(
-    tagFromLatestUrl("https://github.com/morewebs/OpenRemote/releases/tag/v0.4.1"),
+    tagFromLatestUrl("https://github.com/morewebs/RMA/releases/tag/v0.4.1"),
     "v0.4.1",
   );
   assert.equal(
-    tagFromLatestUrl("https://github.com/morewebs/OpenRemote/releases/latest"),
+    tagFromLatestUrl("https://github.com/morewebs/RMA/releases/latest"),
     null,
   );
   assert.equal(tagFromLatestUrl("https://github.com/login?return_to=%2Fmorewebs"), null);
@@ -101,7 +101,7 @@ const NAMES = assetNamesFor("win32", "x64");
 
 function fakeRelease({ appBytes = "console-bytes", daemonBytes = "daemon-bytes", tag = "v9.9.9" } = {}) {
   const hash = (text) => createHash("sha256").update(text).digest("hex");
-  const base = `https://github.com/morewebs/OpenRemote/releases/download/${tag}`;
+  const base = `https://github.com/morewebs/RMA/releases/download/${tag}`;
   const wanted = {
     [`${base}/${NAMES.sums}`]: `${hash(appBytes)}  ${NAMES.app}\n${hash(daemonBytes)}  ${NAMES.daemon}\n`,
     [`${base}/${NAMES.app}`]: appBytes,
@@ -110,8 +110,8 @@ function fakeRelease({ appBytes = "console-bytes", daemonBytes = "daemon-bytes",
   const calls = [];
   const fetchImpl = async (url) => {
     calls.push(url);
-    if (url === "https://github.com/morewebs/OpenRemote/releases/latest") {
-      return { ok: true, url: `https://github.com/morewebs/OpenRemote/releases/tag/${tag}`, text: async () => "", arrayBuffer: async () => new ArrayBuffer(0) };
+    if (url === "https://github.com/morewebs/RMA/releases/latest") {
+      return { ok: true, url: `https://github.com/morewebs/RMA/releases/tag/${tag}`, text: async () => "", arrayBuffer: async () => new ArrayBuffer(0) };
     }
     if (!(url in wanted)) return { ok: false, status: 404, url, text: async () => "", arrayBuffer: async () => new ArrayBuffer(0) };
     return { ok: true, url, text: async () => wanted[url], arrayBuffer: async () => Buffer.from(wanted[url]) };
@@ -194,10 +194,10 @@ test("the first run fetches both halves, records their checksums and spawns", as
 test("a checksum that does not match never spawns and leaves nothing installed", async () => {
   const env = await sandbox();
   const hash = (text) => createHash("sha256").update(text).digest("hex");
-  const base = "https://github.com/morewebs/OpenRemote/releases/download/v9.9.9";
+  const base = "https://github.com/morewebs/RMA/releases/download/v9.9.9";
   const fetchImpl = async (url) => {
     if (url.endsWith("/releases/latest")) {
-      return { ok: true, url: "https://github.com/morewebs/OpenRemote/releases/tag/v9.9.9" };
+      return { ok: true, url: "https://github.com/morewebs/RMA/releases/tag/v9.9.9" };
     }
     if (url === `${base}/${NAMES.sums}`) {
       return { ok: true, text: async () => `${hash("something else")}  ${NAMES.app}\n${hash("x")}  ${NAMES.daemon}\n` };
@@ -251,7 +251,8 @@ test("the registry package and the app carry one version", async () => {
   // version the other does not carry is how a channel starts lying about
   // which build it installs.
   assert.equal(published.version, app.version);
-  assert.equal(published.bin.openremote, "bin/openremote.mjs");
+  assert.equal(published.name, "@morewebs/rma");
+  assert.equal(published.bin.rma, "bin/rma.mjs");
   assert.equal(published.private, undefined, "a private package cannot be published");
 });
 
@@ -393,7 +394,7 @@ test("a refused download leaves another run's partial file alone", async () => {
 
   const fetchImpl = async (url) => {
     if (url.endsWith("/releases/latest")) {
-      return { ok: true, url: "https://github.com/morewebs/OpenRemote/releases/tag/v9.9.9" };
+      return { ok: true, url: "https://github.com/morewebs/RMA/releases/tag/v9.9.9" };
     }
     return { ok: false, status: 404, url };
   };

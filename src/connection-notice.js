@@ -14,9 +14,9 @@
 // error has done so in its words; the note falls back to these when the
 // connection carries no words of its own.
 const STOPPED = 'It may have exited. Starting it again usually brings the lists back.'
-const STOPPED_MANUAL = 'It may have exited. Close OpenRemote and open it again.'
+const STOPPED_MANUAL = 'It may have exited. Close RMA and open it again.'
 const NEVER = 'It starts with the app and usually takes a moment. Starting it again is the quickest way in.'
-const NEVER_MANUAL = 'It starts with the app. Open OpenRemote again if it does not appear.'
+const NEVER_MANUAL = 'It starts with the app. Open RMA again if it does not appear.'
 
 /// The longest sentence the row will quote from the connection. A reason is
 /// shown rather than hidden, but a row is one line: it is capped, not cut
@@ -59,7 +59,7 @@ export function connectionNotice({
       : null
     return {
       title: 'Reconnecting to the background service',
-      note: detail ?? 'OpenRemote will reconnect when the service answers.',
+      note: detail ?? 'RMA will reconnect when the service answers.',
       action: detail && restartable ? 'restart' : null,
     }
   }
@@ -71,14 +71,14 @@ export function connectionNotice({
   if (everConnected) {
     return {
       tone: 'stopped',
-      title: "OpenRemote's background service stopped answering",
+      title: "RMA's background service stopped answering",
       note: detail ?? (restartable ? STOPPED : STOPPED_MANUAL),
       action: restartable ? 'restart' : null,
     }
   }
   return {
     tone: 'never',
-    title: "OpenRemote is not connected to its background service",
+    title: "RMA is not connected to its background service",
     note: detail ?? (restartable ? NEVER : NEVER_MANUAL),
     action: restartable ? 'restart' : null,
   }

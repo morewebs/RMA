@@ -35,7 +35,7 @@ export default function AndroidUpdateBadge({ version }) {
     setInstallNote(null)
     try {
       const result = await actions.install(state.update)
-      if (result.permissionRequired) setInstallNote('Allow OpenRemote Nightly to install apps, then tap Update again.')
+      if (result.permissionRequired) setInstallNote('Allow RMA Nightly to install apps, then tap Update again.')
     } catch (error) {
       setInstallNote(typeof error === 'string' ? error : 'Could not open the installer. Tap Update to retry.')
     } finally {
@@ -56,8 +56,8 @@ export default function AndroidUpdateBadge({ version }) {
         <button
           type="button"
           className="ab-update-badge ab-update-badge--available"
-          title={`Download OpenRemote ${state.update.version}. Android will ask you to install the APK.`}
-          aria-label={`Update to OpenRemote ${state.update.version}`}
+          title={`Download RMA ${state.update.version}. Android will ask you to install the APK.`}
+          aria-label={`Update to RMA ${state.update.version}`}
           disabled={installing}
           onClick={install}
         >

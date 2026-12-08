@@ -11,13 +11,13 @@ import {
   updateState,
 } from './updates.js'
 
-// Settings > This install: is there a newer OpenRemote, and should the app
+// Settings > This install: is there a newer RMA, and should the app
 // keep looking. Installing always waits for the user's click: the app stops
 // its daemon and restarts into the new version, so it never happens under
 // them.
 
 // Where a build without the updater sends people for a new version.
-const RELEASE_PAGE = 'https://github.com/morewebs/OpenRemote/releases/latest'
+const RELEASE_PAGE = 'https://github.com/morewebs/RMA/releases/latest'
 
 export default function UpdatesRow() {
   const s = useSyncExternalStore(subscribeUpdates, updateState)

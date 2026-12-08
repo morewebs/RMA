@@ -95,7 +95,7 @@ class Permissions(private val browser: Browser) {
         }
         if (usable.isEmpty()) {
           deny(ask)
-          done("the phone didn't allow OpenRemote to ${label(ask.kinds)}")
+          done("the phone didn't allow RMA to ${label(ask.kinds)}")
         } else {
           grant(ask, usable)
           done(null)

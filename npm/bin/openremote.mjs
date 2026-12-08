@@ -18,7 +18,7 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/p
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const REPO = "morewebs/OpenRemote";
+const REPO = "morewebs/RMA";
 const RELEASES = `https://github.com/${REPO}/releases`;
 const LATEST = `${RELEASES}/latest`;
 const INSTALLER = `${RELEASES}/latest/download/OpenRemote-Setup-x64.exe`;
@@ -35,9 +35,9 @@ const LOCAL_DAEMON = "openremote-daemon.exe";
 const STATE_FILE = "current.json";
 const DIR_RECORD = "checksums.json";
 
-const HELP = `openremote - the harness console for this computer
+const help = (command) => `${command} - the harness console for this computer
 
-usage: openremote [--update | --version | --where | --help] [-- <app args>]
+usage: ${command} [--update | --version | --where | --help] [-- <app args>]
 
   (no flag)   start the app, fetching this release once if it is not cached
   --update    fetch the newest release, then start it (starting what is
@@ -260,7 +260,7 @@ async function resolveLatest(fetchImpl) {
 }
 
 async function installRelease({ tag, env, names, fetchImpl, log }) {
-  log(`openremote: OpenRemote ${tag} is not on this machine yet, fetching it once (about 28MB)`);
+  log(`openremote: RMA ${tag} is not on this machine yet, fetching it once (about 28MB)`);
   let installed;
   try {
     installed = await install({ tag, dir: cacheDir(env, tag), names, fetchImpl, log });
@@ -356,12 +356,14 @@ export async function main(argv, options = {}) {
   const arch = options.arch ?? process.arch;
   const fetchImpl = options.fetchImpl ?? fetch;
   const spawnImpl = options.spawnImpl ?? spawn;
-  const log = options.log ?? ((line) => process.stdout.write(`${line}\n`));
-  const warn = options.warn ?? ((line) => process.stderr.write(`${line}\n`));
+  const command = options.command ?? "openremote";
+  const write = (stream) => (line) => stream.write(`${line.replace(/^openremote:/, `${command}:`)}\n`);
+  const log = options.log ?? write(process.stdout);
+  const warn = options.warn ?? write(process.stderr);
 
   const { mode, passthrough } = parseArgs(argv);
   if (mode === "help") {
-    log(HELP);
+    log(help(command));
     return 0;
   }
 
@@ -429,7 +431,7 @@ export async function main(argv, options = {}) {
     warn(`openremote: could not start ${installed.app}: ${failure.message}`);
     return 1;
   }
-  log(`openremote: starting OpenRemote ${tag}`);
+  log(`openremote: starting RMA ${tag}`);
   return 0;
 }
 

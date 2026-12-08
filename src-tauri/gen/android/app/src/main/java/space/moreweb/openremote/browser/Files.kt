@@ -202,7 +202,7 @@ class Files(private val browser: Browser) {
         if (body.length > MAX_FROM_PAGE * 4 / 3) throw IllegalArgumentException("that file is too large to save from here")
         val bytes = Base64.decode(body, Base64.DEFAULT)
         val saved = save(cleanName(name.ifBlank { "download" }), mime, bytes)
-          ?: throw IllegalStateException("the phone didn't let OpenRemote save to Downloads")
+          ?: throw IllegalStateException("the phone didn't let RMA save to Downloads")
         Pair(saved.toString(), null)
       } catch (e: Exception) {
         Pair(null, e.message ?: "that file couldn't be saved")

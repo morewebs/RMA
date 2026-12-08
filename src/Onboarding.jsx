@@ -127,7 +127,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
 
         {step === 'setup' && !manual && (
           <>
-            <h1 className="ob-title">Getting OpenRemote ready</h1>
+            <h1 className="ob-title">Getting RMA ready</h1>
             <p className="ob-sub">This only takes a moment.</p>
           </>
         )}
@@ -136,7 +136,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
           <>
             <h1 className="ob-title">Connect by address</h1>
             <p className="ob-sub">
-              OpenRemote&apos;s background service didn&apos;t answer. Close and reopen OpenRemote
+              RMA&apos;s background service didn&apos;t answer. Close and reopen RMA
               to try again. If you run the service yourself, enter the address it printed and
               the key from ~/.openremote/token.
             </p>
@@ -220,7 +220,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
               })}
             </div>
             <button className="ob-cta ob-cta--primary" onClick={onDone}>
-              Open OpenRemote
+              Open RMA
             </button>
           </>
         )}

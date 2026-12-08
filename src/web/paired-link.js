@@ -49,9 +49,9 @@ export function createPairedLink(room, {
     })
     if (!response.ok) {
       const message = response.status === 404
-        ? (keyId === 'invite' ? 'That code has expired, was already used, or came from an older version. Update OpenRemote on the computer and scan a new code.' : 'This phone no longer has access. Scan a new code.')
+        ? (keyId === 'invite' ? 'That code has expired, was already used, or came from an older version. Update RMA on the computer and scan a new code.' : 'This phone no longer has access. Scan a new code.')
         : response.status === 429 ? 'The connection is busy. Try again in a moment.'
-          : 'Could not reach the computer. Make sure OpenRemote is running and try again.'
+          : 'Could not reach the computer. Make sure RMA is running and try again.'
       throw Object.assign(new Error(message), { status: response.status })
     }
     const packet = await response.json()
@@ -69,7 +69,7 @@ export function createPairedLink(room, {
   }, signal)
   const validateWorkspace = (answer) => {
     if (answer.workspace !== true) {
-      throw new Error('Update OpenRemote on the computer and scan a new QR code to open the web console.')
+      throw new Error('Update RMA on the computer and scan a new QR code to open the web console.')
     }
     clockOffset = answer.server_time - Date.now()
     return { id: room, name: answer.computer.name, kind: 'machine', online: true }
@@ -78,7 +78,7 @@ export function createPairedLink(room, {
     get saved() { return Boolean(phone) },
     async connect(invite, name) {
       if (!invite) {
-        if (!phone) throw new Error('Scan a code from Mobile in OpenRemote to connect.')
+        if (!phone) throw new Error('Scan a code from Mobile in RMA to connect.')
         return validateWorkspace(await home(phone))
       }
       candidate ??= { id: crypto.randomUUID(), secret: encode(crypto.getRandomValues(new Uint8Array(32))) }

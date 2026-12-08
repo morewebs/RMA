@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { openExternal } from './platform.js'
 
-const site = 'https://openremote.moreweb.space'
+const site = 'https://rma.moreweb.space'
 
 const links = [
-  { id: 'cloud-privacy', path: '/privacy', title: 'Privacy policy', detail: 'How OpenRemote handles account and device data.' },
-  { id: 'cloud-terms', path: '/terms', title: 'Terms of service', detail: 'The terms for OpenRemote Cloud.' },
-  { id: 'cloud-account-deletion', path: '/delete-account', title: 'Request account deletion', detail: 'Ask BORATECH to delete your shared moreweb account, not just OpenRemote.' },
+  { id: 'cloud-privacy', path: '/privacy', title: 'Privacy policy', detail: 'How RMA handles account and device data.' },
+  { id: 'cloud-terms', path: '/terms', title: 'Terms of service', detail: 'The terms for RMA Cloud.' },
+  { id: 'cloud-account-deletion', path: '/delete-account', title: 'Request account deletion', detail: 'Ask BORATECH to delete your shared moreweb account, not just RMA.' },
 ]
 
 function LegalRow({ id, path, title, detail }) {

@@ -61,7 +61,7 @@ function phoneWords(cloud) {
     case 'signing_in':
       return {
         title: 'Finish signing in',
-        body: "moreweb's sign-in page is open. Authorize OpenRemote there and you'll come straight back here.",
+        body: "moreweb's sign-in page is open. Authorize RMA there and you'll come straight back here.",
       }
     case 'relink': {
       const reason = daemonReason(cloud)

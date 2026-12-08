@@ -868,6 +868,16 @@ jobs:
             OpenRemote-arm64.apk
             OpenRemote-armv7.apk
           )
+          # The branded download names are extra links to the exact same
+          # installers. Keep the legacy names for published URLs and feeds.
+          # Existing releases can be immutable; never add aliases to a rerun.
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            for name in "${NAMES[@]}"; do
+              if [ -s "assets/$name" ]; then
+                ln "assets/$name" "assets/RMA-${name#OpenRemote-}"
+              fi
+            done
+          fi
           assets=()
           while IFS= read -r file; do
             assets+=("$file")
@@ -999,7 +1009,7 @@ jobs:
             # The first publish for this tag: every channel name was just
             # found in this run, so the create cannot go live incomplete.
             gh release create "$TAG" "${assets[@]}" \
-              --title "OpenRemote ${TAG#v}" \
+              --title "RMA ${TAG#v}" \
               --notes-file "release-notes/${TAG}.md"
           fi
           echo "publish: ${TAG} is live"

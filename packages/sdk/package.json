@@ -1,7 +1,7 @@
 {
-  "name": "@morewebs/openremote-sdk",
+  "name": "@morewebs/rma-sdk",
   "version": "0.1.0",
-  "description": "Zero-dependency JavaScript and TypeScript SDK for the OpenRemote daemon HTTP and SSE API",
+  "description": "Zero-dependency JavaScript and TypeScript SDK for the RMA daemon HTTP and SSE API",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./index.mjs",

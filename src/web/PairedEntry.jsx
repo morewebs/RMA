@@ -47,13 +47,13 @@ export default function PairedEntry({ pairing }) {
           <div className="web-signin-door-wrap">
             <div className="web-signin-brand is-centered">
               <SplashMark className="web-signin-mark" />
-              <span>OpenRemote</span>
+              <span>RMA</span>
             </div>
             <section className="web-signin-door">
-              <h1>Connect to OpenRemote</h1>
+              <h1>Connect to RMA</h1>
               <p>{canConnect
                 ? 'Open this computer’s chats and Apps on your phone. No account needed.'
-                : 'Open Mobile in OpenRemote on your computer and scan a pairing code.'}</p>
+                : 'Open Mobile in RMA on your computer and scan a pairing code.'}</p>
               {error && <p className="web-signin-problem" role="alert">{error}</p>}
               {busy ? <LoadingStatus>Connecting to your computer...</LoadingStatus> : canConnect && (
                 <button type="button" className="web-signin-primary" onClick={connect}>{error ? 'Try again' : 'Connect phone'}</button>

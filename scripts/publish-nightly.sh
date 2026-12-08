@@ -50,11 +50,19 @@ upload_installers() {
   local tag=$1 name
   for name in "${installers[@]}"; do
     retry gh release upload "$tag" --clobber "assets/$name"
+    case "$name" in
+      *.exe|*.AppImage|*.apk)
+        # Dated manifests and older APKs still use the legacy asset name.
+        local alias="RMA-${name#OpenRemote-}"
+        ln "assets/$name" "assets/$alias"
+        retry gh release upload "$tag" --clobber "assets/$alias"
+        ;;
+    esac
   done
 }
 
 dated="nightly-$STAMP"
-title="OpenRemote nightly $VERSION"
+title="RMA nightly $VERSION"
 check_manifest() {
   node -e 'if (require("./latest.json").version !== process.env.VERSION) throw Error("Nightly manifest version mismatch")'
 }
@@ -79,7 +87,7 @@ branch=nightly-feed
 ref="refs/heads/$branch"
 publish_feed() {
   local existing feed_sha previous content
-  local -a old=()
+  local -a update_args=(--method PUT "$repo/contents/latest.json" -f branch="$branch")
   existing="$(gh api "$repo/git/matching-refs/heads/$branch" --jq '.[] | select(.ref == "refs/heads/nightly-feed") | .ref')" || return
   if [[ "$existing" != "$ref" ]]; then
     gh api --method POST "$repo/git/refs" -f ref="$ref" -f sha="$SHA" > /dev/null || return
@@ -92,12 +100,12 @@ publish_feed() {
       echo "Leaving current nightly feed in place: $previous"
       return 0
     fi
-    old=(-f sha="$feed_sha")
+    update_args+=(-f sha="$feed_sha")
   fi
   content="$(node -pe 'require("node:fs").readFileSync("latest.json").toString("base64")')" || return
-  gh api --method PUT "$repo/contents/latest.json" -f branch="$branch" \
+  gh api "${update_args[@]}" \
     -f message="Publish OpenRemote nightly $VERSION feed" -f content="$content" \
-    "${old[@]}" > /dev/null
+    > /dev/null
 }
 
 retry publish_feed

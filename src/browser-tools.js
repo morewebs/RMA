@@ -1,4 +1,4 @@
-// OpenRemote's browser tools as a chat's cards and approvals show them:
+// RMA's browser tools as a chat's cards and approvals show them:
 // "Browser · click", the element as the agent named it, the address, and
 // the one argument worth reading before saying yes (what it types, the
 // script it runs). Claude and Codex both name them mcp__openremote__browser_*.

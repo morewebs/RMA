@@ -42,7 +42,7 @@ function words(cloud, one) {
         name: 'Signing in',
         detail:
           one === 'phone'
-            ? "The sign-in page is open. Authorize OpenRemote and you'll come straight back here."
+            ? "The sign-in page is open. Authorize RMA and you'll come straight back here."
             : "moreweb's sign-in page is open in your browser. Come back once it says you're signed in.",
       }
     case 'connecting':

@@ -1,6 +1,6 @@
 {
-  "name": "OpenRemote",
-  "short_name": "OpenRemote",
+  "name": "RMA",
+  "short_name": "RMA",
   "description": "End-to-end encrypted console for your coding Apps.",
   "start_url": "./",
   "scope": "./",

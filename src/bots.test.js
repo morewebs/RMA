@@ -133,7 +133,7 @@ test('checkBotAccess fails closed, respects explicit deny over owner, and suppor
   const stranger = checkBotAccess(acl, { connector: 'github', requester_id: 'mallory' })
   assert.equal(stranger.decision, 'denied')
   assert.equal(stranger.reason, 'no_connector_rule')
-  assert.equal(stranger.owner_hint, 'Ask Alex to authorize you in OpenRemote')
+  assert.equal(stranger.owner_hint, 'Ask Alex to authorize you in RMA')
 
   // Rule with channel & wildcard event filter + explicit deny beating owner.
   const rule = {

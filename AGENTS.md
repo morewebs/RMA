@@ -248,7 +248,7 @@ an old process is still alive; find it before re-running).
   switched on. `docs/releasing-updates.md` is the switch-on runbook, and the
   path is not yet proven by a test release.
 - `npm/` is a second front door: a small launcher published to the registry as
-  `@morewebs/openremote`. It holds no build, it reads `releases/latest` at run
+  `@morewebs/rma`. It holds no build, it reads `releases/latest` at run
   time, fetches the portable Windows pair the Windows job stages beside the eight
   names above, verifies both against `SHA256SUMS-portable-windows-x64`, keeps them
   under the user's local app data and starts the console. So a launcher version

@@ -891,7 +891,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
     setSlashNote(copiedLine(copy))
   }
 
-  // An OpenRemote command from the composer, run here before the rest of
+  // An RMA command from the composer, run here before the rest of
   // the message goes: the same paths the pickers and buttons take.
   const runCommand = async ({ name: typed, action, arg }) => {
     // An App's own word for an action (/clear, /models, /thinking) runs the
@@ -946,7 +946,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
     }
   }
 
-  // The message as it goes: OpenRemote's commands run and leave it; what
+  // The message as it goes: RMA's commands run and leave it; what
   // remains goes to the harness with the chats it points at, its pictures,
   // and the picked elements' words. A message that can't carry what is
   // attached is refused before any command runs.

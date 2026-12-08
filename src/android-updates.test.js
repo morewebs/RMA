@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { checkAndroidUpdate, githubAndroidUpdates, playAndroidUpdates, openPlayStoreForUpdate } from './android-updates.js'
 
-const url = 'https://github.com/morewebs/OpenRemote/releases/download/v0.7.0/OpenRemote-universal.apk'
+const url = 'https://github.com/morewebs/RMA/releases/download/v0.7.0/OpenRemote-universal.apk'
 const release = (tag = 'v0.7.0') => ({ tag_name: tag, draft: false, prerelease: false, assets: [{ name: 'OpenRemote-universal.apk', state: 'uploaded', browser_download_url: url }] })
 const fetchRelease = (data) => async () => ({ ok: true, json: async () => data })
 
@@ -78,7 +78,7 @@ test('a failed or malformed check never claims the app is up to date', async () 
 test('the check passes cancellation to the public GitHub request', async () => {
   const signal = new AbortController().signal
   await checkAndroidUpdate('0.7.0', { signal, fetcher: async (endpoint, options) => {
-    assert.equal(endpoint, 'https://api.github.com/repos/morewebs/OpenRemote/releases/latest')
+    assert.equal(endpoint, 'https://api.github.com/repos/morewebs/RMA/releases/latest')
     assert.equal(options.signal, signal)
     assert.equal(options.credentials, 'omit')
     return { ok: true, json: async () => release() }

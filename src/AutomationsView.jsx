@@ -162,7 +162,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
         {automationsError && (
           <p className="am-alert" role="status">
             <WarningCircle size={16} aria-hidden="true" />
-            {automationsAnswered ? 'Could not refresh the rules. Showing the last available list.' : 'Could not load rules. OpenRemote will retry.'}
+            {automationsAnswered ? 'Could not refresh the rules. Showing the last available list.' : 'Could not load rules. RMA will retry.'}
           </p>
         )}
 

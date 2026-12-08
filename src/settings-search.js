@@ -51,7 +51,7 @@ const BLURBS = {
   startup: 'Controls what opens and what happens when you close the window.',
   keyboard: 'Keys for every action.',
   cloud: 'Your account and this device.',
-  harnesses: 'The apps OpenRemote can drive on this computer.',
+  harnesses: 'The apps RMA can drive on this computer.',
   agents: "What a chat's agent may do with other chats: workers, how many, on which apps.",
   'mcp-servers': 'Tools a chat can call.',
   plugins: "Each installed plugin's own settings. A secret stays with this computer.",
@@ -59,7 +59,7 @@ const BLURBS = {
   browser: 'How the built-in browser searches, what it keeps on this computer, and where to clear it.',
   archived: 'Chats hidden on this computer.',
   confirmations: 'Manage project folders and choose whether to confirm chat moves.',
-  'this-install': 'Your OpenRemote version and updates.',
+  'this-install': 'Your RMA version and updates.',
   diagnostics: 'Check your connection to the background service or reopen first-run setup.',
 }
 
@@ -84,14 +84,14 @@ const ROWS = [
   row('confirmations-move', 'confirmations', 'Ask before moving a chat', 'A move to another project asks first, with what changes.', ['move', 'project', 'confirm', 'dialog', "don't show", 'ask', 'folder', 'drag']),
 
   row('startup-reopen', 'startup', 'Reopen', 'The view you left, or always New chat.', ['startup', 'last view', 'new chat', 'boot']),
-  row('startup-launch', 'startup', 'Launch at login', 'Starts OpenRemote when you sign in to this computer.', ['autostart', 'boot', 'windows']),
-  row('startup-tray', 'startup', 'Keep running in the tray', 'Closing the window leaves OpenRemote running.', ['background', 'close', 'quit', 'tray']),
-  row('startup-above', 'startup', 'Keep above other windows', 'The window stays in front of other apps while OpenRemote is open.', ['always on top', 'topmost', 'above', 'front', 'z-order', 'window']),
+  row('startup-launch', 'startup', 'Launch at login', 'Starts RMA when you sign in to this computer.', ['autostart', 'boot', 'windows']),
+  row('startup-tray', 'startup', 'Keep running in the tray', 'Closing the window leaves RMA running.', ['background', 'close', 'quit', 'tray']),
+  row('startup-above', 'startup', 'Keep above other windows', 'The window stays in front of other apps while RMA is open.', ['always on top', 'topmost', 'above', 'front', 'z-order', 'window']),
 
   row('cloud-account', 'cloud', 'Account', "Your moreweb account and this device's place in it.", ['sign in', 'sign out', 'email', 'sync', 'device']),
-  row('cloud-privacy', 'cloud', 'Privacy policy', 'How OpenRemote handles account and device data.', ['privacy', 'personal data']),
-  row('cloud-terms', 'cloud', 'Terms of service', 'The terms for OpenRemote Cloud.', ['terms', 'legal']),
-  row('cloud-account-deletion', 'cloud', 'Request account deletion', 'Ask BORATECH to delete your shared moreweb account, not just OpenRemote.', ['delete account', 'erase data', 'remove account']),
+  row('cloud-privacy', 'cloud', 'Privacy policy', 'How RMA handles account and device data.', ['privacy', 'personal data']),
+  row('cloud-terms', 'cloud', 'Terms of service', 'The terms for RMA Cloud.', ['terms', 'legal']),
+  row('cloud-account-deletion', 'cloud', 'Request account deletion', 'Ask BORATECH to delete your shared moreweb account, not just RMA.', ['delete account', 'erase data', 'remove account']),
 
   row('keyboard-stale', 'keyboard', 'Saved shortcut for an action this build no longer has', 'A key saved for an action that is gone, and the button that clears it.', ['shortcut', 'stale', 'unused', 'clear', 'saved']),
   // The bar's one button, and the only control in the section that changes
@@ -102,12 +102,12 @@ const ROWS = [
   row('mcp-add', 'mcp-servers', 'Add an MCP server', 'Its launch command, as the machine would start it.', ['tool', 'add', 'command', 'server']),
   row('models-endpoint-add', 'models', 'Add a model endpoint', 'A base URL on this machine or network that lists models.', ['endpoint', 'gateway', 'custom', 'model', 'base url', 'relay', 'self-hosted']),
 
-  row('install-version', 'this-install', 'OpenRemote version', 'The build you are running.', ['about', 'build', 'release', 'update']),
+  row('install-version', 'this-install', 'RMA version', 'The build you are running.', ['about', 'build', 'release', 'update']),
   row('install-updates', 'this-install', 'Updates', 'Looks for a newer signed release, and installs it when you say so.', ['update', 'updates', 'upgrade', 'new version', 'release', 'check']),
   row('install-updates-play', 'this-install', 'Updates on Google Play', 'Google Play handles updates for this build.', ['update', 'upgrade', 'new version', 'check', 'play store']),
   row('install-updates-auto', 'this-install', 'Look for updates automatically', 'On launch and every 2 hours. Installing still waits for you.', ['update', 'updates', 'automatic', 'launch', 'check']),
   row('daemon-connection', 'diagnostics', 'Connection', 'The background service the chats run through.', ['connect', 'connection', 'token', 'local']),
-  row('daemon-connect', 'diagnostics', 'Connect by address', 'An OpenRemote service you run yourself, by its address and access key.', ['connect', 'address', 'token', 'manual', 'elsewhere']),
+  row('daemon-connect', 'diagnostics', 'Connect by address', 'An RMA service you run yourself, by its address and access key.', ['connect', 'address', 'token', 'manual', 'elsewhere']),
   row('daemon-chats', 'diagnostics', 'Chats on record', 'Chats survive a restart of the background service; stopped ones can resume.', ['sessions', 'record', 'history', 'resume']),
   row('daemon-address', 'diagnostics', 'Service address', 'The local address this window talks to.', ['url', 'port', 'data', 'folder', 'path']),
   row('daemon-restart', 'diagnostics', 'Restart the background service', 'Stops running chats and starts the service again.', ['stop', 'start', 'daemon']),

@@ -1,5 +1,5 @@
 // Plugins, in three tabs. Discover: every plugin the marketplaces offer.
-// Installed: the six harnesses OpenRemote drives, built in, and the
+// Installed: the six harnesses RMA drives, built in, and the
 // plugins the user installed - each with its runtime and the powers it
 // was given. Marketplaces: where Discover's plugins come from. MCP servers
 // set up by hand live in Settings, under MCP servers.

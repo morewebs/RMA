@@ -1,7 +1,7 @@
 {
-  "name": "openremote-ui-desktop",
+  "name": "rma-ui-desktop",
   "private": true,
-  "version": "0.6.10",
+  "version": "0.6.11",
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {

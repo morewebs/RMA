@@ -17,7 +17,7 @@ test('offline takes precedence over an empty or previously loaded App list', () 
     assert.equal(state.kind, 'offline')
     assert.equal(state.action, 'machine')
     assert.equal(state.title, 'Your computer is offline')
-    assert.match(state.detail, /OpenRemote/)
+    assert.match(state.detail, /RMA/)
   }
 })
 

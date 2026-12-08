@@ -8,7 +8,7 @@
   program through the daemon (`ui/request`: state, verify_start,
   verify_confirm, host_test, forget); an agent's tools can do none of this.
 
-  It runs in OpenRemote's sandboxed plugin frame: no network, no storage,
+  It runs in RMA's sandboxed plugin frame: no network, no storage,
   no inline handlers. Hosts are edited in Settings > Plugins > SSH.
 -->
 <html lang="en">
@@ -65,7 +65,7 @@
   // plugin's view requests, the page says so instead of failing quietly.
   async function ask(name, params = {}) {
     if (!or || typeof or.request !== 'function') {
-      throw new Error('This OpenRemote does not show a process plugin\'s pages yet. The SSH tools still work: set your hosts in Settings > Plugins > SSH, and verify a host\'s key by connecting to it once from your own terminal.')
+      throw new Error('This RMA does not show a process plugin\'s pages yet. The SSH tools still work: set your hosts in Settings > Plugins > SSH, and verify a host\'s key by connecting to it once from your own terminal.')
     }
     return or.request(name, params)
   }

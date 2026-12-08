@@ -11,7 +11,7 @@ class NightlyApkTest {
     val apk = NightlyApk.parse("0.6.8-nightly.202611301320")
     assertEquals(Instant.parse("2026-11-30T13:20:00Z").epochSecond / 60, apk.versionCode)
     assertEquals(
-      "https://github.com/morewebs/OpenRemote/releases/download/nightly-202611301320/OpenRemote-Nightly-universal.apk",
+      "https://github.com/morewebs/RMA/releases/download/nightly-202611301320/OpenRemote-Nightly-universal.apk",
       apk.url,
     )
     val after = NightlyApk.parse("0.6.8-nightly.202611301321")

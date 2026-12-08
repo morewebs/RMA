@@ -35,7 +35,7 @@ function versionParts(value, stable = false) {
 }
 
 export async function checkAndroidUpdate(currentVersion, { fetcher = globalThis.fetch, signal } = {}) {
-  const response = await fetcher('https://api.github.com/repos/morewebs/OpenRemote/releases/latest', {
+  const response = await fetcher('https://api.github.com/repos/morewebs/RMA/releases/latest', {
     headers: { Accept: 'application/vnd.github+json' },
     credentials: 'omit',
     cache: 'no-store',
@@ -51,7 +51,7 @@ export async function checkAndroidUpdate(currentVersion, { fetcher = globalThis.
   // Universal works for every APK flavor. Only this repository's exact
   // release asset may be opened, never a URL supplied in release notes.
   const asset = release.assets?.find((item) => item.name === 'OpenRemote-universal.apk' && item.state === 'uploaded')
-  const expected = `https://github.com/morewebs/OpenRemote/releases/download/${release.tag_name}/OpenRemote-universal.apk`
+  const expected = `https://github.com/morewebs/RMA/releases/download/${release.tag_name}/OpenRemote-universal.apk`
   if (asset?.browser_download_url !== expected) throw new Error('The Android update is not ready')
   return { version: release.tag_name.replace(/^v/, ''), url: expected }
 }

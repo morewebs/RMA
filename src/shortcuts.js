@@ -267,11 +267,11 @@ export function blocksWhileTyping(actionId) {
 /// runs where the user writes. Esc and the function keys are the exceptions
 /// the dispatcher already delivers while typing. The sentence names the field
 /// rather than the character, because some of these keys (Delete, Tab, Home)
-/// are never typed at all: the field takes them and OpenRemote does not.
+/// are never typed at all: the field takes them and RMA does not.
 export function captureRefusal(combo) {
-  if (!validCombo(combo)) return 'That is not a key combination OpenRemote can use.'
+  if (!validCombo(combo)) return 'That is not a key combination RMA can use.'
   if (firesWhileTyping(combo)) return null
-  return 'A key with no modifier goes to the field you are typing in, not to OpenRemote, so it cannot be a shortcut. Add Ctrl, Alt or a function key.'
+  return 'A key with no modifier goes to the field you are typing in, not to RMA, so it cannot be a shortcut. Add Ctrl, Alt or a function key.'
 }
 
 // The user's changes to the default map: { actionId: combo | null }, null

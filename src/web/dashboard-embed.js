@@ -1,4 +1,4 @@
-// The dashboard chooses the account; OpenRemote still receives its own OAuth
+// The dashboard chooses the account; RMA still receives its own OAuth
 // grant and checks the account at the issuer. No tokens cross the frame seam.
 export const DASHBOARD_ORIGIN = 'https://dash.moreweb.space'
 const READY = 'moreweb:openremote:ready'
@@ -66,7 +66,7 @@ export function dashboardPopup(state, win = window) {
     throw new Error('This browser cannot open the sign-in window. Open the console in a new tab instead.')
   }
   const popup = win.open('about:blank', '_blank', 'popup,width=560,height=760')
-  if (!popup) throw new Error('Allow pop-ups for OpenRemote, then try again.')
+  if (!popup) throw new Error('Allow pop-ups for RMA, then try again.')
   let channel
   try {
     popup.sessionStorage.setItem(POPUP_STATE, state)

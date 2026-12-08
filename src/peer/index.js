@@ -1,4 +1,4 @@
-// The whole browser side of OpenRemote's mesh, in one place: the device
+// The whole browser side of RMA's mesh, in one place: the device
 // identity, its registration, the relay socket, and the request front the
 // console can swap its `fetch` for.
 //
@@ -25,7 +25,7 @@ async function jsonRequest(url, token, method, body) {
   const answer = text ? JSON.parse(text) : null
   if (!response.ok) {
     const said = answer?.error ?? answer?.message ?? `HTTP ${response.status}`
-    throw new Error(`OpenRemote Cloud refused the request: ${said}`)
+    throw new Error(`RMA Cloud refused the request: ${said}`)
   }
   return answer
 }
@@ -59,7 +59,7 @@ export async function listDevices({ api, token }) {
 }
 
 /**
- * The browser as one of the user's OpenRemote devices.
+ * The browser as one of the user's RMA devices.
  *
  * `api` is the gateway's base (`https://api.moreweb.space`), `token` the
  * console's account token, `wasmUrl` where `openremote-webpeer.wasm` is served

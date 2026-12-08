@@ -1,6 +1,6 @@
 # Security policy
 
-OpenRemote runs AI coding agents with your permissions on your machine. That
+RMA runs AI coding agents with your permissions on your machine. That
 makes its own trust boundary worth attacking, and reports about it welcome.
 
 ## Supported versions
@@ -12,7 +12,7 @@ fix is to upgrade. The current line is 0.5.x (0.5.0 as this is written).
 
 Use GitHub's private advisory form:
 
-**https://github.com/morewebs/OpenRemote/security/advisories/new**
+**https://github.com/morewebs/RMA/security/advisories/new**
 
 That keeps the report private to you and the maintainer while it is being
 fixed. If the form is not available to you, message
@@ -25,7 +25,7 @@ someone else's machine is not.
 
 ## What to expect
 
-OpenRemote is maintained by one person. In practice:
+RMA is maintained by one person. In practice:
 
 - an acknowledgement within three working days;
 - an assessment - in scope or not, and why - within ten;
