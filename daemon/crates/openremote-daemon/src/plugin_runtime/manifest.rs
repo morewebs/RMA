@@ -519,11 +519,12 @@ fn check_tools(
 fn check_icon(icon: &Option<String>, what: &str) -> Result<(), PluginError> {
     if let Some(icon) = icon {
         let ok = icon.starts_with(|c: char| c.is_ascii_alphabetic())
+            && !icon.ends_with('-')
             && icon.len() <= 48
-            && icon.chars().all(|c| c.is_ascii_alphanumeric());
+            && icon.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
         if !ok {
             return Err(invalid(format!(
-                "{what}'s icon '{icon}' must be an icon's name, like Microphone"
+                "{what}'s icon '{icon}' must be an icon's name, like Microphone or magic-wand"
             )));
         }
     }
@@ -930,5 +931,41 @@ mod tests {
         let section = read_section(&raw, dir.path(), "p", PluginRuntime::Process).unwrap();
         assert!(section.entry.is_none());
         assert!(section.implied.is_empty());
+    }
+
+    #[test]
+    fn hyphenated_icons_and_setting_placeholders_round_trip() {
+        let dir = folder(&["main.js", "view.html"]);
+        let raw = json!({
+            "entry": "main.js",
+            "contributes": {
+                "composer_inputs": [{"id": "wand", "label": "Wand", "icon": "magic-wand"}],
+                "views": [{"id": "main", "title": "Main", "place": "sidebar", "icon": "note-pencil", "entry": "view.html"}],
+                "settings": [
+                    {"key": "base_url", "type": "string", "label": "Address", "placeholder": "http://127.0.0.1:8080/v1"}
+                ]
+            }
+        });
+        let section = read_section(&raw, dir.path(), "p", PluginRuntime::Js).unwrap();
+        assert_eq!(
+            section.contributes.composer_inputs[0].icon.as_deref(),
+            Some("magic-wand")
+        );
+        assert_eq!(
+            section.contributes.views[0].icon.as_deref(),
+            Some("note-pencil")
+        );
+        assert_eq!(
+            section.contributes.settings[0].placeholder.as_deref(),
+            Some("http://127.0.0.1:8080/v1")
+        );
+
+        let bad = json!({
+            "entry": "main.js",
+            "contributes": {
+                "composer_inputs": [{"id": "wand", "label": "Wand", "icon": "magic-"}]
+            }
+        });
+        assert!(read_section(&bad, dir.path(), "p", PluginRuntime::Js).is_err());
     }
 }

@@ -21,11 +21,14 @@ import { addAttachment } from './attachments.js'
 import {
   FRAME_SANDBOX,
   PAGE_RUNTIMES,
+  backgroundEntries,
+  backgroundKey,
   contributionsOf,
   displayName,
   frameAllow,
   frameDocument,
   frameOf,
+  inputPage,
   keyPassesUp,
   parseViewKey,
   ridesProject,
@@ -149,8 +152,13 @@ export function PluginProvider({ children }) {
   // off: a plugin is set up before it is turned on as often as after.
   const settingsPlugins = useMemo(() => allRecords.filter((r) => r.ui.settings.length > 0), [allRecords])
 
-  const backgroundIds = useMemo(
-    () => running.filter((r) => awake.has(r.plugin.id) && r.ui.inputs.length > 0).map((r) => r.plugin.id),
+  const backgroundFrames = useMemo(
+    () =>
+      running.flatMap((r) =>
+        backgroundEntries(r.ui)
+          .map((entry) => ({ key: backgroundKey(r.plugin.id, entry), pluginId: r.plugin.id, entry, record: r }))
+          .filter((item) => awake.has(item.key)),
+      ),
     [running, awake],
   )
 
@@ -158,6 +166,9 @@ export function PluginProvider({ children }) {
   // records), and so do its composer grants and button states.
   useEffect(() => {
     const live = new Set(running.map((r) => r.plugin.id))
+    const liveBg = new Set(
+      running.flatMap((r) => backgroundEntries(r.ui).map((entry) => backgroundKey(r.plugin.id, entry))),
+    )
     dropGrants(grantsRef.current, live)
     setInputStates((current) => {
       const keys = Object.keys(current).filter((k) => !live.has(k.slice(0, k.lastIndexOf('/'))))
@@ -167,7 +178,7 @@ export function PluginProvider({ children }) {
       return next
     })
     setAwake((current) => {
-      const kept = [...current].filter((id) => live.has(id))
+      const kept = [...current].filter((key) => liveBg.has(key))
       return kept.length === current.size ? current : new Set(kept)
     })
   }, [running])
@@ -195,13 +206,16 @@ export function PluginProvider({ children }) {
     else post(frame, { kind: 'event', type, detail })
   }
 
-  // Clicks wait for their plugin's hidden frame: it comes up on the first
-  // click and hears every click from then on.
+  // Clicks wait for their button's hidden frame: it comes up on the first
+  // click and hears every click for that entry page from then on.
   const deliverClicks = () => {
     const waiting = []
     for (const click of clicksRef.current) {
       const frame = [...framesRef.current.values()].find(
-        (f) => f.pluginId === click.pluginId && f.place.kind === 'background',
+        (f) =>
+          f.pluginId === click.pluginId &&
+          f.place.kind === 'background' &&
+          (f.place.entry ?? null) === (click.entry ?? null),
       )
       if (frame) postEvent(frame, 'composer.click', click.detail)
       else waiting.push(click)
@@ -216,9 +230,13 @@ export function PluginProvider({ children }) {
     // Its first click is already queued in this frame, so reuse that queue
     // rather than consuming the click into a record that is then discarded.
     const cached = frameCacheRef.current.get(win)
-    const frame = cached?.pluginId === pluginId && cached.place.kind === place.kind && cached.place.view === place.view
-      ? cached
-      : { win, el: iframe, pluginId, place, booted: false, queue: [] }
+    const frame =
+      cached?.pluginId === pluginId &&
+      cached.place.kind === place.kind &&
+      cached.place.view === place.view &&
+      (cached.place.entry ?? null) === (place.entry ?? null)
+        ? cached
+        : { win, el: iframe, pluginId, place, booted: false, queue: [] }
     frameCacheRef.current.set(win, frame)
     framesRef.current.set(win, frame)
     if (place.kind === 'background') deliverClicks()
@@ -258,7 +276,7 @@ export function PluginProvider({ children }) {
     const entry =
       frame.place.kind === 'view'
         ? record.ui.views.find((v) => v.id === frame.place.view)?.entry
-        : record.ui.inputs[0]?.entry ?? record.ui.entry
+        : frame.place.entry ?? record.ui.inputs[0]?.entry ?? record.ui.entry
     post(frame, {
       kind: 'boot',
       plugin: {
@@ -381,8 +399,10 @@ export function PluginProvider({ children }) {
   // plugin write in that composer.
   const clickInput = useCallback((pluginId, inputId, handle) => {
     grantClick(grantsRef.current, pluginId, handle, inputId)
-    clicksRef.current.push({ pluginId, detail: { input: inputId, composer: handle } })
-    setAwake((current) => (current.has(pluginId) ? current : new Set([...current, pluginId])))
+    const entry = inputPage(live.current.records.get(pluginId)?.ui, inputId)
+    const bgKey = backgroundKey(pluginId, entry)
+    clicksRef.current.push({ pluginId, entry, detail: { input: inputId, composer: handle } })
+    setAwake((current) => (current.has(bgKey) ? current : new Set([...current, bgKey])))
     deliverClicks()
     // deliverClicks reads refs only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -469,17 +489,14 @@ export function PluginProvider({ children }) {
       {/* Hidden frames: the pages of plugins that add composer buttons, up
           from their first click. */}
       <div className="plg-hidden" aria-hidden="true">
-        {backgroundIds.map((id) => {
-          const record = records.get(id)
-          return (
-            <PluginFrame
-              key={`${id}|${record?.plugin.updated_at ?? ''}`}
-              pluginId={id}
-              place={BACKGROUND}
-              title={`${record?.name ?? id} (background)`}
-            />
-          )
-        })}
+        {backgroundFrames.map(({ key, pluginId, entry, record }) => (
+          <PluginFrame
+            key={`${key}|${record?.plugin.updated_at ?? ''}`}
+            pluginId={pluginId}
+            place={{ ...BACKGROUND, entry }}
+            title={`${record?.name ?? pluginId} (background)`}
+          />
+        ))}
       </div>
       {toasts.length > 0 && (
         <div className="plg-toasts" role="status" aria-live="polite">
@@ -520,6 +537,7 @@ export function PluginFrame({ pluginId, place, title, className = 'plg-frame' })
       pluginId={pluginId}
       kind={place.kind}
       view={place.view ?? null}
+      entry={place.entry ?? null}
       allow={frameAllow(record.plugin.powers)}
       title={title}
       className={className}
@@ -529,13 +547,13 @@ export function PluginFrame({ pluginId, place, title, className = 'plg-frame' })
 
 // The frame itself, noted with the host before its page can speak: a
 // layout effect runs before the browser gets a turn to load the frame.
-function FrameElement({ host, pluginId, kind, view, allow, title, className }) {
+function FrameElement({ host, pluginId, kind, view, entry, allow, title, className }) {
   const ref = useRef(null)
   const { registerFrame } = host
   useLayoutEffect(() => {
     if (!ref.current) return undefined
-    return registerFrame(ref.current, { pluginId, place: { kind, view } })
-  }, [registerFrame, pluginId, kind, view])
+    return registerFrame(ref.current, { pluginId, place: { kind, view, entry } })
+  }, [registerFrame, pluginId, kind, view, entry])
   return (
     <iframe
       ref={ref}

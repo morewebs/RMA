@@ -482,6 +482,7 @@ mod tests {
             kind,
             label: key.into(),
             help: None,
+            placeholder: None,
             default: None,
             options: Vec::new(),
             min: None,

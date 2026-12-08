@@ -237,6 +237,12 @@ Tools a chat's agent can call. Process and wasm plugins.
   read-only hint; it never skips the chat's own approval.
 - `timeout_secs`: 1 to 600; 120 when left out.
 
+At install review, a plugin may declare at most **16 agent tools**, each
+`description` at most **1,024 characters**, and each `input_schema` at most
+**4,096 bytes**. When a chat's combined plugin tool schemas exceed 12 KiB,
+OpenRemote compacts tool definitions behind `plugin_tool_info` (see
+[../prompt-budget.md](../prompt-budget.md)).
+
 Tools are listed from the install record, so listing them starts nothing;
 a process plugin starts at its first call. Every chat on the machine gets
 a Global or Machine plugin's tools; a chat in a project gets that
@@ -255,8 +261,8 @@ through `openremote.program.request`).
 
 - `id`: lowercase letters, digits and dashes.
 - `label`: up to 40 characters.
-- `icon`: one of the app's icon names, in letters only (`microphone`,
-  `Microphone`); see [js-api.md](js-api.md) for the set.
+- `icon`: one of the app's icon names, in letters, digits and optional dashes (`microphone`,
+  `Microphone`, `magic-wand`); see [js-api.md](js-api.md) for the set.
 - `entry`: the page, a path inside the plugin. A js plugin may leave it
   out: its own entry answers its buttons. A process plugin names one for
   each button (its own entry is its program).
@@ -297,7 +303,7 @@ Values the user sets for the plugin, under Settings > Plugins.
 
 - `key`: lowercase letters, digits and underscores.
 - `type`: `string`, `secret`, `boolean`, `number` or `enum`.
-- `label` and `help`: what the user reads.
+- `label`, `help` and optional `placeholder`: what the user reads (`placeholder` shows when a text or number field has no default).
 - `default`: must fit the type; a secret has none. A text or number
   field shows the default as its placeholder and holds only what the user
   typed; its **Use default** button saves the default as the user's own

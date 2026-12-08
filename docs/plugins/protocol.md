@@ -286,7 +286,12 @@ The input:
   "tool": "slugify",
   "arguments": {"text": "Hello, World"},
   "settings": {"separator": "-"},
-  "chat": {"id": "2320d324-...", "workspace": "/home/me/code/site"}
+  "chat": {
+    "id": "2320d324-...",
+    "workspace": "/home/me/code/site",
+    "harness": "claude",
+    "model": "claude-opus-5-5"
+  }
 }
 ```
 

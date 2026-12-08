@@ -171,6 +171,32 @@ export function contributionsOf(plugin) {
   return { entry, inputs, views, settings: readSettings(contributes.settings) }
 }
 
+// Which page runs a clicked composer button: the button's own entry when it
+// names one, else the plugin's top-level page.
+export function inputPage(ui, inputId) {
+  const found = ui?.inputs?.find((i) => i.id === inputId)
+  return found?.entry ?? ui?.entry ?? null
+}
+
+// Unique key for a plugin's background frame (one frame per distinct entry
+// page its composer buttons use).
+export function backgroundKey(pluginId, entry) {
+  return `${pluginId}\0${entry ?? ''}`
+}
+
+// The distinct background entry pages a plugin's composer buttons need.
+export function backgroundEntries(ui) {
+  const seen = new Set()
+  const out = []
+  for (const input of ui?.inputs ?? []) {
+    const page = input.entry ?? ui?.entry ?? null
+    if (!page || seen.has(page)) continue
+    seen.add(page)
+    out.push(page)
+  }
+  return out
+}
+
 // Whether a plugin is for chats of `projectId` (null: no project): a Global
 // or Machine plugin is for every chat, a project's plugin only for that
 // project's - the daemon's own rule (scope::rides).

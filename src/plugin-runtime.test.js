@@ -365,3 +365,23 @@ test('the front project: a plugin view is its own plugin\'s, a chat is its folde
   assert.equal(frontProject(null, { sessions, projects, viewInfo }), null)
   assert.equal(frontProject('settings'), null)
 })
+
+test('multi-button composer inputs resolve distinct entry pages and deduplicate shared ones', async () => {
+  const { backgroundEntries, backgroundKey, contributionsOf, inputPage } = await import('./plugin-runtime.js')
+  const ui = contributionsOf({
+    runtime: 'process',
+    contributes: {
+      composer_inputs: [
+        { id: 'one', label: 'One', icon: 'magic-wand', entry: 'ui/one.js' },
+        { id: 'two', label: 'Two', icon: 'sparkle', entry: 'ui/two.js' },
+        { id: 'three', label: 'Three', icon: 'code', entry: 'ui/one.js' },
+      ],
+    },
+  })
+  assert.equal(ui.inputs[0].icon, 'magicwand')
+  assert.deepEqual(backgroundEntries(ui), ['ui/one.js', 'ui/two.js'])
+  assert.equal(inputPage(ui, 'one'), 'ui/one.js')
+  assert.equal(inputPage(ui, 'two'), 'ui/two.js')
+  assert.equal(inputPage(ui, 'three'), 'ui/one.js')
+  assert.notEqual(backgroundKey('p@local', 'ui/one.js'), backgroundKey('p@local', 'ui/two.js'))
+})

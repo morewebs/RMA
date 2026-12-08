@@ -175,6 +175,7 @@ mod tests {
             kind,
             label: key.to_uppercase(),
             help: None,
+            placeholder: None,
             default: None,
             options: Vec::new(),
             min: None,

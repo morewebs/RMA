@@ -66,7 +66,21 @@ pub fn spec_json() -> Value {
     })
 }
 
+fn merge_objects(parts: Vec<Value>) -> Value {
+    let mut map = serde_json::Map::new();
+    for part in parts {
+        if let Value::Object(entries) = part {
+            map.extend(entries);
+        }
+    }
+    Value::Object(map)
+}
+
 fn schemas() -> Value {
+    merge_objects(vec![core_schemas(), extension_schemas()])
+}
+
+fn core_schemas() -> Value {
     json!({
         "ErrorResponse": {
             "type": "object",
@@ -247,7 +261,12 @@ fn schemas() -> Value {
                 "marketplace": { "type": "string" },
                 "enabled": { "type": "boolean" }
             }
-        },
+        }
+    })
+}
+
+fn extension_schemas() -> Value {
+    json!({
         "AutomationRule": {
             "type": "object",
             "required": ["id", "name", "enabled"],
@@ -280,6 +299,16 @@ fn schemas() -> Value {
                 "enabled": { "type": "boolean" }
             }
         },
+        "BotListResponse": {
+            "type": "object",
+            "required": ["bots"],
+            "properties": {
+                "bots": {
+                    "type": "array",
+                    "items": { "$ref": "#/components/schemas/BotSummary" }
+                }
+            }
+        },
         "BotTemplate": {
             "type": "object",
             "required": ["id", "name", "description"],
@@ -288,6 +317,65 @@ fn schemas() -> Value {
                 "name": { "type": "string" },
                 "description": { "type": "string" },
                 "category": { "type": "string" }
+            }
+        },
+        "BotTemplateListResponse": {
+            "type": "object",
+            "required": ["templates"],
+            "properties": {
+                "templates": {
+                    "type": "array",
+                    "items": { "$ref": "#/components/schemas/BotTemplate" }
+                }
+            }
+        },
+        "MarketplaceSummary": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+                "name": { "type": "string" },
+                "enabled": { "type": "boolean" },
+                "source": { "type": "string" }
+            }
+        },
+        "McpServer": {
+            "type": "object",
+            "required": ["id", "name"],
+            "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "enabled": { "type": "boolean" }
+            }
+        },
+        "Project": {
+            "type": "object",
+            "required": ["id", "name"],
+            "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "folders": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                }
+            }
+        },
+        "SkillEntry": {
+            "type": "object",
+            "required": ["name", "enabled"],
+            "properties": {
+                "name": { "type": "string" },
+                "description": { "type": ["string", "null"] },
+                "enabled": { "type": "boolean" }
+            }
+        },
+        "ModelEndpoint": {
+            "type": "object",
+            "required": ["id", "name", "base_url"],
+            "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "base_url": { "type": "string" },
+                "enabled": { "type": "boolean" }
             }
         },
         "GuestPairingView": {
@@ -387,6 +475,14 @@ fn array_of(name: &str) -> Value {
 }
 
 fn paths() -> Value {
+    merge_objects(vec![
+        session_paths(),
+        extension_paths(),
+        automation_and_bot_paths(),
+    ])
+}
+
+fn session_paths() -> Value {
     json!({
         "/healthz": {
             "get": {
@@ -402,9 +498,18 @@ fn paths() -> Value {
             "get": {
                 "operationId": "getOpenApiSpec",
                 "summary": "Return this OpenAPI 3.1.0 document",
-                "security": [],
                 "responses": {
                     "200": json_response("OpenAPI 3.1.0 specification", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/receipts/{request_id}": {
+            "parameters": [path_id_param("request_id", "Idempotency request identifier")],
+            "get": {
+                "operationId": "getReceipt",
+                "summary": "Fetch idempotency status for an earlier mutating request",
+                "responses": {
+                    "200": json_response("Request receipt", ref_schema("Receipt"))
                 }
             }
         },
@@ -463,6 +568,68 @@ fn paths() -> Value {
                 "responses": {
                     "200": json_response("Prompt accepted", ref_schema("Receipt")),
                     "409": json_response("Turn already active", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/sessions/{id}/queue": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "post": {
+                "operationId": "queuePrompt",
+                "summary": "Queue a follow-up prompt to run after the active turn",
+                "requestBody": json_body("#/components/schemas/PromptRequest"),
+                "responses": {
+                    "200": json_response("Prompt queued", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/sessions/{id}/steer": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "post": {
+                "operationId": "steerSession",
+                "summary": "Send a mid-turn steering prompt to a chat",
+                "requestBody": json_body("#/components/schemas/PromptRequest"),
+                "responses": {
+                    "200": json_response("Steer accepted", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/sessions/{id}/settings": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "post": {
+                "operationId": "updateSessionSettings",
+                "summary": "Change model, effort, fast mode, or permission mode on a chat",
+                "responses": {
+                    "200": json_response("Updated chat", ref_schema("Session"))
+                }
+            }
+        },
+        "/sessions/{id}/title": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "post": {
+                "operationId": "renameSession",
+                "summary": "Rename a chat",
+                "responses": {
+                    "200": json_response("Renamed chat", ref_schema("Session"))
+                }
+            }
+        },
+        "/sessions/{id}/decisions": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "get": {
+                "operationId": "listSessionDecisions",
+                "summary": "List pending approval or question decisions for a chat",
+                "responses": {
+                    "200": json_response("Pending decisions", json!({ "type": "array", "items": { "type": "object" } }))
+                }
+            }
+        },
+        "/decisions/{id}/answer": {
+            "parameters": [path_id_param("id", "Decision UUID")],
+            "post": {
+                "operationId": "answerDecision",
+                "summary": "Answer a pending approval or question decision",
+                "responses": {
+                    "200": json_response("Decision answered", json!({ "type": "object" }))
                 }
             }
         },
@@ -583,15 +750,6 @@ fn paths() -> Value {
                 }
             }
         },
-        "/harnesses": {
-            "get": {
-                "operationId": "listHarnesses",
-                "summary": "List available Apps (native, plugin, and ACP)",
-                "responses": {
-                    "200": json_response("Probed Apps", array_of("Harness"))
-                }
-            }
-        },
         "/harnesses/{id}/models": {
             "parameters": [path_id_param("id", "App id")],
             "get": {
@@ -599,6 +757,16 @@ fn paths() -> Value {
                 "summary": "List models advertised by an App in its own vocabulary",
                 "responses": {
                     "200": json_response("Model catalog", json!({ "type": "array", "items": { "type": "object" } }))
+                }
+            }
+        },
+        "/harnesses/{id}/catalog/refresh": {
+            "parameters": [path_id_param("id", "App id")],
+            "post": {
+                "operationId": "refreshHarnessCatalog",
+                "summary": "Re-probe a plugin harness's model catalog",
+                "responses": {
+                    "200": json_response("Refreshed model catalog", json!({ "type": "object" }))
                 }
             }
         },
@@ -635,7 +803,12 @@ fn paths() -> Value {
                     "200": json_response("Removed", json!({ "type": "object" }))
                 }
             }
-        },
+        }
+    })
+}
+
+fn extension_paths() -> Value {
+    json!({
         "/plugins": {
             "get": {
                 "operationId": "listPlugins",
@@ -645,12 +818,191 @@ fn paths() -> Value {
                 }
             }
         },
+        "/plugins/stage": {
+            "post": {
+                "operationId": "stagePlugin",
+                "summary": "Stage a plugin from a local folder, git repo, archive, or marketplace for review",
+                "responses": {
+                    "200": json_response("Staged plugin manifest and powers", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/plugins/stage/{id}/install": {
+            "parameters": [path_id_param("id", "Staging UUID")],
+            "post": {
+                "operationId": "installStagedPlugin",
+                "summary": "Approve and install a staged plugin into a chosen scope",
+                "responses": {
+                    "200": json_response("Installed plugin record", ref_schema("InstalledPlugin"))
+                }
+            }
+        },
+        "/plugins/stage/{id}/cancel": {
+            "parameters": [path_id_param("id", "Staging UUID")],
+            "post": {
+                "operationId": "cancelStagedPlugin",
+                "summary": "Discard a staged plugin review",
+                "responses": {
+                    "200": json_response("Cancelled", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/plugins/{id}/enabled": {
+            "parameters": [path_id_param("id", "Plugin id")],
+            "post": {
+                "operationId": "setPluginEnabled",
+                "summary": "Enable or disable an installed plugin",
+                "responses": {
+                    "200": json_response("Updated plugin", ref_schema("InstalledPlugin"))
+                }
+            }
+        },
+        "/plugins/{id}/remove": {
+            "parameters": [path_id_param("id", "Plugin id")],
+            "post": {
+                "operationId": "removePlugin",
+                "summary": "Remove an installed plugin",
+                "responses": {
+                    "200": json_response("Removed", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/plugins/{id}/settings": {
+            "parameters": [path_id_param("id", "Plugin id")],
+            "get": {
+                "operationId": "getPluginSettings",
+                "summary": "Read non-secret values and secret presence flags for a plugin",
+                "responses": {
+                    "200": json_response("Plugin settings view", json!({ "type": "object" }))
+                }
+            },
+            "post": {
+                "operationId": "savePluginSettings",
+                "summary": "Save setting values and write-only secrets for a plugin",
+                "responses": {
+                    "200": json_response("Updated plugin settings view", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/plugins/{id}/request": {
+            "parameters": [path_id_param("id", "Plugin id")],
+            "post": {
+                "operationId": "pluginProgramRequest",
+                "summary": "Send a ui/request RPC to a process plugin's program",
+                "responses": {
+                    "200": json_response("Program response", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/marketplaces": {
+            "get": {
+                "operationId": "listMarketplaces",
+                "summary": "List configured plugin marketplaces",
+                "responses": {
+                    "200": json_response("Marketplaces", array_of("MarketplaceSummary"))
+                }
+            },
+            "post": {
+                "operationId": "addMarketplace",
+                "summary": "Register a plugin marketplace repository or URL",
+                "responses": {
+                    "200": json_response("Added marketplace", ref_schema("MarketplaceSummary"))
+                }
+            }
+        },
+        "/marketplaces/catalog": {
+            "get": {
+                "operationId": "getMarketplaceCatalog",
+                "summary": "Fetch the merged catalog from all enabled marketplaces",
+                "responses": {
+                    "200": json_response("Discoverable plugins", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/mcp-servers": {
+            "get": {
+                "operationId": "listMcpServers",
+                "summary": "List configured external MCP servers",
+                "responses": {
+                    "200": json_response("MCP servers", array_of("McpServer"))
+                }
+            },
+            "post": {
+                "operationId": "addMcpServer",
+                "summary": "Register an external MCP server",
+                "responses": {
+                    "200": json_response("Created MCP server", ref_schema("McpServer"))
+                }
+            }
+        },
+        "/projects": {
+            "get": {
+                "operationId": "listProjects",
+                "summary": "List registered local projects",
+                "responses": {
+                    "200": json_response("Projects", array_of("Project"))
+                }
+            },
+            "post": {
+                "operationId": "createProject",
+                "summary": "Register a local project folder",
+                "responses": {
+                    "200": json_response("Created project", ref_schema("Project"))
+                }
+            }
+        },
+        "/skills": {
+            "get": {
+                "operationId": "listSkills",
+                "summary": "List discovered SKILL.md agent skills and enabled flags",
+                "responses": {
+                    "200": json_response("Discovered skills", array_of("SkillEntry"))
+                }
+            }
+        },
+        "/skills/toggle": {
+            "post": {
+                "operationId": "toggleSkill",
+                "summary": "Enable or disable a discovered agent skill",
+                "responses": {
+                    "200": json_response("Updated skill state", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/model-endpoints": {
+            "get": {
+                "operationId": "listModelEndpoints",
+                "summary": "List configured custom OpenAI-compatible model endpoints",
+                "responses": {
+                    "200": json_response("Model endpoints", array_of("ModelEndpoint"))
+                }
+            },
+            "post": {
+                "operationId": "createModelEndpoint",
+                "summary": "Register a custom model endpoint",
+                "responses": {
+                    "200": json_response("Created model endpoint", ref_schema("ModelEndpoint"))
+                }
+            }
+        }
+    })
+}
+
+fn automation_and_bot_paths() -> Value {
+    json!({
         "/automations": {
             "get": {
                 "operationId": "listAutomations",
                 "summary": "List configured automation rules",
                 "responses": {
                     "200": json_response("Automation rules", array_of("AutomationRule"))
+                }
+            },
+            "post": {
+                "operationId": "createAutomation",
+                "summary": "Create a scheduled or webhook-backed automation rule",
+                "responses": {
+                    "200": json_response("Created rule", ref_schema("AutomationRule"))
                 }
             }
         },
@@ -681,14 +1033,14 @@ fn paths() -> Value {
                 "operationId": "listBots",
                 "summary": "List configured local bots",
                 "responses": {
-                    "200": json_response("Bots", array_of("BotSummary"))
+                    "200": json_response("Bots", ref_schema("BotListResponse"))
                 }
             },
             "post": {
                 "operationId": "createBot",
                 "summary": "Create a new persistent bot",
                 "responses": {
-                    "200": json_response("Created bot", ref_schema("BotSummary"))
+                    "200": json_response("Created bot", json!({ "type": "object" }))
                 }
             }
         },
@@ -697,7 +1049,85 @@ fn paths() -> Value {
                 "operationId": "listBotTemplates",
                 "summary": "List curated starter bot templates",
                 "responses": {
-                    "200": json_response("Bot starter templates", array_of("BotTemplate"))
+                    "200": json_response("Bot starter templates", ref_schema("BotTemplateListResponse"))
+                }
+            }
+        },
+        "/bots/import": {
+            "post": {
+                "operationId": "importBot",
+                "summary": "Scan or import a persistent bot folder",
+                "responses": {
+                    "200": json_response("Import preview or created bot", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/bots/{id}": {
+            "parameters": [path_id_param("id", "Bot id")],
+            "get": {
+                "operationId": "getBot",
+                "summary": "Fetch one local bot record",
+                "responses": {
+                    "200": json_response("Bot details", json!({ "type": "object" })),
+                    "404": json_response("Bot not found", ref_schema("ErrorResponse"))
+                }
+            },
+            "patch": {
+                "operationId": "updateBot",
+                "summary": "Update a local bot's settings",
+                "responses": {
+                    "200": json_response("Updated bot", json!({ "type": "object" }))
+                }
+            },
+            "delete": {
+                "operationId": "deleteBot",
+                "summary": "Delete a local bot",
+                "responses": {
+                    "200": json_response("Deleted bot", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/bots/{id}/soul": {
+            "parameters": [path_id_param("id", "Bot id")],
+            "get": {
+                "operationId": "getBotSoul",
+                "summary": "Read a bot's SOUL.md document",
+                "responses": {
+                    "200": json_response("Bot soul markdown", json!({ "type": "object" }))
+                }
+            },
+            "put": {
+                "operationId": "putBotSoul",
+                "summary": "Replace a bot's SOUL.md document",
+                "responses": {
+                    "200": json_response("Updated soul markdown", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/bots/{id}/memory": {
+            "parameters": [path_id_param("id", "Bot id")],
+            "get": {
+                "operationId": "getBotMemory",
+                "summary": "Read a bot's MEMORY.md document",
+                "responses": {
+                    "200": json_response("Bot memory markdown", json!({ "type": "object" }))
+                }
+            },
+            "put": {
+                "operationId": "putBotMemory",
+                "summary": "Replace a bot's MEMORY.md document (saving a snapshot for undo)",
+                "responses": {
+                    "200": json_response("Updated memory markdown", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/bots/{id}/activity": {
+            "parameters": [path_id_param("id", "Bot id")],
+            "get": {
+                "operationId": "listBotActivity",
+                "summary": "Read a bot's audit log entries",
+                "responses": {
+                    "200": json_response("Bot activity entries", json!({ "type": "object" }))
                 }
             }
         },
@@ -805,6 +1235,7 @@ mod tests {
         let paths = doc["paths"].as_object().expect("paths object");
         let required_paths = [
             "/healthz",
+            "/capabilities",
             "/sessions",
             "/sessions/{id}",
             "/sessions/{id}/snapshots",
@@ -812,10 +1243,17 @@ mod tests {
             "/sessions/{id}/fork",
             "/sessions/{id}/wake",
             "/sessions/{id}/recovery",
-            "/harnesses",
+            "/harnesses/{id}/models",
+            "/harnesses/{id}/catalog/refresh",
             "/machines",
             "/plugins",
+            "/plugins/stage",
+            "/marketplaces",
+            "/mcp-servers",
+            "/projects",
+            "/skills",
             "/bots",
+            "/bots/templates",
             "/hooks/{id}",
             "/pairing/code",
             "/pairing/workspace-code",
@@ -827,6 +1265,23 @@ mod tests {
         for path in required_paths {
             assert!(paths.contains_key(path), "missing OpenAPI path {path}");
         }
+        assert!(
+            !paths.contains_key("/harnesses"),
+            "nonexistent /harnesses route must not be advertised"
+        );
+        assert!(
+            paths["/openapi.json"]["get"].get("security").is_none(),
+            "/openapi.json inherits Bearer auth from top-level security"
+        );
+        assert_eq!(
+            paths["/bots"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/BotListResponse"
+        );
+        assert_eq!(
+            paths["/bots/templates"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+                ["$ref"],
+            "#/components/schemas/BotTemplateListResponse"
+        );
         // Real daemon routes never use an `/api/` prefix.
         for path in paths.keys() {
             assert!(

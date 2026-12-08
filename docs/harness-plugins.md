@@ -157,6 +157,19 @@ It must print one JSON line and exit:
 The probe must not start a chat or reach the network if it can avoid it. It is
 bounded at five seconds.
 
+## Catalog refresh (`--catalog`)
+
+A driver whose manifest names `models_file` may also implement `--catalog`:
+
+```
+my-harness-driver --catalog
+```
+
+Triggered by `POST /harnesses/{id}/catalog/refresh` (bounded at 60 seconds),
+it probes the harness's live model catalog, writes `models_file` inside the
+plugin folder in the `{"captured_at": <ms>, "default": "...", "models": [...]}`
+shape, and prints the JSON to stdout.
+
 ## Commands
 
 A driver whose manifest says `"commands": true` is asked for the composer's
@@ -199,7 +212,7 @@ Commands from OpenRemote:
 | `prompt` | `text` | send a user prompt |
 | `interrupt` | none | cancel the turn in progress |
 | `answer` | `harness_ref`, `choice` | answer an approval the driver reported |
-| `settings` | `model`, `effort`, `fast`, `permission_mode` | apply a live change, or refuse on stderr |
+| `settings` | `model`, `effort`, `fast` | apply a live change, or refuse with `settings_refused` |
 | `shutdown` | none | end the chat and the driver |
 
 Events from the driver:
@@ -219,6 +232,7 @@ Events from the driver:
 | `turn_completed` | `subtype`, `coarse`, `is_error`, `error_message` |
 | `context_used` | `used`, `window` |
 | `turn_cost` | `cost_usd` |
+| `compacted` | none |
 | `stderr` | `line` |
 | `closed` | none |
 

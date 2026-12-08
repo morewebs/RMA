@@ -139,12 +139,13 @@ service's keys are offered only once you name its pipe
 
 `ui/ssh.html` is the plugin's view (`place: machines`): your hosts, each
 with its key's state, and Verify, Test and Forget key. It asks the
-program through `POST /plugins/{id}/request` (`ui/request`: `state`,
-`verify_start`, `verify_confirm`, `host_test`, `forget`).
+program through `openremote.program.request(name, params)`
+(`POST /plugins/{id}/request` -> `ui/request`: `state`, `verify_start`,
+`verify_confirm`, `host_test`, `forget`).
 
-Today the console shows only a JavaScript plugin's sidebar views
-([authoring.md](authoring.md), "views"), so this page has no place to
-render yet, and the frame's bridge has no call to a process plugin's
-program. The page says so if it is opened. Until then, verify a host by
-connecting to it once from your own terminal, and the tools use the key
-you accepted there.
+Today the console renders `sidebar` views of JavaScript and process
+plugins ([authoring.md](authoring.md), "views"), while `machines` and
+`settings` view places are accepted at review and do not have a console
+surface yet. Until `place: machines` renders (or if you move the view to
+`place: sidebar`), verify a host by connecting to it once from your own
+terminal, and the tools use the key you accepted there.

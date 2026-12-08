@@ -61,13 +61,12 @@
     return node
   }
 
-  // The page's one way to its program. Until the console carries a process
-  // plugin's view requests, the page says so instead of failing quietly.
+  // Ask the plugin's process over the console bridge (`ui/request`).
   async function ask(name, params = {}) {
-    if (!or || typeof or.request !== 'function') {
-      throw new Error('This RMA does not show a process plugin\'s pages yet. The SSH tools still work: set your hosts in Settings > Plugins > SSH, and verify a host\'s key by connecting to it once from your own terminal.')
+    if (!or || !or.program || typeof or.program.request !== 'function') {
+      throw new Error('This RMA does not expose openremote.program.request for process plugin views. The SSH tools still work: set your hosts in Settings > Plugins > SSH, and verify a host\'s key by connecting to it once from your own terminal.')
     }
-    return or.request(name, params)
+    return or.program.request(name, params)
   }
 
   function say(text) {
