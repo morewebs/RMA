@@ -203,6 +203,12 @@ impl Server {
                 }
                 ("GET", "/event") => {
                     let (tx, rx) = channel::<Value>();
+                    // What a real server sends a new subscriber first, then
+                    // that its model catalog has loaded (this one's is empty
+                    // and loaded at start). The catalog probe waits on that
+                    // second event before it reads the list.
+                    let _ = tx.send(json!({"type": "server.connected", "data": {}}));
+                    let _ = tx.send(json!({"type": "model.updated", "data": {}}));
                     self.subscribers.lock().unwrap().push(tx);
                     stream_sse(stream, rx);
                     return Ok(());

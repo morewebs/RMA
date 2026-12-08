@@ -129,6 +129,9 @@ impl HttpClient {
         let (rx, _) = stream.split();
         let mut lines = BufReader::new(rx);
         let mut in_body = false;
+        let mut status_line = true;
+        let mut status = None;
+        let mut event_stream = false;
         let mut buffer = String::new();
         loop {
             buffer.clear();
@@ -139,8 +142,26 @@ impl HttpClient {
                 Err(e) => return Err(e.into()),
             }
             if !in_body {
-                if buffer.trim_end_matches(['\r', '\n']).is_empty() {
+                let line = buffer.trim_end_matches(['\r', '\n']);
+                if line.is_empty() {
+                    // A path that is not this server's event stream (an older
+                    // or newer wire's path, answered with JSON, a page or a
+                    // 404) would otherwise be read as a stream that never
+                    // speaks, on a connection the server may keep open.
+                    if status != Some(200) || !event_stream {
+                        return Err(DriverError::Protocol(format!(
+                            "opencode has no event stream at {path} (status {})",
+                            status.map_or_else(|| "none".to_string(), |s: u16| s.to_string())
+                        )));
+                    }
                     in_body = true;
+                } else if status_line {
+                    status_line = false;
+                    status = line.split_whitespace().nth(1).and_then(|c| c.parse().ok());
+                } else if let Some((name, value)) = line.split_once(':') {
+                    if name.trim().eq_ignore_ascii_case("content-type") {
+                        event_stream = value.trim().starts_with("text/event-stream");
+                    }
                 }
                 continue;
             }
