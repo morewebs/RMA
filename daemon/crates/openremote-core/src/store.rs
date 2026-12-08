@@ -107,8 +107,15 @@ struct SeqLine {
 /// `daemon restart`, and their pending decisions retire silently - the
 /// console treats unresolved `decision.requested` on non-alive sessions as
 /// history.
+/// Current schema version of `state.json`. Future versions fail loudly rather
+/// than silently discarding unknown fields on downgrade; older unversioned
+/// files (0) are backed up before migrating to version 1.
+pub const STATE_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct State {
+    #[serde(default)]
+    schema_version: u32,
     sessions: BTreeMap<SessionId, Session>,
     decisions: BTreeMap<DecisionId, Decision>,
     receipts: BTreeMap<String, Receipt>,
@@ -187,9 +194,17 @@ impl Store {
     /// derived copy.
     pub fn open(dir: PathBuf) -> Result<Self, StoreError> {
         fs::create_dir_all(&dir)?;
-        let state = match fs::read_to_string(dir.join("state.json")) {
-            Ok(raw) => match serde_json::from_str(&raw) {
-                Ok(state) => state,
+        let mut state: State = match fs::read_to_string(dir.join("state.json")) {
+            Ok(raw) => match serde_json::from_str::<State>(&raw) {
+                Ok(state) => {
+                    if state.schema_version > STATE_SCHEMA_VERSION {
+                        return Err(StoreError::BadState(format!(
+                            "state.json schema version {} is newer than this daemon supports ({}); upgrade RMA first",
+                            state.schema_version, STATE_SCHEMA_VERSION
+                        )));
+                    }
+                    state
+                }
                 Err(e) => {
                     // Booting into a panic loop until the user
                     // hand-deletes the file (losing everything) is the
@@ -210,8 +225,27 @@ impl Store {
                     State::default()
                 }
             },
-            Err(_) => State::default(),
+            Err(_) => State {
+                schema_version: STATE_SCHEMA_VERSION,
+                ..State::default()
+            },
         };
+        let mut migrated_schema = false;
+        if state.schema_version < STATE_SCHEMA_VERSION {
+            let state_path = dir.join("state.json");
+            if state_path.is_file() {
+                let bak = dir.join(format!(
+                    "state.json.bak-v{}-{}",
+                    state.schema_version,
+                    crate::now_ms()
+                ));
+                if let Ok(raw) = fs::read(&state_path) {
+                    let _ = crate::fsx::write_private(&bak, &raw);
+                }
+            }
+            state.schema_version = STATE_SCHEMA_VERSION;
+            migrated_schema = true;
+        }
         let blobs = std::sync::Arc::new(crate::blobs::Blobs::new(&dir));
         let mut store = Self { dir, state, blobs };
         let rekeyed = store.rekey_installed_plugins();
@@ -226,7 +260,8 @@ impl Store {
         let this_id = store.ensure_this_machine();
         // Opening the store means the daemon is running - present now.
         store.mark_present(&this_id).ok();
-        if rekeyed
+        if migrated_schema
+            || rekeyed
             || contributed
             || healed
             || discovered
@@ -239,6 +274,20 @@ impl Store {
             store.persist()?;
         }
         Ok(store)
+    }
+
+    /// Current persisted schema version of `state.json`.
+    pub fn schema_version(&self) -> u32 {
+        self.state.schema_version
+    }
+
+    /// Write an atomic owner-only backup copy (`state.json.bak`) beside `state.json`.
+    pub fn backup_state(&self) -> Result<PathBuf, StoreError> {
+        let json = serde_json::to_string_pretty(&self.state)
+            .map_err(|e| StoreError::BadState(e.to_string()))?;
+        let path = self.dir.join("state.json.bak");
+        crate::fsx::write_private(&path, json.as_bytes())?;
+        Ok(path)
     }
 
     /// The folder the store lives in - the daemon's data dir.
@@ -4558,5 +4607,47 @@ mod tests {
             reopened.rewind_session_before_turn(&synced_id, 0),
             Err(StoreError::Conflict(_))
         ));
+    }
+
+    #[test]
+    fn state_schema_version_backs_up_unversioned_files_and_refuses_future_versions() {
+        let dir = std::env::temp_dir().join(format!("or-schema-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        // Legacy unversioned state.json (schema_version absent -> 0).
+        fs::write(
+            dir.join("state.json"),
+            r#"{"sessions":{},"decisions":{},"receipts":{}}"#,
+        )
+        .unwrap();
+        let store = Store::open(dir.clone()).unwrap();
+        assert_eq!(store.schema_version(), STATE_SCHEMA_VERSION);
+        let bak_created = fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).any(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("state.json.bak-v0-")
+        });
+        assert!(
+            bak_created,
+            "expected pre-migration backup of v0 state.json"
+        );
+        let explicit_bak = store.backup_state().unwrap();
+        assert!(explicit_bak.is_file());
+        drop(store);
+
+        // Future schema version must fail loudly rather than silently dropping fields.
+        fs::write(
+            dir.join("state.json"),
+            format!(
+                r#"{{"schema_version":{},"sessions":{{}},"decisions":{{}},"receipts":{{}}}}"#,
+                STATE_SCHEMA_VERSION + 9
+            ),
+        )
+        .unwrap();
+        let err = Store::open(dir.clone()).err().expect("future schema fails");
+        assert!(
+            err.to_string().contains("newer than this daemon supports"),
+            "{err}"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

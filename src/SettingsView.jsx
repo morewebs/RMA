@@ -12,6 +12,7 @@ import {
   X,
 } from '@phosphor-icons/react'
 import AboutModal from './AboutModal.jsx'
+import DiagnosticsActions from './DiagnosticsActions.jsx'
 import CloudLegalSettings from './CloudLegalSettings.jsx'
 import UpdatesRow from './UpdatesRow.jsx'
 import PlayStoreUpdateButton from './PlayStoreUpdateButton.jsx'
@@ -2436,6 +2437,12 @@ export default function SettingsView({
                   </button>
                 </div>
               )}
+              <DiagnosticsActions
+                api={api}
+                connection={connection}
+                sessionCount={(sessions ?? []).length}
+                appVersion={version}
+              />
               <div className="pn-row" data-stg="install-first-run">
                 <div>
                   <div className="pn-name">First-run steps</div>

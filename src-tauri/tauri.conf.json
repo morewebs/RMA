@@ -45,6 +45,11 @@
       "msi",
       "nsis"
     ],
+    "windows": {
+      "nsis": {
+        "installerHooks": "nsis/hooks.nsh"
+      }
+    },
     "resources": [
       "../LICENSE",
       "../THIRD-PARTY_NOTICES.md"

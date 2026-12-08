@@ -277,6 +277,8 @@ fn api_routes() -> Router<Arc<App>> {
         )
         .route("/sessions/{id}/bots/tools", get(get_session_bot_tools))
         .route("/sessions/{id}/bots/call", post(call_session_bot_tool))
+        .route("/diagnostics", get(get_diagnostics))
+        .route("/state/backup", post(post_state_backup))
         .route("/sessions/{id}/title", post(post_title))
         .route("/sync/summary", get(sync_summary))
         .route("/sync/sessions/{id}/events", get(sync_range))
@@ -2255,6 +2257,87 @@ async fn wait_tool_gates(
             let (browser, team, sideways) = tool_gates_snapshot(&app, &chat);
             return Json(tool_gates_json(browser, team, sideways)).into_response();
         }
+    }
+}
+
+// ---- Local redacted diagnostics & state backup (local only) ----
+
+async fn get_diagnostics(State(app): State<Arc<App>>) -> Response {
+    let (
+        schema_version,
+        session_count,
+        synced_session_count,
+        project_count,
+        plugin_count,
+        mcp_server_count,
+        rule_count,
+    ) = {
+        let store = crate::supervisor::lock_recovering(&app.store);
+        let sessions = store.sessions();
+        let synced = sessions.iter().filter(|s| s.executor.is_some()).count();
+        (
+            store.schema_version(),
+            sessions.len(),
+            synced,
+            store.projects().len(),
+            store.installed_plugins().len(),
+            store.mcp_servers().len(),
+            store.rules().len(),
+        )
+    };
+    let bot_count = app.bots.store.list_bots().map(|b| b.len()).unwrap_or(0);
+    let harnesses: Vec<Value> = app
+        .supervisor
+        .harnesses()
+        .into_iter()
+        .map(|h| {
+            json!({
+                "id": h.id,
+                "name": h.name,
+                "available": h.available,
+                "enabled": h.enabled,
+                "version": h.version,
+                "signed_in": h.signed_in,
+                "plugin": h.plugin.is_some(),
+                "honors": h.honors,
+            })
+        })
+        .collect();
+    let cloud_signed_in = app.cloud.device_id().is_some();
+    let cloud_kind = app.cloud.mesh().map(|m| m.kind().to_string());
+    Json(json!({
+        "generated_at_ms": openremote_core::now_ms(),
+        "daemon_version": env!("CARGO_PKG_VERSION"),
+        "state_schema_version": schema_version,
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "counts": {
+            "sessions": session_count,
+            "synced_sessions": synced_session_count,
+            "projects": project_count,
+            "plugins": plugin_count,
+            "mcp_servers": mcp_server_count,
+            "automations": rule_count,
+            "bots": bot_count,
+        },
+        "cloud": {
+            "signed_in": cloud_signed_in,
+            "device_kind": cloud_kind,
+        },
+        "harnesses": harnesses,
+    }))
+    .into_response()
+}
+
+async fn post_state_backup(State(app): State<Arc<App>>) -> Response {
+    let store = crate::supervisor::lock_recovering(&app.store);
+    match store.backup_state() {
+        Ok(_) => Json(json!({
+            "ok": true,
+            "schema_version": store.schema_version(),
+        }))
+        .into_response(),
+        Err(err) => error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
     }
 }
 

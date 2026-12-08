@@ -417,6 +417,16 @@ export class DaemonApi {
     return this.call('PUT', '/acp/harnesses', { harnesses })
   }
 
+  /** Redacted daemon diagnostics snapshot (no tokens, keys, paths, or transcripts). */
+  diagnostics() {
+    return this.call('GET', '/diagnostics')
+  }
+
+  /** Write an atomic owner-only backup copy (`state.json.bak`) of daemon state. */
+  backupState() {
+    return this.call('POST', '/state/backup', {})
+  }
+
   /** Syncs a private chat to the user's other devices (it keeps running here). */
   syncSession(id) {
     return this.call('POST', `/sessions/${seg(id)}/sync`, { request_id: newRequestId() })
