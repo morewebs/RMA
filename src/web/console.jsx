@@ -497,13 +497,11 @@ export function WebConsoleProvider({
     async (harnessId, deviceId = null) => {
       const key = `${deviceId ?? machineRef.current}:${harnessId}`
       if (modelsByHarness[key]?.length) return modelsByHarness[key]
-      try {
-        const list = (await apiFor(deviceId).models(harnessId)) ?? []
-        if (list.length) setModelsByHarness((current) => ({ ...current, [key]: list }))
-        return list
-      } catch {
-        return []
-      }
+      // A failed read rejects rather than answering []: an empty list is the
+      // App advertising no models, and the view would hide its picker for good.
+      const list = (await apiFor(deviceId).models(harnessId)) ?? []
+      if (list.length) setModelsByHarness((current) => ({ ...current, [key]: list }))
+      return list
     },
     [apiFor, modelsByHarness],
   )

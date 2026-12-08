@@ -21,6 +21,12 @@ import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
 import { SIGNIN_HARNESSES, pickable } from './harness-manager.js'
 import { loadDefaults } from './defaults.js'
+import { readCatalog } from './catalog-read.js'
+
+// The composer's line while the model list has not loaded: the picker is
+// missing because the read failed, not because the App has no models, and
+// the read keeps asking until it answers.
+const MODELS_DID_NOT_LOAD = 'The model list did not load yet. Trying again…'
 import {
   NAME_LIMIT,
   defaultPreset,
@@ -719,8 +725,27 @@ export default function NewChat({
       return
     }
     setModelsPending(true)
-    modelsFor(currentHarness.id, target).then((list) => {
+    // A read that fails is asked again (catalog-read.js) until it answers or
+    // the setup changes: one failed probe used to hide the picker for as long
+    // as this screen stayed open.
+    const stopModels = readCatalog(
+      () => modelsFor(currentHarness.id, target),
+      {
+        onList: (list) => onModelList(list),
+        onFail: () => {
+          // An unreachable daemon or a failed probe must not read as "this
+          // harness has no models": the slot stays empty and the line says
+          // the list did not load yet.
+          if (cancelled) return
+          setModels([])
+          setModelsPending(false)
+          setCarryNote(MODELS_DID_NOT_LOAD)
+        },
+      },
+    )
+    function onModelList(list) {
       if (!cancelled) {
+        setCarryNote((note) => (note === MODELS_DID_NOT_LOAD ? null : note))
         setModels(list ?? [])
         setModelsPending(false)
         // The catalog is the real answer about the model: one the setup
@@ -781,15 +806,7 @@ export default function NewChat({
           }
         }
       }
-    }).catch(() => {
-      // An unreachable daemon must not read as "this harness has no models":
-      // the slot stays empty and the line says the list did not load.
-      if (!cancelled) {
-        setModels([])
-        setModelsPending(false)
-        setCarryNote('The model list did not load: the app may still be starting.')
-      }
-    })
+    }
     // The custom rows ride beside the catalog: the records, then what
     // each enabled one lists today. A listing that fails stays out -
     // the catalog row is still the honest pick.
@@ -818,6 +835,7 @@ export default function NewChat({
     }
     return () => {
       cancelled = true
+      stopModels()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentHarness?.id, connection.state, target, setupSeed?.nonce])

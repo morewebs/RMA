@@ -78,6 +78,7 @@ import SideChatDrawer from './SideChatDrawer.jsx'
 import { buildRewindSeed, canRewindMessage, forkBeforeMessage } from './turn-revert.js'
 import { mergeTakeawayIntoDraft, parseBtwCommand } from './side-chat.js'
 import { placeWords, useGitPlaces } from './git-places.js'
+import { readCatalog } from './catalog-read.js'
 import './chatview.css'
 import './composer.css'
 import './team.css'
@@ -982,12 +983,24 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
       return
     }
     setModelsPending(true)
-    modelsFor(chat.harness, elsewhere ? chat.executor : null).then((list) => {
-      if (!cancelled) {
-        setModels(list ?? [])
-        setModelsPending(false)
-      }
-    })
+    // A failed read is asked again until it answers (catalog-read.js); until
+    // then the picker is empty rather than waiting on a read that is not
+    // coming.
+    const stopModels = readCatalog(
+      () => modelsFor(chat.harness, elsewhere ? chat.executor : null),
+      {
+        onList: (list) => {
+          if (cancelled) return
+          setModels(list)
+          setModelsPending(false)
+        },
+        onFail: () => {
+          if (cancelled) return
+          setModels([])
+          setModelsPending(false)
+        },
+      },
+    )
     if (customEndpoints) {
       endpointsFor(chat.harness, elsewhere ? chat.executor : null).then((rows) => {
         if (cancelled) return
@@ -1015,12 +1028,14 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
     }
     return () => {
       cancelled = true
+      stopModels()
     }
-    // The fetch also follows the connection and the executor: one failed
-    // call (a restarting daemon, a machine briefly offline) used to stick
-    // an empty list for the view's lifetime, and a chat that synced to a
-    // machine kept the catalog of where it ran before. An empty answer is
-    // not cached (modelsFor), so a retry is cheap.
+    // The fetch also follows the connection and the executor, so a chat that
+    // synced to a machine does not keep the catalog of where it ran before.
+    // A failed call (a restarting daemon, a machine briefly offline, an App
+    // slow to list) is asked again by readCatalog instead of sticking an
+    // empty list for the view's lifetime. An empty answer is not cached
+    // (modelsFor), so a retry is cheap.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat.harness, connection.state, customEndpoints, elsewhere ? chat.executor : null])
 

@@ -932,23 +932,23 @@ export function ConsoleProvider({ children }) {
 
   // The model catalog for a harness, cached per connection and device.
   // Empty means the harness advertises nothing - the picker stays hidden.
+  // A read that failed is not that: it rejects, so the view can say the list
+  // did not load and ask again (catalog-read.js), instead of hiding the
+  // picker as if the App had no models.
   const modelsFor = useCallback(
     async (harnessId, deviceId = null) => {
       const key = `${deviceId ?? ''}:${harnessId}`
       // An empty answer is not cached: a machine that was still starting
       // up gets asked again.
-      if (!api.ready || modelsByHarness[key]?.length) return modelsByHarness[key] ?? []
-      try {
-        const list = (await api.device(deviceId).models(harnessId)) ?? []
-        // An answer from a daemon this console has left describes another
-        // machine's catalog: the picker must not offer it, and the cache must
-        // not keep it (it is only ever filled once per key).
-        if (!stillCurrent(api)) return list
-        if (list.length) setModelsByHarness((current) => ({ ...current, [key]: list }))
-        return list
-      } catch {
-        return []
-      }
+      if (modelsByHarness[key]?.length) return modelsByHarness[key]
+      if (!api.ready) throw new Error('The app is not connected yet.')
+      const list = (await api.device(deviceId).models(harnessId)) ?? []
+      // An answer from a daemon this console has left describes another
+      // machine's catalog: the picker must not offer it, and the cache must
+      // not keep it (it is only ever filled once per key).
+      if (!stillCurrent(api)) return list
+      if (list.length) setModelsByHarness((current) => ({ ...current, [key]: list }))
+      return list
     },
     [api, modelsByHarness, stillCurrent],
   )

@@ -238,6 +238,9 @@ export default function SettingsView({
         saveDefaults({ model: first })
         setDefaults(loadDefaults())
       }
+    }).catch(() => {
+      // A list that did not load leaves the row as it was and the saved
+      // default untouched; the next connection change asks again.
     })
     return () => {
       cancelled = true
