@@ -100,7 +100,7 @@ fn resting(maximized: bool, minimized: bool) -> bool {
     !maximized && !minimized
 }
 
-fn window_is_resting(window: &Window) -> bool {
+pub(crate) fn window_is_resting(window: &Window) -> bool {
     resting(
         window.is_maximized().unwrap_or(true),
         window.is_minimized().unwrap_or(true),
@@ -253,7 +253,7 @@ fn store_path(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// Every monitor's work area in logical pixels, plus the primary's.
-fn screens(app: &AppHandle) -> Option<(Vec<Rect>, Rect)> {
+pub(crate) fn screens(app: &AppHandle) -> Option<(Vec<Rect>, Rect)> {
     let as_rect = |monitor: &tauri::Monitor| {
         let scale = monitor.scale_factor();
         let work = monitor.work_area();

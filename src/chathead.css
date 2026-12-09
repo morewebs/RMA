@@ -182,6 +182,17 @@
   font-family: var(--font-mono);
 }
 
+.ch--notices-only {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px var(--cv-gutter) 8px;
+}
+
+.ch--notices-only .ch-notice {
+  padding: 0;
+}
+
 /* The pane itself already names the chat, so its header needs just one row. */
 .split-area.is-split .ch {
   grid-template: "meta actions" auto / minmax(0, 1fr) auto;

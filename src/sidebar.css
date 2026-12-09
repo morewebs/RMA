@@ -847,6 +847,13 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
   color: var(--text-3);
 }
 
+.chat-popout {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--accent);
+}
+
 .chat-project-name {
   overflow: hidden;
   color: var(--text-3);

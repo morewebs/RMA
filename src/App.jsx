@@ -90,6 +90,16 @@ import {
 import { onBesideRequest } from './team-placement.js'
 import { closeWorkspacePane, dockPane, layoutFits, paneCompletion, paneForView, promotionMode } from './workspace-layout.js'
 import LeadWorkersModal from './LeadWorkersModal.jsx'
+import ChatWindowShell from './ChatWindowShell.jsx'
+import {
+  canPopOutChat,
+  getChatWindowState,
+  listenChatWindowList,
+  listenFocusInMain,
+  listenForwardedAction,
+  openChatWindow,
+  popoutChatTarget,
+} from './chat-windows.js'
 
 
 const OB_KEY = 'openremote-onboarded'
@@ -1228,6 +1238,96 @@ function Shell() {
   useShortcut('focus-pane-2', () => focusPane(1), desk)
   useShortcut('focus-pane-3', () => focusPane(2), desk)
   useShortcut('focus-pane-4', () => focusPane(3), desk)
+  // Track conversations currently open in standalone pop-out windows so the
+  // sidebar can mark them and avoid duplicate opens.
+  const desktopPopout = canPopOutChat()
+  const [popoutChatIds, setPopoutChatIds] = useState([])
+  useEffect(() => {
+    if (!desktopPopout) return undefined
+    let active = true
+    getChatWindowState()
+      .then((state) => {
+        if (active && Array.isArray(state?.open_chat_ids)) setPopoutChatIds(state.open_chat_ids)
+      })
+      .catch(() => {})
+    const unlisten = listenChatWindowList((ids) => {
+      if (active) setPopoutChatIds(ids)
+    })
+    return () => {
+      active = false
+      unlisten()
+    }
+  }, [desktopPopout])
+
+  const popOutChat = useCallback((id) => {
+    if (!desktopPopout || !id) return
+    const current = workspaceRef.current
+    const record = current.chats?.[id]
+    const session = (current.sessions ?? []).find((s) => s.id === id)
+    const renamedEntry = renamed[id]
+    const title = renamedEntry?.name ?? renamedEntry ?? record?.title ?? session?.title ?? null
+    openChatWindow(id, { title }).catch(() => {})
+  }, [desktopPopout, renamed])
+
+  const popoutBridgeRef = useRef(null)
+  popoutBridgeRef.current = {
+    focusChat: (chatId) => {
+      setPopup(null)
+      const current = workspaceRef.current
+      const session = (current.sessions ?? []).find((s) => s.id === chatId)
+      if (session) {
+        ensureChat(session)
+        const compatible = promotionMode(current.mode, session, thisDevice)
+        if (compatible !== current.mode) keepMode(compatible)
+      }
+      openInFocus(chatId)
+    },
+    forward: (kind, payload) => {
+      if (kind === 'view' && payload?.id) {
+        goView(payload.id)
+      } else if (kind === 'popup' && payload?.name) {
+        showPopup(payload.name, payload.options ?? {})
+      } else if (kind === 'browser') {
+        if (!canBrowse) return
+        browserRequest.current = payload
+        setBrowserAsk(payload)
+        setBrowserOpen(true)
+      } else if (kind === 'new-chat') {
+        if (payload?.seed) {
+          setSetupSeed({ ...payload.seed, leafId: leaves(layout.root).find((p) => p.view === null)?.id ?? layout.focus, nonce: Date.now() })
+          focusPrimary()
+          navigate('new')
+        } else if (payload?.chatId) {
+          newChatWithSetup(payload.chatId)
+        } else {
+          openInFocus('new')
+        }
+      } else if (kind === 'open-chat' && payload?.chatId) {
+        appRequestRef.current?.('open-chat', payload)
+      } else if (kind === 'beside' && payload?.chat) {
+        openBeside(payload.chat)
+      }
+    },
+  }
+  useEffect(() => {
+    if (!desktopPopout) return undefined
+    const offFocus = listenFocusInMain((chatId) => popoutBridgeRef.current?.focusChat(chatId))
+    const offForward = listenForwardedAction((kind, payload) => popoutBridgeRef.current?.forward(kind, payload))
+    return () => {
+      offFocus()
+      offForward()
+    }
+  }, [desktopPopout])
+
+  useShortcut(
+    'pop-out-chat',
+    () => {
+      if (!desktopPopout || teamSurface || !focusedChatId) return false
+      popOutChat(focusedChatId)
+    },
+    desk && desktopPopout && !teamSurface && Boolean(focusedChatId),
+  )
+
   const closePane = id => {
     const next = closeWorkspacePane(layout, id, view)
     if (next.layout === layout) return
@@ -1445,6 +1545,7 @@ function Shell() {
           (chat ? (
             <ChatView key={chat.id} chat={chat} focused={primaryFocused} onOpenPlugins={() => goView('plugins')}
               onRename={() => openRename(chat.id)}
+              onPopOut={desktopPopout ? () => popOutChat(chat.id) : null}
               searchMessage={searchMessage?.chat === chat.id ? searchMessage : null}
               onSearchMessageRevealed={clearSearchMessage}
               onChooseApp={selection => choosePaneApp(primaryLeafId, chat.id, selection)} />
@@ -1519,6 +1620,7 @@ function Shell() {
     return paneChat ? (
       <ChatView key={paneChat.id} chat={paneChat} focused={leaf.id === layout.focus} onOpenPlugins={() => goView('plugins')} composerScope={scope} compact={paneCount(layout) > 1}
         onRename={() => openRename(paneChat.id)}
+        onPopOut={desktopPopout ? () => popOutChat(paneChat.id) : null}
         searchMessage={searchMessage?.chat === paneChat.id ? searchMessage : null}
         onSearchMessageRevealed={clearSearchMessage}
         onChooseApp={selection => choosePaneApp(leaf.id, paneChat.id, selection)} />
@@ -1584,6 +1686,8 @@ function Shell() {
       // The row menu's Rename opens the dialog hosted below; the overlay is
       // the name it shows until the console's own record catches up.
       onRenameChat={openRename}
+      onPopOut={desktopPopout ? popOutChat : null}
+      popoutChatIds={popoutChatIds}
       renamedTitles={Object.fromEntries(
         Object.entries(renamed).map(([id, entry]) => [id, entry?.name ?? entry]),
       )}
@@ -1743,6 +1847,7 @@ function Shell() {
                 onDropInPane={dropInPane}
                 canSplit={panesCanSplit}
                 onClosePane={closePane}
+                onPopOut={desktopPopout ? popOutChat : null}
                 layoutControl={layoutControl}
                 onCloseLayoutControl={closeLayoutControl}
                 onRoomChange={setWorkspaceRoom}
@@ -1931,12 +2036,13 @@ function Shell() {
 }
 
 export default function App() {
+  const popout = popoutChatTarget()
   return (
     <ConsoleProvider>
       <KeyboardProvider>
         <PluginProvider>
           <div className="app">
-            <Shell />
+            {popout ? <ChatWindowShell initialChatId={popout.chatId} /> : <Shell />}
             {/* What becomes of a lead's workers when it is archived or deleted. */}
             <LeadWorkersModal />
           </div>

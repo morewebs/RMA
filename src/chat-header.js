@@ -29,9 +29,10 @@ export function metaItems(chat, { app, device = null, gitPlace = null }) {
   ].filter(Boolean)
 }
 
-export function chatRights(chat, { access, web, paired = false, cloudReady, canRename, canManageAccount } = {}) {
+export function chatRights(chat, { access, web, paired = false, cloudReady, canRename, canManageAccount, canPopOut = false } = {}) {
   const reachable = access === 'here' || access === 'remote'
   return {
+    popout: Boolean(canPopOut),
     rename: Boolean(canRename),
     account: reachable && Boolean(canManageAccount && chat.appAccountId),
     sync: !web && !chat.executor && Boolean(cloudReady),
@@ -44,6 +45,7 @@ export function chatRights(chat, { access, web, paired = false, cloudReady, canR
 export function menuItems(rights, { copyable, cleanCopyable, accountDisconnected } = {}) {
   const groups = [
     [
+      rights.popout && { id: 'popout', label: 'Open in new window' },
       rights.rename && { id: 'rename', label: 'Rename' },
       cleanCopyable !== undefined && { id: 'copy-clean', label: 'Copy conversation', disabled: !cleanCopyable },
       { id: 'copy', label: 'Copy with tool output', disabled: !copyable },

@@ -6,6 +6,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowSquareOut,
   ArrowUp,
   ArrowsInLineVertical,
   CaretDown,
@@ -82,6 +83,7 @@ const COPY_NOTE_MS = 4000
 // memo on every render of a sidebar with no rename in flight.
 const NO_TITLES = {}
 const NO_MACHINES = []
+const NO_POPOUTS = []
 const PINNED = 'pinned'
 const PROJECT_DRAG_TYPE = 'application/x-openremote-project'
 const projectGroup = (id) => `project:${id}`
@@ -167,6 +169,8 @@ export default function Sidebar({
   // names just saved, until the console's own record carries them.
   onRenameChat = null,
   renamedTitles = NO_TITLES,
+  onPopOut = null,
+  popoutChatIds = NO_POPOUTS,
 }) {
   const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, capabilities, removeProject, archived, setChatArchived, deleteChat, api, reconnecting } = useConsole()
   const [phoneProjectRev, setPhoneProjectRev] = useState(0)
@@ -1086,6 +1090,7 @@ export default function Sidebar({
     ]
   }
 
+  const popoutSet = useMemo(() => new Set(popoutChatIds ?? []), [popoutChatIds])
   // Right-click on a chat: the same actions as the hover buttons, plus the
   // split directions - the same four words the pane header and the main
   // area's own menu use. `at` is where the menu opened: the move picker opens
@@ -1095,12 +1100,22 @@ export default function Sidebar({
     const canSplit = onSplit && !isMobile
     // Read once, so the label and the icon cannot disagree about the row.
     const pinned = pins.includes(row.id)
+    const poppedOut = popoutSet.has(row.id)
     const group = groupsByChat.get(row.id)
     const shown = lists.get(group)?.shown ?? []
     const position = shown.findIndex((chat) => chat.id === row.id)
     const manual = chatOrders[`${mode}:${group}`]?.length > 0
     return [
       { label: 'Open', icon: <ChatCircle size={14} />, onSelect: () => onSelect(row.id) },
+      ...(onPopOut && !isMobile
+        ? [
+            {
+              label: poppedOut ? 'Focus separate window' : 'Open in new window',
+              icon: <ArrowSquareOut size={14} />,
+              onSelect: () => onPopOut(row.id),
+            },
+          ]
+        : []),
       // Pinning is an arrangement of the list, like Open is a way into the
       // chat: it sits at the top, before the edit and split rows, and it is
       // the one action whose label is the row's own state.
@@ -1381,6 +1396,11 @@ export default function Sidebar({
               {pins.includes(row.id) && (
                 <span className="chat-pin" title="Pinned" aria-label="Pinned">
                   <PushPin size={11} weight="fill" />
+                </span>
+              )}
+              {popoutSet.has(row.id) && (
+                <span className="chat-popout" title="Open in separate window" aria-label="Open in separate window">
+                  <ArrowSquareOut size={11} />
                 </span>
               )}
             </div>

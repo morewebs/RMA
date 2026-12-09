@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import {
-  ArrowCounterClockwise, ChatCircleText, CloudArrowUp, Copy, DotsThree, FolderSimple, GitBranch, Info,
+  ArrowCounterClockwise, ArrowSquareOut, ChatCircleText, CloudArrowUp, Copy, DotsThree, FolderSimple, GitBranch, Info,
   PencilSimple, Trash, UserCircle,
 } from '@phosphor-icons/react'
 import ContextMenu from './ContextMenu.jsx'
@@ -12,7 +12,7 @@ import { chatTitle } from './shape.js'
 import './chathead.css'
 
 const MENU_ICONS = {
-  rename: PencilSimple, copy: Copy, 'copy-clean': Copy, details: Info, account: UserCircle,
+  popout: ArrowSquareOut, rename: PencilSimple, copy: Copy, 'copy-clean': Copy, details: Info, account: UserCircle,
   sync: CloudArrowUp, delete: Trash,
 }
 
@@ -35,6 +35,7 @@ export default function ChatHeader({
   onRename, onDetails, onCopy, onCopyClean, onAccount,
   onSync, onDelete, onMakeMachine, error, onClearError,
   onRevert = null, onSideChat = null, sideChatOpen = false,
+  onPopOut = null, noticesOnly = false, actionBridgeRef = null,
 }) {
   const privacy = usePrivacyMode()
   const [anchor, setAnchor] = useState(null)
@@ -42,14 +43,20 @@ export default function ChatHeader({
   const [pendingNotice, setPendingNotice] = useState(null)
   const title = chatTitle(chat)
   const rights = chatRights(chat, {
-    access, web, paired, cloudReady, canRename: onRename, canManageAccount: onAccount,
+    access, web, paired, cloudReady, canRename: onRename, canManageAccount: onAccount, canPopOut: onPopOut,
   })
   const ask = (kind) => {
     onClearError()
     setConfirmation(kind)
   }
+  if (actionBridgeRef) {
+    actionBridgeRef.current = {
+      askSync: () => ask('sync'),
+      askDelete: () => ask('delete'),
+    }
+  }
   const actions = {
-    rename: onRename, copy: onCopy, 'copy-clean': onCopyClean, details: onDetails, account: onAccount,
+    popout: onPopOut, rename: onRename, copy: onCopy, 'copy-clean': onCopyClean, details: onDetails, account: onAccount,
     sync: () => ask('sync'), delete: () => ask('delete'),
   }
   const noticeActions = { machine: onMakeMachine, sync: onSync, delete: onDelete }
@@ -62,6 +69,36 @@ export default function ChatHeader({
     } finally {
       setPendingNotice(null)
     }
+  }
+
+  const activeNotices = notices(chat, rights, { confirmation, error })
+  const noticeRows = activeNotices.map(({ kind, text, details, action, cancel }) => (
+    <div key={kind} className={`ch-notice ch-notice--${kind}`}>
+      <span className={kind === 'error' ? 'pv' : undefined}
+        role={kind === 'error' ? 'alert' : action || kind === 'failure' ? 'status' : undefined}>{text}</span>
+      {details && (
+        <details className="ch-failure-details">
+          <summary>Error details</summary>
+          <pre className="pv">{details}</pre>
+        </details>
+      )}
+      {kind === 'machine' ? (
+        <button type="button" className="ch-action" disabled={Boolean(pendingNotice)} onClick={() => runNotice(kind)}>
+          <span>Let <span className="pv">{device}</span> run chats</span>
+        </button>
+      ) : action && (
+        <div className="ch-notice-actions">
+          <button type="button" className="ch-action" disabled={Boolean(pendingNotice)} onClick={() => ask(null)}>{cancel}</button>
+          <button type="button" className={`ch-action${kind === 'delete' ? ' ch-danger' : ''}`}
+            disabled={Boolean(pendingNotice)} onClick={() => runNotice(kind)}>{action}</button>
+        </div>
+      )}
+    </div>
+  ))
+
+  if (noticesOnly) {
+    if (activeNotices.length === 0) return null
+    return <div className="ch ch--notices-only">{noticeRows}</div>
   }
 
   return (
@@ -81,6 +118,17 @@ export default function ChatHeader({
         ))}
       </div>
       <div className="ch-actions">
+        {onPopOut && (
+          <button
+            type="button"
+            className="ch-action ch-more"
+            aria-label="Open in new window"
+            title="Open in new window"
+            onClick={onPopOut}
+          >
+            <ArrowSquareOut size={16} aria-hidden="true" />
+          </button>
+        )}
         {onSideChat && (
           <button
             type="button"
@@ -110,29 +158,7 @@ export default function ChatHeader({
           <DotsThree size={20} weight="bold" aria-hidden="true" />
         </button>
       </div>
-      {notices(chat, rights, { confirmation, error }).map(({ kind, text, details, action, cancel }) => (
-        <div key={kind} className={`ch-notice ch-notice--${kind}`}>
-          <span className={kind === 'error' ? 'pv' : undefined}
-            role={kind === 'error' ? 'alert' : action || kind === 'failure' ? 'status' : undefined}>{text}</span>
-          {details && (
-            <details className="ch-failure-details">
-              <summary>Error details</summary>
-              <pre className="pv">{details}</pre>
-            </details>
-          )}
-          {kind === 'machine' ? (
-            <button type="button" className="ch-action" disabled={Boolean(pendingNotice)} onClick={() => runNotice(kind)}>
-              <span>Let <span className="pv">{device}</span> run chats</span>
-            </button>
-          ) : action && (
-            <div className="ch-notice-actions">
-              <button type="button" className="ch-action" disabled={Boolean(pendingNotice)} onClick={() => ask(null)}>{cancel}</button>
-              <button type="button" className={`ch-action${kind === 'delete' ? ' ch-danger' : ''}`}
-                disabled={Boolean(pendingNotice)} onClick={() => runNotice(kind)}>{action}</button>
-            </div>
-          )}
-        </div>
-      ))}
+      {noticeRows}
       {anchor && (
         <ContextMenu anchor={anchor} label="Chat actions" compact={!isMobile} onClose={() => setAnchor(null)}
           items={menuItems(rights, {

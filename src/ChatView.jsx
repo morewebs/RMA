@@ -57,7 +57,8 @@ import { HelpModal, StatusModal } from './SlashDialogs.jsx'
 import { requestApp } from './app-requests.js'
 import { openPopup } from './popups.js'
 import { openChanges } from './ChangesModal.jsx'
-import { chatMarkdown, copiedLine } from './chat-markdown.js'
+import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
+import { chatRights } from './chat-header.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { useComposerDraft } from './useComposerDraft.js'
@@ -684,7 +685,12 @@ const LIVE_SETTINGS = {
   opencode: { model: true, effort: false, fast: false },
 }
 
-export default function ChatView({ chat, onBack, focused = true, web = false, paired = false, onOpenPlugins = null, composerScope = null, compact = false, onChooseApp = null, onRename = null, searchMessage = null, onSearchMessageRevealed }) {
+export default function ChatView({
+  chat, onBack, focused = true, web = false, paired = false, onOpenPlugins = null, composerScope = null,
+  compact = false, onChooseApp = null, onRename = null, searchMessage = null, onSearchMessageRevealed,
+  onPopOut = null, popoutHeader = false, sideChatOpen: controlledSideChatOpen = undefined, onSideChatOpenChange = null,
+  popoutActionsRef = null,
+}) {
   const privacy = usePrivacyMode()
   const phone = usePhoneLayout()
   const narrowComposer = useCompactComposer()
@@ -763,7 +769,14 @@ export default function ChatView({ chat, onBack, focused = true, web = false, pa
   const [manageModels, setManageModels] = useState(false)
   const [managingHarnesses, setManagingHarnesses] = useState(false)
   const [revertModal, setRevertModal] = useState(null)
-  const [sideChatOpen, setSideChatOpen] = useState(false)
+  const [internalSideChatOpen, setInternalSideChatOpen] = useState(false)
+  const sideChatOpen = controlledSideChatOpen !== undefined ? controlledSideChatOpen : internalSideChatOpen
+  const setSideChatOpen = (next) => {
+    const resolved = typeof next === 'function' ? next(sideChatOpen) : next
+    if (onSideChatOpenChange) onSideChatOpenChange(resolved)
+    else setInternalSideChatOpen(resolved)
+  }
+  const headerBridgeRef = useRef(null)
   const [sideAnchor, setSideAnchor] = useState(null)
   const [sideQuestion, setSideQuestion] = useState('')
   const [rewindingId, setRewindingId] = useState(null)
@@ -1690,6 +1703,37 @@ export default function ChatView({ chat, onBack, focused = true, web = false, pa
     )
   }
 
+  const canRevert = !paired && reachable && Boolean(chat.workspace)
+  if (popoutActionsRef) {
+    const rights = chatRights(chat, {
+      access,
+      web,
+      paired,
+      cloudReady,
+      canRename: onRename,
+      canManageAccount: !paired,
+      canPopOut: false,
+    })
+    popoutActionsRef.current = {
+      rights,
+      accountDisconnected: boundAccount?.status === 'disconnected',
+      copyable: canCopyChat(chat),
+      cleanCopyable: canCopyChat(chat, { conversationOnly: true }),
+      canRevert,
+      gitPlace,
+      app: harnessText,
+      device: elsewhere ? where : null,
+      openDetails: () => setSlashDialog('status'),
+      copy: () => headerControl(copyConversation),
+      copyClean: () => headerControl(() => copyConversation({ conversationOnly: true })),
+      openRevert: canRevert ? () => setRevertModal({ turn: null }) : null,
+      openAccount: !paired ? () => setManagingHarnesses(chat.harness) : null,
+      askSync: () => headerBridgeRef.current?.askSync?.(),
+      askDelete: () => headerBridgeRef.current?.askDelete?.(),
+      toggleSideChat: !paired ? () => setSideChatOpen((open) => !open) : null,
+    }
+  }
+
   return (
     <div className="chatview">
       <ComponentBoundary key={chat.id + ":header"} label="Chat header">
@@ -1715,7 +1759,10 @@ export default function ChatView({ chat, onBack, focused = true, web = false, pa
           onMakeMachine={() => headerControl(() => setDeviceKind(chat.executor, 'machine'))}
           onSideChat={!paired ? () => setSideChatOpen((open) => !open) : null}
           sideChatOpen={sideChatOpen}
-          onRevert={!paired && reachable && Boolean(chat.workspace) ? () => setRevertModal({ turn: null }) : null}
+          onRevert={canRevert ? () => setRevertModal({ turn: null }) : null}
+          onPopOut={!popoutHeader ? onPopOut : null}
+          noticesOnly={popoutHeader}
+          actionBridgeRef={popoutHeader ? headerBridgeRef : null}
         />
       </ComponentBoundary>
       {/* The workers this chat's agent started: each one's state, a way

@@ -1,0 +1,329 @@
+/* Standalone pop-out conversation window chrome and compact layout rules.
+   Designed to stay crisp and uncluttered from full screen down to 360px wide
+   when several conversation windows are tiled across a monitor. */
+
+.cw-frame {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-canvas);
+  color: var(--text-1);
+}
+
+.cw-frame:not(.is-maximized):not(.is-mac) {
+  border: 1px solid rgba(255, 255, 255, 0.085);
+}
+
+.cw-bar {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 4px;
+  height: var(--chrome-height);
+  flex: none;
+  background: #1b1c20;
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+}
+
+.cw-bar.is-mac .cw-left {
+  padding-left: 76px;
+}
+
+.cw-left {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 12px;
+}
+
+.cw-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dot-idle);
+}
+
+.cw-dot--starting,
+.cw-dot--waiting {
+  background: var(--accent);
+}
+
+.cw-dot--running {
+  background: var(--green);
+}
+
+.cw-dot--failed {
+  background: var(--red);
+}
+
+.cw-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-1);
+  font: 500 12.5px/16px var(--font-sans);
+  letter-spacing: -0.005em;
+}
+
+.cw-meta-hint {
+  display: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font: 400 11.5px/16px var(--font-sans);
+  pointer-events: none;
+}
+
+@media (min-width: 600px) {
+  .cw-meta-hint {
+    display: block;
+  }
+}
+
+.cw-more {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.cw-more:hover,
+.cw-more[aria-expanded='true'] {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+.cw-more:active {
+  background: var(--surface-pressed);
+}
+
+.cw-right {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+}
+
+.cw-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+}
+
+.cw-tool {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.cw-tool:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+.cw-tool:active:not(:disabled) {
+  background: var(--surface-pressed);
+}
+
+.cw-tool:disabled {
+  color: var(--text-3);
+  opacity: 0.45;
+  cursor: default;
+}
+
+.cw-tool.is-active {
+  background: var(--surface-pressed);
+  color: var(--text-1);
+}
+
+.cw-tool.is-pinned {
+  background: var(--surface-selected);
+  color: var(--text-accent);
+}
+
+.cw-tool.is-pinned:hover {
+  background: rgba(190, 176, 224, 0.24);
+  color: var(--text-accent);
+}
+
+.cw-tool-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.cw-sep {
+  width: 1px;
+  height: 14px;
+  align-self: center;
+  background: var(--line);
+  margin: 0 2px;
+}
+
+.cw-bar :is(.cw-more, .cw-tool, .tb-btn):focus-visible {
+  outline-offset: -3px;
+}
+
+.cw-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.cw-frame .chatview .cv-thread {
+  padding-top: 18px;
+}
+
+.cw-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.cw-state p {
+  margin: 0;
+  max-width: 34ch;
+  line-height: 1.5;
+}
+
+.cw-state-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cw-state-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-control);
+  color: var(--text-1);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cw-state-btn:hover {
+  background: var(--surface-hover);
+}
+
+/* Keep small tiled pop-out windows airy and overflow-free. */
+@media (max-width: 560px) {
+  .cw-frame .chatview {
+    --cv-gutter: 16px;
+  }
+
+  .cw-frame .chatview .cv-thread {
+    padding-top: 14px;
+    padding-bottom: 16px;
+  }
+}
+
+@media (max-width: 440px) {
+  .cw-frame .chatview {
+    --cv-gutter: 12px;
+  }
+
+  .cw-left {
+    padding-left: 10px;
+    gap: 4px;
+  }
+
+  .cw-tools {
+    padding: 0 3px;
+    gap: 1px;
+  }
+
+  .cw-tool {
+    width: 26px;
+    height: 26px;
+  }
+
+  .cw-bar .tb-btn {
+    width: 38px;
+  }
+}
+
+/* In compact pop-out windows, float the /btw side drawer over the transcript
+   so opening it never crushes the chat column to an unreadable sliver. */
+@media (max-width: 720px) {
+  .cw-frame .cv-body {
+    position: relative;
+    flex-direction: row;
+  }
+
+  .cw-frame .sc-drawer {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(340px, 100%);
+    z-index: 20;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .cw-tool,
+  html:not([data-reduce-motion]) .cw-more {
+    transition: background-color var(--motion-menu) var(--motion-out),
+      color var(--motion-menu) var(--motion-out);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cw-tool,
+  .cw-more {
+    transition: none;
+  }
+}
+
+html[data-reduce-motion] .cw-tool,
+html[data-reduce-motion] .cw-more {
+  transition: none;
+}

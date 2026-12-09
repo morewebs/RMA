@@ -70,6 +70,7 @@ export const ACTIONS = [
   { id: 'focus-pane-2', group: 'layout', label: 'Focus the second pane', keys: 'Mod+2' },
   { id: 'focus-pane-3', group: 'layout', label: 'Focus the third pane', keys: 'Mod+3' },
   { id: 'focus-pane-4', group: 'layout', label: 'Focus the fourth pane', keys: 'Mod+4' },
+  { id: 'pop-out-chat', group: 'layout', label: 'Open chat in new window', keys: null },
   { id: 'close-pane', group: 'layout', label: 'Close the pane', keys: 'Mod+W', navigates: true },
 ]
 

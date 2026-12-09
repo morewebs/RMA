@@ -3,8 +3,12 @@
 // instead of by webview hands every tab in that window the whole command
 // list, and `daemon_info` carries the daemon's bearer token.
 //
-// The invariant: a capability that is not phone-only is scoped to the
-// console's own webview by name ("webviews": ["main"]), never by window.
+// The invariant: a capability that is not phone-only is scoped by webview
+// name only, never by window, and only to one of the console's own trusted
+// webview scopes: "main" (default.json) or "chat-win-*" (chat-window.json,
+// standalone pop-out chat windows that host no built-in browser tabs).
+// Built-in browser tabs are labeled "tab-<n>" inside the main window, so
+// neither scope can ever match a tab webview.
 // The phone app has one window and no tabs, so a window scope there is
 // not a widening and its capability is exempt.
 //
@@ -66,6 +70,11 @@ const phone = new Set(['android', 'iOS'])
 // invariant holds over nothing, every command the console invokes is refused
 // at runtime, and this guard prints ok.
 const console_capability = 'default.json'
+const popout_capability = 'chat-window.json'
+const ALLOWED_WEBVIEW_SCOPES = new Map([
+  ['default', 'main'],
+  ['chat-window', 'chat-win-*'],
+])
 
 // One capability, from either place it can be declared.
 function judge(cap, where, failures) {
@@ -75,16 +84,16 @@ function judge(cap, where, failures) {
 
   if ('windows' in cap) {
     failures.push(
-      `${where}: scoped by window (${JSON.stringify(cap.windows)}), and the browser's tabs share that window with the console; scope it with "webviews": ["main"]` +
-        ' instead',
+      `${where}: scoped by window (${JSON.stringify(cap.windows)}), and the browser's tabs share that window with the console; scope it with "webviews" instead`,
     )
   }
 
+  const expected = ALLOWED_WEBVIEW_SCOPES.get(cap.identifier) ?? 'main'
   const webviews = cap.webviews
-  const ok = Array.isArray(webviews) && webviews.length === 1 && webviews[0] === 'main'
+  const ok = Array.isArray(webviews) && webviews.length === 1 && webviews[0] === expected
   if (!ok) {
     failures.push(
-      `${where}: webviews is ${JSON.stringify(webviews)}, not ["main"]; only the console's own webview may hold these permissions`,
+      `${where}: webviews is ${JSON.stringify(webviews)}, not [${JSON.stringify(expected)}]; only trusted console webviews may hold these permissions`,
     )
   }
 }
@@ -218,7 +227,13 @@ function checkAt(root) {
 // alone, and the copy still passes.
 function selfTest() {
   const scratch = mkdtempSync(join(tmpdir(), 'openremote-acl-'))
-  const files = [BUILD, CONF, join(CAPS, console_capability), join(CAPS, 'mobile.json')]
+  const files = [
+    BUILD,
+    CONF,
+    join(CAPS, console_capability),
+    join(CAPS, popout_capability),
+    join(CAPS, 'mobile.json'),
+  ]
   const bodies = new Map()
 
   for (const file of files) {
@@ -266,7 +281,7 @@ function selfTest() {
   )
 
   reset()
-  for (const file of [join(CAPS, console_capability), join(CAPS, 'mobile.json')]) {
+  for (const file of [join(CAPS, console_capability), join(CAPS, popout_capability), join(CAPS, 'mobile.json')]) {
     const cap = JSON.parse(bodies.get(file))
     cap.permissions = cap.permissions.filter((permission) => permission !== 'allow-daemon-info')
     writeFileSync(join(scratch, file), `${JSON.stringify(cap, null, 2)}\n`)
@@ -277,6 +292,20 @@ function selfTest() {
     everyGrantGone.missing.includes('daemon_info') &&
       everyGrantGone.failures.some((line) => line.includes('allow-daemon-info')),
     everyGrantGone.failures.join('; '),
+  )
+
+  reset()
+  {
+    const popoutFile = join(CAPS, popout_capability)
+    const cap = JSON.parse(bodies.get(popoutFile))
+    cap.webviews = ['*']
+    writeFileSync(join(scratch, popoutFile), `${JSON.stringify(cap, null, 2)}\n`)
+  }
+  const widenedPopout = checkAt(scratch)
+  expect(
+    'widening chat-window webviews to a wildcard turns it red',
+    widenedPopout.failures.some((line) => line.includes('chat-win-*')),
+    widenedPopout.failures.join('; '),
   )
 
   reset()
@@ -323,6 +352,6 @@ if (process.argv.includes('--self-test')) {
     process.exit(1)
   }
   console.log(
-    `tab acl ok: ${names.length} capability file(s), every non-phone one scoped to the main webview, every declared command (${commands.length}) granted`,
+    `tab acl ok: ${names.length} capability file(s), every non-phone one scoped to trusted console webviews, every declared command (${commands.length}) granted`,
   )
 }

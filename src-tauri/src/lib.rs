@@ -10,6 +10,8 @@ use tauri::State;
 #[cfg(desktop)]
 mod browser;
 #[cfg(desktop)]
+mod chat_windows;
+#[cfg(desktop)]
 mod desktop;
 // Where the window opens and what it remembers. Desktop only: a phone has no
 // free-floating window.

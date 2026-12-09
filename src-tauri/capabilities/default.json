@@ -28,6 +28,8 @@
     "allow-set-tray-prefs",
     "allow-window-prefs",
     "allow-set-window-prefs",
+    "allow-chat-window-open",
+    "allow-chat-window-state",
     "allow-browser-open",
     "allow-browser-features",
     "allow-browser-tabs",

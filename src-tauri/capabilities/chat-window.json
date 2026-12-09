@@ -1,0 +1,35 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "chat-window",
+  "description": "Standalone pop-out conversation windows only (never built-in browser tabs): frameless caption controls, daemon access, pin-on-top, and dock-to-main commands",
+  "webviews": [
+    "chat-win-*"
+  ],
+  "platforms": [
+    "windows",
+    "linux",
+    "macOS"
+  ],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "core:window:allow-is-maximized",
+    "core:window:allow-set-title",
+    "core:window:allow-set-focus",
+    "allow-daemon-info",
+    "allow-daemon-restart",
+    "allow-reveal-in-folder",
+    "allow-browser-open-external",
+    "allow-chat-window-open",
+    "allow-chat-window-set-pin",
+    "allow-chat-window-state",
+    "allow-chat-window-update",
+    "allow-chat-window-dock",
+    "allow-chat-window-show-main",
+    "allow-chat-window-forward-action"
+  ]
+}

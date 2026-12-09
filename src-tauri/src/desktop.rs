@@ -9,13 +9,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Emitter, EventTarget, Manager, WindowEvent};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
 use crate::{
-    browser, geometry, tray, window_prefs, DaemonFailure, DaemonFailureKind, DaemonInfo,
-    DaemonState,
+    browser, chat_windows, geometry, tray, window_prefs, DaemonFailure, DaemonFailureKind,
+    DaemonInfo, DaemonState,
 };
 
 const DAEMON_NAME: &str = "openremote-daemon";
@@ -255,6 +255,7 @@ pub fn run() {
         .manage(Sidecar::default())
         .manage(tray::TrayState::default())
         .manage(window_prefs::WindowPrefsState::default())
+        .manage(chat_windows::ChatWindowsState::default())
         .manage(browser::Browser::default())
         .invoke_handler(tauri::generate_handler![
             crate::daemon_info,
@@ -264,6 +265,13 @@ pub fn run() {
             tray::set_tray_prefs,
             window_prefs::window_prefs,
             window_prefs::set_window_prefs,
+            chat_windows::chat_window_open,
+            chat_windows::chat_window_set_pin,
+            chat_windows::chat_window_state,
+            chat_windows::chat_window_update,
+            chat_windows::chat_window_dock,
+            chat_windows::chat_window_show_main,
+            chat_windows::chat_window_forward_action,
             browser::browser_open,
             browser::browser_features,
             browser::browser_tabs,
@@ -340,13 +348,24 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
                 geometry::save_now(window);
-                if tray::keeps_running(window.app_handle()) {
+                if tray::keeps_running(window.app_handle())
+                    || chat_windows::has_open_windows(window.app_handle())
+                {
                     api.prevent_close();
                     let _ = window.hide();
                 }
             }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() == "main" => {
                 geometry::remember(window);
+            }
+            WindowEvent::Resized(_) if chat_windows::is_chat_window(window.label()) => {
+                chat_windows::remember_size(window);
+            }
+            WindowEvent::CloseRequested { .. } if chat_windows::is_chat_window(window.label()) => {
+                chat_windows::save_size_now(window);
+            }
+            WindowEvent::Destroyed if chat_windows::is_chat_window(window.label()) => {
+                chat_windows::on_window_destroyed(window.app_handle(), window.label());
             }
             _ => {}
         })
@@ -551,7 +570,14 @@ fn tell_console(app: &tauri::AppHandle) {
         .lock()
         .expect("daemon state lock")
         .clone();
-    let _ = app.emit_to(browser::console(), "daemon:status", info);
+    let _ = app.emit_to(browser::console(), "daemon:status", info.clone());
+    for label in chat_windows::all_labels(app) {
+        let _ = app.emit_to(
+            EventTarget::Webview { label },
+            "daemon:status",
+            info.clone(),
+        );
+    }
 }
 
 /// Record why the daemon is not running, and tell the console. A daemon

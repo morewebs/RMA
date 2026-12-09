@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowsIn, ArrowsOut, DotsSixVertical, X } from '@phosphor-icons/react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowSquareOut, ArrowUp, ArrowsIn, ArrowsOut, DotsSixVertical, X } from '@phosphor-icons/react'
 import ContextMenu from './ContextMenu.jsx'
 import WorkspaceLayouts from './WorkspaceLayouts.jsx'
 import { HarnessMark } from './brand-marks.jsx'
@@ -16,7 +16,7 @@ import './split.css'
 const position = r => ({ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` })
 const actionLabel = zone => ({ center: 'Swap panes', left: 'Dock left', right: 'Dock right', top: 'Dock above', bottom: 'Dock below' })[zone]
 
-function Pane({ node, rect, focused, hidden, zoomed, showHeader, labelFor, renderPane, currentChat, onFocus, onStartDrag, onZoom, onClose, onSplit, onDropInPane, layout, room, canSplit, onPreview, onClearPreview }) {
+function Pane({ node, rect, focused, hidden, zoomed, showHeader, labelFor, renderPane, currentChat, onFocus, onStartDrag, onZoom, onClose, onSplit, onPopOut, onDropInPane, layout, room, canSplit, onPreview, onClearPreview }) {
   const [menu, setMenu] = useState(null)
   const dropRef = useRef(null)
   const label = labelFor(node)
@@ -64,6 +64,9 @@ function Pane({ node, rect, focused, hidden, zoomed, showHeader, labelFor, rende
   }
   const items = [
     { label: zoomed ? 'Restore panes' : 'Maximize pane', icon: <ArrowsOut size={18} />, onSelect: onZoom },
+    ...(head.chat && chatId && onPopOut
+      ? [{ label: 'Open in new window', icon: <ArrowSquareOut size={18} />, onSelect: () => onPopOut(chatId) }]
+      : []),
     { divider: true },
     ...[['right', 'row', false, ArrowRight], ['down', 'col', false, ArrowDown], ['left', 'row', true, ArrowLeft], ['up', 'col', true, ArrowUp]].map(([name, dir, before, Icon]) => ({
       label: `Split ${name}`, icon: <Icon size={18} />, hint: kb?.label(`split-${name}`),
@@ -100,7 +103,7 @@ function Pane({ node, rect, focused, hidden, zoomed, showHeader, labelFor, rende
 }
 
 /** Flat keyed panes stay mounted when the layout tree changes around them. */
-export default function SplitArea({ layout, setLayout, renderPane, labelFor, onDropInPane, canSplit = true, onSaveLayout = null, onRestoreLayout = null, currentChat = null, onClosePane = null, layoutControl = null, onCloseLayoutControl = null, onRoomChange = null }) {
+export default function SplitArea({ layout, setLayout, renderPane, labelFor, onDropInPane, canSplit = true, onSaveLayout = null, onRestoreLayout = null, currentChat = null, onClosePane = null, onPopOut = null, layoutControl = null, onCloseLayoutControl = null, onRoomChange = null }) {
   const areaRef = useRef(null)
   const latest = useRef(layout)
   latest.current = layout
@@ -271,7 +274,7 @@ export default function SplitArea({ layout, setLayout, renderPane, labelFor, onD
       labelFor={labelFor} renderPane={renderPane} currentChat={currentChat} layout={layout} room={room} canSplit={canSplit && count < MAX_PANES}
       onFocus={() => setLayout(l => focusLeaf(l, node.id))} onStartDrag={startPaneDrag}
       onZoom={() => { setLayout(l => focusLeaf(l, node.id)); setZoom(z => z === node.id ? null : node.id) }}
-      onClose={() => { setZoom(null); onClosePane?.(node.id) }} onSplit={split} onDropInPane={onDropInPane} onPreview={setPreview} onClearPreview={clearPreview} />)}
+      onClose={() => { setZoom(null); onClosePane?.(node.id) }} onSplit={split} onPopOut={onPopOut} onDropInPane={onDropInPane} onPreview={setPreview} onClearPreview={clearPreview} />)}
     {!zoomId && geometry.dividers.map(d => <div key={d.id} data-divider-id={d.id} className={`split-divider split-divider--${d.dir}`}
       style={{ left: `${d.x * 100}%`, top: `${d.y * 100}%`, width: d.dir === 'row' ? 9 : `${d.w * 100}%`, height: d.dir === 'col' ? 9 : `${d.h * 100}%` }}
       role="separator" tabIndex={0} aria-label="Resize the panes" aria-orientation={d.dir === 'row' ? 'vertical' : 'horizontal'}
