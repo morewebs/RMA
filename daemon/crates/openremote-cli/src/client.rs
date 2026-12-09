@@ -1852,6 +1852,7 @@ impl DaemonClient {
         let mut reply_parts: Vec<String> = Vec::new();
         let mut last_seq: Option<u64> = None;
         let mut saw_activity = !expect_activity_first;
+        let mut saw_deltas = false;
         let mut settled = false;
         let mut timed_out = false;
         let mut status = "working".to_string();
@@ -1887,40 +1888,78 @@ impl DaemonClient {
                 if let Some(seq) = parsed.get("seq").and_then(Value::as_u64) {
                     last_seq = Some(seq);
                 }
+                // Real daemon events flatten `EventPayload` onto the top level
+                // with dot-separated names (`message.delta`, `turn.completed`);
+                // also accept legacy/mock nested `/payload/type` shapes.
                 let kind = parsed
-                    .pointer("/payload/type")
+                    .get("type")
                     .and_then(Value::as_str)
+                    .or_else(|| parsed.pointer("/payload/type").and_then(Value::as_str))
                     .or(ev.event.as_deref())
                     .unwrap_or("");
 
                 match kind {
-                    "assistant_delta" | "delta" | "text_delta" | "assistant_message" => {
+                    "message.delta" | "assistant_delta" | "delta" | "text_delta"
+                    | "assistant_message" => {
                         saw_activity = true;
                         if let Some(text) = parsed
-                            .pointer("/payload/text")
+                            .get("text")
+                            .or_else(|| parsed.get("delta"))
+                            .or_else(|| parsed.pointer("/payload/text"))
                             .or_else(|| parsed.pointer("/payload/delta"))
                             .and_then(Value::as_str)
                         {
+                            saw_deltas = true;
                             reply_parts.push(text.to_string());
                         }
                     }
-                    "tool_start" | "tool_use" | "tool_result" | "user_message" | "turn_started" => {
+                    "message.added" => {
+                        saw_activity = true;
+                        let role = parsed
+                            .pointer("/message/role")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        if role == "assistant" && !saw_deltas {
+                            if let Some(text) = parsed
+                                .pointer("/message/text")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                            {
+                                reply_parts.push(text.to_string());
+                            }
+                        }
+                    }
+                    "turn.started" | "tool.started" | "tool.result" | "reasoning.added"
+                    | "reasoning.delta" | "tool_start" | "tool_use" | "tool_result"
+                    | "user_message" | "turn_started" => {
                         saw_activity = true;
                     }
-                    "decision_requested" | "approval_requested" | "question_requested" => {
+                    "decision.requested" | "decision_requested" | "approval_requested"
+                    | "question_requested" => {
                         status = "waiting".to_string();
                         settled = true;
                         events.push(parsed);
                         break;
                     }
-                    "turn_complete" | "turn_completed" | "turn_done" => {
-                        status = "idle".to_string();
+                    "turn.completed" | "turn_complete" | "turn_completed" | "turn_done" => {
+                        let coarse = parsed
+                            .get("coarse")
+                            .or_else(|| parsed.pointer("/payload/coarse"))
+                            .and_then(Value::as_str);
+                        status = if coarse == Some("failed") {
+                            "failed".to_string()
+                        } else {
+                            "idle".to_string()
+                        };
                         settled = true;
                         events.push(parsed);
                         break;
                     }
-                    "status" | "session_status" => {
-                        if let Some(st) = parsed.pointer("/payload/status").and_then(Value::as_str)
+                    "session.status_changed" | "status" | "session_status" => {
+                        if let Some(st) = parsed
+                            .get("status")
+                            .or_else(|| parsed.pointer("/payload/status"))
+                            .and_then(Value::as_str)
                         {
                             status = st.to_string();
                             if matches!(st, "working" | "starting") {

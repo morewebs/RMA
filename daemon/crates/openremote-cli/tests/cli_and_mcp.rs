@@ -632,3 +632,104 @@ async fn live_port_reload_recovers_after_daemon_port_rotation() {
         .expect("should reload mcp-port and recover");
     assert_eq!(health["ok"], true);
 }
+
+#[tokio::test]
+async fn send_and_wait_parses_real_daemon_flattened_dot_sse_events() {
+    let app = Router::new()
+        .route(
+            "/sessions/{id}",
+            get(|headers: HeaderMap, Path(id): Path<String>| async move {
+                if !check_auth(&headers) {
+                    return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauth" })));
+                }
+                (
+                    StatusCode::OK,
+                    Json(json!({ "id": id, "harness": "claude", "status": "idle", "title": "Real Wire" })),
+                )
+            }),
+        )
+        .route(
+            "/sessions/{id}/decisions",
+            get(|headers: HeaderMap| async move {
+                if !check_auth(&headers) {
+                    return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauth" })));
+                }
+                (StatusCode::OK, Json(json!([])))
+            }),
+        )
+        .route(
+            "/sessions/{id}/prompts",
+            post(|headers: HeaderMap| async move {
+                if !check_auth(&headers) {
+                    return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauth" })));
+                }
+                (
+                    StatusCode::OK,
+                    Json(json!({ "status": "completed", "result": { "delivered": true } })),
+                )
+            }),
+        )
+        .route(
+            "/sessions/{id}/events",
+            get(|headers: HeaderMap| async move {
+                if !check_auth(&headers) {
+                    return Response::builder()
+                        .status(StatusCode::UNAUTHORIZED)
+                        .body(Body::from("unauthorized"))
+                        .unwrap();
+                }
+                // Matches exact `openremote-core::Event` + `app.rs::sse_frame` framing
+                // (flattened top-level `"type"` with dot names, no `event:` SSE line).
+                let sse = concat!(
+                    "id: 1\ndata: {\"seq\":1,\"session_id\":\"11111111-1111-1111-1111-111111111111\",\"type\":\"turn.started\",\"turn\":0}\n\n",
+                    "id: 2\ndata: {\"seq\":2,\"session_id\":\"11111111-1111-1111-1111-111111111111\",\"type\":\"message.delta\",\"turn\":0,\"text\":\"Hello \"}\n\n",
+                    "id: 3\ndata: {\"seq\":3,\"session_id\":\"11111111-1111-1111-1111-111111111111\",\"type\":\"message.delta\",\"turn\":0,\"text\":\"world\"}\n\n",
+                    "id: 4\ndata: {\"seq\":4,\"session_id\":\"11111111-1111-1111-1111-111111111111\",\"type\":\"message.added\",\"message\":{\"id\":\"m1\",\"turn\":0,\"role\":\"assistant\",\"text\":\"Hello world\"}}\n\n",
+                    "id: 5\ndata: {\"seq\":5,\"session_id\":\"11111111-1111-1111-1111-111111111111\",\"type\":\"turn.completed\",\"turn\":0,\"outcome\":\"success\",\"coarse\":\"completed\"}\n\n"
+                );
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, "text/event-stream")
+                    .body(Body::from(sse))
+                    .unwrap()
+            }),
+        );
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let base_url = format!("http://127.0.0.1:{port}");
+    let env = EnvLookup::from_pairs([]);
+    let cfg = openremote_cli::CliConfig::resolve(
+        Some(base_url.as_str()),
+        Some(TEST_TOKEN),
+        None,
+        &env,
+        true,
+    )
+    .unwrap();
+    let client = openremote_cli::DaemonClient::new(cfg);
+
+    let (_receipt, result) = client
+        .send_and_wait(
+            CHAT_1,
+            "ping",
+            openremote_cli::SendMode::Prompt,
+            &[],
+            false,
+            Some("req-real-sse"),
+            5,
+        )
+        .await
+        .expect("send_and_wait should parse real daemon SSE events");
+    assert!(result.settled);
+    assert!(!result.timed_out);
+    assert_eq!(result.status, "idle");
+    assert_eq!(result.reply, "Hello world");
+    assert_eq!(result.last_seq, Some(5));
+}
