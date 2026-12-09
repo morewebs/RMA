@@ -45,6 +45,10 @@ const server = await createServer({
           res.writeHead(503)
           return res.end()
         }
+        if (req.url === '/__fixture-web/devices') {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          return res.end(JSON.stringify({ devices: [], account: { id: 'fixture' } }))
+        }
         if (!req.url.startsWith('/__fixture/')) return next()
         req.url = req.url.slice('/__fixture'.length)
         if (req.method === 'POST' && /\/sessions\/design-review\/(prompts|queue|steer)$/.test(req.url)) {
@@ -170,7 +174,15 @@ const server = await createServer({
       if (id.endsWith('/web-main.jsx')) {
         faults += `
           if (location.hash === '#fixture-pane-crash') {
-            return <WebShell machine={null} peer={{}} tokens={{}} target={{}} />
+            const fixtureTokens = { access: 'fixture-web-token', expiresAt: Date.now() + 3600_000 }
+            try { localStorage.setItem('openremote-web-tokens', JSON.stringify(fixtureTokens)) } catch {}
+            const fixturePeer = {
+              ensureDevice: async () => ({ id: 'fixture-browser', name: 'RMA Web' }),
+              knowDevices: () => {},
+              close: () => {},
+            }
+            const fixtureTarget = { api: location.origin + '/__fixture-web', issuer: location.origin + '/__fixture-web' }
+            return <WebShell machine={null} peer={fixturePeer} tokens={fixtureTokens} target={fixtureTarget} />
           }
         `
       }
