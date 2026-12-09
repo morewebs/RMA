@@ -16,6 +16,12 @@
 <p align="center"><a href="#get-rma">macOS, Linux &amp; Android downloads</a></p>
 
 <p align="center">
+  <a href="https://github.com/morewebs/RMA/releases/latest"><img src="https://img.shields.io/github/v/release/morewebs/RMA?label=release&amp;style=flat-square&amp;labelColor=28323f&amp;color=3b5065" alt="Latest RMA release" height="20"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/AGPL--3.0--only-28323f?style=flat-square" alt="AGPL-3.0-only license" height="20"></a>
+  <a href="docs/cloud-trust-model.md"><img src="https://img.shields.io/badge/local--first-28323f?style=flat-square" alt="Local-first: read the trust model" height="20"></a>
+</p>
+
+<p align="center">
   <picture>
     <source media="(max-width: 600px)" srcset="docs/assets/readme/handoff-compact.webp">
     <img src="docs/assets/readme/handoff-wide.webp" width="100%" alt="A Codex chat waiting for approval on desktop, with the same Allow and Deny controls on Android in Cloud mode.">
