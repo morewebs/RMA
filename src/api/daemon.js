@@ -1286,4 +1286,90 @@ export class DaemonApi {
     run()
     return () => controller.abort()
   }
+
+  // Subscribe to workspace-level revision ticks (`GET /stream`). Calls
+  // `onOpen` once headers arrive, `onRevision(rev)` on each revision tick
+  // after the initial handshake frame, and `onClose(err)` if the stream ends.
+  // Returns a stop function.
+  workspaceStream({ onRevision, onOpen, onClose, idleMs = STREAM_IDLE_MS } = {}) {
+    const controller = new AbortController()
+    const run = async () => {
+      let quiet = null
+      const readOrQuiet = async (reader) => {
+        const deadline = new Promise((_, reject) => {
+          quiet = setTimeout(() => {
+            const error = new Error('the workspace stream went quiet')
+            error.idle = true
+            controller.abort()
+            reject(error)
+          }, idleMs)
+        })
+        try {
+          return await Promise.race([reader.read(), deadline])
+        } finally {
+          clearTimeout(quiet)
+        }
+      }
+      let reader = null
+      let lastRev = null
+      try {
+        const response = await this.fetch(`${this.url}${this.prefix}/stream`, {
+          headers: { Authorization: `Bearer ${this.token}` },
+          signal: controller.signal,
+        })
+        if (!response.ok || !response.body) {
+          const error = new Error(`SSE HTTP ${response.status}`)
+          error.status = response.status
+          throw error
+        }
+        onOpen?.()
+        reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        let frame = ''
+        const fold = (text) => {
+          const parsed = parseSseFrame(text)
+          if (!parsed?.event) return
+          const rev = parseCursor(parsed.event.rev) ?? parsed.seq
+          if (rev == null) return
+          if (lastRev == null) {
+            lastRev = rev
+            return
+          }
+          if (rev > lastRev) {
+            lastRev = rev
+            onRevision?.(rev)
+          }
+        }
+        while (true) {
+          const { done, value } = await readOrQuiet(reader)
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          let index
+          while ((index = buffer.indexOf('\n')) >= 0) {
+            const line = buffer.slice(0, index).replace(/\r$/, '')
+            buffer = buffer.slice(index + 1)
+            if (line === '') {
+              fold(frame)
+              frame = ''
+            } else {
+              frame += (frame ? '\n' : '') + line
+            }
+          }
+        }
+        onClose?.(null)
+      } catch (err) {
+        if (err?.idle) {
+          reader?.cancel?.().catch(() => {})
+          onClose?.(err)
+        } else if (err?.name !== 'AbortError') {
+          onClose?.(err)
+        }
+      } finally {
+        clearTimeout(quiet)
+      }
+    }
+    run()
+    return () => controller.abort()
+  }
 }

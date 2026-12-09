@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   BEAT_INTERVAL_MS,
+  BEAT_STREAM_INTERVAL_MS,
   MISSES_TO_BANNER,
   classifyBeat,
   createBeatLoop,
@@ -232,4 +233,50 @@ test('stop clears the timer and nothing runs again', async (t) => {
   loop.kick()
   await flush()
   assert.equal(calls, 1, 'and a kick cannot restart it')
+})
+
+test('setIntervalMs adjusts fallback cadence and notify coalesces while in flight', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let calls = 0
+  let release = null
+  const loop = createBeatLoop({
+    run: () => {
+      calls += 1
+      return new Promise((resolve) => {
+        release = () => resolve(answered())
+      })
+    },
+    onBeat: () => {},
+  })
+  loop.start()
+  loop.setIntervalMs(BEAT_STREAM_INTERVAL_MS)
+  assert.equal(loop.state().intervalMs, BEAT_STREAM_INTERVAL_MS)
+
+  // Should not fire at the old 2.5s cadence while backed off to 15s.
+  t.mock.timers.tick(BEAT_INTERVAL_MS * 2)
+  await flush()
+  assert.equal(calls, 0)
+
+  // A workspace revision notification runs immediately and coalesces a second
+  // notification arriving while the first beat is still in flight.
+  loop.notify()
+  await flush()
+  assert.equal(calls, 1)
+  loop.notify()
+  loop.notify()
+  assert.equal(calls, 1, 'still only one beat in flight')
+  release()
+  await flush()
+  assert.equal(calls, 2, 'coalesced follow-up runs right after settle')
+  release()
+  await flush()
+
+  // Falling back to 2.5s reschedules the timer immediately.
+  loop.setIntervalMs(BEAT_INTERVAL_MS)
+  t.mock.timers.tick(BEAT_INTERVAL_MS)
+  await flush()
+  assert.equal(calls, 3)
+  release()
+  await flush()
+  loop.stop()
 })

@@ -5,7 +5,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { DaemonApi, clearConnection, loadConnection, nextRetryDelay, sameDaemon, saveConnection, sessionGone } from '../api/daemon.js'
 import { chatFromSession, firstPromptText, foldEvents, mergeSessionIntoChat, titleFrom, vanishedChatIds } from './reducer.js'
-import { createBeatLoop } from './beat.js'
+import { BEAT_INTERVAL_MS, BEAT_STREAM_INTERVAL_MS, createBeatLoop } from './beat.js'
 import { samePayload } from './same.js'
 import { errorCopy } from '../error-copy.js'
 import { isMobile, openExternal } from '../platform.js'
@@ -582,7 +582,44 @@ export function ConsoleProvider({ children }) {
     })
     beatLoopRef.current = beat
     beat.start()
+    // Subscribe to the daemon's workspace revision SSE stream when available:
+    // backs off fallback polling from 2.5s to 15s while live and kicks a beat
+    // immediately on every structural change. Older daemons returning 404/405
+    // fall back cleanly to 2.5s polling without retry spam.
+    let stopWorkspaceStream = null
+    let workspaceRetryTimer = null
+    let workspaceRetryDelay = 0
+    let disposed = false
+    const openWorkspaceStream = () => {
+      if (disposed || typeof api.workspaceStream !== 'function') return
+      stopWorkspaceStream = api.workspaceStream({
+        onOpen: () => {
+          if (disposed) return
+          workspaceRetryDelay = 0
+          beat.setIntervalMs(BEAT_STREAM_INTERVAL_MS)
+        },
+        onRevision: () => {
+          if (disposed) return
+          beat.notify()
+        },
+        onClose: (err) => {
+          stopWorkspaceStream = null
+          if (disposed) return
+          beat.setIntervalMs(BEAT_INTERVAL_MS)
+          if (err?.status === 404 || err?.status === 405) return
+          workspaceRetryDelay = nextRetryDelay(workspaceRetryDelay)
+          workspaceRetryTimer = setTimeout(() => {
+            workspaceRetryTimer = null
+            openWorkspaceStream()
+          }, workspaceRetryDelay)
+        },
+      })
+    }
+    openWorkspaceStream()
     return () => {
+      disposed = true
+      if (workspaceRetryTimer != null) clearTimeout(workspaceRetryTimer)
+      stopWorkspaceStream?.()
       beat.stop()
       if (beatLoopRef.current === beat) beatLoopRef.current = null
     }

@@ -23,6 +23,11 @@ export const BEAT_LISTS = ['sessions', 'machines', 'mcpServers', 'automations']
 // milliseconds, so the spacing a user feels is the same.
 export const BEAT_INTERVAL_MS = 2500
 
+// Fallback beat interval when the daemon's `/stream` SSE workspace revision
+// stream is live: real changes trigger an immediate `kick()`, while this
+// safety-net cadence keeps capabilities and liveness verified.
+export const BEAT_STREAM_INTERVAL_MS = 15000
+
 // Consecutive beats with no answer before the connection is called dead.
 // Three beats is about 7.5 s: long enough that one wedged request is not an
 // incident, short enough that the banner is on screen while the user is
@@ -78,9 +83,17 @@ export function createBeatLoop({
   let timer = null
   let stopped = false
   let inFlight = false
+  let pendingKick = false
+  let currentIntervalMs = intervalMs
   let misses = 0
 
-  const state = () => ({ misses, inFlight, stopped, scheduled: timer != null })
+  const state = () => ({
+    misses,
+    inFlight,
+    stopped,
+    scheduled: timer != null,
+    intervalMs: currentIntervalMs,
+  })
 
   async function beat() {
     // The guard is what keeps a slow daemon from being asked again before
@@ -102,6 +115,11 @@ export function createBeatLoop({
     const verdict = nextConnection(currentConnection(), { answered: health.answered, misses }, threshold)
     misses = verdict.misses
     onBeat?.({ ...health, misses, connection: verdict.state })
+    if (pendingKick) {
+      pendingKick = false
+      beat()
+      return
+    }
     schedule()
   }
 
@@ -110,15 +128,37 @@ export function createBeatLoop({
     timer = setTimer(() => {
       timer = null
       beat()
-    }, intervalMs)
+    }, currentIntervalMs)
   }
 
   return {
     start() {
       schedule()
     },
+    setIntervalMs(nextMs) {
+      if (stopped || typeof nextMs !== 'number' || nextMs <= 0) return
+      if (nextMs === currentIntervalMs) return
+      currentIntervalMs = nextMs
+      if (timer != null) {
+        clearTimer(timer)
+        timer = null
+        schedule()
+      }
+    },
     kick() {
+      if (stopped || inFlight) return
+      if (timer != null) {
+        clearTimer(timer)
+        timer = null
+      }
+      beat()
+    },
+    notify() {
       if (stopped) return
+      if (inFlight) {
+        pendingKick = true
+        return
+      }
       if (timer != null) {
         clearTimer(timer)
         timer = null
@@ -127,6 +167,7 @@ export function createBeatLoop({
     },
     stop() {
       stopped = true
+      pendingKick = false
       if (timer != null) clearTimer(timer)
       timer = null
     },
