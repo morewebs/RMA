@@ -12,7 +12,7 @@ export const harnesses = [
 }))
 
 export function createMockBackend() {
-  let scenario, sessions, projects, automations, agentSettings
+  let scenario, sessions, projects, automations, agentSettings, pairedPhones, pairingInvite
   const streams = new Map()
   const timers = new Set()
   function reset(next = 'default') {
@@ -21,6 +21,13 @@ export function createMockBackend() {
     timers.clear()
     for (const clients of streams.values()) for (const client of clients) client.end()
     streams.clear()
+    pairingInvite = null
+    const now = Date.now()
+    pairedPhones = next === 'cloud' ? [
+      { id: 'guest-1', name: 'moreweb', paired_at: now - 8 * 24 * 60 * 60_000 },
+      { id: 'guest-2', name: 'Phone browser', paired_at: now - 14 * 60 * 60_000 },
+      { id: 'guest-3', name: 'Phone browser', paired_at: now - 21 * 60_000 },
+    ] : []
     projects = next === 'empty' ? [] : [
       { id: 'openremote', name: 'OpenRemote', folders: ['/preview/openremote'] },
       { id: 'website', name: 'Website', folders: ['/preview/website'] },
@@ -174,8 +181,8 @@ export function createMockBackend() {
         ], invites: [] })
       }
       if (path === '/cloud/devices') return reply(res, { devices: scenario === 'cloud' ? [
-        { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine', platform: 'windows', online: true },
-        { id: 'preview-phone', name: 'My phone', kind: 'phone', platform: 'android', online: true },
+        { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine', platform: 'windows', app_version: '0.6.14', online: true },
+        { id: 'preview-phone', name: 'Xiaomi M2102J20SG', kind: 'phone', platform: 'android', app_version: '0.4.0', online: false },
       ] : [] })
       if (path === '/plugins') return reply(res, { builtin: harnesses, installed: [], found: [], global_pending: [] })
       if (['/marketplaces', '/mcp-servers', '/model-endpoints'].includes(path)) return reply(res, [])
@@ -201,7 +208,41 @@ export function createMockBackend() {
         if (method === 'POST') Object.assign(agentSettings, body)
         return reply(res, agentSettings)
       }
-      if (path === '/pairing/phones') return reply(res, { phones: [], invite_active: false, relay_online: false })
+      const pairingSnapshot = () => {
+        if (pairingInvite && Date.now() >= pairingInvite.expires_at) pairingInvite = null
+        return {
+          phones: pairedPhones,
+          invite_active: Boolean(pairingInvite),
+          relay_online: pairedPhones.length > 0 || Boolean(pairingInvite),
+        }
+      }
+      if (path === '/pairing/phones' && method === 'GET') return reply(res, pairingSnapshot())
+      if (path === '/pairing/workspace-code' && method === 'POST') {
+        pairingInvite = {
+          url: `https://rma.moreweb.space/v1/openremote/g/${randomUUID().slice(0, 8)}#preview-secret`,
+          expires_at: Date.now() + 5 * 60_000,
+        }
+        return reply(res, { ...pairingSnapshot(), ...pairingInvite })
+      }
+      if (path === '/pairing/cancel' && method === 'POST') {
+        pairingInvite = null
+        return reply(res, pairingSnapshot())
+      }
+      const revokeMatch = path.match(/^\/pairing\/phones\/([^/]+)\/revoke$/)
+      if (revokeMatch && method === 'POST') {
+        const id = decodeURIComponent(revokeMatch[1])
+        if (!pairedPhones.some((p) => p.id === id)) return reply(res, { error: 'That phone is not paired with this computer.' }, 404)
+        pairedPhones = pairedPhones.filter((p) => p.id !== id)
+        return reply(res, pairingSnapshot())
+      }
+      if (path === '/__preview/pair-complete' && method === 'POST') {
+        pairingInvite = null
+        pairedPhones = [
+          { id: `guest-${randomUUID().slice(0, 6)}`, name: body.name || 'Phone browser', paired_at: Date.now() },
+          ...pairedPhones,
+        ]
+        return reply(res, pairingSnapshot())
+      }
       const decisionId = path.match(/^\/decisions\/([^/]+)\/answer$/)?.[1]
       if (decisionId && method === 'POST' && ['questions', 'attention'].includes(scenario)) {
         const chat = sessions.find(s => s.status === 'waiting' && pendingDecisions(s).some(d => d.id === decisionId))

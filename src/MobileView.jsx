@@ -10,6 +10,7 @@ import { usePrivacyMode } from './privacy.js'
 import { isPhone, platformLabel, selfLabel, signedIn } from './cloud.js'
 import './devices.css'
 import './panels.css'
+import './pairing.css'
 
 function NoPhonesYet() {
   return (
@@ -29,7 +30,11 @@ function NoPhonesYet() {
 }
 
 function CheckingPhones() {
-  return <LoadingIndicator label="Loading Cloud phones" size="small" />
+  return (
+    <div className="mobile-list-state">
+      <LoadingIndicator label="Loading Cloud phones" size="small" />
+    </div>
+  )
 }
 
 export default function MobileView() {
@@ -38,6 +43,7 @@ export default function MobileView() {
   const [openId, setOpenId] = useState(null)
   const inCloud = signedIn(cloud)
   const phones = (devices ?? []).filter(isPhone)
+  const onlineCount = phones.filter((d) => d.online).length
   const open = phones.find((d) => d.id === openId) ?? null
   const stalled = !devicesAnswered && connection?.state === 'error'
 
@@ -46,18 +52,30 @@ export default function MobileView() {
       <div className="mobile-shell">
         <header className="dv-head mobile-head">
           <h1 className="dv-title">Mobile</h1>
-          <p className="dv-meta">{isMobile
-            ? 'Manage phones on your Cloud account.'
-            : 'Pair a browser with this computer or manage phones on your Cloud account.'}</p>
+          <p className="dv-meta">
+            {isMobile
+              ? 'Phones signed in to your Cloud account.'
+              : 'Pair a phone browser or manage Cloud phones.'}
+          </p>
         </header>
 
-        <div className={isMobile ? 'mobile-connections mobile-connections--cloud-only' : 'mobile-connections'}>
+        <div className={isMobile ? 'mobile-sections mobile-sections--cloud-only' : 'mobile-sections'}>
           {!isMobile && <PairingSection />}
 
-          <section className="mobile-cloud" aria-labelledby="cloud-phones-heading">
-            <header className="mobile-cloud-head">
-              <h2 id="cloud-phones-heading">Cloud phones</h2>
-              <p>Signed-in phones can access synced chats and control machines.</p>
+          <section className="mobile-section mobile-cloud" aria-labelledby="cloud-phones-heading">
+            <header className="mobile-section-head">
+              <div className="mobile-section-lead">
+                <h2 id="cloud-phones-heading">Cloud phones</h2>
+              </div>
+              {inCloud && devicesAnswered && phones.length > 1 && (
+                <span className="mobile-status">
+                  <span
+                    className={`dv-dot dv-dot--${onlineCount > 0 ? 'online' : 'offline'}`}
+                    aria-hidden="true"
+                  />
+                  {onlineCount} online
+                </span>
+              )}
             </header>
 
             {!inCloud ? (
@@ -66,8 +84,9 @@ export default function MobileView() {
               </div>
             ) : !devicesAnswered ? (
               stalled ? (
-                <p className="guest-feedback guest-error" role="alert">
-                  RMA could not list your Cloud phones. {connection?.error ?? 'Try again when the connection is back.'}
+                <p className="mobile-inline-error mobile-inline-error--list" role="alert">
+                  RMA could not list your Cloud phones.{' '}
+                  {connection?.error ?? 'Try again when the connection is back.'}
                 </p>
               ) : (
                 <CheckingPhones />
@@ -78,23 +97,36 @@ export default function MobileView() {
               <ul className="mobile-cloud-list">
                 {phones.map((device) => (
                   <li key={device.id}>
-                    <button type="button" className="mobile-device" onClick={() => setOpenId(device.id)}
-                      title={privacy ? undefined : device.name}>
-                      <span className="mobile-device-icon" aria-hidden="true"><DeviceMobile size={19} /></span>
+                    <button
+                      type="button"
+                      className="mobile-device mobile-device--interactive"
+                      aria-haspopup="dialog"
+                      onClick={() => setOpenId(device.id)}
+                      title={privacy ? undefined : device.name}
+                    >
+                      <DeviceMobile className="mobile-device-glyph" size={17} aria-hidden="true" />
                       <span className="mobile-device-copy">
                         <span className="mobile-device-name">
                           <span className="pv">{device.name}</span>
-                          {device.id === thisDevice && <span className="dv-badge">{selfLabel(device)}</span>}
+                          {device.id === thisDevice && (
+                            <span className="dv-badge">{selfLabel(device)}</span>
+                          )}
                         </span>
                         <span className="mobile-device-detail">
-                          {[platformLabel(device.platform), device.app_version].filter(Boolean).join(' · ')}
+                          {platformLabel(device.platform)}
+                          {device.app_version && (
+                            <span className="mobile-device-version">{device.app_version}</span>
+                          )}
                         </span>
                       </span>
-                      <span className="guest-status">
-                        <span className={`dv-dot dv-dot--${device.online ? 'online' : 'offline'}`} />
+                      <span className="mobile-status">
+                        <span
+                          className={`dv-dot dv-dot--${device.online ? 'online' : 'offline'}`}
+                          aria-hidden="true"
+                        />
                         {device.online ? 'Online' : 'Offline'}
                       </span>
-                      <CaretRight className="mobile-device-chevron" size={15} aria-hidden="true" />
+                      <CaretRight className="mobile-device-chevron" size={13} aria-hidden="true" />
                     </button>
                   </li>
                 ))}
@@ -104,9 +136,7 @@ export default function MobileView() {
         </div>
       </div>
 
-      {open && (
-        <MachineModal device={open} onClose={() => setOpenId(null)} />
-      )}
+      {open && <MachineModal device={open} onClose={() => setOpenId(null)} />}
     </div>
   )
 }

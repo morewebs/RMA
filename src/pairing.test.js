@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { pairedLabel, pairingApi, pairingError, phoneName, remainingLabel } from './pairing.js'
+import {
+  findNewlyPairedPhone,
+  pairedLabel,
+  pairingApi,
+  pairingError,
+  phoneName,
+  remainingLabel,
+  remainingRatio,
+  remainingSeconds,
+} from './pairing.js'
 
 test('the console rejects LAN-only daemon responses rather than drawing their QR code', async (t) => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
@@ -101,4 +110,31 @@ test('a failure says what happened, in the words the surface shows', () => {
   // fetch throws a TypeError when there is nothing listening at all.
   assert.equal(pairingError(new TypeError('Failed to fetch')), 'The console could not reach its daemon.')
   assert.equal(pairingError(null), 'Pairing failed.')
+})
+
+test('remainingSeconds and remainingRatio clamp to valid bounds', () => {
+  const start = 1_000_000
+  const live = { started_at: start, expires_at: start + 300_000 }
+  assert.equal(remainingSeconds(live.expires_at, start), 300)
+  assert.equal(remainingSeconds(live.expires_at, start + 299_500), 1)
+  assert.equal(remainingSeconds(live.expires_at, start + 300_000), 0)
+  assert.equal(remainingRatio(live, start), 1)
+  assert.equal(remainingRatio(live, start + 150_000), 0.5)
+  assert.equal(remainingRatio(live, start + 300_000), 0)
+  assert.equal(remainingRatio(live, start - 50_000), 1)
+  assert.equal(remainingRatio({ started_at: start, expires_at: start }, start), 0)
+  assert.equal(remainingRatio(null, start), 0)
+})
+
+test('findNewlyPairedPhone identifies and cleans only the newly joined record', () => {
+  const known = new Set(['p1', 'p2'])
+  assert.equal(findNewlyPairedPhone(known, [{ id: 'p1', name: 'Old' }]), null)
+  assert.deepEqual(
+    findNewlyPairedPhone(known, [
+      { id: 'p1', name: 'Old' },
+      { id: 'p3', name: '  Pixel\u202E 9  ' },
+    ]),
+    { id: 'p3', name: 'Pixel 9' },
+  )
+  assert.equal(findNewlyPairedPhone(known, null), null)
 })

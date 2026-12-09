@@ -117,16 +117,43 @@ export function phoneName(raw) {
   return clean || 'Phone'
 }
 
+/** Whole seconds left on an invite, rounded up, or 0 once expired. */
+export function remainingSeconds(expiresAt, now = Date.now()) {
+  const left = Math.ceil((Number(expiresAt) - now) / 1000)
+  if (!Number.isFinite(left) || left <= 0) return 0
+  return left
+}
+
 /** How long the code has left, as a clock: 4:07, or Expired. */
 export function remainingLabel(expiresAt, now = Date.now()) {
   // Rounded up, so the label never claims less time than the code has: rounding to the
   // nearest second called a code with 0.4 s left "Expired" while it still worked, and
   // printed "1:00" for one with 59.6 s, a minute the person did not get.
-  const left = Math.max(0, Math.ceil((Number(expiresAt) - now) / 1000))
-  if (!Number.isFinite(left) || left <= 0) return 'Expired'
+  const left = remainingSeconds(expiresAt, now)
+  if (left <= 0) return 'Expired'
   const minutes = Math.floor(left / 60)
   const seconds = String(left % 60).padStart(2, '0')
   return `Expires in ${minutes}:${seconds}`
+}
+
+/** Remaining fraction [0, 1] of an active invite's lifetime for progress display. */
+export function remainingRatio(live, now = Date.now()) {
+  const expiresAt = Number(live?.expires_at)
+  const startedAt = Number(live?.started_at)
+  const total = expiresAt - startedAt
+  if (!Number.isFinite(total) || total <= 0) return 0
+  const left = expiresAt - now
+  if (!Number.isFinite(left) || left <= 0) return 0
+  return Math.min(1, left / total)
+}
+
+/** Identify the newly paired phone once an invite closes, or null if none joined. */
+export function findNewlyPairedPhone(knownIds, phones) {
+  if (!Array.isArray(phones)) return null
+  const known = knownIds instanceof Set ? knownIds : new Set()
+  const joined = phones.find((phone) => phone?.id != null && !known.has(phone.id))
+  if (!joined) return null
+  return { id: joined.id, name: phoneName(joined.name) }
 }
 
 /** When a phone joined, in the console's own shorthand. */
