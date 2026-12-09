@@ -45,6 +45,7 @@ use crate::protocol::{
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const INVALID_PARAMS_CODE: i64 = -32602;
+const MAX_BUFFERED_REPLY_BYTES: usize = 1024 * 1024;
 
 /// Short-lived client-to-agent RPC calls in flight (handshake, settings).
 ///
@@ -573,6 +574,7 @@ async fn read_stdout<R>(
     R: AsyncRead + Unpin,
 {
     let mut state = SessionStreamState::default();
+    let mut reply = String::new();
     loop {
         let line = match reader.next_line().await {
             Ok(None) => break,
@@ -607,7 +609,10 @@ async fn read_stdout<R>(
                     .remove(&id);
                 if was_prompt {
                     state.on_turn_finished();
-                    for event in prompt_response_events(&frame) {
+                    for event in take_reply(&mut reply)
+                        .into_iter()
+                        .chain(prompt_response_events(&frame))
+                    {
                         if tx.send(event).await.is_err() {
                             shared.pending.clear();
                             return;
@@ -619,7 +624,39 @@ async fn read_stdout<R>(
             }
             IncomingFrame::Notification { method, params } => {
                 if method == "session/update" {
-                    for event in state.on_session_update(&params, expected_session.as_deref()) {
+                    let events = state.on_session_update(&params, expected_session.as_deref());
+                    let mut output = Vec::new();
+                    for event in events {
+                        match event {
+                            DriverEvent::TextDelta { ref text } => {
+                                // session/load replays history we already hold. Only
+                                // a live prompt's chunks belong in this transcript.
+                                let active = !shared
+                                    .in_flight_prompts
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .is_empty();
+                                if !active {
+                                    continue;
+                                }
+                                if reply.len() + text.len() > MAX_BUFFERED_REPLY_BYTES {
+                                    output.extend(take_reply(&mut reply));
+                                }
+                                if text.len() > MAX_BUFFERED_REPLY_BYTES {
+                                    output.push(DriverEvent::AssistantText { text: text.clone() });
+                                    continue;
+                                }
+                                reply.push_str(text);
+                            }
+                            // Save the text above the tool card in transcript order.
+                            DriverEvent::ToolStarted { .. } => {
+                                output.extend(take_reply(&mut reply))
+                            }
+                            _ => {}
+                        }
+                        output.push(event);
+                    }
+                    for event in output {
                         if tx.send(event).await.is_err() {
                             shared.pending.clear();
                             return;
@@ -665,7 +702,16 @@ async fn read_stdout<R>(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clear();
+    if let Some(event) = take_reply(&mut reply) {
+        let _ = tx.send(event).await;
+    }
     let _ = tx.send(DriverEvent::StdoutClosed).await;
+}
+
+fn take_reply(reply: &mut String) -> Option<DriverEvent> {
+    (!reply.is_empty()).then(|| DriverEvent::AssistantText {
+        text: std::mem::take(reply),
+    })
 }
 
 async fn read_stderr<R>(mut reader: LineReader<BufReader<R>>, tx: mpsc::Sender<DriverEvent>)
@@ -1054,6 +1100,10 @@ mod tests {
         ));
         assert!(matches!(
             rx.recv().await.unwrap(),
+            DriverEvent::AssistantText { ref text } if text == "Done."
+        ));
+        assert!(matches!(
+            rx.recv().await.unwrap(),
             DriverEvent::TurnCompleted { ref subtype, coarse: TurnOutcome::Completed, is_error: false, .. }
                 if subtype == "end_turn"
         ));
@@ -1135,6 +1185,10 @@ mod tests {
         assert!(matches!(
             rx.recv().await.unwrap(),
             DriverEvent::TextDelta { ref text } if text == "survived"
+        ));
+        assert!(matches!(
+            rx.recv().await.unwrap(),
+            DriverEvent::AssistantText { ref text } if text == "survived"
         ));
         assert!(matches!(
             rx.recv().await.unwrap(),
@@ -1351,6 +1405,21 @@ mod tests {
             let load = read_json_line(&mut reader).await;
             assert_eq!(load["method"], "session/load");
             assert_eq!(load["params"]["sessionId"], "prev-42");
+            write_json_line(
+                &mut server_write,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "prev-42",
+                        "update": {
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": { "type": "text", "text": "already in the transcript" }
+                        }
+                    }
+                }),
+            )
+            .await;
             write_json_line(
                 &mut server_write,
                 &json!({

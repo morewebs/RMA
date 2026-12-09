@@ -18,7 +18,7 @@ import './onboarding.css'
 // Every harness the daemon can drive, in their own spellings - the
 // welcome names them all rather than one.
 const ALL_HARNESSES = new Intl.ListFormat('en', { type: 'conjunction' }).format(
-  ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy'].map(harnessName),
+  ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo'].map(harnessName),
 )
 
 // The connect form's starting address. A saved one is the right answer (this console has

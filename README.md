@@ -45,7 +45,7 @@ Start in **Local** on your computer. Pick a coding App you've already installed,
 
 ## Your agents, without the tab juggling
 
-- **Work side by side.** Split the workspace into up to four panes for Claude Code, Codex, Grok Build, Pi, OpenCode, Antigravity, or [other Apps](docs/harness-plugins.md). Queue a follow-up or steer a turn while it runs.
+- **Work side by side.** Split the workspace into up to four panes for Claude Code, Codex, Grok Build, Pi, OpenCode, Antigravity, Kilo Code, or [other Apps](docs/harness-plugins.md). Queue a follow-up or steer a turn while it runs.
 - **Step away without stopping the work.** With Cloud mode, resume a synced chat or answer an approval in a browser or on Android. Your agents still run on your own machines, and traffic is end-to-end encrypted.
 - **Keep it local if you prefer.** Local chat history stays on your computer. [Pair a phone browser](docs/guest-pairing.md) without an account to read and send messages, not approve commands.
 
@@ -59,6 +59,7 @@ Start in **Local** on your computer. Pick a coding App you've already installed,
 <details>
 <summary>Explore more ways to use RMA</summary>
 
+- **Kilo Code:** Open **Apps → Kilo Code → Install** on the machine that will run it. To set up a provider, launch Kilo in a terminal and run `/connect`. If Kilo isn't on your PATH yet, run `~/.kilo/bin/kilo` on macOS/Linux or `& "$HOME\.kilo\bin\kilo.exe"` in PowerShell. Then choose Kilo Code when starting a chat in RMA.
 - **Task Board and automations:** See what's running and what needs you, or schedule a chat to run on a machine you choose.
 - **Bots and Plugins:** Give bots persistent instructions and memory, or add tools, skills, views, and App drivers. [Browse plugins](https://github.com/morewebs/OpenRemote-plugins) · [Build with the SDK](https://github.com/morewebs/rma-sdk).
 - **Terminal and headless installs:** Use the [npm launcher](npm/README.md) on Windows x64, or set up a Linux host via **Cloud → Machines → Add a machine**. For other APKs or packages, see [all release files](https://github.com/morewebs/RMA/releases/latest).

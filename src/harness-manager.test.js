@@ -104,8 +104,8 @@ test('a signed-out harness offers sign-in only where the daemon can relay it', (
   assert.equal(rows[1].action, 'none')
 })
 
-test('every missing harness with a spec installs - grok and agy included, no command shown', () => {
-  const ids = ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy']
+test('every missing built-in App with a spec has an Install action', () => {
+  const ids = ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo']
   const rows = harnessRows(
     cap(ids.map((id) => ({ id, available: false }))),
     ids.map((id) => spec(id)),

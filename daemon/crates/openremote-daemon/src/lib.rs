@@ -21,6 +21,7 @@ pub mod http;
 pub mod images;
 pub mod install;
 pub mod instance;
+mod kilo;
 pub mod lifecycle;
 pub mod marketplace;
 pub mod mcp_chat;

@@ -174,17 +174,19 @@ fn run_mock_acp_child(mode: &str) {
                         }
                     }
                 }));
-                write_stdout(&json!({
-                    "jsonrpc": "2.0",
-                    "method": "session/update",
-                    "params": {
-                        "sessionId": "child-sess-1",
-                        "update": {
-                            "sessionUpdate": "agent_message_chunk",
-                            "content": { "type": "text", "text": "completed cleanly" }
+                for text in ["completed ", "cleanly"] {
+                    write_stdout(&json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": "child-sess-1",
+                            "update": {
+                                "sessionUpdate": "agent_message_chunk",
+                                "content": { "type": "text", "text": text }
+                            }
                         }
-                    }
-                }));
+                    }));
+                }
                 if let Some(pid) = active_prompt_id.take() {
                     write_stdout(&json!({
                         "jsonrpc": "2.0",
@@ -276,7 +278,15 @@ async fn test_real_stdio_session_lifecycle() {
     ));
     assert!(matches!(
         next_non_stderr(&mut rx).await,
-        DriverEvent::TextDelta { ref text } if text == "completed cleanly"
+        DriverEvent::TextDelta { ref text } if text == "completed "
+    ));
+    assert!(matches!(
+        next_non_stderr(&mut rx).await,
+        DriverEvent::TextDelta { ref text } if text == "cleanly"
+    ));
+    assert!(matches!(
+        next_non_stderr(&mut rx).await,
+        DriverEvent::AssistantText { ref text } if text == "completed cleanly"
     ));
     assert!(matches!(
         next_non_stderr(&mut rx).await,
@@ -294,6 +304,10 @@ async fn test_real_stdio_session_lifecycle() {
         DriverEvent::TextDelta { ref text } if text == "working..."
     ));
     driver.interrupt().await.expect("interrupt turn 2");
+    assert!(matches!(
+        next_non_stderr(&mut rx).await,
+        DriverEvent::AssistantText { ref text } if text == "working..."
+    ));
     assert!(matches!(
         next_non_stderr(&mut rx).await,
         DriverEvent::TurnCompleted { ref subtype, coarse: TurnOutcome::Interrupted, is_error: false, .. }

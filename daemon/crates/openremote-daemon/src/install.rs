@@ -1,11 +1,11 @@
 //! Harness installs on this machine, through each owner's own installer.
-//! Every harness ships one for macOS and Linux (`curl … | bash`) and
-//! Windows (`irm … | iex`); the command shown in the console is the
-//! command that runs. Two gaps are filled with the owners' own artifacts,
-//! and the console says so:
+//! Most Apps ship a script for macOS, Linux and Windows. Where they don't,
+//! the console identifies the owner's release artifact instead:
 //!
 //! - OpenCode publishes no Windows script, so its official release zip is
 //!   unpacked into the same `~\.opencode\bin` root its Unix script uses.
+//! - Kilo Code's Windows release is checksum-verified and unpacked into
+//!   `~\.kilo\bin`, matching its Unix installer.
 //! - Pi runs on Node.js 22.19+, and its installer won't fetch Node without
 //!   a terminal to ask in. With the human's go-ahead (`with_runtime`), the
 //!   official Node.js 22 build is set up first - checksum-verified, in the
@@ -82,6 +82,7 @@ const HARNESSES: &[(&str, &str)] = &[
     ("pi", "Pi Agent"),
     ("opencode", "OpenCode"),
     ("agy", "Antigravity"),
+    (crate::kilo::ID, crate::kilo::NAME),
 ];
 
 /// Each owner's documented one-liners: (id, macOS/Linux, Windows).
@@ -116,11 +117,15 @@ const OFFICIAL_COMMANDS: &[(&str, &str, &str)] = &[
         "curl -fsSL https://antigravity.google/cli/install.sh | bash",
         "irm https://antigravity.google/cli/install.ps1 | iex",
     ),
+    (
+        crate::kilo::ID,
+        "curl -fsSL https://kilo.ai/cli/install | bash",
+        "",
+    ),
 ];
 
-/// The install for one harness on one platform. `avx2` picks OpenCode's
-/// baseline Windows build on x64 CPUs without it, the same choice its
-/// Unix script makes.
+/// The install for one harness on one platform. `avx2` picks the baseline
+/// Windows build on x64 CPUs without it, the same choice the Unix scripts make.
 pub fn recipe_for(harness_id: &str, os: Os, arch: Arch, avx2: bool) -> Option<Recipe> {
     let (_, unix, windows) = OFFICIAL_COMMANDS
         .iter()
@@ -139,6 +144,20 @@ pub fn recipe_for(harness_id: &str, os: Os, arch: Arch, avx2: bool) -> Option<Re
                 "OpenCode has no Windows install script, so this unpacks its official release.",
             ),
             script: opencode_windows_script(&url),
+        });
+    }
+    if os == Os::Windows && harness_id == crate::kilo::ID {
+        let asset = match (arch, avx2) {
+            (Arch::Arm64, _) => "kilo-windows-arm64.zip",
+            (Arch::X64, true) => "kilo-windows-x64.zip",
+            (Arch::X64, false) => "kilo-windows-x64-baseline.zip",
+        };
+        let release = "https://github.com/Kilo-Org/kilocode/releases/latest/download";
+        return Some(Recipe {
+            command: format!("{release}/{asset} → ~\\.kilo\\bin"),
+            source: RELEASE,
+            note: Some("Installs Kilo Code's official Windows release."),
+            script: kilo_windows_script(release, asset),
         });
     }
     let command = if os == Os::Windows { windows } else { unix };
@@ -329,6 +348,43 @@ try {{
   }}
 }} finally {{
   Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}}
+"#
+    )
+}
+
+/// Install the Windows release with its co-located runtime assets, not just
+/// kilo.exe. Verify the published digest before extracting anything.
+fn kilo_windows_script(release: &str, asset: &str) -> String {
+    format!(
+        r#"$ErrorActionPreference = 'Stop'
+# Use Windows PowerShell's own cmdlets even if RMA inherited a PowerShell 7 module path.
+$env:PSModulePath = Join-Path $PSHOME 'Modules'
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ('openremote-kilo-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tmp | Out-Null
+try {{
+  $zip = Join-Path $tmp '{asset}'
+  $sums = Join-Path $tmp 'SHA256SUMS'
+  $unpacked = Join-Path $tmp 'release'
+  Invoke-WebRequest -UseBasicParsing '{release}/{asset}' -OutFile $zip
+  Invoke-WebRequest -UseBasicParsing '{release}/kilo-cli-SHA256SUMS' -OutFile $sums
+  $pattern = '^[0-9a-f]{{64}}\s+\*?' + [regex]::Escape('{asset}') + '$'
+  $entry = Get-Content -LiteralPath $sums | Where-Object {{ $_ -match $pattern }} | Select-Object -First 1
+  if (-not $entry) {{ throw 'The Kilo Code release did not publish a checksum for {asset}' }}
+  $expected = ($entry -split '\s+')[0]
+  $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+  if ($hash -ne $expected) {{ throw 'Kilo Code release checksum did not match' }}
+  Expand-Archive -LiteralPath $zip -DestinationPath $unpacked
+  $exe = Join-Path $unpacked 'kilo.exe'
+  if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {{ throw 'The Kilo Code release did not contain kilo.exe' }}
+  $bin = Join-Path $HOME '.kilo\bin'
+  New-Item -ItemType Directory -Force -Path $bin | Out-Null
+  Get-ChildItem -LiteralPath $unpacked -Force | Where-Object {{ $_.Name -ne 'kilo.exe' }} | ForEach-Object {{
+    Copy-Item -LiteralPath $_.FullName -Destination $bin -Recurse -Force
+  }}
+  Copy-Item -LiteralPath $exe -Destination (Join-Path $bin 'kilo.exe') -Force
+}} finally {{
+  Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }}
 "#
     )
@@ -566,7 +622,7 @@ fn strip_ansi(text: &str) -> String {
 mod tests {
     use super::*;
 
-    const ALL: [&str; 6] = ["claude", "codex", "grok", "pi", "opencode", "agy"];
+    const ALL: [&str; 7] = ["claude", "codex", "grok", "pi", "opencode", "agy", "kilo"];
 
     #[test]
     fn every_harness_installs_on_every_desktop_platform() {
@@ -635,6 +691,25 @@ mod tests {
     }
 
     #[test]
+    fn kilo_installs_the_official_release_without_node() {
+        assert_eq!(
+            macos_cmd("kilo"),
+            "curl -fsSL https://kilo.ai/cli/install | bash"
+        );
+        for (arch, avx2, asset) in [
+            (Arch::Arm64, false, "kilo-windows-arm64.zip"),
+            (Arch::X64, true, "kilo-windows-x64.zip"),
+            (Arch::X64, false, "kilo-windows-x64-baseline.zip"),
+        ] {
+            let recipe = recipe_for("kilo", Os::Windows, arch, avx2).unwrap();
+            assert_eq!(recipe.source, RELEASE);
+            assert!(recipe.command.contains(asset));
+            assert!(recipe.script.contains("kilo-cli-SHA256SUMS"));
+            assert!(recipe.script.contains(r"'.kilo\bin'"));
+        }
+    }
+
+    #[test]
     fn install_rows_skip_what_is_installed_and_flag_pis_runtime() {
         let rows = installable_for(
             &["claude".to_string(), "grok".to_string()],
@@ -644,12 +719,12 @@ mod tests {
             false,
         );
         let ids: Vec<&str> = rows.iter().map(|r| r.harness_id.as_str()).collect();
-        assert_eq!(ids, ["codex", "pi", "opencode", "agy"]);
+        assert_eq!(ids, ["codex", "pi", "opencode", "agy", "kilo"]);
         for row in &rows {
             assert_eq!(row.needs_runtime, row.harness_id == "pi");
         }
         let ready = installable_for(&[], Os::Linux, Arch::X64, true, true);
-        assert_eq!(ready.len(), 6);
+        assert_eq!(ready.len(), ALL.len());
         assert!(ready.iter().all(|r| !r.needs_runtime));
     }
 

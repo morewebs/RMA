@@ -1,4 +1,4 @@
-// What the console calls a harness. The six built-in spellings are the
+// What the console calls a harness. The built-in spellings are the
 // product's own and cannot move; a harness a plugin provides is named by the
 // daemon, which is the only side that knows it. Pure JS on purpose (no JSX
 // import), so the rule is tested rather than described; the surfaces that
@@ -16,9 +16,10 @@ const BUILT_IN = {
   pi: 'Pi Agent',
   opencode: 'OpenCode',
   agy: 'Antigravity',
+  kilo: 'Kilo Code',
 }
 
-test('the six built-in names are exactly the product spellings', () => {
+test('built-in names are exactly the product spellings', () => {
   for (const [id, name] of Object.entries(BUILT_IN)) {
     assert.equal(harnessName(id), name, id)
     assert.equal(harnessLabel(id), name, id)

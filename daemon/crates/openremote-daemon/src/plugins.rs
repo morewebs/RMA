@@ -55,7 +55,15 @@ const RESERVED_NAMES: &[&str] = &["stage"];
 /// reaches no registry, so the ids are stated here. They are stable by
 /// contract, and this list is the reason a copy that renames itself
 /// `claude` is refused on update as well as at install.
-const HARNESS_IDS: &[&str] = &["claude", "codex", "grok", "pi", "opencode", "agy"];
+const HARNESS_IDS: &[&str] = &[
+    "claude",
+    "codex",
+    "grok",
+    "pi",
+    "opencode",
+    "agy",
+    crate::kilo::ID,
+];
 
 #[derive(Debug, thiserror::Error)]
 pub enum PluginError {

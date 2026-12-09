@@ -9,6 +9,7 @@ const NAMES = {
   pi: 'Pi Agent',
   opencode: 'OpenCode',
   agy: 'Antigravity',
+  kilo: 'Kilo Code',
 }
 
 export function harnessName(id) {
@@ -18,7 +19,7 @@ export function harnessName(id) {
 const written = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null)
 
 // The name to print for a harness when the console holds more than an id.
-// The map above stays first because those six spellings are the product's
+// The map above stays first because the built-in spellings are the product's
 // own; a daemon that words one of them differently does not rename it
 // here. A harness this build has no name for is one an installed plugin
 // provides, and there the daemon's own `name` is the truth - on the

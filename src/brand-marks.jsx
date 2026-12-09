@@ -13,6 +13,7 @@
 //              logo-auto.svg, its three color paths verbatim
 //   opencode   OpenCode's mark - simple-icons' official path
 //   agy        Antigravity's wave - the shape path from its own favicon
+//   kilo       Kilo Code's mark - console/kilo-logo.svg from the CLI release
 //   freebuff   Freebuff's mark - two green geometric polygons
 
 import { siClaudecode, siOpencode } from 'simple-icons'
@@ -119,6 +120,15 @@ export function AntigravityMark() {
   return <ImageMark src={antigravityUrl} title="Antigravity" />
 }
 
+export function KiloMark() {
+  return (
+    <Mark viewBox="0 0 512 512" color="#FAF74F" title="Kilo Code">
+      <path d="M512 0H0V512H512V0Z" fill="black" />
+      <path fill="var(--mark)" d="M322 377H377V421H307.857L278 391.143V322H322V377ZM421 307.857L391.143 278H322V322L377 322V377H421V307.857ZM234 278H190V322H234V278ZM91 391.143L120.857 421H234V377H135V278H91V391.143ZM371.172 189.999V120.856L341.315 90.9995H278V135H327.172V189.999H278V233.999H421V189.999H371.172ZM135 91H91V233.999H135V184.5H190V233.999H234V184.5L190 140.5H135V91ZM234 91H190V140.5H234V91Z" />
+    </Mark>
+  )
+}
+
 export function FreebuffMark() {
   return (
     <Mark viewBox="0 12.74 77.18 77.19" color="#7CFF3F" title="Freebuff">
@@ -145,6 +155,7 @@ const MARKS = {
   pi: { M: PiMark, optical: 0.9 },
   opencode: { M: OpencodeMark, optical: 1 },
   agy: { M: AntigravityMark, optical: 1.08 },
+  kilo: { M: KiloMark, optical: 1 },
   freebuff: { M: FreebuffMark, optical: 1.0 },
 }
 

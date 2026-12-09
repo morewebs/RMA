@@ -244,17 +244,24 @@ async fn installs_reject_their_honest_preconditions() {
 
 #[tokio::test]
 async fn an_install_materializes_the_harness_on_this_machine() {
-    // The real daemon binary as its own process: codex's override points
-    // at a path that doesn't exist yet (authoritative, so codex starts
-    // honestly missing) and the install command is a script that
-    // materializes the harness at that path - exactly what a real npm
-    // install does to the resolver's layout. Every other harness slot
-    // points at the fixture, so the machine starts honestly "installed"
-    // everywhere but codex - the installable list is then codex alone on
-    // any machine, not just one where the other harnesses happen to be
-    // installed.
+    check_install_materializes("codex", "Codex", "chatgpt.com/codex/install").await;
+}
+
+#[tokio::test]
+async fn kilo_is_a_builtin_installable_app_without_an_acp_config() {
+    let source = if cfg!(windows) {
+        "github.com/Kilo-Org/kilocode/releases/latest/download/"
+    } else {
+        "kilo.ai/cli/install"
+    };
+    check_install_materializes("kilo", "Kilo Code", source).await;
+}
+
+async fn check_install_materializes(id: &str, name: &str, source: &str) {
+    // The override points at a path that doesn't exist until the install
+    // command creates it. Every other App is already available.
     let dir = tempfile::tempdir().expect("temp dir");
-    let staged = dir.path().join("codex.exe");
+    let staged = dir.path().join(format!("{id}.exe"));
     let fixture = fixture_agent();
     let script = dir.path().join("copy.mjs");
     std::fs::write(
@@ -264,7 +271,22 @@ async fn an_install_materializes_the_harness_on_this_machine() {
     .expect("write copy script");
     let fixture_str = fixture.display().to_string();
     let daemon = spawn_daemon_process(&[
-        ("OPENREMOTE_CODEX_PATH", staged.display().to_string()),
+        (
+            "OPENREMOTE_CODEX_PATH",
+            if id == "codex" {
+                staged.display().to_string()
+            } else {
+                fixture_str.clone()
+            },
+        ),
+        (
+            "OPENREMOTE_KILO_PATH",
+            if id == "kilo" {
+                staged.display().to_string()
+            } else {
+                fixture_str.clone()
+            },
+        ),
         ("OPENREMOTE_CLAUDE_PATH", fixture_str.clone()),
         ("OPENREMOTE_GROK_PATH", fixture_str.clone()),
         ("OPENREMOTE_PI_PATH", fixture_str.clone()),
@@ -284,6 +306,14 @@ async fn an_install_materializes_the_harness_on_this_machine() {
 
     let machines = call(&daemon, "GET", "/machines", None).await;
     let view = this_machine(&machines.body);
+    let missing = view["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["id"] == id)
+        .expect("built-in App in inventory before installation");
+    assert_eq!(missing["name"], name);
+    assert_eq!(missing["available"], false);
     let installable: Vec<(String, String)> = view["installable"]
         .as_array()
         .expect("installable")
@@ -296,14 +326,11 @@ async fn an_install_materializes_the_harness_on_this_machine() {
         })
         .collect();
     // The row is the owner's own installer for this platform.
-    let codex_command = openremote_daemon::install::command_for("codex").expect("codex command");
-    assert!(
-        codex_command.contains("chatgpt.com/codex/install"),
-        "got: {codex_command}"
-    );
+    let command = openremote_daemon::install::command_for(id).expect("install command");
+    assert!(command.contains(source), "got: {command}");
     assert_eq!(
         installable,
-        vec![("codex".to_string(), codex_command)],
+        vec![(id.to_string(), command)],
         "raw: {}",
         machines.raw
     );
@@ -313,21 +340,21 @@ async fn an_install_materializes_the_harness_on_this_machine() {
         &daemon,
         "POST",
         &format!("/machines/{this_id}/harnesses"),
-        Some(json!({"request_id": "m-install", "harness": "codex"})),
+        Some(json!({"request_id": "m-install", "harness": id})),
     )
     .await;
     assert_eq!(install.status, 200, "raw: {}", install.raw);
 
-    // The receipt's result is the machine's refreshed view: codex is on
+    // The receipt's result is the machine's refreshed view: the App is on
     // it, the install row is gone.
     let result = &install.body["result"];
-    let codex = result["harnesses"]
+    let app = result["harnesses"]
         .as_array()
         .expect("harnesses")
         .iter()
-        .find(|h| h["id"] == "codex")
-        .expect("codex in the inventory");
-    assert_eq!(codex["available"], json!(true));
+        .find(|h| h["id"] == id)
+        .expect("installed App in the inventory");
+    assert_eq!(app["available"], json!(true));
     assert_eq!(
         result["installable"].as_array().map(Vec::len),
         Some(0),
@@ -336,20 +363,22 @@ async fn an_install_materializes_the_harness_on_this_machine() {
     );
 
     // The swapped registry is live: the models endpoint speaks through it.
-    let models = call(&daemon, "GET", "/harnesses/codex/models", None).await;
-    assert_eq!(models.status, 200, "raw: {}", models.raw);
-    assert!(
-        models.body.as_array().is_some_and(|list| !list.is_empty()),
-        "raw: {}",
-        models.raw
-    );
+    if id == "codex" {
+        let models = call(&daemon, "GET", "/harnesses/codex/models", None).await;
+        assert_eq!(models.status, 200, "raw: {}", models.raw);
+        assert!(
+            models.body.as_array().is_some_and(|list| !list.is_empty()),
+            "raw: {}",
+            models.raw
+        );
+    }
 
     // A second install of the now-present harness is an honest 409.
     let again = call(
         &daemon,
         "POST",
         &format!("/machines/{this_id}/harnesses"),
-        Some(json!({"request_id": "m-again", "harness": "codex"})),
+        Some(json!({"request_id": "m-again", "harness": id})),
     )
     .await;
     assert_eq!(again.status, 409, "raw: {}", again.raw);

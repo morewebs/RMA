@@ -318,7 +318,7 @@ async fn start_daemon_over(
     // "no such harness" path is still reachable - an id no slot fills.
     let fixture = fixture_agent();
     let mut filled: Vec<(&str, PathBuf)> = Vec::new();
-    for id in ["claude", "codex", "grok", "pi", "opencode", "agy"] {
+    for id in ["claude", "codex", "grok", "pi", "opencode", "agy", "kilo"] {
         if !overrides.iter().any(|(k, _)| *k == id) {
             filled.push((id, fixture.clone()));
         }

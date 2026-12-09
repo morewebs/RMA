@@ -32,8 +32,7 @@ pub enum Backend {
     /// A harness an installed plugin provides. Its spec names the driver to
     /// spawn; the plugin owns everything the driver does.
     Plugin(Box<PluginBackend>),
-    /// A declarative Agent Client Protocol (ACP) CLI configured in
-    /// `<data_dir>/acp-harnesses.json`.
+    /// An Agent Client Protocol (ACP) CLI, built-in or configured by the user.
     Acp(Box<AcpBackend>),
 }
 
@@ -539,6 +538,7 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             attachments: true,
             ..Default::default()
         },
+        crate::kilo::ID => acp_honors(),
         _ => openremote_core::HarnessHonors::default(),
     }
 }
@@ -609,7 +609,7 @@ fn harness_from(id: &str, name: &str, resolution: &Resolution, version: Option<&
         // A built-in harness keeps its list in code, which is always the
         // build's own; nothing on this machine captured it.
         models_captured_at: None,
-        settings_live: false,
+        settings_live: id == crate::kilo::ID,
     }
 }
 
@@ -648,6 +648,7 @@ impl HarnessRegistry {
         let opencode =
             openremote_opencode::resolve_opencode(overrides.get("opencode").map(|p| p.as_path()));
         let agy = openremote_agy::resolve_agy(overrides.get("agy").map(|p| p.as_path()));
+        let kilo = crate::kilo::resolve(overrides.get(crate::kilo::ID).map(PathBuf::as_path));
 
         let node = crate::install::node_for_pi()
             .map(Resolution::Executable)
@@ -661,6 +662,7 @@ impl HarnessRegistry {
             v_pi,
             v_opencode,
             v_agy,
+            v_kilo,
             v_node,
             s_claude,
             s_codex,
@@ -675,6 +677,7 @@ impl HarnessRegistry {
             probe_version(&pi),
             probe_version(&opencode),
             probe_version(&agy),
+            probe_version(&kilo),
             probe_version(&node),
             probe_signed_in(&claude, &["auth", "status"]),
             probe_signed_in(&codex, &["login", "status"]),
@@ -693,7 +696,12 @@ impl HarnessRegistry {
                     "grok" => Backend::Grok(resolution.clone()),
                     "pi" => Backend::Pi(resolution.clone()),
                     "opencode" => Backend::Opencode(resolution.clone()),
-                    _ => Backend::Agy(resolution.clone()),
+                    "agy" => Backend::Agy(resolution.clone()),
+                    crate::kilo::ID => Backend::Acp(Box::new(AcpBackend {
+                        config: crate::kilo::config(),
+                        resolution: resolution.clone(),
+                    })),
+                    _ => unreachable!("unknown built-in App {id}"),
                 })
             } else {
                 None
@@ -709,6 +717,7 @@ impl HarnessRegistry {
         push("pi", "Pi Agent", pi, v_pi);
         push("opencode", "OpenCode", opencode, v_opencode);
         push("agy", "Antigravity", agy, v_agy);
+        push(crate::kilo::ID, crate::kilo::NAME, kilo, v_kilo);
         for entry in &mut entries {
             entry.harness.app_accounts_supported =
                 entry.harness.id == "codex" && entry.harness.available && codex_accounts;
@@ -784,6 +793,12 @@ impl HarnessRegistry {
             });
         }
 
+        // Existing config files may already use Kilo's id. Preserve those
+        // files and their other entries without shadowing the built-in App.
+        let acp: Vec<_> = acp
+            .iter()
+            .filter(|config| config.id != crate::kilo::ID)
+            .collect();
         let acp_resolutions: Vec<(Result<(), String>, Resolution)> = acp
             .iter()
             .map(|config| match config.validate() {
@@ -796,7 +811,7 @@ impl HarnessRegistry {
             .collect();
         let acp_versions = probe_acp_versions(&acp_resolutions).await;
 
-        for (index, config) in acp.iter().enumerate() {
+        for (index, config) in acp.into_iter().enumerate() {
             let (validation, resolution) = acp_resolutions
                 .get(index)
                 .cloned()

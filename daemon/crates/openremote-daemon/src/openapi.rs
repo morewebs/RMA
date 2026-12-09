@@ -147,7 +147,7 @@ fn core_schemas() -> Value {
             "required": ["request_id", "harness"],
             "properties": {
                 "request_id": { "type": "string" },
-                "harness": { "type": "string", "description": "App id (e.g. claude, codex, grok, pi, opencode, agy, or a configured ACP id)." },
+                "harness": { "type": "string", "description": "App id (e.g. claude, codex, grok, pi, opencode, agy, kilo, or a configured ACP id)." },
                 "workspace": { "type": ["string", "null"] },
                 "model": { "type": ["string", "null"] },
                 "effort": { "type": ["string", "null"] },
