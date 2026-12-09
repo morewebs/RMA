@@ -457,8 +457,10 @@ test("the menu is Chrome's, and a private tab is offered no group", () => {
     'bookmarks',
     'recent',
     'share',
+    'screenshot',
     'find',
     'desktop',
+    'clear-site',
     'external',
     'settings',
     'ntp',
@@ -482,6 +484,12 @@ test('the view draws the new pieces from the store and the daemon, and private t
   assert.match(view, /browserCall\('GET', '\/browser\/devices'\)/)
   assert.match(view, /browserSetting\(prefs\.settings, 'bar_bottom'\)/)
   assert.match(view, /toggle\('sync_tabs', on\)/)
+  assert.match(view, /toggle\('agent_tabs', on\)/)
+  assert.match(view, /setBrowserPref\(browserCall, 'startup', key\)/)
+  assert.match(view, /call\('browser_zoom', \{ tab: tab\.native, factor \}\)/)
+  assert.match(view, /shell\('browser_clear_site', \{ tab: tab\.native \}\)/)
+  assert.match(view, /screenshotAttachment\(dataUrl, tab\.url\)/)
+  assert.match(view, /updateBookmark\(editing, \{ title: draftTitle, folder: draftFolder \}\)/)
   assert.match(view, /call\('browser_haptic', \{ kind \}\)/)
   // Grouping refuses a private tab, and a group's page lists normal tabs only.
   assert.match(view, /if \(!tab \|\| tab\.private\) return/)

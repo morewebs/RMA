@@ -20,11 +20,18 @@ export default function HarnessManagerModal({
   initialDeviceId = null,
   initialHarnessId = null,
   stacked = false,
+  web = false,
 }) {
   const panelRef = useRef(null)
   const appPane = useRef(null)
-  const { devices, devicesAnswered, thisDevice, apiFor, installHarness, refreshCloud } = useConsole()
-  const [deviceId, setDeviceId] = useState(() => initialDeviceId === thisDevice ? null : initialDeviceId)
+  const { devices, devicesAnswered, thisDevice, apiFor, installHarness, refreshCloud, machineId } = useConsole()
+  const remoteOnly = isMobile || web
+  const targets = machinePickerItems(devices, thisDevice, { phone: remoteOnly })
+  const [deviceId, setDeviceId] = useState(() => {
+    if (initialDeviceId && initialDeviceId !== thisDevice) return initialDeviceId
+    if (remoteOnly) return machineId ?? targets.find((entry) => entry.online)?.id ?? targets[0]?.id ?? null
+    return null
+  })
   const [picker, setPicker] = useState(null)
   const dismissPicker = useCallback(() => setPicker(null), [])
   const [appId, setAppId] = useState(initialHarnessId)
@@ -34,14 +41,13 @@ export default function HarnessManagerModal({
   const [revision, setRevision] = useState(0)
   const [accountRevision, setAccountRevision] = useState(0)
   const [installs, setInstalls] = useState(() => new Map())
-  const targets = machinePickerItems(devices, thisDevice, { phone: isMobile })
   const target = targets.find((entry) => entry.id === deviceId)
   const online = Boolean(target?.online)
   const activeInstall = installs.get(deviceId)
   const canClose = !Array.from(installs.values()).some((install) => install.busy)
   const current = appsInventoryFor(inventory, deviceId, online)
   const rows = current?.view ? harnessRows(current.view, current.view.installable) : []
-  const canManageAcp = !deviceId && !isMobile
+  const canManageAcp = online && Boolean(target)
   const acpSelected = canManageAcp && appId === '__acp__'
   const app = acpSelected ? null : selectedApp(rows, appId)
   const serverInstalling = rows.some((row) => row.installing)
@@ -241,7 +247,7 @@ export default function HarnessManagerModal({
             <div className="dv-apps-pane">
               {acpSelected ? (
                 <div className="dv-apps-pane-scroll" ref={appPane}>
-                  <AcpManagerSection />
+                  <AcpManagerSection deviceId={deviceId} />
                 </div>
               ) : (
                 <>
@@ -325,7 +331,7 @@ export default function HarnessManagerModal({
 }
 
 function AppStatus({ row, installing }) {
-  const managesAccounts = row.action === 'accounts' && !isMobile
+  const managesAccounts = row.action === 'accounts'
   const ready = !installing && (managesAccounts || row.ready)
   const status = installing ? 'Installing…' : managesAccounts ? 'Installed' : row.defaultSignin ?? row.statusLabel
   return (
@@ -336,7 +342,7 @@ function AppStatus({ row, installing }) {
 }
 
 function AppDetails({ row, installBlocked, installError, onInstall, onSignIn, deviceId, apiFor, accountRevision }) {
-  const managesAccounts = row.action === 'accounts' && !isMobile
+  const managesAccounts = row.action === 'accounts'
   const installable = row.action === 'install' || row.action === 'install-runtime'
   const signIn = !managesAccounts && row.canSignIn
   const note = row.detailKind === 'note' ? row.detail : null
@@ -361,7 +367,7 @@ function AppDetails({ row, installBlocked, installError, onInstall, onSignIn, de
               <SignIn size={15} />Sign in to {row.name}
             </button>
           )}
-          {row.installed && !isMobile && !note && !signIn && <p>Multiple accounts are unavailable for this app on this machine.</p>}
+          {row.installed && !note && !signIn && <p>Multiple accounts are unavailable for this app on this machine.</p>}
         </div>
       )}
       {(probe || row.installCommand || row.caps) && (

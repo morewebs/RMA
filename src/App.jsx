@@ -30,9 +30,11 @@ import { onBrowserRequest, openedKey, shouldAutoOpen } from './browser-placement
 import { DEFAULT_PANE_WIDTH, MIN_PANE_WIDTH, clampPaneWidth, loadPaneWidth, savePaneWidth } from './pane-width.js'
 import FloatingBar from './FloatingBar.jsx'
 import { ConsoleProvider, useConsole } from './state/console.jsx'
-import { needsSignIn, sessionsForMode, signedIn } from './cloud.js'
+import { defaultMachine, machinePickerItems, needsSignIn, sessionsForMode, signedIn } from './cloud.js'
 import CloudNotices from './CloudNotices.jsx'
 import { hasTauri, isMobile } from './platform.js'
+import { PhoneLayoutContext } from './phone-layout.js'
+import MobileMachineScope, { MobileMachineBar, MobilePluginSettings } from './MobileMachineScope.jsx'
 import { connectionNotice } from './connection-notice.js'
 import { keepNav, pruneNav } from './nav.js'
 import { paneChatId } from './pane-header.js'
@@ -171,12 +173,14 @@ const isChatView = (v) => !STATIC_VIEWS.includes(v) && !isPluginView(v)
 function Shell() {
   const {
     api,
+    apiFor,
     sessions,
     chats,
     archived,
     automations,
     connection,
     daemon,
+    devices,
     ensureChat,
     cloud,
     watchChats,
@@ -185,9 +189,38 @@ function Shell() {
     renameChat,
     firstNameFor,
     capabilities,
+    capabilitiesFor,
     projects,
     thisDevice,
   } = useConsole()
+  // On Android, workspace views (Plugins, Automations, Bots, Skills, Issues,
+  // Settings) target the user's selected online computer.
+  const [mobileMachinePref, setMobileMachinePref] = useState(() => {
+    if (!isMobile) return null
+    try {
+      return localStorage.getItem('openremote-mobile-machine') || null
+    } catch {
+      return null
+    }
+  })
+  const [mobilePluginTarget, setMobilePluginTarget] = useState(null)
+  const mobileMachines = isMobile
+    ? machinePickerItems(devices, thisDevice, { phone: true }).filter((m) => m.id)
+    : []
+  const activeMobileMachine = isMobile
+    ? (mobileMachines.some((m) => m.id === mobileMachinePref)
+        ? mobileMachinePref
+        : (defaultMachine(mobileMachines)?.id ?? mobileMachines[0]?.id ?? null))
+    : null
+  const chooseMobileMachine = useCallback((id) => {
+    setMobileMachinePref(id)
+    try {
+      if (id) localStorage.setItem('openremote-mobile-machine', id)
+      else localStorage.removeItem('openremote-mobile-machine')
+    } catch {
+      /* storage unavailable */
+    }
+  }, [])
   const teamsAccount = signedIn(cloud) ? cloud.account?.id : null
   const teamsRequest = useCallback((method, path, body, signal) =>
     api.call(method, '/cloud/teams' + path, body, { signal }), [api])
@@ -334,10 +367,9 @@ function Shell() {
   const [renamed, setRenamed] = useState({})
 
   // Each mode has its own views; one restored from history that belongs to
-  // the other mode opens New chat instead. Plugins and automations act on
-  // this computer, so the desktop keeps them in Cloud too; a phone runs no
-  // chats, so it has neither.
-  const OTHER_MODE = { local: ['machines'], cloud: isMobile ? ['board', 'feed', 'bots', 'skills', 'issues', 'plugins', 'automations'] : [] }
+  // the other mode opens New chat instead. In Cloud mode, both Desktop and
+  // Mobile can access all workspace views (targeting the active machine on Mobile).
+  const OTHER_MODE = { local: ['machines'], cloud: [] }
   const stored = history[hIndex]
   // Settings, Metrics and Mobile open over the app (popups.js), never in
   // a pane; one left in the history from before opens New chat. The
@@ -878,6 +910,7 @@ function Shell() {
   // the other mode switches the mode on the way, like Account's
   // crossover to Machines.
   const kb = useKeyboard()
+  const activeKeys = onboarded
   const desk = onboarded && !isMobile
   const [palette, setPalette] = useState(null)
   const [sidebarSearchMode, setSidebarSearchMode] = useState(() => loadPrefs().sidebar_search)
@@ -886,7 +919,10 @@ function Shell() {
     if (searchTarget && searchTarget.view !== view) setSearchTarget(null)
   }, [searchTarget, view])
   const openSearch = (catalog = null) => setPalette({ catalog })
-  const searchWorkspace = useSearchWorkspace(Boolean(palette) && !isMobile, api)
+  const searchWorkspace = useSearchWorkspace(
+    Boolean(palette) && (!isMobile || Boolean(activeMobileMachine)),
+    isMobile && activeMobileMachine ? apiFor(activeMobileMachine) : api,
+  )
   // The race modal: the palette's row opens it, and it hands back the chats it
   // created so the shell can lay them out in the panes it already owns.
   const [racing, setRacing] = useState(false)
@@ -990,11 +1026,12 @@ function Shell() {
       const destination = scopedComposerKey('new', scope)
       composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), seed.prompt))
     }
-    if (seed.harness || seed.projectId || seed.workspace) {
+    if (seed.harness || seed.projectId || seed.workspace || (isMobile && activeMobileMachine)) {
       setPresetProject(null)
       setSetupSeed({
         nonce: Date.now(),
         leafId,
+        ...(isMobile && activeMobileMachine ? { target: activeMobileMachine } : {}),
         ...(seed.harness ? { harness: seed.harness } : {}),
         ...(seed.projectId ? { projectId: seed.projectId } : {}),
         ...(seed.workspace ? { workspace: seed.workspace } : {}),
@@ -1018,14 +1055,16 @@ function Shell() {
       composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), prompt))
     }
     const allowedApp = harnessId
-      ? (capabilities?.harnesses ?? []).filter(pickable).find((h) => h.id === harnessId)?.id ?? null
+      ? isMobile
+        ? harnessId
+        : (capabilities?.harnesses ?? []).filter(pickable).find((h) => h.id === harnessId)?.id ?? null
       : null
-    if (botId && mode !== 'local') switchMode('local')
-    if (allowedApp || botId) {
+    if (allowedApp || botId || (isMobile && activeMobileMachine)) {
       setPresetProject(null)
       setSetupSeed({
         nonce: Date.now(),
         leafId,
+        ...(isMobile && activeMobileMachine ? { target: activeMobileMachine } : {}),
         ...(allowedApp ? { harness: allowedApp } : {}),
         ...(model ? { model } : {}),
         ...(botId ? { botId, botName: botName ?? botId } : {}),
@@ -1070,6 +1109,26 @@ function Shell() {
 
   const newChatWithSetup = (chatId) => {
     const record = chats?.[chatId] ?? (sessions ?? []).find((s) => s.id === chatId) ?? null
+    const openSeed = (setup, extra = null) => {
+      if (!canSeedChat(setup)) return
+      setSetupSeed({ nonce: Date.now(), ...setup, leafId: leaves(layout.root).find(p => p.view === null).id, ...extra })
+      focusPrimary()
+      navigate('new')
+      if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 640px)').matches)
+        setSidebarOpen(false)
+    }
+    if (record?.executor && record.executor !== thisDevice) {
+      void capabilitiesFor(record.executor).then((caps) => {
+        if (!caps) return
+        const remoteSetup = chatSetup(record, {
+          harnesses: (caps?.harnesses ?? []).filter(pickable),
+          projects: projects ?? [],
+          thisDevice,
+        })
+        openSeed(remoteSetup, { target: record.executor })
+      }).catch(() => {})
+      return
+    }
     const setup = chatSetup(record, {
       harnesses: (capabilities?.harnesses ?? []).filter(pickable),
       projects: projects ?? [],
@@ -1084,7 +1143,7 @@ function Shell() {
   }
   const focusPrimary = () =>
     setLayout((l) => focusLeaf(l, leaves(l.root).find((p) => p.view === null).id))
-  useShortcut('new-chat', () => openInFocus(teamsActive ? 'team-new' : 'new'), desk)
+  useShortcut('new-chat', () => openInFocus(teamsActive ? 'team-new' : 'new'), activeKeys)
   // A new chat in the focused chat's project, by the same path as the
   // sidebar's + on that project. A chat outside any registered project (or
   // no chat in focus) gets the ordinary New chat.
@@ -1097,17 +1156,17 @@ function Shell() {
       if (setup?.projectId) newChatIn(setup.projectId)
       else openInFocus('new')
     },
-    desk,
+    activeKeys,
   )
-  useShortcut('palette', () => openSearch(), desk)
-  useShortcut('cheat-sheet', () => setSheet(true), desk)
-  useShortcut('view-settings', () => goView('settings'), desk)
-  useShortcut('view-automations', () => goView('automations'), desk)
-  useShortcut('view-plugins', () => goView('plugins'), desk)
-  useShortcut('view-machines', () => goView('machines'), desk)
-  useShortcut('view-account', () => goView('account'), desk)
-  useShortcut('view-mobile', () => goView('mobile'), desk)
-  useShortcut('view-metrics', () => goView('metrics'), desk)
+  useShortcut('palette', () => openSearch(), activeKeys)
+  useShortcut('cheat-sheet', () => setSheet(true), activeKeys)
+  useShortcut('view-settings', () => goView('settings'), activeKeys)
+  useShortcut('view-automations', () => goView('automations'), activeKeys)
+  useShortcut('view-plugins', () => goView('plugins'), activeKeys)
+  useShortcut('view-machines', () => goView('machines'), activeKeys)
+  useShortcut('view-account', () => goView('account'), activeKeys)
+  useShortcut('view-mobile', () => goView('mobile'), activeKeys)
+  useShortcut('view-metrics', () => goView('metrics'), activeKeys)
   useShortcut(
     'archive',
     () => {
@@ -1115,10 +1174,10 @@ function Shell() {
       if (teamSurface || !focused || !isChatView(v) || !chats[v]) return false
       archiveFrom(focused, v)
     },
-    desk,
+    activeKeys,
   )
-  useShortcut('toggle-sidebar', () => setSidebarOpen((v) => !v), desk)
-  useShortcut('toggle-browser', toggleBrowser, desk && canBrowse && !teamSurface)
+  useShortcut('toggle-sidebar', () => setSidebarOpen((v) => !v), activeKeys)
+  useShortcut('toggle-browser', toggleBrowser, activeKeys && canBrowse && !teamSurface)
   // The agent of the chat in the primary pane opening a tab opens the browser beside it,
   // showing that tab. Another chat's agent never steals the view: its tab carries its
   // badge in the browser instead. A pane the person closed stays closed until the agent
@@ -1196,120 +1255,203 @@ function Shell() {
   // Until this device is in an account, home is the sign-in door. Every
   // other view still opens - a QR connection does not sign in, and
   // Machines, chats, and the rest carry their own empty state.
+  const mobileMachineControl = isMobile ? (
+    <MobileMachineBar
+      devices={devices}
+      thisDevice={thisDevice}
+      selectedId={activeMobileMachine}
+      onSelect={chooseMobileMachine}
+      inline
+    />
+  ) : null
+  const mobilePluginsControl = isMobile ? (
+    <MobilePluginSettings
+      machineId={mobilePluginTarget ?? activeMobileMachine ?? 'local'}
+      onSelectMachine={setMobilePluginTarget}
+      onBrowse={() => {
+        setPopup(null)
+        goView('plugins')
+      }}
+    />
+  ) : null
+
+  const wrapMobileSettings = (node) =>
+    isMobile ? (
+      <MobileMachineScope
+        machineId={activeMobileMachine}
+        onSelectMachine={chooseMobileMachine}
+        allowLocal
+        hideBar
+      >
+        {node}
+      </MobileMachineScope>
+    ) : (
+      node
+    )
+
   const primaryContent = (
     view === 'settings' ? (
-    <SettingsView
-      onReplay={replayOnboarding}
-      onOpenChat={openSession}
-      onManualConnect={() => setManualConnect(true)}
-      onAddProject={addProject}
-      onBrowsePlugins={() => goView('plugins')}
-      onSidebarSearchChange={setSidebarSearchMode}
-    />
-  ) : isPluginView(view) ? (
-    // A plugin's view runs in this console, in Local and Cloud alike.
-    <PluginView viewKey={view} />
-  ) : view === 'account' ? (
-    <AccountView onOpenMachines={openMachines} onOpenTeams={() => openInFocus('teams')} onOpenAppAccounts={isMobile ? null : () => setAccountManager(true)} />
-  ) : view === 'team-new' ? (
-    <TeamNewChat directory={directory} onManage={() => openInFocus('teams')} />
-  ) : view === 'teams' ? (
-    <TeamsView key={teamsAccount} directory={directory} email={cloud?.account?.email} signedIn={Boolean(teamsAccount)} onWorkspace={() => openInFocus('team-new')} onAccount={() => openInFocus('account')} />
-  ) : view === 'mobile' ? (
-    <MobileView />
-  ) : view === 'metrics' ? (
-    <MetricsView />
-  ) : view === 'plugins' ? (
-    // Plugins and automations are this computer's: no Cloud sign-in needed.
-    <PluginsView />
-  ) : view === 'board' ? (
-    <BoardView
-      mode={mode}
-      searchTarget={searchTarget?.view === 'board' ? searchTarget : null}
-      onOpenChat={openSession}
-      onStartTask={startBoardTask}
-      renamedTitles={Object.fromEntries(
-        Object.entries(renamed).map(([id, entry]) => [id, entry?.name ?? entry]),
-      )}
-    />
-  ) : view === 'feed' ? (
-    <FeedView
-      chats={Object.values(chats)}
-      boardTasks={loadBoardState().backlog}
-      onOpenChat={(item) => {
-        if (item?.chatId) openSession(item.chatId)
-      }}
-      onOpenDiff={(item) => {
-        if (item?.chatId) {
-          openSession(item.chatId)
-          openChanges(item.chatId)
-        }
-      }}
-    />
-  ) : view === 'bots' ? (
-    <BotsView
-      searchTarget={searchTarget?.view === 'bots' ? searchTarget : null}
-      onStartChat={(bundle) =>
-        launchPromptInNewChat(
-          '',
-          {
-            harnessId: bundle?.config?.harness_id ?? null,
-            model: bundle?.config?.model ?? null,
-            botId: bundle?.config?.id ?? null,
-            botName: bundle?.config?.name ?? bundle?.config?.handle ?? null,
-          },
-        )
-      }
-    />
-  ) : view === 'skills' ? (
-    <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />
-  ) : view === 'issues' ? (
-    <IssuesView
-      onStartChatFromIssue={(prompt) => launchPromptInNewChat(prompt)}
-      onSendToChat={(prompt) => launchPromptInNewChat(prompt)}
-    />
-  ) : view === 'automations' ? (
-    <AutomationsView onOpenChat={openSession} searchTarget={searchTarget?.view === 'automations' ? searchTarget : null} />
-  ) : mode === 'cloud' && needsSignIn(cloud) && view === 'new' ? (
-    <CloudMode onBackToLocal={isMobile ? null : () => switchMode('local')} />
-  ) : (
-    <>
-      {view === 'new' &&
-        (bootSeed && !sessionsAnswered && connection.state !== 'error' ? (
-          // The boot hash names a chat the first session beat has not
-          // answered for yet. The composer here would take the first sentence
-          // of the day and drop it when the beat moves the view to the chat.
-          //
-          // It ends when the first read answers, or when the boot itself
-          // failed: a daemon that never answered would otherwise leave this
-          // sentence standing for good, over a daemon row that already says
-          // why. Nothing else ends it - a slow beat is still a beat coming.
-          <div className="cv-none"><LoadingIndicator label="Opening your chat" /></div>
-        ) : (
-          <NewChat
-            onOpen={openSession}
-            mode={mode}
-            addProjectOpen={addProjectOpen}
-            onAddProjectDone={() => setAddProjectOpen(false)}
-            presetProject={presetProject}
-            setupSeed={setupSeed}
-            focused={primaryFocused}
-            onOpenPlugins={() => goView('plugins')}
-            topRight={<FloatingBar browserOn={browserOpen} onBrowser={canBrowse ? toggleBrowser : null} />}
+      wrapMobileSettings(
+        <SettingsView
+          onReplay={replayOnboarding}
+          onOpenChat={openSession}
+          onManualConnect={() => setManualConnect(true)}
+          onAddProject={addProject}
+          onBrowsePlugins={() => goView('plugins')}
+          onSidebarSearchChange={setSidebarSearchMode}
+          machineControl={mobileMachineControl}
+          pluginsControl={mobilePluginsControl}
+        />,
+      )
+    ) : isPluginView(view) ? (
+      // A plugin's view runs in this console, in Local and Cloud alike.
+      <PluginView viewKey={view} />
+    ) : view === 'account' ? (
+      <AccountView onOpenMachines={openMachines} onOpenTeams={() => openInFocus('teams')} onOpenAppAccounts={() => setAccountManager(true)} />
+    ) : view === 'team-new' ? (
+      <TeamNewChat directory={directory} onManage={() => openInFocus('teams')} />
+    ) : view === 'teams' ? (
+      <TeamsView key={teamsAccount} directory={directory} email={cloud?.account?.email} signedIn={Boolean(teamsAccount)} onWorkspace={() => openInFocus('team-new')} onAccount={() => openInFocus('account')} />
+    ) : view === 'mobile' ? (
+      <MobileView />
+    ) : view === 'metrics' ? (
+      isMobile ? (
+        <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine} allowLocal>
+          <MetricsView />
+        </MobileMachineScope>
+      ) : (
+        <MetricsView />
+      )
+    ) : view === 'plugins' ? (
+      isMobile ? (
+        <MobileMachineScope
+          machineId={mobilePluginTarget ?? activeMobileMachine ?? 'local'}
+          onSelectMachine={setMobilePluginTarget}
+          allowLocal
+          withPlugins
+        >
+          <PluginsView />
+        </MobileMachineScope>
+      ) : (
+        <PluginsView />
+      )
+    ) : view === 'board' ? (
+      <BoardView
+        mode={mode}
+        searchTarget={searchTarget?.view === 'board' ? searchTarget : null}
+        onOpenChat={openSession}
+        onStartTask={startBoardTask}
+        renamedTitles={Object.fromEntries(
+          Object.entries(renamed).map(([id, entry]) => [id, entry?.name ?? entry]),
+        )}
+      />
+    ) : view === 'feed' ? (
+      <FeedView
+        chats={Object.values(chats)}
+        boardTasks={loadBoardState().backlog}
+        onOpenChat={(item) => {
+          if (item?.chatId) openSession(item.chatId)
+        }}
+        onOpenDiff={(item) => {
+          if (item?.chatId) {
+            openSession(item.chatId)
+            openChanges(item.chatId)
+          }
+        }}
+      />
+    ) : view === 'bots' ? (
+      (() => {
+        const botsView = (
+          <BotsView
+            searchTarget={searchTarget?.view === 'bots' ? searchTarget : null}
+            onStartChat={(bundle) =>
+              launchPromptInNewChat(
+                '',
+                {
+                  harnessId: bundle?.config?.harness_id ?? null,
+                  model: bundle?.config?.model ?? null,
+                  botId: bundle?.config?.id ?? null,
+                  botName: bundle?.config?.name ?? bundle?.config?.handle ?? null,
+                },
+              )
+            }
           />
-        ))}
-      {view === 'machines' && <MachinesView openDevice={openDevice} />}
-      {!STATIC_VIEWS.includes(view) &&
-        (chat ? (
-          <ChatView key={chat.id} chat={chat} focused={primaryFocused} onOpenPlugins={() => goView('plugins')}
-            onRename={() => openRename(chat.id)}
-            searchMessage={searchMessage?.chat === chat.id ? searchMessage : null}
-            onSearchMessageRevealed={clearSearchMessage}
-            onChooseApp={selection => choosePaneApp(primaryLeafId, chat.id, selection)} />
-        ) : (
-          <div className="cv-none">That chat is no longer in this workspace.</div>
-        ))}
-    </>
+        )
+        return isMobile ? (
+          <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine}>
+            {botsView}
+          </MobileMachineScope>
+        ) : botsView
+      })()
+    ) : view === 'skills' ? (
+      isMobile ? (
+        <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine}>
+          <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />
+        </MobileMachineScope>
+      ) : (
+        <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />
+      )
+    ) : view === 'issues' ? (
+      (() => {
+        const issuesView = (
+          <IssuesView
+            onStartChatFromIssue={(prompt) => launchPromptInNewChat(prompt)}
+            onSendToChat={(prompt) => launchPromptInNewChat(prompt)}
+          />
+        )
+        return isMobile ? (
+          <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine}>
+            {issuesView}
+          </MobileMachineScope>
+        ) : issuesView
+      })()
+    ) : view === 'automations' ? (
+      isMobile ? (
+        <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine}>
+          <AutomationsView onOpenChat={openSession} searchTarget={searchTarget?.view === 'automations' ? searchTarget : null} />
+        </MobileMachineScope>
+      ) : (
+        <AutomationsView onOpenChat={openSession} searchTarget={searchTarget?.view === 'automations' ? searchTarget : null} />
+      )
+    ) : mode === 'cloud' && needsSignIn(cloud) && view === 'new' ? (
+      <CloudMode onBackToLocal={isMobile ? null : () => switchMode('local')} />
+    ) : (
+      <>
+        {view === 'new' &&
+          (bootSeed && !sessionsAnswered && connection.state !== 'error' ? (
+            <div className="cv-none"><LoadingIndicator label="Opening your chat" /></div>
+          ) : (
+            <NewChat
+              onOpen={openSession}
+              mode={mode}
+              defaultTarget={isMobile ? activeMobileMachine : null}
+              addProjectOpen={addProjectOpen}
+              onAddProjectDone={() => setAddProjectOpen(false)}
+              presetProject={presetProject}
+              setupSeed={setupSeed}
+              focused={primaryFocused}
+              onOpenPlugins={() => goView('plugins')}
+              topRight={<FloatingBar browserOn={browserOpen} onBrowser={canBrowse ? toggleBrowser : null} />}
+            />
+          ))}
+        {view === 'machines' && (
+          <MachinesView
+            openDevice={openDevice}
+            activeMachineId={isMobile ? activeMobileMachine : null}
+            onPickMachine={isMobile ? chooseMobileMachine : null}
+          />
+        )}
+        {!STATIC_VIEWS.includes(view) &&
+          (chat ? (
+            <ChatView key={chat.id} chat={chat} focused={primaryFocused} onOpenPlugins={() => goView('plugins')}
+              onRename={() => openRename(chat.id)}
+              searchMessage={searchMessage?.chat === chat.id ? searchMessage : null}
+              onSearchMessageRevealed={clearSearchMessage}
+              onChooseApp={selection => choosePaneApp(primaryLeafId, chat.id, selection)} />
+          ) : (
+            <div className="cv-none">That chat is no longer in this workspace.</div>
+          ))}
+      </>
     )
   )
 
@@ -1467,7 +1609,7 @@ function Shell() {
       onRenameChat={openRename}
       onNewWithSetup={newChatWithSetup}
       focusedChatId={focusedChatId}
-      workspaceActions={!isMobile && !teamSurface}
+      workspaceActions={!teamSurface}
       includeChats={!teamSurface}
       cloudChatsOnly={isMobile}
       onOpenMachine={teamSurface ? null : (id) => {
@@ -1476,19 +1618,18 @@ function Shell() {
       }}
       destinations={[
         ...searchViewRows(
-          [...STATIC_VIEWS.filter((id) => !['team-new', 'teams'].includes(id) &&
-            (!isMobile || !['bots', 'board', 'feed', 'issues', 'skills', 'plugins', 'automations', 'metrics', 'mobile'].includes(id))),
+          [...STATIC_VIEWS.filter((id) => !['team-new', 'teams'].includes(id)),
           ...(directory.teams.length ? ['team-new', 'teams'] : [])],
-          isMobile || teamSurface ? [] : pluginHost?.viewsFor(frontProject(sidebarActive, { sessions, projects, viewInfo: pluginViewInfo })),
+          teamSurface ? [] : pluginHost?.viewsFor(frontProject(sidebarActive, { sessions, projects, viewInfo: pluginViewInfo })),
         ),
         ...searchSettingRows({
           mobile: isMobile,
-          browser: canBrowse,
+          browser: canBrowse && !isMobile,
           archived: teamSurface ? [] : archivedSessions(isMobile ? sessionsForMode(sessions, 'cloud', thisDevice) : sessions, archived),
           chats,
           plugins: pluginHost?.settingsPlugins?.map(({ plugin, name, ui }) => ({ id: plugin.id, name, settings: ui.settings })),
         }),
-        ...(!isMobile ? searchWorkspaceRows({ ...searchWorkspace, rules: automations }) : []),
+        ...searchWorkspaceRows({ ...searchWorkspace, rules: automations }),
       ]}
       onOpenDestination={({ view: next, setting, record }) => {
         if (setting) showPopup('settings', setting)
@@ -1733,33 +1874,43 @@ function Shell() {
               bare={isMobile && popup === 'settings'}
             >
               {popup === 'settings' ? (
-                <SettingsView
-                  onClose={() => setPopup(null)}
-                  target={settingsTarget}
-                  onSidebarSearchChange={setSidebarSearchMode}
-                  onManualConnect={() => {
-                    setPopup(null)
-                    setManualConnect(true)
-                  }}
-                  onAddProject={() => {
-                    setPopup(null)
-                    addProject()
-                  }}
-                  onBrowsePlugins={() => {
-                    setPopup(null)
-                    goView('plugins')
-                  }}
-                  onReplay={() => {
-                    setPopup(null)
-                    replayOnboarding()
-                  }}
-                  onOpenChat={(id) => {
-                    setPopup(null)
-                    openSession(id)
-                  }}
-                />
+                wrapMobileSettings(
+                  <SettingsView
+                    onClose={() => setPopup(null)}
+                    target={settingsTarget}
+                    onSidebarSearchChange={setSidebarSearchMode}
+                    machineControl={mobileMachineControl}
+                    pluginsControl={mobilePluginsControl}
+                    onManualConnect={() => {
+                      setPopup(null)
+                      setManualConnect(true)
+                    }}
+                    onAddProject={() => {
+                      setPopup(null)
+                      addProject()
+                    }}
+                    onBrowsePlugins={() => {
+                      setPopup(null)
+                      goView('plugins')
+                    }}
+                    onReplay={() => {
+                      setPopup(null)
+                      replayOnboarding()
+                    }}
+                    onOpenChat={(id) => {
+                      setPopup(null)
+                      openSession(id)
+                    }}
+                  />,
+                )
               ) : popup === 'metrics' ? (
-                <MetricsView />
+                isMobile ? (
+                  <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine} allowLocal>
+                    <MetricsView />
+                  </MobileMachineScope>
+                ) : (
+                  <MetricsView />
+                )
               ) : (
                 <MobileView />
               )}
@@ -1772,7 +1923,11 @@ function Shell() {
     </div>
   )
 
-  return body()
+  return (
+    <PhoneLayoutContext.Provider value={isMobile || narrow}>
+      {body()}
+    </PhoneLayoutContext.Provider>
+  )
 }
 
 export default function App() {

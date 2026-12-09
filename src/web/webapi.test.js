@@ -40,3 +40,15 @@ test('a client without a machine refuses instead of asking some default', () => 
   const peer = fakePeer()
   assert.throws(() => webApi(peer, null), /machine/)
 })
+
+test('api.device(otherId) switches to that peer directly without a /devices prefix', async () => {
+  const peer = fakePeer()
+  const api = webApi(peer, 'machine-1')
+  assert.equal(api.device(null), api)
+  assert.equal(api.device('machine-1'), api)
+  const other = api.device('machine-2')
+  await other.call('GET', '/plugins')
+  assert.equal(peer.calls.length, 1)
+  assert.equal(peer.calls[0].machineId, 'machine-2')
+  assert.equal(peer.calls[0].url, `${PEER_ORIGIN}/plugins`)
+})

@@ -575,18 +575,36 @@ async fn a_wasm_plugins_tool_runs_sandboxed_and_its_imports_are_checked_at_revie
     assert_eq!(text(&result), "wasm", "{result}");
 }
 
-/// The runtime's routes act for the user on this device: another of the
-/// user's devices never reaches them through the peer API.
+/// Internal MCP plugin routes stay local-only; user-facing plugin runtime
+/// routes require a machine on the peer API and a valid token on loopback.
 #[tokio::test]
-async fn the_plugin_routes_answer_this_devices_console_only() {
+async fn the_plugin_routes_enforce_peer_tiers_and_token_auth() {
     use tower::ServiceExt;
     let (_daemon, app) = start_embedded(dead_cloud()).await;
     let peer = openremote_daemon::http::peer_router(Arc::clone(&app));
+    // Machine-tier plugin routes refuse a non-machine daemon with 409.
     for (method, path) in [
         ("GET", "/plugins/x@local/settings"),
         ("POST", "/plugins/x@local/settings"),
         ("GET", "/plugins/x@local/files/ui/index.html"),
         ("POST", "/plugins/x@local/request"),
+    ] {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from("{}"))
+            .unwrap();
+        let response = peer.clone().oneshot(request).await.unwrap();
+        assert_eq!(
+            response.status().as_u16(),
+            409,
+            "{method} {path}: {}",
+            response.status()
+        );
+    }
+    // Internal MCP tool routes remain forbidden to all peers.
+    for (method, path) in [
         (
             "GET",
             "/sessions/00000000-0000-0000-0000-000000000000/plugins/tools",
@@ -603,8 +621,9 @@ async fn the_plugin_routes_answer_this_devices_console_only() {
             .body(axum::body::Body::from("{}"))
             .unwrap();
         let response = peer.clone().oneshot(request).await.unwrap();
-        assert!(
-            matches!(response.status().as_u16(), 403..=405),
+        assert_eq!(
+            response.status().as_u16(),
+            403,
             "{method} {path}: {}",
             response.status()
         );

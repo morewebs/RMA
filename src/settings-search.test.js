@@ -99,10 +99,15 @@ test('nonsense matches nothing rather than guessing', () => {
   assert.deepEqual(searchSettings('zzzxq'), [])
 })
 
-test('a phone sees the phone tabs, a desktop sees them all', () => {
+test('a phone and web console see every non-browser tab, and desktop sees them all', () => {
+  const expectedRemote = SECTIONS.filter((s) => s.id !== 'browser').map((s) => s.id)
   assert.deepEqual(
     visibleSections(true).map((s) => s.id),
-    ['confirmations', 'archived', 'appearance', 'cloud', 'this-install'],
+    expectedRemote,
+  )
+  assert.deepEqual(
+    visibleSections(false, { web: true }).map((s) => s.id),
+    expectedRemote,
   )
   assert.deepEqual(visibleSections(false), SECTIONS)
 })
@@ -112,8 +117,10 @@ test('both layouts share the same destinations without exposing empty categories
   assert.deepEqual(desktop.map(({ id }) => id), ['chats', 'preferences', 'integrations', 'account', 'browser', 'support'])
   assert.deepEqual(desktop.flatMap(({ sections }) => sections), SECTIONS)
   const phone = visibleSettingGroups(true)
-  assert.deepEqual(phone.map(({ id }) => id), ['chats', 'preferences', 'account', 'support'])
+  assert.deepEqual(phone.map(({ id }) => id), ['chats', 'preferences', 'integrations', 'account', 'support'])
   assert.deepEqual(phone.flatMap(({ sections }) => sections), visibleSections(true))
+  const web = visibleSettingGroups(false, { web: true })
+  assert.deepEqual(web.map(({ id }) => id), ['chats', 'preferences', 'integrations', 'account', 'support'])
   assert.equal(searchSettings('Apps & integrations')[0].section, 'harnesses')
   assert.equal(settingLocation('models'), 'Apps & integrations / Model endpoints')
   assert.equal(settingLocation('browser'), 'Browser')

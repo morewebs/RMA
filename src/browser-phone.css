@@ -1215,3 +1215,102 @@ html[data-reduce-motion] .bp-button.primary:active {
     transition: none;
   }
 }
+
+html[data-reduce-motion] .bp-switch,
+html[data-reduce-motion] .bp-switch::after {
+  transition: none;
+}
+
+.bp-menu-zoom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.bp-menu-zoom-label {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.bp-menu-zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bp-menu-zoom-val {
+  min-width: 48px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.bp-bm-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 0 16px 10px;
+}
+
+.bp-bm-tab {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.bp-bm-tab.on {
+  border-color: var(--accent);
+  background: var(--bg-active);
+  color: var(--text-1);
+}
+
+.bp-bm-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-side);
+}
+
+.bp-bm-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-app);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 14px;
+}
+
+.bp-bm-edit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bp-bm-folder-pick,
+.bp-bm-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

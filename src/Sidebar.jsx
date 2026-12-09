@@ -145,6 +145,7 @@ export default function Sidebar({
   offersTeams = false,
   teamsActive = false,
   web = false,
+  paired = false,
   onMode,
   onSelect,
   machinesLabel = 'Machines',
@@ -167,7 +168,8 @@ export default function Sidebar({
   onRenameChat = null,
   renamedTitles = NO_TITLES,
 }) {
-  const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, capabilities, removeProject, archived, setChatArchived, deleteChat, api, reconnecting } = useConsole()
+  const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, capabilities, removeProject, archived, setChatArchived, deleteChat, api, reconnecting } = useConsole()
+  const [phoneProjectRev, setPhoneProjectRev] = useState(0)
   const phone = usePhoneLayout()
   const phoneCloud = !teamsActive && isMobile && !web && mode === 'cloud'
   const phoneMachines = useMemo(() => {
@@ -183,6 +185,7 @@ export default function Sidebar({
     machines: phoneMachines,
     accountId: phoneCloud && signedIn(cloud) ? cloud.account?.id : null,
     enabled: open && connection.state === 'connected',
+    refreshKey: phoneProjectRev,
   })
   const projects = useMemo(() => teamsActive ? [] : phoneCloud ? catalogs.flatMap(catalog => catalog.projects ?? []) : localProjects,
     [teamsActive, phoneCloud, catalogs, localProjects])
@@ -357,7 +360,10 @@ export default function Sidebar({
     })
   }, [teamsActive, sessions, archived, chats, mode, devices, thisDevice, renamedTitles, phoneCloud])
 
-  const placeOf = useGitPlaces(web ? null : api, rows.filter((row) => !row.device).map((row) => row.workspace))
+  const placeOf = useGitPlaces(
+    paired ? null : api,
+    rows.filter((row) => (web ? row.executor === machineId : !row.device)).map((row) => row.workspace),
+  )
   const orderedProjects = useMemo(() => {
     const ordered = orderProjects(projects, rows, projectPreferences)
     if (!phoneCloud) return ordered
@@ -532,7 +538,7 @@ export default function Sidebar({
           onSelect: () => collapseOthers(project.id),
         },
       ] },
-      ...(!phoneCloud ? [{ divider: true }, {
+      ...(!paired ? [{ divider: true }, {
         label: 'Remove project',
         icon: <TrashSimple size={14} />,
         hint: 'Chats stay',
@@ -990,10 +996,11 @@ export default function Sidebar({
   }
 
   // A drop on a project head (or the Chats title, for none): the row being
-  // dragged moves there, asked first, when it is a chat this computer runs
-  // and it is not already there.
-  const canDropIntoProject = (e, project) => !teamsActive && !web && !phoneCloud && projectsAnswered && (!project || !folderless(project)) &&
-    acceptsChatDrop(e.dataTransfer?.types) && draggedRow && dropMoves(projects, draggedRow, project, move.accessOf(draggedRow))
+  // dragged moves there, asked first, when it runs on the machine whose
+  // projects are listed here and it is not already there.
+  const canDropIntoProject = (e, project) => !teamsActive && !paired && !phoneCloud && projectsAnswered && (!project || !folderless(project)) &&
+    acceptsChatDrop(e.dataTransfer?.types) && draggedRow &&
+    dropMoves(projects, draggedRow, project, web && draggedRow.executor === machineId ? 'here' : move.accessOf(draggedRow))
   const dropTarget = (project, key) => ({
     onDragOver: (e) => {
       if (!canDropIntoProject(e, project)) {
@@ -1012,7 +1019,7 @@ export default function Sidebar({
       if (!canDropIntoProject(e, project)) return
       e.preventDefault()
       finishChatDrag()
-      move.moveTo(draggedRow, project)
+      move.moveTo(draggedRow, project, web && draggedRow.executor === machineId ? { list: projects } : undefined)
     },
   })
 
@@ -1138,7 +1145,7 @@ export default function Sidebar({
       // state: the row asks, the picker names the target, and the route does it.
       // Only offered once the projects list has answered - before that the picker
       // could only say "No project" and a move would be a guess.
-      ...((phoneCloud ? catalogById.get(row.executor)?.projects : projectsAnswered) && !web
+      ...((phoneCloud ? catalogById.get(row.executor)?.projects : projectsAnswered) && !paired
         ? [
             {
               label: 'Move to project',
@@ -1173,12 +1180,12 @@ export default function Sidebar({
           ]
         : []),
       { divider: true },
-      ...(!web
+      ...(!paired
         ? [{ label: 'Archive', icon: <Archive size={14} />, onSelect: () => archive(row.id) }]
         : []),
       // The daemon deletes synced chats only (it removes them from every
       // device); a private chat has no delete.
-      ...(row.synced && !web
+      ...(row.synced && !paired
         ? [
             {
               label: 'Delete chat',
@@ -1245,7 +1252,7 @@ export default function Sidebar({
   // has no double click, and the web console offers no rename. The two clicks
   // inside it still open the chat, so the dialog opens over the chat it names.
   const renameOnDoubleClick = (id) =>
-    onRenameChat && !isMobile && !web
+    onRenameChat && !isMobile && !paired
       ? (e) => {
           e.preventDefault()
           onRenameChat(id)
@@ -1377,11 +1384,11 @@ export default function Sidebar({
                 </span>
               )}
             </div>
-            {group === PINNED && !row.device && folders.has(projectWorkspace(row)) && (
+            {group === PINNED && (!row.device || (web && row.executor === machineId)) && folders.has(projectWorkspace(row)) && (
               <span className="chat-project-name pv" title={row.workspace}>{projectName(folders.get(projectWorkspace(row)))}</span>
             )}
             {(() => {
-              const place = !row.device && row.workspace ? placeWords(placeOf(row.workspace)) : null
+              const place = (!row.device || (web && row.executor === machineId)) && row.workspace ? placeWords(placeOf(row.workspace)) : null
               return place?.worktree ? (
                 <span className="chat-branch-name pv" title={place.title}>
                   <GitBranch size={10} aria-hidden="true" /> {place.branch}
@@ -1513,7 +1520,7 @@ export default function Sidebar({
             <button type="button" aria-label="Clear project filter" title="Clear project filter" onClick={() => setProjectFilter(null)}><X size={12} /></button>
           </div>
         )}
-        {!teamsActive && !web && !isMobile && (
+        {!teamsActive && !paired && (
           <SidebarTools active={searchOn ? null : active} onSelect={onSelect}
             onBrowser={onBrowser} browserOpen={browserOpen} />
         )}
@@ -1625,7 +1632,7 @@ export default function Sidebar({
           }}><DotsThree size={20} weight="bold" /></button>}
           {/* The one way a folder becomes a project - the same flow the
               home screen's Add project button opens. */}
-          {!teamsActive && !web && (
+          {!teamsActive && !paired && (
             <button
               type="button"
               className="sb-section-add"
@@ -1663,7 +1670,7 @@ export default function Sidebar({
           const startsMachine = project.projectMachine && grouped.projects[index - 1]?.project.projectMachine !== project.projectMachine
           const duplicated = sharedNames.has(name)
           const nameSuffix = duplicated ? project.folders?.[0] : null
-          const isArmed = !phoneCloud && rowIsArmed(armed, project.id)
+          const isArmed = !paired && rowIsArmed(armed, project.id)
           const isPinned = projectPreferences.pins.includes(project.id)
           const canDragProject = !phone && !isArmed && !searching && orderedProjects.some(other =>
             other.id !== project.id && projectPreferences.pins.includes(other.id) === isPinned)
@@ -1768,7 +1775,10 @@ export default function Sidebar({
                     }}
                     onClick={async () => {
                       setArmed(clearRow())
-                      try { await removeProject(project.id) } catch (err) { setCopyNote(errorCopy(err)) }
+                      try {
+                        await removeProject(project.remoteProjectId ?? project.id, project.projectMachine ?? null)
+                        if (phoneCloud) setPhoneProjectRev((n) => n + 1)
+                      } catch (err) { setCopyNote(errorCopy(err)) }
                     }}
                   >
                     Remove
@@ -1810,7 +1820,7 @@ export default function Sidebar({
                   {items.length === 0 && (
                     <p className="sb-empty sb-project-empty">
                       {folderIsGone
-                        ? (phoneCloud ? "This project's folder is gone." : "This project's folder is gone. Remove the project to clear it.")
+                        ? (paired ? "This project's folder is gone." : "This project's folder is gone. Remove the project to clear it.")
                         : query.trim()
                           ? 'No chats match this search.'
                           : relocatedChatsLine(waitingCount, pinnedCount)
@@ -1880,6 +1890,7 @@ export default function Sidebar({
       <SidebarFooter
         active={active}
         web={web}
+        paired={paired}
         devices={devices}
         teamsActive={teamsActive}
         onSelect={onSelect}

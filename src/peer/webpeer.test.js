@@ -295,3 +295,169 @@ test('a stale handshake answer does not claim a link this side does not have', a
   assert.ok(!events.includes('up'), 'nothing came up')
   assert.equal(client.links.get(idB), undefined, 'and no link is recorded')
 })
+
+test('one browser peer maintains simultaneous independent links to two machines', async () => {
+  const api = await loadWasm(await moduleBytes())
+  const privClient = key(1)
+  const privM1 = key(2)
+  const privM2 = key(3)
+  const hClient = api.newPeer(privClient)
+  const hM1 = api.newPeer(privM1)
+  const hM2 = api.newPeer(privM2)
+  const idClient = uuidOf(new Uint8Array(16).fill(1))
+  const idM1 = uuidOf(new Uint8Array(16).fill(2))
+  const idM2 = uuidOf(new Uint8Array(16).fill(3))
+
+  const sockets = new Map()
+  const makeSocket = (selfId) => {
+    const sock = {
+      readyState: 1,
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+      send(bytes) {
+        const dest = uuidOf(bytes.subarray(0, 16))
+        const out = new Uint8Array(bytes.length)
+        out.set(idBytes(selfId), 0)
+        out.set(bytes.subarray(16), 16)
+        const target = sockets.get(dest)
+        if (target?.onmessage) target.onmessage({ data: out })
+      },
+      close() {
+        this.readyState = 3
+      },
+    }
+    sockets.set(selfId, sock)
+    return sock
+  }
+
+  const client = new WebPeer({
+    api: 'http://relay.test',
+    wasm: api,
+    handle: hClient,
+    privateKey: privClient,
+    deviceId: idClient,
+    accountId: ACCOUNT,
+    credential: 'mwd_test',
+    openSocket: () => makeSocket(idClient),
+  })
+  const m1 = new WebPeer({
+    api: 'http://relay.test',
+    wasm: api,
+    handle: hM1,
+    privateKey: privM1,
+    deviceId: idM1,
+    accountId: ACCOUNT,
+    credential: 'mwd_test',
+    openSocket: () => makeSocket(idM1),
+  })
+  const m2 = new WebPeer({
+    api: 'http://relay.test',
+    wasm: api,
+    handle: hM2,
+    privateKey: privM2,
+    deviceId: idM2,
+    accountId: ACCOUNT,
+    credential: 'mwd_test',
+    openSocket: () => makeSocket(idM2),
+  })
+  client.knowDevices([
+    { id: idM1, noise_pubkey: base64url(api.pub(hM1)) },
+    { id: idM2, noise_pubkey: base64url(api.pub(hM2)) },
+  ])
+  m1.knowDevices([{ id: idClient, noise_pubkey: base64url(api.pub(hClient)) }])
+  m2.knowDevices([{ id: idClient, noise_pubkey: base64url(api.pub(hClient)) }])
+  await Promise.all([client.connect(), m1.connect(), m2.connect()])
+
+  const respondWith = (peerObj, label) => {
+    peerObj.rpc.set(idClient, {
+      onMessage(bytes) {
+        const parsed = parse(bytes)
+        if (!parsed || parsed[0] !== 0x10) return
+        const [, stream] = parsed
+        const body = encoder.encode(JSON.stringify({ machine: label }))
+        peerObj.sendSealed(
+          idClient,
+          frame(HEAD, stream, encoder.encode(JSON.stringify({ status: 200, content_type: 'application/json' }))),
+        )
+        peerObj.sendSealed(idClient, frame(RDATA, stream, body))
+        peerObj.sendSealed(idClient, frame(REND, stream, new Uint8Array(0)))
+      },
+    })
+  }
+  respondWith(m1, 'one')
+  respondWith(m2, 'two')
+
+  const [r1, r2] = await Promise.all([
+    client.fetchTo(idM1)('http://link.openremote.invalid/capabilities'),
+    client.fetchTo(idM2)('http://link.openremote.invalid/capabilities'),
+  ])
+  assert.deepEqual(await r1.json(), { machine: 'one' })
+  assert.deepEqual(await r2.json(), { machine: 'two' })
+  // Second round-trip proves neither link clobbered the other.
+  const r1Again = await client.fetchTo(idM1)('http://link.openremote.invalid/capabilities')
+  assert.deepEqual(await r1Again.json(), { machine: 'one' })
+})
+
+test('a dropped relay reconnects automatically on the next request', async () => {
+  const api = await loadWasm(await moduleBytes())
+  const privA = key(4)
+  const privB = key(5)
+  const hA = api.newPeer(privA)
+  const hB = api.newPeer(privB)
+  const idA = uuidOf(new Uint8Array(16).fill(4))
+  const idB = uuidOf(new Uint8Array(16).fill(5))
+  let opens = 0
+  let currentPair = null
+  const client = new WebPeer({
+    api: 'http://relay.test',
+    wasm: api,
+    handle: hA,
+    privateKey: privA,
+    deviceId: idA,
+    accountId: ACCOUNT,
+    credential: 'mwd_test',
+    openSocket: () => {
+      opens += 1
+      currentPair = relayPair([], idA, idB)
+      if (machine.socket) {
+        machine.socket = currentPair.b()
+        machine.socket.onmessage = (event) => machine.onMessage(event.data)
+      }
+      return currentPair.a()
+    },
+  })
+  const machine = new WebPeer({
+    api: 'http://relay.test',
+    wasm: api,
+    handle: hB,
+    privateKey: privB,
+    deviceId: idB,
+    accountId: ACCOUNT,
+    credential: 'mwd_test',
+    openSocket: () => currentPair.b(),
+  })
+  client.knowDevices([{ id: idB, noise_pubkey: base64url(api.pub(hB)) }])
+  machine.knowDevices([{ id: idA, noise_pubkey: base64url(api.pub(hA)) }])
+  await client.connect()
+  await machine.connect()
+  machine.rpc.set(idA, {
+    onMessage(bytes) {
+      const parsed = parse(bytes)
+      if (!parsed || parsed[0] !== 0x10) return
+      const [, stream] = parsed
+      machine.sendSealed(idA, frame(HEAD, stream, encoder.encode(JSON.stringify({ status: 200, content_type: 'application/json' }))))
+      machine.sendSealed(idA, frame(RDATA, stream, encoder.encode('{"ok":true}')))
+      machine.sendSealed(idA, frame(REND, stream, new Uint8Array(0)))
+    },
+  })
+
+  const first = await client.fetchTo(idB)('http://link.openremote.invalid/capabilities')
+  assert.deepEqual(await first.json(), { ok: true })
+  // Simulate an unexpected relay drop.
+  client.socket.readyState = 3
+  client.socket.onclose({ code: 1006, reason: 'dropped' })
+  const second = await client.fetchTo(idB)('http://link.openremote.invalid/capabilities')
+  assert.deepEqual(await second.json(), { ok: true })
+  assert.equal(opens, 2, 'reconnected cleanly on demand')
+})

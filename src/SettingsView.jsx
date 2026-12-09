@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   CaretLeft,
+  CircleNotch,
   Cloud,
   FolderSimple,
   GearSix,
@@ -18,7 +19,7 @@ import SettingsModelsSection from './SettingsModelsSection.jsx'
 import SettingsSearchResults from './SettingsSearchResults.jsx'
 import UpdatesRow from './UpdatesRow.jsx'
 import PlayStoreUpdateButton from './PlayStoreUpdateButton.jsx'
-import { playAndroidUpdates } from './android-updates.js'
+import { githubAndroidUpdates, playAndroidUpdates } from './android-updates.js'
 import { subscribeUpdates, updateState } from './updates.js'
 import McpServersSection from './McpServersSection.jsx'
 import PluginSettings from './PluginSettings.jsx'
@@ -79,6 +80,14 @@ const playUpdates = distribution === 'play' && playAndroidUpdates({
   mobile: isMobile,
   distribution,
 })
+const AndroidUpdateBadge = (distribution === 'github' || distribution === 'github-nightly')
+  ? lazy(() => import('./AndroidUpdateBadge.jsx'))
+  : null
+const githubUpdates = Boolean(AndroidUpdateBadge) && githubAndroidUpdates({
+  native: hasTauri,
+  mobile: isMobile,
+  distribution,
+})
 
 const CATEGORY_ICONS = {
   chats: FolderSimple,
@@ -88,9 +97,6 @@ const CATEGORY_ICONS = {
   browser: Globe,
   support: Info,
 }
-const CATEGORIES = visibleSettingGroups(isMobile)
-const SECTIONS = CATEGORIES.flatMap((category) => category.sections)
-const SECTION_IDS = new Set(SECTIONS.map(({ id }) => id))
 const COMPACT_WIDTH = 680
 const MAX_RESULTS = 24
 
@@ -109,9 +115,16 @@ const checkedAt = (at) =>
 // declarations, and a required-looking prop that is never passed is how a
 // call site goes unchecked.
 export default function SettingsView({
-  onReplay, onOpenChat, onClose = null, onManualConnect = null,
+  web = false,
+  onReplay = null, onOpenChat, onClose = null, onManualConnect = null,
   onAddProject = null, onBrowsePlugins = null, target = null, onSidebarSearchChange,
+  machineControl = null,
+  pluginsControl = null,
+  extraAppearance = null,
 }) {
+  const categories = useMemo(() => visibleSettingGroups(isMobile, { web }), [web])
+  const sections = useMemo(() => categories.flatMap((category) => category.sections), [categories])
+  const sectionIds = useMemo(() => new Set(sections.map(({ id }) => id)), [sections])
   const privacy = usePrivacyMode()
   const {
     connection,
@@ -129,6 +142,7 @@ export default function SettingsView({
     mcpServers,
     setChatArchived,
     deleteChat,
+    machineId = null,
   } = useConsole()
   const [deleting, setDeleting] = useState(null)
   // A profile that refuses storage leaves the archived flag where it was; the toggles
@@ -521,7 +535,7 @@ export default function SettingsView({
     }
   }, [connection.state, focusTick])
 
-  const [active, setActive] = useState(SECTIONS[0].id)
+  const [active, setActive] = useState(() => sections[0]?.id ?? 'appearance')
   const [compact, setCompact] = useState(isMobile)
   const [categoryOpen, setCategoryOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -690,7 +704,7 @@ export default function SettingsView({
     observer.observe(view)
     return () => observer.disconnect()
   }, [])
-  const currentCategory = CATEGORIES.find((category) => category.sections.some(({ id }) => id === active))
+  const currentCategory = categories.find((category) => category.sections.some(({ id }) => id === active)) ?? categories[0]
   const directoryOpen = compact && !categoryOpen && !query
 
   // The rows whose list is daemon data are built by the module from these same
@@ -733,13 +747,13 @@ export default function SettingsView({
     if (autoStart == null) keys.add('startup-launch')
     if (!tray?.available) keys.add('startup-tray')
     if (!above) keys.add('startup-above')
-    if (!daemonDetail?.url) keys.add('daemon-address')
-    if (!hasTauri) keys.add('daemon-restart')
+    if (!daemonDetail?.url || web || isMobile) keys.add('daemon-address')
+    if (!hasTauri || web || isMobile) keys.add('daemon-restart')
+    if (!onReplay || web || isMobile) keys.add('install-first-run')
     // The connect row renders only while nothing is connected and only where
     // the shell can offer the form; the stale-key row only while there is a
     // stale key to clear.
-    if (!onManualConnect || connection.state === 'connected') keys.add('daemon-connect')
-    if (isMobile) keys.add('new-tasks-projects')
+    if (!onManualConnect || connection.state === 'connected' || web || isMobile) keys.add('daemon-connect')
     if (!(kb?.staleBindings?.length > 0)) keys.add('keyboard-stale')
     // "Reset every shortcut" is in the bar only while some key has been
     // changed with the defaults gone, there is nothing to reset.
@@ -771,11 +785,11 @@ export default function SettingsView({
     // A build that cannot update itself hides the automatic-look row.
     if (!updates.enabled) keys.add('install-updates-auto')
     return keys
-  }, [models, effortTiers, permissionWords, autoStart, tray, above, daemonDetail, onManualConnect, connection.state, kb, profileClearable, adblockShown, updates.enabled])
+  }, [models, effortTiers, permissionWords, autoStart, tray, above, daemonDetail, onManualConnect, onReplay, connection.state, kb, profileClearable, adblockShown, updates.enabled, web])
 
   const searchable = useMemo(
-    () => index.filter((e) => SECTION_IDS.has(e.section) && !absent.has(e.key)),
-    [index, absent],
+    () => index.filter((e) => sectionIds.has(e.section) && !absent.has(e.key)),
+    [index, absent, sectionIds],
   )
   const results = useMemo(() => searchSettings(query, searchable), [query, searchable])
   const shown = results.slice(0, MAX_RESULTS)
@@ -808,7 +822,7 @@ export default function SettingsView({
   const shortcutCount = keyboardGroups.reduce((sum, group) => sum + group.actions.length, 0)
 
   const selectSection = (id, key = null) => {
-    if (!SECTION_IDS.has(id)) return
+    if (!sectionIds.has(id)) return
     setActive(id)
     setCategoryOpen(true)
     setQuery('')
@@ -823,10 +837,10 @@ export default function SettingsView({
   }
 
   useEffect(() => {
-    if (!target?.section || !SECTION_IDS.has(target.section)) return
+    if (!target?.section || !sectionIds.has(target.section)) return
     focusNext.current = 'panel'
     selectSection(target.section, target.key ?? null)
-  }, [target])
+  }, [target, sectionIds])
 
   const openResult = (entry) => {
     focusNext.current = 'panel'
@@ -967,7 +981,7 @@ export default function SettingsView({
         </div>
         <SettingsCategoryNav
           directoryRef={directoryRef}
-          categories={CATEGORIES}
+          categories={categories}
           categoryIcons={CATEGORY_ICONS}
           currentCategory={currentCategory}
           compact={compact}
@@ -999,19 +1013,19 @@ export default function SettingsView({
           openResult={openResult}
         />
 
-        {!isMobile && (
-          <section
-            className="stg-section"
-            id="stg-new-tasks"
-            aria-labelledby="stg-title-new-tasks"
-            data-stg="new-tasks"
-            hidden={!!query || active !== 'new-tasks'}
-          >
-            <header className="stg-head">
-              <h2 className="stg-title" id="stg-title-new-tasks">New chat defaults</h2>
-              <p className="stg-lead">These settings apply when you start a new chat. You can change them before sending your first message. Existing chats are unchanged.</p>
-            </header>
-            <div className="pn-list pn-list--tight">
+        <section
+          className="stg-section"
+          id="stg-new-tasks"
+          aria-labelledby="stg-title-new-tasks"
+          data-stg="new-tasks"
+          hidden={!!query || active !== 'new-tasks'}
+        >
+          <header className="stg-head">
+            <h2 className="stg-title" id="stg-title-new-tasks">New chat defaults</h2>
+            <p className="stg-lead">These settings apply when you start a new chat. You can change them before sending your first message. Existing chats are unchanged.</p>
+          </header>
+          {machineControl}
+          <div className="pn-list pn-list--tight">
               <div className="pn-row" data-stg="new-tasks-harness">
                 <div>
                   <div className="pn-name">App</div>
@@ -1169,7 +1183,6 @@ export default function SettingsView({
               )}
             </div>
           </section>
-        )}
 
         <section
           className="stg-section"
@@ -1231,20 +1244,24 @@ export default function SettingsView({
               {startupNote}
             </p>
           )}
+          {extraAppearance}
         </section>
 
-        {!isMobile && (
-          <section
-            className="stg-section"
-            id="stg-startup"
-            aria-labelledby="stg-title-startup"
-            data-stg="startup"
-            hidden={!!query || active !== 'startup'}
-          >
-            <header className="stg-head">
-              <h2 className="stg-title" id="stg-title-startup">Window &amp; startup</h2>
-              <p className="stg-lead">Choose what opens and what happens when you close the window.</p>
-            </header>
+        <section
+          className="stg-section"
+          id="stg-startup"
+          aria-labelledby="stg-title-startup"
+          data-stg="startup"
+          hidden={!!query || active !== 'startup'}
+        >
+          <header className="stg-head">
+            <h2 className="stg-title" id="stg-title-startup">Window &amp; startup</h2>
+            <p className="stg-lead">
+              {web || isMobile
+                ? 'Choose what opens when you return to RMA.'
+                : 'Choose what opens and what happens when you close the window.'}
+            </p>
+          </header>
             <div className="pn-list pn-list--tight">
               <div className="pn-row" data-stg="startup-reopen">
                 <div>
@@ -1329,9 +1346,8 @@ export default function SettingsView({
               )}
             </div>
           </section>
-        )}
 
-        {!isMobile && kb && (
+        {kb && (
           <section
             className="stg-section"
             id="stg-keyboard"
@@ -1491,7 +1507,7 @@ export default function SettingsView({
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-cloud">Cloud account</h2>
-            <p className="stg-lead">Your moreweb account, and {isMobile ? "this phone's" : "this computer's"} place in it.</p>
+            <p className="stg-lead">Your moreweb account, and {web ? "this browser's" : isMobile ? "this phone's" : "this computer's"} place in it.</p>
           </header>
           <div className="pn-list pn-list--tight">
             <div className="pn-row" data-stg="cloud-account">
@@ -1510,10 +1526,14 @@ export default function SettingsView({
             <div className="pn-detail">
               {inCloud
                 ? confirmSignOut
-                  ? `Synced chats stay on ${isMobile ? 'this phone' : 'this computer'}; they stop syncing until you sign in again.`
-                  : isMobile
-                    ? `This phone is ${cloud.device?.name ?? 'here'}.`
-                    : `This computer is ${cloud.device?.name ?? 'here'}, ${cloud.device?.kind === 'machine' ? 'a machine your other devices can run chats on' : 'a desktop'}.`
+                  ? web
+                    ? 'Signing out disconnects this browser from your Cloud. Your chats stay on your computers.'
+                    : `Synced chats stay on ${isMobile ? 'this phone' : 'this computer'}; they stop syncing until you sign in again.`
+                  : web
+                    ? `This browser is ${cloud.device?.name ?? 'here'}.`
+                    : isMobile
+                      ? `This phone is ${cloud.device?.name ?? 'here'}.`
+                      : `This computer is ${cloud.device?.name ?? 'here'}, ${cloud.device?.kind === 'machine' ? 'a machine your other devices can run chats on' : 'a desktop'}.`
                 : 'Switch to Cloud to sign in. Local chats never need an account.'}
             </div>
           </div>
@@ -1545,102 +1565,98 @@ export default function SettingsView({
           </div>
         </section>
 
-        {!isMobile && (
-          <>
-          <section
-            className="stg-section"
-            id="stg-harnesses"
-            aria-labelledby="stg-title-harnesses"
-            data-stg="harnesses"
-            hidden={!!query || active !== 'harnesses'}
-          >
-            <header className="stg-head">
-              <h2 className="stg-title" id="stg-title-harnesses">Apps</h2>
-              <p className="stg-lead">The apps RMA can drive on this computer. Install an app's own CLI and it appears here.</p>
-            </header>
-            <div className="pn-list pn-list--tight">
-              {harnessList.map((h) => (
-                <div className="pn-row" key={h.id} data-stg={`harness-${h.id}`}>
-                  <div>
-                    <div className="pn-name">{harnessName(h.id)}</div>
-                    <div className="pn-detail">{h.available ? <span className="pv">{h.path}</span> : 'This app is not installed on this computer.'}</div>
-                  </div>
-                  {h.available && h.using_api_key && h.signed_in !== true ? (
-                    <span className="pn-state">Using API key</span>
-                  ) : h.available && h.signed_in === false && SIGNIN_HARNESSES.has(h.id) ? (
-                    <button type="button" className="pn-btn" onClick={() => setSignInFor(h.id)}>
-                      Sign in
-                    </button>
-                  ) : (
-                    <span className={`pn-btn${h.available && h.signed_in !== false ? ' on' : ''}`}>
-                      {!h.available ? 'Missing' : h.signed_in === false ? 'Not signed in' : 'Ready'}
-                    </span>
-                  )}
+        <section
+          className="stg-section"
+          id="stg-harnesses"
+          aria-labelledby="stg-title-harnesses"
+          data-stg="harnesses"
+          hidden={!!query || active !== 'harnesses'}
+        >
+          <header className="stg-head">
+            <h2 className="stg-title" id="stg-title-harnesses">Apps</h2>
+            <p className="stg-lead">
+              {web || isMobile
+                ? "The apps RMA can drive on the selected machine. Install an app's own CLI there and it appears here."
+                : "The apps RMA can drive on this computer. Install an app's own CLI and it appears here."}
+            </p>
+          </header>
+          {machineControl}
+          <div className="pn-list pn-list--tight">
+            {harnessList.map((h) => (
+              <div className="pn-row" key={h.id} data-stg={`harness-${h.id}`}>
+                <div>
+                  <div className="pn-name">{harnessName(h.id)}</div>
+                  <div className="pn-detail">{h.available ? <span className="pv">{h.path}</span> : 'This app is not installed on this machine.'}</div>
                 </div>
-              ))}
-            </div>
-          </section>
-          </>
-        )}
+                {h.available && h.using_api_key && h.signed_in !== true ? (
+                  <span className="pn-state">Using API key</span>
+                ) : h.available && h.signed_in === false && SIGNIN_HARNESSES.has(h.id) ? (
+                  <button type="button" className="pn-btn" onClick={() => setSignInFor(h.id)}>
+                    Sign in
+                  </button>
+                ) : (
+                  <span className={`pn-btn${h.available && h.signed_in !== false ? ' on' : ''}`}>
+                    {!h.available ? 'Missing' : h.signed_in === false ? 'Not signed in' : 'Ready'}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
 
-        {!isMobile && (
-          <section
-            className="stg-section"
-            id="stg-agents"
-            aria-labelledby="stg-title-agents"
-            data-stg="agents"
-            hidden={!!query || active !== 'agents'}
-          >
-            <header className="stg-head">
-              <h2 className="stg-title" id="stg-title-agents">Agent delegation</h2>
-            </header>
-            <AgentsSection />
-          </section>
-        )}
+        <section
+          className="stg-section"
+          id="stg-agents"
+          aria-labelledby="stg-title-agents"
+          data-stg="agents"
+          hidden={!!query || active !== 'agents'}
+        >
+          <header className="stg-head">
+            <h2 className="stg-title" id="stg-title-agents">Agent delegation</h2>
+          </header>
+          {machineControl}
+          <AgentsSection />
+        </section>
 
-        {!isMobile && (
-          <section
-            className="stg-section"
-            id="stg-mcp-servers"
-            aria-labelledby="stg-title-mcp-servers"
-            data-stg="mcp-servers"
-            hidden={!!query || active !== 'mcp-servers'}
-          >
-            <header className="stg-head">
-              <h2 className="stg-title" id="stg-title-mcp-servers">MCP servers</h2>
-            </header>
-            <McpServersSection />
-          </section>
-        )}
+        <section
+          className="stg-section"
+          id="stg-mcp-servers"
+          aria-labelledby="stg-title-mcp-servers"
+          data-stg="mcp-servers"
+          hidden={!!query || active !== 'mcp-servers'}
+        >
+          <header className="stg-head">
+            <h2 className="stg-title" id="stg-title-mcp-servers">MCP servers</h2>
+          </header>
+          {machineControl}
+          <McpServersSection />
+        </section>
 
-        {!isMobile && (
-          <section
-            className="stg-section"
-            id="stg-plugins"
-            aria-labelledby="stg-title-plugins"
-            data-stg="plugins"
-            hidden={!!query || active !== 'plugins'}
-          >
-            <header className="stg-head">
-              <h2 className="stg-title" id="stg-title-plugins">Plugin settings</h2>
-              <p className="stg-lead">
-                Each plugin&apos;s own settings. A secret, like an API key, stays with this computer&apos;s
-                RMA: it is never shown again, and goes only into the plugin&apos;s own requests.
-              </p>
-            </header>
-            <PluginSettings onBrowse={onBrowsePlugins} />
-          </section>
-        )}
+        <section
+          className="stg-section"
+          id="stg-plugins"
+          aria-labelledby="stg-title-plugins"
+          data-stg="plugins"
+          hidden={!!query || active !== 'plugins'}
+        >
+          <header className="stg-head">
+            <h2 className="stg-title" id="stg-title-plugins">Plugin settings</h2>
+            <p className="stg-lead">
+              Each plugin&apos;s own settings. A secret, like an API key, stays with the device running
+              that plugin: it is never shown again, and goes only into the plugin&apos;s own requests.
+            </p>
+          </header>
+          {pluginsControl ?? <PluginSettings onBrowse={onBrowsePlugins} />}
+        </section>
 
-        {!isMobile && (
-          <SettingsModelsSection
-            hidden={!!query || active !== 'models'}
-            harnessList={harnessList}
-            reportEndpoints={reportEndpoints}
-          />
-        )}
+        <SettingsModelsSection
+          hidden={!!query || active !== 'models'}
+          harnessList={harnessList}
+          reportEndpoints={reportEndpoints}
+          headerSlot={machineControl}
+        />
 
-        {!isMobile && (
+        {!isMobile && !web && (
           <section
             className="stg-section"
             id="stg-browser"
@@ -2035,10 +2051,10 @@ export default function SettingsView({
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-confirmations">Projects</h2>
-            <p className="stg-lead">{isMobile ? "Choose whether to confirm chat moves on this device." : "Manage the folders that organize your chats and what happens when chats move."}</p>
+            <p className="stg-lead">Manage the folders that organize your chats and what happens when chats move.</p>
           </header>
-          {!isMobile && (
-            <div className="pn-list pn-list--tight" data-stg="new-tasks-projects">
+          {machineControl}
+          <div className="pn-list pn-list--tight" data-stg="new-tasks-projects">
               <h3 className="stg-list-heading">Project folders</h3>
               {projectError && <p className="pn-error stg-project-error" role="alert">{projectError}</p>}
               {projectsList.length ? projectsList.map((p) => {
@@ -2103,7 +2119,6 @@ export default function SettingsView({
                 </div>
               )}
             </div>
-          )}
           <div className="pn-list pn-list--tight">
             <div className="pn-row" data-stg="confirmations-move">
               <div>
@@ -2138,7 +2153,7 @@ export default function SettingsView({
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-archived">Archived chats</h2>
             <p className="stg-lead">
-              Hidden on this computer only. They keep running and syncing; Delete removes a synced
+              Hidden on this {web ? 'browser' : isMobile ? 'device' : 'computer'} only. They keep running and syncing; Delete removes a synced
               chat from your other devices the next time each one syncs, and a private chat can't be
               deleted.
             </p>
@@ -2219,39 +2234,55 @@ export default function SettingsView({
                 <PlayStoreUpdateButton className="pn-btn" />
               </div>
             )}
+            {githubUpdates && AndroidUpdateBadge && (
+              <div className="pn-row" data-stg="install-updates-android">
+                <div>
+                  <div className="pn-name">Updates</div>
+                  <div className="pn-detail">Check GitHub releases for a newer Android build.</div>
+                </div>
+                <Suspense fallback={<span className="pn-state" role="status"><CircleNotch size={14} aria-hidden="true" /> Checking…</span>}>
+                  <AndroidUpdateBadge version={version} />
+                </Suspense>
+              </div>
+            )}
             {!isMobile && hasTauri && <UpdatesRow />}
           </div>
         </section>
 
-        {!isMobile && (
-          <section
-            className="stg-section"
-            id="stg-diagnostics"
-            aria-labelledby="stg-title-diagnostics"
-            data-stg="diagnostics"
-            hidden={!!query || active !== 'diagnostics'}
-          >
-            <header className="stg-head">
-              <h2 className="stg-title" id="stg-title-diagnostics">Diagnostics</h2>
-              <p className="stg-lead">Check the service that runs chats on this computer, or revisit first-run setup.</p>
-            </header>
-            <div className="pn-list pn-list--tight">
-              <div className="pn-row" data-stg="daemon-connection">
-                <div>
-                  <div className="pn-name">{connection.state === 'connected' ? 'Connected' : 'Not connected'}</div>
-                  <div className="pn-detail">
-                    {connection.state === 'connected'
-                      ? confirmDisconnect
-                        ? 'The saved address and token are forgotten; your chats, plugins and settings stay.'
-                        : "Connected to RMA's background service on this computer."
-                      : connection.error ?? 'Start the app, or use Connect by address below.'}
-                  </div>
+        <section
+          className="stg-section"
+          id="stg-diagnostics"
+          aria-labelledby="stg-title-diagnostics"
+          data-stg="diagnostics"
+          hidden={!!query || active !== 'diagnostics'}
+        >
+          <header className="stg-head">
+            <h2 className="stg-title" id="stg-title-diagnostics">Diagnostics</h2>
+            <p className="stg-lead">
+              {web || isMobile
+                ? 'Check the connection and inspect diagnostics for the selected machine.'
+                : 'Check the service that runs chats on this computer, or revisit first-run setup.'}
+            </p>
+          </header>
+          {machineControl}
+          <div className="pn-list pn-list--tight">
+            <div className="pn-row" data-stg="daemon-connection">
+              <div>
+                <div className="pn-name">{connection.state === 'connected' ? 'Connected' : 'Not connected'}</div>
+                <div className="pn-detail">
+                  {connection.state === 'connected'
+                    ? confirmDisconnect
+                      ? 'The saved address and token are forgotten; your chats, plugins and settings stay.'
+                      : web
+                        ? "Connected to the selected machine over your encrypted Cloud link."
+                        : isMobile
+                          ? "Connected to RMA's background service."
+                          : "Connected to RMA's background service on this computer."
+                    : connection.error ?? 'Start the app, or use Connect by address below.'}
                 </div>
-                {/* A disabled button labelled with a dash read as a rendering
-                    fault rather than as "nothing to forget". The detail line
-                    above says why there is nothing to do, so the control is
-                    absent until there is something to forget. */}
-                {confirmDisconnect ? (
+              </div>
+              {!web && !isMobile ? (
+                confirmDisconnect ? (
                   <div className="pn-actions">
                     <button type="button" className="pn-btn" onClick={() => setConfirmDisconnect(false)}>Cancel</button>
                     <button type="button" className="pn-btn" onClick={disconnect}>Forget</button>
@@ -2264,64 +2295,63 @@ export default function SettingsView({
                   >
                     Forget
                   </button>
-                ) : null}
-              </div>
-              {/* Only while nothing is connected: the form it opens says the
-                  daemon did not answer, which is not true of a connection
-                  that works. Forget is the row above. */}
-              {onManualConnect && connection.state !== 'connected' && (
-                <div className="pn-row" data-stg="daemon-connect">
-                  <div>
-                    <div className="pn-name">Connect by address</div>
-                    <div className="pn-detail">Connect to an RMA service you run yourself, by its address and access key.</div>
-                  </div>
-                  <button type="button" className="pn-btn" onClick={onManualConnect}>
-                    Connect
-                  </button>
-                </div>
-              )}
-              <div className="pn-row" data-stg="daemon-chats">
+                ) : null
+              ) : null}
+            </div>
+            {!web && !isMobile && onManualConnect && connection.state !== 'connected' && (
+              <div className="pn-row" data-stg="daemon-connect">
                 <div>
-                  <div className="pn-name">{(sessions ?? []).length} {(sessions ?? []).length === 1 ? 'chat' : 'chats'} on record</div>
-                  <div className="pn-detail">Chats survive a restart of the background service; stopped ones can resume.</div>
+                  <div className="pn-name">Connect by address</div>
+                  <div className="pn-detail">Connect to an RMA service you run yourself, by its address and access key.</div>
+                </div>
+                <button type="button" className="pn-btn" onClick={onManualConnect}>
+                  Connect
+                </button>
+              </div>
+            )}
+            <div className="pn-row" data-stg="daemon-chats">
+              <div>
+                <div className="pn-name">{(sessions ?? []).length} {(sessions ?? []).length === 1 ? 'chat' : 'chats'} on record</div>
+                <div className="pn-detail">Chats survive a restart of the background service; stopped ones can resume.</div>
+              </div>
+            </div>
+            {!web && !isMobile && daemonDetail?.url && (
+              <div className="pn-row" data-stg="daemon-address">
+                <div>
+                  <div className="pn-name">{daemonDetail.url.replace(/^https?:\/\//, '')}</div>
+                  <div className="pn-detail">
+                    {daemonDetail.data_dir ? <span className="pv">{daemonDetail.data_dir}</span> : 'The local address the console talks to.'}
+                  </div>
                 </div>
               </div>
-              {daemonDetail?.url && (
-                <div className="pn-row" data-stg="daemon-address">
-                  <div>
-                    <div className="pn-name">{daemonDetail.url.replace(/^https?:\/\//, '')}</div>
-                    <div className="pn-detail">
-                      {daemonDetail.data_dir ? <span className="pv">{daemonDetail.data_dir}</span> : 'The local address the console talks to.'}
-                    </div>
+            )}
+            {hasTauri && !web && !isMobile && (
+              <div className="pn-row" data-stg="daemon-restart">
+                <div>
+                  <div className="pn-name">Restart the background service</div>
+                  <div className="pn-detail">
+                    {restarting
+                      ? 'The background service is coming back; this window reconnects on its own.'
+                      : 'Stops running chats (stopped ones can resume) and starts the service again.'}
                   </div>
                 </div>
-              )}
-              {hasTauri && (
-                <div className="pn-row" data-stg="daemon-restart">
-                  <div>
-                    <div className="pn-name">Restart the background service</div>
-                    <div className="pn-detail">
-                      {restarting
-                        ? 'The background service is coming back; this window reconnects on its own.'
-                        : 'Stops running chats (stopped ones can resume) and starts the service again.'}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="pn-btn"
-                    onClick={restartDaemon}
-                    disabled={restarting}
-                  >
-                    {restarting ? 'Restarting' : 'Restart'}
-                  </button>
-                </div>
-              )}
-              <DiagnosticsActions
-                api={api}
-                connection={connection}
-                sessionCount={(sessions ?? []).length}
-                appVersion={version}
-              />
+                <button
+                  type="button"
+                  className="pn-btn"
+                  onClick={restartDaemon}
+                  disabled={restarting}
+                >
+                  {restarting ? 'Restarting' : 'Restart'}
+                </button>
+              </div>
+            )}
+            <DiagnosticsActions
+              api={api}
+              connection={connection}
+              sessionCount={(sessions ?? []).length}
+              appVersion={version}
+            />
+            {!web && !isMobile && onReplay && (
               <div className="pn-row" data-stg="install-first-run">
                 <div>
                   <div className="pn-name">First-run steps</div>
@@ -2329,9 +2359,9 @@ export default function SettingsView({
                 </div>
                 <button type="button" className="pn-btn" onClick={onReplay}>Show</button>
               </div>
-            </div>
-          </section>
-        )}
+            )}
+          </div>
+        </section>
 
 
         </div>
@@ -2350,12 +2380,12 @@ export default function SettingsView({
           api={api}
         />
       )}
-      {signInFor && <SignInModal harnessId={signInFor} onDone={() => setSignInFor(null)} />}
+      {signInFor && <SignInModal harnessId={signInFor} deviceId={web ? machineId : null} onDone={() => setSignInFor(null)} />}
       {managingEndpoints && defaultHarness && (
         <EndpointManagerModal
           harness={defaultHarness.id}
-          deviceId={null}
-          where="this computer"
+          deviceId={web ? machineId : null}
+          where={web ? 'the selected machine' : 'this computer'}
           onClose={() => setManagingEndpoints(false)}
         />
       )}

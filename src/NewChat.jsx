@@ -335,6 +335,7 @@ export default function NewChat({
   onOpen,
   mode = 'local',
   web = false,
+  paired = false,
   machinesOnly = false,
   defaultTarget = null,
   addProjectOpen = false,
@@ -358,7 +359,7 @@ export default function NewChat({
     capabilitiesFor, apiFor, projects, addProject, plugins, cloud, renameChat, devicesAnswered,
   } = useConsole()
   // Plugins of one name both on: said here too, where chats start.
-  const clashing = mode === 'local' ? clashes(plugins?.installed) : []
+  const clashing = !paired ? clashes(plugins?.installed) : []
   // In Cloud a chat can run on this computer or one of the account's
   // machines; in Local it always runs here.
   const [target, setTarget] = useState(() => {
@@ -367,18 +368,24 @@ export default function NewChat({
       ? setupSeed.target : presetProject?.target ?? null
   })
   const [botTarget, setBotTarget] = useState(() =>
-    setupSeed?.botId ? { id: setupSeed.botId, name: setupSeed.botName ?? setupSeed.botId } : null,
+    !paired && setupSeed?.botId
+      ? { id: setupSeed.botId, name: setupSeed.botName ?? setupSeed.botId, deviceId: setupSeed.target ?? null }
+      : null,
   )
   useEffect(() => {
-    if (setupSeed?.botId) {
-      setBotTarget({ id: setupSeed.botId, name: setupSeed.botName ?? setupSeed.botId })
-    } else if (setupSeed?.nonce) {
+    if (!paired && setupSeed?.botId) {
+      setBotTarget({ id: setupSeed.botId, name: setupSeed.botName ?? setupSeed.botId, deviceId: setupSeed.target ?? null })
+    } else if (setupSeed?.nonce || paired) {
       setBotTarget(null)
     }
-  }, [setupSeed?.nonce, setupSeed?.botId, setupSeed?.botName])
+  }, [paired, setupSeed?.nonce, setupSeed?.botId, setupSeed?.botName, setupSeed?.target])
   useEffect(() => {
-    if (cloudMode || target) setBotTarget(null)
-  }, [cloudMode, target])
+    if (paired) { setBotTarget(null); return }
+    setBotTarget((current) => {
+      if (!current?.deviceId || current.deviceId === target) return current
+      return null
+    })
+  }, [paired, target])
 
   const [targetInventory, setTargetInventory] = useState(null)
   const [targetRevision, setTargetRevision] = useState(0)
@@ -472,9 +479,22 @@ export default function NewChat({
   }, [machinesOnly, defaultTarget, target, devices])
 
   // The sidebar's + opens the same Add project flow the home screen's
-  // button opens - one way in, whichever surface asked.
+  // button opens - one way in, whichever surface asked. Never open a folder
+  // picker against an absent or offline target (which on a phone would point
+  // at the phone's own filesystem instead of a machine).
   useEffect(() => {
-    if (addProjectOpen) setPicking(true)
+    if (!addProjectOpen) return
+    if (missingMachine || targetOffline || connection.state !== 'connected') {
+      setAddProjectError(
+        targetOffline && targetItem
+          ? `${targetItem.name} is offline. Choose an online machine to add a project.`
+          : 'Choose an online machine to add a project.',
+      )
+      onAddProjectDone?.()
+      return
+    }
+    setAddProjectError(null)
+    setPicking(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addProjectOpen])
 
@@ -656,7 +676,7 @@ export default function NewChat({
   const usesCustomEndpoint = currentHarness?.custom_endpoint_supported
     && (endpointId || endpoints.some((endpoint) => endpoint.is_default))
   const providerAccounts = Boolean(
-    !web && !phone && !usesCustomEndpoint
+    !paired && !usesCustomEndpoint
       && currentHarness?.app_accounts_supported && connection.state === 'connected' && !targetOffline,
   )
   const accountState = useAppAccounts(apiFor, target, providerAccounts ? currentHarness.id : null)
@@ -1504,7 +1524,7 @@ export default function NewChat({
           endpointId: endpointId ?? undefined,
           appAccountId: managedAccountId,
           attachments: payload.attachments,
-          botId: !cloudMode && !target ? botTarget?.id ?? null : null,
+          botId: !paired ? botTarget?.id ?? null : null,
           returnDelivery: true,
         },
       )
@@ -1728,7 +1748,7 @@ export default function NewChat({
           onClose={() => leaveHarness('close')}
           opener={picker?.opener}
           footer={
-            web || phone ? null : <button
+            paired ? null : <button
               type="button"
               onClick={() => leaveHarness('manage')}
             >
@@ -2270,7 +2290,7 @@ export default function NewChat({
               </span>
             </div>
           )}
-          {botTarget && !cloudMode && !target && (
+          {botTarget && !paired && (
             <button
               type="button"
               className="nc-meta"
@@ -2284,7 +2304,7 @@ export default function NewChat({
         </div>
         {addProjectError && <p className="nc-error">{addProjectError}</p>}
         {!phone && targetOffline && <p className="nc-error"><span className="pv">{targetItem.name}</span> is offline.</p>}
-        {picking && createPortal(
+        {picking && !missingMachine && !targetOffline && createPortal(
           <FolderPickerModal
             api={apiFor(target)}
             where={targetItem?.name ?? 'this computer'}
@@ -2316,8 +2336,9 @@ export default function NewChat({
             }}
           />, document.body
         )}
-        {managingHarnesses && !web && createPortal(
+        {managingHarnesses && !paired && createPortal(
           <HarnessManagerModal
+            web={web}
             initialDeviceId={target}
             initialHarnessId={typeof managingHarnesses === 'string' ? managingHarnesses : null}
             onClose={() => {

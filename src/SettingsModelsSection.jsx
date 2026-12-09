@@ -5,6 +5,7 @@ export default function SettingsModelsSection({
   hidden,
   harnessList,
   reportEndpoints,
+  headerSlot = null,
 }) {
   const supported = (harnessList ?? []).filter((h) => h.custom_endpoint_supported)
   return (
@@ -18,11 +19,12 @@ export default function SettingsModelsSection({
       <header className="stg-head">
         <h2 className="stg-title" id="stg-title-models">Model endpoints</h2>
         <p className="stg-lead">
-          Custom model endpoints on this computer - a self-hosted gateway or a relay
+          Custom model endpoints on this machine - a self-hosted gateway or a relay
           on this network that speaks an OpenAI-compatible models API. Keys stay in
           RMA's background service and are never shown again.
         </p>
       </header>
+      {headerSlot}
       {supported.length === 0 ? (
         <div className="pn-list pn-list--tight">
           <div className="pn-row">

@@ -1,15 +1,23 @@
 // The web console's state, in the shape the desktop console's own views read.
 //
-// A browser has no daemon and no harnesses. Its only compute is a machine the
-// account owns, reached through the encrypted link. This provider is the
-// desktop ConsoleProvider's public surface, sourced from that link instead of
-// a local daemon: the summary route for the chat list, the chat range route
-// for the open transcript, and the machine-tier routes for everything a
-// person can do from here. Routes the peer gate does not carry stay absent.
+// A browser has no local daemon and no harnesses. Its compute is the selected
+// machine on the account, reached through the encrypted peer link. This
+// provider implements the full ConsoleProvider public surface against that
+// machine (plus direct Cloud gateway calls for device management), while
+// keeping QR-paired guest sessions scoped to what the guest link allows.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ConsoleContext, useConsole } from '../state/console.jsx'
-import { chatFromSession, foldEvents } from '../state/reducer.js'
+import {
+  chatFromSession,
+  firstPromptText,
+  foldEvents,
+  mergeSessionIntoChat,
+  titleFrom,
+} from '../state/reducer.js'
+import { loadArchived, saveArchived, withArchived } from '../archive.js'
+import { descendantsOf, isAlive } from '../team.js'
+import { errorCopy } from '../error-copy.js'
 import { advanceCursor, mergeSyncedSummaries, syncedSession } from './sync-view.js'
 import { webApi } from './webapi.js'
 import { browserDeviceName } from './peer.js'
@@ -18,15 +26,27 @@ import { startPolling } from './poll.js'
 import { firstMessageDelivery } from '../first-message.js'
 import { relayAppSignIn } from '../app-signin.js'
 
-const NO_PLUGINS = { installed: [] }
-const EMPTY = new Set()
+const NO_PLUGINS = { builtin: [], installed: [], found: [], global_pending: [] }
+const EMPTY_CATALOG = { entries: [] }
 const NOOP = async () => {}
 const UNAVAILABLE = async () => {
-  throw new Error('That action is not available from the web console.')
+  throw new Error('That action is not available from a paired browser session.')
 }
 
 const machineList = (devices) =>
   (Array.isArray(devices) ? devices : []).filter((device) => device?.kind === 'machine')
+
+async function readGatewayError(response) {
+  const text = await response.text().catch(() => '')
+  try {
+    const parsed = text ? JSON.parse(text) : null
+    if (parsed?.error) return String(parsed.error)
+    if (parsed?.message) return String(parsed.message)
+  } catch {
+    /* plain text body */
+  }
+  return text.trim() || `Your account answered ${response.status}.`
+}
 
 export function WebConsoleProvider({
   peer,
@@ -48,12 +68,27 @@ export function WebConsoleProvider({
   const [sessions, setSessions] = useState([])
   const [sessionsAnswered, setSessionsAnswered] = useState(false)
   const [chats, setChats] = useState({})
+  const [archived, setArchived] = useState(() => (pairedMachine ? new Set() : loadArchived()))
+  const [teamAsk, setTeamAsk] = useState(null)
   const [capabilities, setCapabilities] = useState(null)
   const [capabilitiesByDevice, setCapabilitiesByDevice] = useState({})
   const [modelsByHarness, setModelsByHarness] = useState({})
   const [endpointsByHarness, setEndpointsByHarness] = useState({})
+  const [machines, setMachines] = useState([])
+  const [machinesAnswered, setMachinesAnswered] = useState(Boolean(pairedMachine))
   const [projects, setProjects] = useState([])
   const [projectsAnswered, setProjectsAnswered] = useState(false)
+  const [plugins, setPlugins] = useState(NO_PLUGINS)
+  const [marketplaces, setMarketplaces] = useState([])
+  const [catalog, setCatalog] = useState(EMPTY_CATALOG)
+  const [pluginCatalogPending, setPluginCatalogPending] = useState(false)
+  const [pluginsError, setPluginsError] = useState(null)
+  const [marketplacesError, setMarketplacesError] = useState(null)
+  const [mcpServers, setMcpServers] = useState([])
+  const [mcpServersAnswered, setMcpServersAnswered] = useState(Boolean(pairedMachine))
+  const [automations, setAutomations] = useState([])
+  const [automationsAnswered, setAutomationsAnswered] = useState(Boolean(pairedMachine))
+  const [automationsError, setAutomationsError] = useState(false)
   const [machineId, setMachineId] = useState(initialMachineId)
   const [watched, setWatched] = useState([])
   const [machineLoading, setMachineLoading] = useState(Boolean(initialMachineId))
@@ -75,6 +110,8 @@ export function WebConsoleProvider({
   machineRef.current = machineId
   const capsRef = useRef(capabilitiesByDevice)
   capsRef.current = capabilitiesByDevice
+  const thisDeviceRef = useRef(thisDevice)
+  thisDeviceRef.current = thisDevice
 
   useEffect(() => {
     alive.current = true
@@ -87,6 +124,17 @@ export function WebConsoleProvider({
     (deviceId) => webApi(peer, deviceId ?? machineRef.current),
     [peer],
   )
+
+  const api = useMemo(() => {
+    if (peer && machineId) return webApi(peer, machineId)
+    const fallback = {
+      ready: false,
+      url: apiBase ?? '',
+      decisions: async () => [],
+      device: (id) => (id && peer ? webApi(peer, id) : fallback),
+    }
+    return fallback
+  }, [peer, machineId, apiBase])
 
   // The browser takes its seat in the account once. The id is what the
   // desktop's `thisDevice` means: a device of the account, never a machine.
@@ -122,8 +170,7 @@ export function WebConsoleProvider({
   }, [peer, apiBase, issuer, access, pairedMachine])
 
   // The account's devices come from the gateway, with the account tokens.
-  // This is the one route the browser calls directly rather than through a
-  // machine: it is what tells the page which machines exist.
+  // Keep WebPeer's device key table in sync whenever the list refreshes.
   const refreshDevices = useCallback(async () => {
     if (pairedMachine) {
       setDevices([pairedMachine])
@@ -137,6 +184,7 @@ export function WebConsoleProvider({
       const payload = await response.json().catch(() => null)
       if (!alive.current) return
       const rows = Array.isArray(payload?.devices) ? payload.devices : []
+      peer?.knowDevices?.(rows)
       setDevices(rows)
       setDevicesAnswered(true)
       setConnection({ state: 'connected' })
@@ -157,10 +205,10 @@ export function WebConsoleProvider({
       })
       throw err
     }
-  }, [apiBase, issuer, access, pairedMachine])
+  }, [apiBase, issuer, access, pairedMachine, peer])
 
-  // The chat list: every online machine's summary, merged, with the first
-  // rows' own logs read to recover the Session facts the summary omits.
+  // The chat list: every online machine's summary, merged, with missing rows
+  // hydrated progressively across ticks so older chats also get their titles.
   const refreshSummaries = useCallback(async () => {
     if (summaryInFlight.current) return
     summaryInFlight.current = true
@@ -174,9 +222,9 @@ export function WebConsoleProvider({
         }
         return
       }
-      const machines = machineList(devices).filter((device) => device.online !== false)
+      const onlineMachines = machineList(devices).filter((device) => device.online !== false)
       const payloads = await Promise.all(
-        machines.map(async (machine) => {
+        onlineMachines.map(async (machine) => {
           try {
             const payload = await apiFor(machine.id).call('GET', '/sync/summary', null, {
               timeoutMs: 15000,
@@ -188,11 +236,10 @@ export function WebConsoleProvider({
         }),
       )
       if (!alive.current) return
-      if (machines.length && payloads.every((payload) => !payload)) {
+      if (onlineMachines.length && payloads.every((payload) => !payload)) {
         throw new Error('Your computers could not be reached.')
       }
       const rows = mergeSyncedSummaries(payloads.filter(Boolean))
-      // List the chats before fetching their larger logs.
       setSessions(rows.map((row) => hydrated.current.get(row.id) ?? syncedSession(row, [])))
       setSessionsAnswered(true)
       const missing = rows.filter((row) => !hydrated.current.has(row.id)).slice(0, 12)
@@ -244,9 +291,7 @@ export function WebConsoleProvider({
     return startPolling(refreshSummaries, { interval: 5000, maxDelay: 30000 })
   }, [devicesAnswered, refreshSummaries])
 
-  // The open chat's transcript, folded from the range route on a short
-  // timer. A peer cannot be handed the daemon's live SSE; this is the same
-  // reducer over a polled page, which is what the chat view already reads.
+  // The open chat's transcript, folded from the range route on a short timer.
   useEffect(() => {
     let cancelled = false
     const stops = []
@@ -261,30 +306,42 @@ export function WebConsoleProvider({
           { timeoutMs: 20000 },
         )
         if (cancelled || !alive.current) return
-        setChatLoads((current) => current[id] === 'ready' ? current : { ...current, [id]: 'ready' })
+        setChatLoads((current) => (current[id] === 'ready' ? current : { ...current, [id]: 'ready' }))
         const events = Array.isArray(page?.events) ? page.events : []
         if (!events.length) return
         const latest = chatsRef.current[id] ?? chat
-        const folded = foldEvents(
-          { ...latest, timeline: [...latest.timeline] },
-          events,
-        )
+        const folded = foldEvents({ ...latest, timeline: [...latest.timeline] }, events)
         cursors.current.set(id, advanceCursor(cursors.current.get(id) ?? 0, page))
         setChats((current) => ({ ...current, [id]: folded }))
         if (folded.title) {
           setSessions((current) =>
-            current.map((session) =>
-              session.id === id ? { ...session, title: folded.title } : session,
-            ),
+            current.map((session) => (session.id === id ? { ...session, title: folded.title } : session)),
           )
         }
       } catch (error) {
-        if (!cancelled && alive.current) setChatLoads((current) => current[id] === 'ready' ? current : { ...current, [id]: 'error' })
+        if (!cancelled && alive.current) {
+          setChatLoads((current) => (current[id] === 'ready' ? current : { ...current, [id]: 'error' }))
+        }
         throw error
       }
     }
     for (const id of watched) {
       stops.push(startPolling(() => tick(id), pairedMachine ? { interval: 2500 } : undefined))
+      // Load pending decisions once when opening a chat in Account mode.
+      if (!pairedMachine) {
+        const chat = chatsRef.current[id]
+        if (chat?.executor) {
+          apiFor(chat.executor)
+            .decisions(id)
+            .then((list) => {
+              if (cancelled || !alive.current) return
+              setChats((current) =>
+                current[id] ? { ...current, [id]: { ...current[id], decisionsList: list ?? [] } } : current,
+              )
+            })
+            .catch(() => {})
+        }
+      }
     }
     return () => {
       cancelled = true
@@ -292,17 +349,20 @@ export function WebConsoleProvider({
     }
   }, [watched, apiFor, pairedMachine])
 
-  // The selected machine's capabilities and projects. The capabilities are
-  // also what ChatView reads for the open chat's harness, so opening a chat
-  // on another machine moves the selection there first.
+  // ---- capabilities & per-machine resources ----
+
   const capabilitiesFor = useCallback(
-    async (deviceId) => {
+    async (deviceId, { force = false } = {}) => {
       const machine = deviceId ?? machineRef.current
       if (!machine) return null
-      if (capsInFlight.current.has(machine)) return capsInFlight.current.get(machine)
-      const request = apiFor(machine).capabilities()
+      if (!force && capsInFlight.current.has(machine)) return capsInFlight.current.get(machine)
+      const request = apiFor(machine)
+        .capabilities()
         .then((caps) => {
-          if (alive.current) setCapabilitiesByDevice((current) => ({ ...current, [machine]: caps }))
+          if (alive.current) {
+            setCapabilitiesByDevice((current) => ({ ...current, [machine]: caps }))
+            if (machine === machineRef.current) setCapabilities(caps)
+          }
           return caps
         })
         .catch(() => capsRef.current[machine] ?? null)
@@ -313,6 +373,99 @@ export function WebConsoleProvider({
     [apiFor],
   )
 
+  const refreshCapabilities = useCallback(
+    async (deviceId = null) => capabilitiesFor(deviceId ?? machineRef.current, { force: true }),
+    [capabilitiesFor],
+  )
+
+  const refreshMachines = useCallback(async () => {
+    const targetMachine = machineRef.current
+    if (!targetMachine || pairedMachine) return
+    try {
+      const list = (await apiFor(targetMachine).machines()) ?? []
+      if (!alive.current || machineRef.current !== targetMachine) return
+      setMachines(list)
+      setMachinesAnswered(true)
+    } catch {
+      if (alive.current && machineRef.current === targetMachine) setMachinesAnswered(true)
+    }
+  }, [apiFor, pairedMachine])
+
+  const refreshProjects = useCallback(async () => {
+    const targetMachine = machineRef.current
+    if (!targetMachine) return
+    try {
+      const list = await apiFor(targetMachine).projects()
+      if (!alive.current || machineRef.current !== targetMachine) return
+      setProjects(Array.isArray(list) ? list : [])
+      setProjectsAnswered(true)
+    } catch {
+      if (alive.current && machineRef.current === targetMachine) setProjectsAnswered(true)
+    }
+  }, [apiFor])
+
+  const refreshPlugins = useCallback(async () => {
+    const targetMachine = machineRef.current
+    if (!targetMachine || pairedMachine) return
+    try {
+      const client = apiFor(targetMachine)
+      const [pluginList, catalogList] = await Promise.all([client.plugins(), client.marketplaceCatalog()])
+      if (!alive.current || machineRef.current !== targetMachine) return
+      setPlugins(pluginList ?? NO_PLUGINS)
+      setCatalog(catalogList ?? EMPTY_CATALOG)
+      setPluginsError(null)
+    } catch (err) {
+      if (alive.current && machineRef.current === targetMachine) setPluginsError(errorCopy(err))
+    }
+  }, [apiFor, pairedMachine])
+
+  const refreshMarketplaces = useCallback(async () => {
+    const targetMachine = machineRef.current
+    if (!targetMachine || pairedMachine) return
+    try {
+      const client = apiFor(targetMachine)
+      const [marketList, catalogList] = await Promise.all([client.marketplaces(), client.marketplaceCatalog()])
+      if (!alive.current || machineRef.current !== targetMachine) return
+      setMarketplaces(Array.isArray(marketList) ? marketList : [])
+      setCatalog(catalogList ?? EMPTY_CATALOG)
+      setMarketplacesError(null)
+    } catch (err) {
+      if (alive.current && machineRef.current === targetMachine) setMarketplacesError(errorCopy(err))
+    }
+  }, [apiFor, pairedMachine])
+
+  const refreshMcpServers = useCallback(async () => {
+    const targetMachine = machineRef.current
+    if (!targetMachine || pairedMachine) return
+    try {
+      const list = (await apiFor(targetMachine).mcpServers()) ?? []
+      if (!alive.current || machineRef.current !== targetMachine) return
+      setMcpServers(list)
+      setMcpServersAnswered(true)
+    } catch {
+      if (alive.current && machineRef.current === targetMachine) setMcpServersAnswered(true)
+    }
+  }, [apiFor, pairedMachine])
+
+  const refreshAutomations = useCallback(async () => {
+    const targetMachine = machineRef.current
+    if (!targetMachine || pairedMachine) return
+    try {
+      const list = (await apiFor(targetMachine).automations()) ?? []
+      if (!alive.current || machineRef.current !== targetMachine) return
+      setAutomations(list)
+      setAutomationsAnswered(true)
+      setAutomationsError(false)
+    } catch {
+      if (alive.current && machineRef.current === targetMachine) {
+        setAutomationsAnswered(true)
+        setAutomationsError(true)
+      }
+    }
+  }, [apiFor, pairedMachine])
+
+  // Load capabilities + projects + (in Account mode) plugins, marketplaces, MCP,
+  // automations, and machines whenever the target machine changes or retries.
   useEffect(() => {
     if (!machineId) return
     let cancelled = false
@@ -326,28 +479,35 @@ export function WebConsoleProvider({
         else setMachineError('This computer could not be reached. Check that it is online, then try again.')
       })
       .catch(() => {})
+    void refreshProjects()
+    if (!pairedMachine) {
+      setPluginCatalogPending(true)
+      setPluginsError(null)
+      setMarketplacesError(null)
+      Promise.all([refreshPlugins(), refreshMarketplaces()]).finally(() => {
+        if (!cancelled && alive.current) setPluginCatalogPending(false)
+      })
+      void refreshMcpServers()
+      void refreshAutomations()
+      void refreshMachines()
+    }
     return () => {
       cancelled = true
     }
-  }, [machineId, capabilitiesFor, machineAttempt])
+  }, [
+    machineId,
+    machineAttempt,
+    pairedMachine,
+    capabilitiesFor,
+    refreshProjects,
+    refreshPlugins,
+    refreshMarketplaces,
+    refreshMcpServers,
+    refreshAutomations,
+    refreshMachines,
+  ])
 
-  useEffect(() => {
-    if (!machineId) return
-    let cancelled = false
-    apiFor(machineId)
-      .projects()
-      .then((list) => {
-        if (cancelled || !alive.current) return
-        setProjects(Array.isArray(list) ? list : [])
-        setProjectsAnswered(true)
-      })
-      .catch(() => {
-        if (!cancelled && alive.current) setProjectsAnswered(true)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [machineId, apiFor])
+  // ---- chat actions ----
 
   const ensureChat = useCallback((session) => {
     if (!session?.id) return
@@ -359,9 +519,7 @@ export function WebConsoleProvider({
   const watchChats = useCallback((ids) => {
     const next = [...new Set(Array.isArray(ids) ? ids : [])].sort()
     setWatched((current) =>
-      current.length === next.length && current.every((id, index) => id === next[index])
-        ? current
-        : next,
+      current.length === next.length && current.every((id, index) => id === next[index]) ? current : next,
     )
   }, [])
 
@@ -369,6 +527,7 @@ export function WebConsoleProvider({
     (chatId) =>
       chatsRef.current[chatId]?.executor ??
       sessionsRef.current.find((session) => session.id === chatId)?.executor ??
+      machineRef.current ??
       null,
     [],
   )
@@ -382,11 +541,19 @@ export function WebConsoleProvider({
       fast,
       effort,
       permissionMode,
-      { deviceId = null, mentionedChats = [], endpointId = null, attachments = [], returnDelivery = false } = {},
+      {
+        deviceId = null,
+        mentionedChats = [],
+        endpointId = null,
+        appAccountId = null,
+        attachments = [],
+        returnDelivery = false,
+        botId = null,
+      } = {},
     ) => {
       const machine = deviceId ?? machineRef.current
-      const api = apiFor(machine)
-      const session = await api.createSession({
+      const client = apiFor(machine)
+      const session = await client.createSession({
         harness,
         workspace,
         model,
@@ -394,29 +561,28 @@ export function WebConsoleProvider({
         permissionMode,
         fast,
         endpointId,
+        appAccountId,
+        botId,
         synced: !pairedMachine,
       })
       ensureChat(session)
       setSessions((current) => [session, ...current.filter((row) => row.id !== session.id)])
-      const delivery = firstMessageDelivery(api, session.id, text, mentionedChats, attachments, () => {
-          setChats((current) => {
-            const chat = current[session.id]
-            if (!chat) return current
-            return {
-              ...current,
-              [session.id]: foldEvents(
-                { ...chat, timeline: [...chat.timeline] },
-                [
-                  {
-                    type: 'daemon.error',
-                    id: `send-failed-${Date.now()}`,
-                    seq: null,
-                    message: 'The first message could not be sent.',
-                  },
-                ],
-              ),
-            }
-          })
+      const delivery = firstMessageDelivery(client, session.id, text, mentionedChats, attachments, () => {
+        setChats((current) => {
+          const chat = current[session.id]
+          if (!chat) return current
+          return {
+            ...current,
+            [session.id]: foldEvents({ ...chat, timeline: [...chat.timeline] }, [
+              {
+                type: 'daemon.error',
+                id: `send-failed-${Date.now()}`,
+                seq: null,
+                message: 'The first message could not be sent.',
+              },
+            ]),
+          }
+        })
       })
       if (returnDelivery) return { id: session.id, delivery }
       delivery.catch(() => {})
@@ -462,48 +628,207 @@ export function WebConsoleProvider({
     [apiFor, executorOf],
   )
 
-  const stopChat = useCallback((chatId) => chatAction(chatId, (api) => api.stop(chatId)), [chatAction])
+  const stopChat = useCallback((chatId) => chatAction(chatId, (client) => client.stop(chatId)), [chatAction])
   const interruptChat = useCallback(
-    (chatId) => chatAction(chatId, (api) => api.interrupt(chatId)),
+    (chatId) => chatAction(chatId, (client) => client.interrupt(chatId)),
     [chatAction],
   )
-  const resumeChat = useCallback((chatId) => chatAction(chatId, (api) => api.resume(chatId)), [chatAction])
+  const resumeChat = useCallback((chatId) => chatAction(chatId, (client) => client.resume(chatId)), [chatAction])
   const queueMessage = useCallback(
-    (chatId, text, mentioned = [], attachments = []) => chatAction(chatId, (api) => api.queue(chatId, text, mentioned, attachments)),
+    (chatId, text, mentioned = [], attachments = []) =>
+      chatAction(chatId, (client) => client.queue(chatId, text, mentioned, attachments)),
     [chatAction],
   )
   const removeQueued = useCallback(
-    (chatId, itemId) => chatAction(chatId, (api) => api.queueRemove(chatId, itemId)),
+    (chatId, itemId) => chatAction(chatId, (client) => client.queueRemove(chatId, itemId)),
     [chatAction],
   )
   const steerQueued = useCallback(
-    (chatId, itemId) => chatAction(chatId, (api) => api.queueSteer(chatId, itemId)),
+    (chatId, itemId) => chatAction(chatId, (client) => client.queueSteer(chatId, itemId)),
     [chatAction],
   )
   const steerMessage = useCallback(
-    (chatId, text, mentioned = [], attachments = []) => chatAction(chatId, (api) => api.steer(chatId, text, mentioned, attachments)),
+    (chatId, text, mentioned = [], attachments = [], options) =>
+      chatAction(chatId, (client) => client.steer(chatId, text, mentioned, attachments, options)),
     [chatAction],
   )
   const resumeQueue = useCallback(
-    (chatId) => chatAction(chatId, (api) => api.queueResume(chatId)),
+    (chatId) => chatAction(chatId, (client) => client.queueResume(chatId)),
     [chatAction],
   )
   const renameChat = useCallback(
-    (chatId, title) => chatAction(chatId, (api) => api.rename(chatId, title)),
+    async (chatId, title) => {
+      const reply = await chatAction(chatId, (client) => client.rename(chatId, title))
+      setSessions((current) => current.map((s) => (s.id === chatId ? { ...s, title } : s)))
+      setChats((current) => (current[chatId] ? { ...current, [chatId]: { ...current[chatId], title } } : current))
+      return reply
+    },
     [chatAction],
   )
+
+  const moveChat = useCallback(
+    async (chatId, projectId) => {
+      const reply = await chatAction(chatId, (client) => client.moveChat(chatId, projectId))
+      const session = reply?.result ?? null
+      if (session?.id === chatId) {
+        setSessions((current) => current.map((s) => (s.id === chatId ? { ...s, ...session } : s)))
+        setChats((current) =>
+          current[chatId] ? { ...current, [chatId]: mergeSessionIntoChat(current[chatId], session) } : current,
+        )
+      }
+      return session
+    },
+    [chatAction],
+  )
+
+  const stopTeam = useCallback(
+    async (chatId) => {
+      try {
+        await chatAction(chatId, (client) => client.stopTeam(chatId))
+        return
+      } catch {
+        /* fallback for older daemons: stop each running worker */
+      }
+      for (const { session } of descendantsOf(sessionsRef.current, chatId)) {
+        if (isAlive(session)) await stopChat(session.id)
+      }
+    },
+    [chatAction, stopChat],
+  )
+
+  const firstNameFor = useCallback(
+    async (chatId) => {
+      const name = (words) => (words ? titleFrom(words).trim() || null : null)
+      const folded = firstPromptText(chatsRef.current[chatId]?.timeline)
+      if (folded) return name(folded)
+      const executor = executorOf(chatId)
+      if (!executor) return null
+      try {
+        const page = await apiFor(executor).call(
+          'GET',
+          `/sync/sessions/${encodeURIComponent(chatId)}/events?from=0`,
+          null,
+          { timeoutMs: 8000 },
+        )
+        const events = Array.isArray(page?.events) ? page.events : []
+        const first = events.find((e) => e?.type === 'message.added' && e.message?.role === 'user' && e.message?.text?.trim())
+        return first ? name(first.message.text) : null
+      } catch {
+        return null
+      }
+    },
+    [apiFor, executorOf],
+  )
+
+  // Archiving is browser-local (same localStorage store as desktop).
+  const applyArchived = useCallback((id, value) => {
+    let saved = true
+    setArchived((current) => {
+      const next = withArchived(current, id, value)
+      saved = saveArchived(next)
+      return next
+    })
+    return saved
+  }, [])
+
+  const askTeam = useCallback((id, action) => new Promise((resolve) => setTeamAsk({ id, action, resolve })), [])
+  const answerTeamAsk = useCallback((choice) => {
+    setTeamAsk((current) => {
+      current?.resolve(choice)
+      return null
+    })
+  }, [])
+
+  const setChatArchived = useCallback(
+    (id, value) => {
+      if (pairedMachine) return false
+      const team = value ? descendantsOf(sessionsRef.current, id) : []
+      if (team.length === 0) return applyArchived(id, value)
+      return askTeam(id, 'archive').then(async (choice) => {
+        if (choice == null) return false
+        if (choice === 'stop') {
+          try {
+            await stopTeam(id)
+          } catch {
+            /* workers that did not stop stay in the list */
+          }
+        }
+        if (choice !== 'leave') for (const { session } of team) applyArchived(session.id, true)
+        return applyArchived(id, true)
+      })
+    },
+    [pairedMachine, applyArchived, askTeam, stopTeam],
+  )
+
+  const deleteChat = useCallback(
+    async (id) => {
+      if (pairedMachine) return UNAVAILABLE()
+      const team = descendantsOf(sessionsRef.current, id)
+      const gone = new Set([id])
+      if (team.length > 0) {
+        const choice = await askTeam(id, 'delete')
+        if (choice == null) return
+        if (choice === 'delete') {
+          for (const { session } of [...team].reverse()) {
+            try {
+              await chatAction(session.id, (client) => client.deleteSession(session.id))
+              gone.add(session.id)
+            } catch {
+              /* skip if unreachable */
+            }
+          }
+        }
+      }
+      await chatAction(id, (client) => client.deleteSession(id))
+      for (const one of gone) {
+        applyArchived(one, false)
+        hydrated.current.delete(one)
+        cursors.current.delete(one)
+      }
+      setSessions((current) => current.filter((s) => !gone.has(s.id)))
+      setChats((current) => {
+        const next = { ...current }
+        for (const one of gone) delete next[one]
+        return next
+      })
+    },
+    [pairedMachine, askTeam, chatAction, applyArchived],
+  )
+
+  // ---- models & endpoints ----
 
   const modelsFor = useCallback(
     async (harnessId, deviceId = null) => {
       const key = `${deviceId ?? machineRef.current}:${harnessId}`
       if (modelsByHarness[key]?.length) return modelsByHarness[key]
-      // A failed read rejects rather than answering []: an empty list is the
-      // App advertising no models, and the view would hide its picker for good.
       const list = (await apiFor(deviceId).models(harnessId)) ?? []
       if (list.length) setModelsByHarness((current) => ({ ...current, [key]: list }))
       return list
     },
     [apiFor, modelsByHarness],
+  )
+
+  const refreshModels = useCallback(
+    async (harnessId, deviceId = null) => {
+      const targetDevice = deviceId ?? machineRef.current
+      const client = apiFor(targetDevice)
+      await client.catalogRefresh(harnessId)
+      await refreshCapabilities(targetDevice)
+      const key = `${targetDevice}:${harnessId}`
+      const list = (await client.models(harnessId)) ?? []
+      if (!alive.current) return list
+      setModelsByHarness((current) => {
+        if (!list.length) {
+          if (!(key in current)) return current
+          const next = { ...current }
+          delete next[key]
+          return next
+        }
+        return { ...current, [key]: list }
+      })
+      return list
+    },
+    [apiFor, refreshCapabilities],
   )
 
   const endpointsFor = useCallback(
@@ -556,6 +881,10 @@ export function WebConsoleProvider({
     [apiFor, ensureChat, executorOf],
   )
 
+  // ---- slash commands, files, projects ----
+
+  const commandsRev = capabilities?.commands_rev ?? null
+
   const commandsFor = useCallback(
     async ({ harness, workspace = null, session = null, deviceId = null }) =>
       apiFor(deviceId).commands({ harness, workspace, session }),
@@ -570,26 +899,32 @@ export function WebConsoleProvider({
 
   const addProject = useCallback(
     async (folders, { deviceId = null } = {}) => {
-      const project = await apiFor(deviceId).createProject({ folders })
-      try {
-        const list = (await apiFor(deviceId).projects()) ?? []
-        if (alive.current) setProjects(Array.isArray(list) ? list : [])
-      } catch {
-        /* the next selection reads it again */
-      }
+      const targetDevice = deviceId ?? machineRef.current
+      const project = await apiFor(targetDevice).createProject({ folders })
+      if (targetDevice === machineRef.current) await refreshProjects()
       return project
     },
-    [apiFor],
+    [apiFor, refreshProjects],
   )
 
   const removeProject = useCallback(
-    (projectId) => apiFor(null).removeProject(projectId),
-    [apiFor],
+    async (projectId, deviceId = null) => {
+      const targetDevice = deviceId ?? machineRef.current
+      await apiFor(targetDevice).removeProject(projectId)
+      if (targetDevice === machineRef.current) await refreshProjects()
+    },
+    [apiFor, refreshProjects],
   )
 
+  // ---- harnesses & sign-in ----
+
   const installHarness = useCallback(
-    (machine, harnessId, options = {}) => apiFor(machine).installHarness(machine, harnessId, options),
-    [apiFor],
+    async (machine, harnessId, { deviceId = null, ...options } = {}) => {
+      const targetDevice = deviceId ?? machineRef.current
+      await apiFor(targetDevice).installHarness(machine, harnessId, options)
+      await Promise.all([refreshMachines(), refreshCapabilities(targetDevice)])
+    },
+    [apiFor, refreshMachines, refreshCapabilities],
   )
 
   const signIn = useCallback(
@@ -598,12 +933,11 @@ export function WebConsoleProvider({
       return relayAppSignIn(apiFor(machine), harnessId, {
         onBeat,
         onSettled: async () => {
-          const caps = await capabilitiesFor(machine)
-          if (caps && alive.current && machineRef.current === machine) setCapabilities(caps)
+          await refreshCapabilities(machine)
         },
       })
     },
-    [apiFor, capabilitiesFor],
+    [apiFor, refreshCapabilities],
   )
   const feedSignIn = useCallback(
     (harnessId, text, deviceId) => apiFor(deviceId).signInInput(harnessId, text),
@@ -611,35 +945,243 @@ export function WebConsoleProvider({
   )
   const stopSignIn = useCallback((harnessId, deviceId) => apiFor(deviceId).stopSignIn(harnessId), [apiFor])
 
+  // ---- plugins & marketplaces ----
+
+  const stagePlugin = useCallback(
+    async (source) => {
+      if (pairedMachine) return UNAVAILABLE()
+      return apiFor(null).stagePlugin(source)
+    },
+    [apiFor, pairedMachine],
+  )
+
+  const cancelStagedPlugin = useCallback(
+    async (stageId) => {
+      if (pairedMachine) return UNAVAILABLE()
+      return apiFor(null).cancelStagedPlugin(stageId)
+    },
+    [apiFor, pairedMachine],
+  )
+
+  const installStagedPlugin = useCallback(
+    async (stageId, where) => {
+      if (pairedMachine) return UNAVAILABLE()
+      const reply = await apiFor(null).installStagedPlugin(stageId, where)
+      await Promise.all([refreshPlugins(), refreshCapabilities()])
+      return reply
+    },
+    [apiFor, pairedMachine, refreshPlugins, refreshCapabilities],
+  )
+
+  const setPluginEnabled = useCallback(
+    async (id, enabled) => {
+      if (pairedMachine) return UNAVAILABLE()
+      await apiFor(null).setPluginEnabled(id, enabled)
+      await Promise.all([refreshPlugins(), refreshCapabilities()])
+    },
+    [apiFor, pairedMachine, refreshPlugins, refreshCapabilities],
+  )
+
+  const removePlugin = useCallback(
+    async (id) => {
+      if (pairedMachine) return UNAVAILABLE()
+      await apiFor(null).removePlugin(id)
+      await Promise.all([refreshPlugins(), refreshCapabilities()])
+    },
+    [apiFor, pairedMachine, refreshPlugins, refreshCapabilities],
+  )
+
+  const addMarketplace = useCallback(
+    async (source) => {
+      if (pairedMachine) return UNAVAILABLE()
+      const reply = await apiFor(null).addMarketplace(source)
+      await refreshMarketplaces()
+      return reply
+    },
+    [apiFor, pairedMachine, refreshMarketplaces],
+  )
+
+  const refreshMarketplace = useCallback(
+    async (name) => {
+      if (pairedMachine) return UNAVAILABLE()
+      const reply = await apiFor(null).refreshMarketplace(name)
+      await refreshMarketplaces()
+      return reply
+    },
+    [apiFor, pairedMachine, refreshMarketplaces],
+  )
+
+  const setMarketplaceEnabled = useCallback(
+    async (name, enabled) => {
+      if (pairedMachine) return UNAVAILABLE()
+      await apiFor(null).setMarketplaceEnabled(name, enabled)
+      await refreshMarketplaces()
+    },
+    [apiFor, pairedMachine, refreshMarketplaces],
+  )
+
+  const removeMarketplace = useCallback(
+    async (name) => {
+      if (pairedMachine) return UNAVAILABLE()
+      await apiFor(null).removeMarketplace(name)
+      await refreshMarketplaces()
+    },
+    [apiFor, pairedMachine, refreshMarketplaces],
+  )
+
+  // ---- MCP servers ----
+
+  const addMcpServer = useCallback(
+    async (targetMachine, entry) => {
+      if (pairedMachine) return UNAVAILABLE()
+      const added = await apiFor(null).addMcpServer(targetMachine, entry)
+      await refreshMcpServers()
+      return added
+    },
+    [apiFor, pairedMachine, refreshMcpServers],
+  )
+
+  const removeMcpServer = useCallback(
+    async (id) => {
+      if (pairedMachine) return UNAVAILABLE()
+      await apiFor(null).removeMcpServer(id)
+      await refreshMcpServers()
+    },
+    [apiFor, pairedMachine, refreshMcpServers],
+  )
+
+  const setMcpServerEnabled = useCallback(
+    async (id, enabled) => {
+      if (pairedMachine) return UNAVAILABLE()
+      await apiFor(null).setMcpServerEnabled(id, enabled)
+      await refreshMcpServers()
+    },
+    [apiFor, pairedMachine, refreshMcpServers],
+  )
+
+  const acknowledgeMcpServerKey = useCallback(
+    async (id) => {
+      if (pairedMachine) return UNAVAILABLE()
+      await apiFor(null).acknowledgeMcpServerKey(id)
+      await refreshMcpServers()
+    },
+    [apiFor, pairedMachine, refreshMcpServers],
+  )
+
+  // ---- automations ----
+
+  const saveAutomation = useCallback(
+    async (rule) => {
+      if (pairedMachine) return UNAVAILABLE()
+      const saved = await apiFor(null).saveRule(rule)
+      await refreshAutomations()
+      return saved
+    },
+    [apiFor, pairedMachine, refreshAutomations],
+  )
+
+  const removeAutomation = useCallback(
+    async (ruleId) => {
+      if (pairedMachine) return UNAVAILABLE()
+      await apiFor(null).removeRule(ruleId)
+      await refreshAutomations()
+    },
+    [apiFor, pairedMachine, refreshAutomations],
+  )
+
+  const enableAutomation = useCallback(
+    async (ruleId, enabled) => {
+      if (pairedMachine) return UNAVAILABLE()
+      await apiFor(null).setRuleEnabled(ruleId, enabled)
+      await refreshAutomations()
+    },
+    [apiFor, pairedMachine, refreshAutomations],
+  )
+
+  const runAutomation = useCallback(
+    async (ruleId) => {
+      if (pairedMachine) return UNAVAILABLE()
+      const session = await apiFor(null).runRule(ruleId)
+      await refreshAutomations()
+      return session
+    },
+    [apiFor, pairedMachine, refreshAutomations],
+  )
+
+  // ---- Cloud device management (direct gateway API) ----
+
+  const setDeviceKind = useCallback(
+    async (id, kind) => {
+      if (pairedMachine || !apiBase) return UNAVAILABLE()
+      const response = await accountFetch({ api: apiBase, issuer }, `/devices/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind }),
+      })
+      if (!response.ok) throw new Error(await readGatewayError(response))
+      await refreshDevices()
+    },
+    [pairedMachine, apiBase, issuer, refreshDevices],
+  )
+
+  const removeDevice = useCallback(
+    async (id) => {
+      if (pairedMachine || !apiBase) return UNAVAILABLE()
+      const response = await accountFetch({ api: apiBase, issuer }, `/devices/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      })
+      if (!response.ok) throw new Error(await readGatewayError(response))
+      await refreshDevices()
+    },
+    [pairedMachine, apiBase, issuer, refreshDevices],
+  )
+
+  const createEnrollment = useCallback(async () => {
+    if (pairedMachine || !apiBase) return UNAVAILABLE()
+    const response = await accountFetch({ api: apiBase, issuer }, '/enrollments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        platform: 'linux',
+        created_by_device: thisDeviceRef.current ?? null,
+      }),
+    })
+    if (!response.ok) throw new Error(await readGatewayError(response))
+    return response.json()
+  }, [pairedMachine, apiBase, issuer])
+
   const value = useMemo(
     () => ({
-      api: { decisions: async () => [], ready: true, url: apiBase },
+      api,
       connection,
       capabilities,
       sessions,
-      machines: [],
-      mcpServers: [],
-      plugins: NO_PLUGINS,
-      stagePlugin: UNAVAILABLE,
-      installStagedPlugin: UNAVAILABLE,
-      cancelStagedPlugin: UNAVAILABLE,
-      setPluginEnabled: UNAVAILABLE,
-      removePlugin: UNAVAILABLE,
-      marketplaces: [],
-      catalog: [],
-      pluginsError: null,
-      marketplacesError: null,
-      refreshPlugins: NOOP,
-      addMarketplace: UNAVAILABLE,
-      refreshMarketplace: UNAVAILABLE,
-      setMarketplaceEnabled: UNAVAILABLE,
-      removeMarketplace: UNAVAILABLE,
-      automations: [],
+      machines,
+      mcpServers,
+      plugins,
+      pluginCatalogPending: !pairedMachine && Boolean(machineId) && pluginCatalogPending,
+      stagePlugin,
+      installStagedPlugin,
+      cancelStagedPlugin,
+      setPluginEnabled,
+      removePlugin,
+      marketplaces,
+      catalog,
+      pluginsError,
+      marketplacesError,
+      refreshPlugins,
+      refreshMarketplaces,
+      addMarketplace,
+      refreshMarketplace,
+      setMarketplaceEnabled,
+      removeMarketplace,
+      automations,
       projects,
-      machinesAnswered: true,
+      machinesAnswered,
       sessionsAnswered,
-      mcpServersAnswered: true,
-      automationsAnswered: true,
+      mcpServersAnswered,
+      automationsAnswered,
+      automationsError,
       projectsAnswered,
       devicesAnswered,
       machineLoading,
@@ -654,6 +1196,7 @@ export function WebConsoleProvider({
       ensureChat,
       createChat,
       modelsFor,
+      refreshModels,
       endpointsFor,
       refreshEndpoints,
       endpointModelsFor,
@@ -663,24 +1206,30 @@ export function WebConsoleProvider({
       thisDevice,
       apiFor,
       commandsFor,
+      commandsRev,
       filesFor,
       renameChat,
+      moveChat,
+      firstNameFor,
       capabilitiesFor,
       refreshCloud: refreshDevices,
       signInCloud: UNAVAILABLE,
       cancelCloudSignIn: NOOP,
       signOutCloud: onSignOut,
-      setDeviceKind: UNAVAILABLE,
-      removeDevice: UNAVAILABLE,
-      createEnrollment: UNAVAILABLE,
-      deleteChat: UNAVAILABLE,
-      archived: EMPTY,
-      setChatArchived: NOOP,
+      setDeviceKind,
+      removeDevice,
+      createEnrollment,
+      deleteChat,
+      archived,
+      setChatArchived,
       syncChat: UNAVAILABLE,
       sendPrompt,
       updateChatSettings,
       answerDecision,
       stopChat,
+      stopTeam,
+      teamAsk,
+      answerTeamAsk,
       interruptChat,
       queueMessage,
       removeQueued,
@@ -694,14 +1243,14 @@ export function WebConsoleProvider({
       signIn,
       feedSignIn,
       stopSignIn,
-      addMcpServer: UNAVAILABLE,
-      removeMcpServer: UNAVAILABLE,
-      setMcpServerEnabled: UNAVAILABLE,
-      acknowledgeMcpServerKey: UNAVAILABLE,
-      saveAutomation: UNAVAILABLE,
-      removeAutomation: UNAVAILABLE,
-      enableAutomation: UNAVAILABLE,
-      runAutomation: UNAVAILABLE,
+      addMcpServer,
+      removeMcpServer,
+      setMcpServerEnabled,
+      acknowledgeMcpServerKey,
+      saveAutomation,
+      removeAutomation,
+      enableAutomation,
+      runAutomation,
       addProject,
       removeProject,
       daemon: null,
@@ -710,12 +1259,38 @@ export function WebConsoleProvider({
       setMachineId,
     }),
     [
-      apiBase,
+      api,
       connection,
       capabilities,
       sessions,
+      machines,
+      mcpServers,
+      plugins,
+      pairedMachine,
+      machineId,
+      pluginCatalogPending,
+      stagePlugin,
+      installStagedPlugin,
+      cancelStagedPlugin,
+      setPluginEnabled,
+      removePlugin,
+      marketplaces,
+      catalog,
+      pluginsError,
+      marketplacesError,
+      refreshPlugins,
+      refreshMarketplaces,
+      addMarketplace,
+      refreshMarketplace,
+      setMarketplaceEnabled,
+      removeMarketplace,
+      automations,
       projects,
+      machinesAnswered,
       sessionsAnswered,
+      mcpServersAnswered,
+      automationsAnswered,
+      automationsError,
       projectsAnswered,
       devicesAnswered,
       machineLoading,
@@ -723,28 +1298,41 @@ export function WebConsoleProvider({
       retryMachine,
       chatLoads,
       chats,
-      cloud,
-      devices,
-      thisDevice,
       watchChats,
       ensureChat,
       createChat,
       modelsFor,
+      refreshModels,
       endpointsFor,
       refreshEndpoints,
       endpointModelsFor,
       setChatEndpoint,
+      cloud,
+      devices,
+      thisDevice,
       apiFor,
       commandsFor,
+      commandsRev,
       filesFor,
       renameChat,
+      moveChat,
+      firstNameFor,
       capabilitiesFor,
       refreshDevices,
       onSignOut,
+      setDeviceKind,
+      removeDevice,
+      createEnrollment,
+      deleteChat,
+      archived,
+      setChatArchived,
       sendPrompt,
       updateChatSettings,
       answerDecision,
       stopChat,
+      stopTeam,
+      teamAsk,
+      answerTeamAsk,
       interruptChat,
       queueMessage,
       removeQueued,
@@ -756,9 +1344,16 @@ export function WebConsoleProvider({
       signIn,
       feedSignIn,
       stopSignIn,
+      addMcpServer,
+      removeMcpServer,
+      setMcpServerEnabled,
+      acknowledgeMcpServerKey,
+      saveAutomation,
+      removeAutomation,
+      enableAutomation,
+      runAutomation,
       addProject,
       removeProject,
-      machineId,
     ],
   )
 

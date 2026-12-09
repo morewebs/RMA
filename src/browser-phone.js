@@ -250,7 +250,7 @@ export function menuRows({ live = false, isPrivate = false, web = false, grouped
   // Private tabs are never grouped; a grouped tab is in one already.
   if (!isPrivate) rows.push(['group', live && !grouped])
   rows.push('-', ['history', true], ['clear', true], '-', ['downloads', true], ['bookmarks', true], ['recent', true], '-')
-  rows.push(['share', live], ['find', live], ['desktop', live])
+  rows.push(['share', live], ['screenshot', live], ['find', live], ['desktop', live], ['clear-site', live && web])
   if (isPrivate) rows.push(['agents', live])
   rows.push(['external', live && web], '-', ['settings', true], ['ntp', true])
   return rows

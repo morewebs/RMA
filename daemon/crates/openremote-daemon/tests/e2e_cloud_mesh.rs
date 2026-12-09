@@ -161,20 +161,26 @@ async fn a_desktop_drives_a_machine_through_the_relay_and_nothing_more() {
         foreign_account.raw
     );
 
-    // Only what the allowlist names reaches a peer; Cloud's own routes
-    // aren't even routed for one.
+    // Remote management routes reach a consented machine over the mesh.
     for path in [
         "plugins",
         "marketplaces",
         "marketplaces/catalog",
         "mcp-servers",
         "automations",
-        "sessions",
-        "receipts/x",
+        "bots",
+        "skills",
+        "acp/harnesses",
+        "agents/settings",
+        "diagnostics",
+        "notices",
     ] {
-        let denied = call(&a, "GET", &format!("/devices/{id_b}/{path}"), None).await;
-        assert_eq!(denied.status, 403, "{path}: {}", denied.raw);
+        let allowed = call(&a, "GET", &format!("/devices/{id_b}/{path}"), None).await;
+        assert_eq!(allowed.status, 200, "{path}: {}", allowed.raw);
     }
+    // Private chat listing and Cloud's own routes stay blocked from peers.
+    let denied = call(&a, "GET", &format!("/devices/{id_b}/sessions"), None).await;
+    assert_eq!(denied.status, 403, "sessions: {}", denied.raw);
     let cloud_route = call(&a, "GET", &format!("/devices/{id_b}/cloud"), None).await;
     assert_eq!(cloud_route.status, 404, "{}", cloud_route.raw);
 

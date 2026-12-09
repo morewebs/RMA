@@ -41,6 +41,7 @@ export default function TurnRevertModal({
   chat = null,
   api = null,
   thisDevice = null,
+  allowRemote = false,
   initialTurn = null,
   initialSnapshots = null,
   onReverted = null,
@@ -144,8 +145,8 @@ export default function TurnRevertModal({
 
   if (!open || !chat) return null
 
-  const filesOnlyGuard = canRevertTurn(chat, { mode: 'files_only', thisDevice, snapshot: activeSnapshot })
-  const rewindGuard = canRevertTurn(chat, { mode: 'files_and_rewind', thisDevice, snapshot: activeSnapshot })
+  const filesOnlyGuard = canRevertTurn(chat, { mode: 'files_only', thisDevice, allowRemote, snapshot: activeSnapshot })
+  const rewindGuard = canRevertTurn(chat, { mode: 'files_and_rewind', thisDevice, allowRemote, snapshot: activeSnapshot })
   const selectedGuard = mode === 'files_and_rewind' ? rewindGuard : filesOnlyGuard
   const forceArmed = rowIsArmed(armedForce, ARM_FORCE_KEY)
 

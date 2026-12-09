@@ -188,7 +188,7 @@ test("a double click on a chat row's name opens the rename dialog, on the deskto
   assert.match(tag, /onDoubleClick=\{renameOnDoubleClick\(row\.id\)\}/)
   assert.match(
     sidebar,
-    /const renameOnDoubleClick = \(id\) =>\s+onRenameChat && !isMobile && !web\s+\? \(e\) => \{\s+e\.preventDefault\(\)\s+onRenameChat\(id\)/,
+    /const renameOnDoubleClick = \(id\) =>\s+onRenameChat && !isMobile && !paired\s+\? \(e\) => \{\s+e\.preventDefault\(\)\s+onRenameChat\(id\)/,
   )
 })
 

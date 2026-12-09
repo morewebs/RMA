@@ -91,14 +91,14 @@ export function isChatBusy(chat) {
  * Mirrors daemon rules: console-only on this computer, never while a turn is
  * live, and `files_and_rewind` is refused for synced chats.
  */
-export function canRevertTurn(chat, { mode = 'files_only', thisDevice = null, snapshot = null } = {}) {
+export function canRevertTurn(chat, { mode = 'files_only', thisDevice = null, snapshot = null, allowRemote = false } = {}) {
   if (!chat?.id) {
     return { allowed: false, reason: 'Open a chat to revert a recorded turn.' }
   }
   if (!isValidRevertMode(mode)) {
     return { allowed: false, reason: `Unsupported revert mode '${mode}'.` }
   }
-  if (isRemoteChat(chat, thisDevice)) {
+  if (!allowRemote && isRemoteChat(chat, thisDevice)) {
     return {
       allowed: false,
       reason: 'Snapshots and file reverts run only on the computer holding the working tree.',
@@ -133,17 +133,17 @@ export function canRevertTurn(chat, { mode = 'files_only', thisDevice = null, sn
 
 /**
  * Guard determining whether a prompt message can be forked/rewound cleanly.
- * Forking copies strictly preceding messages into a fresh local chat without
+ * Forking copies strictly preceding messages into a fresh chat without
  * modifying the original transcript.
  */
-export function canRewindMessage(chat, message, { thisDevice = null } = {}) {
+export function canRewindMessage(chat, message, { thisDevice = null, allowRemote = false } = {}) {
   if (!chat?.id) {
     return { allowed: false, reason: 'No active chat to fork.' }
   }
   if (!message || message.kind !== 'message' || message.role !== 'user' || !message.id) {
     return { allowed: false, reason: 'Rewind starts from one of your sent prompts.' }
   }
-  if (isRemoteChat(chat, thisDevice)) {
+  if (!allowRemote && isRemoteChat(chat, thisDevice)) {
     return {
       allowed: false,
       reason: 'Forking a chat before a message runs only on the computer that owns it.',

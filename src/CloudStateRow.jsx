@@ -17,6 +17,8 @@ const SIGN_OUT_NOTE =
   'Signing out removes the chats this computer copied from your Cloud here. Private chats stay on this computer.'
 const PHONE_SIGN_OUT_NOTE =
   'Signing out removes the chats copied to this phone. Your chats stay on your computers.'
+const BROWSER_SIGN_OUT_NOTE =
+  'Signing out disconnects this browser from your Cloud. Your chats stay on your computers.'
 
 const signedName = (email) =>
   email ? (
@@ -92,7 +94,7 @@ export default function CloudStateRow({ one = 'computer' }) {
   // describe a Cloud state that is being left.
   const name = signingOut ? 'Signing out' : confirmSignOut ? 'Sign out?' : answers.name
   const detail = signingOut || confirmSignOut
-    ? (one === 'phone' ? PHONE_SIGN_OUT_NOTE : SIGN_OUT_NOTE)
+    ? (one === 'phone' ? PHONE_SIGN_OUT_NOTE : one === 'browser' ? BROWSER_SIGN_OUT_NOTE : SIGN_OUT_NOTE)
     : fallbackLink ? SIGN_IN_LINK_GUIDANCE : answers.detail
   // A failed click answers with the daemon's own sentence, which is often
   // the row's detail already: the alert drops it rather than saying it twice.

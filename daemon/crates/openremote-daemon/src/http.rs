@@ -137,8 +137,20 @@ pub fn router(app: Arc<App>) -> Router {
 /// of the account's devices.
 pub fn peer_router(app: Arc<App>) -> Router {
     api_routes()
-        .route_layer(middleware::from_fn_with_state(Arc::clone(&app), peer_gate))
-        .with_state(app)
+        .route("/notices", get(notices))
+        .route("/sessions/{id}/wake", post(post_wake))
+        .route("/sessions/{id}/recovery", get(get_recovery))
+        .route("/sessions/{id}/history", get(get_session_history))
+        .merge(crate::team::routes())
+        .merge(crate::plugin_runtime::routes::routes())
+        .merge(crate::git_place::routes())
+        .merge(crate::snapshots::routes())
+        .with_state(Arc::clone(&app))
+        .merge(crate::bots::router(app.bots.clone()))
+        .merge(crate::push::router(app.push.clone()))
+        .merge(crate::github::router(app.github.clone()))
+        .merge(crate::skills::router(app.skills.clone()))
+        .route_layer(middleware::from_fn_with_state(app, peer_gate))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -155,18 +167,30 @@ enum Tier {
     Read,
 }
 
-/// What another of the user's devices may ask of this one. MCP servers,
-/// automations, webhooks, receipts and Cloud itself never answer a peer.
+/// What another of the user's devices may ask of this one. Cloud, daemon
+/// lifecycle, browser, OpenAPI, private chat listing, and internal MCP routes
+/// stay local-only.
 const PEER_ROUTES: &[(&str, &str, Tier)] = &[
+    // Sync tier (5)
     ("GET", "/sync/summary", Tier::Sync),
     ("GET", "/sync/sessions/{id}/events", Tier::Sync),
+    // The account's Global plugins: their records, and the files of one a
+    // device lacks (only a copy that is exactly the one its record names).
+    // What arrives is reviewed on that device before anything installs.
+    ("GET", "/sync/plugins", Tier::Sync),
+    ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
+    ("GET", "/notices", Tier::Sync),
+    // Machine tier (99)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
     ("GET", "/harnesses/{id}/models", Tier::Machine),
+    ("POST", "/harnesses/{id}/catalog/refresh", Tier::Machine),
     ("GET", "/fs/dirs", Tier::Machine),
     // What a composer's / and @ menus offer for a chat on this machine.
     ("GET", "/commands", Tier::Machine),
     ("GET", "/files", Tier::Machine),
+    ("GET", "/acp/harnesses", Tier::Machine),
+    ("PUT", "/acp/harnesses", Tier::Machine),
     ("POST", "/harnesses/{id}/signin", Tier::Machine),
     ("GET", "/harnesses/{id}/signin", Tier::Machine),
     ("POST", "/harnesses/{id}/signin/input", Tier::Machine),
@@ -197,6 +221,94 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/projects", Tier::Machine),
     ("POST", "/projects", Tier::Machine),
     ("DELETE", "/projects/{id}", Tier::Machine),
+    // Model endpoints
+    ("GET", "/model-endpoints", Tier::Machine),
+    ("POST", "/model-endpoints", Tier::Machine),
+    ("POST", "/model-endpoints/default", Tier::Machine),
+    ("DELETE", "/model-endpoints/{id}", Tier::Machine),
+    ("POST", "/model-endpoints/{id}/enabled", Tier::Machine),
+    ("GET", "/model-endpoints/{id}/models", Tier::Machine),
+    // Plugins and marketplaces
+    ("GET", "/plugins", Tier::Machine),
+    ("POST", "/plugins/stage", Tier::Machine),
+    ("POST", "/plugins/stage/{id}/install", Tier::Machine),
+    ("POST", "/plugins/stage/{id}/cancel", Tier::Machine),
+    ("POST", "/plugins/{id}/enabled", Tier::Machine),
+    ("POST", "/plugins/{id}/remove", Tier::Machine),
+    ("GET", "/marketplaces", Tier::Machine),
+    ("POST", "/marketplaces", Tier::Machine),
+    ("GET", "/marketplaces/catalog", Tier::Machine),
+    ("POST", "/marketplaces/{name}/refresh", Tier::Machine),
+    ("POST", "/marketplaces/{name}/enabled", Tier::Machine),
+    ("POST", "/marketplaces/{name}/remove", Tier::Machine),
+    // Plugin runtime (settings, sandboxed frame assets, view RPC, JS bridge)
+    ("GET", "/plugins/{id}/settings", Tier::Machine),
+    ("POST", "/plugins/{id}/settings", Tier::Machine),
+    ("GET", "/plugins/{id}/files/{*path}", Tier::Machine),
+    ("POST", "/plugins/{id}/request", Tier::Machine),
+    ("POST", "/plugins/{id}/fetch", Tier::Machine),
+    ("POST", "/plugins/{id}/call", Tier::Machine),
+    // MCP servers
+    ("GET", "/mcp-servers", Tier::Machine),
+    ("POST", "/mcp-servers", Tier::Machine),
+    ("DELETE", "/mcp-servers/{id}", Tier::Machine),
+    ("POST", "/mcp-servers/{id}/enabled", Tier::Machine),
+    ("POST", "/mcp-servers/{id}/key", Tier::Machine),
+    // Automations
+    ("GET", "/automations", Tier::Machine),
+    ("POST", "/automations", Tier::Machine),
+    ("DELETE", "/automations/{id}", Tier::Machine),
+    ("POST", "/automations/{id}/enabled", Tier::Machine),
+    ("POST", "/automations/{id}/run", Tier::Machine),
+    // Agent delegation and git place indicators
+    ("GET", "/agents/settings", Tier::Machine),
+    ("POST", "/agents/settings", Tier::Machine),
+    ("POST", "/git/places", Tier::Machine),
+    // Bots
+    ("GET", "/bots", Tier::Machine),
+    ("POST", "/bots", Tier::Machine),
+    ("GET", "/bots/templates", Tier::Machine),
+    ("POST", "/bots/import", Tier::Machine),
+    ("GET", "/bots/{id}", Tier::Machine),
+    ("PATCH", "/bots/{id}", Tier::Machine),
+    ("PUT", "/bots/{id}", Tier::Machine),
+    ("DELETE", "/bots/{id}", Tier::Machine),
+    ("GET", "/bots/{id}/soul", Tier::Machine),
+    ("PUT", "/bots/{id}/soul", Tier::Machine),
+    ("GET", "/bots/{id}/memory", Tier::Machine),
+    ("PUT", "/bots/{id}/memory", Tier::Machine),
+    ("GET", "/bots/{id}/memory/history", Tier::Machine),
+    ("POST", "/bots/{id}/memory/undo", Tier::Machine),
+    ("GET", "/bots/{id}/acl", Tier::Machine),
+    ("PUT", "/bots/{id}/acl", Tier::Machine),
+    ("POST", "/bots/{id}/acl/check", Tier::Machine),
+    ("GET", "/bots/{id}/connectors", Tier::Machine),
+    ("PUT", "/bots/{id}/connectors", Tier::Machine),
+    ("POST", "/bots/{id}/guard/check", Tier::Machine),
+    ("GET", "/bots/{id}/activity", Tier::Machine),
+    // Skills
+    ("GET", "/skills", Tier::Machine),
+    ("POST", "/skills/toggle", Tier::Machine),
+    // GitHub issues and pull requests
+    ("GET", "/github/issues", Tier::Machine),
+    ("GET", "/github/prs", Tier::Machine),
+    ("GET", "/github/prs/{number}/checks", Tier::Machine),
+    ("GET", "/github/prs/{number}/comments", Tier::Machine),
+    ("POST", "/github/prs/{number}/fix-prompt", Tier::Machine),
+    // Push notifications
+    ("GET", "/push/subscriptions", Tier::Machine),
+    ("POST", "/push/subscriptions", Tier::Machine),
+    ("DELETE", "/push/subscriptions/{id}", Tier::Machine),
+    ("GET", "/push/policy", Tier::Machine),
+    ("PUT", "/push/policy", Tier::Machine),
+    ("POST", "/push/test", Tier::Machine),
+    // Receipts, diagnostics, and backups
+    ("GET", "/receipts/{request_id}", Tier::Machine),
+    ("GET", "/diagnostics", Tier::Machine),
+    ("POST", "/state/backup", Tier::Machine),
+    // Chat tier (23)
+    ("DELETE", "/sessions/{id}", Tier::Chat),
+    ("GET", "/sessions/{id}/decisions", Tier::Chat),
     ("POST", "/sessions/{id}/prompts", Tier::Chat),
     ("POST", "/sessions/{id}/queue", Tier::Chat),
     ("POST", "/sessions/{id}/queue/resume", Tier::Chat),
@@ -205,8 +317,6 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/sessions/{id}/steer", Tier::Chat),
     ("POST", "/sessions/{id}/settings", Tier::Chat),
     ("POST", "/sessions/{id}/endpoint", Tier::Chat),
-    ("GET", "/model-endpoints", Tier::Machine),
-    ("GET", "/model-endpoints/{id}/models", Tier::Machine),
     ("POST", "/sessions/{id}/interrupt", Tier::Chat),
     ("POST", "/sessions/{id}/stop", Tier::Chat),
     ("POST", "/sessions/{id}/resume", Tier::Chat),
@@ -217,14 +327,17 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // parses as one), so the chat can only land in a folder this machine
     // already registered.
     ("POST", "/sessions/{id}/workspace", Tier::Chat),
+    ("POST", "/sessions/{id}/team/stop", Tier::Chat),
+    ("GET", "/sessions/{id}/snapshots", Tier::Chat),
+    ("POST", "/sessions/{id}/turns/{turn_id}/revert", Tier::Chat),
+    ("POST", "/sessions/{id}/fork", Tier::Chat),
+    ("POST", "/sessions/{id}/wake", Tier::Chat),
+    ("GET", "/sessions/{id}/recovery", Tier::Chat),
+    ("GET", "/sessions/{id}/history", Tier::Chat),
     ("POST", "/decisions/{id}/answer", Tier::Chat),
+    // Read tier (1)
     // A synced chat's pictures, for the devices that show it.
     ("GET", "/sessions/{id}/blobs/{sha}", Tier::Read),
-    // The account's Global plugins: their records, and the files of one a
-    // device lacks (only a copy that is exactly the one its record names).
-    // What arrives is reviewed on that device before anything installs.
-    ("GET", "/sync/plugins", Tier::Sync),
-    ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
 ];
 
 async fn peer_gate(

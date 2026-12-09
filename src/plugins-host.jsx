@@ -104,7 +104,7 @@ export function PluginProvider({ children }) {
   // Every frame boots from the same small page (the policy and the bridge);
   // the bridge then asks for the plugin's own.
   const frameSrc = useMemo(
-    () => URL.createObjectURL(new Blob([frameDocument(window.location.origin)], { type: 'text/html' })),
+    () => URL.createObjectURL(new Blob([frameDocument(window.location.origin, import.meta.env?.BASE_URL ?? '/')], { type: 'text/html' })),
     [],
   )
 

@@ -976,6 +976,7 @@ struct ForkBody {
 async fn fork_chat(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
+    peer: Option<axum::Extension<crate::host::PeerOrigin>>,
     Json(body): Json<ForkBody>,
 ) -> Response {
     let request_id = clean_request_id(body.request_id.as_deref());
@@ -998,7 +999,16 @@ async fn fork_chat(
         .supervisor
         .fork_chat_before_message(&session_id, target, body.exclusive)
     {
-        Ok(forked) => {
+        Ok(mut forked) => {
+            // A fork created by a remote peer must be synced so the caller
+            // can open and continue it immediately.
+            if peer.is_some() {
+                if let Some(me) = app.cloud.device_id() {
+                    if let Ok(synced) = app.supervisor.sync_session(&forked.session.id, me) {
+                        forked.session = synced;
+                    }
+                }
+            }
             let payload = json!({
                 "session": forked.session,
                 "source_session_id": session_id,
@@ -1775,7 +1785,7 @@ mod tests {
         assert_eq!(body["snapshots"][0]["turn"], 1);
         assert_eq!(body["snapshots"][0]["pre_turn_tree_sha"], pre.tree_sha);
 
-        // Peer router must not expose any of the three local routes.
+        // Peer router refuses snapshots/revert/fork on private chats (or non-machines).
         let peer = crate::http::peer_router(Arc::clone(&app));
         for (method, path) in [
             ("GET", format!("/sessions/{sid}/snapshots")),
@@ -1784,8 +1794,11 @@ mod tests {
         ] {
             let (p_status, _) = send_json(peer.clone(), method, &path, None, Some(json!({}))).await;
             assert!(
-                matches!(p_status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
-                "peer reached {method} {path} with {p_status}"
+                matches!(
+                    p_status,
+                    StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::CONFLICT
+                ),
+                "peer reached private chat {method} {path} with {p_status}"
             );
         }
 

@@ -60,7 +60,35 @@ test('narrow browsers reuse the native phone layout without becoming a native ap
 test('dashboard drafts and carried attachments stay in the dashboard account scope', () => {
   assert.match(read('../web-main.jsx'), /composerScope=\{embeddedAccount \?/)
   const shell = read('WebShell.jsx')
-  assert.equal(shell.match(/composerScope=\{composerScope\}/g)?.length, 3)
+  assert.match(shell, /composerScope=\{composerScope\}/)
+  assert.match(shell, /composerScope=\{scope\}/)
   assert.match(shell, /scopedComposerKey\('new', composerScope\)/)
-  assert.match(shell, /moveAttachments\(composerKey, newComposerKey\)/)
+  assert.match(shell, /moveAttachments\(composerKey, destination\)/)
+})
+
+test('the web shell wires desktop plugins, workspace tools, split panes, and modals', () => {
+  const shell = read('WebShell.jsx')
+  for (const symbol of [
+    'PluginProvider',
+    'PluginsView',
+    'PluginView',
+    'AutomationsView',
+    'BotsView',
+    'SkillsView',
+    'IssuesView',
+    'BoardView',
+    'FeedView',
+    'MachinesView',
+    'AccountView',
+    'MetricsView',
+    'SplitArea',
+    'ChangesModal',
+    'RenameChatModal',
+    'HarnessManagerModal',
+    'ShortcutSheet',
+    'LeadWorkersModal',
+    'ViewPopup',
+  ]) {
+    assert.match(shell, new RegExp(`\\b${symbol}\\b`), `WebShell wires ${symbol}`)
+  }
 })

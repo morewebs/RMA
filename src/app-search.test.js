@@ -21,11 +21,14 @@ test('search finds an app surface by alias, a browser tab by URL, and a chat by 
 })
 
 test('settings link to their exact row and respect the shell that can display them', () => {
-  for (const shell of [{}, { mobile: true }, { web: true }]) {
+  for (const shell of [{}, { mobile: true }, { web: true }, { web: true, paired: true }]) {
     const hit = rankSearchRows('inline sidebar search', searchSettingRows(shell))[0]
     assert.deepEqual(hit.run.setting, { section: 'appearance', key: 'appearance-sidebar-search' })
     assert.ok(!searchSettingRows(shell).some(({ run }) => run.setting.key === 'browser-search'))
   }
+  assert.ok(searchSettingRows({ web: true }).some(({ run }) => run.setting.section === 'plugins'))
+  assert.ok(!searchSettingRows({ web: true, paired: true }).some(({ run }) => run.setting.section === 'plugins'))
+  assert.ok(searchSettingRows({ mobile: true }).some(({ run }) => run.setting.section === 'plugins'))
   assert.ok(searchSettingRows({ browser: true }).some(({ run }) => run.setting.key === 'browser-search'))
   const [archived] = rankSearchRows('old kiosk test', searchSettingRows({
     archived: [{ id: 'old-1', title: 'Old kiosk test', harness: 'codex' }],

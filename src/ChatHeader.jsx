@@ -31,7 +31,7 @@ function MetaItem({ item, privacy }) {
 }
 
 export default function ChatHeader({
-  chat, app, device, gitPlace, access, web, cloudReady, accountDisconnected,
+  chat, app, device, gitPlace, access, web, paired = false, cloudReady, accountDisconnected,
   onRename, onDetails, onCopy, onCopyClean, onAccount,
   onSync, onDelete, onMakeMachine, error, onClearError,
   onRevert = null, onSideChat = null, sideChatOpen = false,
@@ -42,7 +42,7 @@ export default function ChatHeader({
   const [pendingNotice, setPendingNotice] = useState(null)
   const title = chatTitle(chat)
   const rights = chatRights(chat, {
-    access, web, cloudReady, canRename: onRename, canManageAccount: onAccount,
+    access, web, paired, cloudReady, canRename: onRename, canManageAccount: onAccount,
   })
   const ask = (kind) => {
     onClearError()

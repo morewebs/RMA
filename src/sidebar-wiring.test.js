@@ -53,7 +53,10 @@ test('the confirm is the same spot, and Escape keeps the project', () => {
   const handler = source.slice(confirm, end)
   assert.ok(handler.includes('Escape'), 'Escape disarms')
   assert.ok(handler.includes('clearRow()'), 'and clears through the shared rule')
-  assert.ok(handler.includes('removeProject(project.id)'), 'the second press acts')
+  assert.ok(
+    handler.includes('removeProject(project.remoteProjectId ?? project.id, project.projectMachine ?? null)'),
+    'the second press acts',
+  )
   // The confirm takes the keyboard when it replaces the trash, so the keyboard
   // path lands on it rather than at the start of the document. The panes' armed
   // rows do the same through use-armed-row's callback ref.

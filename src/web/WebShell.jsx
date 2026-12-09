@@ -1,19 +1,75 @@
-// The web console's shell: the desktop console's Cloud mode in a browser.
-// The sidebar, New chat and the chat view are the desktop's own components;
-// only the state behind them is different, and it comes from the peer link.
+// The web console's shell: the desktop console's Cloud workspace in a browser.
+// Signed-in account sessions get full desktop parity (plugins, automations,
+// bots, skills, issues, board, feed, split panes, settings, metrics, rename,
+// changes, command palette, shortcuts) backed by the encrypted peer link to the
+// selected machine. QR-paired guest sessions stay scoped to guest-safe controls.
 
-import ComponentBoundary from '../ComponentBoundary.jsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, X } from '@phosphor-icons/react'
+import ComponentBoundary from '../ComponentBoundary.jsx'
 import Sidebar from '../Sidebar.jsx'
 import NewChat from '../NewChat.jsx'
 import ChatView from '../ChatView.jsx'
+import PluginsView from '../PluginsView.jsx'
+import AutomationsView from '../AutomationsView.jsx'
+import BoardView from '../BoardView.jsx'
+import { boardStartSeed, loadBoardState } from '../board.js'
+import BotsView from '../BotsView.jsx'
+import SkillsView from '../SkillsView.jsx'
+import IssuesView from '../IssuesView.jsx'
+import FeedView from '../FeedView.jsx'
+import MachinesView from '../MachinesView.jsx'
+import AccountView from '../AccountView.jsx'
+import MetricsView from '../MetricsView.jsx'
+import HarnessManagerModal from '../HarnessManagerModal.jsx'
+import CloudNotices from '../CloudNotices.jsx'
+import SplitArea from '../SplitArea.jsx'
+import ContextMenu from '../ContextMenu.jsx'
+import { useMoveChat } from '../useMoveChat.jsx'
+import { textFieldOf, textMenuItems } from '../text-menu.js'
+import CommandPalette from '../CommandPalette.jsx'
+import ShortcutSheet from '../ShortcutSheet.jsx'
+import ChangesModal, { openChanges } from '../ChangesModal.jsx'
+import RaceModal from '../RaceModal.jsx'
+import SaveLayoutModal from '../SaveLayoutModal.jsx'
+import RestoreLayoutConfirm from '../RestoreLayoutConfirm.jsx'
+import { restoreConfirm } from '../layouts.js'
+import RenameChatModal from '../RenameChatModal.jsx'
+import { overlayStale } from '../rename-chat.js'
+import { canSeedChat, chatSetup } from '../chat-setup.js'
+import { pickable } from '../harness-manager.js'
 import { carryAppDraft } from '../app-selection.js'
 import { composerDrafts } from '../composer-drafts.js'
 import { scopedComposerKey } from '../composer-scope.js'
 import { moveAttachments } from '../attachments.js'
-import { KeyboardProvider, useShortcut } from '../keyboard.jsx'
-import CommandPalette from '../CommandPalette.jsx'
-import { searchSettingRows, searchViewRows } from '../app-search.js'
+import { chatTitle } from '../shape.js'
+import ViewPopup from '../ViewPopup.jsx'
+import { POPUP_VIEWS, onPopup } from '../popups.js'
+import { onAppRequest } from '../app-requests.js'
+import { KeyboardProvider, useKeyboard, useShortcut } from '../keyboard.jsx'
+import { PluginProvider, usePlugins } from '../plugins-host.jsx'
+import PluginView from '../PluginView.jsx'
+import { frontProject, isPluginView, settingsKey } from '../plugin-runtime.js'
+import { freePanes, raceLayout } from '../race.js'
+import {
+  MAX_PANES,
+  focusLeaf,
+  leafById,
+  leaves,
+  newLayout,
+  paneCount,
+  reconcilePanes,
+  restoreLayout,
+  secondaryChatIds,
+  setLeafView,
+  splitLeaf,
+} from '../split.js'
+import { onBesideRequest } from '../team-placement.js'
+import { closeWorkspacePane, dockPane, layoutFits, paneCompletion, paneForView } from '../workspace-layout.js'
+import { paneChatId } from '../pane-header.js'
+import { archivedSessions } from '../archive.js'
+import { searchSettingRows, searchViewRows, searchWorkspaceRows } from '../app-search.js'
+import { useSearchWorkspace } from '../use-search-workspace.js'
 import { loadPrefs } from '../settings.js'
 import { PhoneLayoutContext, useNarrowWeb } from '../phone-layout.js'
 import { useMobileDrawer } from '../use-mobile-drawer.js'
@@ -28,18 +84,61 @@ import TeamNewChat from '../TeamNewChat.jsx'
 import TeamsView, { useTeams } from '../TeamsView.jsx'
 import { webTeamsRequest } from './teams-api.js'
 import WebSettingsView from './WebSettingsView.jsx'
+import LeadWorkersModal from '../LeadWorkersModal.jsx'
 import { installVisualViewportKeyboardPin } from './pwa.js'
 import './web-shell.css'
 
-const STATIC = new Set(['new', 'machines', 'account', 'settings', 'teams', 'team-new'])
+const STATIC_VIEWS = [
+  'new',
+  'board',
+  'feed',
+  'bots',
+  'skills',
+  'issues',
+  'plugins',
+  'automations',
+  'machines',
+  'settings',
+  'account',
+  'metrics',
+  'teams',
+  'team-new',
+]
+const STATIC = new Set(STATIC_VIEWS)
+const PAIRED_STATIC = new Set(['new', 'machines', 'account', 'settings', 'teams', 'team-new'])
+const SPLIT_KEY = 'openremote-web-split-layout'
+
+const isChatView = (v) => Boolean(v) && !STATIC.has(v) && !isPluginView(v)
+
+function loadWebLayout(singlePane) {
+  if (singlePane) return newLayout()
+  try {
+    return reconcilePanes(
+      restoreLayout(JSON.parse(sessionStorage.getItem(SPLIT_KEY) ?? 'null')),
+      STATIC,
+    )
+  } catch {
+    return newLayout()
+  }
+}
 
 function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices }) {
+  const paired = Boolean(pairedMachine)
   const newComposerKey = scopedComposerKey('new', composerScope)
   const {
+    api,
     sessions,
     chats,
+    archived,
+    automations,
+    capabilities,
+    projects,
+    thisDevice,
     ensureChat,
     watchChats,
+    setChatArchived,
+    renameChat,
+    firstNameFor,
     machineId,
     setMachineId,
     machineLoading,
@@ -49,41 +148,85 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
     sessionsAnswered,
     cloud,
   } = useConsole()
-  const requestTeams = useCallback((method, path, body, signal) =>
-    webTeamsRequest(target, method, path, body, signal), [target?.api, target?.issuer])
-  const directory = useTeams(requestTeams, pairedMachine ? null : cloud?.account?.id)
-  const [view, setView] = useState('new')
-  const teamSurface = view === 'team-new' || view === 'teams'
-  const teamsActive = view === 'team-new' || view === 'teams' && directory.teams.length > 0
-  const [setupSeed, setSetupSeed] = useState(null)
-  const [presetProject, setPresetProject] = useState(null)
-  const [history, setHistory] = useState(['new'])
-  const [index, setIndex] = useState(0)
-  const [palette, setPalette] = useState(false)
-  const [sidebarSearchMode, setSidebarSearchMode] = useState(() => loadPrefs().sidebar_search)
-  const openSearch = () => setPalette(true)
-  const [settingsTarget, setSettingsTarget] = useState(null)
-  const [searchMessage, setSearchMessage] = useState(null)
-  const clearSearchMessage = useCallback(() => setSearchMessage(null), [])
-  useShortcut('palette', openSearch)
+
+  const requestTeams = useCallback(
+    (method, path, body, signal) => webTeamsRequest(target, method, path, body, signal),
+    [target?.api, target?.issuer],
+  )
+  const directory = useTeams(requestTeams, paired ? null : cloud?.account?.id)
+
   const phone = useNarrowWeb()
+  const singlePane = phone || paired
   const [sidebarToggle, setSidebarToggle] = useState(null)
   const sidebarOpen = sidebarToggle?.phone === phone ? sidebarToggle.open : !phone
-  const setSidebarOpen = useCallback((value) => setSidebarToggle((current) => ({
-    phone,
-    open: typeof value === 'function' ? value(current?.phone === phone ? current.open : !phone) : value,
-  })), [phone])
+  const setSidebarOpen = useCallback(
+    (value) =>
+      setSidebarToggle((current) => ({
+        phone,
+        open: typeof value === 'function' ? value(current?.phone === phone ? current.open : !phone) : value,
+      })),
+    [phone],
+  )
+  const [cloudNoticeTarget, setCloudNoticeTarget] = useState(null)
+
+  const [view, setView] = useState('new')
+  const [history, setHistory] = useState(['new'])
+  const [index, setIndex] = useState(0)
+  const [layout, setLayout] = useState(() => loadWebLayout(singlePane))
+  const [layoutControl, setLayoutControl] = useState(null)
+  const [workspaceRoom, setWorkspaceRoom] = useState({ width: 0, height: 0 })
+  const [workspaceNotice, setWorkspaceNotice] = useState(null)
+
+  const [setupSeed, setSetupSeed] = useState(null)
+  const [presetProject, setPresetProject] = useState(null)
+  const [addProjectOpen, setAddProjectOpen] = useState(false)
+  const [openDevice, setOpenDevice] = useState(null)
+  const [accountManager, setAccountManager] = useState(false)
+
+  const [palette, setPalette] = useState(false)
+  const [sidebarSearchMode, setSidebarSearchMode] = useState(() => loadPrefs().sidebar_search)
+  const [searchTarget, setSearchTarget] = useState(null)
+  const [searchMessage, setSearchMessage] = useState(null)
+  const clearSearchMessage = useCallback(() => setSearchMessage(null), [])
+
+  const [popup, setPopup] = useState(null)
+  const [settingsTarget, setSettingsTarget] = useState(null)
+  const [sheet, setSheet] = useState(false)
+  const [racing, setRacing] = useState(false)
+  const [savingLayout, setSavingLayout] = useState(false)
+  const [pendingRestore, setPendingRestore] = useState(null)
+  const [renaming, setRenaming] = useState(null)
+  const [renamed, setRenamed] = useState({})
+  const [paneMenu, setPaneMenu] = useState(null)
+  const [textMenu, setTextMenu] = useState(null)
+
+  const teamSurface = view === 'team-new' || view === 'teams'
+  const teamsActive = view === 'team-new' || (view === 'teams' && directory.teams.length > 0)
+  const chat = isChatView(view) ? chats[view] ?? null : null
+  const focused = leafById(layout, layout.focus)
+  const focusedChatId = teamSurface ? null : paneChatId(focused?.view, isChatView(view) ? view : null)
+  const primaryLeafId = leaves(layout.root).find((leaf) => leaf.view === null)?.id ?? layout.focus
+
+  const workspaceRef = useRef(null)
+  workspaceRef.current = { layout, view, chats, sessions }
+
   const frameRef = useRef(null)
   const drawerSwipe = useMobileDrawer(phone, sidebarOpen, setSidebarOpen)
   const closeDrawer = useCallback(() => {
     setSidebarOpen(false)
     frameRef.current?.querySelector('.web-titlebar button')?.focus({ preventScroll: true })
   }, [setSidebarOpen])
+
   useEffect(() => {
-    if (!phone || !sidebarOpen) return
+    if (!phone || !sidebarOpen) return undefined
     const handle = (event) => {
-      if (event.key !== 'Escape' || event.defaultPrevented ||
-        document.querySelector('[aria-modal="true"], .nc-menu')) return
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        document.querySelector('[aria-modal="true"], .nc-menu')
+      ) {
+        return
+      }
       event.preventDefault()
       closeDrawer()
     }
@@ -94,36 +237,174 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
   useEffect(() => installVisualViewportKeyboardPin(), [])
 
   useEffect(() => {
-    watchChats(STATIC.has(view) ? [] : [view])
-  }, [view, watchChats])
-
-  const go = (next) => {
-    if (!next) return
-    if (phone && sidebarOpen) closeDrawer()
-    if (next === view) return
-    setHistory((current) => [...current.slice(0, index + 1), next])
-    setIndex((current) => current + 1)
-    setView(next)
-  }
-
-  const open = (id) => {
-    setSetupSeed(null)
-    setPresetProject(null)
-    const session = sessions.find((row) => row.id === id)
-    if (session) {
-      ensureChat(session)
-      if (session.executor) {
-        setMachineId(session.executor)
+    if (singlePane && paneCount(layout) > 1) {
+      setLayout(newLayout())
+      return
+    }
+    if (!singlePane) {
+      try {
+        sessionStorage.setItem(SPLIT_KEY, JSON.stringify(layout))
+      } catch {
+        /* storage unavailable */
       }
     }
-    go(id)
+  }, [layout, singlePane])
+
+  useEffect(() => {
+    if (searchTarget && searchTarget.view !== view) setSearchTarget(null)
+  }, [searchTarget, view])
+
+  useEffect(() => {
+    const onMenu = (e) => {
+      const el = textFieldOf(e.target)
+      if (!el) return
+      e.preventDefault()
+      e.stopPropagation()
+      setTextMenu({ x: e.clientX, y: e.clientY, el })
+    }
+    document.addEventListener('contextmenu', onMenu, true)
+    return () => document.removeEventListener('contextmenu', onMenu, true)
+  }, [])
+
+  // Watch the primary chat and every open split pane's chat.
+  const watchKey = teamSurface
+    ? ''
+    : [
+        ...(isChatView(view) ? [view] : []),
+        ...secondaryChatIds(layout, isChatView),
+      ].join(',')
+  useEffect(() => {
+    watchChats(watchKey ? watchKey.split(',') : [])
+  }, [watchKey, watchChats])
+
+  // Clear rename overlay once the polled record catches up.
+  useEffect(() => {
+    if (Object.keys(renamed).length === 0) return
+    setRenamed((map) => {
+      const left = {}
+      let stale = false
+      for (const [id, entry] of Object.entries(map)) {
+        const session = (sessions ?? []).find((s) => s.id === id)
+        const known = chats[id]?.updated_at ?? session?.updated_at
+        if (overlayStale(entry?.stamp ?? null, known)) stale = true
+        else left[id] = entry
+      }
+      return stale ? left : map
+    })
+  }, [chats, sessions, renamed])
+
+  const kb = useKeyboard()
+  const chatMove = useMoveChat()
+  const searchWorkspace = useSearchWorkspace(Boolean(palette) && !paired, api)
+
+  const closeLayoutControl = useCallback(() => setLayoutControl(null), [])
+  const openWorkspaceLayout = useCallback((e) => {
+    const footerButton = document.querySelector('.sb-foot [data-picker="workspace-layout"]')
+    const button =
+      e?.currentTarget ??
+      (footerButton?.getClientRects().length
+        ? footerButton
+        : document.querySelector('.web-titlebar [data-picker="workspace-layout"]'))
+    const above = Boolean(button?.closest('.sb-foot'))
+    setLayoutControl((current) => (current ? null : { button, above }))
+  }, [])
+  const canRestoreWorkspace = useCallback(
+    (plan) => layoutFits(plan.layout, workspaceRoom.width, workspaceRoom.height),
+    [workspaceRoom],
+  )
+
+  const showPopup = useCallback(
+    (name, options) => {
+      if (paired) {
+        if (name === 'settings') {
+          setSettingsTarget(options?.section || options?.key ? { ...options } : null)
+          setView('settings')
+        }
+        return
+      }
+      if (phone && sidebarOpen) closeDrawer()
+      if (name === 'settings') setSettingsTarget(options?.section || options?.key ? { ...options } : null)
+      if (name === 'settings' || name === 'metrics') setPopup(name)
+    },
+    [paired, phone, sidebarOpen, closeDrawer],
+  )
+  useEffect(() => onPopup(showPopup), [showPopup])
+
+  const go = useCallback(
+    (next) => {
+      if (!next) return
+      if (paired && !PAIRED_STATIC.has(next) && !isChatView(next)) return
+      if (phone && sidebarOpen) closeDrawer()
+      if (next === view) return
+      setHistory((current) => [...current.slice(0, index + 1), next])
+      setIndex((current) => current + 1)
+      setView(next)
+    },
+    [paired, phone, sidebarOpen, closeDrawer, view, index],
+  )
+
+  const openSession = useCallback(
+    (id) => {
+      setSetupSeed(null)
+      setPresetProject(null)
+      const session = sessions.find((row) => row.id === id)
+      if (session) {
+        ensureChat(session)
+        if (session.executor && !paired) {
+          setMachineId(session.executor)
+        }
+      }
+      go(id)
+    },
+    [sessions, ensureChat, paired, setMachineId, go],
+  )
+
+  const focusPrimary = () =>
+    setLayout((l) => focusLeaf(l, leaves(l.root).find((p) => p.view === null).id))
+
+  const openInFocus = (id) => {
+    const holder = isChatView(id) ? paneForView(layout, view, id) : null
+    if (holder) {
+      setLayout((l) => focusLeaf(l, holder.id))
+      if (phone && sidebarOpen) closeDrawer()
+      return
+    }
+    if (id === 'new') setSetupSeed(null)
+    if (!singlePane && focused?.view !== null && (id === 'new' || isChatView(id) || isPluginView(id))) {
+      const session = (sessions ?? []).find((s) => s.id === id)
+      if (session) ensureChat(session)
+      setLayout((l) => setLeafView(l, focused.id, id))
+      return
+    }
+    if (!singlePane) focusPrimary()
+    if (STATIC.has(id) || isPluginView(id)) go(id)
+    else openSession(id)
   }
 
-  // The sidebar names static views and chats with the same callback: a chat
-  // must pass through open, which ensures its record, before the view changes.
+  const goView = (id) => {
+    if (!paired && (id === 'settings' || id === 'metrics')) {
+      showPopup(id)
+      return
+    }
+    if (id === 'machines' && openDevices) {
+      openDevices()
+      return
+    }
+    if (id === 'new' && teamsActive) return go('team-new')
+    if (id === 'new') {
+      setSetupSeed(null)
+      setPresetProject(null)
+    }
+    openInFocus(id)
+  }
+
   const select = (next) => {
     if (next === 'machines' && openDevices) {
       openDevices()
+      return
+    }
+    if (!paired && POPUP_VIEWS.includes(next)) {
+      if (next === 'settings' || next === 'metrics') showPopup(next)
       return
     }
     if (next === 'new' && teamsActive) return go('team-new')
@@ -131,8 +412,7 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
       setSetupSeed(null)
       setPresetProject(null)
     }
-    if (STATIC.has(next)) go(next)
-    else open(next)
+    openInFocus(next)
   }
 
   const back = () => {
@@ -140,30 +420,637 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
     setIndex(index - 1)
     setView(history[index - 1])
   }
-  const openProject = (id) => {
-    setSetupSeed(null)
-    setPresetProject({ id, target: machineId, nonce: Date.now() })
-    go('new')
-  }
-  const chooseMachine = (id) => {
-    setPresetProject(null)
-    setSetupSeed(null)
-    setMachineId(id)
-    go('new')
-  }
   const forward = () => {
     if (index >= history.length - 1) return
     setIndex(index + 1)
     setView(history[index + 1])
   }
 
+  const openProject = (id, targetId = null) => {
+    setSetupSeed(null)
+    setPresetProject({
+      id,
+      target: targetId ?? machineId,
+      nonce: Date.now(),
+      leafId: primaryLeafId,
+    })
+    if (!singlePane) focusPrimary()
+    go('new')
+  }
+
+  const chooseMachine = (id) => {
+    setPresetProject(null)
+    setSetupSeed(null)
+    setMachineId(id)
+    if (view === 'machines') go('new')
+  }
+
+  const addProject = () => {
+    if (paired) return
+    setAddProjectOpen(true)
+    if (!singlePane) focusPrimary()
+    go('new')
+  }
+
+  const paneScopeOf = (leaf) => {
+    const primary = leaf.view === null
+    const own = Object.hasOwn(leaf, 'scope') ? leaf.scope : primary ? null : leaf.id
+    return own ? (composerScope ? `${composerScope}:${own}` : own) : composerScope
+  }
+
+  const openRename = (id = focusedChatId) => {
+    if (!id || paired) return
+    const record = chats[id]
+    const session = (sessions ?? []).find((s) => s.id === id)
+    setRenaming({
+      id,
+      title: chatTitle({ title: record?.title ?? session?.title }),
+      synced: Boolean(record?.executor ?? session?.executor),
+      original: null,
+    })
+    firstNameFor?.(id).then((original) => {
+      if (original) setRenaming((current) => (current?.id === id ? { ...current, original } : current))
+    })
+  }
+
+  const renameTo = async (id, next) => {
+    setRenamed((map) => ({ ...map, [id]: { name: next, stamp: null } }))
+    try {
+      const saved = await renameChat(id, next)
+      setRenamed((map) => ({ ...map, [id]: { name: next, stamp: saved?.updated_at ?? null } }))
+    } catch (err) {
+      setRenamed((map) => {
+        const left = { ...map }
+        delete left[id]
+        return left
+      })
+      throw err
+    }
+  }
+
+  const fitsWorkspace = (candidate) => {
+    const box = document.querySelector('.split-area')?.getBoundingClientRect()
+    return Boolean(box && layoutFits(candidate, box.width, box.height))
+  }
+  const panesCanSplit = !singlePane && paneCount(layout) < MAX_PANES
+  const canSplitChat = (id, dir, before) =>
+    !singlePane &&
+    (Boolean(paneForView(layout, view, id)) ||
+      (fitsWorkspace(splitLeaf(layout, layout.focus, dir, id, before)) && paneCount(layout) < MAX_PANES))
+  const splitWorkspace = (id, dir, before = false) =>
+    setLayout((current) => {
+      if (singlePane) return current
+      const candidate = splitLeaf(current, id, dir, 'new', before)
+      return fitsWorkspace(candidate) ? candidate : current
+    })
+  const openBeside = (id, dir = 'row', before = false) => {
+    if (singlePane) {
+      openInFocus(id)
+      return
+    }
+    const holder = isChatView(id) || isPluginView(id) ? paneForView(layout, view, id) : null
+    if (holder) {
+      setLayout((l) => focusLeaf(l, holder.id))
+      return
+    }
+    const session = (sessions ?? []).find((s) => s.id === id)
+    if (session) ensureChat(session)
+    const next = splitLeaf(layout, layout.focus, dir, id, before)
+    if (next !== layout && fitsWorkspace(next)) setLayout(next)
+  }
+
+  const startRace = (ids) => {
+    const { primary, layout: next } = raceLayout(layout, ids)
+    if (primary) openSession(primary)
+    if (next !== layout && !singlePane) setLayout(next)
+  }
+
+  const dropInPane = (leafId, id, place) => {
+    const leaf = leafById(layout, leafId)
+    if (!leaf) return
+    const session = (sessions ?? []).find((s) => s.id === id)
+    if (session) ensureChat(session)
+    const source = paneForView(layout, view, id)
+    const bounds = document.querySelector('.split-area')?.getBoundingClientRect()
+    if (source) {
+      if (place.zone === 'center' || source.id === leafId) setLayout((l) => focusLeaf(l, source.id))
+      else {
+        const candidate = dockPane(layout, source.id, leafId, place.zone)
+        if (bounds && layoutFits(candidate, bounds.width, bounds.height)) setLayout(candidate)
+      }
+      return
+    }
+    if (place.zone === 'center' || !panesCanSplit) {
+      if (leaf.view === null) {
+        setLayout((l) => focusLeaf(l, leaf.id))
+        openSession(id)
+      } else {
+        setLayout((l) => focusLeaf(setLeafView(l, leaf.id, id), leaf.id))
+      }
+      return
+    }
+    const candidate = splitLeaf(layout, leafId, place.dir, id, place.before)
+    if (bounds && layoutFits(candidate, bounds.width, bounds.height)) setLayout(candidate)
+  }
+
+  const besideRequest = useRef(null)
+  besideRequest.current = ({ from, chat: targetChat }) => {
+    const session = (sessions ?? []).find((s) => s.id === targetChat)
+    if (!session) return
+    ensureChat(session)
+    const holder = leaves(layout.root).find((l) => (l.view ?? view) === targetChat)
+    if (holder) {
+      setLayout((l) => focusLeaf(l, holder.id))
+      return
+    }
+    if (singlePane) {
+      openInFocus(targetChat)
+      return
+    }
+    const origin = leaves(layout.root).find((l) => (l.view ?? view) === from) ?? focused
+    const next = splitLeaf(layout, origin.id, 'row', targetChat)
+    if (next === layout || !fitsWorkspace(next)) openInFocus(targetChat)
+    else setLayout(next)
+  }
+  useEffect(() => onBesideRequest((request) => besideRequest.current?.(request)), [])
+
+  const closePane = (id) => {
+    const next = closeWorkspacePane(layout, id, view)
+    if (next.layout === layout) return
+    setLayout(next.layout)
+    if (next.primaryView !== view) go(next.primaryView)
+  }
+
+  const archiveFrom = (leaf, id) => {
+    Promise.resolve(setChatArchived(id, true)).then((done) => {
+      if (done === false) return
+      if (leaf.view === null) go('new')
+      else setLayout((l) => setLeafView(l, leaf.id, 'new'))
+    })
+  }
+
+  const onMainContextMenu = (e) => {
+    if (singlePane || teamSurface) return
+    const t = e.target
+    if (t.closest?.('input, textarea, select, a, [contenteditable="true"], .ctx-menu, .nc-menu')) return
+    if (window.getSelection()?.toString()) return
+    const leafId = t.closest?.('[data-leaf-id]')?.dataset.leafId ?? layout.focus
+    e.preventDefault()
+    setLayout((l) => focusLeaf(l, leafId))
+    const shown = leafById(layout, leafId)?.view ?? view
+    if (isChatView(shown) && chats[shown]) chatMove.prepare({ id: shown, executor: chats[shown].executor ?? null })
+    setPaneMenu({ x: e.clientX, y: e.clientY, leafId })
+  }
+
+  const paneMenuItems = (leafId) => {
+    const leaf = leafById(layout, leafId)
+    if (!leaf) return []
+    const v = leaf.view ?? view
+    const full = paneCount(layout) >= MAX_PANES
+    const split = (dir, before) => () => splitWorkspace(leafId, dir, before)
+    const blocked = (dir, before) => full || !fitsWorkspace(splitLeaf(layout, leafId, dir, 'new', before))
+    const items = [
+      ...(full ? [{ header: `${MAX_PANES} panes is the most` }] : []),
+      { label: 'Split right', inline: true, icon: <ArrowRight size={14} />, hint: kb?.label('split-right'), disabled: blocked('row', false), onSelect: split('row', false) },
+      { label: 'Split down', inline: true, icon: <ArrowDown size={14} />, hint: kb?.label('split-down'), disabled: blocked('col', false), onSelect: split('col', false) },
+      { label: 'Split left', inline: true, icon: <ArrowLeft size={14} />, disabled: blocked('row', true), onSelect: split('row', true) },
+      { label: 'Split up', inline: true, icon: <ArrowUp size={14} />, disabled: blocked('col', true), onSelect: split('col', true) },
+    ]
+    const title = chats[v]?.title
+    if (isChatView(v) && title) {
+      const itemChat = chats[v]
+      items.push(
+        { divider: true },
+        chatMove.menuItem({ id: v, title, workspace: itemChat.workspace ?? null, executor: itemChat.executor ?? null }),
+        { label: 'Archive chat', icon: <Archive size={14} />, hint: kb?.label('archive'), onSelect: () => archiveFrom(leaf, v) },
+        {
+          label: 'Copy chat title',
+          icon: <Copy size={14} />,
+          onSelect: () => navigator.clipboard?.writeText(title).catch(() => {}),
+        },
+      )
+    }
+    if (paneCount(layout) > 1) {
+      items.push(
+        { divider: true },
+        { label: 'Close pane', icon: <X size={14} />, hint: kb?.label('close-pane'), onSelect: () => closePane(leafId) },
+      )
+    }
+    return items
+  }
+
+  const startBoardTask = (card) => {
+    const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
+    const leafId = primaryLeaf?.id ?? layout.focus
+    const scope = primaryLeaf ? paneScopeOf(primaryLeaf) : composerScope
+    const seed = boardStartSeed(card, {
+      harnesses: (capabilities?.harnesses ?? []).filter(pickable),
+      projects: projects ?? [],
+    })
+    if (seed.prompt) {
+      const destination = scopedComposerKey('new', scope)
+      composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), seed.prompt))
+    }
+    setPresetProject(null)
+    setSetupSeed(
+      seed.harness || seed.projectId || seed.workspace
+        ? {
+            nonce: Date.now(),
+            leafId,
+            target: machineId,
+            ...(seed.harness ? { harness: seed.harness } : {}),
+            ...(seed.projectId ? { projectId: seed.projectId } : {}),
+            ...(seed.workspace ? { workspace: seed.workspace } : {}),
+          }
+        : null,
+    )
+    if (!singlePane) focusPrimary()
+    go('new')
+  }
+
+  const launchPromptInNewChat = (prompt, { harnessId = null, model = null, botId = null, botName = null } = {}) => {
+    const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
+    const leafId = primaryLeaf?.id ?? layout.focus
+    const scope = primaryLeaf ? paneScopeOf(primaryLeaf) : composerScope
+    if (prompt) {
+      const destination = scopedComposerKey('new', scope)
+      composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), prompt))
+    }
+    const allowedApp = harnessId
+      ? (capabilities?.harnesses ?? []).filter(pickable).find((h) => h.id === harnessId)?.id ?? null
+      : null
+    setPresetProject(null)
+    setSetupSeed(
+      allowedApp || botId
+        ? {
+            nonce: Date.now(),
+            leafId,
+            target: machineId,
+            ...(allowedApp ? { harness: allowedApp } : {}),
+            ...(model ? { model } : {}),
+            ...(botId ? { botId, botName: botName ?? botId } : {}),
+          }
+        : null,
+    )
+    if (!singlePane) focusPrimary()
+    go('new')
+  }
+
+  const newChatWithSetup = (chatId) => {
+    const record = chats?.[chatId] ?? (sessions ?? []).find((s) => s.id === chatId) ?? null
+    const setup = chatSetup(record, {
+      harnesses: (capabilities?.harnesses ?? []).filter(pickable),
+      projects: projects ?? [],
+      thisDevice: machineId ?? thisDevice,
+    })
+    if (!canSeedChat(setup)) return
+    setSetupSeed({ nonce: Date.now(), ...setup, target: record?.executor ?? machineId, leafId: primaryLeafId })
+    if (!singlePane) focusPrimary()
+    go('new')
+  }
+
+  const appRequestRef = useRef(null)
+  appRequestRef.current = (kind, payload) => {
+    if (kind === 'view' && payload.id) goView(payload.id)
+    else if (kind === 'new-chat' && payload.chatId) newChatWithSetup(payload.chatId)
+    else if (kind === 'open-chat' && payload.chatId) {
+      if (payload.session) ensureChat(payload.session)
+      if (payload.draft) {
+        const targetLeaf = focused?.view !== null ? focused : leaves(layout.root).find((p) => p.view === null)
+        const scope = targetLeaf ? paneScopeOf(targetLeaf) : composerScope
+        const destination = scopedComposerKey(payload.chatId, scope)
+        composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), payload.draft))
+      }
+      openInFocus(payload.chatId)
+    }
+  }
+  useEffect(() => onAppRequest((kind, payload) => appRequestRef.current?.(kind, payload)), [])
+
+  const pluginHost = usePlugins()
+  const setPluginNavigation = pluginHost?.setNavigation
+  const pluginViewInfo = pluginHost?.viewInfo
+  const sidebarActive = popup ?? ((focused?.view ?? view) === 'new' ? null : (focused?.view ?? view))
+  useEffect(() => {
+    setPluginNavigation?.({
+      openView: (key) => openInFocus(key),
+      frontProject: () => frontProject(sidebarActive, { sessions, projects, viewInfo: pluginViewInfo }),
+      openSettings: (pluginId) => {
+        showPopup('settings', { section: 'plugins', key: settingsKey(pluginId) })
+      },
+    })
+  })
+
+  const restoreNow = (plan) => {
+    if (!fitsWorkspace(plan.layout)) {
+      setWorkspaceNotice('This layout needs more room. Enlarge the workspace first.')
+      return
+    }
+    setLayout(plan.layout)
+    if (!plan.primaryRole) return
+    if (plan.primaryRole === 'new') go('new')
+    else if (isChatView(plan.primaryRole)) openSession(plan.primaryRole)
+    else goView(plan.primaryRole)
+  }
+  const applySavedLayout = (plan) => {
+    if (!plan?.ok) return
+    if (!fitsWorkspace(plan.layout)) {
+      setWorkspaceNotice('This layout needs more room. Enlarge the workspace first.')
+      return
+    }
+    const ask = restoreConfirm(plan, layout)
+    if (ask) return setPendingRestore({ plan, ask })
+    restoreNow(plan)
+  }
+
+  const openSearch = () => setPalette(true)
+  const full = !paired
+  useShortcut('palette', openSearch)
+  useShortcut('new-chat', () => openInFocus(teamsActive ? 'team-new' : 'new'), full)
+  useShortcut(
+    'new-chat-in-project',
+    () => {
+      if (teamsActive) return openInFocus('team-new')
+      const record = focusedChatId ? (chats?.[focusedChatId] ?? (sessions ?? []).find((s) => s.id === focusedChatId)) : null
+      const setup = record ? chatSetup(record, { projects: projects ?? [], thisDevice: machineId ?? thisDevice }) : null
+      if (setup?.projectId) openProject(setup.projectId, record?.executor ?? machineId)
+      else openInFocus('new')
+    },
+    full,
+  )
+  useShortcut('cheat-sheet', () => setSheet(true), full)
+  useShortcut('view-settings', () => goView('settings'), full)
+  useShortcut('view-automations', () => goView('automations'), full)
+  useShortcut('view-plugins', () => goView('plugins'), full)
+  useShortcut('view-machines', () => goView('machines'), full)
+  useShortcut('view-account', () => goView('account'), full)
+  useShortcut('view-metrics', () => goView('metrics'), full)
+  useShortcut('toggle-sidebar', () => setSidebarOpen((v) => !v), full)
+  useShortcut(
+    'archive',
+    () => {
+      const v = focused?.view ?? view
+      if (teamSurface || !focused || !isChatView(v) || !chats[v]) return false
+      archiveFrom(focused, v)
+    },
+    full,
+  )
+  useShortcut('split-right', () => splitWorkspace(layout.focus, 'row'), !singlePane && !teamSurface)
+  useShortcut('split-down', () => splitWorkspace(layout.focus, 'col'), !singlePane && !teamSurface)
+  const focusPane = (paneIndex) => {
+    const pane = leaves(layout.root)[paneIndex]
+    if (!pane) return
+    setLayout((l) => focusLeaf(l, pane.id))
+    requestAnimationFrame(() => {
+      const element = document.querySelector(`[data-leaf-id="${pane.id}"]`)
+      const field = element?.querySelector('textarea:not(:disabled)') ?? element?.querySelector('.split-label')
+      field?.focus({ preventScroll: true })
+    })
+  }
+  useShortcut('focus-pane-1', () => focusPane(0), !singlePane)
+  useShortcut('focus-pane-2', () => focusPane(1), !singlePane)
+  useShortcut('focus-pane-3', () => focusPane(2), !singlePane)
+  useShortcut('focus-pane-4', () => focusPane(3), !singlePane)
+  useShortcut(
+    'close-pane',
+    () => {
+      if (teamSurface || !focused || paneCount(layout) < 2) return false
+      closePane(focused.id)
+    },
+    !singlePane,
+  )
+
+  const renamedTitles = Object.fromEntries(
+    Object.entries(renamed).map(([id, entry]) => [id, entry?.name ?? entry]),
+  )
+
+  const openPaneResult = (leafId, id) => {
+    const current = workspaceRef.current
+    const result = paneCompletion(current.layout, leafId, id)
+    if (result.target === 'closed') return
+    if (result.target === 'primary') openSession(id)
+    else setLayout((l) => paneCompletion(l, leafId, id).layout)
+  }
+
+  const choosePaneApp = (leafId, chatId, { seed, composerKey }) => {
+    const current = workspaceRef.current
+    const leaf = leafById(current.layout, leafId)
+    if (!leaf || (leaf.view ?? current.view) !== chatId) return
+    if (seed.target && !paired) setMachineId(seed.target)
+    const destination = leaf.view === null ? newComposerKey : scopedComposerKey('new', paneScopeOf(leaf))
+    composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), composerDrafts.read(composerKey)))
+    moveAttachments(composerKey, destination)
+    setPresetProject((cur) => (cur?.leafId === leafId ? null : cur))
+    setSetupSeed({ ...seed, leafId, nonce: Date.now() })
+    setLayout((l) => focusLeaf(setLeafView(l, leafId, 'new'), leafId))
+    if (leaf.view === null) go('new')
+  }
+
+  const pluginViews = pluginHost?.views
+  const paneLabel = (leaf) => {
+    const v = leaf.view ?? view
+    if (v === 'new') return 'New chat'
+    if (STATIC.has(v)) return v[0].toUpperCase() + v.slice(1)
+    if (isPluginView(v)) return pluginViews?.find((p) => p.key === v)?.title ?? 'Plugin'
+    return chats[v]?.title ?? 'Chat'
+  }
+
+  const primaryStaticView = () => {
+    if (view === 'plugins') return <PluginsView />
+    if (view === 'automations') {
+      return (
+        <AutomationsView
+          onOpenChat={openInFocus}
+          searchTarget={searchTarget?.view === 'automations' ? searchTarget : null}
+        />
+      )
+    }
+    if (view === 'board') {
+      return (
+        <BoardView
+          mode="cloud"
+          searchTarget={searchTarget?.view === 'board' ? searchTarget : null}
+          onOpenChat={openInFocus}
+          onStartTask={startBoardTask}
+          renamedTitles={renamedTitles}
+        />
+      )
+    }
+    if (view === 'feed') {
+      return (
+        <FeedView
+          chats={Object.values(chats)}
+          boardTasks={loadBoardState().backlog}
+          onOpenChat={(item) => item?.chatId && openInFocus(item.chatId)}
+          onOpenDiff={(item) => {
+            if (item?.chatId) {
+              openInFocus(item.chatId)
+              openChanges(item.chatId)
+            }
+          }}
+        />
+      )
+    }
+    if (view === 'bots') {
+      return (
+        <BotsView
+          searchTarget={searchTarget?.view === 'bots' ? searchTarget : null}
+          onStartChat={(bundle) =>
+            launchPromptInNewChat('', {
+              harnessId: bundle?.config?.harness_id ?? null,
+              model: bundle?.config?.model ?? null,
+              botId: bundle?.config?.id ?? null,
+              botName: bundle?.config?.name ?? bundle?.config?.handle ?? null,
+            })
+          }
+        />
+      )
+    }
+    if (view === 'skills') {
+      return <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />
+    }
+    if (view === 'issues') {
+      return (
+        <IssuesView
+          onStartChatFromIssue={(prompt) => launchPromptInNewChat(prompt)}
+          onSendToChat={(prompt) => launchPromptInNewChat(prompt)}
+        />
+      )
+    }
+    if (view === 'machines') {
+      return paired ? (
+        <WebMachinesView onPick={chooseMachine} />
+      ) : (
+        <MachinesView
+          openDevice={openDevice}
+          web
+          activeMachineId={machineId}
+          onPickMachine={chooseMachine}
+        />
+      )
+    }
+    if (view === 'account') {
+      return paired ? (
+        <WebAccountView onSignOut={onSignOut} onOpenTeams={() => go('teams')} pairedMachine={pairedMachine} />
+      ) : (
+        <AccountView
+          web
+          onOpenMachines={() => go('machines')}
+          onOpenTeams={() => go('teams')}
+          onOpenAppAccounts={() => setAccountManager(true)}
+        />
+      )
+    }
+    if (view === 'metrics') return <MetricsView web />
+    if (view === 'team-new') return <TeamNewChat directory={directory} onManage={() => go('teams')} />
+    if (view === 'teams') {
+      return <TeamsView key={cloud?.account?.id} directory={directory} email={cloud?.account?.email} onWorkspace={() => go('team-new')} signedIn />
+    }
+    if (view === 'settings') {
+      return (
+        <WebSettingsView
+          paired={paired}
+          onOpenChat={openInFocus}
+          onAddProject={addProject}
+          onBrowsePlugins={() => go('plugins')}
+          onSidebarSearchChange={setSidebarSearchMode}
+          target={settingsTarget}
+        />
+      )
+    }
+    return null
+  }
+
+  const paneContent = (leaf) => {
+    const primary = leaf.view === null
+    const paneView = leaf.view ?? view
+    const scope = paneScopeOf(leaf)
+    if (isPluginView(paneView)) return <PluginView viewKey={paneView} />
+    if (primary && STATIC.has(paneView) && paneView !== 'new') return primaryStaticView()
+    if (paneView === 'new') {
+      if (primary && machineLoading) return <LoadingStatus>Loading your computer&apos;s apps...</LoadingStatus>
+      if (primary && !machineLoading && machineError) {
+        return (
+          <div className="web-loading-error">
+            <p>{machineError}</p>
+            <button type="button" onClick={retryMachine}>Try again</button>
+          </div>
+        )
+      }
+      return (
+        <NewChat
+          mode="cloud"
+          web
+          paired={paired}
+          machinesOnly
+          composerScope={scope}
+          compact={paneCount(layout) > 1}
+          focused={leaf.id === layout.focus}
+          defaultTarget={machineId}
+          addProjectOpen={primary ? addProjectOpen : false}
+          onAddProjectDone={primary ? () => setAddProjectOpen(false) : undefined}
+          presetProject={!presetProject?.leafId || presetProject.leafId === leaf.id ? presetProject : undefined}
+          setupSeed={!setupSeed?.leafId || setupSeed.leafId === leaf.id ? setupSeed : undefined}
+          onOpen={(id) => (singlePane ? openSession(id) : openPaneResult(leaf.id, id))}
+          onOpenPlugins={paired ? null : () => goView('plugins')}
+          topRight={null}
+        />
+      )
+    }
+    const paneChat = chats[paneView]
+    return paneChat && chatLoads[paneView] === 'ready' ? (
+      <ChatView
+        key={paneChat.id}
+        chat={paneChat}
+        web
+        paired={paired}
+        focused={leaf.id === layout.focus}
+        compact={paneCount(layout) > 1}
+        composerScope={scope}
+        onOpenPlugins={paired ? null : () => goView('plugins')}
+        onRename={paired ? null : () => openRename(paneChat.id)}
+        onBack={() => (primary ? go('new') : setLayout((l) => setLeafView(l, leaf.id, 'new')))}
+        searchMessage={searchMessage?.chat === paneChat.id ? searchMessage : null}
+        onSearchMessageRevealed={clearSearchMessage}
+        onChooseApp={(selection) => choosePaneApp(leaf.id, paneChat.id, selection)}
+      />
+    ) : (
+      <LoadingStatus>
+        {chatLoads[paneView] === 'error'
+          ? 'The chat could not be reached. Retrying...'
+          : 'Loading the chat...'}
+      </LoadingStatus>
+    )
+  }
+
+  const renderPane = (leaf) => (
+    <ViewBoundary
+      key={leaf.view ?? view}
+      onNewChat={() => {
+        if (leaf.view === null) {
+          go('new')
+          return
+        }
+        setLayout((l) => focusLeaf(setLeafView(l, leaf.id, 'new'), leaf.id))
+      }}
+    >
+      {leaf.view === null && !sessionsAnswered && !teamSurface && (
+        <LoadingStatus>Connecting to your chats...</LoadingStatus>
+      )}
+      <div key={leaf.view ?? view} className="pane-switch">
+        {paneContent(leaf)}
+      </div>
+    </ViewBoundary>
+  )
+
   const sidebar = (phone || sidebarOpen) && (
-      <ComponentBoundary label="Sidebar">
-    <Sidebar
+    <ComponentBoundary label="Sidebar">
+      <Sidebar
         open={sidebarOpen}
-        active={view === 'new' ? null : view}
+        active={sidebarActive}
         mode="cloud"
         web
+        paired={paired}
+        cloudNoticeSlot={sidebarOpen && !phone && !paired ? setCloudNoticeTarget : undefined}
         offersTeams={directory.teams.length > 0}
         teamsActive={teamsActive}
         onMode={(mode) => {
@@ -172,26 +1059,42 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
         }}
         onSelect={select}
         machinesLabel={openDevices ? 'Devices' : undefined}
-        onSplit={null}
-        onAddProject={null}
+        onSplit={singlePane ? null : openBeside}
+        canSplitChat={singlePane ? null : canSplitChat}
+        onAddProject={paired ? null : addProject}
         onNewChatIn={openProject}
         onReveal={() => setSidebarOpen(true)}
         searchMode={sidebarSearchMode}
         onOpenSearch={openSearch}
         onBrowser={null}
-        onRenameChat={null}
-        renamedTitles={{}}
+        onWorkspaceLayout={singlePane ? null : openWorkspaceLayout}
+        workspaceLayoutOpen={Boolean(layoutControl)}
+        onRenameChat={paired ? null : openRename}
+        renamedTitles={renamedTitles}
       />
     </ComponentBoundary>
   )
+
+  const recentChatIds = [...new Set(history.slice().reverse().filter(isChatView))]
+
   return (
     <PhoneLayoutContext.Provider value={phone}>
       <div className="web-shell">
-        <div ref={frameRef} className={`app-frame${phone ? ' is-mobile' : ''}${phone && sidebarOpen ? ' drawer-open' : ''}`} {...drawerSwipe}>
+        <div
+          ref={frameRef}
+          className={`app-frame${phone ? ' is-mobile' : ''}${phone && sidebarOpen ? ' drawer-open' : ''}`}
+          {...drawerSwipe}
+        >
           {phone && sidebar}
           <div className="app-sheet">
-            {phone && sidebarOpen && <button className="sb-backdrop web-drawer-close" type="button"
-              aria-label="Close chat sidebar" onClick={closeDrawer} />}
+            {phone && sidebarOpen && (
+              <button
+                className="sb-backdrop web-drawer-close"
+                type="button"
+                aria-label="Close chat sidebar"
+                onClick={closeDrawer}
+              />
+            )}
             <WebTitleBar
               phone={phone}
               sidebarOpen={sidebarOpen}
@@ -201,75 +1104,210 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
               canBack={index > 0}
               canForward={index < history.length - 1}
               onNewChat={() => select('new')}
+              onSplit={!singlePane && !teamSurface && !sidebarOpen ? openWorkspaceLayout : null}
+              workspaceLayoutOpen={Boolean(layoutControl)}
             />
             <div className="app-body" inert={phone && sidebarOpen}>
               {!phone && sidebar}
-              <main className="main">
-                <ViewBoundary key={view} onNewChat={() => select('new')}>
-                  {!sessionsAnswered && !teamSurface && <LoadingStatus>Connecting to your chats...</LoadingStatus>}
-                  {view === 'new' && machineLoading && <LoadingStatus>Loading your computer's apps...</LoadingStatus>}
-                  {view === 'new' && !machineLoading && machineError && (
-                    <div className="web-loading-error"><p>{machineError}</p><button type="button" onClick={retryMachine}>Try again</button></div>
+              <main className="main" onContextMenu={onMainContextMenu}>
+                {!teamSurface && !paired && (
+                  <CloudNotices reviewTarget={sidebarOpen && !phone ? cloudNoticeTarget : null} />
+                )}
+                <div className="main-row">
+                  {workspaceNotice && (
+                    <div className="workspace-notice" role="status">
+                      {workspaceNotice}
+                      <button
+                        type="button"
+                        aria-label="Dismiss layout notice"
+                        onClick={() => setWorkspaceNotice(null)}
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
                   )}
-                  {view === 'new' && !machineLoading && !machineError && (
-                    <NewChat
-                      mode="cloud"
-                      web
-                      machinesOnly
-                      composerScope={composerScope}
-                      defaultTarget={machineId}
-                      presetProject={presetProject}
-                      setupSeed={setupSeed}
-                      onOpen={open}
-                      topRight={null}
+                  {teamSurface ? (
+                    <ViewBoundary key={view} onNewChat={() => go('team-new')}>
+                      {primaryStaticView()}
+                    </ViewBoundary>
+                  ) : (
+                    <SplitArea
+                      layout={layout}
+                      setLayout={setLayout}
+                      labelFor={paneLabel}
+                      renderPane={renderPane}
+                      onDropInPane={dropInPane}
+                      canSplit={panesCanSplit}
+                      onClosePane={closePane}
+                      layoutControl={layoutControl}
+                      onCloseLayoutControl={closeLayoutControl}
+                      onRoomChange={setWorkspaceRoom}
+                      onSaveLayout={() => setSavingLayout(true)}
+                      onRestoreLayout={applySavedLayout}
+                      currentChat={isChatView(view) ? view : null}
                     />
                   )}
-                  {view === 'machines' && (
-                    <WebMachinesView onPick={chooseMachine} />
-                  )}
-                  {view === 'account' && <WebAccountView onSignOut={onSignOut} onOpenTeams={() => go('teams')} pairedMachine={pairedMachine} />}
-                  {view === 'team-new' && <TeamNewChat directory={directory} onManage={() => go('teams')} />}
-                  {view === 'teams' && <TeamsView key={cloud?.account?.id} directory={directory} email={cloud?.account?.email} onWorkspace={() => go('team-new')} signedIn />}
-                  {view === 'settings' && <WebSettingsView onSidebarSearchChange={setSidebarSearchMode} target={settingsTarget} />}
-                  {!STATIC.has(view) &&
-                    (chats[view] && chatLoads[view] === 'ready' ? (
-                      <ChatView chat={chats[view]} web composerScope={composerScope} onBack={() => go('new')}
-                        searchMessage={searchMessage?.chat === view ? searchMessage : null}
-                        onSearchMessageRevealed={clearSearchMessage} onChooseApp={({ seed, composerKey }) => {
-                        if (seed.target) setMachineId(seed.target)
-                        setPresetProject(null)
-                        composerDrafts.write(newComposerKey, carryAppDraft(composerDrafts.read(newComposerKey), composerDrafts.read(composerKey)))
-                        moveAttachments(composerKey, newComposerKey)
-                        setSetupSeed({ ...seed, nonce: Date.now() })
-                        go('new')
-                      }} />
-                    ) : (
-                      <LoadingStatus>{chatLoads[view] === 'error' ? 'The chat could not be reached. Retrying...' : 'Loading the chat...'}</LoadingStatus>
-                    ))}
-                </ViewBoundary>
+                </div>
               </main>
             </div>
           </div>
+
+          {chatMove.modal}
+          {paneMenu && (
+            <ContextMenu
+              x={paneMenu.x}
+              y={paneMenu.y}
+              items={paneMenuItems(paneMenu.leafId)}
+              onClose={() => setPaneMenu(null)}
+            />
+          )}
+          {textMenu && (
+            <ContextMenu
+              x={textMenu.x}
+              y={textMenu.y}
+              items={textMenuItems(textMenu.el)}
+              onClose={() => setTextMenu(null)}
+            />
+          )}
+          {racing && !paired && (
+            <RaceModal
+              free={freePanes(layout)}
+              onClose={() => setRacing(false)}
+              onStarted={startRace}
+            />
+          )}
+          {savingLayout && !singlePane && (
+            <SaveLayoutModal
+              layout={layout}
+              currentView={view}
+              onClose={() => setSavingLayout(false)}
+            />
+          )}
+          {sheet && !paired && <ShortcutSheet onClose={() => setSheet(false)} />}
+          {pendingRestore && (
+            <RestoreLayoutConfirm
+              title={pendingRestore.ask.title}
+              note={pendingRestore.ask.note}
+              confirm={pendingRestore.ask.confirm}
+              cancel={pendingRestore.ask.cancel}
+              onConfirm={() => {
+                restoreNow(pendingRestore.plan)
+                setPendingRestore(null)
+              }}
+              onClose={() => setPendingRestore(null)}
+            />
+          )}
+          {renaming && !paired && (
+            <RenameChatModal
+              title={
+                chats[renaming.id]?.title ??
+                (sessions ?? []).find((s) => s.id === renaming.id)?.title ??
+                renaming.title
+              }
+              original={renaming.original}
+              synced={renaming.synced}
+              onClose={() => setRenaming(null)}
+              onRename={(next) => renameTo(renaming.id, next)}
+            />
+          )}
+          {!paired && (chats[focusedChatId] ?? chat) && (
+            <ChangesModal chat={chats[focusedChatId] ?? chat} />
+          )}
+          {accountManager && !paired && (
+            <HarnessManagerModal web onClose={() => setAccountManager(false)} />
+          )}
+          {popup && !paired && (
+            <ViewPopup
+              label={{ settings: 'Settings', metrics: 'Metrics' }[popup] ?? 'Settings'}
+              onClose={() => setPopup(null)}
+            >
+              {popup === 'settings' ? (
+                <WebSettingsView
+                  paired={false}
+                  onClose={() => setPopup(null)}
+                  target={settingsTarget}
+                  onSidebarSearchChange={setSidebarSearchMode}
+                  onAddProject={() => {
+                    setPopup(null)
+                    addProject()
+                  }}
+                  onBrowsePlugins={() => {
+                    setPopup(null)
+                    goView('plugins')
+                  }}
+                  onOpenChat={(id) => {
+                    setPopup(null)
+                    openInFocus(id)
+                  }}
+                />
+              ) : (
+                <MetricsView web />
+              )}
+            </ViewPopup>
+          )}
           {palette && (
             <CommandPalette
-              recentChatIds={[...new Set(history.slice().reverse().filter((id) => !STATIC.has(id)))]}
+              recentChatIds={recentChatIds}
               onClose={() => setPalette(false)}
               onOpenChat={(id, message) => {
                 setSearchMessage(message ? { chat: id, message } : null)
-                open(id)
+                openInFocus(id)
               }}
-              workspaceActions={false}
+              workspaceActions={!paired && !teamSurface}
               includeChats={!teamSurface}
               onOpenProject={teamSurface ? null : openProject}
-              onOpenMachine={teamSurface || pairedMachine ? null : chooseMachine}
+              onOpenMachine={
+                teamSurface || paired
+                  ? null
+                  : (id) => {
+                      setOpenDevice({ id, nonce: Date.now() })
+                      goView('machines')
+                    }
+              }
+              onRace={paired ? null : () => setRacing(true)}
+              raceFree={freePanes(layout)}
+              panes={paneCount(layout)}
+              paneCapacity={singlePane ? 1 : MAX_PANES}
+              onWorkspaceLayout={singlePane ? null : openWorkspaceLayout}
+              canRestoreLayout={canRestoreWorkspace}
+              onSaveLayout={singlePane ? null : () => setSavingLayout(true)}
+              onRestoreLayout={singlePane ? null : applySavedLayout}
+              onRenameChat={paired ? null : openRename}
+              onNewWithSetup={paired ? null : newChatWithSetup}
+              focusedChatId={focusedChatId}
               destinations={[
-                ...searchViewRows(['new', 'machines', 'account', 'settings',
-                  ...(directory.teams.length ? ['team-new', 'teams'] : [])]),
-                ...searchSettingRows({ web: true }),
+                ...searchViewRows(
+                  paired
+                    ? ['new', 'machines', 'account', 'settings']
+                    : [
+                        ...STATIC_VIEWS.filter((id) => !['team-new', 'teams'].includes(id)),
+                        ...(directory.teams.length ? ['team-new', 'teams'] : []),
+                      ],
+                  paired || teamSurface
+                    ? []
+                    : pluginHost?.viewsFor(frontProject(sidebarActive, { sessions, projects, viewInfo: pluginViewInfo })),
+                ),
+                ...searchSettingRows({
+                  web: true,
+                  paired,
+                  archived: paired || teamSurface ? [] : archivedSessions(sessions, archived),
+                  chats,
+                  plugins: paired
+                    ? []
+                    : pluginHost?.settingsPlugins?.map(({ plugin, name, ui }) => ({
+                        id: plugin.id,
+                        name,
+                        settings: ui.settings,
+                      })),
+                }),
+                ...(!paired ? searchWorkspaceRows({ ...searchWorkspace, rules: automations }) : []),
               ]}
-              onOpenDestination={({ view: next, setting }) => {
-                setSettingsTarget(setting ? { ...setting } : null)
-                select(setting ? 'settings' : next)
+              onOpenDestination={({ view: next, setting, record }) => {
+                if (setting) showPopup('settings', setting)
+                else if (next) {
+                  setSearchTarget(record ? { view: next, record } : null)
+                  goView(next === 'new' && teamsActive ? 'team-new' : next)
+                }
               }}
             />
           )}
@@ -279,7 +1317,16 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
   )
 }
 
-export default function WebShell({ machine, peer, tokens, target, onSignOut, paired = false, composerScope = null, openDevices }) {
+export default function WebShell({
+  machine,
+  peer,
+  tokens,
+  target,
+  onSignOut,
+  paired = false,
+  composerScope = null,
+  openDevices,
+}) {
   return (
     <WebConsoleProvider
       peer={peer}
@@ -290,7 +1337,16 @@ export default function WebShell({ machine, peer, tokens, target, onSignOut, pai
       onSignOut={onSignOut}
     >
       <KeyboardProvider>
-        <Shell onSignOut={onSignOut} target={target} composerScope={composerScope} pairedMachine={paired ? machine : null} openDevices={openDevices} />
+        <PluginProvider>
+          <Shell
+            onSignOut={onSignOut}
+            target={target}
+            composerScope={composerScope}
+            pairedMachine={paired ? machine : null}
+            openDevices={openDevices}
+          />
+          <LeadWorkersModal />
+        </PluginProvider>
       </KeyboardProvider>
     </WebConsoleProvider>
   )

@@ -20,7 +20,7 @@ function seen(device) {
   return `Offline · last seen ${when.toLocaleString()}`
 }
 
-export default function MachineModal({ device, onClose }) {
+export default function MachineModal({ device, web = false, activeMachineId = null, onPickMachine = null, onClose }) {
   useBack(true, onClose)
   const panelRef = useRef(null)
   useDialog(panelRef, onClose)
@@ -30,7 +30,9 @@ export default function MachineModal({ device, onClose }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const isMe = device.id === thisDevice
-  const canManageApps = !isPhone(device) && (isMe || device.kind === 'machine')
+  const isWeb = device.kind === 'web' || device.platform === 'web'
+  const isActive = Boolean(activeMachineId && device.id === activeMachineId)
+  const canManageApps = !isPhone(device) && !isWeb && (isMe || device.kind === 'machine')
   // Leaving Cloud here deletes all synced copies, even those that run elsewhere.
   // Removing another device only concerns that device's chats.
   let affectedChats = 0
@@ -82,6 +84,27 @@ export default function MachineModal({ device, onClose }) {
           </p>
         )}
 
+        {onPickMachine && device.kind === 'machine' && (
+          <div className="dv-label-row">
+            <span>Workspace machine</span>
+            {isActive ? (
+              <span className="dv-modal-hint">Active in this console</span>
+            ) : (
+              <button
+                type="button"
+                className="dv-act primary"
+                disabled={!device.online}
+                onClick={() => {
+                  onPickMachine(device.id)
+                  onClose()
+                }}
+              >
+                Use this machine
+              </button>
+            )}
+          </div>
+        )}
+
         {canManageApps && (
           <div className="dv-label-row">
             <span>Apps</span>
@@ -92,7 +115,7 @@ export default function MachineModal({ device, onClose }) {
         {error && <p className="dv-error">{error}</p>}
 
         <div className="dv-actions">
-          {canChangeKind && !isMe && !isPhone(device) && (
+          {canChangeKind && !isMe && !isPhone(device) && !isWeb && (
             <button
               className={`dv-act${device.kind === 'machine' ? '' : ' primary'}`}
               disabled={busy}
@@ -153,6 +176,7 @@ export default function MachineModal({ device, onClose }) {
       {managingApps && (
         <HarnessManagerModal
           initialDeviceId={isMe ? null : device.id}
+          web={web}
           onClose={() => setManagingApps(false)}
           stacked
         />

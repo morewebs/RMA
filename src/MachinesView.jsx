@@ -29,7 +29,7 @@ function HostDiagram() {
   )
 }
 
-function DeviceRow({ device, isSelf, privacy, onOpen }) {
+function DeviceRow({ device, isSelf, isActiveMachine, privacy, onOpen }) {
   const name = text(device.name) || 'Unnamed device'
   const Icon = isPhone(device) ? DeviceMobile : device.kind === 'machine' ? HardDrives : Desktop
   const platform = platformLabel(text(device.platform)) || 'Unknown platform'
@@ -49,6 +49,7 @@ function DeviceRow({ device, isSelf, privacy, onOpen }) {
           <span className="machines-name">
             <span className="pv">{name}</span>
             {isSelf && <span className="machines-self-label">{selfLabel(device)}</span>}
+            {isActiveMachine && <span className="machines-self-label">Active</span>}
           </span>
           <span className="machines-kind">{kindLabel(device)}</span>
         </span>
@@ -69,7 +70,7 @@ function DeviceRow({ device, isSelf, privacy, onOpen }) {
   )
 }
 
-export default function MachinesView({ openDevice = null }) {
+export default function MachinesView({ openDevice = null, web = false, activeMachineId = null, onPickMachine = null }) {
   const privacy = usePrivacyMode()
   const { devices, devicesAnswered, thisDevice, cloud, setDeviceKind } = useConsole()
   const [adding, setAdding] = useState(false)
@@ -125,8 +126,8 @@ export default function MachinesView({ openDevice = null }) {
             Add a machine
           </button>
         </header>
-        {/* A phone runs no chats, so it is never offered as a machine. */}
-        {me && me.created_via !== 'enrollment' && !isPhone(me) && (
+        {/* A phone or browser runs no chats, so it is never offered as a machine. */}
+        {me && me.created_via !== 'enrollment' && !isPhone(me) && me.kind !== 'web' && me.platform !== 'web' && !web && (
           <section className={`machines-host${hosting ? ' is-hosting' : ''}`} aria-labelledby="machines-host-title">
             <div className="machines-host-copy">
               <div className="machines-host-heading">
@@ -187,6 +188,7 @@ export default function MachinesView({ openDevice = null }) {
                     key={device.id}
                     device={device}
                     isSelf={device.id === thisDevice}
+                    isActiveMachine={Boolean(activeMachineId && device.id === activeMachineId)}
                     privacy={privacy}
                     onOpen={() => setOpenId(device.id)}
                   />
@@ -200,7 +202,15 @@ export default function MachinesView({ openDevice = null }) {
         </section>
       </div>
       {adding && <AddMachineModal onClose={() => setAdding(false)} />}
-      {open && <MachineModal device={open} onClose={() => setOpenId(null)} />}
+      {open && (
+        <MachineModal
+          device={open}
+          web={web}
+          activeMachineId={activeMachineId}
+          onPickMachine={onPickMachine}
+          onClose={() => setOpenId(null)}
+        />
+      )}
     </div>
   )
 }

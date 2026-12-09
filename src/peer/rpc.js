@@ -72,9 +72,10 @@ export class RpcError extends Error {
  * opened. A call resolves with the answer's header and body bytes.
  */
 export class Rpc {
-  constructor({ send, timeoutMs = 20_000 }) {
+  constructor({ send, timeoutMs = 20_000, onNote = null }) {
     this.send = send
     this.timeoutMs = timeoutMs
+    this.onNote = onNote
     this.streams = new Map()
     this.next = 1
   }
@@ -96,22 +97,26 @@ export class Rpc {
    * body}` with the body as bytes. Rejects on a timeout, on the caller's
    * AbortSignal (a RESET goes out), or when the far side answers a reset.
    */
-  call(method, path, body = null, { signal = null, timeoutMs = this.timeoutMs } = {}) {
+  call(method, path, body = null, { signal = null, timeoutMs = undefined, contentType = null } = {}) {
     const bytes =
       body == null ? new Uint8Array(0) : typeof body === 'string' ? encoder.encode(body) : body
     if (bytes.length > MAX_REQUEST) {
       return Promise.reject(new RpcError('this request is too large to send over the link'))
     }
     const stream = this.nextStream()
+    // When the caller passes an AbortSignal without an explicit RPC timeout,
+    // let the caller's own deadline (e.g. DaemonApi's 120s/330s/601s budgets)
+    // govern the call instead of prematurely aborting at 20s.
+    const effectiveTimeout = timeoutMs !== undefined ? timeoutMs : signal ? 0 : this.timeoutMs
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
         reject(new RpcError('the call was aborted'))
         return
       }
-      const timer = timeoutMs
+      const timer = effectiveTimeout
         ? setTimeout(() => {
             this.abort(stream, 'the far side did not answer in time')
-          }, timeoutMs)
+          }, effectiveTimeout)
         : null
       const entry = {
         kind: 'request',
@@ -130,11 +135,22 @@ export class Rpc {
         JSON.stringify({
           method,
           path,
-          ...(body == null ? {} : { content_type: 'application/json' }),
+          ...(body == null ? {} : { content_type: contentType ?? 'application/json' }),
         }),
       )
-      for (const one of frames(OPEN, stream, header, bytes)) this.send(one)
+      try {
+        for (const one of frames(OPEN, stream, header, bytes)) this.send(one)
+      } catch (err) {
+        this.settle(stream, entry, err instanceof Error ? err : new RpcError(String(err)))
+      }
     })
+  }
+
+  /** Rejects every in-flight stream locally (e.g. when the relay drops). */
+  abortAll(why = 'the link closed') {
+    for (const [stream, entry] of [...this.streams]) {
+      this.settle(stream, entry, new RpcError(why))
+    }
   }
 
   /** Gives up on a stream and tells the far side to do the same. */
@@ -142,7 +158,11 @@ export class Rpc {
     const entry = this.streams.get(stream)
     if (!entry) return
     this.settle(stream, entry, new RpcError(why))
-    this.send(frame(RESET, stream, encoder.encode(JSON.stringify({ error: why }))))
+    try {
+      this.send(frame(RESET, stream, encoder.encode(JSON.stringify({ error: why }))))
+    } catch {
+      /* the socket may already be closed */
+    }
   }
 
   settle(stream, entry, error, answer) {
@@ -158,6 +178,13 @@ export class Rpc {
     const parsed = parse(frameBytes)
     if (!parsed) return
     const [kind, stream, body] = parsed
+    if (kind === NOTE) {
+      if (typeof this.onNote === 'function') {
+        const note = safeJson(body)
+        if (note) this.onNote(note)
+      }
+      return
+    }
     const entry = this.streams.get(stream)
     if (!entry) return
     if (kind === RESET) {
@@ -227,6 +254,12 @@ export function fetchShaped(rpc, base = 'http://daemon') {
 /** One answer in the shape `fetch` gives, for a `call` that already ran. */
 export function shaped(answer) {
   const text = () => Promise.resolve(new TextDecoder().decode(answer.body))
+  const arrayBuffer = () =>
+    Promise.resolve(
+      answer.body.byteOffset === 0 && answer.body.byteLength === answer.body.buffer.byteLength
+        ? answer.body.buffer.slice(0)
+        : answer.body.slice().buffer,
+    )
   return {
     ok: answer.status >= 200 && answer.status < 300,
     status: answer.status,
@@ -235,6 +268,7 @@ export function shaped(answer) {
     },
     text,
     json: () => text().then((value) => JSON.parse(value)),
+    arrayBuffer,
     // A picture: the API client's blob(sha) reads it, typed by the answer.
     blob: () => Promise.resolve(new Blob([answer.body], { type: answer.contentType ?? '' })),
   }

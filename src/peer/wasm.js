@@ -47,6 +47,7 @@ export async function loadWasm(source) {
 function wrap(instance) {
   const e = instance.exports
   const mem = () => new Uint8Array(e.memory.buffer)
+  const encoder = new TextEncoder()
   const api = {
     alloc: (len) => e.wp_alloc(len) >>> 0,
     free: (ptr, len) => e.wp_free(ptr, len),
@@ -56,8 +57,19 @@ function wrap(instance) {
     /** Writes bytes into linear memory and answers the pointer. */
     put(bytes) {
       const ptr = api.alloc(bytes.length)
-      mem().set(bytes, ptr)
+      if (bytes.length > 0) mem().set(bytes, ptr)
       return ptr
+    },
+    /** Allocates temporary input buffers and always frees them after the call. */
+    withBufs(list, fn) {
+      const allocs = list.map((bytes) => [api.put(bytes), bytes.length])
+      try {
+        return fn(...allocs.map(([ptr]) => ptr))
+      } finally {
+        for (const [ptr, len] of allocs) {
+          if (ptr) api.free(ptr, len)
+        }
+      }
     },
     /** Copies a returned buffer out of linear memory before the next call. */
     take(ptr) {
@@ -69,48 +81,38 @@ function wrap(instance) {
       return api.take(e.wp_pubkey(handle))
     },
     newPeer(privateKey) {
-      return e.wp_new(api.put(privateKey)) >>> 0
+      return api.withBufs([privateKey], (privPtr) => e.wp_new(privPtr) >>> 0)
     },
     initiate(handle, peerPublic, account, selfId, peerId) {
-      return checked(api,
-        e.wp_initiate(
-          handle,
-          api.put(peerPublic),
-          api.put(new TextEncoder().encode(account)),
-          account.length,
-          api.put(selfId),
-          api.put(peerId),
-        ),
+      const accountBytes = encoder.encode(account)
+      return api.withBufs([peerPublic, accountBytes, selfId, peerId], (pubPtr, acctPtr, selfPtr, peerPtr) =>
+        checked(api, e.wp_initiate(handle, pubPtr, acctPtr, accountBytes.length, selfPtr, peerPtr)),
       )
     },
     respond(handle, peerPublic, account, selfId, peerId, hs1) {
-      return checked(api,
-        e.wp_respond(
-          handle,
-          api.put(peerPublic),
-          api.put(new TextEncoder().encode(account)),
-          account.length,
-          api.put(selfId),
-          api.put(peerId),
-          api.put(hs1),
-          hs1.length,
-        ),
+      const accountBytes = encoder.encode(account)
+      return api.withBufs([peerPublic, accountBytes, selfId, peerId, hs1], (pubPtr, acctPtr, selfPtr, peerPtr, hs1Ptr) =>
+        checked(api, e.wp_respond(handle, pubPtr, acctPtr, accountBytes.length, selfPtr, peerPtr, hs1Ptr, hs1.length)),
       )
     },
     complete(handle, hs2) {
-      return e.wp_complete(handle, api.put(hs2), hs2.length) === 0
+      return api.withBufs([hs2], (hs2Ptr) => e.wp_complete(handle, hs2Ptr, hs2.length) === 0)
     },
     seal(handle, bytes) {
-      const ptr = e.wp_seal(handle, api.put(bytes), bytes.length)
-      if (!ptr && api.error() !== 0) throw new Error(api.errorText())
-      return api.take(ptr)
+      return api.withBufs([bytes], (ptrIn) => {
+        const ptr = e.wp_seal(handle, ptrIn, bytes.length)
+        if (!ptr && api.error() !== 0) throw new Error(api.errorText())
+        return api.take(ptr)
+      })
     },
     /** Opens one relay payload. Throws rather than answering empty. */
     open(handle, frame) {
-      const ptr = e.wp_open(handle, api.put(frame), frame.length)
-      if (api.error() !== 0) throw new Error(api.errorText())
-      if (!ptr) throw new Error('the frame opened to nothing')
-      return api.take(ptr)
+      return api.withBufs([frame], (ptrIn) => {
+        const ptr = e.wp_open(handle, ptrIn, frame.length)
+        if (api.error() !== 0) throw new Error(api.errorText())
+        if (!ptr) throw new Error('the frame opened to nothing')
+        return api.take(ptr)
+      })
     },
   }
   return api

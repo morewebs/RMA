@@ -42,39 +42,76 @@ export function openRelay({ api, credential }) {
  * injectable so a test can wire two peers to each other without a network.
  */
 export class WebPeer {
-  constructor({ api, wasm, handle, deviceId, accountId, credential, events = () => {}, openSocket = openRelay }) {
+  constructor({ api, wasm, handle, privateKey = null, deviceId, accountId, credential, events = () => {}, openSocket = openRelay }) {
     this.api = api
     this.wasm = wasm
     this.handle = handle
+    this.privateKey = privateKey ? Uint8Array.from(privateKey) : null
     this.deviceId = deviceId
     this.accountId = accountId
     this.credential = credential
     this.events = events
     this.openSocket = openSocket
     this.peers = new Map() // device id text -> public key bytes
+    this.peerHandles = new Map() // device id text -> dedicated wasm handle
     this.links = new Map() // device id text -> 'up'
     this.rpc = new Map() // device id text -> Rpc
     this.waiting = new Map() // device id text -> { resolve, reject, timer }
     this.socket = null
+    this.connecting = null
+    this.explicitClose = false
+    this.revoked = false
     // Devices this side is mid-handshake with: one attempt per peer at a time,
     // because a second one throws away the handshake the first is waiting for.
     this.linking = new Set()
   }
 
+  /** Each remote peer gets its own WASM link handle when privateKey is present,
+   *  preventing concurrent handshakes across machines from clobbering one link. */
+  handleFor(peer) {
+    if (!this.privateKey) return this.handle
+    let handle = this.peerHandles.get(peer)
+    if (!handle) {
+      handle = this.wasm.newPeer(this.privateKey)
+      if (!handle) throw new Error('this browser\'s device key is not a usable key')
+      this.peerHandles.set(peer, handle)
+    }
+    return handle
+  }
+
   /** Opens the socket and starts answering its control frames. */
   connect() {
-    return new Promise((resolve, reject) => {
+    if (this.socket && this.socket.readyState === 1) return Promise.resolve()
+    if (this.connecting) return this.connecting
+    this.explicitClose = false
+    let pending = null
+    const promise = new Promise((resolve, reject) => {
+      let settled = false
+      const done = (err) => {
+        if (settled) return
+        settled = true
+        if (pending && this.connecting === pending) this.connecting = null
+        if (err) reject(err)
+        else resolve()
+      }
       const socket = this.openSocket({ api: this.api, credential: this.credential })
       this.socket = socket
-      socket.onerror = () => reject(new Error('the relay socket failed'))
+      socket.onerror = () => done(new Error('the relay socket failed'))
       socket.onclose = (event) => {
+        if (this.socket === socket) this.socket = null
+        done(new Error('the relay closed'))
         this.closed(event)
       }
       // A test transport may already be open; the real one is not.
-      if (typeof socket.readyState === 'number' && socket.readyState === 1) resolve()
-      else socket.onopen = () => resolve()
+      if (typeof socket.readyState === 'number' && socket.readyState === 1) done(null)
+      else socket.onopen = () => done(null)
       socket.onmessage = (event) => this.onMessage(event.data)
     })
+    if (!this.socket || this.socket.readyState !== 1) {
+      pending = promise
+      this.connecting = promise
+    }
+    return promise
   }
 
   /** The socket went away: nothing can be answered on it any more. */
@@ -82,6 +119,10 @@ export class WebPeer {
     this.links.clear()
     this.linking.clear()
     for (const peer of [...this.waiting.keys()]) this.refuse(peer, new Error('the relay closed'))
+    for (const rpc of this.rpc.values()) {
+      if (typeof rpc.abortAll === 'function') rpc.abortAll('the relay closed')
+    }
+    if (event.code === CLOSE_REVOKED) this.revoked = true
     this.events({ type: 'closed', code: event.code ?? 0, reason: event.reason ?? '' })
   }
 
@@ -117,6 +158,7 @@ export class WebPeer {
         this.events({ type: 'devices_changed' })
         break
       case 'revoked':
+        this.revoked = true
         this.events({ type: 'revoked' })
         break
       case 'undeliverable':
@@ -142,7 +184,7 @@ export class WebPeer {
       if (!key) return
       let hs2
       try {
-        hs2 = this.wasm.respond(this.handle, key, this.accountId, idBytes(this.deviceId), idBytes(from), payload)
+        hs2 = this.wasm.respond(this.handleFor(from), key, this.accountId, idBytes(this.deviceId), idBytes(from), payload)
       } catch {
         return
       }
@@ -153,7 +195,7 @@ export class WebPeer {
     if (kind === HS2) {
       let up = false
       try {
-        up = this.wasm.complete(this.handle, payload)
+        up = this.wasm.complete(this.handleFor(from), payload)
       } catch {
         up = false
       }
@@ -173,7 +215,7 @@ export class WebPeer {
     // place the socket opens anything.
     let opened
     try {
-      opened = this.wasm.open(this.handle, payload)
+      opened = this.wasm.open(this.handleFor(from), payload)
     } catch {
       // A frame this link cannot open is dropped, not answered: the peer will
       // retry or re-handshake, and the relay is blind either way.
@@ -204,15 +246,22 @@ export class WebPeer {
 
   /** One relay frame with its payload sealed by the link. */
   sendSealed(to, plaintext) {
-    this.send(to, this.wasm.seal(this.handle, plaintext))
+    this.send(to, this.wasm.seal(this.handleFor(to), plaintext))
   }
 
   /** Registers the account's other devices' public keys, as the registry
    *  answered them. */
   knowDevices(devices) {
     for (const device of devices) {
-      if (device.id === this.deviceId) continue
-      this.peers.set(device.id, base64urlToBytes(device.noise_pubkey ?? ''))
+      if (device.id === this.deviceId || !device.noise_pubkey) continue
+      const next = base64urlToBytes(device.noise_pubkey)
+      const prev = this.peers.get(device.id)
+      const changed = !prev || prev.length !== next.length || prev.some((byte, idx) => byte !== next[idx])
+      this.peers.set(device.id, next)
+      if (changed) {
+        this.links.delete(device.id)
+        this.linking.delete(device.id)
+      }
     }
   }
 
@@ -224,7 +273,7 @@ export class WebPeer {
     this.linking.add(peer)
     if (this.before(peer)) {
       try {
-        this.send(peer, this.wasm.initiate(this.handle, key, this.accountId, idBytes(this.deviceId), idBytes(peer)))
+        this.send(peer, this.wasm.initiate(this.handleFor(peer), key, this.accountId, idBytes(this.deviceId), idBytes(peer)))
       } catch (error) {
         this.linking.delete(peer)
         throw error
@@ -248,8 +297,13 @@ export class WebPeer {
   }
 
   /** Resolves once the link to `peer` is up, starting one if there is none. */
-  linkTo(peer, timeoutMs = LINK_TIMEOUT_MS) {
-    if (this.links.get(peer) === 'up') return Promise.resolve()
+  async linkTo(peer, timeoutMs = LINK_TIMEOUT_MS) {
+    if (this.revoked) throw new Error('this device was removed from the account')
+    if (!this.socket || this.socket.readyState !== 1) {
+      if (this.explicitClose) throw new Error('the relay socket is not open')
+      await this.connect()
+    }
+    if (this.links.get(peer) === 'up') return
     const pending = this.waiting.get(peer)
     if (pending) return pending.promise
     let resolve, reject
@@ -307,14 +361,23 @@ export class WebPeer {
     return async (url, init = {}) => {
       const parsed = new URL(url, 'http://daemon')
       const method = (init.method ?? 'GET').toUpperCase()
+      const headers = init.headers
+      const contentType =
+        headers && typeof headers.get === 'function'
+          ? headers.get('content-type')
+          : headers && typeof headers === 'object'
+            ? headers['Content-Type'] ?? headers['content-type'] ?? null
+            : null
       const answer = await this.call(peer, method, `${parsed.pathname}${parsed.search}`, init.body ?? null, {
         signal: init.signal ?? null,
+        contentType,
       })
       return shaped(answer)
     }
   }
 
   close() {
+    this.explicitClose = true
     this.socket?.close()
     this.socket = null
   }

@@ -83,6 +83,7 @@ export async function createWebPeer({ api, token, wasmUrl, name = 'Web console',
     api,
     wasm,
     handle,
+    privateKey: device.privateKey,
     deviceId: device.deviceId,
     accountId: device.accountId,
     credential: device.credential,
@@ -93,6 +94,7 @@ export async function createWebPeer({ api, token, wasmUrl, name = 'Web console',
   return {
     peer,
     device,
+    knowDevices: (devices) => peer.knowDevices(devices),
     /** A `fetch` that routes the console's daemon calls to one machine. */
     fetchFor: (machineId) => peer.fetchTo(machineId),
     /** Forget this browser's device; the registry entry stays until revoked. */

@@ -43,7 +43,7 @@ function MobileShortcut({ devices, open, onClick }) {
 }
 
 export default function SidebarFooter({
-  active, web, teamsActive, devices, onSelect, onWorkspaceLayout, workspaceLayoutOpen,
+  active, web, paired = false, teamsActive, devices, onSelect, onWorkspaceLayout, workspaceLayoutOpen,
 }) {
   return (
     <footer className="sb-foot">
@@ -58,18 +58,18 @@ export default function SidebarFooter({
         />
         <div className="sb-foot-tools">
           {!web && !teamsActive && (
-            <>
-              <MobileShortcut devices={devices} open={active === 'mobile'} onClick={() => onSelect('mobile')} />
-              <Shortcut
-                icon={ChartLineUp}
-                label="Metrics"
-                aria-haspopup="dialog"
-                aria-expanded={active === 'metrics'}
-                onClick={() => onSelect('metrics')}
-              />
-            </>
+            <MobileShortcut devices={devices} open={active === 'mobile'} onClick={() => onSelect('mobile')} />
           )}
-          {!teamsActive && !isMobile && onWorkspaceLayout && (
+          {!paired && !teamsActive && (
+            <Shortcut
+              icon={ChartLineUp}
+              label="Metrics"
+              aria-haspopup="dialog"
+              aria-expanded={active === 'metrics'}
+              onClick={() => onSelect('metrics')}
+            />
+          )}
+          {!teamsActive && !paired && !isMobile && onWorkspaceLayout && (
             <Shortcut
               icon={SquaresFour}
               label="Workspace layout"
@@ -82,9 +82,9 @@ export default function SidebarFooter({
           <Shortcut
             icon={Gear}
             label="Settings"
-            aria-current={web && active === 'settings' ? 'page' : undefined}
-            aria-haspopup={web ? undefined : 'dialog'}
-            aria-expanded={web ? undefined : active === 'settings'}
+            aria-current={paired && active === 'settings' ? 'page' : undefined}
+            aria-haspopup={paired ? undefined : 'dialog'}
+            aria-expanded={paired ? undefined : active === 'settings'}
             onClick={() => onSelect('settings')}
           />
         </div>

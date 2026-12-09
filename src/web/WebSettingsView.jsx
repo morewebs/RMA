@@ -1,10 +1,14 @@
-// Settings: the web console's own look, stored in this browser. There is no
-// daemon to configure here; appearance is the whole sheet.
+// Settings for the web console. Signed-in Account sessions get the full
+// desktop SettingsView against the selected machine; QR-paired guest sessions
+// get the compact browser-only Appearance sheet.
 
 import { useEffect, useRef, useState } from 'react'
+import SettingsView from '../SettingsView.jsx'
 import Toggle from '../Toggle.jsx'
 import SidebarSearchSetting from '../SidebarSearchSetting.jsx'
 import WebPushSection from './WebPushSection.jsx'
+import { useConsole } from '../state/console.jsx'
+import { browserDeviceName } from './peer.js'
 import {
   applyDensity,
   applyPrivacyMode,
@@ -15,7 +19,85 @@ import {
 import '../devices.css'
 import '../panels.css'
 
-export default function WebSettingsView({ onSidebarSearchChange, target }) {
+const VAPID_PUBLIC_KEY = (import.meta.env?.VITE_VAPID_PUBLIC_KEY ?? '').trim()
+
+function ConnectedWebPushSection() {
+  const { api, cloud } = useConsole()
+  const subIdRef = useRef(null)
+  const [initialEnabled, setInitialEnabled] = useState(false)
+
+  useEffect(() => {
+    if (!VAPID_PUBLIC_KEY || !api?.ready) return undefined
+    let active = true
+    api.call('GET', '/push/subscriptions')
+      .then((res) => {
+        if (!active) return
+        const rows = Array.isArray(res?.subscriptions) ? res.subscriptions : []
+        const mine = rows.find((item) => item?.platform === 'web_push')
+        if (mine?.id) {
+          subIdRef.current = mine.id
+          setInitialEnabled(true)
+        }
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [api])
+
+  if (!VAPID_PUBLIC_KEY || !api?.ready) return null
+
+  return (
+    <WebPushSection
+      vapidPublicKey={VAPID_PUBLIC_KEY}
+      deviceLabel={cloud?.device?.name || browserDeviceName()}
+      initialEnabled={initialEnabled}
+      onSubscribe={async (payload) => {
+        const res = await api.call('POST', '/push/subscribe', payload)
+        if (res?.subscription?.id) subIdRef.current = res.subscription.id
+      }}
+      onUnsubscribe={async () => {
+        if (subIdRef.current) {
+          await api.call('DELETE', `/push/subscriptions/${encodeURIComponent(subIdRef.current)}`).catch(() => {})
+          subIdRef.current = null
+        }
+      }}
+      onSendTest={() => api.call('POST', '/push/test')}
+    />
+  )
+}
+
+export default function WebSettingsView({
+  paired = false,
+  onClose = null,
+  onOpenChat = null,
+  onAddProject = null,
+  onBrowsePlugins = null,
+  onSidebarSearchChange,
+  target = null,
+}) {
+  if (!paired) {
+    return (
+      <SettingsView
+        web
+        onClose={onClose}
+        onOpenChat={onOpenChat}
+        onAddProject={onAddProject}
+        onBrowsePlugins={onBrowsePlugins}
+        onSidebarSearchChange={onSidebarSearchChange}
+        target={target}
+        extraAppearance={<ConnectedWebPushSection />}
+      />
+    )
+  }
+
+  return (
+    <PairedWebSettingsView
+      onSidebarSearchChange={onSidebarSearchChange}
+      target={target}
+    />
+  )
+}
+
+function PairedWebSettingsView({ onSidebarSearchChange, target }) {
   const [prefs, setPrefs] = useState(loadPrefs)
   const [saveError, setSaveError] = useState(false)
   const panelRef = useRef(null)
@@ -95,7 +177,6 @@ export default function WebSettingsView({ onSidebarSearchChange, target }) {
         </div>
       </div>
       {saveError && <p className="pn-error" role="status">The console could not save that setting, so it is unchanged.</p>}
-      <WebPushSection />
     </div>
   )
 }

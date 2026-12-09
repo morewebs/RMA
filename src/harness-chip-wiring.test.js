@@ -19,7 +19,7 @@ test('App selection opens a working picker and management is an explicit action'
   assert.match(view, /onChooseApp\(\{ seed, composerKey \}\)/)
   assert.match(view, /onSelect: togglePicker\('harness'\)/, 'compact options use the same selector')
   assert.match(view, /setManagingHarnesses\(true\)[^\n]*>Manage apps…<\/button>/)
-  assert.match(view, /\{managingHarnesses && !web && createPortal\(/)
+  assert.match(view, /\{managingHarnesses && !paired && createPortal\(/)
   assert.match(view, /<HarnessManagerModal/)
 })
 

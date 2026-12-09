@@ -56,13 +56,13 @@ export function searchViewRows(ids, pluginViews = []) {
   ]
 }
 
-const WEB_SETTINGS = new Set(['appearance', 'appearance-density', 'appearance-motion', 'appearance-privacy', 'appearance-sidebar-search'])
+const PAIRED_WEB_SETTINGS = new Set(['appearance', 'appearance-density', 'appearance-motion', 'appearance-privacy', 'appearance-sidebar-search'])
 
-export function searchSettingRows({ mobile = false, web = false, browser = false, archived, chats, plugins } = {}) {
-  const sections = new Set(visibleSections(mobile).map(({ id }) => id))
+export function searchSettingRows({ mobile = false, web = false, paired = false, browser = false, archived, chats, plugins } = {}) {
+  const sections = new Set(visibleSections(mobile, { web }).map(({ id }) => id))
   return [...SETTINGS_ENTRIES, ...dynamicEntries({ archived, chats, plugins })]
-    .filter(({ key, section }) => web
-      ? WEB_SETTINGS.has(key)
+    .filter(({ key, section }) => paired
+      ? PAIRED_WEB_SETTINGS.has(key)
       : sections.has(section) && (browser || (section !== 'browser' && !key.startsWith('keyboard-browser-'))))
     .map(({ key, section, label, detail, terms }) => ({
       key: `setting:${key}`,

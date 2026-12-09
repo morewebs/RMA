@@ -396,12 +396,14 @@ const attr = (value) => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quo
 // The page a plugin frame boots from: the policy above, then the bridge,
 // which asks the console for the plugin's own page and builds it. It names
 // nothing of the console's but its origin - no token, no daemon address.
-export function frameDocument(consoleOrigin) {
+// `basePath` lets the web console at `/app/` resolve `/app/plugin-bridge.js`.
+export function frameDocument(consoleOrigin, basePath = '/') {
+  const base = String(basePath || '/').replace(/\/+$/, '')
   return (
     '<!doctype html><html><head><meta charset="utf-8">' +
     `<meta http-equiv="Content-Security-Policy" content="${attr(frameCsp(consoleOrigin))}">` +
     '<meta name="referrer" content="no-referrer">' +
-    `<script src="${attr(consoleOrigin)}/plugin-bridge.js"></script>` +
+    `<script src="${attr(consoleOrigin)}${attr(base)}/plugin-bridge.js"></script>` +
     '</head><body></body></html>'
   )
 }

@@ -94,7 +94,6 @@ export function KeyboardProvider({ children }) {
   const source = useCallback((kind) => live(sources.current, kind)?.() ?? null, [live])
 
   useEffect(() => {
-    if (isMobile) return
     const onKey = (e) => {
       if (capturing.current || e.defaultPrevented) return
       const combo = comboFromEvent(e, isMac)
@@ -183,7 +182,7 @@ function useRegistration(kind, id, fn, enabled) {
   const stable = useRef(registerFn)
   stable.current = registerFn
   useEffect(() => {
-    if (isMobile || !stable.current) return
+    if (!stable.current) return
     return stable.current(id, { fn: fnRef, enabled: enabledRef })
   }, [id])
 }

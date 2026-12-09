@@ -7,11 +7,11 @@ import { list, text } from './shape.js'
 import CloudStateRow from './CloudStateRow.jsx'
 import './account.css'
 
-export default function AccountView({ onOpenMachines, onOpenTeams, onOpenAppAccounts }) {
+export default function AccountView({ web = false, onOpenMachines, onOpenTeams, onOpenAppAccounts }) {
   const { cloud, connection, devices, devicesAnswered, thisDevice } = useConsole()
   const id = useId()
   const inCloud = signedIn(cloud)
-  const one = isMobile ? 'phone' : 'computer'
+  const one = web ? 'browser' : isMobile ? 'phone' : 'computer'
   const DeviceIcon = isMobile ? DeviceMobile : Desktop
   const registered = list(devices).filter((device) => device?.id)
   // The registry knows the version; Cloud also knows this device before the

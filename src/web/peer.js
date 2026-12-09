@@ -56,6 +56,9 @@ function adapt(mod) {
       if (!session) return () => Promise.reject(new Error('the link is not open yet'))
       return session.fetchFor(machineId)
     },
+    knowDevices(devices) {
+      session?.knowDevices?.(devices)
+    },
     close() {
       session?.close()
       session = null

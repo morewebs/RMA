@@ -180,6 +180,8 @@ test('a message counts only from a frame the host made, with the opaque origin',
 test("a frame's page names the console's origin and its bridge, never the token or the daemon", () => {
   const page = frameDocument('http://tauri.localhost')
   assert.match(page, /<script src="http:\/\/tauri\.localhost\/plugin-bridge\.js"><\/script>/)
+  const webPage = frameDocument('https://rma.moreweb.space', '/app/')
+  assert.match(webPage, /<script src="https:\/\/rma\.moreweb\.space\/app\/plugin-bridge\.js"><\/script>/)
   assert.doesNotMatch(page, /token|Bearer|Authorization|127\.0\.0\.1|localStorage/i)
   // The frame's own policy: nothing of its own to reach, scripts only from
   // the console's bridge and what it makes inside itself.

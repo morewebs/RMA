@@ -28,6 +28,7 @@ import {
   ArrowRight,
   ArrowSquareOut,
   BookmarkSimple,
+  Camera,
   CaretDown,
   CaretUp,
   Check,
@@ -45,6 +46,8 @@ import {
   Link as LinkIcon,
   Lock,
   MagnifyingGlass,
+  MagnifyingGlassMinus,
+  MagnifyingGlassPlus,
   PencilSimple,
   Plus,
   ShareNetwork,
@@ -74,12 +77,16 @@ import {
   setState,
   startSession,
   subscribe,
+  updateBookmark,
 } from './browser-store.js'
 import { bookmarkFor, sortBookmarks } from './browser-bookmarks.js'
 import { groupByDay } from './browser-history.js'
 import { tileLabel, tileLetter, tilesFrom } from './browser-newtab.js'
-import { browserSetting, loadBrowserPrefs, setBrowserPref, setSitePermission, useBrowserPrefs } from './browser-prefs.js'
-import { fileName, permissionAsk, permissionName, permissionRows } from './browser-chrome.js'
+import { STARTUP_CHOICES, browserSetting, loadBrowserPrefs, setBrowserPref, setSitePermission, useBrowserPrefs } from './browser-prefs.js'
+import { fileName, nextZoom, permissionAsk, permissionName, permissionRows, zoomLabel } from './browser-chrome.js'
+import { addAttachment, attachments, focusedComposer } from './attachments.js'
+import { screenshotAttachment } from './browser-attach.js'
+import { sharedWith, tellDaemon } from './browser-share.js'
 import {
   addressLine,
   agentLine,
@@ -103,7 +110,7 @@ import {
   thumbWanted,
 } from './browser-phone.js'
 import BrowserClearData from './BrowserClearData.jsx'
-import { errorCopy } from './error-copy.js'
+import { consoleError, errorCopy } from './error-copy.js'
 import { useBack } from './use-back.js'
 import './browser-phone.css'
 
@@ -678,6 +685,52 @@ export default function BrowserPhone({ onClose = null, askToShow = null }) {
     shell('browser_share_sheet', args).catch((err) => say(errorCopy(err)))
   }
 
+  const zoomStep = (dir) => {
+    const tab = activeTab()
+    if (!tab?.native) return
+    const factor = nextZoom(tab.zoom ?? 1, dir)
+    call('browser_zoom', { tab: tab.native, factor }).then((done) => {
+      if (done != null) patchTab(tab.key, { zoom: factor })
+    })
+  }
+
+  const screenshotToChat = async () => {
+    setMenu(false)
+    const tab = activeTab()
+    if (!tab?.native) return
+    try {
+      const dataUrl = await call('browser_capture', { tab: tab.native })
+      if (!dataUrl) {
+        say("The page's picture couldn't be taken.")
+        return
+      }
+      const key = focusedComposer() ?? 'new'
+      if (attachments(key).length >= 10) {
+        throw consoleError('A message can carry 10 attachments at most.')
+      }
+      addAttachment(screenshotAttachment(dataUrl, tab.url), key)
+      sharedWith(key, tellDaemon)
+      haptic('confirm')
+      say(key === 'new' ? 'Screenshot added to the new chat' : 'Screenshot added to the chat')
+      onClose?.()
+    } catch (err) {
+      say(errorCopy(err))
+    }
+  }
+
+  const clearCurrentSite = async () => {
+    setMenu(false)
+    const tab = activeTab()
+    if (!tab?.native) return
+    try {
+      await shell('browser_clear_site', { tab: tab.native })
+      haptic('confirm')
+      say('Site data cleared')
+    } catch (err) {
+      say(errorCopy(err))
+    }
+  }
+
   const contextAction = async (what) => {
     const c = context
     setContext(null)
@@ -744,6 +797,11 @@ export default function BrowserPhone({ onClose = null, askToShow = null }) {
         if (live) shareSheet({ tab: current.native, title: current.title })
       },
     },
+    screenshot: {
+      icon: <Camera size={18} />,
+      label: 'Screenshot to chat',
+      run: screenshotToChat,
+    },
     find: { icon: <MagnifyingGlass size={18} />, label: 'Find in page', run: openFind },
     desktop: {
       icon: <Desktop size={18} />,
@@ -753,6 +811,11 @@ export default function BrowserPhone({ onClose = null, askToShow = null }) {
         setMenu(false)
         call('browser_desktop_site', { tab: current.native, on: !current.desktop })
       },
+    },
+    'clear-site': {
+      icon: <Broom size={18} />,
+      label: 'Clear data for this site',
+      run: clearCurrentSite,
     },
     agents: {
       icon: <Detective size={18} />,
@@ -982,6 +1045,8 @@ export default function BrowserPhone({ onClose = null, askToShow = null }) {
           engine={engine}
           bottom={bottom}
           sharing={browserSetting(prefs.settings, 'sync_tabs')}
+          agentTabs={browserSetting(prefs.settings, 'agent_tabs')}
+          startup={browserSetting(prefs.settings, 'startup')}
           onSay={say}
           onClearData={() => setClearing(true)}
           onClose={() => setSurface(null)}
@@ -1037,6 +1102,27 @@ export default function BrowserPhone({ onClose = null, askToShow = null }) {
                 {loading ? <X size={20} /> : <ArrowClockwise size={20} />}
               </button>
             </div>
+            {live && (
+              <div className="bp-menu-zoom" role="group" aria-label="Text zoom">
+                <span className="bp-menu-zoom-label">Zoom</span>
+                <div className="bp-menu-zoom-controls">
+                  <button type="button" className="bp-icon" aria-label="Zoom out" onClick={() => zoomStep(-1)}>
+                    <MagnifyingGlassMinus size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    className="bp-menu-zoom-val"
+                    aria-label="Reset zoom to 100%"
+                    onClick={() => zoomStep(0)}
+                  >
+                    {zoomLabel(current?.zoom ?? 1)}
+                  </button>
+                  <button type="button" className="bp-icon" aria-label="Zoom in" onClick={() => zoomStep(1)}>
+                    <MagnifyingGlassPlus size={18} />
+                  </button>
+                </div>
+              </div>
+            )}
             {menuRows({
               live,
               isPrivate: Boolean(current?.private),
@@ -1454,37 +1540,136 @@ function DownloadsPage({ downloads, onClose, onSay }) {
 // The store's bookmark rows: the daemon keeps them, and a refusal puts the
 // list back with a note saying it is the last one this window saw.
 function BookmarksPage({ bookmarks, note, onOpen, onClose }) {
-  const sorted = sortBookmarks(bookmarks)
+  const [query, setQuery] = useState('')
+  const [folder, setFolder] = useState('all')
+  const [editing, setEditing] = useState(null)
+  const [draftTitle, setDraftTitle] = useState('')
+  const [draftFolder, setDraftFolder] = useState('bar')
+
+  const needle = query.trim().toLowerCase()
+  const sorted = sortBookmarks(bookmarks).filter((b) => {
+    if (folder !== 'all' && (b.folder === 'other' ? 'other' : 'bar') !== folder) return false
+    if (!needle) return true
+    return String(b.title ?? '').toLowerCase().includes(needle) || String(b.url ?? '').toLowerCase().includes(needle)
+  })
+
+  const beginEdit = (b) => {
+    setEditing(b.id)
+    setDraftTitle(b.title ?? '')
+    setDraftFolder(b.folder === 'other' ? 'other' : 'bar')
+  }
+
+  const saveEdit = (e) => {
+    e.preventDefault()
+    if (!editing) return
+    updateBookmark(editing, { title: draftTitle, folder: draftFolder })
+    setEditing(null)
+  }
+
   return (
     <Page title="Bookmarks" onClose={onClose}>
+      <label className="bp-search">
+        <MagnifyingGlass size={17} />
+        <input value={query} placeholder="Search bookmarks" spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
+      </label>
+      <div className="bp-bm-tabs" role="tablist" aria-label="Bookmark folders">
+        {[
+          ['all', 'All'],
+          ['bar', 'Bookmarks bar'],
+          ['other', 'Other'],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={folder === id}
+            className={`bp-bm-tab${folder === id ? ' on' : ''}`}
+            onClick={() => setFolder(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       {note && <p className="bp-quiet">{note}</p>}
-      {!sorted.length && <p className="bp-quiet">Bookmark a page with the star in the menu.</p>}
+      {!sorted.length && (
+        <p className="bp-quiet">
+          {needle || folder !== 'all' ? 'No matching bookmarks.' : 'Bookmark a page with the star in the menu.'}
+        </p>
+      )}
       {sorted.map((b) => (
-        <div key={b.id} className="bp-row">
-          <button type="button" className="bp-row-open" onClick={() => onOpen(b.url)}>
-            <span className="bp-row-letter">{initial(b.url, b.title)}</span>
-            <span className="bp-row-main">
-              <span className="bp-row-title pv">{b.title || siteOf(b.url)}</span>
-              <span className="bp-row-sub pv">{b.url}</span>
-            </span>
-          </button>
-          <button type="button" className="bp-icon" aria-label="Remove bookmark" onClick={() => removeBookmark(b.id)}>
-            <Trash size={18} />
-          </button>
+        <div key={b.id} className="bp-bm-item">
+          {editing === b.id ? (
+            <form className="bp-bm-edit" onSubmit={saveEdit}>
+              <input
+                className="bp-bm-input"
+                value={draftTitle}
+                placeholder="Title"
+                aria-label="Bookmark title"
+                onChange={(e) => setDraftTitle(e.target.value)}
+                autoFocus
+              />
+              <div className="bp-bm-edit-row">
+                <div className="bp-bm-folder-pick" role="group" aria-label="Folder">
+                  <button
+                    type="button"
+                    className={`bp-bm-tab${draftFolder === 'bar' ? ' on' : ''}`}
+                    onClick={() => setDraftFolder('bar')}
+                  >
+                    Bookmarks bar
+                  </button>
+                  <button
+                    type="button"
+                    className={`bp-bm-tab${draftFolder === 'other' ? ' on' : ''}`}
+                    onClick={() => setDraftFolder('other')}
+                  >
+                    Other
+                  </button>
+                </div>
+                <div className="bp-bm-edit-actions">
+                  <button type="button" className="bp-button" onClick={() => setEditing(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="bp-button primary">
+                    Save
+                  </button>
+                </div>
+              </div>
+            </form>
+          ) : (
+            <div className="bp-row">
+              <button type="button" className="bp-row-open" onClick={() => onOpen(b.url)}>
+                <span className="bp-row-letter">{initial(b.url, b.title)}</span>
+                <span className="bp-row-main">
+                  <span className="bp-row-title pv">{b.title || siteOf(b.url)}</span>
+                  <span className="bp-row-sub pv">{b.url}</span>
+                </span>
+              </button>
+              <button type="button" className="bp-icon" aria-label="Edit bookmark" onClick={() => beginEdit(b)}>
+                <PencilSimple size={18} />
+              </button>
+              <button type="button" className="bp-icon" aria-label="Remove bookmark" onClick={() => removeBookmark(b.id)}>
+                <Trash size={18} />
+              </button>
+            </div>
+          )}
         </div>
       ))}
     </Page>
   )
 }
 
-// The browser's settings on the phone: the search engine and the sites'
-// remembered answers (browser-prefs.js, shared with Settings > Browser on the
-// desktop), and Clear browsing data (the desktop's dialog).
-function SettingsPage({ prefs, engine, bottom, sharing, onSay, onClearData, onClose }) {
+// The browser's settings on the phone: the search engine, startup behavior,
+// agent tab sharing, and the sites' remembered answers (browser-prefs.js,
+// shared with Settings > Browser on the desktop), plus Clear browsing data.
+function SettingsPage({ prefs, engine, bottom, sharing, agentTabs, startup, onSay, onClearData, onClose }) {
   const remembered = permissionRows(prefs.permissions)
 
   const setEngine = (key) => {
     setBrowserPref(browserCall, 'search', key).catch((err) => onSay(errorCopy(err)))
+  }
+
+  const setStartup = (key) => {
+    setBrowserPref(browserCall, 'startup', key).catch((err) => onSay(errorCopy(err)))
   }
 
   const forget = (p) => {
@@ -1507,15 +1692,31 @@ function SettingsPage({ prefs, engine, bottom, sharing, onSay, onClearData, onCl
         </button>
       ))}
 
+      <h3 className="bp-group">On startup</h3>
+      {STARTUP_CHOICES.map((choice) => (
+        <button key={choice.id} type="button" className="bp-row" onClick={() => setStartup(choice.id)}>
+          <span className="bp-row-main">
+            <span className="bp-row-title">{choice.name}</span>
+          </span>
+          <span className={`bp-radio${startup === choice.id ? ' on' : ''}`} aria-hidden="true" />
+        </button>
+      ))}
+
       <h3 className="bp-group">Address bar</h3>
       <Switch label="Address bar at the bottom" hint="Easier to reach with one hand." on={bottom} onChange={(on) => toggle('bar_bottom', on)} />
 
-      <h3 className="bp-group">Your devices</h3>
+      <h3 className="bp-group">Your devices &amp; chats</h3>
       <Switch
         label="Share open tabs with your devices"
         hint="Your other signed-in devices list the tabs open here under Recent tabs. Private tabs are never shared."
         on={sharing}
         onChange={(on) => toggle('sync_tabs', on)}
+      />
+      <Switch
+        label="Give every chat my tabs and browser tools"
+        hint="Every chat can see your open tabs and use the browser. Off, only chats that already used the browser can."
+        on={agentTabs}
+        onChange={(on) => toggle('agent_tabs', on)}
       />
 
       <h3 className="bp-group">Site permissions</h3>

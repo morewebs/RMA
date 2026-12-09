@@ -39,30 +39,33 @@ fn no_browser_route_is_open_to_another_device() {
 }
 
 #[test]
-fn no_snapshot_or_fork_route_is_open_to_another_device() {
-    for (method, path, _) in PEER_ROUTES {
-        assert!(
-            !path.starts_with("/api/chats")
-                && !path.contains("/snapshots")
-                && !path.contains("/revert")
-                && !path.ends_with("/fork"),
-            "{method} {path} is a peer route"
-        );
+fn snapshot_and_fork_routes_stay_chat_tier_only() {
+    for (method, path, tier) in PEER_ROUTES {
+        assert!(!path.starts_with("/api/chats"), "{method} {path}");
+        if path.contains("/snapshots") || path.contains("/revert") || path.ends_with("/fork") {
+            assert!(
+                *tier == Tier::Chat,
+                "{method} {path} must require Chat tier so private chats stay invisible"
+            );
+        }
     }
 }
 
 #[test]
-fn no_bots_openapi_or_lifecycle_route_is_open_to_another_device() {
+fn local_only_routes_never_appear_in_peer_routes() {
     for (method, path, _) in PEER_ROUTES {
         assert!(
-            !path.starts_with("/bots")
-                && !path.starts_with("/push")
-                && !path.starts_with("/github")
-                && !path.starts_with("/skills")
-                && *path != "/openapi.json"
-                && !path.ends_with("/wake")
-                && !path.ends_with("/recovery"),
-            "{method} {path} is a peer route"
+            *path != "/openapi.json"
+                && !path.starts_with("/cloud")
+                && !path.starts_with("/daemon")
+                && !path.starts_with("/browser")
+                && !path.contains("/plugins/tools")
+                && !path.contains("/plugins/call")
+                && !path.contains("/agents/tools")
+                && !path.contains("/agents/call")
+                && !path.contains("/bots/tools")
+                && !path.contains("/bots/call"),
+            "{method} {path} must never be a peer route"
         );
     }
 }
@@ -138,7 +141,8 @@ async fn console_mounts_bots_openapi_and_lifecycle_behind_bearer_auth_only() {
             .unwrap();
         assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED, "{method} {uri}");
 
-        // Never exposed on peer_router either.
+        // On a non-machine daemon (or unmounted route like /openapi.json and
+        // /daemon/*), peer_router refuses every one of these routes.
         let peer_res = peer
             .clone()
             .oneshot(
@@ -151,8 +155,10 @@ async fn console_mounts_bots_openapi_and_lifecycle_behind_bearer_auth_only() {
             .await
             .unwrap();
         assert!(
-            peer_res.status() == StatusCode::NOT_FOUND
-                || peer_res.status() == StatusCode::FORBIDDEN,
+            matches!(
+                peer_res.status(),
+                StatusCode::NOT_FOUND | StatusCode::FORBIDDEN | StatusCode::CONFLICT
+            ),
             "peer_router unexpectedly answered {} for {uri}",
             peer_res.status()
         );

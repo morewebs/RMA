@@ -13,6 +13,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { X } from '@phosphor-icons/react'
 import LoadingIndicator from './LoadingIndicator.jsx'
+import FolderPickerModal from './FolderPickerModal.jsx'
 import PluginIcon from './PluginIcon.jsx'
 import PluginInstallReview from './PluginInstallReview.jsx'
 import { useConsole } from './state/console.jsx'
@@ -37,9 +38,10 @@ const KINDS = [
 ]
 
 export default function InstallPluginModal({ onClose, entry = null, source = null }) {
-  const { stagePlugin, installStagedPlugin, cancelStagedPlugin, projects } = useConsole()
+  const { stagePlugin, installStagedPlugin, cancelStagedPlugin, projects, apiFor } = useConsole()
   const [kind, setKind] = useState('folder')
   const [value, setValue] = useState('')
+  const [pickingFolder, setPickingFolder] = useState(false)
   // The source's own shape, said under the field once the person has left it:
   // a link is not a folder, a bare word is neither a repo nor an archive. The
   // button refuses the same shapes, so the field and the button agree.
@@ -138,8 +140,12 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
   }
 
   const browse = async () => {
-    const path = kind === 'folder' ? await pickFolder('Choose the plugin folder') : await pickFile('Choose the plugin archive')
-    if (path) setValue(path)
+    if (canPickFolder) {
+      const path = kind === 'folder' ? await pickFolder('Choose the plugin folder') : await pickFile('Choose the plugin archive')
+      if (path) setValue(path)
+      return
+    }
+    if (kind === 'folder') setPickingFolder(true)
   }
 
   const manifest = staged?.manifest
@@ -308,7 +314,7 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
                   aria-invalid={sourceTouched && sourceProblem ? 'true' : undefined}
                   aria-describedby={sourceTouched && sourceProblem ? 'pg-source-problem' : undefined}
                 />
-                {canPickFolder && kind !== 'git' && (
+                {(canPickFolder ? kind !== 'git' : kind === 'folder') && (
                   <button type="button" className="pn-btn" onClick={browse}>
                     Browse
                   </button>
@@ -338,6 +344,18 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
           </>
         )}
       </div>
+      {pickingFolder && (
+        <FolderPickerModal
+          api={apiFor(null)}
+          where="this machine"
+          start={value || null}
+          onChoose={(folder) => {
+            setValue(folder)
+            setPickingFolder(false)
+          }}
+          onClose={() => setPickingFolder(false)}
+        />
+      )}
     </div>
   )
 }

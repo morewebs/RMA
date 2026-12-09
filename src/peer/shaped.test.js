@@ -13,6 +13,7 @@ test('an answer reads as text, JSON and a typed blob', async () => {
   const blob = await picture.blob()
   assert.equal(blob.type, 'image/png')
   assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), bytes)
+  assert.deepEqual(new Uint8Array(await picture.arrayBuffer()), bytes)
 
   const json = shaped({ status: 404, contentType: 'application/json', body: new TextEncoder().encode('{"error":"gone"}') })
   assert.equal(json.ok, false)

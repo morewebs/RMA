@@ -29,15 +29,15 @@ export function metaItems(chat, { app, device = null, gitPlace = null }) {
   ].filter(Boolean)
 }
 
-export function chatRights(chat, { access, web, cloudReady, canRename, canManageAccount } = {}) {
+export function chatRights(chat, { access, web, paired = false, cloudReady, canRename, canManageAccount } = {}) {
   const reachable = access === 'here' || access === 'remote'
   return {
     rename: Boolean(canRename),
     account: reachable && Boolean(canManageAccount && chat.appAccountId),
     sync: !web && !chat.executor && Boolean(cloudReady),
     // Only synced chats have a delete operation; private chats can be archived.
-    delete: !web && Boolean(chat.executor),
-    machine: !web && access === 'not-machine',
+    delete: !paired && Boolean(chat.executor),
+    machine: !paired && access === 'not-machine',
   }
 }
 

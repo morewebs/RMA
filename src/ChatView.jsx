@@ -684,7 +684,7 @@ const LIVE_SETTINGS = {
   opencode: { model: true, effort: false, fast: false },
 }
 
-export default function ChatView({ chat, onBack, focused = true, web = false, onOpenPlugins = null, composerScope = null, compact = false, onChooseApp = null, onRename = null, searchMessage = null, onSearchMessageRevealed }) {
+export default function ChatView({ chat, onBack, focused = true, web = false, paired = false, onOpenPlugins = null, composerScope = null, compact = false, onChooseApp = null, onRename = null, searchMessage = null, onSearchMessageRevealed }) {
   const privacy = usePrivacyMode()
   const phone = usePhoneLayout()
   const narrowComposer = useCompactComposer()
@@ -730,10 +730,11 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
   const reachable = access === 'here' || access === 'remote'
   const elsewhere = chat.executor && chat.executor !== thisDevice
   const where = elsewhere ? deviceName(devices, chat.executor) : 'this computer'
-  // The chat folder's git branch, and whether it is a linked worktree: read
-  // on this computer only (another device's folder is there).
-  const placeOf = useGitPlaces(apiFor(null), elsewhere || !chat.workspace ? [] : [chat.workspace])
-  const gitPlace = !elsewhere && chat.workspace ? placeWords(placeOf(chat.workspace)) : null
+  // The chat folder's git branch and worktree label, read from whichever
+  // computer executes this chat.
+  const placeApi = !paired && reachable && chat.workspace ? apiFor(elsewhere ? chat.executor : null) : null
+  const placeOf = useGitPlaces(placeApi, placeApi ? [chat.workspace] : [])
+  const gitPlace = placeApi ? placeWords(placeOf(chat.workspace)) : null
   const blockedDevice = privacy ? 'The other device' : where
   const blocked = {
     offline: `${blockedDevice} is offline - this copy is read-only until it is back`,
@@ -772,8 +773,8 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
     setSideChatOpen(true)
   }
   const handleEditAndRewind = async (item) => {
-    if (rewindingId) return
-    const check = canRewindMessage(chat, item, { thisDevice })
+    if (rewindingId || paired) return
+    const check = canRewindMessage(chat, item, { thisDevice, allowRemote: !paired && reachable })
     if (!check.allowed) {
       setHeaderError(check.reason)
       return
@@ -781,7 +782,12 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
     setRewindingId(item.id)
     setHeaderError(null)
     try {
-      const forkResult = await forkBeforeMessage(apiFor(null), chat.id, item.id, { exclusive: true })
+      const forkResult = await forkBeforeMessage(
+        apiFor(elsewhere ? chat.executor : null),
+        chat.id,
+        item.id,
+        { exclusive: true },
+      )
       const seed = buildRewindSeed({ forkResult, originalPrompt: item.text ?? '' })
       if (seed.chatId) {
         requestApp('open-chat', {
@@ -799,7 +805,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
   const accountState = useAppAccounts(
     apiFor,
     elsewhere ? chat.executor : null,
-    !web && !isMobile && reachable && chat.appAccountId ? chat.harness : null,
+    !paired && reachable && chat.appAccountId ? chat.harness : null,
   )
   const boundAccount = accountState.accounts.find((account) => account.id === chat.appAccountId)
   const [remoteCatalog, setRemoteCatalog] = useState(null)
@@ -841,7 +847,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
   // What rides the next message besides its words: pictures, and elements
   // picked in the browser (attachments.js keeps them per composer).
   const attached = useAttachments(composerKey)
-  const harness = (capabilities?.harnesses ?? []).find((h) => h.id === chat.harness)
+  const localHarness = (capabilities?.harnesses ?? []).find((h) => h.id === chat.harness)
   const appCaps = remoteCatalog?.device === chat.executor ? remoteCatalog?.caps : null
   useEffect(() => {
     if (!elsewhere) return
@@ -857,7 +863,8 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
   }, [elsewhere, chat.executor, reachable, capabilitiesFor, appAttempt, where])
   const availableApps = ((elsewhere ? appCaps : capabilities)?.harnesses ?? []).filter(pickable)
   // Only the executor's App row can decide what its driver carries.
-  const attachmentHarness = elsewhere ? appCaps?.harnesses?.find((h) => h.id === chat.harness) : harness
+  const attachmentHarness = elsewhere ? appCaps?.harnesses?.find((h) => h.id === chat.harness) : localHarness
+  const harness = attachmentHarness ?? localHarness
   const permissionWords = attachmentHarness?.permission_modes ?? []
   const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, attachmentHarness?.default_permission)
@@ -890,7 +897,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
   // The picker's custom rows, grouped under each endpoint's name. A
   // composite id carries the endpoint back out (model ids never hold a
   // newline - the daemon rejects control characters).
-  const customEndpoints = !chat.appAccountId && Boolean(harness?.custom_endpoint_supported)
+  const customEndpoints = !paired && !chat.appAccountId && Boolean(harness?.custom_endpoint_supported)
   const customItems = (customEndpoints ? endpointModels : []).map((m) => ({
     id: `${m.endpoint_id}\n${m.model}`,
     name: prettyModelName(m.display_name ?? m.model),
@@ -993,7 +1000,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
   })
 
   const copyConversation = async ({ conversationOnly = false } = {}) => {
-    const copy = chatMarkdown(chat, { harnesses: capabilities?.harnesses, conversationOnly })
+    const copy = chatMarkdown(chat, { harnesses: (elsewhere ? appCaps : capabilities)?.harnesses ?? capabilities?.harnesses, conversationOnly })
     if (!copy) throw new Error('Nothing to copy in this chat.')
     if (!navigator.clipboard?.writeText) throw new Error('Could not copy: this window has no clipboard.')
     await navigator.clipboard.writeText(copy.text)
@@ -1299,7 +1306,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
 
   const send = async () => {
     if (!canSend) return
-    const btw = parseBtwCommand(text)
+    const btw = !paired ? parseBtwCommand(text) : null
     if (btw) {
       const clearSentDraft = captureDraft()
       advanceComposerDraft(composerKey)
@@ -1501,7 +1508,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
   // it is an ordinary send.
   const steerNow = async () => {
     if (!canSend) return false
-    const btw = parseBtwCommand(text)
+    const btw = !paired ? parseBtwCommand(text) : null
     if (btw) {
       const clearSentDraft = captureDraft()
       advanceComposerDraft(composerKey)
@@ -1606,9 +1613,9 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
             </div>
           )
         }
-        // The words, then the pictures sent with them, plus local rewind and /btw controls.
-        const rewindCheck = !web ? canRewindMessage(chat, item, { thisDevice }) : null
-        const userActions = !web && item.id ? (
+        // The words, then the pictures sent with them, plus rewind and /btw controls.
+        const rewindCheck = !paired ? canRewindMessage(chat, item, { thisDevice, allowRemote: reachable }) : null
+        const userActions = !paired && item.id ? (
           <div className="cv-user-actions">
             <button
               type="button"
@@ -1693,6 +1700,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
           gitPlace={gitPlace}
           access={access}
           web={web}
+          paired={paired}
           cloudReady={cloudReady}
           error={headerError}
           onClearError={() => setHeaderError(null)}
@@ -1700,14 +1708,14 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
           onDetails={() => setSlashDialog('status')}
           onCopy={() => headerControl(copyConversation)}
           onCopyClean={() => headerControl(() => copyConversation({ conversationOnly: true }))}
-          onAccount={!isMobile && !web ? () => setManagingHarnesses(chat.harness) : null}
+          onAccount={!paired ? () => setManagingHarnesses(chat.harness) : null}
           accountDisconnected={boundAccount?.status === 'disconnected'}
           onSync={() => headerControl(() => syncChat(chat.id))}
           onDelete={() => headerControl(() => deleteChat(chat.id))}
           onMakeMachine={() => headerControl(() => setDeviceKind(chat.executor, 'machine'))}
-          onSideChat={!web ? () => setSideChatOpen((open) => !open) : null}
+          onSideChat={!paired ? () => setSideChatOpen((open) => !open) : null}
           sideChatOpen={sideChatOpen}
-          onRevert={!web && !elsewhere && Boolean(chat.workspace) ? () => setRevertModal({ turn: null }) : null}
+          onRevert={!paired && reachable && Boolean(chat.workspace) ? () => setRevertModal({ turn: null }) : null}
         />
       </ComponentBoundary>
       {/* The workers this chat's agent started: each one's state, a way
@@ -1901,7 +1909,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
                   onChooseApp({ seed, composerKey })
                 }}
                 footer={appError ? <button type="button" onClick={() => setAppAttempt(n => n + 1)}>Retry</button>
-                  : !web && !isMobile && reachable ? <button type="button" onClick={() => { hidePicker(); setManagingHarnesses(true) }}>Manage apps…</button> : null}
+                  : !paired && reachable ? <button type="button" onClick={() => { hidePicker(); setManagingHarnesses(true) }}>Manage apps…</button> : null}
               />}
               {modelsPending && !chat.model ? (
                 <span className="nc-skeleton" aria-hidden="true" />
@@ -2157,8 +2165,9 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
           device={where} modelLabel={modelDisplayName(models, chat.model, chat.harness)}
           permissionLabel={permissionValue ? permissionModeLabel(permissionWords, permissionValue) : null}
           onClose={() => setSlashDialog(null)} />}
-        {managingHarnesses && !web && createPortal(
+        {managingHarnesses && !paired && createPortal(
           <HarnessManagerModal
+            web={web}
             initialDeviceId={elsewhere ? chat.executor : null}
             initialHarnessId={typeof managingHarnesses === 'string' ? managingHarnesses : null}
             onClose={() => {
@@ -2177,12 +2186,13 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
             onChanged={reloadEndpoints}
           />, document.body
         )}
-        {revertModal && !web && createPortal(
+        {revertModal && !paired && createPortal(
           <TurnRevertModal
             open
             chat={chat}
-            api={apiFor(null)}
+            api={apiFor(elsewhere ? chat.executor : null)}
             thisDevice={thisDevice}
+            allowRemote={!paired && reachable}
             initialTurn={revertModal.turn}
             onReverted={({ rewound }) => {
               setSlashNote(
@@ -2198,7 +2208,7 @@ export default function ChatView({ chat, onBack, focused = true, web = false, on
           </div>
           </ComponentBoundary>
         </div>
-        {!web && (
+        {!paired && (
           <SideChatDrawer
             open={sideChatOpen}
             chat={chat}

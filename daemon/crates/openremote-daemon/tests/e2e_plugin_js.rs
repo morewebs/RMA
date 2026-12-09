@@ -337,7 +337,7 @@ async fn the_bridge_offers_a_closed_list_and_the_network_is_not_this_machine() {
 }
 
 #[tokio::test]
-async fn the_frames_routes_answer_this_devices_console_only() {
+async fn the_frames_routes_require_machine_consent_or_token() {
     use std::sync::Arc;
     use tower::ServiceExt;
     let (_daemon, app) = start_embedded(dead_cloud()).await;
@@ -350,9 +350,10 @@ async fn the_frames_routes_answer_this_devices_console_only() {
             .body(axum::body::Body::from("{}"))
             .unwrap();
         let response = peer.clone().oneshot(request).await.unwrap();
-        assert!(
-            matches!(response.status().as_u16(), 403..=405),
-            "{path}: {}",
+        assert_eq!(
+            response.status().as_u16(),
+            409,
+            "non-machine daemon must refuse peer {path}: {}",
             response.status()
         );
     }

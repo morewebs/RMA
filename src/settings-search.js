@@ -17,30 +17,30 @@ import { pluginSlug } from './plugin-runtime.js'
 // Category order and section order are shared by the rail, the compact
 // directory, and search. Section ids are stable even when labels change.
 export const SETTING_GROUPS = [
-  { id: 'chats', label: 'Chats & projects', detail: 'Defaults, project folders and archive', phoneDetail: 'Chat moves and archived chats' },
-  { id: 'preferences', label: 'App preferences', detail: 'Display, window and shortcuts', phoneDetail: 'Spacing, motion and screen privacy' },
+  { id: 'chats', label: 'Chats & projects', detail: 'Defaults, project folders and archive', phoneDetail: 'Defaults, project folders and archive' },
+  { id: 'preferences', label: 'App preferences', detail: 'Display, window and shortcuts', phoneDetail: 'Display, startup and shortcuts' },
   { id: 'integrations', label: 'Apps & integrations', detail: 'Coding apps, models and tools' },
   { id: 'account', label: 'Account & devices', detail: 'Cloud sign-in, sync and privacy' },
   { id: 'browser', label: 'Browser', detail: 'Search, site access and data' },
-  { id: 'support', label: 'About & support', detail: 'Version, updates and diagnostics', phoneDetail: 'Version and update options' },
+  { id: 'support', label: 'About & support', detail: 'Version, updates and diagnostics', phoneDetail: 'Version, updates and diagnostics' },
 ]
 
 export const SECTIONS = [
-  { id: 'new-tasks', label: 'New chat defaults', group: 'chats', phone: false },
+  { id: 'new-tasks', label: 'New chat defaults', group: 'chats', phone: true },
   { id: 'confirmations', label: 'Projects', group: 'chats', phone: true },
   { id: 'archived', label: 'Archived chats', group: 'chats', phone: true },
   { id: 'appearance', label: 'Appearance', group: 'preferences', phone: true },
-  { id: 'startup', label: 'Window & startup', group: 'preferences', phone: false },
-  { id: 'keyboard', label: 'Keyboard shortcuts', group: 'preferences', phone: false },
-  { id: 'harnesses', label: 'Apps', group: 'integrations', phone: false },
-  { id: 'models', label: 'Model endpoints', group: 'integrations', phone: false },
-  { id: 'agents', label: 'Agent delegation', group: 'integrations', phone: false },
-  { id: 'mcp-servers', label: 'MCP servers', group: 'integrations', phone: false },
-  { id: 'plugins', label: 'Plugin settings', group: 'integrations', phone: false },
+  { id: 'startup', label: 'Window & startup', group: 'preferences', phone: true },
+  { id: 'keyboard', label: 'Keyboard shortcuts', group: 'preferences', phone: true },
+  { id: 'harnesses', label: 'Apps', group: 'integrations', phone: true },
+  { id: 'models', label: 'Model endpoints', group: 'integrations', phone: true },
+  { id: 'agents', label: 'Agent delegation', group: 'integrations', phone: true },
+  { id: 'mcp-servers', label: 'MCP servers', group: 'integrations', phone: true },
+  { id: 'plugins', label: 'Plugin settings', group: 'integrations', phone: true },
   { id: 'cloud', label: 'Cloud account', group: 'account', phone: true },
   { id: 'browser', label: 'Browser', group: 'browser', phone: false },
   { id: 'this-install', label: 'Version & updates', group: 'support', phone: true },
-  { id: 'diagnostics', label: 'Diagnostics', group: 'support', phone: false },
+  { id: 'diagnostics', label: 'Diagnostics', group: 'support', phone: true },
 ]
 
 // A section's own search result: the tab itself is a destination, even
@@ -380,12 +380,14 @@ export function searchSettings(query, entries = SETTINGS_ENTRIES) {
     .map((r) => r.entry)
 }
 
-export function visibleSections(mobile) {
-  return mobile ? SECTIONS.filter((s) => s.phone) : SECTIONS
+export function visibleSections(mobile, { web = false } = {}) {
+  if (mobile) return SECTIONS.filter((s) => s.phone)
+  if (web) return SECTIONS.filter((s) => s.id !== 'browser')
+  return SECTIONS
 }
 
-export function visibleSettingGroups(mobile) {
-  const sections = visibleSections(mobile)
+export function visibleSettingGroups(mobile, opts = {}) {
+  const sections = visibleSections(mobile, opts)
   return SETTING_GROUPS.map((group) => ({
     ...group,
     sections: sections.filter((section) => section.group === group.id),

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowLeft, ArrowRight, Info, List, Plus, SidebarSimple } from '@phosphor-icons/react'
+import { ArrowLeft, ArrowRight, Info, List, Plus, SidebarSimple, SquaresFour } from '@phosphor-icons/react'
 import AboutModal from '../AboutModal.jsx'
 import { useConsole } from '../state/console.jsx'
 
@@ -15,8 +15,10 @@ export default function WebTitleBar({
   canForward,
   phone = false,
   onNewChat,
+  onSplit = null,
+  workspaceLayoutOpen = false,
 }) {
-  const { capabilities } = useConsole()
+  const { api, capabilities } = useConsole()
   const [about, setAbout] = useState(false)
   const sidebarLabel = sidebarOpen ? 'Collapse the sidebar' : 'Expand the sidebar'
   if (phone) {
@@ -36,7 +38,7 @@ export default function WebTitleBar({
         <button type="button" className="web-tb-toggle" onClick={() => setAbout(true)} aria-label="About RMA">
           <Info size={21} />
         </button>
-        {about && <AboutModal onClose={() => setAbout(false)} daemonVersion={capabilities?.daemon ?? null} />}
+        {about && <AboutModal api={api} onClose={() => setAbout(false)} daemonVersion={capabilities?.daemon ?? null} />}
       </header>
     )
   }
@@ -86,9 +88,24 @@ export default function WebTitleBar({
           <Info size={14} weight="duotone" />
         </button>
       </div>
-      <div className="web-tb-right" />
+      <div className="web-tb-right">
+        {onSplit && (
+          <button
+            type="button"
+            className="web-tb-toggle"
+            data-picker="workspace-layout"
+            aria-haspopup="menu"
+            aria-expanded={workspaceLayoutOpen}
+            title="Workspace layout"
+            aria-label="Workspace layout"
+            onClick={onSplit}
+          >
+            <SquaresFour size={16} />
+          </button>
+        )}
+      </div>
       {about && (
-        <AboutModal onClose={() => setAbout(false)} daemonVersion={capabilities?.daemon ?? null} />
+        <AboutModal api={api} onClose={() => setAbout(false)} daemonVersion={capabilities?.daemon ?? null} />
       )}
     </header>
   )

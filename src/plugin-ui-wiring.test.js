@@ -196,7 +196,7 @@ test('only the fixed boot page ever becomes a blob: no plugin bytes are turned i
   }
   const plugin = uses.filter(([file]) => /^plugin|^Plugin/.test(file))
   assert.deepEqual(plugin, [
-    ['plugins-host.jsx', "() => URL.createObjectURL(new Blob([frameDocument(window.location.origin)], { type: 'text/html' })),"],
+    ['plugins-host.jsx', "() => URL.createObjectURL(new Blob([frameDocument(window.location.origin, import.meta.env?.BASE_URL ?? '/')], { type: 'text/html' })),"],
   ])
   // Elsewhere only the chat's own pictures from the daemon's store.
   assert.deepEqual(

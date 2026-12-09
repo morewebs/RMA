@@ -40,11 +40,12 @@ const EMPTY_FORM = {
 }
 
 export default function AcpManagerSection({
+  deviceId = null,
   initialConfigs = null,
   onConfigsChange = null,
 }) {
   const consoleState = useConsole()
-  const api = consoleState?.api ?? null
+  const api = consoleState?.apiFor ? consoleState.apiFor(deviceId) : consoleState?.api ?? null
   const refreshCapabilities = consoleState?.refreshCapabilities ?? null
   const [configs, setConfigs] = useState(() =>
     Array.isArray(initialConfigs) ? initialConfigs : loadLocalAcpConfigs(),
@@ -80,7 +81,7 @@ export default function AcpManagerSection({
     return () => {
       cancelled = true
     }
-  }, [api, initialConfigs])
+  }, [api, deviceId, initialConfigs])
 
   const commitConfigs = useCallback(
     (next) => {

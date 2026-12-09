@@ -4,11 +4,11 @@ import test from 'node:test'
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8')
 
-test('both desktop panes rename their own chat; WebShell has no rename dialog', () => {
+test('both desktop panes and signed-in web shell rename their own chat', () => {
   const app = read('./App.jsx')
   assert.match(app, /<ChatView key=\{chat\.id\}[^\n]*\n\s*onRename=\{\(\) => openRename\(chat\.id\)\}/)
   assert.match(app, /<ChatView key=\{paneChat\.id\}[^\n]*\n\s*onRename=\{\(\) => openRename\(paneChat\.id\)\}/)
-  assert.doesNotMatch(read('./web/WebShell.jsx'), /onRename=/)
+  assert.match(read('./web/WebShell.jsx'), /onRename=\{paired \? null : \(\) => openRename\(paneChat\.id\)\}/)
   assert.match(read('./ChatView.jsx'), /<ChatHeader[\s\S]*onRename=\{onRename\}/)
 })
 

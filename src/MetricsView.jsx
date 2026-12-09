@@ -6,6 +6,7 @@
 // itself.
 
 import { useConsole } from './state/console.jsx'
+import { isMobile } from './platform.js'
 import LoadingIndicator from './LoadingIndicator.jsx'
 import QuotaBar from './QuotaBar.jsx'
 import { harnessName } from './harness-names.js'
@@ -41,7 +42,7 @@ function DayBar({ band, max }) {
   )
 }
 
-export default function MetricsView() {
+export default function MetricsView({ web = false }) {
   const { sessions, sessionsAnswered, machines, devices, thisDevice, archived, capabilities } = useConsole()
   const quotas = capabilities?.quotas ?? capabilities?.app_quotas ?? []
   // The same list every other surface counts: archived chats are not on the record
@@ -144,7 +145,9 @@ export default function MetricsView() {
 
       {presence && (
         <>
-          <h2 className="pn-section">This computer online</h2>
+          <h2 className="pn-section">
+            {web ? 'Selected machine online' : isMobile ? 'This device online' : 'This computer online'}
+          </h2>
           <div className="mx-band">
             {presence.map((on, i) => (
               <span key={i} className={`mx-cell${on ? ' mx-cell--on' : ''}`} />

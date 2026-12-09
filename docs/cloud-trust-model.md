@@ -35,10 +35,10 @@ from a peer's client. That is a property of the design, not an oversight to patc
 
 ## The rows
 
-43 rows: 4 Sync, 24 Machine, 14 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
+128 rows: 5 Sync, 99 Machine, 23 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
-### Sync tier (4)
+### Sync tier (5)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
@@ -46,17 +46,21 @@ sessions.
 | `GET /sync/sessions/{id}/events` | Sync | read a synced chat's event log verbatim, from an event number (`seq >= from`, `store.rs`): the whole transcript, tool inputs and outputs included | read a private chat (404, `sync.rs`, `range`), read a tombstoned chat (410), or write anything into the log through this route |
 | `GET /sync/plugins` | Sync | list the account's Global plugin records this computer holds: name, marketplace, version, runtime, the powers the installing device approved, the content hash, removed or not (`plugin_runtime/global.rs`) | install anything, here or on the caller: a record is shown to the user on the caller for review |
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
+| `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (24)
+### Machine tier (99)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
 | `GET /capabilities` | Machine | learn this machine's daemon version, harnesses, platforms, and what the daemon can do | change anything |
 | `GET /machines` | Machine | see the machines this daemon knows, with their synced chats | see a private chat: `for_peer` filters each machine's session list to chats that run here (`http.rs`) |
 | `GET /harnesses/{id}/models` | Machine | make this machine probe a harness for its model list (the probe starts the harness CLI briefly) | choose a model, or talk to a harness that is not installed |
+| `POST /harnesses/{id}/catalog/refresh` | Machine | refresh a plugin harness's model catalog on this machine | refresh a harness that is not installed |
 | `GET /fs/dirs` | Machine | list directories anywhere the daemon's user can read, for the folder picker | read a file's contents |
 | `GET /commands` | Machine | ask a harness for its slash commands and agents, read through the harness's own backend here (the same list the console's `/` menu shows) | run one |
 | `GET /files` | Machine | enumerate file and folder names under a folder it names, or under this computer's home folder by default: paths only, ranked for a query, truncated | read file contents; the walk lists names |
+| `GET /acp/harnesses` | Machine | list custom ACP harness configurations on this machine | read local secrets outside the ACP config |
+| `PUT /acp/harnesses` | Machine | save custom ACP harness configurations and re-probe them on this machine | overwrite reserved built-in harness IDs |
 | `POST /harnesses/{id}/signin` | Machine | start a harness's own interactive login on this machine | complete it alone (see the next row), or read the credential afterwards |
 | `GET /harnesses/{id}/signin` | Machine | poll that login's view, including the vendor's words and any URL or code it shows | - |
 | `POST /harnesses/{id}/signin/input` | Machine | type answers into that login prompt, so the harness on this computer ends up authenticated as whatever the peer chose | get at an existing credential: that is a fresh login |
@@ -68,13 +72,85 @@ sessions.
 | `GET /harnesses/{id}/accounts/{account}/signin/{run}` | Machine | poll the matching run's provider verification link, one-time code and result | read the CLI's raw diagnostics or the saved credentials |
 | `POST /harnesses/{id}/accounts/{account}/signin/{run}/stop` | Machine | stop the matching sign-in run | stop a different or newer run |
 | `POST /machines/{id}/harnesses` | Machine | install a harness CLI on this computer, running its owner's installer (and, with `with_runtime`, a Node runtime first) | install something that is not a known harness, or install one already present (409) |
-| `POST /sessions` | Machine | create a chat here: harness, folder, model, effort, model endpoint, and the harness's permission word. A chat a peer creates is synced | name another device (400, a chat runs where it is created), create on a phone (409), use a folder that is not an existing absolute path (422), or create a private chat |
+| `POST /sessions` | Machine | create a chat here: harness, folder, model, effort, model endpoint, bot, and the harness's permission word. A chat a peer creates is synced | name another device (400, a chat runs where it is created), create on a phone (409), use a folder that is not an existing absolute path (422), or create a private chat |
 | `POST /sessions/with-app-account` | Machine | create a synced chat on this machine with a ready managed account for its App. The executor stores the account ID with the chat | use another machine's account, combine a managed account with a custom endpoint, or fall back to the App's existing login |
 | `GET /projects` | Machine | list this machine's projects | - |
 | `POST /projects` | Machine | add or update a project entry (store metadata only) | point a project at a folder that is not an absolute existing directory |
 | `DELETE /projects/{id}` | Machine | delete a project entry | delete the folder on disk |
 | `GET /model-endpoints` | Machine | list custom model endpoints: names, harnesses, base URLs, model ids | see their API keys: the store hands metadata only (`http.rs`, `list_model_endpoints`) |
-| `GET /model-endpoints/{id}/models` | Machine | make this machine fetch the endpoint's live model list (a network call with the stored key, the result and the key are not returned) | read the key, or use it against another address |
+| `POST /model-endpoints` | Machine | add or update a custom model endpoint on this machine | read back stored API keys |
+| `POST /model-endpoints/default` | Machine | set or clear the default custom model endpoint for a harness on this machine | invent an endpoint that does not exist |
+| `DELETE /model-endpoints/{id}` | Machine | delete a custom model endpoint on this machine | affect chats on other machines |
+| `POST /model-endpoints/{id}/enabled` | Machine | enable or disable a custom model endpoint on this machine | read stored API keys |
+| `GET /model-endpoints/{id}/models` | Machine | make this machine fetch the endpoint's live model list (a network call with the stored key, the key is not returned) | read the key, or use it against another address |
+| `GET /plugins` | Machine | list built-in harnesses, installed plugins, discovered repo plugins, and pending global plugins on this machine | read plugin secrets |
+| `POST /plugins/stage` | Machine | stage a plugin from a marketplace entry, folder, git repo, archive, or global sync record for review on this machine | enable or run the staged plugin before install approval |
+| `POST /plugins/stage/{id}/install` | Machine | install a staged plugin on this machine with approved powers and scope | install a stage ID that does not exist |
+| `POST /plugins/stage/{id}/cancel` | Machine | discard a staged plugin before installation | affect installed plugins |
+| `POST /plugins/{id}/enabled` | Machine | enable or disable an installed plugin on this machine | bypass power approval for an unapproved repo plugin |
+| `POST /plugins/{id}/remove` | Machine | uninstall a plugin from this machine | remove built-in harnesses |
+| `GET /marketplaces` | Machine | list configured plugin marketplaces on this machine | - |
+| `POST /marketplaces` | Machine | add a plugin marketplace source on this machine | install plugins automatically |
+| `GET /marketplaces/catalog` | Machine | read the cached marketplace plugin catalog on this machine | - |
+| `POST /marketplaces/{name}/refresh` | Machine | refresh a marketplace catalog from its source on this machine | install plugins automatically |
+| `POST /marketplaces/{name}/enabled` | Machine | enable or disable a marketplace on this machine | remove installed plugins |
+| `POST /marketplaces/{name}/remove` | Machine | remove a marketplace source on this machine | remove installed plugins |
+| `GET /plugins/{id}/settings` | Machine | read a plugin's settings schema, non-secret values, and whether each secret is set | read secret values back |
+| `POST /plugins/{id}/settings` | Machine | save plugin settings and write-only secrets on this machine | read secret values back |
+| `GET /plugins/{id}/files/{*path}` | Machine | fetch an enabled, approved plugin's own UI assets to run in a sandboxed iframe | climb outside the plugin's folder or read files of a disabled/unapproved plugin |
+| `POST /plugins/{id}/request` | Machine | invoke a process plugin's declared UI request handler (`ui/request`) on this machine | call a disabled plugin or bypass plugin runtime checks |
+| `POST /plugins/{id}/fetch` | Machine | proxy an HTTP request through an enabled JS plugin on this machine with its declared secrets/hosts | exfiltrate secrets to undeclared hosts or bypass plugin powers |
+| `POST /plugins/{id}/call` | Machine | invoke a JS plugin's approved chat bridge call (`chats/list`, `chats/read`, `chats/start`, `chats/prompt`, `chats/stop`) | bypass the plugin's approved powers or project scope |
+| `GET /mcp-servers` | Machine | list configured MCP servers on this machine | - |
+| `POST /mcp-servers` | Machine | add or update an MCP server on this machine | - |
+| `DELETE /mcp-servers/{id}` | Machine | delete an MCP server on this machine | - |
+| `POST /mcp-servers/{id}/enabled` | Machine | enable or disable an MCP server on this machine | - |
+| `POST /mcp-servers/{id}/key` | Machine | acknowledge an MCP server's changed key or fingerprint | - |
+| `GET /automations` | Machine | list scheduled and webhook automation rules and recent runs on this machine | read webhook secrets |
+| `POST /automations` | Machine | create or update an automation rule on this machine | - |
+| `DELETE /automations/{id}` | Machine | delete an automation rule on this machine | delete past chats created by the rule |
+| `POST /automations/{id}/enabled` | Machine | enable or disable an automation rule on this machine | - |
+| `POST /automations/{id}/run` | Machine | trigger an automation rule immediately on this machine | start overlapping runs for the same rule |
+| `GET /agents/settings` | Machine | read agent delegation limits and settings on this machine | - |
+| `POST /agents/settings` | Machine | update agent delegation limits and settings on this machine | - |
+| `POST /git/places` | Machine | query git branch and worktree labels for chat folders on this machine | modify git state or read file contents |
+| `GET /bots` | Machine | list bots on this machine (optionally with full config, soul, memory) | - |
+| `POST /bots` | Machine | create a bot on this machine | - |
+| `GET /bots/templates` | Machine | list starter bot templates | - |
+| `POST /bots/import` | Machine | scan or import a bot from a folder on this machine | import raw secrets rejected by the bot validator |
+| `GET /bots/{id}` | Machine | read a bot's configuration on this machine | - |
+| `PATCH /bots/{id}` | Machine | update a bot's configuration on this machine | - |
+| `PUT /bots/{id}` | Machine | replace or update a bot's configuration on this machine | - |
+| `DELETE /bots/{id}` | Machine | delete a bot on this machine | - |
+| `GET /bots/{id}/soul` | Machine | read a bot's `SOUL.md` on this machine | - |
+| `PUT /bots/{id}/soul` | Machine | update a bot's `SOUL.md` on this machine | - |
+| `GET /bots/{id}/memory` | Machine | read a bot's `MEMORY.md` on this machine | - |
+| `PUT /bots/{id}/memory` | Machine | update a bot's `MEMORY.md` on this machine | - |
+| `GET /bots/{id}/memory/history` | Machine | list a bot's memory snapshots on this machine | - |
+| `POST /bots/{id}/memory/undo` | Machine | undo a bot's memory edit to a snapshot | - |
+| `GET /bots/{id}/acl` | Machine | read a bot's access control rules on this machine | - |
+| `PUT /bots/{id}/acl` | Machine | update a bot's access control rules on this machine | - |
+| `POST /bots/{id}/acl/check` | Machine | evaluate a bot ACL test request | - |
+| `GET /bots/{id}/connectors` | Machine | read a bot's connector configuration on this machine | read raw secrets rejected by the bot store |
+| `PUT /bots/{id}/connectors` | Machine | update a bot's connector configuration on this machine | store raw secret strings |
+| `POST /bots/{id}/guard/check` | Machine | evaluate a bot Safety Guard test request | - |
+| `GET /bots/{id}/activity` | Machine | read a bot's activity audit log on this machine | - |
+| `GET /skills` | Machine | list discovered `SKILL.md` skills across Apps on this machine | - |
+| `POST /skills/toggle` | Machine | enable or disable a skill on this machine | - |
+| `GET /github/issues` | Machine | list GitHub issues via `gh` CLI for a repository on this machine | mutate issues |
+| `GET /github/prs` | Machine | list GitHub pull requests via `gh` CLI for a repository on this machine | mutate pull requests |
+| `GET /github/prs/{number}/checks` | Machine | read CI check runs for a pull request via `gh` CLI | mutate checks |
+| `GET /github/prs/{number}/comments` | Machine | read review comments on a pull request via `gh` CLI | post comments |
+| `POST /github/prs/{number}/fix-prompt` | Machine | compose a prompt from failing PR checks and comments | mutate pull requests |
+| `GET /push/subscriptions` | Machine | list web push subscriptions registered on this machine | - |
+| `POST /push/subscriptions` | Machine | register a web push subscription on this machine | - |
+| `DELETE /push/subscriptions/{id}` | Machine | delete a web push subscription on this machine | - |
+| `GET /push/policy` | Machine | read push notification trigger policy on this machine | - |
+| `PUT /push/policy` | Machine | update push notification trigger policy on this machine | - |
+| `POST /push/test` | Machine | prepare or send an encrypted test push notification on this machine | include plaintext prompt or code content |
+| `GET /receipts/{request_id}` | Machine | query the idempotency receipt for a prior request ID on this machine | mutate state |
+| `GET /diagnostics` | Machine | read redacted daemon version, schema, counts, and harness availability | read transcripts, paths, or secrets |
+| `POST /state/backup` | Machine | write a timestamped backup of the daemon store inside the daemon's own data folder | write to a caller-chosen path |
 
 A harness a plugin provides is a machine harness like any other: once the
 plugin is installed here, `GET /capabilities` lists it and a peer may start a
@@ -82,14 +158,15 @@ chat on it through `POST /sessions`. Installing a harness plugin is therefore
 also a choice about what this computer will run for every device of the
 account.
 
-### Chat tier (14)
+### Chat tier (23)
 
-All 14 require a machine, and a chat that is synced and executing here. What they share: none of them
-can touch a private chat, create or delete a chat, point it at a folder this machine has not
-registered as a project, or read a log through these paths (the Sync tier reads logs, the note channel appends them; see One-way notes).
+All 23 require a machine, and a chat that is synced and executing here. What they share: none of them
+can touch a private chat or point a chat at a folder this machine has not registered as a project.
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
+| `DELETE /sessions/{id}` | Chat | delete a synced chat running here and announce a tombstone across devices | delete a private chat (404 at the gate) |
+| `GET /sessions/{id}/decisions` | Chat | list pending approval or question decisions for a synced chat running here | inspect a private chat's decisions (404) |
 | `POST /sessions/{id}/prompts` | Chat | send a message into the chat, which starts a turn on this machine | pick the model or the permission word for that turn; those are the chat's own settings |
 | `POST /sessions/{id}/queue` | Chat | queue a message behind the running turn | bypass the queue |
 | `POST /sessions/{id}/queue/resume` | Chat | release a queue the user held | - |
@@ -103,6 +180,13 @@ registered as a project, or read a log through these paths (the Sync tier reads 
 | `POST /sessions/{id}/resume` | Chat | start the chat again, which re-passes its stored model and permission word | choose new settings as part of the resume |
 | `POST /sessions/{id}/title` | Chat | rename the chat, which every device shows | - |
 | `POST /sessions/{id}/workspace` | Chat | move the chat into one of this machine's projects, named by its id, or out of every project into the home folder; an idle harness restarts there, and its conversation is copied beside the new folder (claude) or carried into the next message | name a folder: the body takes a project id, a path never parses as one (400), and an id that is not one of this machine's projects is 404; move a chat while a turn runs (409) |
+| `POST /sessions/{id}/team/stop` | Chat | stop all worker chats spawned by a synced lead chat running here | touch a private chat or another lead's workers |
+| `GET /sessions/{id}/snapshots` | Chat | list recorded per-turn shadow git snapshots for a synced chat running here | inspect a private chat's snapshots (404) |
+| `POST /sessions/{id}/turns/{turn_id}/revert` | Chat | revert the working tree of a synced chat to a turn's shadow snapshot (`files_only`) | revert a private chat (404) or rewind a synced append-only log (`files_and_rewind` returns conflict on synced chats) |
+| `POST /sessions/{id}/fork` | Chat | fork a synced chat before a message into a new synced chat on this machine | fork a private chat (404) |
+| `POST /sessions/{id}/wake` | Chat | wake an idle-sleeping synced chat on this machine | wake a private chat (404) |
+| `GET /sessions/{id}/recovery` | Chat | run recovery preflight on a synced chat's native session file | inspect a private chat (404) |
+| `GET /sessions/{id}/history` | Chat | read bounded transcript history and pending decisions for a synced chat running here | read a private chat (404) |
 | `POST /decisions/{id}/answer` | Chat | answer any pending approval or question in the chat: allow, deny, or an "always allow" that stores a tool grant for the chat | answer a decision belonging to a private chat (404), or forge a decision id that is not pending here |
 
 ### Read tier (1)
@@ -245,11 +329,9 @@ refused outright: the route below is, and a peer can still delete a synced chat 
 `sync.tombstone` note in the section above, which is also a deletion and also one-way. What is
 refused on every path, route and note alike, is touching a private chat.
 
-- Deleting a chat through its route (`DELETE /sessions/{id}`), reading a chat directly (`GET /sessions/{id}`,
-  `GET /sessions/{id}/events`), listing chats (`GET /sessions`), archiving, and `POST /sessions/{id}/sync`.
-- Plugins, marketplaces, MCP servers, automations, receipts, and browser routes.
-- Writing model endpoints (`POST /model-endpoints` and its siblings), deleting a machine
-  (`DELETE /machines/{id}`), and every Cloud route (`/cloud/...`).
+- Reading private chats or listing all chats (`GET /sessions`, `GET /sessions/{id}`,
+  `GET /sessions/{id}/events`), and `POST /sessions/{id}/sync`.
+- Browser routes (`/browser/*`), daemon lifecycle routes (`/daemon/*`), `/openapi.json`, internal MCP tool routes (`/sessions/{id}/plugins/{tools,call}`, `/sessions/{id}/agents/{tools,call}`, `/sessions/{id}/bots/{tools,call}`), deleting a machine (`DELETE /machines/{id}`), and every Cloud route (`/cloud/...`, including `/cloud/trust`).
 
 ## Unverified on this page
 
