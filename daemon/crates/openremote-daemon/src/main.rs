@@ -4,6 +4,8 @@
 //!   `READY 127.0.0.1:<port>` on stdout when it is listening (all logs go to
 //!   stderr) and exits when stdin closes or the app that started it is
 //!   gone - the desktop shell owns its lifetime.
+//! - `openremote-daemon serve`: a local standalone daemon for `rma-cli` and
+//!   `rma-mcp` (no Cloud enrollment required, no stdin watchdog).
 //! - `openremote-daemon agent`: a machine's long-running service (systemd
 //!   runs it). No stdin watchdog; exits 78 when this computer isn't in
 //!   OpenRemote Cloud, so the service manager stops retrying.
@@ -20,6 +22,7 @@ use std::sync::Arc;
 
 use openremote_cloud::{Cloud, CloudConfig};
 use openremote_daemon::app::{self, App, AppOptions};
+use openremote_daemon::instance::{self, DaemonMode, InstanceRecord};
 use openremote_daemon::shutdown;
 
 /// sysexits' EX_CONFIG (78) for a machine that is not in Cloud: a service
@@ -38,7 +41,7 @@ const EX_CONFIG: u8 = 78;
 fn usage_error(why: &str) -> ExitCode {
     eprintln!("openremote-daemon: {why}");
     eprintln!(
-        "usage: openremote-daemon [agent | enroll <code> | status | unenroll | mcp-chat <args> | --version]"
+        "usage: openremote-daemon [serve | agent | enroll <code> | status | unenroll | mcp-chat <args> | --version]"
     );
     ExitCode::from(2)
 }
@@ -86,10 +89,14 @@ fn main() -> ExitCode {
         .build()
         .expect("tokio runtime");
     match args.first().map(String::as_str) {
-        None => runtime.block_on(serve(false)),
+        None => runtime.block_on(serve(DaemonMode::Desktop)),
+        Some("serve") => match no_arguments(&args, "serve") {
+            Some(refused) => refused,
+            None => runtime.block_on(serve(DaemonMode::Serve)),
+        },
         Some("agent") => match no_arguments(&args, "agent") {
             Some(refused) => refused,
-            None => runtime.block_on(serve(true)),
+            None => runtime.block_on(serve(DaemonMode::Agent)),
         },
         Some("enroll") => match enroll_code(&args) {
             Ok(code) => runtime.block_on(enroll(code)),
@@ -121,7 +128,7 @@ fn main() -> ExitCode {
             Some(refused) => refused,
             None => {
                 println!(
-                    "usage: openremote-daemon [agent | enroll <code> | status | unenroll | mcp-chat <args> | --version]"
+                    "usage: openremote-daemon [serve | agent | enroll <code> | status | unenroll | mcp-chat <args> | --version]"
                 );
                 ExitCode::SUCCESS
             }
@@ -130,10 +137,10 @@ fn main() -> ExitCode {
     }
 }
 
-async fn serve(agent: bool) -> ExitCode {
+async fn serve(mode: DaemonMode) -> ExitCode {
     let data_dir = app::default_data_dir();
     let cloud = CloudConfig::from_env();
-    if agent && !Cloud::open(cloud.clone(), &data_dir).enrolled() {
+    if mode == DaemonMode::Agent && !Cloud::open(cloud.clone(), &data_dir).enrolled() {
         eprintln!(
             "openremote-daemon: this computer isn't in OpenRemote Cloud - run `openremote-daemon enroll <code>` first"
         );
@@ -152,6 +159,13 @@ async fn serve(agent: bool) -> ExitCode {
             return ExitCode::from(EX_CONFIG);
         }
     };
+    // Coordinate with any daemon already occupying this data folder:
+    // - `serve` refuses to double-bind a healthy daemon.
+    // - `desktop` asks an existing standalone `serve` daemon to hand off cleanly.
+    if let Err(msg) = instance::prepare_startup(&data_dir, mode, &token).await {
+        eprintln!("openremote-daemon: {msg}");
+        return ExitCode::from(1);
+    }
     // Before the first child starts (the registry probe below): every
     // process this daemon starts ends with it, and none of them holds the
     // daemon's own pipes (shutdown.rs says why).
@@ -189,18 +203,51 @@ async fn serve(agent: bool) -> ExitCode {
         cloud,
     })
     .await;
+    let _ = app.mode.set(mode);
+    let _ = app.port.set(addr.port());
+    if let Err(e) = instance::write_instance_file(
+        &data_dir,
+        &InstanceRecord {
+            pid: std::process::id(),
+            mode,
+            port: addr.port(),
+            started_at_ms: app.started_at_ms,
+            version: env!("CARGO_PKG_VERSION").to_string(),
+        },
+    ) {
+        eprintln!("openremote-daemon: could not publish instance metadata: {e}");
+    }
     // Chats start OpenRemote's read-a-chat MCP server from this binary,
     // calling back on this port.
     if let Ok(exe) = std::env::current_exe() {
         app.supervisor.set_controls(exe, addr.port());
     }
 
-    if agent {
-        // A service is stopped with SIGTERM (or Ctrl-C when run by hand).
-        // The sweep before exit(0) is the orphan fix: exit runs no
-        // destructors, so without it every harness child outlives the
-        // daemon (opencode serve children have null stdin and never see
-        // EOF). Bounded - a wedged child never hangs the exit.
+    // Listen for authenticated local `POST /daemon/shutdown` requests (used
+    // by `rma-cli daemon stop` and desktop GUI handoff).
+    {
+        let app_shutdown = Arc::clone(&app);
+        let dir = data_dir.clone();
+        let mut rx = app.shutdown_tx.subscribe();
+        tokio::spawn(async move {
+            while rx.changed().await.is_ok() {
+                let reason = rx.borrow().clone();
+                if let Some(reason) = reason {
+                    // Brief pause so the HTTP 202 response flushes cleanly.
+                    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                    shutdown::leave(app_shutdown, &reason, dir).await;
+                    return;
+                }
+            }
+        });
+    }
+
+    if mode != DaemonMode::Desktop {
+        // A service or standalone CLI daemon is stopped with SIGTERM / Ctrl-C
+        // (or `POST /daemon/shutdown`). The sweep before exit(0) is the orphan
+        // fix: exit runs no destructors, so without it every harness child
+        // outlives the daemon (opencode serve children have null stdin and
+        // never see EOF). Bounded - a wedged child never hangs the exit.
         let app = Arc::clone(&app);
         let dir = data_dir.clone();
         tokio::spawn(async move {
@@ -242,7 +289,6 @@ async fn serve(agent: bool) -> ExitCode {
     // Only the owner can manage guest access. Phones never reach this
     // listener; the guest host opens an outbound socket to the relay.
     let pairing = openremote_daemon::guest::GuestHost::start(Arc::clone(&app));
-    let _ = app.port.set(addr.port());
     let router = openremote_daemon::http::router(app).merge(pairing.control_router());
     // The announcement, then the accept loop with nothing awaited between
     // them: that ordering is the whole point of where these two lines sit.

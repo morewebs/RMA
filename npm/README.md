@@ -1,19 +1,18 @@
 # @morewebs/rma
 
-The terminal door into [RMA](https://github.com/morewebs/RMA) -
-one window for the agent harnesses on this computer (Claude Code, Codex,
-grok, pi, opencode, agy), run side by side.
+The terminal door into [RMA](https://github.com/morewebs/RMA) — desktop console, full CLI, and local stdio MCP server for the agent harnesses on this computer (Claude Code, Codex, grok, pi, opencode, agy, ACP).
 
 ```sh
 npm install -g @morewebs/rma
-rma
+rma          # launch the desktop GUI (falls back to rma-cli if headless/unavailable)
+rma-cli      # full command-line interface for RMA
+rma-mcp      # local stdio MCP server for Claude Desktop, Cursor, Codex, etc.
 ```
 
-This package is a launcher, not the app. The first `rma` downloads the
-prebuilt desktop app from the current release (about 28MB, into
-`%LOCALAPPDATA%\moreweb\openremote\<release>\`), checks both binaries against
-the release's own SHA256SUMS, and starts the console. Later runs use that copy
-and need no network.
+## Commands
+
+### `rma` (Desktop GUI launcher)
+Downloads and SHA-256-verifies the prebuilt desktop app on first run, then launches it and prints a reminder that `rma-cli` is the CLI. Whenever the GUI cannot launch (headless session, unsupported GUI platform, or spawn failure), `rma` automatically falls back to `rma-cli`.
 
 ```sh
 rma --update     # move to the newest release, then start it
@@ -22,20 +21,41 @@ rma --where      # the path it would start
 rma --help
 ```
 
-Windows x64 only for now. On macOS and Linux the launcher says so and points
-at the `.dmg`, `.AppImage` and `.deb` on the release page.
+### `rma-cli` (Command-Line Interface)
+Full scriptable and human-friendly CLI for the local RMA daemon and Cloud-linked devices:
 
-The app is unsigned. Windows may scan, and occasionally quarantine, the
-binaries on first write; if a launch fails, delete
-`%LOCALAPPDATA%\moreweb\openremote` and run `rma` again.
+```sh
+rma-cli status
+rma-cli chat list
+rma-cli chat new --app claude --workspace . --prompt "Fix failing tests" --wait 60
+rma-cli chat read <id-or-prefix>
+rma-cli approval list
+rma-cli approval answer <decision_id> --choice allow
+rma-cli --device <name> capabilities
+rma-cli bot list
+rma-cli daemon start | status | stop
+rma-cli completions powershell
+```
 
-It carries the same identity as an installed copy (`space.moreweb.openremote`),
-so both read the same chats, settings and paired phone, and either one hands a
-launch to a window that is already open. Two consequences worth knowing:
-autostart, if you switch it on, points at the cached copy and `--update`
-replaces that copy, so check autostart after an update; and an older cached
-release can open data a newer install wrote, so `--update` rather than
-alternating between the two.
+### `rma-mcp` (Local stdio MCP Server)
+Connect any local MCP-compatible app (Claude Desktop, Cursor, Antigravity, Codex, etc.) directly to your local RMA daemon over stdio — no Cloud MCP or E2EE opt-out required:
 
-AGPL-3.0-only. Harness names and marks belong to their owners; RMA is
-not affiliated with them.
+```json
+{
+  "mcpServers": {
+    "rma": {
+      "command": "rma-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+Optional safety and toolset flags:
+- `--read-only`: allow inspection only across all tools and `rma_cli_exec`.
+- `--scopes machines:read,chats:read,chats:prompt,...`: restrict allowed capability scopes.
+- `--allow-domains chats,approvals,devices` / `--deny-domains api,plugins`.
+- `--toolsets core,bots,github` or `--toolsets all`.
+- `--no-autostart`: connect only to an already-running RMA daemon.
+
+AGPL-3.0-only. Harness names and marks belong to their owners; RMA is not affiliated with them.

@@ -4,17 +4,27 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Command-line client for the local OpenRemote daemon API"
+description = "RMA CLI (`rma-cli`) and local stdio MCP server (`rma-mcp`) for the RMA daemon"
 
 [lib]
 name = "openremote_cli"
 path = "src/lib.rs"
 
 [[bin]]
+name = "rma-cli"
+path = "src/bin/rma-cli.rs"
+
+[[bin]]
+name = "rma-mcp"
+path = "src/bin/rma-mcp.rs"
+
+[[bin]]
 name = "openremote"
 path = "src/main.rs"
 
 [dependencies]
+clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }
+clap_complete = "4.5"
 http = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
@@ -22,7 +32,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["net"] }
 uuid = { workspace = true }
 
 [dev-dependencies]

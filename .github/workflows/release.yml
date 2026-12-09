@@ -377,6 +377,23 @@ jobs:
             # output must cost this release its npm entry, not its installers.
             echo "::warning::the portable pair could not be staged, so this release has no npm entry"
           fi
+      # Standalone RMA CLI (`rma-cli`) and local stdio MCP server (`rma-mcp`)
+      # for Windows x64, checksummed alongside the Windows daemon binary.
+      - name: build and stage Windows CLI and MCP binaries
+        if: steps.build.outputs.skip != '1'
+        run: |
+          set -euo pipefail
+          ( cd daemon && cargo build -p openremote-cli --locked --release )
+          cp daemon/target/release/rma-cli.exe rma-cli-windows-x64.exe
+          cp daemon/target/release/rma-mcp.exe rma-mcp-windows-x64.exe
+          if [ -f openremote-daemon-windows-x64.exe ]; then
+            sha256sum rma-cli-windows-x64.exe rma-mcp-windows-x64.exe openremote-daemon-windows-x64.exe \
+              > SHA256SUMS-cli-windows-x64
+          else
+            sha256sum rma-cli-windows-x64.exe rma-mcp-windows-x64.exe \
+              > SHA256SUMS-cli-windows-x64
+          fi
+          cat SHA256SUMS-cli-windows-x64
       # In-app updates also ship a patch and a packed installer, both made from
       # an UNCOMPRESSED build of this same app. An LZMA installer changes almost
       # everywhere when the app changes, so a patch between two of them would be
@@ -408,6 +425,9 @@ jobs:
             OpenRemote-windows-x64.exe
             openremote-daemon-windows-x64.exe
             SHA256SUMS-portable-windows-x64
+            rma-cli-windows-x64.exe
+            rma-mcp-windows-x64.exe
+            SHA256SUMS-cli-windows-x64
             OpenRemote-Setup-x64.update.zst
             OpenRemote-Setup-x64.update.zst.sig
             OpenRemote-Setup-x64.patch.zst
@@ -504,9 +524,12 @@ jobs:
       - name: the daemon asset
         run: |
           set -euo pipefail
-          ( cd daemon && cargo zigbuild -p openremote-daemon --locked --release --target x86_64-unknown-linux-gnu.2.28 )
+          ( cd daemon && cargo zigbuild -p openremote-daemon -p openremote-cli --locked --release --target x86_64-unknown-linux-gnu.2.28 )
           cp daemon/target/x86_64-unknown-linux-gnu/release/openremote-daemon openremote-daemon-linux-x86_64
+          cp daemon/target/x86_64-unknown-linux-gnu/release/rma-cli rma-cli-linux-x86_64
+          cp daemon/target/x86_64-unknown-linux-gnu/release/rma-mcp rma-mcp-linux-x86_64
           sha256sum openremote-daemon-linux-x86_64 THIRD-PARTY_NOTICES.md > SHA256SUMS
+          sha256sum rma-cli-linux-x86_64 rma-mcp-linux-x86_64 openremote-daemon-linux-x86_64 > SHA256SUMS-cli-linux-x86_64
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-installers
@@ -517,8 +540,11 @@ jobs:
             OpenRemote-x86_64.AppImage.sig
             OpenRemote-amd64.deb
             openremote-daemon-linux-x86_64
+            rma-cli-linux-x86_64
+            rma-mcp-linux-x86_64
             THIRD-PARTY_NOTICES.md
             SHA256SUMS
+            SHA256SUMS-cli-linux-x86_64
 
   android:
     # The phone. The daemon rides inside the APK as a library, so the
@@ -751,8 +777,8 @@ jobs:
         run: |
           set -euo pipefail
           ( cd daemon \
-            && cargo build -p openremote-daemon --locked --release --target aarch64-apple-darwin \
-            && cargo build -p openremote-daemon --locked --release --target x86_64-apple-darwin )
+            && cargo build -p openremote-daemon -p openremote-cli --locked --release --target aarch64-apple-darwin \
+            && cargo build -p openremote-daemon -p openremote-cli --locked --release --target x86_64-apple-darwin )
           mkdir -p src-tauri/binaries
           for t in aarch64-apple-darwin x86_64-apple-darwin; do
             cp "daemon/target/$t/release/openremote-daemon" "src-tauri/binaries/openremote-daemon-$t"
@@ -761,6 +787,16 @@ jobs:
             src-tauri/binaries/openremote-daemon-aarch64-apple-darwin \
             src-tauri/binaries/openremote-daemon-x86_64-apple-darwin
           lipo -info src-tauri/binaries/openremote-daemon-universal-apple-darwin
+          cp src-tauri/binaries/openremote-daemon-universal-apple-darwin openremote-daemon-macos-universal
+          lipo -create -output rma-cli-macos-universal \
+            daemon/target/aarch64-apple-darwin/release/rma-cli \
+            daemon/target/x86_64-apple-darwin/release/rma-cli
+          lipo -create -output rma-mcp-macos-universal \
+            daemon/target/aarch64-apple-darwin/release/rma-mcp \
+            daemon/target/x86_64-apple-darwin/release/rma-mcp
+          shasum -a 256 rma-cli-macos-universal rma-mcp-macos-universal openremote-daemon-macos-universal \
+            > SHA256SUMS-cli-macos-universal
+          cat SHA256SUMS-cli-macos-universal
       # The .app as its own bundle too, not only inside the dmg: the check
       # below inspects it.
       - name: tauri build
@@ -816,6 +852,10 @@ jobs:
             OpenRemote-universal.dmg
             OpenRemote-universal.app.tar.gz
             OpenRemote-universal.app.tar.gz.sig
+            openremote-daemon-macos-universal
+            rma-cli-macos-universal
+            rma-mcp-macos-universal
+            SHA256SUMS-cli-macos-universal
 
   # The only job that touches a release. It runs after every platform has
   # succeeded, so a failure anywhere above leaves no new release behind:
@@ -884,8 +924,10 @@ jobs:
           done < <(find assets -maxdepth 1 -type f \
             \( -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \
                -o -name '*.dmg' -o -name '*.apk' -o -name 'openremote-daemon-linux-x86_64' \
+               -o -name 'openremote-daemon-macos-universal' \
+               -o -name 'rma-cli-*' -o -name 'rma-mcp-*' \
                -o -name 'THIRD-PARTY_NOTICES.md' -o -name 'SHA256SUMS' \
-               -o -name 'SHA256SUMS-portable-windows-x64' \
+               -o -name 'SHA256SUMS-portable-windows-x64' -o -name 'SHA256SUMS-cli-*' \
                -o -name '*.app.tar.gz' -o -name '*.sig' -o -name '*.update.zst' -o -name '*.patch.zst' \) | sort)
           have=()
           for file in "${assets[@]}"; do

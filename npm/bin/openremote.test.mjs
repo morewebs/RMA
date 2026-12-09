@@ -20,11 +20,14 @@ import {
   assetNamesFor,
   cacheDir,
   checksumFor,
+  cliAssetNamesFor,
   isEntry,
+  isHeadless,
   main,
   parseArgs,
   parseSums,
   readState,
+  runTool,
   tagFromLatestUrl,
   verifyFile,
   writeDirChecksums,
@@ -253,6 +256,8 @@ test("the registry package and the app carry one version", async () => {
   assert.equal(published.version, app.version);
   assert.equal(published.name, "@morewebs/rma");
   assert.equal(published.bin.rma, "bin/rma.mjs");
+  assert.equal(published.bin["rma-cli"], "bin/rma-cli.mjs");
+  assert.equal(published.bin["rma-mcp"], "bin/rma-mcp.mjs");
   assert.equal(published.private, undefined, "a private package cannot be published");
 });
 
@@ -433,4 +438,164 @@ test("a file matches only its own checksum", async () => {
   const bad = good.replace(/^./, (c) => (c === "0" ? "1" : "0"));
   assert.equal(await verifyFile(path, bad), false);
   assert.equal(await verifyFile(join(dir, "absent"), good), false);
+});
+
+function fakeCliRelease(platform, arch, { tag = "v9.9.9" } = {}) {
+  const names = cliAssetNamesFor(platform, arch);
+  const hash = (text) => createHash("sha256").update(text).digest("hex");
+  const base = `https://github.com/morewebs/RMA/releases/download/${tag}`;
+  const wanted = {
+    [`${base}/${names.sums}`]: [
+      `${hash("cli-bytes")}  ${names.cli}`,
+      `${hash("mcp-bytes")}  ${names.mcp}`,
+      `${hash("daemon-bytes")}  ${names.daemon}`,
+      "",
+    ].join("\n"),
+    [`${base}/${names.cli}`]: "cli-bytes",
+    [`${base}/${names.mcp}`]: "mcp-bytes",
+    [`${base}/${names.daemon}`]: "daemon-bytes",
+  };
+  const fetchImpl = async (url) => {
+    if (url === "https://github.com/morewebs/RMA/releases/latest") {
+      return { ok: true, url: `https://github.com/morewebs/RMA/releases/tag/${tag}` };
+    }
+    if (!(url in wanted)) return { ok: false, status: 404, url };
+    return { ok: true, url, text: async () => wanted[url], arrayBuffer: async () => Buffer.from(wanted[url]) };
+  };
+  return { fetchImpl, names };
+}
+
+function fakeExitSpawn(exitCode = 0) {
+  const spawned = [];
+  const spawnImpl = (file, args, options) => {
+    spawned.push({ file, args, options });
+    return {
+      unref() {},
+      once(event, handler) {
+        if (event === "close") setTimeout(() => handler(exitCode, null), 0);
+      },
+    };
+  };
+  return { spawnImpl, spawned };
+}
+
+test("rma prints a notice pointing to rma-cli when launching the desktop GUI", async () => {
+  const env = await sandbox();
+  await warmCache(env);
+  const { spawnImpl, spawned } = fakeSpawn();
+  const said = [];
+  const code = await main([], {
+    command: "rma",
+    env,
+    platform: "win32",
+    arch: "x64",
+    fetchImpl: async () => {
+      throw new Error("no network");
+    },
+    spawnImpl,
+    log: (line) => said.push(line),
+    warn: () => {},
+  });
+  assert.equal(code, 0);
+  assert.equal(spawned.length, 1);
+  assert.match(said.join("\n"), /run `rma-cli` for the command-line interface/);
+});
+
+test("rma falls back to rma-cli when running headless or on a non-GUI platform", async () => {
+  assert.equal(isHeadless("linux", {}), true);
+  assert.equal(isHeadless("linux", { DISPLAY: ":0" }), false);
+  assert.equal(isHeadless("win32", { RMA_HEADLESS: "1" }), true);
+
+  const base = await mkdtemp(join(tmpdir(), "rma-cli-fallback-"));
+  const fakeCliBin = join(base, "rma-cli");
+  await writeFile(fakeCliBin, "#!/bin/sh\nexit 0\n");
+
+  const { spawnImpl, spawned } = fakeExitSpawn(0);
+  const warned = [];
+  const code = await main(["status", "--json"], {
+    command: "rma",
+    env: { HOME: base, RMA_CLI_BIN: fakeCliBin },
+    platform: "linux",
+    arch: "x64",
+    fetchImpl: async () => {
+      throw new Error("should not hit network when RMA_CLI_BIN exists");
+    },
+    spawnImpl,
+    log: () => {},
+    warn: (line) => warned.push(line),
+  });
+  assert.equal(code, 0);
+  assert.equal(spawned.length, 1);
+  assert.equal(spawned[0].file, fakeCliBin);
+  assert.deepEqual(spawned[0].args, ["status", "--json"]);
+  assert.match(warned.join("\n"), /falling back to rma-cli/);
+});
+
+test("rma falls back to rma-cli if spawning the desktop GUI fails", async () => {
+  const env = await sandbox();
+  await warmCache(env);
+  const fakeCliBin = join(env.LOCALAPPDATA, "rma-cli.exe");
+  await writeFile(fakeCliBin, "cli-binary");
+  env.RMA_CLI_BIN = fakeCliBin;
+
+  const spawned = [];
+  const spawnImpl = (file, args, options) => {
+    spawned.push({ file, args, options });
+    if (file.endsWith("OpenRemote.exe")) {
+      return {
+        unref() {},
+        once(event, handler) {
+          if (event === "error") setTimeout(() => handler(new Error("GUI blocked")), 0);
+        },
+      };
+    }
+    return {
+      unref() {},
+      once(event, handler) {
+        if (event === "close") setTimeout(() => handler(0, null), 0);
+      },
+    };
+  };
+
+  const warned = [];
+  const code = await main(["--", "health"], {
+    command: "rma",
+    env,
+    platform: "win32",
+    arch: "x64",
+    fetchImpl: async () => {
+      throw new Error("no network");
+    },
+    spawnImpl,
+    log: () => {},
+    warn: (line) => warned.push(line),
+  });
+  assert.equal(code, 0);
+  assert.equal(spawned.length, 2);
+  assert.equal(spawned[1].file, fakeCliBin);
+  assert.deepEqual(spawned[1].args, ["health"]);
+  assert.match(warned.join("\n"), /falling back to rma-cli/);
+});
+
+test("runTool downloads, verifies, and launches rma-mcp without writing to stdout", async () => {
+  const base = await mkdtemp(join(tmpdir(), "rma-mcp-dl-"));
+  const env = { HOME: base };
+  const { fetchImpl, names } = fakeCliRelease("linux", "x64");
+  const { spawnImpl, spawned } = fakeExitSpawn(0);
+  const stderrLines = [];
+
+  const code = await runTool("mcp", ["--read-only"], {
+    env,
+    platform: "linux",
+    arch: "x64",
+    fetchImpl,
+    spawnImpl,
+    warn: (line) => stderrLines.push(line),
+  });
+  assert.equal(code, 0);
+  assert.equal(spawned.length, 1);
+  assert.ok(spawned[0].file.endsWith(names.localMcp));
+  assert.deepEqual(spawned[0].args, ["--read-only"]);
+  assert.equal(spawned[0].options.stdio, "inherit");
+  assert.ok(stderrLines.some((l) => l.includes(names.mcp)));
 });

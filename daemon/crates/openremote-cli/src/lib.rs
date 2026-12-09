@@ -1,15 +1,26 @@
-//! Command-line client for the local OpenRemote daemon.
-//!
-//! Resolves the daemon URL and bearer token from explicit flags, environment
-//! variables (`OPENREMOTE_API_URL`, `OPENREMOTE_TOKEN`, `OPENREMOTE_DATA_DIR`),
-//! or the daemon's local data folder (`<data_dir>/mcp-port` and
-//! `<data_dir>/token`), then dispatches subcommands over loopback HTTP/1.1 and
-//! SSE with optional machine-readable `--json` output.
+//! RMA CLI (`rma-cli`) and local stdio MCP server (`rma-mcp`) library.
 
-pub mod cli;
 pub mod client;
+pub mod commands;
 pub mod config;
+pub mod format;
+pub mod mcp;
+pub mod resolve;
 
-pub use cli::{Command, GlobalOptions, ParsedArgs, parse_args, run, usage_text};
-pub use client::{ClientError, DaemonClient, SseEvent};
-pub use config::{CliConfig, ConfigError, EnvLookup, PORT_FILE, TOKEN_FILE};
+use std::io::Write;
+
+pub use client::{ClientError, DaemonClient, SendMode, SseEvent, SseParser, TurnWaitResult};
+pub use commands::{Cli, Command, CommandMeta, Domain, ExecContext, ExecError, run_cli};
+pub use config::{CliConfig, ConfigError, DaemonStartOutcome, EnvLookup, ResolveOptions};
+pub use format::{CommandOutput, OutputFormat};
+pub use mcp::{McpArgs, StandaloneMcpCli, run_stdio_server};
+
+/// Legacy entrypoint preserved for compatibility with `openremote` binary callers.
+pub async fn run(
+    args: &[String],
+    env: &EnvLookup,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> u8 {
+    run_cli("openremote", args, env, false, stdout, stderr).await
+}

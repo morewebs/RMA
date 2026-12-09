@@ -65,6 +65,9 @@ pub fn router(app: Arc<App>) -> Router {
         // Local-only device trust policy: per-device remote-control consent,
         // browser-sync opt-out, command-plugin rerun opt-in, and SHA-256 pinning.
         .route("/cloud/trust", get(get_trust_policy).put(put_trust_policy))
+        // Local-only daemon lifecycle status and graceful handoff/shutdown.
+        .route("/daemon/status", get(get_daemon_status))
+        .route("/daemon/shutdown", post(post_daemon_shutdown))
         // The third-party notices ride in the binary itself: the file is
         // the same one bundled beside the installers, but the standalone
         // Linux daemon has no install dir to read - so it serves what it
@@ -94,6 +97,7 @@ pub fn router(app: Arc<App>) -> Router {
         // (never mounted on `peer_router`).
         .route("/sessions/{id}/wake", post(post_wake))
         .route("/sessions/{id}/recovery", get(get_recovery))
+        .route("/sessions/{id}/history", get(get_session_history))
         // The console reaches another device's API through this one.
         .route(
             "/devices/{id}/{*rest}",

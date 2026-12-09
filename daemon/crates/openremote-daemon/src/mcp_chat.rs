@@ -112,6 +112,18 @@ pub fn remove_port_file(data_dir: &Path) {
     let _ = std::fs::remove_file(data_dir.join(PORT_FILE));
 }
 
+/// Removes `mcp-port` only if it still names `expected_port`, preventing a
+/// departing daemon during handoff from erasing the newcomer's port file.
+pub fn remove_port_file_if_port(data_dir: &Path, expected_port: u16) {
+    let matches = std::fs::read_to_string(data_dir.join(PORT_FILE))
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u16>().ok())
+        .is_some_and(|port| port == expected_port);
+    if matches {
+        let _ = std::fs::remove_file(data_dir.join(PORT_FILE));
+    }
+}
+
 fn parse(args: &[String]) -> Option<Config> {
     let value = |flag: &str| {
         args.iter()

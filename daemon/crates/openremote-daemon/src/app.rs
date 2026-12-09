@@ -20,6 +20,13 @@ pub struct App {
     pub cloud: Arc<openremote_cloud::Cloud>,
     /// The loopback port the API listens on: the sign-in callback's address.
     pub port: OnceLock<u16>,
+    /// Process lifecycle mode (`desktop` | `serve` | `agent`).
+    pub mode: OnceLock<crate::instance::DaemonMode>,
+    /// Process startup timestamp in Unix milliseconds.
+    pub started_at_ms: i64,
+    /// Graceful shutdown trigger (used by `POST /daemon/shutdown` for CLI stop
+    /// and desktop GUI handoff).
+    pub shutdown_tx: tokio::sync::watch::Sender<Option<String>>,
     pub sync: crate::sync::SyncState,
     /// The plugin folders on this machine and the installs awaiting an
     /// answer (Plugins).
@@ -210,6 +217,7 @@ impl App {
             .or_else(|| std::env::var_os("HOME"))
             .map(PathBuf::from);
         let skills = crate::skills::SkillsState::new(&options.data_dir, home_dir);
+        let (shutdown_tx, _) = tokio::sync::watch::channel(None);
         let app = Arc::new(Self {
             plugin_runtime,
             bots,
@@ -229,6 +237,9 @@ impl App {
             supervisor,
             cloud,
             port: OnceLock::new(),
+            mode: OnceLock::new(),
+            started_at_ms: openremote_core::now_ms(),
+            shutdown_tx,
             sync: crate::sync::SyncState::default(),
         });
         // A message a harness receives carries a short note of what changed
@@ -267,8 +278,12 @@ impl App {
 /// token from). `OPENREMOTE_DATA_DIR` overrides - the e2e suite and any
 /// parallel daemon use it.
 pub fn default_data_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("OPENREMOTE_DATA_DIR") {
-        return PathBuf::from(dir);
+    for key in ["RMA_DATA_DIR", "OPENREMOTE_DATA_DIR"] {
+        if let Ok(dir) = std::env::var(key) {
+            if !dir.trim().is_empty() {
+                return PathBuf::from(dir);
+            }
+        }
     }
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))

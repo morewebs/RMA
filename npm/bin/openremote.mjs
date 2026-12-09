@@ -1,21 +1,22 @@
 #!/usr/bin/env node
-// The terminal door into the app.
-//
-// npm installs a package, not a desktop app, so this file carries no binary:
-// the first run fetches the portable pair from the current release, checks it
-// against the release's own checksums, and keeps it in a per-release cache.
-// Every run after that verifies the cached pair against the checksums it was
-// installed with and spawns it, touching no network.
-//
-// The pair is what the window needs: the console alone cannot start without
-// openremote-daemon beside it, and that filename is the one the Tauri shell
-// resolves.
+// The terminal door into RMA:
+// - `rma` launches the desktop GUI (printing a notice pointing CLI users to
+//   `rma-cli`), and automatically falls back to `rma-cli` whenever the GUI
+//   cannot be launched (headless session, unsupported GUI platform, or spawn
+//   failure).
+// - `rma-cli` runs the native RMA CLI binary (`rma-cli`), downloading and
+//   verifying it against the release's SHA256SUMS on first run if not already
+//   installed locally.
+// - `rma-mcp` runs the native local stdio MCP server (`rma-mcp`), keeping
+//   stdout 100% clean for JSON-RPC 2.0 frames (all progress/notices go to
+//   stderr).
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { chmod, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO = "morewebs/RMA";
@@ -33,18 +34,24 @@ const LOCAL_DAEMON = "openremote-daemon.exe";
 // to start; the one in the release's own directory says what it was installed
 // as. The second is what lets a cache survive losing the first.
 const STATE_FILE = "current.json";
+const CLI_STATE_FILE = "cli-current.json";
 const DIR_RECORD = "checksums.json";
+const CLI_DIR_RECORD = "cli-checksums.json";
 
-const help = (command) => `${command} - the RMA App console for this computer
+const help = (command) => `${command} - the harness console for this computer
 
 usage: ${command} [--update | --version | --where | --help] [-- <app args>]
 
-  (no flag)   start the app, fetching this release once if it is not cached
+  (no flag)   start the app, fetching this release once if not cached
+              (falls back to rma-cli automatically if GUI cannot be launched)
   --update    fetch the newest release, then start it (starting what is
               already here if it cannot be reached)
   --version   print the release that is cached or available
   --where     print the path of the console it would start
   --help      this text
+
+For the command-line interface, run \`rma-cli\`.
+For the local stdio MCP server, run \`rma-mcp\`.
 
 The app downloads once, about 28MB, into
 %LOCALAPPDATA%\\moreweb\\openremote\\<release>\\. It does not check for a newer
@@ -59,14 +66,76 @@ export function assetNamesFor(platform, arch) {
   };
 }
 
-export function cacheRoot(env) {
-  const base = env.LOCALAPPDATA ?? env.APPDATA;
-  if (!base) throw new Error("neither LOCALAPPDATA nor APPDATA is set, so there is nowhere to cache the download");
-  return join(base, "moreweb", "openremote");
+export function cliAssetNamesFor(platform, arch) {
+  if (platform === "win32" && arch === "x64") {
+    return {
+      cli: "rma-cli-windows-x64.exe",
+      mcp: "rma-mcp-windows-x64.exe",
+      daemon: "openremote-daemon-windows-x64.exe",
+      localCli: "rma-cli.exe",
+      localMcp: "rma-mcp.exe",
+      localDaemon: "openremote-daemon.exe",
+      sums: "SHA256SUMS-cli-windows-x64",
+    };
+  }
+  if (platform === "linux" && arch === "x64") {
+    return {
+      cli: "rma-cli-linux-x86_64",
+      mcp: "rma-mcp-linux-x86_64",
+      daemon: "openremote-daemon-linux-x86_64",
+      localCli: "rma-cli",
+      localMcp: "rma-mcp",
+      localDaemon: "openremote-daemon",
+      sums: "SHA256SUMS-cli-linux-x86_64",
+    };
+  }
+  if (platform === "darwin" && (arch === "arm64" || arch === "x64")) {
+    return {
+      cli: "rma-cli-macos-universal",
+      mcp: "rma-mcp-macos-universal",
+      daemon: "openremote-daemon-macos-universal",
+      localCli: "rma-cli",
+      localMcp: "rma-mcp",
+      localDaemon: "openremote-daemon",
+      sums: "SHA256SUMS-cli-macos-universal",
+    };
+  }
+  return null;
 }
 
-export function cacheDir(env, tag) {
-  return join(cacheRoot(env), tag);
+export function isHeadless(platform, env = {}) {
+  const flag = (env.RMA_HEADLESS ?? "").trim().toLowerCase();
+  if (flag === "1" || flag === "true" || flag === "yes") return true;
+  if (platform === "linux") {
+    const hasDisplay = Boolean((env.DISPLAY ?? "").trim() || (env.WAYLAND_DISPLAY ?? "").trim());
+    if (!hasDisplay) return true;
+  }
+  return false;
+}
+
+export function cacheRoot(env, platform = process.platform) {
+  if (platform === "win32") {
+    const base = env.LOCALAPPDATA ?? env.APPDATA;
+    if (!base) {
+      throw new Error(
+        "neither LOCALAPPDATA nor APPDATA is set, so there is nowhere to cache the download",
+      );
+    }
+    return join(base, "moreweb", "openremote");
+  }
+  if (env.XDG_CACHE_HOME) {
+    return join(env.XDG_CACHE_HOME, "moreweb", "openremote");
+  }
+  const home = env.HOME ?? env.USERPROFILE ?? homedir();
+  if (!home) throw new Error("HOME is not set, so there is nowhere to cache the download");
+  if (platform === "darwin") {
+    return join(home, "Library", "Caches", "moreweb", "openremote");
+  }
+  return join(home, ".cache", "moreweb", "openremote");
+}
+
+export function cacheDir(env, tag, platform = process.platform) {
+  return join(cacheRoot(env, platform), tag);
 }
 
 // releases/latest is a redirect to releases/tag/<tag>, so the tag is the only
@@ -100,10 +169,14 @@ export function parseArgs(argv) {
   const tail = separator === -1 ? [] : args.slice(separator + 1);
   const flag = own.find((arg) => KNOWN_FLAGS.includes(arg));
   const mode =
-    flag === "--version" ? "version"
-      : flag === "--where" ? "where"
-        : flag === "--update" ? "update"
-          : flag === "--help" || flag === "-h" ? "help"
+    flag === "--version"
+      ? "version"
+      : flag === "--where"
+        ? "where"
+        : flag === "--update"
+          ? "update"
+          : flag === "--help" || flag === "-h"
+            ? "help"
             : "run";
   // Anything this launcher does not understand is the app's, not ours to
   // swallow: a mistyped flag should reach the app, not vanish silently.
@@ -150,31 +223,32 @@ async function writeJsonAtomic(path, value) {
   await rename(staging, path);
 }
 
-export async function readState(root) {
-  const state = await readJson(join(root, STATE_FILE));
-  if (!state || typeof state.tag !== "string" || typeof state.sha256 !== "object" || !state.sha256) return null;
+export async function readState(root, file = STATE_FILE) {
+  const state = await readJson(join(root, file));
+  if (!state || typeof state.tag !== "string" || typeof state.sha256 !== "object" || !state.sha256) {
+    return null;
+  }
   return { tag: state.tag, sha256: state.sha256 };
 }
 
-export async function writeState(root, state) {
+export async function writeState(root, state, file = STATE_FILE) {
   await mkdir(root, { recursive: true });
-  await writeJsonAtomic(join(root, STATE_FILE), { tag: state.tag, sha256: state.sha256 });
+  await writeJsonAtomic(join(root, file), { tag: state.tag, sha256: state.sha256 });
 }
 
-export async function writeDirChecksums(dir, sha256) {
+export async function writeDirChecksums(dir, sha256, file = DIR_RECORD) {
   await mkdir(dir, { recursive: true });
-  await writeJsonAtomic(join(dir, DIR_RECORD), { sha256 });
+  await writeJsonAtomic(join(dir, file), { sha256 });
 }
 
-async function readDirChecksums(dir) {
-  const record = await readJson(join(dir, DIR_RECORD));
+async function readDirChecksums(dir, file = DIR_RECORD) {
+  const record = await readJson(join(dir, file));
   return record && typeof record.sha256 === "object" && record.sha256 ? record.sha256 : null;
 }
 
-async function exists(path) {
+async function isFile(path) {
   try {
-    await stat(path);
-    return true;
+    return (await stat(path)).isFile();
   } catch {
     return false;
   }
@@ -197,8 +271,8 @@ async function fetchText(url, fetchImpl) {
 async function fetchTo(url, dest, fetchImpl) {
   const response = await fetchImpl(url);
   if (!response.ok) throw new Error(`${url} answered ${response.status}`);
-  // The pair is 28MB, so it is held whole rather than streamed: one write, and
-  // a failure leaves nothing half-verified behind.
+  // Held whole rather than streamed: one write, and a failure leaves nothing
+  // half-verified behind.
   await writeFile(dest, Buffer.from(await response.arrayBuffer()));
 }
 
@@ -208,7 +282,10 @@ export async function install({ tag, dir, names, fetchImpl = fetch, log = () => 
   const sha256 = {};
   const mine = [];
   try {
-    for (const [asset, local] of [[names.app, LOCAL_APP], [names.daemon, LOCAL_DAEMON]]) {
+    for (const [asset, local] of [
+      [names.app, LOCAL_APP],
+      [names.daemon, LOCAL_DAEMON],
+    ]) {
       const expected = checksumFor(sums, asset);
       if (!expected) throw new Error(`${names.sums} does not list ${asset}`);
       // A pid-unique staging name: two `openremote` runs at once must not
@@ -218,7 +295,9 @@ export async function install({ tag, dir, names, fetchImpl = fetch, log = () => 
       log(`openremote: fetching ${asset}`);
       await fetchTo(`${RELEASES}/download/${tag}/${asset}`, part, fetchImpl);
       if (!(await verifyFile(part, expected))) {
-        throw new Error(`${asset} does not match its checksum, so it was not used (expected sha256 ${expected})`);
+        throw new Error(
+          `${asset} does not match its checksum, so it was not used (expected sha256 ${expected})`,
+        );
       }
       await rename(part, join(dir, local));
       sha256[local] = expected;
@@ -231,6 +310,59 @@ export async function install({ tag, dir, names, fetchImpl = fetch, log = () => 
     throw error;
   }
   return { app: join(dir, LOCAL_APP), daemon: join(dir, LOCAL_DAEMON), sha256 };
+}
+
+export async function installCliSuite({
+  tag,
+  dir,
+  names,
+  platform = process.platform,
+  fetchImpl = fetch,
+  log = () => {},
+}) {
+  await mkdir(dir, { recursive: true });
+  const sums = parseSums(await fetchText(`${RELEASES}/download/${tag}/${names.sums}`, fetchImpl));
+  const sha256 = {};
+  const mine = [];
+  try {
+    const entries = [
+      [names.cli, names.localCli, true],
+      [names.mcp, names.localMcp, true],
+      [names.daemon, names.localDaemon, false],
+    ];
+    for (const [asset, local, required] of entries) {
+      const expected = checksumFor(sums, asset);
+      if (!expected) {
+        if (required) throw new Error(`${names.sums} does not list ${asset}`);
+        continue;
+      }
+      const part = join(dir, `${local}.${process.pid}.part`);
+      mine.push(part);
+      log(`rma-cli: fetching ${asset}`);
+      await fetchTo(`${RELEASES}/download/${tag}/${asset}`, part, fetchImpl);
+      if (!(await verifyFile(part, expected))) {
+        throw new Error(
+          `${asset} does not match its checksum, so it was not used (expected sha256 ${expected})`,
+        );
+      }
+      const dest = join(dir, local);
+      await rename(part, dest);
+      if (platform !== "win32") {
+        await chmod(dest, 0o755).catch(() => {});
+      }
+      sha256[local] = expected;
+    }
+    await writeDirChecksums(dir, sha256, CLI_DIR_RECORD);
+  } catch (error) {
+    await Promise.all(mine.map((path) => rm(path, { force: true })));
+    throw error;
+  }
+  return {
+    cli: join(dir, names.localCli),
+    mcp: join(dir, names.localMcp),
+    daemon: join(dir, names.localDaemon),
+    sha256,
+  };
 }
 
 // One release on disk is enough. A directory that will not go is one whose
@@ -259,18 +391,18 @@ async function resolveLatest(fetchImpl) {
   return tag;
 }
 
-async function installRelease({ tag, env, names, fetchImpl, log }) {
+async function installRelease({ tag, env, platform, names, fetchImpl, log }) {
   log(`openremote: RMA ${tag} is not on this machine yet, fetching it once (about 28MB)`);
   let installed;
   try {
-    installed = await install({ tag, dir: cacheDir(env, tag), names, fetchImpl, log });
+    installed = await install({ tag, dir: cacheDir(env, tag, platform), names, fetchImpl, log });
   } catch (error) {
     // Every failure here ends in the same place for the user, so every failure
     // says where that place is.
     throw new Error(`${error.message}\n  Install from ${INSTALLER} instead, or try again.`);
   }
-  await writeState(cacheRoot(env), { tag, sha256: installed.sha256 });
-  await prune(cacheRoot(env), tag);
+  await writeState(cacheRoot(env, platform), { tag, sha256: installed.sha256 });
+  await prune(cacheRoot(env, platform), tag);
   return installed;
 }
 
@@ -282,6 +414,13 @@ async function soundCopy(dir, state) {
   const app = await verifyFile(join(dir, LOCAL_APP), state.sha256[LOCAL_APP]);
   const daemon = await verifyFile(join(dir, LOCAL_DAEMON), state.sha256[LOCAL_DAEMON]);
   return app && daemon;
+}
+
+async function soundCliCopy(dir, state, names) {
+  if (!state) return false;
+  const cli = await verifyFile(join(dir, names.localCli), state.sha256[names.localCli]);
+  const mcp = await verifyFile(join(dir, names.localMcp), state.sha256[names.localMcp]);
+  return cli && mcp;
 }
 
 // The root record is the one thing in the cache not addressed by tag and
@@ -311,8 +450,8 @@ async function adoptCache(root) {
   return state;
 }
 
-async function ensureInstalled({ tag, state, env, names, fetchImpl, log, warn }) {
-  const dir = cacheDir(env, tag);
+async function ensureInstalled({ tag, state, env, platform, names, fetchImpl, log, warn }) {
+  const dir = cacheDir(env, tag, platform);
   if (state && state.tag === tag && (await soundCopy(dir, state))) {
     return { app: join(dir, LOCAL_APP), daemon: join(dir, LOCAL_DAEMON) };
   }
@@ -322,7 +461,82 @@ async function ensureInstalled({ tag, state, env, names, fetchImpl, log, warn })
     warn(`openremote: the cached copy of ${tag} did not match its checksums, fetching it again`);
     await rm(dir, { recursive: true, force: true });
   }
-  return installRelease({ tag, env, names, fetchImpl, log });
+  return installRelease({ tag, env, platform, names, fetchImpl, log });
+}
+
+// Find an already-available native `rma-cli` or `rma-mcp` binary without
+// touching the network: explicit env override -> verified release cache ->
+// native binary on PATH (ignoring Node `.mjs`/`.cmd`/`.ps1` shims).
+export async function findLocalTool(kind, { env = process.env, platform = process.platform, arch = process.arch } = {}) {
+  const envKey = kind === "mcp" ? "RMA_MCP_BIN" : "RMA_CLI_BIN";
+  const explicit = (env[envKey] ?? "").trim();
+  if (explicit && (await isFile(explicit))) return explicit;
+
+  const names = cliAssetNamesFor(platform, arch);
+  if (names) {
+    try {
+      const root = cacheRoot(env, platform);
+      const state = await readState(root, CLI_STATE_FILE);
+      if (state) {
+        const dir = cacheDir(env, state.tag, platform);
+        if (await soundCliCopy(dir, state, names)) {
+          return join(dir, kind === "mcp" ? names.localMcp : names.localCli);
+        }
+      }
+    } catch {
+      // Cache root unavailable (e.g. minimal env) - fall through to PATH.
+    }
+  }
+
+  const binName =
+    kind === "mcp"
+      ? platform === "win32"
+        ? "rma-mcp.exe"
+        : "rma-mcp"
+      : platform === "win32"
+        ? "rma-cli.exe"
+        : "rma-cli";
+  const pathVar = env.PATH ?? env.Path ?? "";
+  for (const dir of pathVar.split(delimiter).filter(Boolean)) {
+    const candidate = join(dir, binName);
+    if (!(await isFile(candidate))) continue;
+    // On Unix, skip our own Node wrapper script so we never fork-bomb ourselves.
+    if (platform !== "win32") {
+      try {
+        const head = (await readFile(candidate, "utf8")).slice(0, 64);
+        if (head.startsWith("#!/usr/bin/env node")) continue;
+      } catch {
+        // Binary file that isn't UTF-8 is a genuine native binary.
+      }
+    }
+    return candidate;
+  }
+
+  return null;
+}
+
+async function ensureCliTool({ kind, env, platform, arch, fetchImpl, warn }) {
+  const local = await findLocalTool(kind, { env, platform, arch });
+  if (local) return local;
+
+  const names = cliAssetNamesFor(platform, arch);
+  if (!names) {
+    throw new Error(`there is no prebuilt rma-${kind} binary for ${platform}-${arch}`);
+  }
+  const root = cacheRoot(env, platform);
+  const tag = await resolveLatest(fetchImpl);
+  const dir = cacheDir(env, tag, platform);
+  const installed = await installCliSuite({
+    tag,
+    dir,
+    names,
+    platform,
+    fetchImpl,
+    // Always write download progress to stderr so `rma-mcp` stdout stays pure JSON-RPC.
+    log: warn,
+  });
+  await writeState(root, { tag, sha256: installed.sha256 }, CLI_STATE_FILE);
+  return kind === "mcp" ? installed.mcp : installed.cli;
 }
 
 // A spawn that fails asynchronously (no such file, or a file the system
@@ -350,6 +564,96 @@ function waitForSpawn(child) {
   });
 }
 
+function waitForExit(child) {
+  return new Promise((resolve) => {
+    if (typeof child.once !== "function") {
+      resolve(0);
+      return;
+    }
+    let settled = false;
+    child.once("error", (error) => {
+      if (settled) return;
+      settled = true;
+      resolve(error);
+    });
+    child.once("close", (code, signal) => {
+      if (settled) return;
+      settled = true;
+      if (typeof code === "number") resolve(code);
+      else resolve(signal ? 1 : 0);
+    });
+  });
+}
+
+/**
+ * Run the native `rma-cli` or `rma-mcp` binary with inherited stdio,
+ * forwarding argv and exit code. For `mcp`, stdout is never written to by this
+ * launcher so JSON-RPC stdio framing stays strictly valid.
+ */
+export async function runTool(kind, argv, options = {}) {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const arch = options.arch ?? process.arch;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const spawnImpl = options.spawnImpl ?? spawn;
+  const label = kind === "mcp" ? "rma-mcp" : "rma-cli";
+  const warn = options.warn ?? ((line) => process.stderr.write(`${line}\n`));
+
+  let binPath;
+  try {
+    binPath = await ensureCliTool({ kind, env, platform, arch, fetchImpl, warn });
+  } catch (error) {
+    warn(`${label}: ${error.message}`);
+    return 1;
+  }
+
+  const child = spawnImpl(binPath, argv ?? [], {
+    stdio: "inherit",
+    env,
+  });
+  const outcome = await waitForExit(child);
+  if (outcome instanceof Error) {
+    warn(`${label}: could not start ${binPath}: ${outcome.message}`);
+    return 1;
+  }
+  return outcome;
+}
+
+async function tryFallbackToCli({
+  reason,
+  argv,
+  command,
+  env,
+  platform,
+  arch,
+  fetchImpl,
+  spawnImpl,
+  warn,
+  allowNetwork,
+}) {
+  let cliPath = await findLocalTool("cli", { env, platform, arch });
+  if (!cliPath && allowNetwork && cliAssetNamesFor(platform, arch)) {
+    try {
+      cliPath = await ensureCliTool({ kind: "cli", env, platform, arch, fetchImpl, warn });
+    } catch {
+      cliPath = null;
+    }
+  }
+  if (!cliPath) return null;
+
+  warn(`${command}: desktop GUI could not be launched (${reason}); falling back to rma-cli`);
+  const child = spawnImpl(cliPath, argv ?? [], {
+    stdio: "inherit",
+    env,
+  });
+  const outcome = await waitForExit(child);
+  if (outcome instanceof Error) {
+    warn(`${command}: could not start fallback rma-cli (${cliPath}): ${outcome.message}`);
+    return 1;
+  }
+  return outcome;
+}
+
 export async function main(argv, options = {}) {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
@@ -360,6 +664,7 @@ export async function main(argv, options = {}) {
   const write = (stream) => (line) => stream.write(`${line.replace(/^openremote:/, `${command}:`)}\n`);
   const log = options.log ?? write(process.stdout);
   const warn = options.warn ?? write(process.stderr);
+  const allowCliDownload = options.fallbackToCli ?? command === "rma";
 
   const { mode, passthrough } = parseArgs(argv);
   if (mode === "help") {
@@ -367,15 +672,48 @@ export async function main(argv, options = {}) {
     return 0;
   }
 
+  // Headless session on a desktop-capable platform: launch `rma-cli` directly.
+  if (mode === "run" && isHeadless(platform, env)) {
+    const fallbackCode = await tryFallbackToCli({
+      reason: "headless environment",
+      argv: passthrough,
+      command,
+      env,
+      platform,
+      arch,
+      fetchImpl,
+      spawnImpl,
+      warn,
+      allowNetwork: allowCliDownload,
+    });
+    if (fallbackCode !== null) return fallbackCode;
+  }
+
   const names = assetNamesFor(platform, arch);
   if (!names) {
+    if (mode === "run") {
+      const fallbackCode = await tryFallbackToCli({
+        reason: `no GUI npm build for ${platform}-${arch}`,
+        argv: passthrough,
+        command,
+        env,
+        platform,
+        arch,
+        fetchImpl,
+        spawnImpl,
+        warn,
+        allowNetwork: allowCliDownload,
+      });
+      if (fallbackCode !== null) return fallbackCode;
+    }
     warn(`openremote: there is no npm build of the app for ${platform}-${arch} yet.`);
     warn(`  Windows x64: ${INSTALLER}`);
     warn(`  macOS and Linux: ${RELEASES} (dmg, AppImage, deb)`);
+    warn("  CLI / local MCP: run `rma-cli` or `rma-mcp`");
     return 1;
   }
 
-  const root = cacheRoot(env);
+  const root = cacheRoot(env, platform);
   let state = await readState(root);
   if (!state) state = await adoptCache(root);
 
@@ -387,8 +725,8 @@ export async function main(argv, options = {}) {
       log(tag);
       return 0;
     }
-    log(join(cacheDir(env, tag), LOCAL_APP));
-    log(join(cacheDir(env, tag), LOCAL_DAEMON));
+    log(join(cacheDir(env, tag, platform), LOCAL_APP));
+    log(join(cacheDir(env, tag, platform), LOCAL_DAEMON));
     return 0;
   }
 
@@ -402,11 +740,13 @@ export async function main(argv, options = {}) {
     } catch (error) {
       // Offline with a good cache: starting what is here beats starting
       // nothing, and the update simply did not happen.
-      warn(`openremote: could not reach the newest release (${error.message}); starting ${tag ?? "nothing, there is no cache"}`);
+      warn(
+        `openremote: could not reach the newest release (${error.message}); starting ${tag ?? "nothing, there is no cache"}`,
+      );
     }
     if (latest && latest !== tag) {
       tag = latest;
-      installed = await installRelease({ tag, env, names, fetchImpl, log });
+      installed = await installRelease({ tag, env, platform, names, fetchImpl, log });
     }
   } else if (!tag) {
     tag = await resolveLatest(fetchImpl);
@@ -414,13 +754,15 @@ export async function main(argv, options = {}) {
 
   if (!tag) throw new Error("no release is cached and none could be reached");
 
-  if (!installed) installed = await ensureInstalled({ tag, state, env, names, fetchImpl, log, warn });
+  if (!installed) {
+    installed = await ensureInstalled({ tag, state, env, platform, names, fetchImpl, log, warn });
+  }
 
   // Detached so the window outlives the terminal, which is what `code .` and
   // every other CLI launch feels like. The console starts its own daemon from
   // beside itself, so there is no sidecar to start here.
   const child = spawnImpl(installed.app, passthrough, {
-    cwd: cacheDir(env, tag),
+    cwd: cacheDir(env, tag, platform),
     detached: true,
     stdio: "ignore",
     windowsHide: false,
@@ -429,9 +771,23 @@ export async function main(argv, options = {}) {
   const failure = await waitForSpawn(child);
   if (failure) {
     warn(`openremote: could not start ${installed.app}: ${failure.message}`);
+    const fallbackCode = await tryFallbackToCli({
+      reason: failure.message,
+      argv: passthrough,
+      command,
+      env,
+      platform,
+      arch,
+      fetchImpl,
+      spawnImpl,
+      warn,
+      allowNetwork: allowCliDownload,
+    });
+    if (fallbackCode !== null) return fallbackCode;
     return 1;
   }
   log(`openremote: starting RMA ${tag}`);
+  log("openremote: note — run `rma-cli` for the command-line interface (or `rma-mcp` for local MCP)");
   return 0;
 }
 

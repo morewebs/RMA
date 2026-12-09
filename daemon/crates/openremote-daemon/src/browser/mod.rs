@@ -128,6 +128,11 @@ impl BrowserService {
         self.hosted.store(true, Ordering::SeqCst);
     }
 
+    /// Whether a desktop/mobile shell is hosting this daemon's browser pipe.
+    pub fn is_hosted(&self) -> bool {
+        self.hosted.load(Ordering::SeqCst)
+    }
+
     /// The user asked for every chat to be told about the open tabs and
     /// listed every browser tool, browser used or not (Settings > Browser).
     pub fn every_chat_sees_tabs(&self) -> bool {

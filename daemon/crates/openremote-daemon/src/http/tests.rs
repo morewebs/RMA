@@ -119,8 +119,11 @@ async fn console_mounts_bots_openapi_and_lifecycle_behind_bearer_auth_only() {
         (Method::GET, "/github/prs".to_string()),
         (Method::GET, "/skills".to_string()),
         (Method::POST, "/skills/toggle".to_string()),
+        (Method::GET, "/daemon/status".to_string()),
+        (Method::POST, "/daemon/shutdown".to_string()),
         (Method::POST, format!("/sessions/{missing_id}/wake")),
         (Method::GET, format!("/sessions/{missing_id}/recovery")),
+        (Method::GET, format!("/sessions/{missing_id}/history")),
     ] {
         let unauth = console
             .clone()
@@ -260,6 +263,65 @@ async fn console_mounts_bots_openapi_and_lifecycle_behind_bearer_auth_only() {
         .await
         .unwrap();
     assert_eq!(push_policy_res.status(), StatusCode::OK);
+
+    assert!(
+        !PEER_ROUTES.iter().any(|(_, p, _)| p.starts_with("/daemon")),
+        "no /daemon route is ever open to peers"
+    );
+
+    // /daemon/status answers behind bearer auth; /daemon/shutdown rejects Desktop mode without force.
+    let status_res = console
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/daemon/status")
+                .header(header::AUTHORIZATION, &auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(status_res.status(), StatusCode::OK);
+    let status_bytes = to_bytes(status_res.into_body(), 64 * 1024).await.unwrap();
+    let status_json: Value = serde_json::from_slice(&status_bytes).unwrap();
+    assert_eq!(status_json["mode"], "desktop");
+    assert_eq!(status_json["browser_hosted"], false);
+
+    let refused_stop = console
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/daemon/shutdown")
+                .header(header::AUTHORIZATION, &auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(refused_stop.status(), StatusCode::CONFLICT);
+
+    let forced_stop = console
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/daemon/shutdown")
+                .header(header::AUTHORIZATION, &auth_header)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "force": true, "reason": "unit_test" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(forced_stop.status(), StatusCode::ACCEPTED);
+    assert_eq!(
+        app.shutdown_tx.borrow().as_deref(),
+        Some("unit_test"),
+        "shutdown watch channel should record reason"
+    );
 
     assert!(
         !PEER_ROUTES.iter().any(|(_, p, _)| p.starts_with("/cloud")),

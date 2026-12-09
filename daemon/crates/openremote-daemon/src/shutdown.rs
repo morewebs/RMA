@@ -60,6 +60,7 @@ pub async fn leave(app: Arc<App>, why: &str, data_dir: PathBuf) {
         std::future::pending::<()>().await;
     }
     note(&format!("openremote-daemon: {why}, exiting"));
+    let my_port = app.port.get().copied();
     let sweep = tokio::spawn(async move {
         app.browser.disconnect();
         app.supervisor.shutdown_all().await;
@@ -69,8 +70,13 @@ pub async fn leave(app: Arc<App>, why: &str, data_dir: PathBuf) {
     let _ = tokio::time::timeout(SWEEP_BOUND, sweep).await;
     // The published port is no longer true, and the next start publishes
     // its own. Left behind it would point a chat's read-a-chat server at a
-    // socket nobody holds.
-    crate::mcp_chat::remove_port_file(&data_dir);
+    // socket nobody holds. Check ownership before deleting so a departing
+    // daemon during desktop handoff never erases the newcomer's files.
+    match my_port {
+        Some(port) => crate::mcp_chat::remove_port_file_if_port(&data_dir, port),
+        None => crate::mcp_chat::remove_port_file(&data_dir),
+    }
+    crate::instance::remove_instance_file_if_pid(&data_dir, std::process::id());
     std::process::exit(0);
 }
 
