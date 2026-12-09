@@ -100,7 +100,7 @@ to run without its key.
    `src-tauri/tauri.nightly.conf.json`, and commit it. Until then the nightly
    builds and publishes, but its app says updates aren't switched on.
 3. Add the two `NIGHTLY_` secrets.
-4. Actions > Nightly > Run workflow, on `main`. Check that the run passes, that
+4. Actions > CI > Run workflow, on `main`. Check that the run passes, that
    the dated `nightly-<stamp>` release holds both installers, their `.sig` files and
    `latest.json`, and that the feed URL above lists `windows-x86_64` and
    `linux-x86_64`.
@@ -122,10 +122,17 @@ still builds and carries its signatures.
 
 ## Nightly builds
 
-`.github/workflows/nightly.yml` builds after CI passes on a push to `main`, and on
-a manual run from `main`. It builds the Windows installer (NSIS) and the Linux
-AppImage, signed with the nightly updater key. It also builds signed Android
-APKs for universal, ARM64 and ARMv7. Android checks the nightly feed in About
+`.github/workflows/ci.yml` builds nightlies on pushes to `main` and on manual
+runs from `main`, publishing only when every CI check and nightly build passes.
+It builds the Windows installer (NSIS) and the Linux AppImage inside the `shell`
+job after its Rust checks pass, signed with the nightly updater key, and builds
+signed Android APKs for universal, ARM64 and ARMv7 in parallel. Whenever a
+stable `vX.Y.Z` release publishes through `.github/workflows/release.yml` while
+`nightly-feed` is still behind that stable version, `release.yml` also publishes
+a matching nightly companion (`<next-patch>-nightly.<stamp>`) so `RMA Nightly`
+updates smoothly to the stable build on desktop and Android without changing
+channel or signing keys. Android checks
+the nightly feed in About
 and downloads the universal APK from that version's dated release. It checks
 the package, version and signing certificate against the installed nightly
 before handing the APK to Android's installer. Android still requires user

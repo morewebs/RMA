@@ -104,8 +104,8 @@ test('the nightly names and the stable names do not overlap', () => {
   }
 })
 
-test('the nightly workflow stages every nightly name the manifest maps', () => {
-  const wf = read('../.github/workflows/nightly.yml').replace(/\r\n/g, '\n')
+test('the CI workflow stages every nightly name the manifest maps', () => {
+  const wf = read('../.github/workflows/ci.yml').replace(/\r\n/g, '\n')
   const publisher = read('../scripts/publish-nightly.sh')
   for (const name of Object.keys(NIGHTLY_UPDATE_ASSETS)) {
     assert.ok(wf.includes(`staged/${name}`), `${name} is staged`)

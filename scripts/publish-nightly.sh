@@ -96,7 +96,21 @@ publish_feed() {
   if [[ -n "$feed_sha" ]]; then
     previous="$(gh api "$repo/git/blobs/$feed_sha" --jq .content |
       node -pe 'JSON.parse(Buffer.from(require("node:fs").readFileSync(0, "utf8"), "base64")).version')" || return
-    if [[ "$previous" =~ -nightly\.([0-9]{12})$ ]] && [[ ! "${BASH_REMATCH[1]}" < "$STAMP" ]]; then
+    # Advance the feed only when this build is strictly newer in both SemVer
+    # (for desktop Tauri updater) and UTC stamp (for Android versionCode).
+    if node -e '
+      const prev = process.argv[1];
+      const next = process.argv[2];
+      const re = /^(\d+)\.(\d+)\.(\d+)-nightly\.(\d{12})$/;
+      const p = re.exec(prev);
+      const n = re.exec(next);
+      if (!p || !n) process.exit(1);
+      const prevStamp = p[4];
+      const nextStamp = n[4];
+      const cmp = [1, 2, 3].map((i) => Number(n[i]) - Number(p[i])).find((d) => d !== 0)
+        ?? (nextStamp === prevStamp ? 0 : nextStamp > prevStamp ? 1 : -1);
+      process.exit(cmp <= 0 || nextStamp <= prevStamp ? 0 : 1);
+    ' "$previous" "$VERSION"; then
       echo "Leaving current nightly feed in place: $previous"
       return 0
     fi

@@ -1,26 +1,61 @@
 name: CI
 
+# CI and the nightly channel in one workflow.
+#
+# Pull requests and non-main runs execute the CI checks only (console, daemon,
+# ssh-plugin, macos, shell, msrv, security). On a push to main or a manual run
+# on main, the nightly builds run in the same workflow instead of a second
+# workflow_run pass: Windows (NSIS) and Linux (AppImage) build inside the
+# shell job once its Rust checks pass (reusing the checkout, Linux webkit
+# packages, Rust toolchain, and cache), while Android compiles its native ABIs
+# in parallel across Linux runners before assembling all three signed APKs in
+# a single Gradle pass.
+#
+# Nothing is published until every CI job and every nightly platform build
+# succeeds. Only nightly-publish holds write permission, and it publishes the
+# exact installers built in this run as a dated `nightly-<stamp>` prerelease
+# before advancing latest.json on the nightly-feed branch (keeping the newest
+# 20 dated releases). A failed CI check or platform build leaves the last
+# nightly in place.
+#
+# The nightly is a separate app from stable, with its own product name,
+# identifier, feed and updater key (src-tauri/tauri.nightly.conf.json). Its
+# signing key comes from NIGHTLY_TAURI_SIGNING_PRIVATE_KEY and its password
+# from NIGHTLY_TAURI_SIGNING_PRIVATE_KEY_PASSWORD. The build is refused
+# without the key: an unsigned build would publish a feed the app cannot
+# verify. Pull requests and non-main runs skip nightly-plan and every nightly
+# build step, so signing secrets are never read outside main.
+#
+# The build steps follow release.yml: the sidecar staged with the release
+# profile, the pinned Rust toolchain and cache, and the Linux webkit packages.
+# The glibc-pinned daemon download and the macOS build are stable only.
+
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
-# Every job here reads the repo and runs tests. Saying so explicitly means
-# a retargeted or compromised action in this workflow cannot get a token
-# that pushes to main, whatever the repository-wide default happens to be.
+# Every CI and build job reads the repo only. Saying so explicitly means a
+# retargeted or compromised action cannot get a token that pushes to main,
+# whatever the repository-wide default happens to be. Only nightly-publish
+# raises permissions to write the release and feed.
 permissions:
   contents: read
 
 concurrency:
+  # Cancel stale PR runs on new pushes. On main, let an in-progress run
+  # finish so a nightly build or publish is never interrupted mid-flight.
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every action here is pinned to a full commit SHA, with what it stands for
-# in a trailing comment. Two lines name their pin differently, on purpose:
-# the MSRV job pins the action itself and asks for its toolchain by input,
-# so its comment records when the branch was resolved; and
-# dtolnay/rust-toolchain publishes one branch per toolchain instead of
-# tags, so `# 1.99.1` names the toolchain that branch's action.yml bakes in.
+# in a trailing comment (matching release.yml - bump pins in both files
+# together). Two lines name their pin differently, on purpose: the MSRV job
+# pins the action itself and asks for its toolchain by input, so its comment
+# records when the branch was resolved; and dtolnay/rust-toolchain publishes
+# one branch per toolchain instead of tags, so `# 1.99.1` names the toolchain
+# that branch's action.yml bakes in.
 #
 # Bump a pin deliberately: resolve the tag to its commit, then edit the SHA
 # and its comment together. An annotated tag takes two requests, because
@@ -31,8 +66,8 @@ concurrency:
 # hypothetical.
 #
 # The Rust toolchain here is fixed at 1.99.1 (the same version release.yml
-# pins) rather than following `stable`, so CI tests the compiler a release
-# is built with even months later.
+# pins) rather than following `stable`, so CI tests and builds with the
+# compiler a release is built with even months later.
 
 jobs:
   console:
@@ -41,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -49,7 +84,9 @@ jobs:
           node-version: lts/*
           cache: npm
       - run: npm ci
-      - run: npm run lint
+      # Biome lint is OS-independent; run once on Linux.
+      - if: runner.os == 'Linux'
+        run: npm run lint
       - run: npm test
       - name: the workspace survives daemon and React faults
         if: runner.os == 'Linux'
@@ -73,6 +110,10 @@ jobs:
   daemon:
     name: daemon (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    env:
+      # Omit full debuginfo/PDBs in CI test builds to cut MSVC link time
+      # and cache size (matches release.yml's integration gate).
+      CARGO_PROFILE_DEV_DEBUG: '0'
     defaults:
       run:
         working-directory: daemon
@@ -97,21 +138,20 @@ jobs:
         with:
           workspaces: daemon
       # The Rust gates run in a fixed order and stop at the first failure:
-      # the format check, then the lints, then the tests.
-      - run: cargo fmt --all --check
+      # the format check (OS-independent, once on Linux), then lints, then tests.
+      - if: runner.os == 'Linux'
+        run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-      # The e2e suite locates the fixture agent in target/debug; build it
-      # up front so its tests never spawn a nested cargo build under the
-      # target-dir lock. Two suites still build their own helpers once per
-      # test process: the plugin e2e runs `cargo build -p fixture-driver`
-      # (fresh after the workspace build, so quick), and
-      # e2e_plugin_examples builds examples/plugins' own crates into
-      # target/examples (their own target dir and lock) after a
-      # `cargo fetch`; with no network and no local copy of their crates
-      # those tests print "skipped:" and pass. The text-tools one needs the
+      # The e2e suites locate fixture-agent and fixture-driver in target/debug;
+      # build both up front so tests do not wait on nested cargo builds under
+      # the target-dir lock. e2e_plugin_examples still builds examples/plugins'
+      # own crates into target/examples (their own target dir and lock) after a
+      # `cargo fetch`; with no network and no local copy of their crates those
+      # tests print "skipped:" and pass. The text-tools one needs the
       # wasm32-unknown-unknown target, which this job installs above.
-      - run: cargo build -p fixture-agent --locked
+      - run: cargo build -p fixture-agent -p fixture-driver --locked
       - name: runtime MCP prompt token budget
+        if: runner.os == 'Linux'
         run: cargo test --locked -p openremote-daemon --lib what_a_chat_pays -- --nocapture
       - run: cargo test --locked
 
@@ -125,13 +165,15 @@ jobs:
   ssh-plugin:
     name: ssh plugin (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
     defaults:
       run:
         working-directory: examples/plugins/ssh/program
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
@@ -141,53 +183,146 @@ jobs:
         with:
           workspaces: examples/plugins/ssh/program
       - run: cargo test --locked
-      - run: cargo fmt --check
+      - if: runner.os == 'Linux'
+        run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
 
-  # The shell crate (src-tauri) reaches a release tag today without ever
-  # being compiled or linted: the console job tests the web app and the
-  # daemon job the daemon workspace, so a broken desktop.rs stays green
-  # on main and is first discovered on the release runner. Check and lint
-  # the shell here so it fails in the PR instead. No daemon build and no
-  # npm here: the console dist and the sidecar are release-time concerns.
+  # Combine the lightweight macOS checks (console, ssh-plugin, shell) onto one
+  # runner alongside daemon (macos-latest). Splitting them across four macOS
+  # jobs hits GitHub's macOS concurrency cap and adds 5-10 minutes of queue
+  # wait; running them together keeps macOS at two runners total.
+  macos:
+    name: macos checks
+    runs-on: macos-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            examples/plugins/ssh/program
+            src-tauri
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm run build:web
+      - name: ssh plugin (macos)
+        working-directory: examples/plugins/ssh/program
+        run: |
+          cargo test --locked
+          cargo clippy --all-targets --locked -- -D warnings
+      - name: placeholder sidecar (macos)
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
+          mkdir -p binaries
+          touch "binaries/openremote-daemon-$triple"
+      - name: shell (macos)
+        working-directory: src-tauri
+        run: |
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+
+  nightly-plan:
+    name: nightly plan
+    # Only a push to main or a manual run on main plans a nightly build.
+    # Pull requests and non-main dispatches skip this job and every nightly
+    # build step downstream.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      version: ${{ steps.plan.outputs.version }}
+      stamp: ${{ steps.plan.outputs.stamp }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # The version and the stamp are read once, here, so every job names the
+      # same build even if a build runs across a minute boundary. Ubuntu
+      # runners ship Node preinstalled; scripts/channel.mjs uses built-in ESM
+      # only, so skipping setup-node lets downstream jobs start sooner.
+      - name: the version and stamp
+        id: plan
+        run: |
+          set -euo pipefail
+          node scripts/channel.mjs plan | tee -a "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" | tee -a "$GITHUB_OUTPUT"
+
+  # The shell crate (src-tauri) is formatted, linted, and tested on Linux and
+  # Windows first so a broken desktop.rs fails in the PR instead of on a
+  # release runner. On main (when nightly-plan succeeds), both runners
+  # continue to build and stage the nightly installer so the checkout, Linux
+  # webkit packages, Rust toolchain, and cache are not set up twice.
   shell:
     name: shell (${{ matrix.os }})
+    needs: nightly-plan
+    # Always run shell checks unless the workflow was cancelled, even when
+    # nightly-plan is skipped (PRs and non-main runs).
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: src-tauri
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       # The shell crate links GTK/WebKit on Linux; the runner image
       # ships none of the dev headers (the same set the release build
-      # installs). macOS and Windows need nothing here.
+      # installs). Windows needs nothing here.
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
         if: runner.os == 'Linux'
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.os == 'Linux'
         with:
-          workspaces: src-tauri
+          workspaces: |
+            daemon
+            src-tauri
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.os == 'Windows'
+        with:
+          workspaces: |
+            daemon
+            src-tauri
+            scripts/delta-tool
       # The staged sidecar under src-tauri/binaries is gitignored, but the
       # tauri build script still wants its externalBin path to exist
-      # before it compiles anything. A placeholder file is enough: check
-      # and clippy never execute the sidecar, and bundling swaps in the
-      # real daemon binary from the release pipeline.
-      - run: |
+      # before it compiles anything. A placeholder file is enough for clippy
+      # and unit tests; the nightly build steps below replace it with the
+      # real release daemon binary before bundling.
+      - working-directory: src-tauri
+        shell: bash
+        run: |
           triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
           exe=""
           case "$triple" in *windows-msvc) exe=".exe" ;; esac
           mkdir -p binaries
           touch "binaries/openremote-daemon-$triple$exe"
-        shell: bash
-      - run: cargo fmt --all --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo check --locked
+      - if: runner.os == 'Linux'
+        working-directory: src-tauri
+        run: cargo fmt --all --check
+      - working-directory: src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
       # Clippy compiles the tests but runs none, and until now nothing did:
       # the three tests in browser/mod.rs pin what a page in a tab may load
       # (app-local addresses and the user's own dev servers only), and a
@@ -198,12 +333,185 @@ jobs:
       # What a green check here means is those three tests passed, and
       # nothing wider. The daemon workspace is the daemon job's business.
       # The Rust gates run in a fixed order and stop at the first failure:
-      # format check, lints, check, then these tests. cargo fmt --all also
+      # format check, lints, then these tests. cargo fmt --all also
       # formats this crate's path dependencies under ../daemon, so a format
       # slip there fails this job too. The shell's tests live here rather
       # than in the daemon job so a lint elsewhere cannot hide whether the
       # navigation guard still holds.
-      - run: cargo test --locked
+      - working-directory: src-tauri
+        run: cargo test --locked
+
+      # Nightly desktop builds (Windows NSIS and Linux AppImage). These only
+      # run on main after the shell checks above pass.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: needs.nightly-plan.result == 'success'
+        with:
+          node-version: lts/*
+          cache: npm
+      - name: install frontend dependencies (nightly)
+        if: needs.nightly-plan.result == 'success'
+        shell: bash
+        run: npm ci
+      - name: build and stage release daemon (nightly)
+        if: needs.nightly-plan.result == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f src-tauri/binaries/openremote-daemon-*
+          OR_RELEASE=1 node scripts/sync-daemon.mjs
+      # The one config this build is given: the stable config with the nightly
+      # overlay and the nightly version on top. It lives under target/, which
+      # is never committed.
+      - name: the nightly config
+        if: needs.nightly-plan.result == 'success'
+        shell: bash
+        env:
+          VERSION: ${{ needs.nightly-plan.outputs.version }}
+        run: node scripts/channel.mjs config "$VERSION" src-tauri/target/nightly-tauri.conf.json
+
+      # Windows nightly (NSIS + update delta)
+      - name: tauri build (windows nightly)
+        if: needs.nightly-plan.result == 'success' && runner.os == 'Windows'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.NIGHTLY_TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.NIGHTLY_TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::NIGHTLY_TAURI_SIGNING_PRIVATE_KEY is not set; the nightly is not built unsigned"
+            exit 1
+          fi
+          # A bundle directory restored from the cache must not hold an earlier
+          # build's installer for this one to be taken for.
+          rm -rf src-tauri/target/release/bundle
+          npx tauri build --bundles nsis --config src-tauri/target/nightly-tauri.conf.json
+          if ! compgen -G 'src-tauri/target/release/bundle/nsis/*.exe.sig' > /dev/null; then
+            echo "::error::the build made no update signature (src-tauri/target/release/bundle/nsis/*.exe.sig)"
+            exit 1
+          fi
+      # The app must carry the nightly feed and not the stable one. Tauri
+      # writes the endpoints into the binary as text, so a plain search is the
+      # check. If the console ever names the stable feed itself, this fails;
+      # the string then belongs outside the console.
+      - name: the app carries the nightly feed (windows)
+        if: needs.nightly-plan.result == 'success' && runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=src-tauri/target/release/openremote-ui-desktop.exe
+          if ! grep -aFq 'https://raw.githubusercontent.com/morewebs/RMA/nightly-feed/latest.json' "$app"; then
+            echo "::error::the app does not carry the nightly feed"
+            exit 1
+          fi
+          if grep -a -q 'releases/latest/download/latest.json' "$app"; then
+            echo "::error::the nightly app carries the stable feed"
+            exit 1
+          fi
+      - name: stage the installer
+        if: needs.nightly-plan.result == 'success' && runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          installers=(src-tauri/target/release/bundle/nsis/*.exe)
+          sigs=(src-tauri/target/release/bundle/nsis/*.exe.sig)
+          if [ "${#installers[@]}" -ne 1 ] || [ "${#sigs[@]}" -ne 1 ]; then
+            echo "::error::expected one installer and one signature, found ${#installers[@]} and ${#sigs[@]}"
+            exit 1
+          fi
+          mkdir -p staged
+          cp "${installers[0]}" staged/OpenRemote-Nightly-Setup-x64.exe
+          cp "${sigs[0]}" staged/OpenRemote-Nightly-Setup-x64.exe.sig
+      # The update delta: a patch from the previous nightly and the packed
+      # installer, both made from an uncompressed build of this same app (see
+      # scripts/make-update-delta.sh). The installer staged above is still what
+      # a fresh download gets. The signing key is the one the build above
+      # checked for, so the delta is always signed.
+      - name: the update delta
+        if: needs.nightly-plan.result == 'success' && runner.os == 'Windows'
+        shell: bash
+        env:
+          VERSION: ${{ needs.nightly-plan.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.NIGHTLY_TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.NIGHTLY_TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          node scripts/delta.mjs uncompressed src-tauri/target/nightly-tauri.conf.json src-tauri/target/nightly-raw-tauri.conf.json
+          # The feed points to a dated release; the packed base lives beside
+          # that release's own manifest, not on the feed branch.
+          previous_base=""
+          if previous_version="$(curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/nightly-feed/latest.json" |
+            node -pe 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).version')" &&
+            [[ "$previous_version" =~ -nightly\.([0-9]{12})$ ]]; then
+            previous_base="https://github.com/${GITHUB_REPOSITORY}/releases/download/nightly-${BASH_REMATCH[1]}"
+          fi
+          scripts/make-update-delta.sh OpenRemote-Nightly-Setup-x64 "$VERSION" \
+            "$previous_base" \
+            src-tauri/target/nightly-raw-tauri.conf.json staged
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: needs.nightly-plan.result == 'success' && runner.os == 'Windows'
+        with:
+          name: nightly-windows
+          path: staged/*
+          if-no-files-found: error
+
+      # Linux nightly (AppImage)
+      - name: tauri build (linux nightly)
+        if: needs.nightly-plan.result == 'success' && runner.os == 'Linux'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.NIGHTLY_TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.NIGHTLY_TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::NIGHTLY_TAURI_SIGNING_PRIVATE_KEY is not set; the nightly is not built unsigned"
+            exit 1
+          fi
+          rm -rf src-tauri/target/release/bundle
+          npx tauri build --bundles appimage --config src-tauri/target/nightly-tauri.conf.json
+          if ! compgen -G 'src-tauri/target/release/bundle/appimage/*.AppImage.sig' > /dev/null; then
+            echo "::error::the build made no update signature (src-tauri/target/release/bundle/appimage/*.AppImage.sig)"
+            exit 1
+          fi
+      # The AppImage packs its binary compressed, so the check reads the
+      # binary the bundle is made from. See the Windows check for the reasoning.
+      - name: the app carries the nightly feed (linux)
+        if: needs.nightly-plan.result == 'success' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=src-tauri/target/release/openremote-ui-desktop
+          if ! grep -aFq 'https://raw.githubusercontent.com/morewebs/RMA/nightly-feed/latest.json' "$app"; then
+            echo "::error::the app does not carry the nightly feed"
+            exit 1
+          fi
+          if grep -a -q 'releases/latest/download/latest.json' "$app"; then
+            echo "::error::the nightly app carries the stable feed"
+            exit 1
+          fi
+      - name: stage the AppImage
+        if: needs.nightly-plan.result == 'success' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          sigs=(src-tauri/target/release/bundle/appimage/*.AppImage.sig)
+          if [ "${#images[@]}" -ne 1 ] || [ "${#sigs[@]}" -ne 1 ]; then
+            echo "::error::expected one AppImage and one signature, found ${#images[@]} and ${#sigs[@]}"
+            exit 1
+          fi
+          mkdir -p staged
+          cp "${images[0]}" staged/OpenRemote-Nightly-x86_64.AppImage
+          cp "${sigs[0]}" staged/OpenRemote-Nightly-x86_64.AppImage.sig
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: needs.nightly-plan.result == 'success' && runner.os == 'Linux'
+        with:
+          name: nightly-linux
+          path: staged/*
+          if-no-files-found: error
 
   # The declared MSRV must hold against the real lockfile: transitive deps
   # can silently raise the floor (the yoke 0.8.3 lesson).
@@ -239,3 +547,339 @@ jobs:
       - run: npm ci
       - name: audit production npm dependencies
         run: npm audit --omit=dev --audit-level=high
+
+  # Compile armv7, i686, and x86_64 native Android libraries in parallel so
+  # Cargo does not serialize all four ABIs behind one target-dir lock. The
+  # packaging job below compiles aarch64 (which also generates Gradle's
+  # tauri.settings.gradle pointing at its local Cargo registry), pulls these
+  # three .so libraries in, and assembles all three APKs in one Gradle pass.
+  nightly-android-lib:
+    name: nightly android lib (${{ matrix.target }})
+    needs: nightly-plan
+    runs-on: ubuntu-latest
+    env:
+      OPENREMOTE_ANDROID_NIGHTLY: '1'
+      VITE_ANDROID_DISTRIBUTION: github-nightly
+      VERSION: ${{ needs.nightly-plan.outputs.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: armv7
+            rust_target: armv7-linux-androideabi
+            abi: armeabi-v7a
+          - target: i686
+            rust_target: i686-linux-android
+            abi: x86
+          - target: x86_64
+            rust_target: x86_64-linux-android
+            abi: x86_64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.nightly-plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
+        with:
+          targets: ${{ matrix.rust_target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          shared-key: android-${{ matrix.target }}
+      - name: point the build at the NDK
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          NDK="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -n 1)"
+          test -n "$NDK"
+          echo "NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "sdk.dir=$ANDROID_HOME" > src-tauri/gen/android/local.properties
+      - run: npm ci
+      - run: npm run build
+      # The daemon rides inside the Android .so as a Rust library
+      # (tauri.android.conf.json sets externalBin: []); a placeholder satisfies
+      # any host-side config check without compiling a Linux daemon binary.
+      - name: placeholder sidecar
+        run: |
+          set -euo pipefail
+          triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
+          mkdir -p src-tauri/binaries
+          touch "src-tauri/binaries/openremote-daemon-$triple"
+      - name: compile native library (${{ matrix.target }})
+        run: |
+          set -euo pipefail
+          config=src-tauri/target/nightly-android.conf.json
+          node scripts/channel.mjs android-config "$VERSION" "$config"
+          export TAURI_CONFIG="$(cat "$config")"
+          npx tauri android android-studio-script --release --target "${{ matrix.target }}"
+          mkdir -p "staged-jni/${{ matrix.abi }}"
+          cp -L src-tauri/gen/android/app/src/main/jniLibs/${{ matrix.abi }}/*.so "staged-jni/${{ matrix.abi }}/"
+          ls -la "staged-jni/${{ matrix.abi }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nightly-android-lib-${{ matrix.abi }}
+          path: staged-jni/${{ matrix.abi }}/*.so
+          if-no-files-found: error
+
+  nightly-android:
+    name: nightly android
+    needs: [nightly-plan, nightly-android-lib]
+    runs-on: ubuntu-latest
+    # `actions: read` lets `gh run download` pull the three parallel ABI
+    # libraries from this run without adding another action pin.
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OPENREMOTE_ANDROID_NIGHTLY: '1'
+      VITE_ANDROID_DISTRIBUTION: github-nightly
+      VERSION: ${{ needs.nightly-plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.nightly-plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+          cache: npm
+      # Gradle 9 / AGP 9 want JDK 17 at least; 21 is the LTS in play.
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            src-tauri/gen/android/**/*.gradle*
+            src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          shared-key: android-aarch64
+      # The runner image ships the SDK with the 37.0 platform (the
+      # minor-version scheme - there is no bare android-37 package) and
+      # build-tools preinstalled; setup-android's own update pass dies
+      # on Google's retirement of the legacy 'tools' package, so the SDK
+      # is used as it ships. Licenses are accepted so AGP can fetch
+      # anything the image lacks, and the 37.0 install is a no-op when
+      # the platform is already there. The tauri CLI locates the NDK
+      # through NDK_HOME (cargo-mobile2's contract, the same one
+      # scripts/android-env.sh uses), and AGP finds the SDK through
+      # local.properties.
+      - name: point the build at the SDK and its NDK
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)"
+          # yes feeds every license prompt, then dies on SIGPIPE; its
+          # exit must not fail the step - only sdkmanager's own rc.
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          set -o pipefail
+          "$SDKMANAGER" --install "platforms;android-37.0"
+          NDK="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -n 1)"
+          test -n "$NDK"
+          echo "NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "sdk.dir=$ANDROID_HOME" > src-tauri/gen/android/local.properties
+      - run: npm ci
+      - run: npm run build
+      - name: placeholder sidecar
+        run: |
+          set -euo pipefail
+          triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
+          mkdir -p src-tauri/binaries
+          touch "src-tauri/binaries/openremote-daemon-$triple"
+      # keystore.properties names the key for the gradle build
+      # (gitignored); the store path is relative to the app module.
+      - name: stage the release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEYSTORE_ALIAS" ]; then
+            echo "::error::Android release signing secrets are incomplete"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > src-tauri/gen/android/app/openremote-release.keystore.p12
+          printf 'storeFile=openremote-release.keystore.p12\npassword=%s\nkeyAlias=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_ALIAS" > src-tauri/gen/android/keystore.properties
+      - name: build the nightly APKs
+        run: |
+          set -euo pipefail
+          config=src-tauri/target/nightly-android.conf.json
+          node scripts/channel.mjs android-config "$VERSION" "$config"
+          version_code="$(node -p 'require("./src-tauri/target/nightly-android.conf.json").bundle.android.versionCode')"
+          export TAURI_CONFIG="$(cat "$config")"
+          # Build arm64 here so tauri-build also generates tauri.settings.gradle
+          # pointing at this runner's local Cargo registry.
+          npx tauri android android-studio-script --release --target aarch64
+          for abi in armeabi-v7a x86 x86_64; do
+            dir="src-tauri/gen/android/app/src/main/jniLibs/${abi}"
+            mkdir -p "$dir"
+            gh run download "$GITHUB_RUN_ID" -n "nightly-android-lib-${abi}" -D "$dir"
+          done
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            test -s "src-tauri/gen/android/app/src/main/jniLibs/${abi}/libopenremote_ui_desktop_lib.so"
+          done
+          printf '// THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIRECTLY.\ntauri.android.versionName=%s\ntauri.android.versionCode=%s\n' \
+            "$VERSION" "$version_code" > src-tauri/gen/android/app/tauri.properties
+          (
+            cd src-tauri/gen/android
+            sh ./gradlew assembleUniversalRelease assembleArm64Release assembleArmRelease \
+              -x rustBuildUniversalRelease \
+              -x rustBuildArm64Release \
+              -x rustBuildArmRelease \
+              -x rustBuildX86Release \
+              -x rustBuildX86_64Release
+          )
+      # The signature is part of the release contract: the job fails if
+      # the APK does not verify, and the log carries the signer cert.
+      # AGP signs in the assemble when the release signing config is
+      # wired; the -unsigned sibling is the intermediate.
+      - name: verify signatures and architectures, then stage APKs
+        run: |
+          set -euo pipefail
+          tools="$(dirname "$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)")"
+          version_code="$(node -p 'require("./src-tauri/target/nightly-android.conf.json").bundle.android.versionCode')"
+          mkdir -p staged
+          for entry in universal:universal arm64:arm64 arm:armv7; do
+            flavor="${entry%%:*}"
+            name="${entry##*:}"
+            APK="src-tauri/gen/android/app/build/outputs/apk/${flavor}/release/app-${flavor}-release.apk"
+            test -s "$APK"
+            "$tools/apksigner" verify --verbose --print-certs "$APK"
+            badging="$("$tools/aapt" dump badging "$APK")"
+            grep -F "package: name='space.moreweb.openremote.nightly' versionCode='$version_code' versionName='$VERSION'" <<< "$badging"
+            grep -Fx "application-label:'RMA Nightly'" <<< "$badging"
+            grep -Fx "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'" <<< "$badging"
+            abis="$(unzip -Z1 "$APK" | sed -n 's|^lib/\([^/]*\)/.*\.so$|\1|p' | sort -u)"
+            case "$name" in
+              arm64) expected=arm64-v8a ;;
+              armv7) expected=armeabi-v7a ;;
+              universal) expected="$(printf '%s\n' arm64-v8a armeabi-v7a x86 x86_64 | sort)" ;;
+            esac
+            if [ "$abis" != "$expected" ]; then
+              echo "::error::${name} APK contains unexpected native architectures: ${abis}"
+              exit 1
+            fi
+            cp "$APK" "staged/OpenRemote-Nightly-${name}.apk"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nightly-android
+          path: staged/*.apk
+          if-no-files-found: error
+
+  nightly-publish:
+    name: nightly publish
+    needs:
+      - console
+      - daemon
+      - ssh-plugin
+      - macos
+      - shell
+      - msrv
+      - security
+      - nightly-plan
+      - nightly-android
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: nightly-publish
+      cancel-in-progress: false
+    # `actions: read` lets `gh run download` pull this run's own artifacts.
+    # The write is the publisher's alone; CI and builds above stay read-only.
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.nightly-plan.outputs.version }}
+      STAMP: ${{ needs.nightly-plan.outputs.stamp }}
+      SHA: ${{ needs.nightly-plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.nightly-plan.outputs.sha }}
+          # Full history and every tag: the previous nightly's commit is read
+          # from its tag for the notes.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+      - name: this run's installers
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          gh run download "$GITHUB_RUN_ID" -n nightly-windows -D assets
+          gh run download "$GITHUB_RUN_ID" -n nightly-linux -D assets
+          gh run download "$GITHUB_RUN_ID" -n nightly-android -D assets
+          ls -la assets
+      # The feed. It is written from the signatures the builds made, and names
+      # only the installers this run carries. The delta's record is read from
+      # the same folder as the signatures, under the name the manifest expects.
+      - name: latest.json
+        run: |
+          set -euo pipefail
+          if [ -f assets/OpenRemote-Nightly-Setup-x64.delta.json ]; then
+            cp assets/OpenRemote-Nightly-Setup-x64.delta.json assets/delta.json
+          fi
+          node scripts/updater-manifest.mjs --nightly "$VERSION" "$GITHUB_REPOSITORY" assets > latest.json
+          cat latest.json
+      - name: the release notes
+        run: |
+          set -euo pipefail
+          previous="$(git tag --list 'nightly-[0-9]*' --sort=-refname | sed -n '1p')"
+          {
+            echo "# RMA nightly ${VERSION}"
+            echo
+            echo "Built from \`main\` at \`${SHA:0:7}\` on $(date -u +'%Y-%m-%d %H:%M UTC')."
+            echo
+            echo "Windows SmartScreen may prompt for More info, then Run anyway."
+            echo "RMA Nightly checks for updates in About. Android asks for confirmation before installing."
+            echo "Android installs as RMA Nightly alongside stable. If prompted during Cloud sign-in, choose the app that started sign-in."
+            echo
+            if [ -n "$previous" ]; then
+              echo "## Since ${previous}"
+              echo
+              git log --oneline --no-decorate -n 60 "${previous}..HEAD"
+            else
+              echo "## Recent commits"
+              echo
+              git log --oneline --no-decorate -n 25 HEAD
+            fi
+          } > nightly-notes.md
+          cat nightly-notes.md
+      - name: publish the dated release and advance the nightly feed
+        run: bash scripts/publish-nightly.sh
+      # The dated releases are kept to the newest 20 by stamp. The stamp is
+      # fixed-width, so a reverse string sort is newest first. Only names of
+      # the stamped form are touched.
+      - name: prune the dated releases
+        run: |
+          set -euo pipefail
+          keep=20
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq '.[].tag_name' > release-tags.txt
+          grep -E '^nightly-[0-9]{12}$' release-tags.txt | sort -r > dated-tags.txt || true
+          count=0
+          while IFS= read -r tag; do
+            count=$((count + 1))
+            if [ "$count" -gt "$keep" ]; then
+              echo "pruning ${tag}"
+              gh release delete "$tag" --yes --cleanup-tag
+            fi
+          done < dated-tags.txt

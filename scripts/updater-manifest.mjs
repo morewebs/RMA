@@ -6,7 +6,7 @@
 // - stable: the release workflow's `publish` job runs it for a vX.Y.Z tag and
 //   ships latest.json in the same release, so `releases/latest/download/latest.json`
 //   (the endpoint in tauri.conf.json) always describes the release it sits in.
-// - nightly: .github/workflows/nightly.yml attaches it to the dated release,
+// - nightly: .github/workflows/ci.yml attaches it to the dated release,
 //   then copies it to the nightly-feed branch that the app reads.
 //
 // Usage:

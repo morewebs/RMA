@@ -97,10 +97,21 @@ test('a rerun uses the manifest already attached to the immutable release, not t
 })
 
 test('an older or already-promoted run does not overwrite the feed', { skip: !bash }, (t) => {
-  for (const previous of [version, '0.6.11-nightly.202612072232']) {
+  for (const previous of [
+    version,
+    '0.6.11-nightly.202612072232',
+    '0.6.12-nightly.202612062115',
+    '0.6.10-nightly.202612072232',
+  ]) {
     const { fields } = publish(t, { previous, dated: 'false' })
-    assert.deepEqual(fields, [])
+    assert.deepEqual(fields, [], `should leave ${previous} in place`)
   }
+})
+
+test('a newer stable-mirror nightly advances an older feed', { skip: !bash }, (t) => {
+  const { fields, feed } = publish(t, { previous: '0.6.10-nightly.202612062115', dated: 'false' })
+  assert.ok(fields.includes('sha=previous-feed-sha'))
+  assert.deepEqual(feed, { version, signature: 'published' })
 })
 
 test('an interrupted manifest upload leaves the draft private and the feed untouched', { skip: !bash }, (t) => {

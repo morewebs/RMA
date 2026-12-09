@@ -59,11 +59,15 @@ test('the platform jobs stage each signature at the release root beside its inst
   // and never reaches a manual run: a workflow_dispatch can build any branch,
   // and a signed build of unreviewed code is an update the app would accept.
   const keyLines = wf.split('\n').filter((l) => /^\s+TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)?:/.test(l))
-  assert.equal(keyLines.length, 8, 'three builds and the update delta, two secrets each')
+  const stableKeyLines = keyLines.filter((l) => l.includes('secrets.TAURI_SIGNING_PRIVATE_KEY'))
+  const nightlyKeyLines = keyLines.filter((l) => l.includes('secrets.NIGHTLY_TAURI_SIGNING_PRIVATE_KEY'))
+  assert.equal(stableKeyLines.length, 8, 'three stable builds and the stable update delta, two secrets each')
+  assert.equal(nightlyKeyLines.length, 4, 'windows and linux nightly companion builds, two secrets each')
+  assert.equal(keyLines.length, stableKeyLines.length + nightlyKeyLines.length)
   for (const line of keyLines) {
     assert.match(
       line,
-      /: \$\{\{ github\.event_name != 'workflow_dispatch' && secrets\.TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)? \|\| '' \}\}$/,
+      /: \$\{\{ github\.event_name != 'workflow_dispatch' && secrets\.(?:NIGHTLY_)?TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)? \|\| '' \}\}$/,
     )
   }
   assert.equal((wf.match(/createUpdaterArtifacts":true/g) ?? []).length, 3)
@@ -90,14 +94,14 @@ test('a build that had the key and made no signature fails its job', () => {
 test('publish writes latest.json in the same release, and there is no separate job', () => {
   const wf = read('../.github/workflows/release.yml')
   const jobs = [...wf.slice(wf.indexOf('\njobs:\n')).matchAll(/^ {2}([a-z-]+):\n/gm)].map((m) => m[1])
-  assert.deepEqual(jobs, ['release', 'linux', 'android', 'macos', 'publish'])
-  const publish = wf.slice(wf.indexOf('\n  publish:\n'))
+  assert.deepEqual(jobs, ['release', 'linux', 'android', 'macos', 'publish', 'publish-nightly'])
+  const publish = wf.slice(wf.indexOf('\n  publish:\n'), wf.indexOf('\n  publish-nightly:\n'))
   assert.match(publish, /node scripts\/updater-manifest\.mjs "\$TAG" "\$GITHUB_REPOSITORY" sigs > latest\.json/)
   assert.match(publish, /assets\+=\(latest\.json\)/)
   // Written before the release goes out, so latest.json is never a step behind.
-  // The nightly channel publishes from its own workflow (nightly.yml), so this
-  // file has no nightly release to order against.
-  assert.equal(publish.indexOf('gh release create nightly'), -1, 'nightly publishing lives in nightly.yml')
+  // Nightly companion publishing runs in its own downstream job after stable
+  // publish succeeds, never mutating the stable release or delaying it.
+  assert.equal(publish.indexOf('gh release create nightly'), -1, 'stable publish never creates a nightly release')
   assert.ok(publish.indexOf('> latest.json') < publish.indexOf('gh release create "$TAG"'))
   // Only for a stable version tag: the app reads releases/latest, never the
   // nightly and never a pre-release. The gate's own pattern is run here.

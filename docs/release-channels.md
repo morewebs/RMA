@@ -1,8 +1,8 @@
 # The release channels
 
 Two channels, two workflows. Stable is `.github/workflows/release.yml`. Nightly
-is `.github/workflows/nightly.yml`. Their feeds, keys and in-app update behaviour
-are in `docs/releasing-updates.md`.
+is built and published by `.github/workflows/ci.yml` on `main`. Their feeds,
+keys and in-app update behaviour are in `docs/releasing-updates.md`.
 
 ## Stable
 
@@ -138,11 +138,19 @@ branch.
 
 ## Nightly
 
-Built by `.github/workflows/nightly.yml` after CI passes on a push to `main`.
-For a fresh install, open the newest `nightly-<stamp>` on the
-[releases page](https://github.com/morewebs/RMA/releases). Its assets include
-the Windows NSIS installer, Linux AppImage and signed Android APKs. If you
-installed a nightly that still checks the old `nightly` release, install a
+Built and published by `.github/workflows/ci.yml` on pushes to `main` (and
+manual runs on `main`). Windows and Linux build inside the `shell` job once its
+Rust checks pass, Android builds in parallel with CI, and the publish job runs
+only after every CI check and nightly build passes so the exact built artifacts
+are what get published. When a stable `vX.Y.Z` tag ships through
+`.github/workflows/release.yml` while `nightly-feed` is still behind that
+stable version, `release.yml` also packages and publishes a matching nightly
+companion (`<next-patch>-nightly.<stamp>`) after the stable release goes live
+so `RMA Nightly` installs never fall behind stable. For a fresh install, open
+the newest `nightly-<stamp>`
+on the [releases page](https://github.com/morewebs/RMA/releases). Its assets
+include the Windows NSIS installer, Linux AppImage and signed Android APKs. If
+you installed a nightly that still checks the old `nightly` release, install a
 newer dated build over it once to switch to the new update feed.
 
 - The version is `<base>-nightly.<stamp>`, described in `docs/releasing-updates.md`.
@@ -159,8 +167,9 @@ newer dated build over it once to switch to the new update feed.
 
 ### Firing it by hand
 
-Actions > Nightly > Run workflow. It builds `main` as it stands and publishes,
-the same as a run after CI. Nightly runs are never scheduled; they follow CI.
+Actions > CI > Run workflow, on `main`. It runs CI and builds `main` as it
+stands, publishing once every check and build passes, the same as a push to
+`main`. Nightly runs are never scheduled; they run as part of CI on `main`.
 
 ## Android versionCode
 

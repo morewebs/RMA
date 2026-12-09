@@ -23,8 +23,12 @@ name: Release
 # This workflow is the stable channel: a `v*` tag. Its release is the newest
 # release, so `releases/latest/download/<name>` follows it, and the desktop
 # app reads `latest.json` from there (the endpoint in tauri.conf.json). The
-# nightly channel is .github/workflows/nightly.yml, with its own identity,
-# feed and dated prereleases. Nothing here publishes to it.
+# nightly channel is built and published by .github/workflows/ci.yml on main,
+# with its own identity, feed and dated prereleases. When a stable `vX.Y.Z`
+# tag ships while `nightly-feed` is still behind that stable version, this
+# workflow also builds a matching nightly companion on the already-warm
+# Windows, Linux and Android runners and publishes it in `publish-nightly`
+# after the stable release is live (never blocking stable publication).
 #
 # Every published release carries version-free names beside the versioned
 # assets (OpenRemote-Setup-x64.exe, -x64.msi, -x86_64.AppImage,
@@ -90,6 +94,10 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    outputs:
+      nightly_version: ${{ steps.nightly_plan.outputs.version }}
+      nightly_stamp: ${{ steps.nightly_plan.outputs.stamp }}
+      nightly_sha: ${{ steps.nightly_plan.outputs.sha }}
     defaults:
       run:
         # bash, not the pwsh default: the artifact globs and the ${..#v}
@@ -260,6 +268,7 @@ jobs:
           workspaces: |
             daemon
             src-tauri
+            scripts/delta-tool
       # Nothing is published before the publish job, so a tag that already
       # has a release can only be one this version built earlier: every
       # platform skips its build when the release already carries that
@@ -282,6 +291,36 @@ jobs:
           fi
         env:
           GH_TOKEN: ${{ github.token }}
+      # When a stable vX.Y.Z tag ships and nightly-feed is behind it (for
+      # example when CI has not yet published a nightly from this release),
+      # plan one nightly version/stamp here so Windows, Linux and Android can
+      # package matching RMA Nightly installers on their already-warm runners.
+      - name: plan nightly companion
+        id: nightly_plan
+        if: github.event_name != 'workflow_dispatch' && steps.build.outputs.skip != '1'
+        env:
+          NIGHTLY_SIGNING_KEY: ${{ github.event_name != 'workflow_dispatch' && secrets.NIGHTLY_TAURI_SIGNING_PRIVATE_KEY || '' }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "nightly companion: ${TAG} is not a stable version tag; skipping"
+            exit 0
+          fi
+          if [ -z "${NIGHTLY_SIGNING_KEY:-}" ]; then
+            echo "nightly companion: NIGHTLY_TAURI_SIGNING_PRIVATE_KEY is not set; skipping"
+            exit 0
+          fi
+          current=""
+          if raw="$(curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/nightly-feed/latest.json" 2>/dev/null)"; then
+            current="$(node -pe 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).version' <<< "$raw" || true)"
+          fi
+          behind="$(node scripts/channel.mjs behind-stable "${TAG#v}" "$current")"
+          if [ "$behind" != "behind=1" ]; then
+            echo "nightly companion: nightly-feed is already at ${current} (>= ${TAG#v}); skipping"
+            exit 0
+          fi
+          node scripts/channel.mjs plan | tee -a "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" | tee -a "$GITHUB_OUTPUT"
       - run: npm ci
         if: steps.build.outputs.skip != '1'
       # The console's own tests, before half an hour of building. A tag can
@@ -433,6 +472,68 @@ jobs:
             OpenRemote-Setup-x64.patch.zst
             OpenRemote-Setup-x64.patch.zst.sig
             OpenRemote-Setup-x64.delta.json
+      # Build the matching RMA Nightly Windows installer and delta while the
+      # release daemon, Rust deps, and delta-tool are already warm on disk.
+      # Failures here never block the stable release; publish-nightly checks
+      # for all three nightly artifacts after stable publish succeeds.
+      - name: build and stage windows nightly
+        id: nightly_windows
+        if: github.event_name != 'workflow_dispatch' && steps.build.outputs.skip != '1' && steps.nightly_plan.outputs.version != ''
+        continue-on-error: true
+        env:
+          VERSION: ${{ steps.nightly_plan.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'workflow_dispatch' && secrets.NIGHTLY_TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'workflow_dispatch' && secrets.NIGHTLY_TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::NIGHTLY_TAURI_SIGNING_PRIVATE_KEY is not set; the nightly is not built unsigned"
+            exit 1
+          fi
+          node scripts/channel.mjs config "$VERSION" src-tauri/target/nightly-tauri.conf.json
+          rm -rf src-tauri/target/release/bundle
+          npx tauri build --bundles nsis --config src-tauri/target/nightly-tauri.conf.json
+          if ! compgen -G 'src-tauri/target/release/bundle/nsis/*.exe.sig' > /dev/null; then
+            echo "::error::the nightly build made no update signature (src-tauri/target/release/bundle/nsis/*.exe.sig)"
+            exit 1
+          fi
+          app=src-tauri/target/release/openremote-ui-desktop.exe
+          if ! grep -aFq 'https://raw.githubusercontent.com/morewebs/RMA/nightly-feed/latest.json' "$app"; then
+            echo "::error::the app does not carry the nightly feed"
+            exit 1
+          fi
+          if grep -a -q 'releases/latest/download/latest.json' "$app"; then
+            echo "::error::the nightly app carries the stable feed"
+            exit 1
+          fi
+          shopt -s nullglob
+          installers=(src-tauri/target/release/bundle/nsis/*.exe)
+          sigs=(src-tauri/target/release/bundle/nsis/*.exe.sig)
+          if [ "${#installers[@]}" -ne 1 ] || [ "${#sigs[@]}" -ne 1 ]; then
+            echo "::error::expected one nightly installer and one signature, found ${#installers[@]} and ${#sigs[@]}"
+            exit 1
+          fi
+          mkdir -p staged-nightly
+          cp "${installers[0]}" staged-nightly/OpenRemote-Nightly-Setup-x64.exe
+          cp "${sigs[0]}" staged-nightly/OpenRemote-Nightly-Setup-x64.exe.sig
+          rm -rf src-tauri/target/release/bundle
+          node scripts/delta.mjs uncompressed src-tauri/target/nightly-tauri.conf.json src-tauri/target/nightly-raw-tauri.conf.json
+          previous_base=""
+          if previous_version="$(curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/nightly-feed/latest.json" |
+            node -pe 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).version')" &&
+            [[ "$previous_version" =~ -nightly\.([0-9]{12})$ ]]; then
+            previous_base="https://github.com/${GITHUB_REPOSITORY}/releases/download/nightly-${BASH_REMATCH[1]}"
+          fi
+          scripts/make-update-delta.sh OpenRemote-Nightly-Setup-x64 "$VERSION" \
+            "$previous_base" \
+            src-tauri/target/nightly-raw-tauri.conf.json staged-nightly
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.nightly_windows.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: nightly-windows
+          path: staged-nightly/*
+          if-no-files-found: error
 
   linux:
     needs: release
@@ -545,6 +646,53 @@ jobs:
             THIRD-PARTY_NOTICES.md
             SHA256SUMS
             SHA256SUMS-cli-linux-x86_64
+      - name: build and stage linux nightly
+        id: nightly_linux
+        if: github.event_name != 'workflow_dispatch' && needs.release.outputs.nightly_version != ''
+        continue-on-error: true
+        env:
+          VERSION: ${{ needs.release.outputs.nightly_version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'workflow_dispatch' && secrets.NIGHTLY_TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'workflow_dispatch' && secrets.NIGHTLY_TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::NIGHTLY_TAURI_SIGNING_PRIVATE_KEY is not set; the nightly is not built unsigned"
+            exit 1
+          fi
+          node scripts/channel.mjs config "$VERSION" src-tauri/target/nightly-tauri.conf.json
+          rm -rf src-tauri/target/release/bundle
+          npx tauri build --bundles appimage --config src-tauri/target/nightly-tauri.conf.json
+          if ! compgen -G 'src-tauri/target/release/bundle/appimage/*.AppImage.sig' > /dev/null; then
+            echo "::error::the nightly build made no update signature (src-tauri/target/release/bundle/appimage/*.AppImage.sig)"
+            exit 1
+          fi
+          app=src-tauri/target/release/openremote-ui-desktop
+          if ! grep -aFq 'https://raw.githubusercontent.com/morewebs/RMA/nightly-feed/latest.json' "$app"; then
+            echo "::error::the app does not carry the nightly feed"
+            exit 1
+          fi
+          if grep -a -q 'releases/latest/download/latest.json' "$app"; then
+            echo "::error::the nightly app carries the stable feed"
+            exit 1
+          fi
+          shopt -s nullglob
+          images=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          sigs=(src-tauri/target/release/bundle/appimage/*.AppImage.sig)
+          if [ "${#images[@]}" -ne 1 ] || [ "${#sigs[@]}" -ne 1 ]; then
+            echo "::error::expected one nightly AppImage and one signature, found ${#images[@]} and ${#sigs[@]}"
+            exit 1
+          fi
+          mkdir -p staged-nightly
+          cp "${images[0]}" staged-nightly/OpenRemote-Nightly-x86_64.AppImage
+          cp "${sigs[0]}" staged-nightly/OpenRemote-Nightly-x86_64.AppImage.sig
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.nightly_linux.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: nightly-linux
+          path: staged-nightly/*
+          if-no-files-found: error
 
   android:
     # The phone. The daemon rides inside the APK as a library, so the
@@ -572,14 +720,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            src-tauri/gen/android/**/*.gradle*
+            src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: |
-            daemon
-            src-tauri
+          workspaces: src-tauri
       # The runner image ships the SDK with the 37.0 platform (the
       # minor-version scheme - there is no bare android-37 package) and
       # build-tools preinstalled; setup-android's own update pass dies
@@ -626,8 +776,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - run: npm ci
         if: steps.build.outputs.skip != '1'
-      - run: node scripts/sync-daemon.mjs
+      # The daemon rides inside the Android .so as a Rust library
+      # (tauri.android.conf.json sets externalBin: []); a placeholder satisfies
+      # any host-side config check without compiling a Linux daemon binary.
+      - name: placeholder sidecar
         if: steps.build.outputs.skip != '1'
+        run: |
+          set -euo pipefail
+          triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
+          mkdir -p src-tauri/binaries
+          touch "src-tauri/binaries/openremote-daemon-$triple"
       # keystore.properties names the key for the gradle build
       # (gitignored); the store path is relative to the app module.
       - name: stage the release signing key
@@ -641,8 +799,13 @@ jobs:
           printf 'storeFile=openremote-release.keystore.p12\npassword=%s\nkeyAlias=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_ALIAS" > src-tauri/gen/android/keystore.properties
       - run: npx tauri android build --apk
         if: steps.build.outputs.skip != '1'
-      - run: npx tauri android build --apk --split-per-abi --target aarch64 armv7
+      # Reuse the arm64 and armv7 native libraries just compiled above instead
+      # of running a second Vite build and recompiling Rust through Tauri CLI.
+      - name: assemble split ARM APKs
         if: steps.build.outputs.skip != '1'
+        run: |
+          set -euo pipefail
+          (cd src-tauri/gen/android && sh ./gradlew assembleArm64Release assembleArmRelease -x rustBuildArm64Release -x rustBuildArmRelease)
       # The signature is part of the release contract: the job fails if
       # the APK does not verify, and the log carries the signer cert.
       # AGP signs in the assemble when the release signing config is
@@ -678,6 +841,53 @@ jobs:
           path: |
             OpenRemote_*.apk
             OpenRemote-*.apk
+      - name: build and stage android nightly
+        id: nightly_android
+        if: github.event_name != 'workflow_dispatch' && steps.build.outputs.skip != '1' && needs.release.outputs.nightly_version != ''
+        continue-on-error: true
+        env:
+          OPENREMOTE_ANDROID_NIGHTLY: '1'
+          VITE_ANDROID_DISTRIBUTION: github-nightly
+          VERSION: ${{ needs.release.outputs.nightly_version }}
+        run: |
+          set -euo pipefail
+          rm -rf src-tauri/gen/android/app/build
+          config=src-tauri/target/nightly-android.conf.json
+          node scripts/channel.mjs android-config "$VERSION" "$config"
+          npx tauri android build --apk --config "$config"
+          (cd src-tauri/gen/android && sh ./gradlew assembleArm64Release assembleArmRelease -x rustBuildArm64Release -x rustBuildArmRelease)
+          tools="$(dirname "$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)")"
+          version_code="$(node -p 'require("./src-tauri/target/nightly-android.conf.json").bundle.android.versionCode')"
+          mkdir -p staged-nightly
+          for entry in universal:universal arm64:arm64 arm:armv7; do
+            flavor="${entry%%:*}"
+            name="${entry##*:}"
+            APK="src-tauri/gen/android/app/build/outputs/apk/${flavor}/release/app-${flavor}-release.apk"
+            test -s "$APK"
+            "$tools/apksigner" verify --verbose --print-certs "$APK"
+            badging="$("$tools/aapt" dump badging "$APK")"
+            grep -F "package: name='space.moreweb.openremote.nightly' versionCode='$version_code' versionName='$VERSION'" <<< "$badging"
+            grep -Fx "application-label:'RMA Nightly'" <<< "$badging"
+            grep -Fx "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'" <<< "$badging"
+            abis="$(unzip -Z1 "$APK" | sed -n 's|^lib/\([^/]*\)/.*\.so$|\1|p' | sort -u)"
+            case "$name" in
+              arm64) expected=arm64-v8a ;;
+              armv7) expected=armeabi-v7a ;;
+              universal) expected="$(printf '%s\n' arm64-v8a armeabi-v7a x86 x86_64 | sort)" ;;
+            esac
+            if [ "$abis" != "$expected" ]; then
+              echo "::error::${name} nightly APK contains unexpected native architectures: ${abis}"
+              exit 1
+            fi
+            cp "$APK" "staged-nightly/OpenRemote-Nightly-${name}.apk"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.nightly_android.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: nightly-android
+          path: staged-nightly/*.apk
+          if-no-files-found: error
       - name: build and verify the Play bundle
         if: github.event_name == 'workflow_dispatch' && inputs.play_bundle
         env:
@@ -1057,3 +1267,100 @@ jobs:
           echo "publish: ${TAG} is live"
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # Publish the nightly companion after the stable release is live so RMA
+  # Nightly users receive stable releases even when main CI did not publish a
+  # newer nightly yet. Skips cleanly if nightly-feed already caught up while
+  # this release was building.
+  publish-nightly:
+    needs: [release, linux, android, publish]
+    if: github.event_name != 'workflow_dispatch' && needs.release.outputs.nightly_version != ''
+    runs-on: ubuntu-latest
+    concurrency:
+      group: nightly-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.release.outputs.nightly_version }}
+      STAMP: ${{ needs.release.outputs.nightly_stamp }}
+      SHA: ${{ needs.release.outputs.nightly_sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.release.outputs.nightly_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+      - name: check whether nightly-feed still needs this release
+        id: feed
+        run: |
+          set -euo pipefail
+          current=""
+          if raw="$(curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/nightly-feed/latest.json" 2>/dev/null)"; then
+            current="$(node -pe 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).version' <<< "$raw" || true)"
+          fi
+          behind="$(node scripts/channel.mjs behind-stable "${TAG#v}" "$current")"
+          echo "$behind" | tee -a "$GITHUB_OUTPUT"
+          if [ "$behind" != "behind=1" ]; then
+            echo "nightly-feed is already at ${current} (>= ${TAG#v}); skipping duplicate nightly release"
+          fi
+      - name: this run's nightly installers
+        if: steps.feed.outputs.behind == '1'
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          gh run download "$GITHUB_RUN_ID" -n nightly-windows -D assets
+          gh run download "$GITHUB_RUN_ID" -n nightly-linux -D assets
+          gh run download "$GITHUB_RUN_ID" -n nightly-android -D assets
+          ls -la assets
+      - name: latest.json
+        if: steps.feed.outputs.behind == '1'
+        run: |
+          set -euo pipefail
+          if [ -f assets/OpenRemote-Nightly-Setup-x64.delta.json ]; then
+            cp assets/OpenRemote-Nightly-Setup-x64.delta.json assets/delta.json
+          fi
+          node scripts/updater-manifest.mjs --nightly "$VERSION" "$GITHUB_REPOSITORY" assets > latest.json
+          cat latest.json
+      - name: the release notes
+        if: steps.feed.outputs.behind == '1'
+        run: |
+          set -euo pipefail
+          {
+            echo "# RMA nightly ${VERSION}"
+            echo
+            echo "Mirrors stable \`${TAG}\` (\`${SHA:0:7}\`) on $(date -u +'%Y-%m-%d %H:%M UTC') so RMA Nightly stays at least as new as stable."
+            echo
+            echo "Windows SmartScreen may prompt for More info, then Run anyway."
+            echo "RMA Nightly checks for updates in About. Android asks for confirmation before installing."
+            echo "Android installs as RMA Nightly alongside stable. If prompted during Cloud sign-in, choose the app that started sign-in."
+            echo
+            if [ -f "release-notes/${TAG}.md" ]; then
+              cat "release-notes/${TAG}.md"
+            fi
+          } > nightly-notes.md
+          cat nightly-notes.md
+      - name: publish the dated release and advance the nightly feed
+        if: steps.feed.outputs.behind == '1'
+        run: bash scripts/publish-nightly.sh
+      - name: prune the dated releases
+        if: steps.feed.outputs.behind == '1'
+        run: |
+          set -euo pipefail
+          keep=20
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq '.[].tag_name' > release-tags.txt
+          grep -E '^nightly-[0-9]{12}$' release-tags.txt | sort -r > dated-tags.txt || true
+          count=0
+          while IFS= read -r tag; do
+            count=$((count + 1))
+            if [ "$count" -gt "$keep" ]; then
+              echo "pruning ${tag}"
+              gh release delete "$tag" --yes --cleanup-tag
+            fi
+          done < dated-tags.txt

@@ -15,6 +15,7 @@
 //   node scripts/channel.mjs plan                      prints version= and stamp= lines
 //   node scripts/channel.mjs config <version> <out>    writes the full desktop nightly config
 //   node scripts/channel.mjs android-config <version> <out>  writes the Android overrides
+//   node scripts/channel.mjs behind-stable <stable> [current-nightly]  prints behind=1 or behind=0
 //
 // The build is given one full config file rather than several --config
 // values. The file is what the build reads, so the config can be inspected
@@ -61,6 +62,59 @@ export function parseNightlyVersion(version) {
   const m = NIGHTLY_VERSION.exec(String(version))
   if (!m) throw new Error(`not a nightly version (X.Y.Z-nightly.YYYYMMDDHHmm): ${version}`)
   return { base: m[1], stamp: m[2] }
+}
+
+/// SemVer precedence for plain X.Y.Z versions and dot-separated pre-releases.
+/// A stable release sorts after its own pre-releases; numeric identifiers
+/// compare numerically and sort before alphanumeric ones.
+export function compareSemver(a, b) {
+  const parse = (v) => {
+    const str = String(v)
+    const dash = str.indexOf('-')
+    const coreText = dash < 0 ? str : str.slice(0, dash)
+    if (!PLAIN_VERSION.test(coreText)) throw new Error(`not a semver version: ${v}`)
+    const core = coreText.split('.').map(Number)
+    const pre = dash < 0 ? [] : str.slice(dash + 1).split('.')
+    if (pre.some((part) => part.length === 0)) throw new Error(`not a semver version: ${v}`)
+    return { core, pre }
+  }
+  const x = parse(a)
+  const y = parse(b)
+  for (let i = 0; i < 3; i++) {
+    if (x.core[i] !== y.core[i]) return x.core[i] - y.core[i]
+  }
+  if (x.pre.length === 0 || y.pre.length === 0) {
+    return (x.pre.length === 0 ? 1 : 0) - (y.pre.length === 0 ? 1 : 0)
+  }
+  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
+    const p = x.pre[i]
+    const q = y.pre[i]
+    if (p === undefined) return -1
+    if (q === undefined) return 1
+    const pNum = /^\d+$/.test(p)
+    const qNum = /^\d+$/.test(q)
+    if (pNum && qNum) {
+      if (Number(p) !== Number(q)) return Number(p) - Number(q)
+    } else if (pNum !== qNum) {
+      return pNum ? -1 : 1
+    } else if (p !== q) {
+      return p < q ? -1 : 1
+    }
+  }
+  return 0
+}
+
+/// Whether the current nightly feed is behind `stableVersion`, meaning a
+/// nightly companion should be published for that stable release so RMA
+/// Nightly users never stay stuck behind stable.
+export function nightlyBehindStable(currentNightly, stableVersion) {
+  if (!PLAIN_VERSION.test(String(stableVersion))) {
+    throw new Error(`not a plain X.Y.Z version: ${stableVersion}`)
+  }
+  const current = String(currentNightly ?? '').trim()
+  if (!current) return true
+  parseNightlyVersion(current)
+  return compareSemver(current, stableVersion) < 0
 }
 
 /// The version and stamp a build planned at `date` carries.
@@ -142,7 +196,15 @@ function main(argv) {
     process.stdout.write(`wrote ${out} for ${version}\n`)
     return
   }
-  console.error('usage: node scripts/channel.mjs plan | node scripts/channel.mjs {config|android-config} <version> <out>')
+  if (command === 'behind-stable' && (rest.length === 1 || rest.length === 2)) {
+    const [stableVersion, currentNightly = ''] = rest
+    const behind = nightlyBehindStable(currentNightly, stableVersion)
+    process.stdout.write(`behind=${behind ? 1 : 0}\n`)
+    return
+  }
+  console.error(
+    'usage: node scripts/channel.mjs plan | node scripts/channel.mjs {config|android-config} <version> <out> | node scripts/channel.mjs behind-stable <stable> [current-nightly]',
+  )
   process.exit(2)
 }
 

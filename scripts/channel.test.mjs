@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import test from 'node:test'
 import {
   androidNightlyConfig,
+  compareSemver,
   mergeConfig,
+  nightlyBehindStable,
   nightlyConfig,
   nightlyVersion,
   parseNightlyVersion,
@@ -80,43 +82,6 @@ test('the plan is one version and the stamp of the same instant', () => {
   assert.deepEqual(plan, { version: '0.5.1-nightly.202611130215', stamp: '202611130215' })
 })
 
-// Semver precedence for the forms this channel makes: X.Y.Z with an optional
-// dot-separated pre-release. A release sorts after its own pre-releases;
-// numeric identifiers compare as numbers and sort before alphanumeric ones.
-function parseSemver(v) {
-  const dash = v.indexOf('-')
-  const core = (dash < 0 ? v : v.slice(0, dash)).split('.').map(Number)
-  const pre = dash < 0 ? [] : v.slice(dash + 1).split('.')
-  return { core, pre }
-}
-
-function compareSemver(a, b) {
-  const x = parseSemver(a)
-  const y = parseSemver(b)
-  for (let i = 0; i < 3; i++) {
-    if (x.core[i] !== y.core[i]) return x.core[i] - y.core[i]
-  }
-  if (x.pre.length === 0 || y.pre.length === 0) {
-    return (x.pre.length === 0 ? 1 : 0) - (y.pre.length === 0 ? 1 : 0)
-  }
-  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
-    const p = x.pre[i]
-    const q = y.pre[i]
-    if (p === undefined) return -1
-    if (q === undefined) return 1
-    const pNum = /^\d+$/.test(p)
-    const qNum = /^\d+$/.test(q)
-    if (pNum && qNum) {
-      if (Number(p) !== Number(q)) return Number(p) - Number(q)
-    } else if (pNum !== qNum) {
-      return pNum ? -1 : 1
-    } else if (p !== q) {
-      return p < q ? -1 : 1
-    }
-  }
-  return 0
-}
-
 test('nightly versions sort as semver pre-releases, between the stables around them', () => {
   const order = [
     '0.4.9',
@@ -132,6 +97,29 @@ test('nightly versions sort as semver pre-releases, between the stables around t
   // A nightly is newer than the stable it follows and older than the next one.
   assert.ok(compareSemver('0.5.1-nightly.202611130215', '0.5.0') > 0)
   assert.ok(compareSemver('0.5.1-nightly.202611130215', '0.5.1') < 0)
+})
+
+test('nightlyBehindStable detects when the nightly feed lags behind a stable release', () => {
+  assert.equal(nightlyBehindStable('', '0.6.16'), true)
+  assert.equal(nightlyBehindStable('0.6.15-nightly.202612091014', '0.6.16'), true)
+  assert.equal(nightlyBehindStable('0.6.16-nightly.202612091059', '0.6.16'), true)
+  assert.equal(nightlyBehindStable('0.6.17-nightly.202612091105', '0.6.16'), false)
+  assert.equal(nightlyBehindStable('0.7.0-nightly.202612091105', '0.6.16'), false)
+  assert.throws(() => nightlyBehindStable('0.6.15-nightly.202612091014', 'v0.6.16'), /not a plain X\.Y\.Z/)
+  assert.throws(() => nightlyBehindStable('0.6.15', '0.6.16'), /not a nightly version/)
+
+  const behindOut = execFileSync(
+    process.execPath,
+    [join(root, 'scripts', 'channel.mjs'), 'behind-stable', '0.6.16', '0.6.15-nightly.202612091014'],
+    { encoding: 'utf8' },
+  )
+  assert.equal(behindOut, 'behind=1\n')
+  const currentOut = execFileSync(
+    process.execPath,
+    [join(root, 'scripts', 'channel.mjs'), 'behind-stable', '0.6.16', '0.6.17-nightly.202612091105'],
+    { encoding: 'utf8' },
+  )
+  assert.equal(currentOut, 'behind=0\n')
 })
 
 test('mergeConfig merges objects, replaces arrays and scalars, and removes on null', () => {
@@ -166,10 +154,81 @@ test('the overlay on disk never carries a version, since the build sets it', () 
 test('desktop nightly builds and the Android updater check the same feed', () => {
   const read = (path) => readFileSync(join(root, path), 'utf8')
   const android = read('src-tauri/gen/android/app/src/main/java/space/moreweb/openremote/NightlyUpdatePlugin.kt')
-  const workflow = read('.github/workflows/nightly.yml')
+  const ci = read('.github/workflows/ci.yml')
+  const release = read('.github/workflows/release.yml')
   assert.ok(android.includes(`NIGHTLY_FEED = "${NIGHTLY_FEED}"`))
   assert.ok(android.includes('download(NIGHTLY_FEED)'))
-  assert.equal(workflow.split(`grep -aFq '${NIGHTLY_FEED}'`).length - 1, 2)
+  assert.equal(ci.split(`grep -aFq '${NIGHTLY_FEED}'`).length - 1, 2)
+  assert.equal(release.split(`grep -aFq '${NIGHTLY_FEED}'`).length - 1, 2)
+})
+
+test('stable releases publish a matching nightly companion without blocking stable', () => {
+  const ci = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8').replace(/\r\n/g, '\n')
+  const release = readFileSync(join(root, '.github/workflows/release.yml'), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(ci, /group: nightly-publish\n\s+cancel-in-progress: false/)
+  assert.match(release, /group: nightly-publish\n\s+cancel-in-progress: false/)
+  assert.match(release, /node scripts\/channel\.mjs behind-stable/)
+  for (const id of ['nightly_windows', 'nightly_linux', 'nightly_android']) {
+    const start = release.indexOf(`id: ${id}\n`)
+    assert.ok(start > 0, `${id} step exists in release.yml`)
+    const block = release.slice(start, start + 300)
+    assert.match(block, /continue-on-error: true/, `${id} never blocks stable release`)
+  }
+  const publishNightly = release.slice(release.indexOf('\n  publish-nightly:\n'))
+  assert.match(publishNightly, /needs: \[release, linux, android, publish\]/)
+  assert.match(publishNightly, /if: github\.event_name != 'workflow_dispatch' && needs\.release\.outputs\.nightly_version != ''/)
+  assert.match(publishNightly, /bash scripts\/publish-nightly\.sh/)
+})
+
+test('CI and Nightly are merged in ci.yml with publishing gated on every CI check', () => {
+  assert.equal(existsSync(join(root, '.github/workflows/nightly.yml')), false, 'nightly.yml is folded into ci.yml')
+  const wf = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8').replace(/\r\n/g, '\n')
+  assert.doesNotMatch(wf, /^ {2}workflow_run:/m)
+  assert.match(wf, /^ {2}workflow_dispatch:/m)
+  assert.match(wf, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/)
+
+  const jobs = [...wf.slice(wf.indexOf('\njobs:\n')).matchAll(/^ {2}([a-z-]+):\n/gm)].map((m) => m[1])
+  assert.deepEqual(jobs, [
+    'console',
+    'daemon',
+    'ssh-plugin',
+    'macos',
+    'nightly-plan',
+    'shell',
+    'msrv',
+    'security',
+    'nightly-android-lib',
+    'nightly-android',
+    'nightly-publish',
+  ])
+
+  const plan = wf.slice(wf.indexOf('\n  nightly-plan:\n'), wf.indexOf('\n  shell:\n'))
+  assert.match(plan, /github\.ref == 'refs\/heads\/main'/)
+  assert.match(plan, /github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'/)
+
+  const shell = wf.slice(wf.indexOf('\n  shell:\n'), wf.indexOf('\n  msrv:\n'))
+  assert.match(shell, /needs: nightly-plan/)
+  assert.match(shell, /if: \$\{\{ !cancelled\(\) \}\}/)
+  assert.ok(shell.indexOf('cargo test --locked') < shell.indexOf('OR_RELEASE=1 node scripts/sync-daemon.mjs'))
+  // Every step that reads a nightly signing secret is gated on nightly-plan succeeding.
+  const signingBlocks = shell.split('\n      - ').filter((b) => b.includes('NIGHTLY_TAURI_SIGNING_PRIVATE_KEY'))
+  assert.equal(signingBlocks.length, 3, 'windows build, windows delta, and linux build')
+  for (const block of signingBlocks) {
+    assert.match(block, /if: needs\.nightly-plan\.result == 'success'/)
+  }
+
+  const android = wf.slice(wf.indexOf('\n  nightly-android:\n'), wf.indexOf('\n  nightly-publish:\n'))
+  assert.match(android, /needs: \[nightly-plan, nightly-android-lib\]/)
+  assert.match(android, /cache: gradle/)
+  assert.match(android, /sh \.\/gradlew assembleUniversalRelease assembleArm64Release assembleArmRelease/)
+
+  const publish = wf.slice(wf.indexOf('\n  nightly-publish:\n'))
+  for (const dep of ['console', 'daemon', 'ssh-plugin', 'macos', 'shell', 'msrv', 'security', 'nightly-plan', 'nightly-android']) {
+    assert.ok(publish.includes(`      - ${dep}\n`), `nightly-publish needs ${dep}`)
+  }
+  assert.match(publish, /github\.ref == 'refs\/heads\/main'/)
+  assert.equal((wf.match(/contents: write/g) ?? []).length, 1, 'only nightly-publish gets write permission')
+  assert.ok(publish.includes('contents: write'))
 })
 
 test('a nightly config that shares the stable identity or feed is refused', () => {
