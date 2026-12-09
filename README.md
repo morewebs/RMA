@@ -1,136 +1,261 @@
-# RMA
+<div align="center">
 
-One window for your coding agents: run Claude Code, Codex, Grok Build and more
-side by side, approve what they do, and put routine work on a schedule.
-Local chats need no account. Cloud mode, if you sign in, syncs chats across
-your own computers, end to end encrypted.
+<a href="https://rma.moreweb.space">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/header-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/header-light.svg">
+    <img alt="RMA by moreweb - Open-source command center and remote control for your AI coding agents" src="docs/assets/readme/header-dark.svg" width="100%">
+  </picture>
+</a>
+
+<p>
+  <a href="https://rma.moreweb.space"><strong>Website</strong></a> &nbsp;·&nbsp;
+  <a href="https://rma.moreweb.space/app/"><strong>Web Console</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/morewebs/RMA/releases/latest"><strong>Latest Release</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/morewebs/rma-sdk"><strong>Plugin SDK</strong></a> &nbsp;·&nbsp;
+  <a href="docs/cloud-trust-model.md"><strong>Trust Model</strong></a> &nbsp;·&nbsp;
+  <a href="SECURITY.md"><strong>Security</strong></a>
+</p>
+
+<br>
+
+<a href="https://rma.moreweb.space">
+  <img alt="RMA desktop console running Claude Code alongside a synced Android phone approving a Codex command over end-to-end encrypted sync" src="docs/assets/readme/hero.png" width="100%">
+</a>
+
+<p>
+  <strong>Your AI coding agents, on every machine you own.</strong><br>
+  Run Claude Code, Codex, Grok Build, Pi, OpenCode, and Antigravity side by side.<br>
+  Approve commands, inspect diffs, and steer turns from your desk, any browser, or your Android phone.
+</p>
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/apps-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/apps-light.svg">
+  <img alt="Supported coding Apps: Claude Code, Codex, Grok Build, Pi Agent, OpenCode, Antigravity, plus ACP and Plugin Apps" src="docs/assets/readme/apps-dark.svg" width="100%">
+</picture>
+
+</div>
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/divider-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/divider-light.svg">
+  <img alt="" src="docs/assets/readme/divider-dark.svg" width="100%">
+</picture>
+
+## One window for every coding App
+
+RMA wraps the coding agent CLIs already installed on your hardware behind a single Rust daemon (`openremote-daemon`) and a fast Tauri 2 + React 19 console. Local chats never leave your computer and need no account.
+
+<p align="center">
+  <img alt="RMA four-pane desktop workspace running Claude Code, Codex, Grok Build, and OpenCode simultaneously with live approvals, steering, and work timers" src="docs/assets/readme/showcase-multipane.png" width="100%">
+</p>
+
+| Capability | What it does |
+| --- | --- |
+| **Up to four split panes** | Run Claude Code, Codex, Grok Build, Pi, OpenCode, Antigravity, ACP, or plugin Apps side by side in saved layouts (`Ctrl+\` / `Ctrl+Shift+\`). |
+| **Approvals before execution** | Shell commands and edits stop on an explicit `Allow` / `Deny` card with inline diffs, scoped per chat, on desktop or phone. |
+| **Queue and steer mid-turn** | Type follow-ups while an agent works; press `Ctrl+Enter` to steer the current turn immediately without killing context. |
+| **Quiet conversation rail** | Tool bursts fold into one readable line (`Read backoff.rs, ran a command, edited backoff.rs`) with a live dot-ring timer while work runs. |
+| **Agent teams** | A lead agent can spawn worker chats, delegate tasks across Apps, and report back while you track the whole team in the sidebar. |
+| **Built-in agent browser** | Visible browser tabs agents can inspect, screenshot, and drive, with one-click **Take over**, private tabs, and bookmark import. |
+| **Keyboard first and private** | `Ctrl+K` command palette, rebindable shortcuts, picture attachments, and one-switch **Privacy mode** that blurs titles, paths, and transcripts. |
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/divider-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/divider-light.svg">
+  <img alt="" src="docs/assets/readme/divider-dark.svg" width="100%">
+</picture>
+
+## Architecture and end-to-end encrypted remote control
+
+Local use stays strictly on `127.0.0.1` with a local bearer token. When you sign in to **Cloud mode** (or run your own relay), your laptops, home servers, and Linux VPS boxes join one workspace without VPNs, Tailscale, or open inbound ports.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/arch-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/arch-light.svg">
+    <img alt="RMA architecture: desktop, Android, web, and CLI controllers connect over an end-to-end encrypted relay or local loopback to openremote-daemon on your machines, talking directly to provider APIs" src="docs/assets/readme/arch-dark.svg" width="100%">
+  </picture>
+</p>
+
+- **Zero stored chats on the relay**: Cloud mode forwards end-to-end encrypted ciphertext (Noise / AES-GCM) and decrypts only on your enrolled devices. Read the route-by-route [Cloud trust model](docs/cloud-trust-model.md) or deploy your own via [self-hosting the relay](docs/self-hosting-relay.md).
+- **Direct provider connections**: Each coding App talks straight to its own API provider using credentials on your machine. Nothing is proxied through moreweb.
+- **Guest QR pairing (no account)**: Scan a one-time QR code from the desktop console to drive that computer's local chats from your phone browser over the encrypted outbound relay.
+- **One-command Linux servers**: Open **Cloud > Machines > Add a machine** to generate a single-use token and install `openremote-daemon` as a non-root background `systemd` service:
+
+```sh
+curl -fsSL https://rma.moreweb.space/install.sh | sh -s -- <code>
+```
+
+<p align="center">
+  <img alt="RMA Cloud Machines view showing Studio Workstation, helsinki-vps, home-rack, and Pixel 9 Pro online and hosting synced chats" src="docs/assets/readme/showcase-machines.png" width="100%">
+</p>
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/divider-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/divider-light.svg">
+  <img alt="" src="docs/assets/readme/divider-dark.svg" width="100%">
+</picture>
+
+## Persistent Bots, Task Board, and Plugins
+
+RMA extends beyond interactive sessions into continuous background workflows that still keep a human in the loop.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/assets/readme/showcase-bots.png">
+        <img alt="RMA Bots workspace showing PR Reviewer with custom visor avatar, Safety Guard, GitHub connector, SOUL.md, and MEMORY.md" src="docs/assets/readme/showcase-bots.png" width="100%">
+      </a>
+      <br><br>
+      <strong>Persistent Bots with Safety Guard</strong><br>
+      Define long-lived assistants backed by <code>SOUL.md</code> and snapshot-undoable <code>MEMORY.md</code>, connected to GitHub, Slack, Discord, Telegram, Linear, Google, or HMAC webhooks. High-risk actions (<code>sudo</code>, <code>rm -rf</code>, force push, secret files, SQL drops) always pause for explicit approval.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/assets/readme/showcase-board.png">
+        <img alt="RMA Kanban Task Board showing Pending, In progress, Review, and Settled lanes synced directly from active agent sessions" src="docs/assets/readme/showcase-board.png" width="100%">
+      </a>
+      <br><br>
+      <strong>Live Task Board and Automations</strong><br>
+      Track work across <code>Pending</code>, <code>In progress</code>, <code>Review</code>, and <code>Settled</code> lanes synced automatically from live agent states. Trigger chats on cron schedules or inbound webhooks on whichever machine you choose.
+    </td>
+  </tr>
+</table>
+
+### Plugins, ACP, CLI, and SDK
+
+- **Scoped Plugins**: Install JavaScript (sandboxed), WebAssembly (sandboxed), native process, or Claude content plugins from a marketplace, git repo, or local folder. Every capability (**Power**: `run_programs`, `agent_tools`, `read_chats`, `network`, `microphone`) is reviewed and approved per device.
+- **ACP and custom Apps**: Wire any [Agent Client Protocol](docs/harness-plugins.md) CLI with zero custom code, or ship a dedicated App driver plugin.
+- **Standalone CLI and local MCP**: Releases include native `rma-cli` and stdio `rma-mcp` binaries alongside the HTTP/SSE daemon API.
+- **Build extensions**: See **[morewebs/rma-sdk](https://github.com/morewebs/rma-sdk)** (CLI scaffolder, JSON Schemas, Rust/TS helpers, 10 runnable examples, and installable agent skills via `npx skills add morewebs/rma-sdk`) and **[morewebs/OpenRemote-plugins](https://github.com/morewebs/OpenRemote-plugins)** for official plugins.
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/divider-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/divider-light.svg">
+  <img alt="" src="docs/assets/readme/divider-dark.svg" width="100%">
+</picture>
 
 ## Install
 
-Grab the latest installer from
-[Releases](https://github.com/morewebs/RMA/releases) (Windows 10+,
-MSI or the NSIS setup exe). The installers are unsigned - SmartScreen
-will ask; choose More info > Run anyway.
+### Quick start via npm
 
-Or, from a terminal with Node 18.17 or newer:
+Requires Node 18.17 or newer:
 
 ```sh
 npm install -g @morewebs/rma
 rma
 ```
 
-That installs a launcher, not the app. The first `rma` downloads the
-portable build from the current release (about 28MB, into
-`%LOCALAPPDATA%\moreweb\openremote\<release>\`), checks it against the
-release's own checksums, and starts it; later runs use that copy and need no
-network, and `rma --update` moves to a newer release. It is the same
-binary the installer carries, under the same identity, so whichever way you
-install it you get the same chats, settings and paired phone. Windows x64
-only for now - `rma --help` says so, and names the installer for
-macOS and Linux. The package itself is [npm/](npm); `docs/release-channels.md`
-says how a release publishes it.
+This installs the terminal door (`npm/`), shipping `rma` (desktop launcher), `rma-cli` (native CLI), and `rma-mcp` (local stdio MCP server). On Windows x64, the first `rma` downloads the portable desktop build (~28 MB into `%LOCALAPPDATA%\moreweb\openremote\<release>\`), verifies its SHA-256 checksums against `SHA256SUMS-portable-windows-x64`, and launches it. Subsequent runs work offline, `rma --update` upgrades in place, and data/settings are shared with the standard Windows installer. On macOS and Linux, use the platform installers below (or `rma-cli` / `rma-mcp` from the terminal).
 
-Every release carries the same file names on every platform, so
-`releases/latest/download/<name>` keeps working across versions:
+### Direct downloads
 
-| Platform | What to download | State |
+Every stable release publishes version-free asset names under `https://github.com/morewebs/RMA/releases/latest/download/<name>`, so links stay stable across upgrades (legacy `OpenRemote-*` aliases remain published alongside `RMA-*`).
+
+| Platform | Direct download | Status |
 | --- | --- | --- |
-| Windows 10+ | `OpenRemote-Setup-x64.exe` (NSIS) or `OpenRemote-Setup-x64.msi`; `OpenRemote-windows-x64.exe` is the portable build the npm launcher fetches | Supported, and the platform the desktop shell is developed on |
-| Linux x64 | `OpenRemote-x86_64.AppImage` or `OpenRemote-amd64.deb`; `openremote-daemon-linux-x86_64` is the daemon a Cloud machine runs | Supported |
-| macOS, Apple silicon and Intel | `OpenRemote-universal.dmg` | Early: ad-hoc signed, not notarized |
-| Android | `OpenRemote-universal.apk`, also shipped as `OpenRemote_<version>_universal.apk` | The phone app |
+| **Windows 10+** | [RMA-Setup-x64.exe](https://github.com/morewebs/RMA/releases/latest/download/RMA-Setup-x64.exe) (NSIS) · [RMA-Setup-x64.msi](https://github.com/morewebs/RMA/releases/latest/download/RMA-Setup-x64.msi) | Primary desktop platform |
+| **Linux x64** | [RMA-x86_64.AppImage](https://github.com/morewebs/RMA/releases/latest/download/RMA-x86_64.AppImage) · [RMA-amd64.deb](https://github.com/morewebs/RMA/releases/latest/download/RMA-amd64.deb) · [daemon](https://github.com/morewebs/RMA/releases/latest/download/openremote-daemon-linux-x86_64) | Supported (glibc 2.28+ daemon) |
+| **macOS (Universal)** | [RMA-universal.dmg](https://github.com/morewebs/RMA/releases/latest/download/RMA-universal.dmg) | Early (ad-hoc signed, not notarized) |
+| **Android 8.0+** | [RMA-universal.apk](https://github.com/morewebs/RMA/releases/latest/download/RMA-universal.apk) · [arm64](https://github.com/morewebs/RMA/releases/latest/download/RMA-arm64.apk) · [armv7](https://github.com/morewebs/RMA/releases/latest/download/RMA-armv7.apk) | Signed release APK |
+| **Browser** | [rma.moreweb.space/app/](https://rma.moreweb.space/app/) | Zero-install Cloud & QR console |
+| **CLI & Checksums** | [All release assets](https://github.com/morewebs/RMA/releases/latest) · [SHA256SUMS](https://github.com/morewebs/RMA/releases/latest/download/SHA256SUMS) | Includes `rma-cli-*` & `rma-mcp-*` |
 
-None of it is signed by a certificate anyone pays for. Windows shows
-SmartScreen (More info > Run anyway), macOS wants Open Anyway, and no Linux
-distribution packages it yet. Each file's hash is in `SHA256SUMS`, and the
-Windows portable pair has its own `SHA256SUMS-portable-windows-x64`.
+> **Code-signing note**: Desktop installers are currently unsigned. Windows SmartScreen prompts once (**More info > Run anyway**) and macOS requires **Open Anyway**. In-app desktop updates verify release signatures (`latest.json`, with delta patches on Windows), the Android APK is signed, and every release ships `SHA256SUMS`. See [release channels](docs/release-channels.md) for nightly builds and verification details.
 
-## Layout
+<br>
 
-- `src/` + `src-tauri/` - the console (Vite + React 19), frameless Tauri 2 shell,
-  which runs a Rust daemon in the background
-- `daemon/` - the Rust workspace that wraps the harness CLIs and serves the
-  console
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/divider-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/divider-light.svg">
+  <img alt="" src="docs/assets/readme/divider-dark.svg" width="100%">
+</picture>
 
-## Develop
+## Develop from source
 
-Console (port 5175):
+### Repository layout
+
+| Path | Role |
+| --- | --- |
+| `src/` | React 19 + Vite console UI (shared across desktop, Android, and static `/app/` web bundle) |
+| `src-tauri/` | Tauri 2 frameless desktop and Android shell (custom titlebar, updater, tray, native browser webview) |
+| `daemon/` | Rust workspace (`openremote-daemon`, `openremote-cloud`, `openremote-bots`, `openremote-acp`, `openremote-browser`, `openremote-cli`, App drivers, `fake-cloud`, `fixture-agent`) |
+| `packages/sdk/` | Zero-dependency JS/TS client for the daemon HTTP/SSE API |
+| `npm/` | `@morewebs/rma` npm launcher fetching checksum-verified portable Windows releases |
+| `scripts/` | Build staging (`sync-daemon.mjs`), live mock preview (`mock-preview.mjs`), ACL guard (`check-tab-acl.mjs`), and smoke suites |
+| `docs/` | Architecture, [cloud trust model](docs/cloud-trust-model.md), [plugin authoring](docs/plugins/authoring.md), [self-hosting relay](docs/self-hosting-relay.md), and [mock preview](docs/mock-preview.md) |
+
+### Run locally
 
 ```sh
 npm install
-npm run dev            # browser only
-npm run dev:mock       # actual UI + hot reload + sample backend, port 5176
-npm run tauri:dev      # build the daemon and open an isolated dev desktop window
+npm run dev:mock       # live UI + hot reload + sample backend on port 5176 (no daemon or keys needed)
+npm run dev            # console only (port 5175)
+npm run tauri:dev      # build the Rust daemon and open an isolated dev desktop window
 ```
 
-Restart `npm run tauri:dev` after daemon changes. Frontend edits hot reload;
-the Apps manager gets its capabilities from the daemon on the selected machine.
-The installed app is separate and is not updated by a dev build.
+Restart `npm run tauri:dev` after Rust daemon changes; frontend edits hot reload automatically. The dev build uses an isolated bundle identity so it never interferes with an installed copy of RMA.
 
-To build and stage the daemon without opening the desktop:
+<details>
+<summary><strong>Daemon, fake Cloud, and full test &amp; CI verification commands</strong></summary>
 
-```sh
-npm run daemon         # debug daemon; OR_RELEASE=1 for release
-```
+<br>
 
-To run the daemon yourself (the console's first-run steps can connect to
-it by address):
+**Stage or run the Rust daemon directly** (prints `READY 127.0.0.1:<port>` on stdout; data lives in `~/.openremote`, override with `OPENREMOTE_DATA_DIR`, bearer token in `~/.openremote/token`):
 
 ```sh
+npm run daemon         # debug sidecar; OR_RELEASE=1 for release
 cd daemon && cargo run
 ```
 
-It prints `READY 127.0.0.1:<port>` on stdout; all logs go to stderr. Its
-data dir is `~/.openremote` (override with `OPENREMOTE_DATA_DIR`), and the
-bearer token lives in `~/.openremote/token`.
-
-Tests:
+**Test Cloud mode locally without a moreweb account** (prints the `OPENREMOTE_*` environment exports):
 
 ```sh
-npm test               # console tests
-node scripts/check-tab-acl.mjs   # what the desktop webview's capabilities grant
-cd daemon && cargo test --locked   # unit + e2e (drives the fixture agent)
+cd daemon && cargo run -p fake-cloud
 ```
 
-The first two run from the repo root and take no arguments. The console
-suite covers the rules behind each view and reads a few source files for
-the wiring only a browser could show; the daemon suite drives a real
-sidecar. CI also runs `cd daemon && cargo fmt --all --check` and
-`cd daemon && cargo clippy --all-targets --locked -- -D warnings` on every
-push to main and on pull requests; AGENTS.md lists both.
-
-See [integration verification](docs/integration-verification.md) for the
-installed CLI smoke check and the live checks before a stable release.
-
-## Cloud mode
-
-Local chats never leave the computer and need no account. Cloud mode joins
-your own computers - your laptops, a home server, a VPS - through your
-moreweb account: chats run on whichever one you pick and are copied to all
-of them, end to end encrypted. moreweb's relay only ever forwards
-ciphertext and stores no chats.
-
-Add a Linux machine from Cloud > Machines > Add a machine: it gives you a
-one-time command that installs RMA as a background service and
-joins it to your Cloud. To try Cloud mode without moreweb, run the
-stand-in and point the daemon at it:
+**Test and CI verification suites**:
 
 ```sh
-cd daemon && cargo run -p fake-cloud   # prints the OPENREMOTE_* exports
+npm test                                    # console, npm, script, and SDK suites
+node scripts/check-tab-acl.mjs              # Tauri webview capability boundary guard
+cd daemon && cargo fmt --all --check
+cd daemon && cargo clippy --all-targets --locked -- -D warnings
+cd daemon && cargo test --locked            # unit + e2e against fixture-agent
 ```
 
-## License
+See [integration verification](docs/integration-verification.md) for installed-CLI smoke checks and pre-release live verification.
 
-RMA is licensed AGPL-3.0-only - see [LICENSE](LICENSE).
+</details>
 
-## Conventions
+<br>
 
-- Windows first: frameless window with a custom titlebar (Segoe MDL2 glyphs).
-  Dark theme, Inter (+ Geist Mono for technical content), one cool accent and
-  one green.
-- `PickerMenu.jsx` is the one dropdown engine everywhere; modals all share the
-  `dv-modal` family (Esc / backdrop / X to close).
-- Harness names and marks belong to their owners; RMA is not
-  affiliated with them.
-- Everything above is checked by the commands under Tests: if a claim here
-  and a command's output disagree, the command is right.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/divider-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/divider-light.svg">
+  <img alt="" src="docs/assets/readme/divider-dark.svg" width="100%">
+</picture>
+
+## Security, limits, and license
+
+- **Execution model**: Coding Apps run locally with your operating system user's permissions; RMA adds approval gates, per-device plugin power reviews, and Bot Safety Guards, but it is not an OS sandbox.
+- **Security disclosures**: See [SECURITY.md](SECURITY.md) or open a [private security advisory](https://github.com/morewebs/RMA/security/advisories/new).
+- **Trademarks**: Coding App names and brand marks belong to their respective owners; RMA is not affiliated with them.
+- **License**: RMA is free and open-source software licensed under **AGPL-3.0-only** (see [LICENSE](LICENSE) and [THIRD-PARTY_NOTICES.md](THIRD-PARTY_NOTICES.md)).
+
+<br>
+
+<div align="center">
+  <sub>Built by <a href="https://moreweb.space">moreweb</a> · <a href="https://rma.moreweb.space">rma.moreweb.space</a> · <a href="https://github.com/morewebs/RMA/releases">Releases</a> · <a href="https://github.com/morewebs/rma-sdk">SDK</a></sub>
+</div>

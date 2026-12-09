@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 156" width="1200" height="156" role="img" aria-label="RMA by moreweb">
+  <title>RMA by moreweb</title>
+  <defs>
+    <clipPath id="hdr-clip">
+      <rect x="1" y="1" width="1198" height="154" rx="17.5"/>
+    </clipPath>
+  </defs>
+  <!-- Subtle outer architectural masthead card -->
+  <rect x="0.5" y="0.5" width="1199" height="155" rx="18" fill="#11151d" stroke="#262c38"/>
+
+  <!-- Concentric orbital hairlines clipped cleanly inside card bounds -->
+  <g clip-path="url(#hdr-clip)" fill="none" stroke="#7392b0" opacity="0.14" stroke-width="1">
+    <circle cx="1125" cy="78" r="102"/>
+    <circle cx="1125" cy="78" r="68"/>
+    <circle cx="1125" cy="78" r="38"/>
+  </g>
+
+  <!-- RMA mark tile (exact 5-arc + 3-dot geometry) -->
+  <rect x="28" y="28" width="88" height="88" rx="21" fill="#0f1216" stroke="#28303e" stroke-width="1.2"/>
+  <g transform="translate(38 38) scale(0.34)">
+    <g fill="none" stroke-width="24" stroke-linecap="round">
+      <path d="M117.8 26.11A76 76 0 0 1 139.66 35.17" stroke="#FF5A2C"/>
+      <path d="M164.83 60.34A76 76 0 0 1 173.89 82.2" stroke="#FFC324"/>
+      <path d="M173.89 117.8A76 76 0 0 1 117.8 173.89" stroke="#4AD295"/>
+      <path d="M82.2 173.89A76 76 0 0 1 60.34 164.83" stroke="#42C6FF"/>
+      <path d="M35.17 139.66A76 76 0 0 1 26.11 117.8" stroke="#5983FC"/>
+    </g>
+    <g>
+      <circle cx="26.85" cy="79.37" r="12" fill="#C65CE0"/>
+      <circle cx="46.26" cy="46.26" r="12" fill="#5983FC"/>
+      <circle cx="79.37" cy="26.85" r="12" fill="#42C6FF"/>
+    </g>
+  </g>
+
+  <!-- Wordmark + identity -->
+  <text x="142" y="69" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="40" font-weight="700" letter-spacing="-1.6" fill="#f5f6f8">RMA</text>
+  <text x="242" y="68" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="18" font-weight="500" fill="#9aa3b2">by moreweb</text>
+  <text x="143" y="100" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="16" font-weight="400" fill="#9aa3b2">Open-source command center and remote control for your AI coding agents.</text>
+
+  <!-- Right-aligned engineered spec pills (timeless, zero version-rot, zero shields.io clutter) -->
+  <g transform="translate(796 42)">
+    <!-- Row 1: Core invariants -->
+    <rect x="0" y="0" width="124" height="30" rx="8" fill="#161b26" stroke="#262c38"/>
+    <circle cx="17" cy="15" r="3.5" fill="#4AD295"/>
+    <text x="29" y="19.5" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="12" font-weight="600" fill="#f5f6f8">Local-First</text>
+
+    <rect x="134" y="0" width="106" height="30" rx="8" fill="#161b26" stroke="#262c38"/>
+    <text x="187" y="19.5" text-anchor="middle" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="12" font-weight="500" fill="#9aa3b2">AGPL-3.0</text>
+
+    <rect x="250" y="0" width="124" height="30" rx="8" fill="#0f241d" stroke="#1f533e"/>
+    <text x="312" y="19.5" text-anchor="middle" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="12" font-weight="600" fill="#4AD295">E2EE Relay</text>
+
+    <!-- Row 2: Platforms -->
+    <rect x="0" y="40" width="374" height="30" rx="8" fill="#161b26" stroke="#262c38"/>
+    <text x="187" y="59.5" text-anchor="middle" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="11.5" font-weight="500" fill="#9aa3b2">Windows · Linux · macOS · Android · Web</text>
+  </g>
+
+  <!-- Subtle 5-arc chromatic micro-rule along bottom left -->
+  <g transform="translate(28 138)">
+    <rect x="0" y="0" width="16" height="3" rx="1.5" fill="#FF5A2C"/>
+    <rect x="20" y="0" width="16" height="3" rx="1.5" fill="#FFC324"/>
+    <rect x="40" y="0" width="24" height="3" rx="1.5" fill="#4AD295"/>
+    <rect x="68" y="0" width="16" height="3" rx="1.5" fill="#42C6FF"/>
+    <rect x="88" y="0" width="16" height="3" rx="1.5" fill="#5983FC"/>
+    <rect x="108" y="0" width="10" height="3" rx="1.5" fill="#C65CE0"/>
+  </g>
+</svg>
