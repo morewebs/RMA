@@ -26,6 +26,7 @@ pub mod lifecycle;
 pub mod marketplace;
 pub mod mcp_chat;
 pub mod mcp_machines;
+mod native_chats;
 pub mod openapi;
 pub mod pairing;
 pub mod pairing_page;

@@ -1,0 +1,98 @@
+//! Local console only. Do not merge these routes into the peer or Guest API.
+use super::{App, Arc, AxumPath, Json, Response, State, StatusCode, error, get};
+use crate::native_chats::{CatalogQuery, NativeHistoryQuery, ReadError};
+use axum::Router;
+use axum::extract::Query;
+use axum::response::IntoResponse;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use serde::Deserialize;
+use serde_json::json;
+use std::convert::Infallible;
+use std::time::Duration;
+
+pub(super) fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/native-chats", get(catalog))
+        .route("/native-chats/sources", axum::routing::put(configure))
+        .route("/native-chats/stream", get(stream))
+        .route("/native-chats/{id}/history", get(history))
+}
+
+async fn catalog(State(app): State<Arc<App>>, Query(query): Query<CatalogQuery>) -> Response {
+    match app.native_chats.snapshot(&query) {
+        Ok(mut page) => {
+            let store = crate::supervisor::lock_recovering(&app.store);
+            app.native_chats.link_managed(&mut page, &store);
+            Json(page).into_response()
+        }
+        Err(err) => read_error(err),
+    }
+}
+
+#[derive(Deserialize)]
+struct SourceChange {
+    ids: Vec<String>,
+    enabled: bool,
+}
+
+async fn configure(State(app): State<Arc<App>>, Json(change): Json<SourceChange>) -> Response {
+    let catalog = app.native_chats.clone();
+    match tokio::task::spawn_blocking(move || catalog.configure(&change.ids, change.enabled)).await
+    {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(err)) => read_error(err),
+        Err(_) => read_error(ReadError::Unavailable),
+    }
+}
+
+async fn history(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<NativeHistoryQuery>,
+) -> Response {
+    match app.native_chats.read_history(id, query).await {
+        Ok(page) => Json(page).into_response(),
+        Err(err) => read_error(err),
+    }
+}
+
+async fn stream(State(app): State<Arc<App>>) -> Response {
+    let updates = app.native_chats.subscribe();
+    let epoch = app.native_chats.epoch().to_owned();
+    let stream = futures_util::stream::unfold(
+        (updates, epoch, true),
+        |(mut updates, epoch, first)| async move {
+            if !first && updates.changed().await.is_err() {
+                return None;
+            }
+            let rev = *updates.borrow_and_update();
+            let event = Event::default().data(json!({"epoch":epoch, "rev":rev}).to_string());
+            Some((Ok::<_, Infallible>(event), (updates, epoch, false)))
+        },
+    );
+    Sse::new(stream)
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+        .into_response()
+}
+
+fn read_error(err: ReadError) -> Response {
+    let (status, message) = match err {
+        ReadError::NotFound => (
+            StatusCode::NOT_FOUND,
+            "This App chat is no longer available here.",
+        ),
+        ReadError::Changed => (
+            StatusCode::CONFLICT,
+            "This App history changed. Reload the latest view.",
+        ),
+        ReadError::Unavailable => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "RMA could not read this App history right now.",
+        ),
+        ReadError::Invalid => (
+            StatusCode::BAD_REQUEST,
+            "That App history request is not valid.",
+        ),
+    };
+    error(status, message)
+}

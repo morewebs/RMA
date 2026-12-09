@@ -375,6 +375,25 @@ export class DaemonApi {
     return this.call('GET', '/capabilities')
   }
 
+  nativeChats(params = {}, { signal } = {}) {
+    const search = new URLSearchParams(Object.entries(params).filter(([, value]) => value != null))
+    return this.call('GET', '/native-chats?' + search, undefined, { signal })
+  }
+
+  configureNativeChats(ids, enabled) {
+    return this.call('PUT', '/native-chats/sources', { ids, enabled })
+  }
+
+  nativeChatHistory(id, params = {}, { signal } = {}) {
+    const search = new URLSearchParams(Object.entries(params).filter(([, value]) => value != null))
+    return this.call('GET', '/native-chats/' + encodeURIComponent(id) + '/history?' + search, undefined, { signal })
+  }
+
+  nativeChatStream(callbacks) {
+    return this.workspaceStream({ ...callbacks, path: '/native-chats/stream', notifyInitial: true })
+  }
+
+
   async sessions() {
     return navigationList(await this.call('GET', '/sessions'), 'chat')
   }
@@ -1291,7 +1310,7 @@ export class DaemonApi {
   // `onOpen` once headers arrive, `onRevision(rev)` on each revision tick
   // after the initial handshake frame, and `onClose(err)` if the stream ends.
   // Returns a stop function.
-  workspaceStream({ onRevision, onOpen, onClose, idleMs = STREAM_IDLE_MS } = {}) {
+  workspaceStream({ onRevision, onOpen, onClose, idleMs = STREAM_IDLE_MS, path = '/stream', notifyInitial = false } = {}) {
     const controller = new AbortController()
     const run = async () => {
       let quiet = null
@@ -1313,7 +1332,7 @@ export class DaemonApi {
       let reader = null
       let lastRev = null
       try {
-        const response = await this.fetch(`${this.url}${this.prefix}/stream`, {
+        const response = await this.fetch(`${this.url}${this.prefix}${path}`, {
           headers: { Authorization: `Bearer ${this.token}` },
           signal: controller.signal,
         })
@@ -1334,6 +1353,7 @@ export class DaemonApi {
           if (rev == null) return
           if (lastRev == null) {
             lastRev = rev
+            if (notifyInitial) onRevision?.(rev)
             return
           }
           if (rev > lastRev) {

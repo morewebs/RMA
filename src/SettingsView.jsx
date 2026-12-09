@@ -121,6 +121,8 @@ export default function SettingsView({
   machineControl = null,
   pluginsControl = null,
   extraAppearance = null,
+  nativeHistory = null,
+  nativeArchived = [],
 }) {
   const categories = useMemo(() => visibleSettingGroups(isMobile, { web }), [web])
   const sections = useMemo(() => categories.flatMap((category) => category.sections), [categories])
@@ -148,7 +150,9 @@ export default function SettingsView({
   // A profile that refuses storage leaves the archived flag where it was; the toggles
   // above report that refusal, and until now this section did not.
   const [archiveRefused, setArchiveRefused] = useState(false)
-  const archivedRows = archivedSessions(sessions, archived)
+  const archivedRows = nativeArchived.length
+    ? [...archivedSessions(sessions, archived), ...nativeArchived].sort((a, b) => b.updated_at - a.updated_at)
+    : archivedSessions(sessions, archived)
   // What each endpoint table holds, handed up by EndpointManager so the search
   // can index an endpoint by the name its person gave it. The table owns the
   // only read of that route; this is a mirror, never a second fetch.
@@ -1581,6 +1585,23 @@ export default function SettingsView({
             </p>
           </header>
           {machineControl}
+          {!web && !isMobile && nativeHistory?.sources.length > 0 && (
+            <div className="pn-list pn-list--tight" data-stg="native-history">
+              {nativeHistory.sources.map((source) => (
+                <div className="pn-row" key={source.id}>
+                  <div>
+                    <div className="pn-name">Show {harnessName(source.app)} history{source.label ? <> · <span className="pv">{source.label}</span></> : null}</div>
+                    <div className="pn-detail">{source.supported === false ? 'Only local chat folders are supported.'
+                      : 'Shows past and new chats in your sidebar. History stays on this device.'}</div>
+                  </div>
+                  <Toggle checked={source.enabled} pending={nativeHistory.pending}
+                    disabled={source.supported === false} label={'Show ' + harnessName(source.app) + ' history' + (source.label ? ' for ' + source.label : '')}
+                    onChange={() => nativeHistory.configure([source.id], !source.enabled)} />
+                </div>
+              ))}
+              {nativeHistory.error && <p className="pn-detail" role="alert">Couldn’t change chat history settings. Try again.</p>}
+            </div>
+          )}
           <div className="pn-list pn-list--tight">
             {harnessList.map((h) => (
               <div className="pn-row" key={h.id} data-stg={`harness-${h.id}`}>
@@ -2182,14 +2203,16 @@ export default function SettingsView({
                     </div>
                   </div>
                   <button type="button" className="pn-btn" onClick={() => onOpenChat(s.id)}>Open</button>
-                  <button
-                    type="button"
-                    className="pn-btn"
-                    data-stg="archived-restore-action"
-                    onClick={() => setArchiveRefused(!setChatArchived(s.id, false))}
-                  >
-                    Restore
-                  </button>
+                  {!s.nativeArchived && (
+                    <button
+                      type="button"
+                      className="pn-btn"
+                      data-stg="archived-restore-action"
+                      onClick={() => setArchiveRefused(!setChatArchived(s.id, false))}
+                    >
+                      Restore
+                    </button>
+                  )}
                   {s.executor && (
                     <button
                       type="button"

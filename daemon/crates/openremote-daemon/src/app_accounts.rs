@@ -276,6 +276,15 @@ impl AppAccounts {
             })
     }
 
+    // Enumerate steady homes without checking or opening provider credentials.
+    pub(crate) fn history_homes(&self) -> Vec<(PathBuf, String, String)> {
+        self.load()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, row)| (self.home(id), id.to_string(), row.label))
+            .collect()
+    }
+
     fn homes(&self) -> PathBuf {
         self.root.join("homes")
     }

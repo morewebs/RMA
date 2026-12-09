@@ -24,6 +24,7 @@ mod automations;
 mod endpoints;
 mod local;
 mod mcp_servers;
+mod native_chats;
 mod projects;
 
 use automations::*;
@@ -34,6 +35,7 @@ use projects::*;
 
 pub fn router(app: Arc<App>) -> Router {
     let authed = api_routes()
+        .merge(native_chats::routes())
         .route("/cloud", get(crate::cloud_http::view))
         .route("/cloud/signin", post(crate::cloud_http::sign_in))
         .route(

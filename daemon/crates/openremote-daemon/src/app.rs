@@ -28,6 +28,7 @@ pub struct App {
     /// and desktop GUI handoff).
     pub shutdown_tx: tokio::sync::watch::Sender<Option<String>>,
     pub sync: crate::sync::SyncState,
+    pub(crate) native_chats: Arc<crate::native_chats::NativeChats>,
     /// The plugin folders on this machine and the installs awaiting an
     /// answer (Plugins).
     pub plugins: crate::plugins::PluginHost,
@@ -230,6 +231,7 @@ impl App {
             bot_brief_sent: StdMutex::new(std::collections::HashSet::new()),
             browser,
             token: options.token,
+            native_chats: crate::native_chats::NativeChats::machine(&options.data_dir),
             data_dir: options.data_dir,
             plugins,
             marketplaces,
@@ -261,6 +263,7 @@ impl App {
                 }
             })
         });
+        app.native_chats.start();
         crate::sync::start_pusher(&app);
         crate::browser::start_sweeper(&app);
         app.start_cloud();

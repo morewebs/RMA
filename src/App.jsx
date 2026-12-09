@@ -1,5 +1,5 @@
 import ComponentBoundary from './ComponentBoundary.jsx'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Sidebar from './Sidebar.jsx'
 import TitleBar from './TitleBar.jsx'
 import NewChat from './NewChat.jsx'
@@ -9,6 +9,9 @@ import Onboarding from './Onboarding.jsx'
 import DaemonStatus from './DaemonStatus.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
 import SettingsView from './SettingsView.jsx'
+import NativeChatTranscript from './NativeChatTranscript.jsx'
+import { useNativeCatalog } from './state/use-native-catalog.js'
+import { isNativeChatId, nativeChatIndex } from './state/native-chats.js'
 import PluginsView from './PluginsView.jsx'
 import AutomationsView from './AutomationsView.jsx'
 import BoardView from './BoardView.jsx'
@@ -132,7 +135,7 @@ function loadViewState(sessions, gone = EMPTY_GONE) {
   const ids = new Set([...STATIC_VIEWS, ...(sessions ?? []).map((s) => s.id)])
   // A plugin's view is known by its shape: the plugin list may not have
   // answered yet, and its pane says so if the view is gone.
-  const known = { has: (v) => ids.has(v) || isPluginView(v) }
+  const known = { has: (v) => ids.has(v) || isPluginView(v) || isNativeChatId(v) }
   const hashView = location.hash.replace(/^#/, '')
   const fromHash = known.has(hashView) ? hashView : null
   // The stored history is kept as it stands, minus the chats this console
@@ -203,6 +206,9 @@ function Shell() {
     projects,
     thisDevice,
   } = useConsole()
+  const nativeCatalog = useNativeCatalog(isMobile ? null : api)
+  const nativeIndex = useMemo(() => nativeChatIndex(nativeCatalog.rows, sessions ?? []), [nativeCatalog.rows, sessions])
+  const nativeArchived = nativeIndex.sessions.filter((row) => row.nativeArchived || archived?.has(row.id))
   // On Android, workspace views (Plugins, Automations, Bots, Skills, Issues,
   // Settings) target the user's selected online computer.
   const [mobileMachinePref, setMobileMachinePref] = useState(() => {
@@ -402,6 +408,7 @@ function Shell() {
     OTHER_MODE[mode].includes(stored) ||
     POPUP_VIEWS.includes(stored) ||
     stored === 'browser' ||
+    (mode !== 'local' && isNativeChatId(stored)) ||
     (listed && chats[stored] && !chatInMode(stored))
       ? 'new'
       : stored
@@ -616,6 +623,13 @@ function Shell() {
   const [searchMessage, setSearchMessage] = useState(null)
   const clearSearchMessage = useCallback(() => setSearchMessage(null), [])
   const openSearchChat = (id, message) => {
+    if (!isMobile && isNativeChatId(id) && nativeIndex.byId.has(id)) {
+      setSearchMessage(null)
+      if (mode === 'local') return openInFocus(id)
+      keepMode('local')
+      setLayout((l) => focusLeaf(l, leaves(l.root).find((p) => p.view === null).id))
+      return openSession(id)
+    }
     const session = sessions.find((row) => row.id === id)
     if (!session) return
     setSearchMessage(message ? { chat: id, message } : null)
@@ -633,6 +647,7 @@ function Shell() {
   // palette can call it with no argument. The title comes from the console's
   // record so the field starts where the user expects.
   const openRename = (id = focusedChatId) => {
+    if (isNativeChatId(id)) return
     if (!id) return
     const record = chats[id]
     const session = (sessions ?? []).find((s) => s.id === id)
@@ -976,7 +991,9 @@ function Shell() {
   const setPluginNavigation = pluginHost?.setNavigation
   const pluginViewInfo = pluginHost?.viewInfo
   // What the sidebar shows as current: a popup over the focused pane's view.
-  const sidebarActive = popup ?? ((focused?.view ?? view) === 'new' ? null : (focused?.view ?? view))
+  const activePane = focused?.view ?? view
+  const linkedActive = nativeIndex.byId.get(activePane)?.rma_session_id
+  const sidebarActive = popup ?? (activePane === 'new' ? null : nativeIndex.links.has(linkedActive) ? linkedActive : activePane)
   useEffect(() => {
     setPluginNavigation?.({
       openView: (key) => openInFocus(key),
@@ -1193,7 +1210,7 @@ function Shell() {
   // badge in the browser instead. A pane the person closed stays closed until the agent
   // opens another tab, which is what `opened` remembers.
   const primaryChat = useRef(null)
-  primaryChat.current = isChatView(view) ? view : null
+  primaryChat.current = isChatView(view) && !isNativeChatId(view) ? view : null
   useEffect(() => {
     if (!hasTauri || isMobile) return undefined
     const opened = new Set()
@@ -1393,8 +1410,10 @@ function Shell() {
     view === 'settings' ? (
       wrapMobileSettings(
         <SettingsView
+          nativeHistory={nativeCatalog}
+          nativeArchived={nativeArchived}
           onReplay={replayOnboarding}
-          onOpenChat={openSession}
+          onOpenChat={(id) => isNativeChatId(id) ? openSearchChat(id) : openSession(id)}
           onManualConnect={() => setManualConnect(true)}
           onAddProject={addProject}
           onBrowsePlugins={() => goView('plugins')}
@@ -1562,7 +1581,7 @@ function Shell() {
     if (v === 'new') return 'New chat'
     if (STATIC_VIEWS.includes(v)) return v[0].toUpperCase() + v.slice(1)
     if (isPluginView(v)) return pluginViews?.find((p) => p.key === v)?.title ?? 'Plugin'
-    return chats[v]?.title ?? 'Chat'
+    return chats[v]?.title ?? nativeIndex.byId.get(v)?.title ?? 'Chat'
   }
 
   // A split pane holds a chat or a New chat composer; the same chats and
@@ -1595,6 +1614,13 @@ function Shell() {
     const primary = leaf.view === null
     const paneView = leaf.view ?? view
     const scope = Object.hasOwn(leaf, 'scope') ? leaf.scope : primary ? null : leaf.id
+    if (isNativeChatId(paneView)) {
+      const row = mode === 'local' ? nativeIndex.byId.get(paneView) : null
+      if (row) return <NativeChatTranscript key={row.id} api={api} row={row} revision={nativeCatalog.revision} />
+      return <div className="cv-none">{mode === 'local' && !nativeCatalog.revision
+        ? <LoadingIndicator label="Opening your chat" />
+        : 'This chat is not available on this device.'}</div>
+    }
     if (isPluginView(paneView)) return <PluginView viewKey={paneView} />
     if (primary && (STATIC_VIEWS.includes(paneView) && paneView !== 'new'
       || mode === 'cloud' && needsSignIn(cloud) && paneView === 'new'
@@ -1666,6 +1692,9 @@ function Shell() {
     <Sidebar
       open={sidebarOpen}
       active={sidebarActive}
+      nativeHistory={nativeCatalog}
+      nativeSessions={nativeIndex.sessions}
+      nativeLinks={mode === 'local' ? nativeIndex.links : null}
       mode={mode}
       offersTeams={directory.teams.length > 0}
       teamsActive={teamsActive}
@@ -1700,6 +1729,7 @@ function Shell() {
       recentChatIds={recentChatIds}
       onClose={() => setPalette(null)}
       onOpenChat={openSearchChat}
+      nativeSessions={nativeIndex.sessions}
       onOpenProject={teamSurface ? null : newChatIn}
       projectCatalog={isMobile ? palette.catalog ?? [] : null}
       onRace={() => setRacing(true)}
@@ -1712,7 +1742,7 @@ function Shell() {
       onRestoreLayout={applySavedLayout}
       onRenameChat={openRename}
       onNewWithSetup={newChatWithSetup}
-      focusedChatId={focusedChatId}
+      focusedChatId={isNativeChatId(focusedChatId) ? null : focusedChatId}
       workspaceActions={!teamSurface}
       includeChats={!teamSurface}
       cloudChatsOnly={isMobile}
@@ -1729,7 +1759,7 @@ function Shell() {
         ...searchSettingRows({
           mobile: isMobile,
           browser: canBrowse && !isMobile,
-          archived: teamSurface ? [] : archivedSessions(isMobile ? sessionsForMode(sessions, 'cloud', thisDevice) : sessions, archived),
+          archived: teamSurface ? [] : [...archivedSessions(isMobile ? sessionsForMode(sessions, 'cloud', thisDevice) : sessions, archived), ...nativeArchived],
           chats,
           plugins: pluginHost?.settingsPlugins?.map(({ plugin, name, ui }) => ({ id: plugin.id, name, settings: ui.settings })),
         }),
@@ -1855,7 +1885,7 @@ function Shell() {
                 onRestoreLayout={applySavedLayout}
                 // A saved "chat" pane comes back holding the chat on screen, so
                 // the header can also say whose pane it is while it is split.
-                currentChat={isChatView(view) ? view : null}
+                currentChat={isChatView(view) && !isNativeChatId(view) ? view : null}
               />}
               {/* The browser docked right: beside the chat, never instead
                   of it. The floating bar (on the homepage) and the sidebar
@@ -1981,6 +2011,8 @@ function Shell() {
               {popup === 'settings' ? (
                 wrapMobileSettings(
                   <SettingsView
+                    nativeHistory={nativeCatalog}
+                    nativeArchived={nativeArchived}
                     onClose={() => setPopup(null)}
                     target={settingsTarget}
                     onSidebarSearchChange={setSidebarSearchMode}
@@ -2004,7 +2036,8 @@ function Shell() {
                     }}
                     onOpenChat={(id) => {
                       setPopup(null)
-                      openSession(id)
+                      if (isNativeChatId(id)) openSearchChat(id)
+                      else openSession(id)
                     }}
                   />,
                 )

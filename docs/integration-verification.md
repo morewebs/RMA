@@ -74,6 +74,25 @@ local CI gate does not replace this step.
 If a required device, test account, or provider authorization is missing,
 record that row as blocked and do not call the release fully verified.
 
+## Local chat history on Windows
+
+Build the daemon, then run:
+
+    node scripts/native-chats-smoke.mjs <daemon.exe> <chrome.exe> [screenshot-folder]
+
+This runs the actual console and daemon against private scratch Codex and
+Claude Code profiles. It covers one-action opt-in in the existing Chats list, searching and opening both
+Apps' histories, detecting newly written files, and keeping the transcript
+at the same scroll position when a message is saved. With 1,001 files, it
+checks warm p95 under one second across 21 updates. It never starts an App
+chat or sends a prompt. The daemon's native-chat tests additionally cover
+archive discovery, interrupted records, restart, revocation, and peer routing.
+
+This gate verifies persisted file formats and the local flow, not a
+signed-in third-party client. Before labeling an individual CLI, editor or
+Desktop surface supported, repeat the scratch release checks in the
+[native chat sync design](design/native-chat-sync.md).
+
 ## Native browser on Windows
 
 For the native browser probe, use an isolated dev profile with a fixture App

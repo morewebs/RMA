@@ -139,6 +139,8 @@ function nestTeams(list, groupOf = () => null) {
   return { top, kids, parents }
 }
 
+const NO_NATIVE_ROWS = []
+
 export default function Sidebar({
   cloudNoticeSlot,
   open,
@@ -171,6 +173,9 @@ export default function Sidebar({
   renamedTitles = NO_TITLES,
   onPopOut = null,
   popoutChatIds = NO_POPOUTS,
+  nativeHistory = null,
+  nativeSessions = NO_NATIVE_ROWS,
+  nativeLinks = null,
 }) {
   const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, capabilities, removeProject, archived, setChatArchived, deleteChat, api, reconnecting } = useConsole()
   const [phoneProjectRev, setPhoneProjectRev] = useState(0)
@@ -323,8 +328,11 @@ export default function Sidebar({
   // Local: everything that runs on this computer. Cloud: every synced chat,
   // named by the device it runs on when that isn't this one.
   const rows = useMemo(() => {
+    const localHistory = mode === 'local' && !paired && !web && !isMobile
+      ? nativeSessions.filter((row) => !row.nativeArchived)
+      : NO_NATIVE_ROWS
     if (teamsActive) return []
-    return sessionsForMode(activeSessions(sessions, archived), mode, thisDevice).map((session) => {
+    return sessionsForMode(activeSessions([...(sessions ?? []), ...localHistory], archived), mode, thisDevice).map((session) => {
       const elsewhere = session.executor && session.executor !== thisDevice
       const device = elsewhere ? (devices ?? []).find((d) => d.id === session.executor) : null
       // A chat on screen has a live status from its own stream; every chat has
@@ -334,6 +342,7 @@ export default function Sidebar({
       const liveStatus = live?.status ?? null
       return {
         id: session.id,
+        native: session.native === true,
         title: shownTitle(
           renamedTitles[session.id],
           // The live stream's title when it has one, else the poll's, and the
@@ -362,11 +371,11 @@ export default function Sidebar({
         spawnedAt: session.parent?.spawned_at ?? 0,
       }
     })
-  }, [teamsActive, sessions, archived, chats, mode, devices, thisDevice, renamedTitles, phoneCloud])
+  }, [teamsActive, sessions, archived, chats, mode, devices, thisDevice, renamedTitles, phoneCloud, paired, web, nativeSessions])
 
   const placeOf = useGitPlaces(
     paired ? null : api,
-    rows.filter((row) => (web ? row.executor === machineId : !row.device)).map((row) => row.workspace),
+    rows.filter((row) => !row.native && (web ? row.executor === machineId : !row.device)).map((row) => row.workspace),
   )
   const orderedProjects = useMemo(() => {
     const ordered = orderProjects(projects, rows, projectPreferences)
@@ -1107,7 +1116,8 @@ export default function Sidebar({
     const manual = chatOrders[`${mode}:${group}`]?.length > 0
     return [
       { label: 'Open', icon: <ChatCircle size={14} />, onSelect: () => onSelect(row.id) },
-      ...(onPopOut && !isMobile
+      ...(nativeLinks?.has(row.id) ? [{ label: 'View original history', icon: <ClockCounterClockwise size={14} />, onSelect: () => onSelect(nativeLinks.get(row.id)) }] : []),
+      ...(onPopOut && !isMobile && !row.native
         ? [
             {
               label: poppedOut ? 'Focus separate window' : 'Open in new window',
@@ -1147,7 +1157,7 @@ export default function Sidebar({
       // find: `/rename` exists, and the row's name is what the list's search
       // matches on. The dialog belongs to the shell (it is the same one the
       // palette's row opens), so this only asks for it.
-      ...(onRenameChat
+      ...(onRenameChat && !row.native
         ? [
             {
               label: 'Rename',
@@ -1160,7 +1170,7 @@ export default function Sidebar({
       // state: the row asks, the picker names the target, and the route does it.
       // Only offered once the projects list has answered - before that the picker
       // could only say "No project" and a move would be a guess.
-      ...((phoneCloud ? catalogById.get(row.executor)?.projects : projectsAnswered) && !paired
+      ...((phoneCloud ? catalogById.get(row.executor)?.projects : projectsAnswered) && !paired && !row.native
         ? [
             {
               label: 'Move to project',
@@ -1185,7 +1195,7 @@ export default function Sidebar({
             },
           ]
         : []),
-      ...(canSplit
+      ...(canSplit && !row.native
         ? [
             { divider: true },
             { label: 'Split right', inline: true, icon: <ArrowRight size={14} />, disabled: canSplitChat && !canSplitChat(row.id, 'row', false), onSelect: split('row', false) },
@@ -1311,7 +1321,7 @@ export default function Sidebar({
       // A chat is a thing you can drag into a pane: the middle opens it
       // there, an edge band splits. Right-click and the palette still do
       // the same job for anyone who never drags.
-      draggable={!phone}
+      draggable={!phone && !row.native}
       onDragStart={(e) => {
         // Both types: the private one is what the panes look for (a text
         // selection carries text/plain too), the prefixed one is what a
@@ -1883,6 +1893,18 @@ export default function Sidebar({
             ) ?? (sessionsAnswered ? 'No chats outside projects.' : 'Loading your chats…')}
           </p>
         )}
+        {!searching && !teamsActive && !paired && !web && !isMobile && mode === 'local'
+          && nativeHistory?.sources.some((source) => !source.label && source.available && source.supported !== false)
+          && !nativeHistory.sources.some((source) => source.enabled) && (
+          <div className="sb-existing-history">
+            <button className="native-button" type="button" disabled={nativeHistory.pending}
+              onClick={() => nativeHistory.configure(nativeHistory.sources.filter((s) => !s.label && s.supported !== false).map((s) => s.id), true)}>
+              Show past chats
+            </button>
+            <p role="status">{nativeHistory.error ? 'Couldn’t show past chats. Try again.'
+              : 'See your Codex and Claude Code history here. It stays on this device.'}</p>
+          </div>
+        )}
         {flatPlan.shown.map((row) => chatRow(row, 'flat'))}
         {flatPlan.next > 0 && moreLine('flat', flatPlan)}
 
@@ -1898,7 +1920,7 @@ export default function Sidebar({
                 ? `No chats match “${query.trim()}”.`
                 : mode === 'cloud'
                   ? 'No synced chats yet.'
-                  : 'No chats yet.'}
+                  : nativeHistory?.sources.some((source) => source.status === 'indexing') ? 'Finding your chats…' : 'No chats yet.'}
           </p>
         )}
         {searching && grouped.projects.length === 0 && visible.length === 0 && (teamsActive || sessionsAnswered) && (

@@ -1,0 +1,70 @@
+/* The read-only transcript shares the console's type, color, and message styling. */
+.native-reader {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  color: var(--text-1);
+  background: var(--bg-app);
+}
+.native-reader-head {
+  flex: none;
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.native-reader-head h2 {
+  font: 600 15px/21px var(--font-sans);
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.native-reader-head span {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 4px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.native-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--bg-side);
+  color: var(--text-1);
+  font: 520 12px/1.35 var(--font-sans);
+  cursor: pointer;
+}
+.native-button:hover:not(:disabled) { background: var(--surface-raised); }
+.native-button:disabled { opacity: .6; cursor: default; }
+.native-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.native-chats .native-tool-item { margin: 0; padding-block: 5px; color: var(--text-2); font: 520 12px/1.4 var(--font-sans); }
+.native-tool-item span { color: var(--text-3); font-weight: 400; }
+.sb-existing-history { padding: 7px 12px 10px; }
+.sb-existing-history p { margin: 4px 0 0; font-size: 11px; line-height: 1.45; color: var(--text-3); }
+.native-transcript {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  scrollbar-gutter: stable;
+  overflow-anchor: none;
+}
+.native-transcript-inner { max-width: 768px; margin: 0 auto; padding: 16px 22px 36px; }
+.native-message { min-width: 0; overflow-wrap: anywhere; padding: 14px 0; }
+.native-message + .native-message { border-top: 1px solid var(--line); }
+.native-speaker { display: block; margin-bottom: 5px; color: var(--text-2); font-size: 12px; font-weight: 610; }
+.native-message-text { white-space: pre-wrap; font-size: 13px; line-height: 1.6; }
+.native-message .cv-agent { width: auto; padding: 0; margin: 0; }
+.native-message small { display: block; margin-top: 5px; color: var(--text-3); }
+.native-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--text-3); font-size: 13px; line-height: 1.5; padding: 6px 0; }
+.native-older { margin-bottom: 6px; }
+.native-chats .native-jump { position: absolute; bottom: 12px; right: 18px; background: var(--bg-side); border-color: var(--line-control); color: var(--text-1); }

@@ -1,0 +1,266 @@
+use super::*;
+use std::fs;
+use std::io::Write;
+
+#[tokio::test]
+async fn watcher_discovers_an_append_and_restart_keeps_consent() {
+    let data = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let full = home.path().join("projects").join("fixture");
+    fs::create_dir_all(&full).unwrap();
+    let source = Source::new(AppKind::Claude, home.path().to_path_buf(), None);
+    let id = source.id.clone();
+    let mirror = NativeChats::open(data.path(), vec![source.clone()]);
+    mirror.start();
+    let mut rev = mirror.subscribe();
+    assert!(!mirror.snapshot(&CatalogQuery::default()).unwrap().sources[0].enabled);
+    mirror.configure(&[id.clone()], true).unwrap();
+    wait_for_revision(&mut rev, || {
+        mirror.snapshot(&CatalogQuery::default()).unwrap().sources[0].status == "ready"
+    })
+    .await;
+    let chat_id = "01800000-0000-7000-8000-000000000001";
+    let path = full.join(format!("{chat_id}.jsonl"));
+    let mut file = fs::File::create(&path).unwrap();
+    writeln!(
+        file,
+        "{}",
+        serde_json::json!({
+            "type":"user","sessionId":chat_id,"message":{"role":"user","content":"Fixture prompt"}
+        })
+    )
+    .unwrap();
+    let catalog = || mirror.snapshot(&CatalogQuery::default()).unwrap();
+    wait_for_revision(&mut rev, || catalog().rows.len() == 1).await;
+    let row = catalog().rows.pop().unwrap();
+    let first = mirror
+        .history(
+            &row.entry.id,
+            NativeHistoryQuery {
+                before: None,
+                after: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(first.items[0].text, "Fixture prompt");
+    let revision = catalog().revision;
+    writeln!(file, "{}", serde_json::json!({
+        "type":"assistant","sessionId":chat_id,"message":{"role":"assistant","content":[{"type":"text","text":"Fixture reply"}]}
+    })).unwrap();
+    wait_for_revision(&mut rev, || catalog().revision > revision).await;
+    let later = mirror
+        .history(
+            &row.entry.id,
+            NativeHistoryQuery {
+                before: None,
+                after: Some(first.next),
+            },
+        )
+        .unwrap();
+    assert_eq!(later.items.len(), 1);
+    assert_eq!(later.items[0].text, "Fixture reply");
+    let restarted = NativeChats::open(data.path(), vec![source]);
+    restarted.refresh(None);
+    assert_eq!(
+        restarted.snapshot(&CatalogQuery::default()).unwrap().rows[0]
+            .entry
+            .id,
+        row.entry.id
+    );
+    mirror.configure(&[id], false).unwrap();
+    assert!(matches!(
+        mirror.history(
+            &row.entry.id,
+            NativeHistoryQuery {
+                before: None,
+                after: None
+            }
+        ),
+        Err(ReadError::NotFound)
+    ));
+}
+
+async fn wait_for_revision(rev: &mut tokio::sync::watch::Receiver<u64>, ready: impl Fn() -> bool) {
+    tokio::time::timeout(std::time::Duration::from_secs(4), async {
+        while !ready() {
+            rev.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("did not receive a live source update");
+}
+
+#[test]
+fn same_length_replacement_rejects_the_old_history_cursor() {
+    let data = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let project = home.path().join("projects").join("scratch");
+    fs::create_dir_all(&project).unwrap();
+    let source = Source::new(AppKind::Claude, home.path().to_path_buf(), None);
+    let path = project.join("01800000-0000-7000-8000-000000000001.jsonl");
+    let record = |content: &str| {
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "type":"user", "sessionId":"01800000-0000-7000-8000-000000000001",
+                "message":{"role":"user", "content":content},
+            })
+        )
+    };
+    fs::write(&path, record("Old snapshot")).unwrap();
+    let mirror = NativeChats::open(data.path(), vec![source.clone()]);
+    mirror.configure(&[source.id], true).unwrap();
+    mirror.refresh(None);
+    let id = mirror.snapshot(&CatalogQuery::default()).unwrap().rows[0]
+        .entry
+        .id
+        .clone();
+    let history = mirror
+        .history(
+            &id,
+            NativeHistoryQuery {
+                before: None,
+                after: None,
+            },
+        )
+        .unwrap();
+    let stamp = fs::metadata(&path).unwrap().modified().unwrap();
+    let replacement = project.join("replacement");
+    fs::write(&replacement, record("New snapshot")).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&replacement)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    fs::rename(replacement, &path).unwrap();
+    assert!(matches!(
+        mirror.history(
+            &id,
+            NativeHistoryQuery {
+                before: None,
+                after: Some(history.next)
+            }
+        ),
+        Err(ReadError::Changed)
+    ));
+    mirror.refresh(None);
+    let snapshot = mirror
+        .history(
+            &id,
+            NativeHistoryQuery {
+                before: None,
+                after: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(snapshot.items[0].text, "New snapshot");
+}
+
+#[test]
+fn a_missing_project_subtree_is_not_an_empty_successful_scan() {
+    let data = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let projects = home.path().join("projects");
+    let project = projects.join("scratch");
+    fs::create_dir_all(&project).unwrap();
+    let source = Source::new(AppKind::Claude, home.path().to_path_buf(), None);
+    let chat = "01800000-0000-7000-8000-000000000001";
+    fs::write(project.join(format!("{chat}.jsonl")), format!("{}\n", serde_json::json!({
+        "type":"user", "sessionId":chat, "message":{"role":"user","content":"Do not disappear"}
+    }))).unwrap();
+    let mirror = NativeChats::open(data.path(), vec![source.clone()]);
+    mirror.configure(&[source.id], true).unwrap();
+    mirror.refresh(None);
+    assert_eq!(
+        mirror
+            .snapshot(&CatalogQuery::default())
+            .unwrap()
+            .rows
+            .len(),
+        1
+    );
+    let offline = home.path().join("mount-in-transition");
+    fs::rename(&projects, &offline).unwrap();
+    mirror.refresh(None);
+    let stale = mirror.snapshot(&CatalogQuery::default()).unwrap();
+    assert_eq!(stale.rows.len(), 1);
+    assert_eq!(stale.sources[0].status, "unavailable");
+    fs::rename(offline, projects).unwrap();
+    mirror.refresh(None);
+    assert_eq!(
+        mirror.snapshot(&CatalogQuery::default()).unwrap().sources[0].status,
+        "ready"
+    );
+}
+
+#[test]
+fn edited_middle_of_history_cannot_be_mistaken_for_an_append() {
+    let data = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let proj = home.path().join("projects").join("fixture");
+    fs::create_dir_all(&proj).unwrap();
+    let source = Source::new(AppKind::Claude, home.path().to_path_buf(), None);
+    let chat = "01800000-0000-7000-8000-000000000001";
+    let path = proj.join(format!("{chat}.jsonl"));
+    let line = |text: &str| {
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "type":"user", "sessionId":chat, "message":{"role":"user","content":text}
+            })
+        )
+    };
+    let head = line("First record");
+    let tail = line(&"Existing messages. ".repeat(32));
+    fs::write(&path, format!("{head}{}{tail}", line("Old middle"))).unwrap();
+    let mirror = NativeChats::open(data.path(), vec![source.clone()]);
+    mirror.configure(&[source.id], true).unwrap();
+    mirror.refresh(None);
+    let id = mirror.snapshot(&CatalogQuery::default()).unwrap().rows[0]
+        .entry
+        .id
+        .clone();
+    let first = mirror
+        .history(
+            &id,
+            NativeHistoryQuery {
+                before: None,
+                after: None,
+            },
+        )
+        .unwrap();
+    fs::write(
+        &path,
+        format!(
+            "{head}{}{tail}{}",
+            line("New middle"),
+            line("Another message")
+        ),
+    )
+    .unwrap();
+    mirror.refresh(None);
+    assert!(matches!(
+        mirror.history(
+            &id,
+            NativeHistoryQuery {
+                before: None,
+                after: Some(first.next)
+            }
+        ),
+        Err(ReadError::Changed)
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_network_paths_are_not_approved_sources() {
+    use std::path::Path;
+    for path in [
+        r"\\server\share\history",
+        r"\\?\UNC\server\share",
+        r"\\.\pipe\history",
+    ] {
+        assert!(!provider::local_path(Path::new(path)));
+    }
+}

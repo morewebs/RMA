@@ -1,0 +1,585 @@
+//! Local, read-only mirrors of chats owned by another App.
+mod provider;
+mod tail;
+
+use notify::{RecursiveMode, Watcher};
+pub(crate) use provider::NativeHistoryQuery;
+use provider::{
+    AppKind, Entry, Item, MAX_LINE, Source, canonical_existing_prefix, cursor, file_identity, item,
+    local_path, open_source_file,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+use tokio::sync::{Notify, watch};
+
+const RECONCILE: Duration = Duration::from_secs(30);
+const DEBOUNCE: Duration = Duration::from_millis(80);
+const MAX_DIRTY: usize = 1024;
+const HISTORY_PAGE: usize = 64;
+const MAX_LOG_BYTES: u64 = 512 * 1024 * 1024;
+
+pub(crate) struct NativeChats {
+    config_path: PathBuf,
+    sources: BTreeMap<String, Source>,
+    state: Mutex<State>,
+    epoch: String,
+    changed: watch::Sender<u64>,
+    kick: Arc<Notify>,
+    reads: Arc<tokio::sync::Semaphore>,
+}
+
+#[derive(Default)]
+struct WatchChanges {
+    paths: BTreeSet<PathBuf>,
+    rescan: bool,
+}
+
+#[derive(Default)]
+struct State {
+    enabled: BTreeSet<String>,
+    entries: BTreeMap<String, Entry>,
+    stale: BTreeSet<String>,
+    seen: BTreeSet<String>,
+    config_rev: u64,
+    revision: u64,
+}
+
+#[derive(Default, Deserialize)]
+pub(crate) struct CatalogQuery {
+    q: Option<String>,
+    app: Option<String>,
+    archived: Option<bool>,
+    all: Option<bool>,
+    limit: Option<usize>,
+    cursor: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct CatalogPage {
+    epoch: String,
+    pub revision: u64,
+    sources: Vec<SourceView>,
+    pub rows: Vec<CatalogRow>,
+    total: usize,
+    next: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct CatalogRow {
+    #[serde(flatten)]
+    entry: Entry,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rma_session_id: Option<openremote_core::SessionId>,
+}
+
+#[derive(Serialize)]
+struct SourceView {
+    id: String,
+    app: AppKind,
+    label: Option<String>,
+    available: bool,
+    supported: bool,
+    enabled: bool,
+    status: &'static str,
+}
+
+#[derive(Debug)]
+pub(crate) enum ReadError {
+    NotFound,
+    Changed,
+    Unavailable,
+    Invalid,
+}
+
+#[derive(Serialize)]
+pub(crate) struct HistoryPage {
+    items: Vec<Item>,
+    before: Option<String>,
+    next: String,
+    more: bool,
+    gaps: usize,
+}
+
+impl NativeChats {
+    pub fn machine(data: &Path) -> Arc<Self> {
+        let mut sources = Vec::new();
+        let default_codex = std::env::var_os("CODEX_HOME")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| openremote_harness::paths::home_dir().map(|home| home.join(".codex")));
+        if let Some(path) = default_codex {
+            sources.push(Source::new(AppKind::Codex, path, None));
+        }
+        if let Some(path) = openremote_claude::conversations::config_dir() {
+            sources.push(Source::new(AppKind::Claude, path, None));
+        }
+        for (home, id, label) in crate::app_accounts::AppAccounts::open(data).history_homes() {
+            sources.push(Source::new(AppKind::Codex, home, Some((id, label))));
+        }
+        Self::open(data, sources)
+    }
+
+    fn open(data: &Path, sources: Vec<Source>) -> Arc<Self> {
+        let config_path = data.join("native-chat-sources.json");
+        let enabled = std::fs::read(&config_path)
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+            .unwrap_or_default();
+        let (changed, _) = watch::channel(0);
+        Arc::new(Self {
+            config_path,
+            sources: sources
+                .into_iter()
+                .map(|source| (source.id.clone(), source))
+                .collect(),
+            state: Mutex::new(State {
+                enabled,
+                ..State::default()
+            }),
+            epoch: uuid::Uuid::new_v4().simple().to_string(),
+            changed,
+            kick: Arc::new(Notify::new()),
+            reads: Arc::new(tokio::sync::Semaphore::new(4)),
+        })
+    }
+
+    pub fn start(self: &Arc<Self>) {
+        let owner = Arc::downgrade(self);
+        let kick = self.kick.clone();
+        tokio::spawn(async move {
+            let changed = kick.clone();
+            let dirty = Arc::new(Mutex::new(WatchChanges::default()));
+            let reported = dirty.clone();
+            let mut watcher =
+                notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                    let mut pending = reported.lock().unwrap_or_else(|err| err.into_inner());
+                    match event {
+                        Ok(event) if matches!(event.kind, notify::EventKind::Access(_)) => return,
+                        Ok(event)
+                            if !event.need_rescan()
+                                && pending.paths.len().saturating_add(event.paths.len())
+                                    <= MAX_DIRTY =>
+                        {
+                            pending.paths.extend(event.paths);
+                        }
+                        _ => pending.rescan = true,
+                    }
+                    changed.notify_one();
+                })
+                .ok();
+            let mut watched = BTreeMap::new();
+            let mut full = true;
+            let mut full_due = tokio::time::Instant::now();
+            loop {
+                let Some(catalog) = owner.upgrade() else {
+                    return;
+                };
+                let changes =
+                    std::mem::take(&mut *dirty.lock().unwrap_or_else(|err| err.into_inner()));
+                let worker = tokio::task::spawn_blocking(move || {
+                    catalog.watch_paths(&mut watcher, &mut watched);
+                    let paths = (!full && !changes.rescan).then(|| {
+                        changes
+                            .paths
+                            .iter()
+                            .filter(|path| local_path(path))
+                            .map(|path| canonical_existing_prefix(path))
+                            .collect::<BTreeSet<_>>()
+                    });
+                    catalog.refresh(paths.as_ref());
+                    (watcher, watched)
+                });
+                let Ok(result) = worker.await else {
+                    return;
+                };
+                (watcher, watched) = result;
+                if full {
+                    full_due = tokio::time::Instant::now() + RECONCILE;
+                }
+                full = tokio::time::timeout_at(full_due, kick.notified())
+                    .await
+                    .is_err();
+                if !full {
+                    tokio::time::sleep(DEBOUNCE).await;
+                    full = tokio::time::Instant::now() >= full_due;
+                }
+            }
+        });
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+
+    pub fn epoch(&self) -> &str {
+        &self.epoch
+    }
+
+    fn publish(&self, state: &mut State) {
+        state.revision += 1;
+        self.changed.send_replace(state.revision);
+    }
+
+    pub fn configure(&self, ids: &[String], enabled: bool) -> Result<(), ReadError> {
+        if ids.is_empty()
+            || ids.len() > self.sources.len()
+            || ids.iter().any(|id| {
+                self.sources
+                    .get(id)
+                    .is_none_or(|source| enabled && !local_path(&source.root))
+            })
+        {
+            return Err(ReadError::Invalid);
+        }
+        let mut state = self.state();
+        let mut updated = state.enabled.clone();
+        for id in ids {
+            if enabled {
+                updated.insert(id.clone());
+            } else {
+                updated.remove(id);
+            }
+        }
+        if updated != state.enabled {
+            let bytes = serde_json::to_vec(&updated).map_err(|_| ReadError::Unavailable)?;
+            openremote_core::fsx::write_private(&self.config_path, &bytes)
+                .map_err(|_| ReadError::Unavailable)?;
+            state.enabled = updated;
+            state.config_rev += 1;
+            for id in ids {
+                state.seen.remove(id);
+                state.stale.remove(id);
+            }
+            if !enabled {
+                state.entries.retain(|_, row| !ids.contains(&row.source_id));
+            }
+            self.publish(&mut state);
+            self.kick.notify_one();
+        }
+        Ok(())
+    }
+
+    fn refresh(&self, dirty: Option<&BTreeSet<PathBuf>>) {
+        let (enabled, config_rev, before) = {
+            let state = self.state();
+            (
+                state.enabled.clone(),
+                state.config_rev,
+                state.entries.clone(),
+            )
+        };
+        let mut entries = BTreeMap::new();
+        let mut stale = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        for id in &enabled {
+            let Some(source) = self.sources.get(id) else {
+                continue;
+            };
+            seen.insert(id.clone());
+            let (scan, complete) = source.scan(&before, dirty);
+            if !complete {
+                stale.insert(id.clone());
+                entries.extend(
+                    before
+                        .iter()
+                        .filter(|(_, entry)| entry.source_id == *id)
+                        .map(|(id, entry)| (id.clone(), entry.clone())),
+                );
+            }
+            entries.extend(scan);
+        }
+        let mut state = self.state();
+        if state.config_rev != config_rev {
+            return;
+        }
+        if state.entries != entries || state.stale != stale || state.seen != seen {
+            state.entries = entries;
+            state.stale = stale;
+            state.seen = seen;
+            self.publish(&mut state);
+        }
+    }
+
+    fn watch_paths(
+        &self,
+        watcher: &mut Option<notify::RecommendedWatcher>,
+        watched: &mut BTreeMap<PathBuf, RecursiveMode>,
+    ) {
+        let Some(watcher) = watcher.as_mut() else {
+            return;
+        };
+        let enabled = self.state().enabled.clone();
+        let mut wanted = BTreeMap::new();
+        for source in self.sources.values().filter(|s| enabled.contains(&s.id)) {
+            if !local_path(&source.root) {
+                continue;
+            }
+            if source.root.canonicalize().ok().as_ref() != Some(&source.root) {
+                if !source.root.exists()
+                    && let Some(parent) = source.root.ancestors().skip(1).find(|path| path.is_dir())
+                {
+                    wanted.insert(parent.to_path_buf(), RecursiveMode::NonRecursive);
+                }
+                continue;
+            }
+            wanted.insert(source.root.clone(), RecursiveMode::NonRecursive);
+            for (path, _, _) in source.log_roots() {
+                if local_path(&path)
+                    && path.canonicalize().ok().as_ref() == Some(&path)
+                    && path.is_dir()
+                {
+                    wanted.insert(path, RecursiveMode::Recursive);
+                }
+            }
+        }
+        watched.retain(|path, mode| {
+            if wanted.get(path) == Some(mode) && path.is_dir() {
+                true
+            } else {
+                let _ = watcher.unwatch(path);
+                false
+            }
+        });
+        for (path, mode) in wanted {
+            if !watched.contains_key(&path) && watcher.watch(&path, mode).is_ok() {
+                watched.insert(path, mode);
+            }
+        }
+    }
+
+    pub fn snapshot(&self, query: &CatalogQuery) -> Result<CatalogPage, ReadError> {
+        let state = self.state();
+        let revision = state.revision;
+        let prefix = format!("{}:{revision}:", self.epoch);
+        let start = match &query.cursor {
+            None => 0,
+            Some(raw) => raw
+                .strip_prefix(&prefix)
+                .and_then(|n| n.parse::<usize>().ok())
+                .ok_or(ReadError::Changed)?,
+        };
+        let text = query.q.as_deref().unwrap_or_default().trim().to_lowercase();
+        let mut entries = state
+            .entries
+            .values()
+            .filter(|entry| {
+                (query.all == Some(true) || entry.archived == query.archived.unwrap_or(false))
+                    && query
+                        .app
+                        .as_deref()
+                        .is_none_or(|app| entry.app.key() == app)
+                    && (text.is_empty()
+                        || entry.title.to_lowercase().contains(&text)
+                        || entry
+                            .cwd
+                            .as_ref()
+                            .is_some_and(|cwd| cwd.to_lowercase().contains(&text)))
+            })
+            .collect::<Vec<_>>();
+        entries.sort_unstable_by(|a, b| (b.updated_at, &a.id).cmp(&(a.updated_at, &b.id)));
+        let total = entries.len();
+        let rows = entries
+            .into_iter()
+            .skip(start)
+            .take(query.limit.unwrap_or(60).clamp(1, 500))
+            .cloned()
+            .map(|entry| CatalogRow {
+                entry,
+                rma_session_id: None,
+            })
+            .collect::<Vec<_>>();
+        let next = start.saturating_add(rows.len());
+        let sources = self
+            .sources
+            .values()
+            .map(|source| {
+                let supported = local_path(&source.root);
+                let enabled = supported && state.enabled.contains(&source.id);
+                SourceView {
+                    id: source.id.clone(),
+                    app: source.app,
+                    label: source.account.as_ref().map(|(_, label)| label.clone()),
+                    available: supported
+                        && source
+                            .log_roots()
+                            .iter()
+                            .any(|(path, _, _)| local_path(path) && path.is_dir()),
+                    supported,
+                    enabled,
+                    status: if !enabled {
+                        "off"
+                    } else if state.stale.contains(&source.id) && !source.root.exists() {
+                        "waiting"
+                    } else if state.stale.contains(&source.id) {
+                        "unavailable"
+                    } else if state.seen.contains(&source.id) {
+                        "ready"
+                    } else {
+                        "indexing"
+                    },
+                }
+            })
+            .collect();
+        Ok(CatalogPage {
+            epoch: self.epoch.clone(),
+            revision,
+            sources,
+            rows,
+            total,
+            next: (next < total).then(|| format!("{prefix}{next}")),
+        })
+    }
+
+    pub fn link_managed(&self, page: &mut CatalogPage, store: &openremote_core::Store) {
+        let matches = store
+            .sessions()
+            .into_iter()
+            .filter(|s| store.executes_here(s))
+            .filter_map(|s| {
+                Some((
+                    (
+                        s.app_account_id.as_deref()?,
+                        s.harness_session_ref.as_deref()?,
+                    ),
+                    s,
+                ))
+            })
+            .fold(BTreeMap::new(), |mut m, (key, session)| {
+                m.entry(key)
+                    .and_modify(|value| *value = None)
+                    .or_insert(Some(session));
+                m
+            });
+        for row in &mut page.rows {
+            let entry = &row.entry;
+            if entry.app != AppKind::Codex || entry.conflict {
+                continue;
+            }
+            let Some((id, _)) = self
+                .sources
+                .get(&entry.source_id)
+                .and_then(|s| s.account.as_ref())
+            else {
+                continue;
+            };
+            if let Some(Some(session)) = matches.get(&(id.as_str(), entry.native_id.as_str()))
+                && session.harness == "codex"
+            {
+                row.rma_session_id = Some(session.id);
+            }
+        }
+    }
+
+    pub async fn read_history(
+        self: &Arc<Self>,
+        id: String,
+        query: NativeHistoryQuery,
+    ) -> Result<HistoryPage, ReadError> {
+        let permit = self
+            .reads
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ReadError::Unavailable)?;
+        let catalog = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            catalog.history(&id, query)
+        })
+        .await
+        .map_err(|_| ReadError::Unavailable)?
+    }
+
+    fn history(&self, id: &str, query: NativeHistoryQuery) -> Result<HistoryPage, ReadError> {
+        if query.before.is_some() && query.after.is_some() {
+            return Err(ReadError::Invalid);
+        }
+        let entry = self
+            .state()
+            .entries
+            .get(id)
+            .cloned()
+            .ok_or(ReadError::NotFound)?;
+        if entry.conflict {
+            return Err(ReadError::Changed);
+        }
+        let source = self
+            .sources
+            .get(&entry.source_id)
+            .ok_or(ReadError::NotFound)?;
+        let mut file =
+            open_source_file(&source.root, &entry.path).map_err(|_| ReadError::Unavailable)?;
+        let metadata = file.metadata().map_err(|_| ReadError::Unavailable)?;
+        if file_identity(&file, &metadata) != entry.file_id {
+            return Err(ReadError::Changed);
+        }
+        if metadata.len() > MAX_LOG_BYTES {
+            return Err(ReadError::Unavailable);
+        }
+        let offset = if let Some(raw) = query.before.as_ref().or(query.after.as_ref()) {
+            let Some((generation, tail)) = raw.split_once(':') else {
+                return Err(ReadError::Invalid);
+            };
+            let Some((offset, _)) = tail.split_once(':') else {
+                return Err(ReadError::Invalid);
+            };
+            let offset = offset.parse().map_err(|_| ReadError::Invalid)?;
+            if generation != entry.generation
+                || cursor(&mut file, generation, offset).ok().as_ref() != Some(raw)
+            {
+                return Err(ReadError::Changed);
+            }
+            Some(offset)
+        } else {
+            None
+        };
+        let page = if query.after.is_some() {
+            tail::after(
+                &mut file,
+                offset.unwrap_or_default(),
+                HISTORY_PAGE,
+                MAX_LINE,
+            )
+        } else {
+            tail::latest(&mut file, offset, HISTORY_PAGE, MAX_LINE)
+        }
+        .map_err(|_| ReadError::Unavailable)?;
+        let make_cursor = |file: &mut std::fs::File, offset| {
+            cursor(file, &entry.generation, offset).map_err(|_| ReadError::Changed)
+        };
+        let before = page
+            .before
+            .map(|offset| make_cursor(&mut file, offset))
+            .transpose()?;
+        let next = make_cursor(&mut file, page.next)?;
+        let gaps = page
+            .records
+            .iter()
+            .filter(|record| record.value.is_none())
+            .count();
+        let items = page
+            .records
+            .into_iter()
+            .filter_map(|record| item(entry.app, record.offset, record.value.as_ref()?))
+            .collect();
+        if !self.state().enabled.contains(&entry.source_id) {
+            return Err(ReadError::NotFound);
+        }
+        Ok(HistoryPage {
+            items,
+            before,
+            next,
+            more: page.more,
+            gaps,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

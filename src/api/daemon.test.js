@@ -703,3 +703,21 @@ test('a move names a project by id, or none, with the boot budget', () => {
   assert.equal(calls[2][2].project_id, null)
   assert.deepEqual(Object.keys(calls[1][2]).sort(), ['project_id', 'request_id'], 'never a folder')
 })
+
+test('native chat stream invalidates the snapshot on connect and reconnect, even when idle', async () => {
+  const frames = ['data: {"rev":22,"epoch":"first"}', 'data: {"rev":0,"epoch":"next"}']
+  const paths = []
+  const api = new DaemonApi('http://localhost:4123', 'token', '', async (url) => {
+    paths.push(new URL(url).pathname)
+    return new Response(frames.shift() + '\n\n')
+  })
+  const seen = []
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await new Promise((resolve, reject) => api.nativeChatStream({
+      onRevision: (rev) => seen.push(rev),
+      onClose: (error) => error ? reject(error) : resolve(),
+    }))
+  }
+  assert.deepEqual(paths, ['/native-chats/stream', '/native-chats/stream'])
+  assert.deepEqual(seen, [22, 0])
+})

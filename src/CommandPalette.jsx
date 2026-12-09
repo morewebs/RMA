@@ -136,7 +136,7 @@ export default function CommandPalette({
   panes = 1, paneCapacity = 4, onSaveLayout, onRestoreLayout, onRenameChat = null,
   onNewWithSetup = null, focusedChatId = null, onWorkspaceLayout = null, canRestoreLayout = null,
   destinations = NO_ROWS, onOpenDestination, projectCatalog = null, workspaceActions = true,
-  includeChats = true, cloudChatsOnly = false,
+  includeChats = true, cloudChatsOnly = false, nativeSessions = NO_ROWS,
 }) {
   // One line on purpose: the stop-everything wiring test reads this call to
   // prove the palette stops chats through the action a single chat already
@@ -368,11 +368,12 @@ export default function CommandPalette({
           },
         ]
       : []
-    const chatRows = activeSessions(sessions ?? [], archived).map((s) => ({
+    const chatRows = activeSessions([...sessions, ...(!cloudChatsOnly && includeChats ? nativeSessions.filter((row) => !row.nativeArchived) : NO_ROWS)], archived).map((s) => ({
       key: `chat:${s.id}`,
       section: 'Chats',
       name: chatTitle(s),
       sub: harnessName(s.harness),
+      terms: s.native && s.workspace ? [s.workspace] : undefined,
       icon: <HarnessMark harness={s.harness} size={15} />,
       veiled: true,
       run: { chat: s.id },
@@ -624,7 +625,7 @@ export default function CommandPalette({
       harnessRows,
       ruleRows: workspaceActions ? ruleRows : NO_ROWS,
     }
-  }, [kb, sessions, archived, projects, devices, thisDevice, capabilities, machines, raceFree, moved, panes, savedLayouts, onScreen, reviewChat, markdownChat, hasFileChanges, focusedChatId, onRenameChat, rowSetup, onNewWithSetup, rulesCanRun, automations, machinesAnswered, onWorkspaceLayout, canOpenProjects, canOpenMachines, workspaceActions])
+  }, [kb, sessions, archived, projects, devices, thisDevice, capabilities, machines, raceFree, moved, panes, savedLayouts, onScreen, reviewChat, markdownChat, hasFileChanges, focusedChatId, onRenameChat, rowSetup, onNewWithSetup, rulesCanRun, automations, machinesAnswered, onWorkspaceLayout, canOpenProjects, canOpenMachines, workspaceActions, nativeSessions, includeChats, cloudChatsOnly])
 
   // Shell destinations and shortcuts can lead to the same view. Keep one
   // row, with the matching terms from the destination and the live key.

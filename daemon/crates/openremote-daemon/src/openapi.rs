@@ -522,6 +522,66 @@ fn session_paths() -> Value {
                 }
             }
         },
+        "/native-chats": {
+            "get": {
+                "operationId": "listNativeChats",
+                "summary": "List App chats discovered on this device (local console only)",
+                "parameters": [
+                    {"in": "query", "name": "q", "schema": {"type": "string"}},
+                    {"in": "query", "name": "app", "schema": {"type": "string", "enum": ["claude", "codex"]}},
+                    {"in": "query", "name": "archived", "schema": {"type": "boolean", "default": false}},
+                    {"in": "query", "name": "cursor", "schema": {"type": "string"}}
+                ],
+                "responses": {
+                    "200": json_response("Catalog page with sources, rows, revision and next cursor", json!({"type":"object"})),
+                    "409": json_response("The catalog changed; request the first page again", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/native-chats/sources": {
+            "put": {
+                "operationId": "configureNativeChatSources",
+                "summary": "Enable or disable source IDs returned by the local chat catalog",
+                "requestBody": {
+                    "required": true,
+                    "content": {"application/json": {"schema": {
+                        "type": "object",
+                        "required": ["ids", "enabled"],
+                        "properties": {"ids": {"type": "array", "items": {"type": "string"}, "minItems": 1}, "enabled": {"type": "boolean"}}
+                    }}}
+                },
+                "responses": {
+                    "204": {"description": "Preferences saved"},
+                    "400": json_response("Unknown or missing source ID", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/native-chats/{id}/history": {
+            "parameters": [path_id_param("id", "Local catalog chat ID")],
+            "get": {
+                "operationId": "readNativeChatHistory",
+                "summary": "Read a page of an App chat without resuming it",
+                "parameters": [
+                    {"in": "query", "name": "before", "schema": {"type": "string"}},
+                    {"in": "query", "name": "after", "schema": {"type": "string"}}
+                ],
+                "responses": {
+                    "200": json_response("Most recent page, or page before or after the supplied cursor", json!({"type":"object"})),
+                    "404": json_response("Chat unavailable on this device", ref_schema("ErrorResponse")),
+                    "409": json_response("The source changed; open the latest page again", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/native-chats/stream": {
+            "get": {
+                "operationId": "watchNativeChatCatalog",
+                "summary": "Watch local catalog revision changes without streaming chat content",
+                "responses": {
+                    "200": {"description": "Event stream with daemon epoch and catalog revision",
+                        "content": {"text/event-stream": {"schema": {"type": "string"}}}}
+                }
+            }
+        },
         "/sessions": {
             "get": {
                 "operationId": "listSessions",
@@ -1237,6 +1297,10 @@ mod tests {
             "/healthz",
             "/capabilities",
             "/sessions",
+            "/native-chats",
+            "/native-chats/sources",
+            "/native-chats/{id}/history",
+            "/native-chats/stream",
             "/sessions/{id}",
             "/sessions/{id}/snapshots",
             "/sessions/{id}/turns/{turn_id}/revert",
