@@ -82,6 +82,10 @@ pub enum EventPayload {
         /// calls carried an id (and drivers with none) have none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call_id: Option<String>,
+        /// Parent tool call id when emitted by a native subagent (e.g.
+        /// Anthropic `parent_tool_use_id`). Omitted for top-level tool calls.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_call_id: Option<String>,
     },
     #[serde(rename = "tool.result")]
     ToolResult {
@@ -97,6 +101,9 @@ pub enum EventPayload {
         /// The id of the call this answers, as on its `tool.started`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call_id: Option<String>,
+        /// Parent tool call id when emitted by a native subagent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_call_id: Option<String>,
     },
     /// The harness reported the conversation's context size - its own
     /// numbers, never ours. The window only rides where the harness
@@ -258,9 +265,11 @@ mod tests {
             name: "commandExecution".into(),
             input: serde_json::json!({"command": "ls"}),
             call_id: Some("item-7".into()),
+            parent_call_id: Some("task-1".into()),
         };
         let wire = serde_json::to_value(&started).unwrap();
         assert_eq!(wire["call_id"], "item-7");
+        assert_eq!(wire["parent_call_id"], "task-1");
         assert_eq!(serde_json::to_value(round_trip(&started)).unwrap(), wire);
 
         // No id (a driver with none) leaves the key off the wire, and events
@@ -272,13 +281,11 @@ mod tests {
             is_error: false,
             images: vec![],
             call_id: None,
+            parent_call_id: None,
         };
-        assert!(
-            serde_json::to_value(&bare)
-                .unwrap()
-                .get("call_id")
-                .is_none()
-        );
+        let bare_wire = serde_json::to_value(&bare).unwrap();
+        assert!(bare_wire.get("call_id").is_none());
+        assert!(bare_wire.get("parent_call_id").is_none());
         let old: EventPayload = serde_json::from_value(serde_json::json!({
             "type": "tool.result", "turn": 1, "name": "Bash",
             "output": "ok", "is_error": false,

@@ -23,10 +23,14 @@ pub enum Frame {
     Assistant {
         content: Vec<Value>,
         model: Option<String>,
+        parent_tool_use_id: Option<String>,
     },
     /// `user` frame carrying tool results (tool results come back as user
     /// messages on stdout).
-    UserToolResults { content: Vec<Value> },
+    UserToolResults {
+        content: Vec<Value>,
+        parent_tool_use_id: Option<String>,
+    },
     /// `stream_event` with a text delta (only with
     /// `--include-partial-messages`).
     TextDelta { text: String },
@@ -212,6 +216,12 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
                 .pointer("/message/model")
                 .and_then(|m| m.as_str())
                 .map(String::from),
+            parent_tool_use_id: raw
+                .get("parent_tool_use_id")
+                .and_then(|p| p.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from),
         }),
         "user" => {
             let content = raw
@@ -223,7 +233,16 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
                 .iter()
                 .any(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_result"))
             {
-                Some(Frame::UserToolResults { content })
+                let parent_tool_use_id = raw
+                    .get("parent_tool_use_id")
+                    .and_then(|p| p.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from);
+                Some(Frame::UserToolResults {
+                    content,
+                    parent_tool_use_id,
+                })
             } else {
                 Some(Frame::Other { kind, raw })
             }
@@ -509,7 +528,11 @@ mod tests {
         let line = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":false,"content":[{"type":"text","text":"ok"}]}]}}"#;
         let frame = parse_frame(line).unwrap();
         match frame {
-            Frame::UserToolResults { content } => {
+            Frame::UserToolResults {
+                content,
+                parent_tool_use_id,
+            } => {
+                assert_eq!(parent_tool_use_id, None);
                 assert_eq!(
                     tool_result_blocks(&content),
                     vec![ToolResultBlock {
@@ -520,6 +543,24 @@ mod tests {
                     }]
                 );
             }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn subagent_frames_preserve_parent_tool_use_id() {
+        let assist = r#"{"type":"assistant","parent_tool_use_id":"task-42","message":{"role":"assistant","content":[{"type":"tool_use","id":"sub-1","name":"Bash","input":{"command":"ls"}}]}}"#;
+        match parse_frame(assist).unwrap() {
+            Frame::Assistant {
+                parent_tool_use_id, ..
+            } => assert_eq!(parent_tool_use_id.as_deref(), Some("task-42")),
+            other => panic!("unexpected {other:?}"),
+        }
+        let user = r#"{"type":"user","parent_tool_use_id":"task-42","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"sub-1","is_error":false,"content":"ok"}]}}"#;
+        match parse_frame(user).unwrap() {
+            Frame::UserToolResults {
+                parent_tool_use_id, ..
+            } => assert_eq!(parent_tool_use_id.as_deref(), Some("task-42")),
             other => panic!("unexpected {other:?}"),
         }
     }

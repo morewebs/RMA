@@ -158,6 +158,11 @@ pub(super) async fn get_diagnostics(State(app): State<Arc<App>>) -> Response {
         )
     };
     let bot_count = app.bots.store.list_bots().map(|b| b.len()).unwrap_or(0);
+    let uncertain_receipt_count = app.supervisor.uncertain_receipts().len();
+    let (active_processes, sleeping_sessions) = {
+        let tracker = crate::supervisor::lock_recovering(&app.lifecycle);
+        (tracker.active_process_count(), tracker.sleeping_count())
+    };
     let harnesses: Vec<Value> = app
         .supervisor
         .harnesses()
@@ -191,6 +196,9 @@ pub(super) async fn get_diagnostics(State(app): State<Arc<App>>) -> Response {
             "mcp_servers": mcp_server_count,
             "automations": rule_count,
             "bots": bot_count,
+            "uncertain_receipts": uncertain_receipt_count,
+            "active_processes": active_processes,
+            "sleeping_sessions": sleeping_sessions,
         },
         "cloud": {
             "signed_in": cloud_signed_in,

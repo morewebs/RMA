@@ -139,6 +139,19 @@ pub struct Supervisor {
     plugin_changed: std::sync::OnceLock<PluginChanged>,
     /// Agent teams: the user's limits and the reports in flight.
     team: team::Team,
+    /// Fsynced JSONL WAL for `request_id` mutation receipts.
+    receipts: StdMutex<crate::receipts::ReceiptStore>,
+    /// Per-repository async locks serializing pre-turn/post-turn git shadow
+    /// snapshots and reverts so background post-turn captures never race with
+    /// the next turn or a revert on the same repo.
+    repo_snapshot_locks: StdMutex<HashMap<std::path::PathBuf, Arc<AsyncMutex<()>>>>,
+    /// Shared idle-sleep / resident-process lifecycle tracker attached by `App`.
+    lifecycle: std::sync::OnceLock<Arc<StdMutex<crate::lifecycle::LifecycleTracker>>>,
+    /// Monotonic workspace revision bumped on structural state changes so the
+    /// console can subscribe to `GET /stream` instead of relying solely on
+    /// high-frequency polling.
+    workspace_rev: std::sync::atomic::AtomicU64,
+    workspace_events: broadcast::Sender<u64>,
     /// The chats' pictures: what the user attached, what tools answered
     /// with. A chat's go when the chat does (the store releases them).
     blobs: Arc<openremote_core::blobs::Blobs>,
@@ -215,6 +228,11 @@ impl Supervisor {
                 guard.blobs(),
             )
         };
+        let receipts = crate::receipts::ReceiptStore::open(
+            data_dir.join("receipts.wal"),
+            crate::receipts::ReceiptPolicy::default(),
+        )
+        .expect("receipt WAL opens");
         let supervisor = Arc::new_cyclic(|this| Self {
             this: this.clone(),
             store,
@@ -239,11 +257,72 @@ impl Supervisor {
             prompt_note: std::sync::OnceLock::new(),
             plugin_changed: std::sync::OnceLock::new(),
             team: team::Team::open(&data_dir),
+            receipts: StdMutex::new(receipts),
+            repo_snapshot_locks: StdMutex::new(HashMap::new()),
+            lifecycle: std::sync::OnceLock::new(),
+            workspace_rev: std::sync::atomic::AtomicU64::new(1),
+            workspace_events: broadcast::channel(256).0,
             blobs,
         });
         supervisor.spawn_presence_ticker(this_machine);
         supervisor.spawn_schedule_engine();
+        supervisor.spawn_snapshot_pruner();
         supervisor
+    }
+
+    /// Periodically prune expired shadow git snapshot refs
+    /// (`refs/openremote/snapshots/...`) across known workspaces and projects.
+    fn spawn_snapshot_pruner(self: &Arc<Self>) {
+        let supervisor = Arc::clone(self);
+        tokio::spawn(async move {
+            // Delay the first pass so startup and short test runs stay quiet.
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let mut tick = tokio::time::interval(Duration::from_secs(24 * 60 * 60));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let roots: Vec<std::path::PathBuf> = {
+                    let mut seen = HashSet::new();
+                    let mut out = Vec::new();
+                    supervisor.with_store(|store| {
+                        for session in store.sessions() {
+                            if let Some(ws) = session.workspace.as_ref() {
+                                if seen.insert(ws.clone()) {
+                                    out.push(ws.clone());
+                                }
+                            }
+                        }
+                        for project in store.projects() {
+                            for folder in &project.folders {
+                                if seen.insert(folder.clone()) {
+                                    out.push(folder.clone());
+                                }
+                            }
+                        }
+                    });
+                    out
+                };
+                let mut pruned_git_roots = HashSet::new();
+                for path in roots {
+                    if !path.is_dir() {
+                        continue;
+                    }
+                    let Some(place) = crate::git_place::place(&path) else {
+                        continue;
+                    };
+                    let repo = std::path::PathBuf::from(&place.root);
+                    let canonical = std::fs::canonicalize(&repo).unwrap_or(repo);
+                    if !pruned_git_roots.insert(canonical.clone()) {
+                        continue;
+                    }
+                    let _ = crate::snapshots::prune_old_snapshots(
+                        &canonical,
+                        crate::snapshots::DEFAULT_MAX_AGE_DAYS,
+                    )
+                    .await;
+                }
+            }
+        });
     }
 
     /// The agent's own presence: mark this machine's half-hour slice while
@@ -375,6 +454,99 @@ impl Supervisor {
         }
     }
 
+    /// Attach the shared [`crate::lifecycle::LifecycleTracker`] so session
+    /// spawns, turn activity, and stops keep process health accurate.
+    pub fn set_lifecycle(&self, tracker: Arc<StdMutex<crate::lifecycle::LifecycleTracker>>) {
+        let _ = self.lifecycle.set(tracker);
+    }
+
+    /// Current monotonic workspace revision number.
+    pub fn workspace_rev(&self) -> u64 {
+        self.workspace_rev.load(AtomicOrdering::Acquire)
+    }
+
+    /// Subscribe to workspace-level revision bumps (`GET /stream`).
+    pub fn subscribe_workspace(&self) -> broadcast::Receiver<u64> {
+        self.workspace_events.subscribe()
+    }
+
+    /// Advance the workspace revision and notify connected `/stream` clients.
+    pub fn bump_workspace_rev(&self) -> u64 {
+        let next = self.workspace_rev.fetch_add(1, AtomicOrdering::AcqRel) + 1;
+        let _ = self.workspace_events.send(next);
+        next
+    }
+
+    fn sync_lifecycle_events(&self, id: &SessionId, events: &[Event]) {
+        let Some(tracker_lock) = self.lifecycle.get() else {
+            return;
+        };
+        let mut tracker = lock_recovering(tracker_lock);
+        for event in events {
+            let now = event.at.unwrap_or_else(now_ms);
+            match &event.payload {
+                EventPayload::SessionCreated { session } => {
+                    if session.status.is_alive() {
+                        tracker.register_running(
+                            session.id,
+                            &session.harness,
+                            session.harness_session_ref.clone(),
+                            now,
+                        );
+                    }
+                }
+                EventPayload::SessionUpdated { session } => {
+                    tracker.set_resume_id(session.id, session.harness_session_ref.clone());
+                    tracker.record_activity(session.id, now);
+                }
+                EventPayload::SessionStatusChanged { status, .. } => match status {
+                    SessionStatus::Starting | SessionStatus::Idle => {
+                        if !tracker.set_busy(*id, false, now) {
+                            if let Ok(sess) = self.session(id) {
+                                tracker.register_running(
+                                    *id,
+                                    &sess.harness,
+                                    sess.harness_session_ref,
+                                    now,
+                                );
+                            }
+                        }
+                    }
+                    SessionStatus::Working | SessionStatus::Waiting => {
+                        if !tracker.set_busy(*id, true, now) {
+                            if let Ok(sess) = self.session(id) {
+                                tracker.register_running(
+                                    *id,
+                                    &sess.harness,
+                                    sess.harness_session_ref,
+                                    now,
+                                );
+                                tracker.set_busy(*id, true, now);
+                            }
+                        }
+                    }
+                    SessionStatus::Stopped | SessionStatus::Failed => {
+                        let is_sleeping = tracker
+                            .get(*id)
+                            .is_some_and(|a| a.state == crate::lifecycle::SleepState::Sleeping);
+                        if !is_sleeping {
+                            tracker.remove(*id);
+                        }
+                    }
+                },
+                EventPayload::TurnStarted { .. } => {
+                    tracker.set_busy(*id, true, now);
+                }
+                EventPayload::TurnCompleted { .. } => {
+                    tracker.set_busy(*id, false, now);
+                }
+                _ => {
+                    tracker.record_activity(*id, now);
+                }
+            }
+        }
+    }
+
     /// Append a sequence of events atomically (one store lock) and nudge
     /// the live listeners.
     fn emit_all(
@@ -383,10 +555,23 @@ impl Supervisor {
         payloads: Vec<EventPayload>,
     ) -> Result<Vec<Event>, SupervisorError> {
         let events = self.with_store(|s| s.append_batch(*id, payloads))?;
+        let mut structural = false;
         for event in &events {
+            if !matches!(
+                event.payload,
+                EventPayload::MessageDelta { .. }
+                    | EventPayload::ReasoningDelta { .. }
+                    | EventPayload::ThinkingTokens { .. }
+            ) {
+                structural = true;
+            }
             let _ = self
                 .events
                 .send(serde_json::to_string(event).unwrap_or_default());
+        }
+        self.sync_lifecycle_events(id, &events);
+        if structural {
+            self.bump_workspace_rev();
         }
         Ok(events)
     }
@@ -430,13 +615,92 @@ impl Supervisor {
     }
 
     pub fn receipt(&self, request_id: &str) -> Option<Receipt> {
+        let now = openremote_core::now_ms();
+        if let Some(entry) = lock_recovering(&self.receipts).get_active(request_id, now) {
+            return Some(entry.receipt.clone());
+        }
+        // Fall back to legacy receipts stored in `state.json` before WAL adoption.
         self.with_store(|s| s.receipt(request_id).cloned())
     }
 
-    /// Record a receipt; `false` means the request was seen before and the
-    /// stored outcome stands (the caller returns it, never re-executes).
+    /// Record a receipt in the fsynced receipt WAL; `false` means the request
+    /// was already seen and the stored outcome stands (never re-execute).
     pub fn record_receipt(&self, receipt: Receipt) -> bool {
-        self.with_store(|s| s.record_receipt(receipt).unwrap_or(false))
+        let now = openremote_core::now_ms();
+        let mut wal = lock_recovering(&self.receipts);
+        if wal.get_active(&receipt.request_id, now).is_none() {
+            if let Some(legacy) = self.with_store(|s| s.receipt(&receipt.request_id).cloned()) {
+                let progressable = legacy.status == openremote_core::ReceiptStatus::Accepted
+                    && receipt.status != openremote_core::ReceiptStatus::Accepted;
+                if !progressable {
+                    return false;
+                }
+            }
+        }
+        wal.upsert_receipt(receipt, crate::receipts::MutationKind::Other, now)
+            .unwrap_or(false)
+    }
+
+    /// Atomically check `request_id` for dedup/conflict and fsync an `Accepted`
+    /// entry to `receipts.wal` before running a mutation.
+    pub fn begin_receipt(
+        &self,
+        request_id: &str,
+        kind: crate::receipts::MutationKind,
+        session_id: Option<SessionId>,
+        payload_hash: Option<String>,
+    ) -> Result<crate::receipts::ReceiptOutcome, crate::receipts::ReceiptError> {
+        let now = openremote_core::now_ms();
+        let mut wal = lock_recovering(&self.receipts);
+        if wal.get_active(request_id, now).is_none() {
+            if let Some(legacy) = self.with_store(|s| s.receipt(request_id).cloned()) {
+                return Ok(crate::receipts::ReceiptOutcome::Duplicate(
+                    crate::receipts::ReceiptEntry {
+                        created_at: legacy.updated_at,
+                        receipt: legacy,
+                        kind,
+                        payload_hash: None,
+                    },
+                ));
+            }
+        }
+        wal.begin(request_id, kind, session_id, payload_hash, now)
+    }
+
+    /// Mark an accepted receipt `Completed` in `receipts.wal`.
+    pub fn complete_receipt(
+        &self,
+        request_id: &str,
+        result: Option<serde_json::Value>,
+    ) -> Option<Receipt> {
+        let now = openremote_core::now_ms();
+        lock_recovering(&self.receipts)
+            .complete(request_id, result, now)
+            .ok()
+            .map(|entry| entry.receipt)
+    }
+
+    /// Mark an accepted receipt `Failed` in `receipts.wal`.
+    pub fn fail_receipt(&self, request_id: &str, err: impl Into<String>) -> Option<Receipt> {
+        let now = openremote_core::now_ms();
+        lock_recovering(&self.receipts)
+            .fail(request_id, err, now)
+            .ok()
+            .map(|entry| entry.receipt)
+    }
+
+    /// Receipts still in `Accepted` (in-flight or interrupted across restart).
+    pub fn uncertain_receipts(&self) -> Vec<crate::receipts::ReceiptEntry> {
+        lock_recovering(&self.receipts)
+            .uncertain_entries()
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Look up the session a pending or stored decision belongs to.
+    pub fn decision_session(&self, decision_id: &DecisionId) -> Option<SessionId> {
+        self.with_store(|s| s.decision(decision_id).ok().map(|d| d.session_id))
     }
 
     // ---- machines ----
@@ -2323,6 +2587,67 @@ impl Supervisor {
         self.session(id)
     }
 
+    /// Force-stop an unresponsive session immediately without waiting on the
+    /// 10-second pump drain window: kills the driver, settles the session
+    /// `Stopped` with a synthetic interrupted boundary if a turn was open,
+    /// retires pending decisions, and removes the live entry.
+    pub async fn force_stop_only(&self, id: &SessionId) -> Result<Session, SupervisorError> {
+        self.ensure_here(id)?;
+        let entry = match self.entry(id).await {
+            Ok(entry) => entry,
+            Err(_) => {
+                // Already absent from the live map: still ensure stored status
+                // settles cleanly if a previous stop left it alive.
+                let mut payloads = Vec::new();
+                if let Ok(session) = self.session(id) {
+                    if session.status.is_alive() {
+                        payloads.push(EventPayload::SessionStatusChanged {
+                            status: SessionStatus::Stopped,
+                            reason: Some("forced stop".into()),
+                        });
+                    }
+                }
+                payloads.extend(self.open_turn_boundary_with(id, TurnOutcome::Interrupted));
+                if !payloads.is_empty() {
+                    let _ = self.emit_all(id, payloads);
+                }
+                let _ = self.with_store(|s| s.retire_pending(id));
+                lock_recovering(&self.steer_next).remove(id);
+                lock_recovering(&self.stderr_ring).remove(id);
+                forget_live_settings(id);
+                return self.session(id);
+            }
+        };
+        entry.stopping.store(true, AtomicOrdering::SeqCst);
+        lock_recovering(&self.steer_next).remove(id);
+        let _ = self.hold_queue(id);
+        let _ = entry.driver.lock().await.shutdown().await;
+        // Take a bounded short lock on `entry.order` (500ms) so a responsive
+        // pump can finish its in-flight event cleanly; if wedged, force-settle
+        // anyway so the user is never stuck behind an unresponsive process.
+        let _order = tokio::time::timeout(Duration::from_millis(500), entry.order.lock()).await;
+        let removed = self.sessions.lock().await.remove(id).is_some();
+        if removed {
+            let mut payloads = Vec::new();
+            if let Ok(session) = self.session(id) {
+                if session.status.is_alive() {
+                    payloads.push(EventPayload::SessionStatusChanged {
+                        status: SessionStatus::Stopped,
+                        reason: Some("forced stop".into()),
+                    });
+                }
+            }
+            payloads.extend(self.open_turn_boundary_with(id, TurnOutcome::Interrupted));
+            if !payloads.is_empty() {
+                let _ = self.emit_all(id, payloads);
+            }
+            let _ = self.with_store(|s| s.retire_pending(id));
+        }
+        lock_recovering(&self.stderr_ring).remove(id);
+        forget_live_settings(id);
+        self.session(id)
+    }
+
     /// Watch the pump finish its backlog: the transcript's seq is the
     /// drain's own progress signal, so wait until it stops moving (the
     /// pump is quiet) or the generous bound passes - never a flat clock
@@ -3145,15 +3470,17 @@ impl Supervisor {
         if !dismiss {
             self.require_no_question(id)?;
         }
-        let per_prompt = entry.driver.lock().await.per_prompt_process();
-        if turn_open && (dismiss || per_prompt) {
-            if dismiss {
-                // A refusal must leave the question and draft in place.
-                if let slash::Verdict::Refuse(why) = self.slash_verdict(id, text, false)? {
-                    return Err(SupervisorError::Conflict(why));
-                }
-                self.harness_images(&entry, images).await?;
+        let (per_prompt, steers_mid_turn) = {
+            let driver = entry.driver.lock().await;
+            (driver.per_prompt_process(), driver.steers_mid_turn())
+        };
+        if turn_open && (dismiss || per_prompt || !steers_mid_turn) {
+            // Validate slash commands and image support before interrupting
+            // the running turn so a refusal leaves the active turn intact.
+            if let slash::Verdict::Refuse(why) = self.slash_verdict(id, text, false)? {
+                return Err(SupervisorError::Conflict(why));
             }
+            self.harness_images(&entry, images).await?;
             let (delivered, receiver) = if dismiss {
                 let (tx, rx) = oneshot::channel();
                 (Some(tx), Some(rx))
@@ -3578,6 +3905,7 @@ impl Supervisor {
                 name,
                 input,
                 tool_use_id,
+                parent_call_id,
             } => {
                 let turn = self.current_turn(id);
                 self.emit_all(
@@ -3587,6 +3915,7 @@ impl Supervisor {
                         name,
                         input,
                         call_id: call_id_of(tool_use_id),
+                        parent_call_id: parent_call_id.and_then(call_id_of),
                     }],
                 )?;
             }
@@ -3596,6 +3925,7 @@ impl Supervisor {
                 text,
                 is_error,
                 images,
+                parent_call_id,
             } => {
                 let turn = self.current_turn(id);
                 // A screenshot's bytes go to the blob store; the event
@@ -3610,6 +3940,7 @@ impl Supervisor {
                         is_error,
                         images,
                         call_id: call_id_of(tool_use_id),
+                        parent_call_id: parent_call_id.and_then(call_id_of),
                     }],
                 )?;
             }
@@ -3695,8 +4026,8 @@ impl Supervisor {
                 if failed && !steering {
                     payloads.extend(self.hold_payload(id));
                 }
-                self.capture_post_turn_snapshot(id, turn).await;
                 self.emit_all(id, payloads)?;
+                self.spawn_post_turn_snapshot(*id, turn);
             }
             DriverEvent::ContextUsed { used, window } => {
                 self.emit_all(id, vec![EventPayload::ContextUsed { used, window }])?;
@@ -3877,16 +4208,32 @@ impl Supervisor {
 
     // ---- per-turn shadow snapshots and local chat fork ----
 
+    fn repo_snapshot_lock(&self, repo_root: &std::path::Path) -> Arc<AsyncMutex<()>> {
+        let canonical =
+            std::fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+        let mut locks = lock_recovering(&self.repo_snapshot_locks);
+        Arc::clone(
+            locks
+                .entry(canonical)
+                .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
+        )
+    }
+
     /// Best-effort pre-turn shadow tree capture for chats bound to an explicit
     /// git workspace. Project-less chats (home directory) are skipped so we
-    /// never snapshot an entire user profile. Failures are logged and never
-    /// fail the turn.
+    /// never snapshot an entire user profile. Non-git workspaces short-circuit
+    /// without spawning `git`. Failures are logged and never fail the turn.
     async fn capture_pre_turn_snapshot(&self, id: &SessionId, turn: u64, turn_start_seq: u64) {
         let workspace =
             self.with_store(|s| s.session(id).ok().and_then(|sess| sess.workspace.clone()));
         let Some(workspace) = workspace else {
             return;
         };
+        let Some(place) = crate::git_place::place(&workspace) else {
+            return;
+        };
+        let repo_lock = self.repo_snapshot_lock(&place.root);
+        let _repo_guard = repo_lock.lock().await;
         let chat_key = id.to_string();
         let turn_key = format!("{turn}-pre");
         match tokio::time::timeout(
@@ -3924,6 +4271,26 @@ impl Supervisor {
         }
     }
 
+    /// Spawn a background post-turn shadow snapshot so `pump_one` and
+    /// `entry.order` are never blocked up to 5 seconds waiting on `git`.
+    /// Serialized per canonical repository via `repo_snapshot_lock`.
+    fn spawn_post_turn_snapshot(&self, id: SessionId, turn: u64) {
+        let Some(supervisor) = self.this.upgrade() else {
+            return;
+        };
+        let has_pending = self.with_store(|s| {
+            s.turn_snapshot(&id, turn)
+                .ok()
+                .is_some_and(|snap| snap.post_turn_tree_sha.is_none())
+        });
+        if !has_pending {
+            return;
+        }
+        tokio::spawn(async move {
+            supervisor.capture_post_turn_snapshot(&id, turn).await;
+        });
+    }
+
     /// Best-effort post-turn shadow tree capture when a pre-turn snapshot was
     /// recorded for `(id, turn)` and has not been finalized yet.
     async fn capture_post_turn_snapshot(&self, id: &SessionId, turn: u64) {
@@ -3936,6 +4303,8 @@ impl Supervisor {
         let Some(repo_root) = repo_root else {
             return;
         };
+        let repo_lock = self.repo_snapshot_lock(&repo_root);
+        let _repo_guard = repo_lock.lock().await;
         let chat_key = id.to_string();
         let turn_key = format!("{turn}-post");
         match tokio::time::timeout(
@@ -4036,6 +4405,51 @@ impl Supervisor {
             ));
         }
         let snapshot = self.turn_snapshot(id, turn)?;
+        let canonical_repo = std::fs::canonicalize(&snapshot.repo_root)
+            .unwrap_or_else(|_| snapshot.repo_root.clone());
+        // Wait for any in-flight background post-turn snapshot on this repo so
+        // `post_turn_tree_sha` is fresh before checking dirty conflicts.
+        let repo_lock = self.repo_snapshot_lock(&canonical_repo);
+        let _repo_snap_guard = repo_lock.lock().await;
+        let snapshot = self.turn_snapshot(id, turn)?;
+        let _reverting_repo = {
+            let mut active = lock_recovering(reverting_repos());
+            if !active.insert(canonical_repo.clone()) {
+                return Err(SupervisorError::Conflict(
+                    "another revert is already modifying this repository".into(),
+                ));
+            }
+            RevertingRepo(canonical_repo.clone())
+        };
+        if !force {
+            let shared_busy = self.with_store(|store| {
+                store.sessions().into_iter().any(|other| {
+                    if other.id == *id || !store.executes_here(other) {
+                        return false;
+                    }
+                    if !matches!(
+                        other.status,
+                        SessionStatus::Working | SessionStatus::Waiting
+                    ) {
+                        return false;
+                    }
+                    let Some(ws) = other.workspace.as_ref() else {
+                        return false;
+                    };
+                    let other_repo = crate::git_place::place(ws)
+                        .map(|p| p.root)
+                        .unwrap_or_else(|| ws.clone());
+                    let other_canon = std::fs::canonicalize(&other_repo).unwrap_or(other_repo);
+                    other_canon == canonical_repo
+                })
+            });
+            if shared_busy {
+                return Err(SupervisorError::Conflict(
+                    "another active chat is running in this repository - wait for it to finish or pass force=true to revert anyway"
+                        .into(),
+                ));
+            }
+        }
         let outcome = match crate::snapshots::restore_snapshot(
             &snapshot.repo_root,
             &snapshot.pre_turn_tree_sha,

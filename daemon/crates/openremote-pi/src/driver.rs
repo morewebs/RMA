@@ -801,6 +801,7 @@ impl Run {
                 // Pi's `args` are the call's input; a frame without them is
                 // passed whole, as it always was.
                 input: frame.get("args").cloned().unwrap_or_else(|| frame.clone()),
+                parent_call_id: None,
             }],
             "tool_execution_end" => {
                 let result = frame.get("result");
@@ -821,6 +822,7 @@ impl Run {
                     text,
                     is_error: frame.get("isError") == Some(&json!(true)),
                     images: openremote_harness::anthropic_wire::content_images(blocks),
+                    parent_call_id: None,
                 }]
             }
             "extension_ui_request" => {

@@ -85,6 +85,8 @@ pub enum DriverEvent {
         tool_use_id: String,
         name: String,
         input: Value,
+        /// Parent tool call id when emitted by a native subagent.
+        parent_call_id: Option<String>,
     },
     ToolResult {
         tool_use_id: String,
@@ -94,6 +96,8 @@ pub enum DriverEvent {
         /// Pictures in the result (an MCP tool's image content, like a
         /// browser screenshot), as the wire carried them.
         images: Vec<crate::Image>,
+        /// Parent tool call id when emitted by a native subagent.
+        parent_call_id: Option<String>,
     },
     ApprovalRequested {
         approval: ApprovalRequest,

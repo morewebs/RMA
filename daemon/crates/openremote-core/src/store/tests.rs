@@ -2120,3 +2120,45 @@ fn trust_policy_and_guarded_tombstones_enforce_consent_and_monotonic_timestamps(
     assert!(reopened.session(&pid).is_ok());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn pure_streaming_deltas_coalesce_state_writes_and_survive_crash_reopen() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let s = session();
+    let sid = s.id;
+    store
+        .append_batch(sid, vec![EventPayload::SessionCreated { session: s }])
+        .unwrap();
+
+    let state_path = dir.join("state.json");
+    let before = fs::read_to_string(&state_path).unwrap();
+
+    // Small pure-delta batches append to `events.jsonl` without rewriting `state.json`.
+    for i in 0..5 {
+        store
+            .append_batch(
+                sid,
+                vec![EventPayload::MessageDelta {
+                    turn: 0,
+                    text: format!("chunk-{i} "),
+                }],
+            )
+            .unwrap();
+    }
+    let after_small = fs::read_to_string(&state_path).unwrap();
+    assert_eq!(
+        before, after_small,
+        "small streaming delta batches should skip whole-file state.json rewrite"
+    );
+    assert_eq!(store.next_seq(&sid), 6);
+
+    // Simulating a crash reopen before any non-delta event: `heal_logs` catches
+    // up all 5 deltas from `events.jsonl` cleanly.
+    drop(store);
+    let reopened = Store::open(dir.clone()).unwrap();
+    assert_eq!(reopened.next_seq(&sid), 6);
+    let events = reopened.events_after(&sid, None).unwrap();
+    assert_eq!(events.len(), 6);
+    let _ = fs::remove_dir_all(&dir);
+}

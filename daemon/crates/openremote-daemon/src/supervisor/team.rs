@@ -1084,6 +1084,27 @@ impl Supervisor {
         Ok(session)
     }
 
+    /// Force-stop an unresponsive chat immediately (and its running workers
+    /// when `stop_with_lead` is enabled), bypassing graceful drain waits.
+    pub async fn force_stop(&self, id: &SessionId) -> Result<Session, SupervisorError> {
+        let working = self
+            .session(id)
+            .map(|s| matches!(s.status, SessionStatus::Working | SessionStatus::Waiting))
+            .unwrap_or(false);
+        let turn = self.current_turn(id);
+        let session = self.force_stop_only(id).await?;
+        if working {
+            self.team_turn_ended(id, End::Stopped { turn }).await;
+        }
+        if self.team_settings().stop_with_lead {
+            let tree = Tree::new(self.sessions());
+            for child in tree.descendants(id) {
+                let _ = self.force_stop_only(&child.id).await;
+            }
+        }
+        Ok(session)
+    }
+
     /// Stop a chat and everything under it that runs. `include_self` false
     /// leaves the chat itself alone (it is already stopped). Returns how
     /// many were running.
@@ -1150,9 +1171,9 @@ impl Supervisor {
     }
 
     /// A worker's turn ended: its report goes to the chat that started it.
-    /// A finished, interrupted or stopped turn is a report that can wake an
-    /// idle lead; a failure only answers a wait that is running - the user
-    /// sees it in the worker's own chat, and nothing is retried for them.
+    /// Finished, interrupted, stopped, and failed turns can all wake an idle
+    /// lead so failures never stall a waiting workflow silently; failure
+    /// reports carry explicit guidance not to blindly loop-retry.
     pub(super) async fn team_turn_ended(&self, id: &SessionId, end: End) {
         let Ok(worker) = self.session(id) else { return };
         let Some(parent) = worker.parent.as_ref() else {
@@ -1161,18 +1182,22 @@ impl Supervisor {
         let turn = match &end {
             End::Turn { turn, .. } | End::Died { turn, .. } | End::Stopped { turn } => *turn,
         };
-        let (word, reason, queueable) = match &end {
+        let (word, reason, failed) = match &end {
             End::Turn {
                 coarse: TurnOutcome::Completed,
                 ..
-            } => ("finished its turn".to_string(), None, true),
+            } => ("finished its turn".to_string(), None, false),
             End::Turn {
                 coarse: TurnOutcome::Interrupted,
                 ..
-            } => ("was interrupted before it finished".to_string(), None, true),
-            End::Turn { reason, .. } => ("failed".to_string(), reason.clone(), false),
-            End::Died { reason, .. } => ("failed".to_string(), Some(reason.clone()), false),
-            End::Stopped { .. } => ("was stopped before it finished".to_string(), None, true),
+            } => (
+                "was interrupted before it finished".to_string(),
+                None,
+                false,
+            ),
+            End::Turn { reason, .. } => ("failed".to_string(), reason.clone(), true),
+            End::Died { reason, .. } => ("failed".to_string(), Some(reason.clone()), true),
+            End::Stopped { .. } => ("was stopped before it finished".to_string(), None, false),
         };
         let last = self.last_assistant_text(id, turn);
         let mut head = format!(
@@ -1185,6 +1210,9 @@ impl Supervisor {
             head.push_str(&format!(" - {}", one_line(&reason, 300)));
         }
         head.push('.');
+        if failed {
+            head.push_str(" Investigate the failure or ask the user rather than blindly retrying.");
+        }
         let body = last
             .as_deref()
             .map(str::trim)
@@ -1198,7 +1226,7 @@ impl Supervisor {
                 from: *id,
                 title: name_of(&worker),
                 text: excerpt(&format!("{head}\n\n{body}"), REPORT_EXCERPT),
-                queueable,
+                queueable: true,
             },
         )
         .await;

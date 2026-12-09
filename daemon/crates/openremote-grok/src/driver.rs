@@ -513,7 +513,11 @@ async fn read_prompt(
                     return;
                 }
             }
-            wire::Frame::Assistant { content, .. } => {
+            wire::Frame::Assistant {
+                content,
+                parent_tool_use_id,
+                ..
+            } => {
                 for text in wire::block_texts(&content) {
                     if tx.send(DriverEvent::AssistantText { text }).await.is_err() {
                         return;
@@ -536,6 +540,7 @@ async fn read_prompt(
                             tool_use_id,
                             name,
                             input,
+                            parent_call_id: parent_tool_use_id.clone(),
                         })
                         .await
                         .is_err()
@@ -544,7 +549,10 @@ async fn read_prompt(
                     }
                 }
             }
-            wire::Frame::UserToolResults { content } => {
+            wire::Frame::UserToolResults {
+                content,
+                parent_tool_use_id,
+            } => {
                 for block in wire::tool_result_blocks(&content) {
                     // A result whose call this process never reported keeps
                     // an empty name rather than a guessed one: a file edit
@@ -561,6 +569,7 @@ async fn read_prompt(
                             text: block.text,
                             is_error: block.is_error,
                             images: block.images,
+                            parent_call_id: parent_tool_use_id.clone(),
                         })
                         .await
                         .is_err()

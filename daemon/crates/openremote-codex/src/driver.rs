@@ -624,6 +624,7 @@ fn mcp_tool_result(item: &Value) -> DriverEvent {
         },
         is_error: failed || flagged || error.is_some(),
         images: openremote_harness::anthropic_wire::content_images(content),
+        parent_call_id: None,
     }
 }
 
@@ -1584,6 +1585,7 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
                         .to_string(),
                     name: "commandExecution".into(),
                     input: item.clone(),
+                    parent_call_id: None,
                 }),
                 // A call to one of the chat's MCP servers (OpenRemote's
                 // read-a-chat, agent-team and browser tools among them):
@@ -1597,6 +1599,7 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
                         .to_string(),
                     name: mcp_tool_name(item),
                     input: item.get("arguments").cloned().unwrap_or(Value::Null),
+                    parent_call_id: None,
                 }),
                 // Codex's own reasoning item, on models that emit them -
                 // its words, surfaced dim, never mixed into the reply.
@@ -1634,6 +1637,7 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
                             .to_string(),
                         is_error: exit != 0,
                         images: Vec::new(),
+                        parent_call_id: None,
                     })
                 }
                 "mcpToolCall" => Some(mcp_tool_result(item)),
@@ -1656,6 +1660,7 @@ fn file_change_notification(method: &str, item: &Value) -> Option<DriverEvent> {
             tool_use_id,
             name: "fileChange".into(),
             input: item.clone(),
+            parent_call_id: None,
         }),
         "item/completed" => Some(DriverEvent::ToolResult {
             tool_use_id,
@@ -1663,6 +1668,7 @@ fn file_change_notification(method: &str, item: &Value) -> Option<DriverEvent> {
             text: item.to_string(),
             is_error: item.get("status").and_then(Value::as_str) != Some("completed"),
             images: Vec::new(),
+            parent_call_id: None,
         }),
         _ => None,
     }
@@ -1811,6 +1817,7 @@ mod tests {
             name,
             input,
             tool_use_id,
+            ..
         } = started
         else {
             panic!("file changes need a tool start");
@@ -1855,6 +1862,7 @@ mod tests {
             text,
             is_error,
             images,
+            ..
         } = mcp_tool_result(&item)
         else {
             panic!("a tool result");

@@ -813,8 +813,8 @@ impl GithubState {
     }
 }
 
-/// Local-console Axum router exposing `/github/*` routes. Never mount on
-/// `PEER_ROUTES`.
+/// Axum router exposing `/github/*` routes (mounted locally and on
+/// `peer_router` under `PEER_ROUTES` `Tier::Machine`).
 pub fn router(state: GithubState) -> Router {
     Router::new()
         .route("/github/issues", get(handle_list_issues))

@@ -749,6 +749,7 @@ impl SessionStreamState {
                 tool_use_id: tool_use_id.clone(),
                 name: name.clone(),
                 input: extract_tool_input(update),
+                parent_call_id: None,
             });
         }
 
@@ -760,6 +761,7 @@ impl SessionStreamState {
                 text,
                 is_error: status == Some("failed"),
                 images,
+                parent_call_id: None,
             });
             if !tool_use_id.is_empty() {
                 self.tool_names.remove(&tool_use_id);
@@ -1061,7 +1063,7 @@ mod tests {
         );
         assert!(matches!(
             evs.as_slice(),
-            [DriverEvent::ToolStarted { tool_use_id, name, input }]
+            [DriverEvent::ToolStarted { tool_use_id, name, input, .. }]
                 if tool_use_id == "tc-1"
                     && name == "Run cargo test"
                     && input["command"] == "cargo test"
@@ -1085,7 +1087,7 @@ mod tests {
         );
         assert!(matches!(
             evs.as_slice(),
-            [DriverEvent::ToolResult { tool_use_id, name, text, is_error: false, images }]
+            [DriverEvent::ToolResult { tool_use_id, name, text, is_error: false, images, .. }]
                 if tool_use_id == "tc-1"
                     && name == "Run cargo test"
                     && text == "ok 4 passed"

@@ -716,6 +716,7 @@ fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
             tool_use_id: tool_id(properties),
             name: tool_name(properties),
             input: properties.get("input").cloned().unwrap_or(Value::Null),
+            parent_call_id: None,
         }],
         "session.next.tool.success"
         | "session.next.tool.failed"
@@ -728,6 +729,7 @@ fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
                 text: tool_text(properties),
                 is_error: failed,
                 images: Vec::new(),
+                parent_call_id: None,
             }]
         }
         "session.reasoning.delta" => properties

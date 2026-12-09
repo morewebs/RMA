@@ -1,8 +1,8 @@
 //! The team tools agents get through OpenRemote's MCP server (`agents_*`):
 //! what each is called and takes, which only read (those never ask the
-//! user), and the routes the chat's MCP server and this device's console
-//! use. None of the routes answers the user's other devices: a team's tools
-//! run where its lead runs.
+//! user), and the routes the chat's MCP server and console use. Team MCP tool
+//! execution routes stay local-only; settings and stop routes exposed to
+//! peers are governed by `PEER_ROUTES` (`docs/cloud-trust-model.md`).
 
 use std::sync::Arc;
 

@@ -695,6 +695,13 @@ fn event_from(value: &Value) -> Result<DriverEvent, String> {
             tool_use_id: text("tool_use_id"),
             name: text("name"),
             input: value.get("input").cloned().unwrap_or(Value::Null),
+            parent_call_id: value
+                .get("parent_call_id")
+                .or_else(|| value.get("parent_tool_use_id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from),
         },
         "tool_result" => DriverEvent::ToolResult {
             tool_use_id: text("tool_use_id"),
@@ -706,6 +713,13 @@ fn event_from(value: &Value) -> Result<DriverEvent, String> {
                 .unwrap_or(false),
             // The plugin contract's tool result carries words alone.
             images: Vec::new(),
+            parent_call_id: value
+                .get("parent_call_id")
+                .or_else(|| value.get("parent_tool_use_id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from),
         },
         "approval_requested" => DriverEvent::ApprovalRequested {
             approval: ApprovalRequest {
@@ -809,6 +823,7 @@ mod tests {
             tool_use_id,
             name,
             input,
+            ..
         } = parse_event(
             r#"{"type":"tool_started","tool_use_id":"t1","name":"write_file","input":{"path":"a"}}"#,
         )

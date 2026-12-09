@@ -44,7 +44,7 @@ pub struct App {
     /// Local-only OpenRemote Bots backend state (store, secret store, webhooks).
     pub bots: crate::bots::BotsState,
     /// Idle session sleep/wake lifecycle tracker.
-    pub lifecycle: StdMutex<crate::lifecycle::LifecycleTracker>,
+    pub lifecycle: Arc<StdMutex<crate::lifecycle::LifecycleTracker>>,
     /// Local-only zero-knowledge push subscription store and trigger policy.
     pub push: crate::push::PushState,
     /// Local-only GitHub CLI (`gh`) adapter for issues, PRs, and CI checks.
@@ -210,7 +210,8 @@ impl App {
             Arc::downgrade(&supervisor),
         );
         let bots = crate::bots::BotsState::new(&options.data_dir);
-        let lifecycle = StdMutex::new(crate::lifecycle::LifecycleTracker::default());
+        let lifecycle = Arc::new(StdMutex::new(crate::lifecycle::LifecycleTracker::default()));
+        supervisor.set_lifecycle(Arc::clone(&lifecycle));
         let push = crate::push::PushState::new(&options.data_dir);
         let github = crate::github::GithubState::default();
         let home_dir = std::env::var_os("USERPROFILE")
@@ -395,22 +396,26 @@ pub fn event_stream(
             }
         }
         // Live phase.
+        enum LiveEvent {
+            ForSession(Box<openremote_core::Event>),
+            OtherSession,
+            Lagged,
+            Closed,
+        }
         loop {
             let keep_alive = async {
                 tokio::time::sleep(Duration::from_secs(15)).await;
             };
             let incoming = async {
                 match live.recv().await {
-                    Ok(raw) => {
-                        if let Ok(event) = serde_json::from_str::<openremote_core::Event>(&raw) {
-                            if event.session_id == session_id {
-                                return Some(event);
-                            }
+                    Ok(raw) => match serde_json::from_str::<openremote_core::Event>(&raw) {
+                        Ok(event) if event.session_id == session_id => {
+                            LiveEvent::ForSession(Box::new(event))
                         }
-                        None
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
-                    Err(_) => None,
+                        _ => LiveEvent::OtherSession,
+                    },
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => LiveEvent::Lagged,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => LiveEvent::Closed,
                 }
             };
             tokio::select! {
@@ -422,7 +427,7 @@ pub fn event_stream(
                 }
                 event = incoming => {
                     match event {
-                        Some(event) => {
+                        LiveEvent::ForSession(event) => {
                             if last.is_none_or(|l| event.seq > l) {
                                 last = Some(event.seq);
                                 if tx.send(sse_frame(&event)).await.is_err() {
@@ -430,9 +435,13 @@ pub fn event_stream(
                                 }
                             }
                         }
-                        None => {
-                            // A lag or a foreign session's event: catch up
-                            // from the store so nothing is missed.
+                        LiveEvent::OtherSession => {
+                            // Broadcast belongs to a different chat; ignore without
+                            // touching the store or reading this chat's log.
+                        }
+                        LiveEvent::Lagged => {
+                            // The broadcast ring dropped frames: catch up from the
+                            // store so nothing for this session is missed.
                             let missed = {
                                 let store = crate::supervisor::lock_recovering(&app.store);
                                 store
@@ -448,6 +457,7 @@ pub fn event_stream(
                                 }
                             }
                         }
+                        LiveEvent::Closed => return,
                     }
                 }
             }
@@ -459,6 +469,73 @@ pub fn event_stream(
 fn sse_frame(event: &openremote_core::Event) -> Vec<u8> {
     let json = serde_json::to_string(event).unwrap_or_default();
     format!("id: {}\ndata: {}\n\n", event.seq, json).into_bytes()
+}
+
+/// Workspace-level SSE revision stream (`GET /stream`): emits coalesced
+/// `{ "rev": <u64> }` invalidation frames whenever structural state changes
+/// (sessions, decisions, queues, projects, rules, machines) so desktop and
+/// mobile consoles can back off high-frequency REST polling while reacting in
+/// milliseconds.
+pub fn workspace_stream(
+    app: Arc<App>,
+) -> impl Stream<Item = Result<Vec<u8>, std::convert::Infallible>> + Send + 'static {
+    let (tx, rx) = mpsc::channel::<Vec<u8>>(32);
+    tokio::spawn(async move {
+        let mut live = app.supervisor.subscribe_workspace();
+        let mut sent_rev = app.supervisor.workspace_rev();
+        if tx
+            .send(format!("id: {sent_rev}\ndata: {{\"rev\":{sent_rev}}}\n\n").into_bytes())
+            .await
+            .is_err()
+        {
+            return;
+        }
+        loop {
+            let keep_alive = tokio::time::sleep(Duration::from_secs(15));
+            tokio::select! {
+                biased;
+                _ = keep_alive => {
+                    if tx.send(b": keep-alive\n\n".to_vec()).await.is_err() {
+                        return;
+                    }
+                }
+                recv = live.recv() => {
+                    let mut next_rev = match recv {
+                        Ok(rev) => rev,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            app.supervisor.workspace_rev()
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                    };
+                    // Coalesce rapid bursts into a single revision tick.
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    while let Ok(more) = live.try_recv() {
+                        if more > next_rev {
+                            next_rev = more;
+                        }
+                    }
+                    let current = app.supervisor.workspace_rev();
+                    if current > next_rev {
+                        next_rev = current;
+                    }
+                    if next_rev > sent_rev {
+                        sent_rev = next_rev;
+                        if tx
+                            .send(
+                                format!("id: {sent_rev}\ndata: {{\"rev\":{sent_rev}}}\n\n")
+                                    .into_bytes(),
+                            )
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    });
+    tokio_stream_from_channel(rx)
 }
 
 fn tokio_stream_from_channel(
@@ -573,5 +650,114 @@ mod tests {
         drop(store);
         drop(app);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn event_stream_ignores_foreign_session_broadcasts_and_delivers_target_events() {
+        use futures_util::StreamExt;
+
+        let dir = std::env::temp_dir().join(format!("or-app-sse-{}", uuid::Uuid::new_v4()));
+        let app = App::new(AppOptions {
+            token: "test-token".into(),
+            data_dir: dir.clone(),
+            cloud: openremote_cloud::CloudConfig::from_env(),
+        })
+        .await;
+
+        let target_id = SessionId::new();
+        let foreign_id = SessionId::new();
+        {
+            let mut store = crate::supervisor::lock_recovering(&app.store);
+            for sid in [target_id, foreign_id] {
+                let session = openremote_core::Session {
+                    id: sid,
+                    harness: "claude".into(),
+                    app_account_id: None,
+                    workspace: None,
+                    status: openremote_core::SessionStatus::Idle,
+                    model: None,
+                    endpoint_id: None,
+                    effort: None,
+                    permission_mode: None,
+                    harness_session_ref: None,
+                    created_at: 1,
+                    updated_at: 1,
+                    last_error: None,
+                    next_turn: 0,
+                    fast: false,
+                    approved_tools: Vec::new(),
+                    executor: None,
+                    title: None,
+                    queue: Vec::new(),
+                    queue_paused: false,
+                    mentioned_chats: Vec::new(),
+                    parent: None,
+                    carry_transcript: None,
+                    bot_id: None,
+                };
+                store
+                    .append_batch(
+                        sid,
+                        vec![openremote_core::EventPayload::SessionCreated { session }],
+                    )
+                    .unwrap();
+            }
+        }
+
+        let mut stream = std::pin::pin!(event_stream(Arc::clone(&app), target_id, None));
+        let first = tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await
+            .expect("initial replay")
+            .expect("frame")
+            .unwrap();
+        assert!(
+            String::from_utf8(first)
+                .unwrap()
+                .contains("session.created")
+        );
+
+        // Publish a foreign-session event and then a target-session event.
+        let foreign_ev = {
+            let mut store = crate::supervisor::lock_recovering(&app.store);
+            store
+                .append_batch(
+                    foreign_id,
+                    vec![openremote_core::EventPayload::NoteAdded {
+                        text: "foreign-note".into(),
+                    }],
+                )
+                .unwrap()
+        };
+        for ev in &foreign_ev {
+            app.supervisor.announce(serde_json::to_string(ev).unwrap());
+        }
+
+        let target_ev = {
+            let mut store = crate::supervisor::lock_recovering(&app.store);
+            store
+                .append_batch(
+                    target_id,
+                    vec![openremote_core::EventPayload::NoteAdded {
+                        text: "target-note".into(),
+                    }],
+                )
+                .unwrap()
+        };
+        for ev in &target_ev {
+            app.supervisor.announce(serde_json::to_string(ev).unwrap());
+        }
+
+        let next = tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await
+            .expect("target note frame")
+            .expect("frame")
+            .unwrap();
+        let next_str = String::from_utf8(next).unwrap();
+        assert!(next_str.contains("target-note"), "got: {next_str}");
+        assert!(!next_str.contains("foreign-note"), "got: {next_str}");
+
+        let _ = stream;
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

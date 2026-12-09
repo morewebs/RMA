@@ -937,7 +937,11 @@ async fn read_stdout(
                     names: slash_commands,
                 })
             }
-            Frame::Assistant { content, .. } => {
+            Frame::Assistant {
+                content,
+                parent_tool_use_id,
+                ..
+            } => {
                 for text in frames::block_texts(&content) {
                     if tx.send(DriverEvent::AssistantText { text }).await.is_err() {
                         return;
@@ -958,6 +962,7 @@ async fn read_stdout(
                             tool_use_id,
                             name,
                             input,
+                            parent_call_id: parent_tool_use_id.clone(),
                         })
                         .await
                         .is_err()
@@ -967,7 +972,10 @@ async fn read_stdout(
                 }
                 continue;
             }
-            Frame::UserToolResults { content } => {
+            Frame::UserToolResults {
+                content,
+                parent_tool_use_id,
+            } => {
                 for block in frames::tool_result_blocks(&content) {
                     let name = names.get(&block.tool_use_id).cloned().unwrap_or_default();
                     if tx
@@ -977,6 +985,7 @@ async fn read_stdout(
                             text: block.text,
                             is_error: block.is_error,
                             images: block.images,
+                            parent_call_id: parent_tool_use_id.clone(),
                         })
                         .await
                         .is_err()

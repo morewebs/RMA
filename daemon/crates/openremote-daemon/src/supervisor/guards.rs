@@ -72,6 +72,25 @@ impl Drop for Reverting {
     }
 }
 
+/// Repositories currently undergoing a working-tree revert. Prevents two
+/// different chats pointing at the same git repository from restoring
+/// snapshots over each other concurrently.
+pub(super) fn reverting_repos() -> &'static StdMutex<std::collections::HashSet<std::path::PathBuf>>
+{
+    static REVERTING_REPOS: std::sync::OnceLock<
+        StdMutex<std::collections::HashSet<std::path::PathBuf>>,
+    > = std::sync::OnceLock::new();
+    REVERTING_REPOS.get_or_init(Default::default)
+}
+
+pub(super) struct RevertingRepo(pub(super) std::path::PathBuf);
+
+impl Drop for RevertingRepo {
+    fn drop(&mut self) {
+        lock_recovering(reverting_repos()).remove(&self.0);
+    }
+}
+
 /// Moving needs a quiet chat: a turn in flight would be cut off mid-work.
 /// `live` is whether the harness is up. A chat "starting" with its harness up
 /// is only waiting for its first message (claude, grok and agy name their

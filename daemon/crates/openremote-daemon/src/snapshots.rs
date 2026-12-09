@@ -7,9 +7,9 @@
 //! Tree objects are pinned under `refs/openremote/snapshots/<chat>/<turn>` so
 //! `git gc` retains them until [`prune_old_snapshots`] removes stale refs.
 //!
-//! Every HTTP route exposed by [`routes`] is local console-only and must not
-//! be added to `PEER_ROUTES`: snapshots and file reverts operate directly on
-//! this computer's working tree.
+//! HTTP routes exposed by [`routes`] operate on this computer's working tree
+//! and are peer-accessible only through the explicit `PEER_ROUTES` allowlist
+//! (`Tier::Chat`, documented in `docs/cloud-trust-model.md`).
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};

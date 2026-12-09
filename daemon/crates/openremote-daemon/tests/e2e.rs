@@ -1432,3 +1432,199 @@ async fn a_giant_line_is_dropped_and_the_turn_still_completes() {
         dump(&events)
     );
 }
+
+#[tokio::test]
+async fn receipts_wal_detects_payload_conflict_and_reports_diagnostics() {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    let ws = workspace(Some("plain"));
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({"request_id": "wal-create", "harness": "claude", "workspace": ws.path()})),
+    )
+    .await;
+    let id = created.body["id"].as_str().expect("session id").to_string();
+    until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["session.status_changed"],
+    )
+    .await;
+
+    let first = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "wal-prompt-1", "text": "hello"})),
+    )
+    .await;
+    assert_eq!(first.status, 200, "raw: {}", first.raw);
+    assert!(
+        daemon.data_dir().join("receipts.wal").exists(),
+        "fsynced receipt WAL must be written under data_dir"
+    );
+
+    // Same request_id with identical payload replays the completed receipt.
+    let replay = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "wal-prompt-1", "text": "hello"})),
+    )
+    .await;
+    assert_eq!(replay.status, 200, "raw: {}", replay.raw);
+    assert_eq!(replay.body["status"], "completed");
+
+    // Reusing the same request_id with different prompt text must return 409 Conflict.
+    let conflict = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "wal-prompt-1", "text": "different payload"})),
+    )
+    .await;
+    assert_eq!(conflict.status, 409, "raw: {}", conflict.raw);
+
+    let diag = call(&daemon, "GET", "/diagnostics", None).await;
+    assert_eq!(diag.status, 200, "raw: {}", diag.raw);
+    assert_eq!(diag.body["counts"]["uncertain_receipts"], 0);
+}
+
+#[tokio::test]
+async fn force_stop_immediately_settles_held_session_and_closes_turn() {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    let ws = workspace(Some("hold"));
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({"request_id": "fs-create", "harness": "claude", "workspace": ws.path()})),
+    )
+    .await;
+    let id = created.body["id"].as_str().expect("session id").to_string();
+    until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["session.status_changed"],
+    )
+    .await;
+
+    let prompt = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "fs-prompt", "text": "hold forever"})),
+    )
+    .await;
+    assert_eq!(prompt.status, 200, "raw: {}", prompt.raw);
+    until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["turn.started"],
+    )
+    .await;
+
+    let started = std::time::Instant::now();
+    let stopped = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/stop"),
+        Some(json!({"request_id": "fs-stop", "force": true})),
+    )
+    .await;
+    assert_eq!(stopped.status, 200, "raw: {}", stopped.raw);
+    assert_eq!(stopped.body["status"], "stopped");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "force stop must bypass the 10s drain wait; elapsed {:?}",
+        started.elapsed()
+    );
+
+    let events = until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["turn.completed", "session.status_changed"],
+    )
+    .await;
+    assert!(
+        events.iter().any(|(_, p)| kind(p) == "turn.completed"),
+        "force stop must close the open turn; events:\n{}",
+        dump(&events)
+    );
+}
+
+#[tokio::test]
+async fn workspace_stream_emits_initial_and_bumped_revisions() {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    let ws = workspace(Some("plain"));
+
+    let mut conn = tokio::net::TcpStream::connect(daemon.addr)
+        .await
+        .expect("connect");
+    let req = format!(
+        "GET /stream HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\n\r\n",
+        daemon.addr, daemon.token
+    );
+    tokio::io::AsyncWriteExt::write_all(&mut conn, req.as_bytes())
+        .await
+        .unwrap();
+
+    // Read the initial handshake SSE frame.
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let initial = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let n = tokio::io::AsyncReadExt::read(&mut conn, &mut tmp)
+                .await
+                .unwrap();
+            assert!(n > 0, "stream closed before initial rev");
+            buf.extend_from_slice(&tmp[..n]);
+            let text = String::from_utf8_lossy(&buf);
+            if let Some(pos) = text.find("\"rev\":") {
+                let tail = &text[pos + 6..];
+                let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(rev) = digits.parse::<u64>() {
+                    return rev;
+                }
+            }
+        }
+    })
+    .await
+    .expect("initial workspace rev frame");
+    assert!(initial >= 1);
+
+    // Mutate workspace state (create a chat) and confirm a higher rev arrives.
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({"request_id": "ws-create", "harness": "claude", "workspace": ws.path()})),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+
+    let bumped = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let n = tokio::io::AsyncReadExt::read(&mut conn, &mut tmp)
+                .await
+                .unwrap();
+            assert!(n > 0, "stream closed before bumped rev");
+            buf.extend_from_slice(&tmp[..n]);
+            let text = String::from_utf8_lossy(&buf);
+            let mut max_rev = 0u64;
+            for part in text.split("\"rev\":").skip(1) {
+                let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(r) = digits.parse::<u64>() {
+                    max_rev = max_rev.max(r);
+                }
+            }
+            if max_rev > initial {
+                return max_rev;
+            }
+        }
+    })
+    .await
+    .expect("bumped workspace rev frame");
+    assert!(bumped > initial);
+}

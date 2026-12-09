@@ -284,7 +284,7 @@ So a prompt that appears to be the user's approval may be an approval by any dev
 and a chat may run with approvals off before the user ever sees it. A future contributor deciding
 what is safe to forward should assume a peer can do all of the above; the allowlist keeps them from
 the rest of the daemon's API (`api_routes` plus the Global plugin sync routes,
-of which these 43 method and path pairs are peer rows), not from driving a
+of which these 128 method and path pairs are peer rows), not from driving a
 chat.
 
 ## What actually protects the user in Cloud mode

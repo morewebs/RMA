@@ -100,6 +100,30 @@ pub enum Carried {
     AlreadyThere,
 }
 
+/// Locate Claude Code's persisted `<id>.jsonl` transcript under `config`.
+/// Checks `folder`'s key directories first when provided, then falls back to
+/// the newest matching file across `<config>/projects/`.
+pub fn find(config: &Path, id: &str, folder: Option<&Path>) -> Option<PathBuf> {
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return None;
+    }
+    let projects = config.join("projects");
+    let name = format!("{id}.jsonl");
+    if let Some(folder) = folder {
+        for key in folder_keys(folder) {
+            let candidate = projects.join(&key).join(&name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    newest(&projects, &name)
+}
+
 /// Put conversation `id` where claude looks for it when it runs in
 /// `folder`: a copy of its newest file, in that folder's directory under
 /// `config`. The original stays where claude wrote it. Refused when the
@@ -319,6 +343,31 @@ mod tests {
         fs::remove_file(&target).unwrap();
         copy_new(&source, &target).unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "{\"ours\":1}\n");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn find_locates_conversation_by_folder_and_fallback() {
+        let root = std::env::temp_dir().join(format!(
+            "or-claude-find-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        let folder = root.join("proj-a");
+        fs::create_dir_all(&folder).unwrap();
+        let id = "11111111-2222-3333-4444-555555555555";
+        let key = folder_keys(&folder).into_iter().next().unwrap();
+        let proj_dir = root.join("projects").join(&key);
+        fs::create_dir_all(&proj_dir).unwrap();
+        let expected = proj_dir.join(format!("{id}.jsonl"));
+        fs::write(&expected, "{\"type\":\"user\"}\n").unwrap();
+
+        assert_eq!(find(&root, id, Some(&folder)), Some(expected.clone()));
+        assert_eq!(find(&root, id, None), Some(expected));
+        assert_eq!(find(&root, "../escape", Some(&folder)), None);
         let _ = fs::remove_dir_all(&root);
     }
 }

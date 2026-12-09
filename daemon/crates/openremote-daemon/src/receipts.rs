@@ -245,6 +245,51 @@ impl ReceiptStore {
         self.entries.get(request_id)
     }
 
+    /// Returns the receipt if present and not expired at `now_ms`.
+    pub fn get_active(&self, request_id: &str, now_ms: i64) -> Option<&ReceiptEntry> {
+        self.entries
+            .get(request_id)
+            .filter(|entry| !is_expired(entry, now_ms, self.policy.ttl_ms))
+    }
+
+    /// Records or advances a `Receipt` directly in the WAL with the same
+    /// progression semantics as legacy `Store::record_receipt`: an `Accepted`
+    /// entry may progress to `Completed`/`Failed`, while a terminal entry is
+    /// immutable (`Ok(false)`).
+    pub fn upsert_receipt(
+        &mut self,
+        receipt: Receipt,
+        kind: MutationKind,
+        now_ms: i64,
+    ) -> Result<bool, ReceiptError> {
+        validate_request_id(&receipt.request_id)?;
+        let mut created_at = now_ms;
+        let mut payload_hash = None;
+        let mut effective_kind = kind;
+        if let Some(existing) = self.entries.get(&receipt.request_id) {
+            if !is_expired(existing, now_ms, self.policy.ttl_ms) {
+                let progressable = existing.receipt.status == ReceiptStatus::Accepted
+                    && receipt.status != ReceiptStatus::Accepted;
+                if !progressable {
+                    return Ok(false);
+                }
+                created_at = existing.created_at;
+                payload_hash = existing.payload_hash.clone();
+                effective_kind = existing.kind;
+            }
+        }
+        let entry = ReceiptEntry {
+            receipt,
+            kind: effective_kind,
+            created_at,
+            payload_hash,
+        };
+        self.append_and_sync(&entry)?;
+        self.entries.insert(entry.receipt.request_id.clone(), entry);
+        self.maybe_compact(now_ms)?;
+        Ok(true)
+    }
+
     /// Returns receipts still in `ReceiptStatus::Accepted` (in-flight or
     /// interrupted across a daemon restart), sorted oldest-first.
     pub fn uncertain_entries(&self) -> Vec<&ReceiptEntry> {
@@ -786,5 +831,57 @@ mod tests {
         assert_eq!(reloaded.len(), 2);
         assert!(reloaded.get("no-nl").is_some());
         assert!(reloaded.get("second").is_some());
+    }
+
+    #[test]
+    fn upsert_receipt_progresses_accepted_and_locks_terminal_and_respects_ttl() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("receipts.wal");
+        let policy = ReceiptPolicy {
+            ttl_ms: 100,
+            max_entries: 64,
+            max_wal_bytes: 1024 * 1024,
+        };
+        let mut store = ReceiptStore::open(&path, policy).unwrap();
+        let accepted = Receipt {
+            request_id: "req-1".into(),
+            session_id: None,
+            status: ReceiptStatus::Accepted,
+            result: None,
+            error: None,
+            updated_at: 10,
+        };
+        assert!(
+            store
+                .upsert_receipt(accepted.clone(), MutationKind::Prompt, 10)
+                .unwrap()
+        );
+        assert!(
+            !store
+                .upsert_receipt(accepted, MutationKind::Prompt, 12)
+                .unwrap(),
+            "duplicate Accepted must not overwrite"
+        );
+        let completed = Receipt {
+            request_id: "req-1".into(),
+            session_id: None,
+            status: ReceiptStatus::Completed,
+            result: Some(json!({"ok": true})),
+            error: None,
+            updated_at: 20,
+        };
+        assert!(
+            store
+                .upsert_receipt(completed.clone(), MutationKind::Other, 20)
+                .unwrap()
+        );
+        assert!(
+            !store
+                .upsert_receipt(completed, MutationKind::Other, 25)
+                .unwrap(),
+            "terminal Completed receipt must be immutable"
+        );
+        assert!(store.get_active("req-1", 100).is_some());
+        assert!(store.get_active("req-1", 121).is_none());
     }
 }

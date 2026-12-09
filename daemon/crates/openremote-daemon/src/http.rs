@@ -90,14 +90,16 @@ pub fn router(app: Arc<App>) -> Router {
         // Where each chat's folder stands in git (its branch, and whether it
         // is a linked worktree): this device's console only.
         .merge(crate::git_place::routes())
-        // Per-turn shadow git snapshots, file revert, and local chat fork:
-        // this device's console only (never mounted on `peer_router`).
+        // Per-turn shadow git snapshots, file revert, and local chat fork
+        // (selected routes are also exposed on `peer_router` under `PEER_ROUTES`).
         .merge(crate::snapshots::routes())
-        // Idle-sleep wake and recovery preflight: this device's console only
-        // (never mounted on `peer_router`).
+        // Idle-sleep wake and recovery preflight (also on `peer_router` under `PEER_ROUTES`).
         .route("/sessions/{id}/wake", post(post_wake))
         .route("/sessions/{id}/recovery", get(get_recovery))
         .route("/sessions/{id}/history", get(get_session_history))
+        // Local workspace revision SSE stream so consoles react to changes
+        // immediately and back off full-list REST polling.
+        .route("/stream", get(workspace_stream))
         // The console reaches another device's API through this one.
         .route(
             "/devices/{id}/{*rest}",
@@ -110,8 +112,9 @@ pub fn router(app: Arc<App>) -> Router {
             crate::cloud_http::forward_remote,
         ))
         .with_state(Arc::clone(&app))
-        // Local-only console sub-routers (Bots, Push, GitHub CLI, Skills, and
-        // OpenAPI 3.1.0 specification): behind Bearer auth, never in `PEER_ROUTES`.
+        // Console sub-routers (Bots, Push, GitHub CLI, Skills, and OpenAPI):
+        // behind Bearer auth; peer-visible routes are governed by `PEER_ROUTES`
+        // (OpenAPI stays local-only).
         .merge(crate::bots::router(app.bots.clone()))
         .merge(crate::push::router(app.push.clone()))
         .merge(crate::github::router(app.github.clone()))
@@ -141,6 +144,9 @@ pub fn peer_router(app: Arc<App>) -> Router {
         .route("/sessions/{id}/wake", post(post_wake))
         .route("/sessions/{id}/recovery", get(get_recovery))
         .route("/sessions/{id}/history", get(get_session_history))
+        // Local workspace revision SSE stream so consoles react to changes
+        // immediately and back off full-list REST polling.
+        .route("/stream", get(workspace_stream))
         .merge(crate::team::routes())
         .merge(crate::plugin_runtime::routes::routes())
         .merge(crate::git_place::routes())
@@ -723,11 +729,28 @@ async fn post_workspace(
             None => return error(StatusCode::BAD_REQUEST, "bad project id"),
         },
     };
+    let payload_hash = crate::receipts::hash_payload(
+        format!(
+            "move_workspace:{}",
+            project
+                .as_ref()
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "none".into())
+        )
+        .as_bytes(),
+    );
     let sup = Arc::clone(&app.supervisor);
-    receipted(&app, body.request_id, &id, |sid| async move {
-        let session = sup.move_chat(&sid, project.as_ref()).await?;
-        Ok(serde_json::to_value(&session).unwrap_or(Value::Null))
-    })
+    receipted(
+        &app,
+        body.request_id,
+        &id,
+        crate::receipts::MutationKind::Other,
+        Some(payload_hash),
+        |sid| async move {
+            let session = sup.move_chat(&sid, project.as_ref()).await?;
+            Ok(serde_json::to_value(&session).unwrap_or(Value::Null))
+        },
+    )
     .await
 }
 
@@ -1114,39 +1137,32 @@ async fn receipted_plain<Fut>(app: &Arc<App>, request_id: String, run: Fut) -> R
 where
     Fut: std::future::Future<Output = Result<Value, PluginFailure>>,
 {
-    if let Some(receipt) = app.supervisor.receipt(&request_id) {
-        return receipt_response(&receipt);
+    if let Some(reply) = begin_receipt_or_reply(
+        app,
+        &request_id,
+        crate::receipts::MutationKind::Other,
+        None,
+        None,
+    ) {
+        return reply;
     }
-    app.supervisor.record_receipt(Receipt {
-        request_id: request_id.clone(),
-        session_id: None,
-        status: ReceiptStatus::Accepted,
-        result: None,
-        error: None,
-        updated_at: openremote_core::now_ms(),
-    });
     match run.await {
-        Ok(result) => {
-            let receipt = Receipt {
+        Ok(result) => match app
+            .supervisor
+            .complete_receipt(&request_id, Some(result.clone()))
+        {
+            Some(receipt) => receipt_response(&receipt),
+            None => receipt_response(&Receipt {
                 request_id,
                 session_id: None,
                 status: ReceiptStatus::Completed,
                 result: Some(result),
                 error: None,
                 updated_at: openremote_core::now_ms(),
-            };
-            app.supervisor.record_receipt(receipt.clone());
-            receipt_response(&receipt)
-        }
+            }),
+        },
         Err(failure) => {
-            app.supervisor.record_receipt(Receipt {
-                request_id,
-                session_id: None,
-                status: ReceiptStatus::Failed,
-                result: None,
-                error: Some(failure.1.clone()),
-                updated_at: openremote_core::now_ms(),
-            });
+            app.supervisor.fail_receipt(&request_id, failure.1.clone());
             error(failure.0, &failure.1)
         }
     }
@@ -1920,11 +1936,19 @@ async fn post_title(
     AxumPath(id): AxumPath<String>,
     Json(body): Json<TitleBody>,
 ) -> Response {
+    let payload_hash = crate::receipts::hash_payload(format!("rename:{}", body.title).as_bytes());
     let sup = Arc::clone(&app.supervisor);
-    receipted(&app, body.request_id, &id, |sid| async move {
-        let session = sup.rename(&sid, &body.title)?;
-        Ok(serde_json::to_value(&session).unwrap_or(Value::Null))
-    })
+    receipted(
+        &app,
+        body.request_id,
+        &id,
+        crate::receipts::MutationKind::Other,
+        Some(payload_hash),
+        |sid| async move {
+            let session = sup.rename(&sid, &body.title)?;
+            Ok(serde_json::to_value(&session).unwrap_or(Value::Null))
+        },
+    )
     .await
 }
 
@@ -2561,14 +2585,62 @@ async fn post_settings(
     }
 }
 
+fn begin_receipt_or_reply(
+    app: &App,
+    request_id: &str,
+    kind: crate::receipts::MutationKind,
+    session_id: Option<SessionId>,
+    payload_hash: Option<String>,
+) -> Option<Response> {
+    match app
+        .supervisor
+        .begin_receipt(request_id, kind, session_id, payload_hash)
+    {
+        Ok(crate::receipts::ReceiptOutcome::Recorded(_)) => None,
+        Ok(crate::receipts::ReceiptOutcome::Duplicate(entry)) => {
+            Some(receipt_response(&entry.receipt))
+        }
+        Ok(crate::receipts::ReceiptOutcome::Conflict { reason, .. }) => {
+            Some(error(StatusCode::CONFLICT, &reason))
+        }
+        Err(crate::receipts::ReceiptError::InvalidRequestId(why)) => Some(error(
+            StatusCode::BAD_REQUEST,
+            &format!("invalid request_id: {why}"),
+        )),
+        Err(err) => Some(error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string())),
+    }
+}
+
+fn hash_prompt_payload(
+    text: &str,
+    mentioned_chats: &[String],
+    images: &[crate::images::NewImage],
+    dismiss_questions: bool,
+) -> String {
+    let mut buf = Vec::with_capacity(text.len() + 64);
+    buf.extend_from_slice(&(text.len() as u64).to_le_bytes());
+    buf.extend_from_slice(text.as_bytes());
+    buf.push(u8::from(dismiss_questions));
+    buf.extend_from_slice(&(mentioned_chats.len() as u64).to_le_bytes());
+    for m in mentioned_chats {
+        buf.extend_from_slice(&(m.len() as u64).to_le_bytes());
+        buf.extend_from_slice(m.as_bytes());
+    }
+    buf.extend_from_slice(&(images.len() as u64).to_le_bytes());
+    for img in images {
+        buf.extend_from_slice(&(img.mime.len() as u64).to_le_bytes());
+        buf.extend_from_slice(img.mime.as_bytes());
+        buf.extend_from_slice(&(img.bytes.len() as u64).to_le_bytes());
+        buf.extend_from_slice(&img.bytes);
+    }
+    crate::receipts::hash_payload(&buf)
+}
+
 async fn post_prompt(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
     Json(body): Json<PromptBody>,
 ) -> Response {
-    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
-        return receipt_response(&receipt);
-    }
     let Some(session_id) = SessionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad session id");
     };
@@ -2580,19 +2652,28 @@ async fn post_prompt(
     if let Err(err) = app.supervisor.refuse_pictures(&session_id, &images) {
         return supervisor_error(err);
     }
-    let accepted = Receipt {
-        request_id: body.request_id.clone(),
-        session_id: Some(session_id),
-        status: ReceiptStatus::Accepted,
-        result: None,
-        error: None,
-        updated_at: openremote_core::now_ms(),
-    };
+    let payload_hash = hash_prompt_payload(
+        &body.text,
+        &body.mentioned_chats,
+        &images,
+        body.dismiss_questions,
+    );
+    // Atomically check dedup/conflict and fsync `Accepted` in `receipts.wal`.
     // Crash after this line, before the terminal write, leaves `accepted`
     // - surfaced to the console as unknown work, never resent.
-    app.supervisor.record_receipt(accepted);
+    if let Some(reply) = begin_receipt_or_reply(
+        &app,
+        &body.request_id,
+        crate::receipts::MutationKind::Prompt,
+        Some(session_id),
+        Some(payload_hash),
+    ) {
+        return reply;
+    }
     let pointed = mentioned(&body);
     if let Err(err) = app.supervisor.note_mentions(&session_id, &pointed) {
+        app.supervisor
+            .fail_receipt(&body.request_id, err.to_string());
         return supervisor_error(err);
     }
     match app
@@ -2601,76 +2682,70 @@ async fn post_prompt(
         .await
     {
         Ok(()) => {
-            let receipt = Receipt {
-                request_id: body.request_id,
-                session_id: Some(session_id),
-                status: ReceiptStatus::Completed,
-                result: Some(json!({"delivered": true})),
-                error: None,
-                updated_at: openremote_core::now_ms(),
-            };
-            app.supervisor.record_receipt(receipt.clone());
-            receipt_response(&receipt)
+            let result = json!({"delivered": true});
+            match app
+                .supervisor
+                .complete_receipt(&body.request_id, Some(result.clone()))
+            {
+                Some(receipt) => receipt_response(&receipt),
+                None => receipt_response(&Receipt {
+                    request_id: body.request_id,
+                    session_id: Some(session_id),
+                    status: ReceiptStatus::Completed,
+                    result: Some(result),
+                    error: None,
+                    updated_at: openremote_core::now_ms(),
+                }),
+            }
         }
         Err(err) => {
-            let receipt = Receipt {
-                request_id: body.request_id,
-                session_id: Some(session_id),
-                status: ReceiptStatus::Failed,
-                result: None,
-                error: Some(err.to_string()),
-                updated_at: openremote_core::now_ms(),
-            };
-            app.supervisor.record_receipt(receipt.clone());
+            app.supervisor
+                .fail_receipt(&body.request_id, err.to_string());
             supervisor_error(err)
         }
     }
 }
 
-/// The receipt flow every queue action shares: a replayed request answers
-/// from its receipt; a new one is recorded as accepted, run, and settled.
-async fn receipted<F, Fut>(app: &Arc<App>, request_id: String, id: &str, run: F) -> Response
+/// The receipt flow every queue/steer action shares: a replayed request answers
+/// from its receipt; a conflicting reuse returns 409; a new one is recorded as
+/// accepted in `receipts.wal`, run, and settled.
+async fn receipted<F, Fut>(
+    app: &Arc<App>,
+    request_id: String,
+    id: &str,
+    kind: crate::receipts::MutationKind,
+    payload_hash: Option<String>,
+    run: F,
+) -> Response
 where
     F: FnOnce(SessionId) -> Fut,
     Fut: std::future::Future<Output = Result<Value, crate::supervisor::SupervisorError>>,
 {
-    if let Some(receipt) = app.supervisor.receipt(&request_id) {
-        return receipt_response(&receipt);
-    }
     let Some(session_id) = SessionId::parse(id) else {
         return error(StatusCode::BAD_REQUEST, "bad session id");
     };
-    app.supervisor.record_receipt(Receipt {
-        request_id: request_id.clone(),
-        session_id: Some(session_id),
-        status: ReceiptStatus::Accepted,
-        result: None,
-        error: None,
-        updated_at: openremote_core::now_ms(),
-    });
+    if let Some(reply) =
+        begin_receipt_or_reply(app, &request_id, kind, Some(session_id), payload_hash)
+    {
+        return reply;
+    }
     match run(session_id).await {
-        Ok(result) => {
-            let receipt = Receipt {
+        Ok(result) => match app
+            .supervisor
+            .complete_receipt(&request_id, Some(result.clone()))
+        {
+            Some(receipt) => receipt_response(&receipt),
+            None => receipt_response(&Receipt {
                 request_id,
                 session_id: Some(session_id),
                 status: ReceiptStatus::Completed,
                 result: Some(result),
                 error: None,
                 updated_at: openremote_core::now_ms(),
-            };
-            app.supervisor.record_receipt(receipt.clone());
-            receipt_response(&receipt)
-        }
+            }),
+        },
         Err(err) => {
-            let receipt = Receipt {
-                request_id,
-                session_id: Some(session_id),
-                status: ReceiptStatus::Failed,
-                result: None,
-                error: Some(err.to_string()),
-                updated_at: openremote_core::now_ms(),
-            };
-            app.supervisor.record_receipt(receipt.clone());
+            app.supervisor.fail_receipt(&request_id, err.to_string());
             supervisor_error(err)
         }
     }
@@ -2682,9 +2757,6 @@ async fn post_queue(
     AxumPath(id): AxumPath<String>,
     Json(body): Json<PromptBody>,
 ) -> Response {
-    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
-        return receipt_response(&receipt);
-    }
     // The pictures are checked before anything is recorded.
     let images = match crate::images::decode(&body.attachments) {
         Ok(images) => images,
@@ -2693,13 +2765,26 @@ async fn post_queue(
     if let Some(err) = refused_pictures(&app, &id, &images) {
         return err;
     }
+    let payload_hash = hash_prompt_payload(
+        &body.text,
+        &body.mentioned_chats,
+        &images,
+        body.dismiss_questions,
+    );
     let sup = Arc::clone(&app.supervisor);
     let pointed = mentioned(&body);
-    receipted(&app, body.request_id, &id, |sid| async move {
-        sup.note_mentions(&sid, &pointed)?;
-        let session = sup.queue_add_with(&sid, &body.text, images).await?;
-        Ok(serde_json::to_value(&session).unwrap_or(Value::Null))
-    })
+    receipted(
+        &app,
+        body.request_id,
+        &id,
+        crate::receipts::MutationKind::Other,
+        Some(payload_hash),
+        |sid| async move {
+            sup.note_mentions(&sid, &pointed)?;
+            let session = sup.queue_add_with(&sid, &body.text, images).await?;
+            Ok(serde_json::to_value(&session).unwrap_or(Value::Null))
+        },
+    )
     .await
 }
 
@@ -2708,11 +2793,19 @@ async fn post_queue_remove(
     AxumPath((id, item)): AxumPath<(String, String)>,
     Json(body): Json<RequestBody>,
 ) -> Response {
+    let payload_hash = crate::receipts::hash_payload(format!("queue_remove:{item}").as_bytes());
     let sup = Arc::clone(&app.supervisor);
-    receipted(&app, body.request_id, &id, |sid| async move {
-        let session = sup.queue_remove(&sid, &item).await?;
-        Ok(serde_json::to_value(&session).unwrap_or(Value::Null))
-    })
+    receipted(
+        &app,
+        body.request_id,
+        &id,
+        crate::receipts::MutationKind::Other,
+        Some(payload_hash),
+        |sid| async move {
+            let session = sup.queue_remove(&sid, &item).await?;
+            Ok(serde_json::to_value(&session).unwrap_or(Value::Null))
+        },
+    )
     .await
 }
 
@@ -2721,11 +2814,19 @@ async fn post_queue_steer(
     AxumPath((id, item)): AxumPath<(String, String)>,
     Json(body): Json<RequestBody>,
 ) -> Response {
+    let payload_hash = crate::receipts::hash_payload(format!("queue_steer:{item}").as_bytes());
     let sup = Arc::clone(&app.supervisor);
-    receipted(&app, body.request_id, &id, |sid| async move {
-        sup.queue_steer(&sid, &item).await?;
-        Ok(json!({"steered": true}))
-    })
+    receipted(
+        &app,
+        body.request_id,
+        &id,
+        crate::receipts::MutationKind::Steer,
+        Some(payload_hash),
+        |sid| async move {
+            sup.queue_steer(&sid, &item).await?;
+            Ok(json!({"steered": true}))
+        },
+    )
     .await
 }
 
@@ -2734,11 +2835,19 @@ async fn post_queue_resume(
     AxumPath(id): AxumPath<String>,
     Json(body): Json<RequestBody>,
 ) -> Response {
+    let payload_hash = crate::receipts::hash_payload(b"queue_resume");
     let sup = Arc::clone(&app.supervisor);
-    receipted(&app, body.request_id, &id, |sid| async move {
-        let session = sup.queue_resume(&sid).await?;
-        Ok(serde_json::to_value(&session).unwrap_or(Value::Null))
-    })
+    receipted(
+        &app,
+        body.request_id,
+        &id,
+        crate::receipts::MutationKind::Other,
+        Some(payload_hash),
+        |sid| async move {
+            let session = sup.queue_resume(&sid).await?;
+            Ok(serde_json::to_value(&session).unwrap_or(Value::Null))
+        },
+    )
     .await
 }
 
@@ -2749,9 +2858,6 @@ async fn post_steer(
     AxumPath(id): AxumPath<String>,
     Json(body): Json<PromptBody>,
 ) -> Response {
-    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
-        return receipt_response(&receipt);
-    }
     // The pictures are checked before anything is recorded.
     let images = match crate::images::decode(&body.attachments) {
         Ok(images) => images,
@@ -2760,14 +2866,27 @@ async fn post_steer(
     if let Some(err) = refused_pictures(&app, &id, &images) {
         return err;
     }
+    let payload_hash = hash_prompt_payload(
+        &body.text,
+        &body.mentioned_chats,
+        &images,
+        body.dismiss_questions,
+    );
     let sup = Arc::clone(&app.supervisor);
     let pointed = mentioned(&body);
-    receipted(&app, body.request_id, &id, |sid| async move {
-        sup.note_mentions(&sid, &pointed)?;
-        sup.steer_with(&sid, &body.text, images, body.dismiss_questions)
-            .await?;
-        Ok(json!({"steered": true}))
-    })
+    receipted(
+        &app,
+        body.request_id,
+        &id,
+        crate::receipts::MutationKind::Steer,
+        Some(payload_hash),
+        |sid| async move {
+            sup.note_mentions(&sid, &pointed)?;
+            sup.steer_with(&sid, &body.text, images, body.dismiss_questions)
+                .await?;
+            Ok(json!({"steered": true}))
+        },
+    )
     .await
 }
 
@@ -2776,54 +2895,88 @@ async fn post_interrupt(
     AxumPath(id): AxumPath<String>,
     Json(body): Json<RequestBody>,
 ) -> Response {
-    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
-        return receipt_response(&receipt);
-    }
     let Some(session_id) = SessionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad session id");
     };
+    let payload_hash = crate::receipts::hash_payload(b"interrupt");
+    if let Some(reply) = begin_receipt_or_reply(
+        &app,
+        &body.request_id,
+        crate::receipts::MutationKind::Stop,
+        Some(session_id),
+        Some(payload_hash),
+    ) {
+        return reply;
+    }
     match app.supervisor.interrupt(&session_id).await {
         Ok(()) => {
-            let receipt = Receipt {
-                request_id: body.request_id,
-                session_id: Some(session_id),
-                status: ReceiptStatus::Completed,
-                result: Some(json!({"interrupted": true})),
-                error: None,
-                updated_at: openremote_core::now_ms(),
-            };
-            app.supervisor.record_receipt(receipt.clone());
-            receipt_response(&receipt)
+            let result = json!({"interrupted": true});
+            match app
+                .supervisor
+                .complete_receipt(&body.request_id, Some(result.clone()))
+            {
+                Some(receipt) => receipt_response(&receipt),
+                None => receipt_response(&Receipt {
+                    request_id: body.request_id,
+                    session_id: Some(session_id),
+                    status: ReceiptStatus::Completed,
+                    result: Some(result),
+                    error: None,
+                    updated_at: openremote_core::now_ms(),
+                }),
+            }
         }
-        Err(err) => supervisor_error(err),
+        Err(err) => {
+            app.supervisor
+                .fail_receipt(&body.request_id, err.to_string());
+            supervisor_error(err)
+        }
     }
+}
+
+#[derive(Deserialize)]
+struct StopBody {
+    request_id: String,
+    #[serde(default)]
+    force: bool,
 }
 
 async fn post_stop(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
-    Json(body): Json<RequestBody>,
+    Json(body): Json<StopBody>,
 ) -> Response {
-    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
-        return receipt_response(&receipt);
-    }
     let Some(session_id) = SessionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad session id");
     };
-    match app.supervisor.stop(&session_id).await {
+    let payload_hash =
+        crate::receipts::hash_payload(if body.force { b"force_stop" } else { b"stop" });
+    if let Some(reply) = begin_receipt_or_reply(
+        &app,
+        &body.request_id,
+        crate::receipts::MutationKind::Stop,
+        Some(session_id),
+        Some(payload_hash),
+    ) {
+        return reply;
+    }
+    let outcome = if body.force {
+        app.supervisor.force_stop(&session_id).await
+    } else {
+        app.supervisor.stop(&session_id).await
+    };
+    match outcome {
         Ok(session) => {
-            let receipt = Receipt {
-                request_id: body.request_id,
-                session_id: Some(session_id),
-                status: ReceiptStatus::Completed,
-                result: Some(serde_json::to_value(&session).unwrap_or(Value::Null)),
-                error: None,
-                updated_at: openremote_core::now_ms(),
-            };
-            app.supervisor.record_receipt(receipt.clone());
+            let result = serde_json::to_value(&session).unwrap_or(Value::Null);
+            app.supervisor
+                .complete_receipt(&body.request_id, Some(result));
             Json(session).into_response()
         }
-        Err(err) => supervisor_error(err),
+        Err(err) => {
+            app.supervisor
+                .fail_receipt(&body.request_id, err.to_string());
+            supervisor_error(err)
+        }
     }
 }
 
@@ -2832,26 +2985,31 @@ async fn post_resume(
     AxumPath(id): AxumPath<String>,
     Json(body): Json<RequestBody>,
 ) -> Response {
-    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
-        return receipt_response(&receipt);
-    }
     let Some(session_id) = SessionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad session id");
     };
+    let payload_hash = crate::receipts::hash_payload(b"resume");
+    if let Some(reply) = begin_receipt_or_reply(
+        &app,
+        &body.request_id,
+        crate::receipts::MutationKind::Other,
+        Some(session_id),
+        Some(payload_hash),
+    ) {
+        return reply;
+    }
     match app.supervisor.resume(&session_id).await {
         Ok(session) => {
-            let receipt = Receipt {
-                request_id: body.request_id,
-                session_id: Some(session_id),
-                status: ReceiptStatus::Completed,
-                result: Some(serde_json::to_value(&session).unwrap_or(Value::Null)),
-                error: None,
-                updated_at: openremote_core::now_ms(),
-            };
-            app.supervisor.record_receipt(receipt.clone());
+            let result = serde_json::to_value(&session).unwrap_or(Value::Null);
+            app.supervisor
+                .complete_receipt(&body.request_id, Some(result));
             Json(session).into_response()
         }
-        Err(err) => supervisor_error(err),
+        Err(err) => {
+            app.supervisor
+                .fail_receipt(&body.request_id, err.to_string());
+            supervisor_error(err)
+        }
     }
 }
 
@@ -2992,6 +3150,10 @@ async fn get_recovery(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String
                 .any(|c| matches!(c, std::path::Component::ParentDir))
         {
             Some(candidate.to_path_buf())
+        } else if session.harness == "claude" {
+            openremote_claude::conversations::config_dir().and_then(|cfg| {
+                openremote_claude::conversations::find(&cfg, trimmed, session.workspace.as_deref())
+            })
         } else {
             None
         }
@@ -3034,9 +3196,6 @@ async fn post_answer(
     AxumPath(id): AxumPath<String>,
     Json(body): Json<AnswerBody>,
 ) -> Response {
-    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
-        return receipt_response(&receipt);
-    }
     let Some(decision_id) = DecisionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad decision id");
     };
@@ -3045,20 +3204,37 @@ async fn post_answer(
         (None, Some(reply)) => crate::supervisor::DecisionReply::Question(reply),
         _ => return error(StatusCode::BAD_REQUEST, "send exactly one decision reply"),
     };
+    let session_id = app.supervisor.decision_session(&decision_id);
+    let payload_hash = serde_json::to_vec(&json!({
+        "decision_id": decision_id.to_string(),
+        "answer": match &answer {
+            crate::supervisor::DecisionReply::Choice(c) => json!({ "choice": c }),
+            crate::supervisor::DecisionReply::Question(q) => serde_json::to_value(q).unwrap_or(Value::Null),
+        },
+    }))
+    .ok()
+    .map(|bytes| crate::receipts::hash_payload(&bytes));
+    if let Some(reply) = begin_receipt_or_reply(
+        &app,
+        &body.request_id,
+        crate::receipts::MutationKind::DecisionAnswer,
+        session_id,
+        payload_hash,
+    ) {
+        return reply;
+    }
     match app.supervisor.answer_decision(&decision_id, answer).await {
         Ok(decision) => {
-            let receipt = Receipt {
-                request_id: body.request_id,
-                session_id: Some(decision.session_id),
-                status: ReceiptStatus::Completed,
-                result: Some(serde_json::to_value(&decision).unwrap_or(Value::Null)),
-                error: None,
-                updated_at: openremote_core::now_ms(),
-            };
-            app.supervisor.record_receipt(receipt.clone());
+            let result = serde_json::to_value(&decision).unwrap_or(Value::Null);
+            app.supervisor
+                .complete_receipt(&body.request_id, Some(result));
             Json(decision).into_response()
         }
-        Err(err) => supervisor_error(err),
+        Err(err) => {
+            app.supervisor
+                .fail_receipt(&body.request_id, err.to_string());
+            supervisor_error(err)
+        }
     }
 }
 
@@ -3102,6 +3278,17 @@ fn error(status: StatusCode, message: &str) -> Response {
 }
 
 // ---- SSE ----
+
+/// `GET /stream` - local workspace revision stream for adaptive beat backoff.
+async fn workspace_stream(State(app): State<Arc<App>>) -> Response {
+    let stream = crate::app::workspace_stream(Arc::clone(&app));
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
 
 /// `GET /sessions/:id/events?after=<seq>` - replay from the store, then
 /// live. SSE frames carry the event's `seq` as the id and its JSON as data.

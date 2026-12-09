@@ -177,12 +177,21 @@ struct State {
     turn_snapshots: BTreeMap<SessionId, Vec<TurnSnapshot>>,
 }
 
+/// Maximum unpersisted pure-delta bytes (`message.delta` / `reasoning.delta`)
+/// buffered ahead of `state.json`. Kept well under `healing::TAIL` (64 KiB) so
+/// startup log healing always catches up 100% of deltas after a crash while
+/// avoiding a full `state.json` rewrite on every streamed token.
+const DELTA_PERSIST_THRESHOLD: usize = 32 * 1024;
+
 pub struct Store {
     dir: PathBuf,
     state: State,
     /// The chats' pictures, beside the store (`<data_dir>/blobs`): shared
     /// out so a picture is read and written without the store's lock.
     blobs: std::sync::Arc<crate::blobs::Blobs>,
+    /// Bytes of pure streaming deltas appended to `events.jsonl` since the
+    /// last `state.json` rewrite.
+    unsaved_delta_bytes: std::sync::atomic::AtomicUsize,
 }
 
 impl Store {
@@ -247,7 +256,12 @@ impl Store {
             migrated_schema = true;
         }
         let blobs = std::sync::Arc::new(crate::blobs::Blobs::new(&dir));
-        let mut store = Self { dir, state, blobs };
+        let mut store = Self {
+            dir,
+            state,
+            blobs,
+            unsaved_delta_bytes: std::sync::atomic::AtomicUsize::new(0),
+        };
         let rekeyed = store.rekey_installed_plugins();
         let contributed = store.backfill_plugin_contributions();
         let healed = store.heal_logs()?;
@@ -1870,8 +1884,24 @@ impl Store {
             self.apply(&event)?;
             events.push(event);
         }
+        let pure_deltas = events.iter().all(|event| {
+            matches!(
+                event.payload,
+                EventPayload::MessageDelta { .. } | EventPayload::ReasoningDelta { .. }
+            )
+        });
         self.write_log(&session_id, &lines)?;
-        self.persist()?;
+        if pure_deltas {
+            let buffered = self
+                .unsaved_delta_bytes
+                .fetch_add(lines.len(), std::sync::atomic::Ordering::Relaxed)
+                .saturating_add(lines.len());
+            if buffered >= DELTA_PERSIST_THRESHOLD {
+                self.persist()?;
+            }
+        } else {
+            self.persist()?;
+        }
         Ok(events)
     }
 
@@ -2365,6 +2395,8 @@ impl Store {
         let json = serde_json::to_string_pretty(&self.state)
             .map_err(|e| StoreError::BadState(e.to_string()))?;
         crate::fsx::write_private(&self.dir.join("state.json"), json.as_bytes())?;
+        self.unsaved_delta_bytes
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
 }
