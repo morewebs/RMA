@@ -120,7 +120,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # A toolchain-named ref installs the default profile only: without the
@@ -187,10 +187,10 @@ jobs:
         run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
 
-  # Combine the lightweight macOS checks (console, ssh-plugin, shell) onto one
-  # runner alongside daemon (macos-latest). Splitting them across four macOS
-  # jobs hits GitHub's macOS concurrency cap and adds 5-10 minutes of queue
-  # wait; running them together keeps macOS at two runners total.
+  # Run all macOS checks (console, ssh-plugin, shell, daemon) on a single
+  # macos-latest runner. Requesting multiple concurrent macOS arm64 runners hits
+  # GitHub's hosted macOS capacity limits and queue timeouts, while one runner
+  # finishes all four checks faster than the Windows and Android nightly builds.
   macos:
     name: macos checks
     runs-on: macos-latest
@@ -207,9 +207,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
         with:
           components: clippy
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
+            daemon
             examples/plugins/ssh/program
             src-tauri
       - run: npm ci
@@ -232,6 +234,12 @@ jobs:
         working-directory: src-tauri
         run: |
           cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+      - name: daemon (macos)
+        working-directory: daemon
+        run: |
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo build -p fixture-agent -p fixture-driver --locked
           cargo test --locked
 
   nightly-plan:

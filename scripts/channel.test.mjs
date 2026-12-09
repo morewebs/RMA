@@ -226,6 +226,7 @@ test('CI and Nightly are merged in ci.yml with publishing gated on every CI chec
   for (const dep of ['console', 'daemon', 'ssh-plugin', 'macos', 'shell', 'msrv', 'security', 'nightly-plan', 'nightly-android']) {
     assert.ok(publish.includes(`      - ${dep}\n`), `nightly-publish needs ${dep}`)
   }
+  assert.equal((wf.match(/^[^#\n]*macos-latest/gm) ?? []).length, 1, 'all macOS checks share one macos-latest runner')
   assert.match(publish, /github\.ref == 'refs\/heads\/main'/)
   assert.equal((wf.match(/contents: write/g) ?? []).length, 1, 'only nightly-publish gets write permission')
   assert.ok(publish.includes('contents: write'))
