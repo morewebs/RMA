@@ -220,7 +220,7 @@ test('CI and Nightly are merged in ci.yml with publishing gated on every CI chec
   const android = wf.slice(wf.indexOf('\n  nightly-android:\n'), wf.indexOf('\n  nightly-publish:\n'))
   assert.match(android, /needs: \[nightly-plan, nightly-android-lib\]/)
   assert.match(android, /cache: gradle/)
-  assert.match(android, /sh \.\/gradlew assembleUniversalRelease assembleArm64Release assembleArmRelease/)
+  assert.match(android, /sh \.\/gradlew assembleUniversalRelease assembleArmRelease/)
 
   const publish = wf.slice(wf.indexOf('\n  nightly-publish:\n'))
   for (const dep of ['console', 'daemon', 'ssh-plugin', 'macos', 'shell', 'msrv', 'security', 'nightly-plan', 'nightly-android']) {
