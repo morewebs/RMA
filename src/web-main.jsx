@@ -16,8 +16,8 @@ import '@fontsource/geist-mono/400.css'
 import 'katex/dist/katex.min.css'
 import './base.css'
 import './privacy.css'
-import Splash from './Splash.jsx'
-import LoadingStatus from './web/LoadingStatus.jsx'
+import WebLoadingScreen from './web/WebLoadingScreen.jsx'
+import { resolveWebBootState, SLOW_BOOT_MS } from './web/boot-state.js'
 import { restoreBootPrefs } from './settings.js'
 import { openLinksOutside } from './platform.js'
 import { loadPeer, browserDeviceName } from './web/peer.js'
@@ -39,6 +39,7 @@ restoreBootPrefs(document, window.location)
 openLinksOutside(document)
 function WebRoot({ embeddedAccount, dashboard }) {
   const [route, setRoute] = useState({ step: 'booting' })
+  const [slowBoot, setSlowBoot] = useState(false)
   const [peer, setPeer] = useState(null)
   const [tokens, setTokens] = useState(null)
   const sessionEpoch = useRef(0)
@@ -46,6 +47,15 @@ function WebRoot({ embeddedAccount, dashboard }) {
     search: window.location.search,
     env: window.__OPENREMOTE_CLOUD__,
   })
+
+  useEffect(() => {
+    if (route.step !== 'booting') {
+      setSlowBoot(false)
+      return undefined
+    }
+    const timer = setTimeout(() => setSlowBoot(true), SLOW_BOOT_MS)
+    return () => clearTimeout(timer)
+  }, [route.step])
 
   // A machine picked on an earlier visit is worth exactly as much as the link
   // that carried it: without the link, or without the account tokens that got
@@ -123,6 +133,7 @@ function WebRoot({ embeddedAccount, dashboard }) {
       <StrictMode>
         <WebShell
           machine={route.machine}
+          pinnedMachine={Boolean(dashboard?.machine)}
           peer={peer}
           tokens={tokens}
           target={target}
@@ -133,11 +144,18 @@ function WebRoot({ embeddedAccount, dashboard }) {
       </StrictMode>
     )
   }
+  const bootState =
+    route.step === 'booting'
+      ? resolveWebBootState({
+          phase: 'booting',
+          slow: slowBoot,
+        })
+      : null
+
   return (
     <StrictMode>
-      {route.step === 'booting' && <LoadingStatus full>Restoring your workspace...</LoadingStatus>}
+      {bootState && <WebLoadingScreen state={bootState} onSignOut={signOut} />}
       {route.step === 'signin' && <SignInSurface onLinked={linked} onSignOut={signOut} embeddedAccount={embeddedAccount} openDevices={dashboard?.openDevices} requestedMachine={dashboard?.machine} />}
-      <Splash />
     </StrictMode>
   )
 }

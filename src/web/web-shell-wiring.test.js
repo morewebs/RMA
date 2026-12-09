@@ -92,3 +92,36 @@ test('the web shell wires desktop plugins, workspace tools, split panes, and mod
     assert.match(shell, new RegExp(`\\b${symbol}\\b`), `WebShell wires ${symbol}`)
   }
 })
+
+test('the web entry and shell share one full-window loading screen without stacked pane spinners', () => {
+  const main = read('../web-main.jsx')
+  assert.match(main, /import WebLoadingScreen from '\.\/web\/WebLoadingScreen\.jsx'/)
+  assert.match(main, /<WebLoadingScreen/)
+  assert.doesNotMatch(main, /<Splash\s*\/>/, 'no fixed splash hold over the web loading screen')
+
+  const shell = read('WebShell.jsx')
+  assert.match(shell, /import WebLoadingScreen from '\.\/WebLoadingScreen\.jsx'/)
+  assert.match(shell, /if \(boot\.screen\)/)
+  assert.doesNotMatch(shell, /Connecting to your chats\.\.\./, 'no stacked chats spinner above pane content')
+
+  const screen = read('WebLoadingScreen.jsx')
+  assert.match(screen, /className="pv"/, 'machine name respects privacy mode')
+  assert.doesNotMatch(screen, /\bharness\b/i)
+  assert.doesNotMatch(screen, /web-boot-progress/, 'no progress bar on the loading screen')
+  assert.doesNotMatch(screen, /web-boot-status/, 'no redundant subtitle on the loading screen')
+  assert.doesNotMatch(screen, /Switch machine/, 'unified boot screen does not frame RMA as a device picker')
+  assert.match(screen, /data-visible=\{slow \? 'true' : 'false'\}/, 'slow-boot slot stays anchored and transitions smoothly')
+
+  const css = read('loading.css')
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\)/)
+  assert.match(css, /html:not\(\[data-reduce-motion\]\) \.web-boot-spinner/)
+  assert.match(css, /html:not\(\[data-reduce-motion\]\) \.web-boot-slow/)
+  assert.match(css, /html:not\(\[data-reduce-motion\]\) \.web-loading-spinner/)
+  assert.doesNotMatch(css, /web-boot-dot-pulse/, 'SplashMark stays static instead of pulsing')
+  assert.doesNotMatch(css, /radial-gradient/, 'flat workspace canvas without decorative spotlight')
+  for (const file of ['boot-state.js', 'WebLoadingScreen.jsx', 'LoadingStatus.jsx', 'loading.css']) {
+    const text = read(file)
+    assert.equal(text.includes('\u2014'), false, `em dash found in ${file}`)
+    assert.equal(text.includes('\u2013'), false, `en dash found in ${file}`)
+  }
+})

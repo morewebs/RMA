@@ -76,6 +76,8 @@ import { useMobileDrawer } from '../use-mobile-drawer.js'
 import { useConsole } from '../state/console.jsx'
 import { WebConsoleProvider } from './console.jsx'
 import LoadingStatus from './LoadingStatus.jsx'
+import WebLoadingScreen from './WebLoadingScreen.jsx'
+import { resolveWebBootState, SLOW_BOOT_MS } from './boot-state.js'
 import ViewBoundary from '../ViewBoundary.jsx'
 import WebTitleBar from './WebTitleBar.jsx'
 import WebMachinesView from './WebMachinesView.jsx'
@@ -122,17 +124,29 @@ function loadWebLayout(singlePane) {
   }
 }
 
-function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices }) {
+function Shell({
+  onSignOut,
+  target,
+  pairedMachine,
+  pinnedMachine = false,
+  initialMachineName = null,
+  composerScope,
+  openDevices,
+}) {
   const paired = Boolean(pairedMachine)
   const newComposerKey = scopedComposerKey('new', composerScope)
   const {
     api,
+    connection,
+    devices,
+    devicesAnswered,
     sessions,
     chats,
     archived,
     automations,
     capabilities,
     projects,
+    projectsAnswered,
     thisDevice,
     ensureChat,
     watchChats,
@@ -144,10 +158,51 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
     machineLoading,
     machineError,
     retryMachine,
+    refreshCloud,
     chatLoads,
     sessionsAnswered,
+    summariesError,
     cloud,
   } = useConsole()
+
+  const activeMachineName =
+    (devices ?? []).find((device) => device.id === machineId)?.name ??
+    pairedMachine?.name ??
+    initialMachineName ??
+    null
+  const [everReady, setEverReady] = useState(false)
+  const [slowBoot, setSlowBoot] = useState(false)
+  const boot = resolveWebBootState({
+    phase: 'shell',
+    everReady,
+    machineName: activeMachineName,
+    machineId,
+    paired,
+    pinnedMachine,
+    devicesAnswered,
+    capabilities,
+    machineLoading,
+    machineError,
+    sessionsAnswered,
+    summariesError,
+    projectsAnswered,
+    connection,
+    slow: slowBoot,
+  })
+  const shellReady = !boot.screen
+
+  useEffect(() => {
+    if (boot.ready && !everReady) setEverReady(true)
+  }, [boot.ready, everReady])
+
+  useEffect(() => {
+    if (everReady || boot.tone !== 'loading') {
+      setSlowBoot(false)
+      return undefined
+    }
+    const timer = setTimeout(() => setSlowBoot(true), SLOW_BOOT_MS)
+    return () => clearTimeout(timer)
+  }, [everReady, boot.tone])
 
   const requestTeams = useCallback(
     (method, path, body, signal) => webTeamsRequest(target, method, path, body, signal),
@@ -763,8 +818,8 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
   }
 
   const openSearch = () => setPalette(true)
-  const full = !paired
-  useShortcut('palette', openSearch)
+  const full = !paired && shellReady
+  useShortcut('palette', openSearch, shellReady)
   useShortcut('new-chat', () => openInFocus(teamsActive ? 'team-new' : 'new'), full)
   useShortcut(
     'new-chat-in-project',
@@ -794,8 +849,8 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
     },
     full,
   )
-  useShortcut('split-right', () => splitWorkspace(layout.focus, 'row'), !singlePane && !teamSurface)
-  useShortcut('split-down', () => splitWorkspace(layout.focus, 'col'), !singlePane && !teamSurface)
+  useShortcut('split-right', () => splitWorkspace(layout.focus, 'row'), shellReady && !singlePane && !teamSurface)
+  useShortcut('split-down', () => splitWorkspace(layout.focus, 'col'), shellReady && !singlePane && !teamSurface)
   const focusPane = (paneIndex) => {
     const pane = leaves(layout.root)[paneIndex]
     if (!pane) return
@@ -806,17 +861,17 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
       field?.focus({ preventScroll: true })
     })
   }
-  useShortcut('focus-pane-1', () => focusPane(0), !singlePane)
-  useShortcut('focus-pane-2', () => focusPane(1), !singlePane)
-  useShortcut('focus-pane-3', () => focusPane(2), !singlePane)
-  useShortcut('focus-pane-4', () => focusPane(3), !singlePane)
+  useShortcut('focus-pane-1', () => focusPane(0), shellReady && !singlePane)
+  useShortcut('focus-pane-2', () => focusPane(1), shellReady && !singlePane)
+  useShortcut('focus-pane-3', () => focusPane(2), shellReady && !singlePane)
+  useShortcut('focus-pane-4', () => focusPane(3), shellReady && !singlePane)
   useShortcut(
     'close-pane',
     () => {
       if (teamSurface || !focused || paneCount(layout) < 2) return false
       closePane(focused.id)
     },
-    !singlePane,
+    shellReady && !singlePane,
   )
 
   const renamedTitles = Object.fromEntries(
@@ -967,12 +1022,32 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
     if (isPluginView(paneView)) return <PluginView viewKey={paneView} />
     if (primary && STATIC.has(paneView) && paneView !== 'new') return primaryStaticView()
     if (paneView === 'new') {
-      if (primary && machineLoading) return <LoadingStatus>Loading your computer&apos;s apps...</LoadingStatus>
+      if (primary && machineLoading) {
+        return (
+          <LoadingStatus pane>
+            {activeMachineName ? (
+              <>Loading Apps for <span className="pv">{activeMachineName}</span>...</>
+            ) : (
+              "Loading your computer's Apps..."
+            )}
+          </LoadingStatus>
+        )
+      }
       if (primary && !machineLoading && machineError) {
         return (
-          <div className="web-loading-error">
+          <div className="web-loading-error" role="alert">
             <p>{machineError}</p>
-            <button type="button" onClick={retryMachine}>Try again</button>
+            <div className="web-loading-error-actions">
+              <button type="button" onClick={retryMachine}>Try again</button>
+              {!paired && (
+                <button
+                  type="button"
+                  onClick={() => (openDevices ? openDevices() : go('machines'))}
+                >
+                  Switch machine
+                </button>
+              )}
+            </div>
           </div>
         )
       }
@@ -1014,10 +1089,10 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
         onChooseApp={(selection) => choosePaneApp(leaf.id, paneChat.id, selection)}
       />
     ) : (
-      <LoadingStatus>
+      <LoadingStatus pane>
         {chatLoads[paneView] === 'error'
           ? 'The chat could not be reached. Retrying...'
-          : 'Loading the chat...'}
+          : 'Loading chat...'}
       </LoadingStatus>
     )
   }
@@ -1033,9 +1108,6 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
         setLayout((l) => focusLeaf(setLeafView(l, leaf.id, 'new'), leaf.id))
       }}
     >
-      {leaf.view === null && !sessionsAnswered && !teamSurface && (
-        <LoadingStatus>Connecting to your chats...</LoadingStatus>
-      )}
       <div key={leaf.view ?? view} className="pane-switch">
         {paneContent(leaf)}
       </div>
@@ -1075,11 +1147,32 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
     </ComponentBoundary>
   )
 
+  const retryBoot = async () => {
+    setSlowBoot(false)
+    retryMachine()
+    await Promise.resolve(refreshCloud?.()).catch(() => {})
+  }
+
+  if (boot.screen) {
+    return (
+      <PhoneLayoutContext.Provider value={phone}>
+        <WebLoadingScreen
+          state={boot}
+          paired={paired}
+          onRetry={retryBoot}
+          onOpenDevices={openDevices ?? null}
+          onContinue={boot.canContinue ? () => setEverReady(true) : null}
+          onSignOut={onSignOut}
+        />
+      </PhoneLayoutContext.Provider>
+    )
+  }
+
   const recentChatIds = [...new Set(history.slice().reverse().filter(isChatView))]
 
   return (
     <PhoneLayoutContext.Provider value={phone}>
-      <div className="web-shell">
+      <div className="web-shell web-shell--ready">
         <div
           ref={frameRef}
           className={`app-frame${phone ? ' is-mobile' : ''}${phone && sidebarOpen ? ' drawer-open' : ''}`}
@@ -1319,6 +1412,7 @@ function Shell({ onSignOut, target, pairedMachine, composerScope, openDevices })
 
 export default function WebShell({
   machine,
+  pinnedMachine = false,
   peer,
   tokens,
   target,
@@ -1341,6 +1435,8 @@ export default function WebShell({
           <Shell
             onSignOut={onSignOut}
             target={target}
+            pinnedMachine={pinnedMachine}
+            initialMachineName={machine?.name ?? null}
             composerScope={composerScope}
             pairedMachine={paired ? machine : null}
             openDevices={openDevices}

@@ -1,10 +1,391 @@
-.web-loading { display: flex; align-items: center; justify-content: center; gap: 11px; padding: 24px; color: var(--text-2, #a6adb4); font: 13px/1.5 Inter, sans-serif; }
-.web-loading--full { min-height: 100dvh; background: var(--bg-app, #111316); }
-.web-loading-spinner { flex: none; width: 16px; height: 16px; border: 2px solid rgba(150, 173, 201, .22); border-top-color: #9eb6d4; border-radius: 50%; animation: web-loading-turn 1.2s linear infinite; }
-@keyframes web-loading-turn { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .web-loading-spinner { animation: none; } }
-html[data-reduce-motion] .web-loading-spinner { animation: none; }
-.web-loading-error { display: grid; justify-items: center; gap: 16px; padding: 48px 24px; color: var(--text-2); font-size: 13px; text-align: center; }
-.web-loading-error p { max-width: 48ch; margin: 0; line-height: 1.6; }
-.web-loading-error button { min-height: 38px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-hover); color: var(--text-1); font: inherit; cursor: pointer; }
-.web-loading-error button:focus-visible { outline: 2px solid #9eb6d4; outline-offset: 3px; }
+/* Web console loading screen and in-view loading indicators.
+   Shares the workspace's dark canvas and accent tokens so initial boot,
+   session restore, and workspace reveal read as one continuous surface. */
+
+.web-boot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  height: 100dvh;
+  padding:
+    max(24px, env(safe-area-inset-top))
+    max(24px, env(safe-area-inset-right))
+    calc(max(24px, env(safe-area-inset-bottom)) + 4vh)
+    max(24px, env(safe-area-inset-left));
+  background: var(--surface-canvas, #17181b);
+  color: var(--text-primary, #ededf0);
+  font-family: var(--font-sans, 'Inter', -apple-system, 'Segoe UI', system-ui, sans-serif);
+  overflow: auto;
+}
+
+.web-boot-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(360px, 100%);
+  text-align: center;
+}
+
+.web-boot-mark-wrap {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 20px;
+}
+
+.web-boot-mark {
+  display: block;
+  width: 48px;
+  height: 48px;
+}
+
+.web-boot-heading {
+  display: inline-flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 9px;
+  max-width: 100%;
+}
+
+.web-boot-spinner {
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  flex: none;
+}
+
+.web-boot-spinner-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.12);
+  stroke-width: 1.5;
+}
+
+.web-boot-spinner-arc {
+  fill: none;
+  stroke: var(--text-secondary, #b0b1ba);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 10.5 27.2;
+  transform-origin: 8px 8px;
+  transform: rotate(-90deg);
+}
+
+.web-boot-title {
+  margin: 0;
+  color: var(--text-primary, #ededf0);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 22px;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+/* Anchored directly below the title so slow-boot recovery actions appear
+   smoothly without shifting the centered mark or heading at all. */
+.web-boot-slow {
+  position: absolute;
+  top: calc(100% + 22px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(360px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.web-boot-slow[data-visible='true'] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.web-boot-slow-note {
+  margin: 0;
+  max-width: 34ch;
+  color: var(--text-muted, #9899a3);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.web-boot-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 12px;
+}
+
+.web-boot-links--left {
+  justify-content: flex-start;
+  margin-top: 14px;
+  margin-left: -8px;
+}
+
+.web-boot-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-compact, 6px);
+  background: transparent;
+  color: var(--text-muted, #9899a3);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.web-boot-link:hover {
+  background: var(--surface-hover, rgba(239, 237, 248, 0.09));
+  color: var(--text-primary, #ededf0);
+}
+
+.web-boot-link--strong {
+  color: var(--text-accent, #d3c8ea);
+}
+
+.web-boot-link:focus-visible,
+.web-boot-btn:focus-visible {
+  outline: 2px solid var(--focus-ring, #c8bfdb);
+  outline-offset: 2px;
+}
+
+/* Failure panel: mirrors desktop DaemonStatus and ViewBoundary. */
+.web-boot-panel {
+  width: min(420px, 100%);
+  padding: 28px 30px 24px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border-radius: var(--radius-panel, 12px);
+  background: var(--surface-field, #1e1f23);
+  text-align: left;
+}
+
+.web-boot-panel-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 18px;
+  color: var(--text-secondary, #b0b1ba);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.web-boot-panel-mark {
+  display: block;
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+.web-boot-error-title {
+  margin: 0;
+  color: var(--text-primary, #ededf0);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+.web-boot-error-detail {
+  margin: 8px 0 0;
+  color: var(--text-secondary, #b0b1ba);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.web-boot-error-note {
+  margin: 10px 0 0;
+  color: var(--text-muted, #9899a3);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.web-boot-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.web-boot-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--line-control, rgba(255, 255, 255, 0.14));
+  border-radius: var(--radius-control, 8px);
+  background: transparent;
+  color: var(--text-primary, #ededf0);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.web-boot-btn:hover:not(:disabled) {
+  background: var(--surface-hover, rgba(239, 237, 248, 0.09));
+}
+
+.web-boot-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.web-boot-btn--primary {
+  border-color: var(--text-primary, #ededf0);
+  background: var(--text-primary, #ededf0);
+  color: var(--surface-canvas, #17181b);
+}
+
+.web-boot-btn--primary:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: #ffffff;
+}
+
+/* Inline and in-pane loading indicators (sign-in door, chat open, machine switch). */
+.web-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  color: var(--text-secondary, #b0b1ba);
+  font: var(--type-ui, 13px/18px) var(--font-sans, 'Inter', sans-serif);
+}
+
+.web-loading--full {
+  min-height: 100dvh;
+  background: var(--surface-canvas, #17181b);
+}
+
+.web-loading--pane {
+  flex: 1;
+  min-height: 100%;
+  flex-direction: column;
+  gap: 12px;
+  padding: 32px 24px 6vh;
+  text-align: center;
+}
+
+.web-loading-text {
+  overflow-wrap: anywhere;
+}
+
+.web-loading-spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--line, rgba(255, 255, 255, 0.08));
+  border-block-start-color: var(--accent, #a39bb8);
+  border-inline-end-color: var(--accent, #a39bb8);
+  border-radius: 50%;
+}
+
+.web-loading--pane .web-loading-spinner {
+  width: 24px;
+  height: 24px;
+}
+
+.web-loading-error {
+  flex: 1;
+  min-height: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 32px 24px 6vh;
+  color: var(--text-secondary, #b0b1ba);
+  font-size: 13px;
+  text-align: center;
+}
+
+.web-loading-error p {
+  max-width: 44ch;
+  margin: 0;
+  line-height: 1.6;
+}
+
+.web-loading-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.web-loading-error button {
+  min-height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--line-control, rgba(255, 255, 255, 0.14));
+  border-radius: var(--radius-control, 8px);
+  background: var(--surface-control, rgba(239, 237, 248, 0.07));
+  color: var(--text-primary, #ededf0);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.web-loading-error button:hover {
+  background: var(--surface-hover, rgba(239, 237, 248, 0.09));
+}
+
+.web-loading-error button:focus-visible {
+  outline: 2px solid var(--focus-ring, #c8bfdb);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .web-boot-spinner {
+    animation: web-loading-turn 750ms linear infinite;
+  }
+
+  html:not([data-reduce-motion]) .web-boot-slow {
+    translate: 0 4px;
+    transition:
+      opacity var(--motion-dialog, 200ms) var(--motion-out, cubic-bezier(0.2, 0.65, 0.3, 1)),
+      translate var(--motion-dialog, 200ms) var(--motion-out, cubic-bezier(0.2, 0.65, 0.3, 1)),
+      visibility 0ms linear var(--motion-dialog, 200ms);
+  }
+
+  html:not([data-reduce-motion]) .web-boot-slow[data-visible='true'] {
+    translate: 0 0;
+    transition:
+      opacity var(--motion-dialog, 200ms) var(--motion-out, cubic-bezier(0.2, 0.65, 0.3, 1)),
+      translate var(--motion-dialog, 200ms) var(--motion-out, cubic-bezier(0.2, 0.65, 0.3, 1)),
+      visibility 0ms linear 0ms;
+  }
+
+  html:not([data-reduce-motion]) .web-loading-spinner {
+    animation: web-loading-turn 900ms linear infinite;
+  }
+
+  html:not([data-reduce-motion]) .web-boot-link,
+  html:not([data-reduce-motion]) .web-boot-btn,
+  html:not([data-reduce-motion]) .web-loading-error button {
+    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+  }
+}
+
+@keyframes web-loading-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (max-width: 639px) {
+  .web-boot-panel {
+    padding: 24px 20px 20px;
+  }
+}

@@ -67,6 +67,7 @@ export function WebConsoleProvider({
   const [thisDevice, setThisDevice] = useState(null)
   const [sessions, setSessions] = useState([])
   const [sessionsAnswered, setSessionsAnswered] = useState(false)
+  const [summariesError, setSummariesError] = useState(null)
   const [chats, setChats] = useState({})
   const [archived, setArchived] = useState(() => (pairedMachine ? new Set() : loadArchived()))
   const [teamAsk, setTeamAsk] = useState(null)
@@ -97,6 +98,7 @@ export function WebConsoleProvider({
   const retryMachine = useCallback(() => setMachineAttempt((value) => value + 1), [])
   const [chatLoads, setChatLoads] = useState({})
   const capsInFlight = useRef(new Map())
+  const initialMachineChecked = useRef(Boolean(pairedMachine))
 
   const alive = useRef(true)
   const hydrated = useRef(new Map())
@@ -191,9 +193,22 @@ export function WebConsoleProvider({
         state: 'online',
         account: payload?.account ?? current.account,
       }))
-      if (!machineRef.current) {
-        const first = machineList(rows).find((device) => device.online) ?? machineList(rows)[0]
-        if (first) setMachineId(first.id)
+      const accountMachines = machineList(rows)
+      const firstOnline = accountMachines.find((device) => device.online) ?? null
+      if (!initialMachineChecked.current) {
+        initialMachineChecked.current = true
+        const current = accountMachines.find((device) => device.id === machineRef.current)
+        if (!current || !current.online) {
+          if (firstOnline) {
+            setMachineId(firstOnline.id)
+          } else if (machineRef.current) {
+            setMachineId(null)
+            setMachineLoading(false)
+            setMachineError(null)
+          }
+        }
+      } else if (!machineRef.current && firstOnline) {
+        setMachineId(firstOnline.id)
       }
     } catch (err) {
       if (!alive.current) return
@@ -216,6 +231,7 @@ export function WebConsoleProvider({
         if (alive.current) {
           setSessions(list)
           setSessionsAnswered(true)
+          setSummariesError(null)
           setConnection({ state: 'connected' })
         }
         return
@@ -240,6 +256,7 @@ export function WebConsoleProvider({
       const rows = mergeSyncedSummaries(payloads.filter(Boolean))
       setSessions(rows.map((row) => hydrated.current.get(row.id) ?? syncedSession(row, [])))
       setSessionsAnswered(true)
+      setSummariesError(null)
       const missing = rows.filter((row) => !hydrated.current.has(row.id)).slice(0, 12)
       if (!missing.length) return
       let next = 0
@@ -265,6 +282,9 @@ export function WebConsoleProvider({
       setSessions(rows.map((row) => hydrated.current.get(row.id) ?? syncedSession(row, [])))
       setSessionsAnswered(true)
     } catch (error) {
+      if (alive.current) {
+        setSummariesError(error?.message ?? 'Your chats could not be reached.')
+      }
       if (pairedMachine && alive.current) {
         setConnection({ state: 'error', error: error.message })
         if (error.status === 404) {
@@ -465,11 +485,15 @@ export function WebConsoleProvider({
   // Load capabilities + projects + (in Account mode) plugins, marketplaces, MCP,
   // automations, and machines whenever the target machine changes or retries.
   useEffect(() => {
-    if (!machineId) return
+    if (!machineId) {
+      setMachineLoading(false)
+      setMachineError(null)
+      return undefined
+    }
     let cancelled = false
     setMachineLoading(true)
     setMachineError(null)
-    capabilitiesFor(machineId)
+    capabilitiesFor(machineId, { force: machineAttempt > 0 })
       .then((caps) => {
         if (cancelled || !alive.current) return
         setMachineLoading(false)
@@ -1177,6 +1201,7 @@ export function WebConsoleProvider({
       projects,
       machinesAnswered,
       sessionsAnswered,
+      summariesError,
       mcpServersAnswered,
       automationsAnswered,
       automationsError,
@@ -1286,6 +1311,7 @@ export function WebConsoleProvider({
       projects,
       machinesAnswered,
       sessionsAnswered,
+      summariesError,
       mcpServersAnswered,
       automationsAnswered,
       automationsError,
