@@ -1,24 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, DeviceMobile, QrCode, X } from '@phosphor-icons/react'
+import { Check, DeviceMobile, X } from '@phosphor-icons/react'
 import LoadingIndicator from './LoadingIndicator.jsx'
 import { pairedLabel, phoneName } from './pairing.js'
 import { armAfter, armRow, clearRow, rowIsArmed } from './row-confirm.js'
 
 export default function PairedPhonesList({
   guests,
+  hasSnapshot,
   relayOnline,
+  pairingActive,
   notice,
   listError,
   revokeError,
   status,
-  active,
-  clock,
   busy,
   revokingId,
   justPairedId,
   now,
   onRevoke,
-  onOpenPairing,
   onDismissStatus,
   rosterHeadingRef,
 }) {
@@ -60,48 +59,24 @@ export default function PairedPhonesList({
   )
 
   const count = guests?.length ?? 0
-  const emptyList = guests?.length === 0 && !listError
   const showStatus = !listError && Boolean(status)
+  const showOffline =
+    hasSnapshot && !relayOnline && !pairingActive && count > 0 && !listError && !notice
 
   return (
     <section className="mobile-section" aria-labelledby="paired-phones-heading">
-      <div className="mobile-section-head">
-        <div className="mobile-section-lead">
-          <h2 id="paired-phones-heading" tabIndex={-1} ref={rosterHeadingRef}>
-            Paired phones
-          </h2>
-          {count > 0 && !listError && (
-            <span className="mobile-status">
-              <span
-                className={`dv-dot dv-dot--${relayOnline ? 'online' : 'offline'}`}
-                aria-hidden="true"
-              />
-              {relayOnline ? 'Relay connected' : 'Relay disconnected'}
-            </span>
-          )}
-        </div>
+      <header className="mobile-section-head">
+        <h2 id="paired-phones-heading" tabIndex={-1} ref={rosterHeadingRef}>
+          Paired phones
+        </h2>
+      </header>
 
-        <button
-          type="button"
-          className={`mobile-pair-trigger${active ? ' is-live' : emptyList ? ' is-emphasized' : ''}`}
-          aria-haspopup="dialog"
-          onClick={onOpenPairing}
-        >
-          {active ? (
-            <>
-              <span className="dv-dot dv-dot--waiting" aria-hidden="true" />
-              <span>Show code</span>
-              <span className="mobile-trigger-clock">
-                {clock?.replace(/^Expires in /, '')}
-              </span>
-            </>
-          ) : (
-            <>
-              <QrCode size={14} aria-hidden="true" />
-              <span>Pair a phone</span>
-            </>
-          )}
-        </button>
+      <div className="mobile-offline-slot" data-open={showOffline || undefined} role="status">
+        <div className="mobile-offline-inner">
+          <p className="mobile-offline-note">
+            {showOffline ? 'Paired phones can’t reach this computer right now. Reconnecting…' : ''}
+          </p>
+        </div>
       </div>
 
       {showStatus && (
@@ -151,7 +126,7 @@ export default function PairedPhonesList({
         <div className="mobile-list-empty">
           <p className="mobile-empty-title">No paired phones yet.</p>
           <p className="mobile-empty-detail">
-            Create a pairing code to open local chats in a phone browser.
+            Click the QR code above to open local chats in a phone browser.
           </p>
         </div>
       ) : (

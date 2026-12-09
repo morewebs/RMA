@@ -43,7 +43,6 @@ export default function MobileView() {
   const [openId, setOpenId] = useState(null)
   const inCloud = signedIn(cloud)
   const phones = (devices ?? []).filter(isPhone)
-  const onlineCount = phones.filter((d) => d.online).length
   const open = phones.find((d) => d.id === openId) ?? null
   const stalled = !devicesAnswered && connection?.state === 'error'
 
@@ -64,18 +63,7 @@ export default function MobileView() {
 
           <section className="mobile-section mobile-cloud" aria-labelledby="cloud-phones-heading">
             <header className="mobile-section-head">
-              <div className="mobile-section-lead">
-                <h2 id="cloud-phones-heading">Cloud phones</h2>
-              </div>
-              {inCloud && devicesAnswered && phones.length > 1 && (
-                <span className="mobile-status">
-                  <span
-                    className={`dv-dot dv-dot--${onlineCount > 0 ? 'online' : 'offline'}`}
-                    aria-hidden="true"
-                  />
-                  {onlineCount} online
-                </span>
-              )}
+              <h2 id="cloud-phones-heading">Cloud phones</h2>
             </header>
 
             {!inCloud ? (

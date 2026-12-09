@@ -4,7 +4,7 @@ import { qrRows } from './qr.js'
 const QUIET_ZONE = 4
 
 /** Crisp monochrome QR code rendered as a single SVG path on a white quiet zone. */
-const GuestQrCode = memo(function GuestQrCode({ url }) {
+const GuestQrCode = memo(function GuestQrCode({ url, decorative = false }) {
   let rows
   try {
     rows = qrRows(url)
@@ -21,17 +21,16 @@ const GuestQrCode = memo(function GuestQrCode({ url }) {
     .join('')
 
   return (
-    <div className="pair-qr-plate">
-      <svg
-        className="pair-qr-svg"
-        viewBox={`0 0 ${side} ${side}`}
-        role="img"
-        aria-label="Guest pairing QR code"
-      >
-        <rect width={side} height={side} fill="#fff" />
-        <path d={path} fill="#111" shapeRendering="crispEdges" />
-      </svg>
-    </div>
+    <svg
+      className={decorative ? 'pair-qr-svg pair-qr-svg--blurred' : 'pair-qr-svg'}
+      viewBox={`0 0 ${side} ${side}`}
+      role={decorative ? undefined : 'img'}
+      aria-label={decorative ? undefined : 'Guest pairing QR code'}
+      aria-hidden={decorative || undefined}
+    >
+      <rect width={side} height={side} fill="#fff" />
+      <path d={path} fill="#111" shapeRendering="crispEdges" />
+    </svg>
   )
 })
 

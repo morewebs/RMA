@@ -27,7 +27,6 @@ export function usePairing({ api = defaultApi, onFocusTarget } = {}) {
   const [listError, setListError] = useState(null)
   const [status, setStatus] = useState(null)
   const [justPairedId, setJustPairedId] = useState(null)
-  const [allowWorkspace, setAllowWorkspace] = useState(false)
   const revokeLock = useRef(createRemovalLock())
   const focusRef = useRef(onFocusTarget)
   focusRef.current = onFocusTarget
@@ -49,7 +48,7 @@ export function usePairing({ api = defaultApi, onFocusTarget } = {}) {
             setJustPairedId(joined.id)
           } else {
             setStatus({
-              message: 'This code is no longer active. Create a new one to connect a phone.',
+              message: 'This code is no longer active. Click the QR code to create a new one.',
             })
           }
           setLive(null)
@@ -87,7 +86,6 @@ export function usePairing({ api = defaultApi, onFocusTarget } = {}) {
         setListError(null)
         if (action === 'start') {
           const startedAt = Date.now()
-          setAllowWorkspace(false)
           setJustPairedId(null)
           focusRef.current?.('scan')
           setNow(startedAt)
@@ -97,7 +95,7 @@ export function usePairing({ api = defaultApi, onFocusTarget } = {}) {
             known: new Set(answer.phones.map((phone) => phone.id)),
           })
         } else if (action === 'cancel') {
-          focusRef.current?.('consent')
+          focusRef.current?.('reveal')
           setLive(null)
           setStatus({ message: 'Pairing code canceled.' })
         } else if (action === 'revoke') {
@@ -130,7 +128,6 @@ export function usePairing({ api = defaultApi, onFocusTarget } = {}) {
     relayOnline: Boolean(snapshot?.relay_online),
     live,
     active,
-    hasExpiredCode: Boolean(live && !active),
     now,
     clock,
     remainingFraction,
@@ -141,10 +138,7 @@ export function usePairing({ api = defaultApi, onFocusTarget } = {}) {
     listError,
     status,
     justPairedId,
-    allowWorkspace,
-    setAllowWorkspace,
     dismissStatus: () => setStatus(null),
-    clearInviteError: () => setError((current) => (current?.action === 'revoke' ? current : null)),
     change,
   }
 }

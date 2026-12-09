@@ -1,6 +1,6 @@
 /* Mobile view and desktop QR browser pairing.
-   Flat hairline lists directly on the console canvas, with QR pairing on demand
-   in a standard dv-modal. All colors and radii come from base.css. */
+   Flat canvas-first layout: a blurred QR code sits directly on the page and
+   reveals in place on click, above clean hairline-separated device lists. */
 
 .devices.mobile-view,
 .vp-body:has(> .mobile-view) {
@@ -13,7 +13,7 @@
 }
 
 .vp-body > .devices.mobile-view {
-  padding: 32px clamp(20px, 4.5vw, 44px) 44px;
+  padding: 28px clamp(20px, 4.5vw, 44px) 40px;
 }
 
 .mobile-shell {
@@ -40,8 +40,262 @@
 .mobile-sections {
   display: flex;
   flex-direction: column;
-  gap: 36px;
-  margin-top: 28px;
+  gap: 32px;
+  margin-top: 24px;
+}
+
+/* ── Inline blurred QR pairing block ── */
+
+.pair-block {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 20px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.pair-block-copy {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  flex: 1;
+  min-width: 0;
+  min-height: 152px;
+}
+
+.pair-block-head h2 {
+  margin: 0;
+  color: var(--text-1);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.pair-block-text {
+  margin: 6px 0 0;
+  max-width: 46ch;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.pair-block-text strong {
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.pair-idle-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.pair-idle-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.pair-live-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.pair-timer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 220px;
+}
+
+.pair-timer-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.pair-timer.is-urgent .pair-timer-row {
+  color: var(--red);
+}
+
+.pair-timer-track {
+  height: 2px;
+  border-radius: 999px;
+  background: var(--surface-control);
+  overflow: hidden;
+}
+
+.pair-timer-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  background: var(--accent);
+  transition: transform 950ms linear, background-color 150ms ease;
+}
+
+.pair-timer.is-urgent .pair-timer-fill {
+  background: var(--red);
+}
+
+.pair-relay-wait {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.pair-live-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pair-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 12px 6px 10px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-control);
+  color: var(--text-1);
+  font: 500 12.5px/1.3 var(--font-sans);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    transform 110ms ease;
+}
+
+.pair-action-btn.is-copied {
+  border-color: color-mix(in srgb, var(--green) 38%, transparent);
+  color: var(--green);
+}
+
+.pair-action-btn--quiet {
+  padding-inline: 10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-3);
+}
+
+.pair-action-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pair-action-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.pair-link-field {
+  width: 100%;
+  max-width: 380px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-field);
+  color: var(--text-1);
+  font: 400 12px/1.4 var(--font-mono);
+}
+
+/* Fixed 152x152 QR plate: blurred clickable button at rest, crisp SVG when revealed. */
+
+.pair-qr-slot {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.pair-qr-plate {
+  position: relative;
+  display: block;
+  width: 152px;
+  height: 152px;
+  padding: 5px;
+  border: 0;
+  border-radius: 10px;
+  background: #fff;
+  overflow: hidden;
+}
+
+.pair-qr-reveal {
+  padding: 5px;
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.pair-qr-reveal:disabled {
+  cursor: wait;
+}
+
+.pair-qr-reveal:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.pair-qr-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+}
+
+.pair-qr-svg--blurred {
+  filter: blur(5.5px);
+  transform: scale(1.06);
+  opacity: 0.78;
+  pointer-events: none;
+}
+
+.pair-qr-veil {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(23, 24, 27, 0.36);
+  transition: background-color 140ms ease;
+}
+
+.pair-qr-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(23, 24, 27, 0.88);
+  color: var(--text-1);
+  font: 500 12px/1.2 var(--font-sans);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.pair-qr-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  color: #17181b;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
 }
 
 /* ── Section headers ── */
@@ -51,20 +305,7 @@
 }
 
 .mobile-section-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
   margin-bottom: 10px;
-}
-
-.mobile-section-lead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-  min-width: 0;
 }
 
 .mobile-section-head h2 {
@@ -73,6 +314,33 @@
   font-size: 14px;
   font-weight: 600;
   line-height: 1.3;
+}
+
+.mobile-offline-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--motion-menu) var(--motion-out),
+    opacity var(--motion-menu) var(--motion-out);
+}
+
+.mobile-offline-slot[data-open] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.mobile-offline-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.mobile-offline-note {
+  margin: 0;
+  padding: 0 0 10px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
 .mobile-status {
@@ -87,50 +355,6 @@
 
 .mobile-status .dv-dot {
   flex: none;
-}
-
-/* Compact header trigger for opening the on-demand pairing modal. */
-
-.mobile-pair-trigger {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  flex: none;
-  min-height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--line-control);
-  border-radius: var(--radius-control);
-  background: var(--surface-control);
-  color: var(--text-1);
-  font: 500 12.5px/1 var(--font-sans);
-  cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    transform 110ms ease;
-}
-
-.mobile-pair-trigger::after {
-  position: absolute;
-  inset: -4px 0;
-  content: '';
-}
-
-.mobile-pair-trigger.is-emphasized,
-.mobile-pair-trigger.is-live {
-  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
-}
-
-.mobile-pair-trigger:active {
-  transform: scale(0.97);
-}
-
-.mobile-trigger-clock {
-  color: var(--text-3);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
 }
 
 /* ── Borderless inline notices and errors ── */
@@ -182,7 +406,7 @@
 .mobile-inline-error,
 .mobile-inline-note {
   margin: 0;
-  padding: 8px 0 12px;
+  padding: 6px 0 10px;
   font-size: 12.5px;
   line-height: 1.5;
 }
@@ -406,335 +630,14 @@
   line-height: 1.5;
 }
 
-/* ── On-demand Pair a phone modal (dv-modal) ── */
-
-.pair-modal {
-  width: 420px;
-  padding: 22px 24px;
-}
-
-.pair-modal-copy {
-  margin: 10px 0 0;
-  color: var(--text-2);
-  font-size: 13px;
-  line-height: 1.5;
-  text-wrap: pretty;
-}
-
-.pair-modal-copy strong {
-  color: var(--text-1);
-  font-weight: 600;
-}
-
-.pair-consent {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-  min-height: 44px;
-  cursor: pointer;
-  user-select: none;
-}
-
-.pair-check-box {
-  position: relative;
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin-top: 1px;
-  border: 1.5px solid var(--line-control);
-  border-radius: 5px;
-  background: var(--surface-canvas);
-  color: var(--surface-canvas);
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease;
-}
-
-.pair-check-box input {
-  position: absolute;
-  inset: -12px;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.pair-check-glyph {
-  display: grid;
-  place-items: center;
-  opacity: 0;
-  transform: scale(0.72);
-  pointer-events: none;
-  transition:
-    opacity 120ms ease,
-    transform 150ms var(--motion-out);
-}
-
-.pair-consent.is-checked .pair-check-box {
-  border-color: var(--text-accent);
-  background: var(--text-accent);
-}
-
-.pair-consent.is-checked .pair-check-glyph {
-  opacity: 1;
-  transform: scale(1);
-}
-
-.pair-check-box:has(input:focus-visible) {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.pair-consent-copy {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.pair-consent-title {
-  color: var(--text-1);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.4;
-}
-
-.pair-consent-note {
-  margin-top: 2px;
-  color: var(--text-3);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.pair-modal-error {
-  margin: 12px 0 0;
-  color: var(--red);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-
-.pair-modal-qr {
-  display: grid;
-  place-items: center;
-  margin-top: 18px;
-}
-
-.pair-qr-plate {
-  width: 196px;
-  max-width: 100%;
-  aspect-ratio: 1;
-  padding: 6px;
-  border-radius: 10px;
-  background: #fff;
-}
-
-.pair-qr-svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 6px;
-}
-
-.pair-qr-fallback {
-  display: grid;
-  place-items: center;
-  width: 196px;
-  max-width: 100%;
-  aspect-ratio: 1;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface-field);
-  color: var(--text-2);
-  font-size: 12.5px;
-  line-height: 1.45;
-  text-align: center;
-}
-
-.pair-timer {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 16px;
-}
-
-.pair-timer-row {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  color: var(--text-2);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.4;
-}
-
-.pair-timer.is-urgent .pair-timer-row {
-  color: var(--red);
-}
-
-.pair-timer-track {
-  height: 2px;
-  border-radius: 999px;
-  background: var(--surface-control);
-  overflow: hidden;
-}
-
-.pair-timer-fill {
-  display: block;
-  width: 100%;
-  height: 100%;
-  transform-origin: left center;
-  background: var(--accent);
-  transition: transform 950ms linear, background-color 150ms ease;
-}
-
-.pair-timer.is-urgent .pair-timer-fill {
-  background: var(--red);
-}
-
-.pair-relay-wait {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  margin: 10px 0 0;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.pair-link-field {
-  width: 100%;
-  margin-top: 12px;
-  padding: 8px 10px;
-  border: 1px solid var(--line-control);
-  border-radius: var(--radius-control);
-  background: var(--surface-canvas);
-  color: var(--text-1);
-  font: 400 12px/1.4 var(--font-mono);
-}
-
-.pair-modal-foot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 20px;
-}
-
-.pair-modal-foot--scan {
-  justify-content: space-between;
-}
-
-.pair-primary-btn {
-  display: grid;
-  place-items: center;
-  flex: none;
-  min-height: 36px;
-  padding: 8px 16px 8px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--surface-control);
-  color: var(--text-3);
-  font: 500 13px/1.4 var(--font-sans);
-  cursor: default;
-  transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease,
-    transform 110ms ease;
-}
-
-.pair-primary-btn > * {
-  grid-area: 1 / 1;
-}
-
-.pair-primary-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.pair-primary-label[aria-hidden='true'] {
-  visibility: hidden;
-}
-
-.pair-primary-btn.is-ready {
-  border-color: transparent;
-  background: var(--text-accent);
-  color: var(--surface-canvas);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.pair-primary-btn:disabled {
-  cursor: default;
-}
-
-.pair-primary-btn.is-ready:disabled {
-  opacity: 0.7;
-  cursor: wait;
-}
-
-.pair-primary-btn:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.pair-action-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 8px 14px 8px 12px;
-  border: 1px solid var(--line-control);
-  border-radius: var(--radius-control);
-  background: var(--surface-control);
-  color: var(--text-1);
-  font: 500 13px/1.4 var(--font-sans);
-  cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease,
-    transform 110ms ease;
-}
-
-.pair-action-btn.is-copied {
-  border-color: color-mix(in srgb, var(--green) 38%, transparent);
-  color: var(--green);
-}
-
-.pair-action-btn--quiet {
-  padding-inline: 12px;
-  border-color: transparent;
-  background: transparent;
-  color: var(--text-2);
-}
-
-.pair-action-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.pair-action-btn:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
 /* Focus rings */
 
-.mobile-shell :is(button, input):focus-visible,
-.pair-modal :is(button, input):focus-visible {
+.mobile-shell :is(button, input):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
-.mobile-shell h2:focus-visible,
-.pair-modal h2:focus-visible {
+.mobile-shell h2:focus-visible {
   outline: none;
   text-decoration: underline;
   text-underline-offset: 0.22em;
@@ -743,9 +646,24 @@
 /* Hover states gated to pointer devices with hover capability. */
 
 @media (hover: hover) {
-  .mobile-pair-trigger:hover {
+  .pair-qr-reveal:hover:not(:disabled) .pair-qr-veil {
+    background: rgba(23, 24, 27, 0.24);
+  }
+
+  .pair-qr-reveal:hover:not(:disabled) .pair-qr-pill {
+    background: rgba(23, 24, 27, 0.96);
+    border-color: rgba(255, 255, 255, 0.28);
+  }
+
+  .pair-action-btn:hover:not(:disabled) {
     background: var(--surface-hover);
     border-color: rgba(255, 255, 255, 0.22);
+  }
+
+  .pair-action-btn--quiet:hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--surface-hover);
+    color: var(--text-1);
   }
 
   .mobile-inline-dismiss:hover {
@@ -777,35 +695,12 @@
     color: var(--text-1);
     transform: translateX(2px);
   }
-
-  .pair-consent:hover .pair-check-box {
-    border-color: var(--text-2);
-  }
-
-  .pair-consent.is-checked:hover .pair-check-box {
-    border-color: var(--text-accent);
-  }
-
-  .pair-primary-btn.is-ready:hover:not(:disabled) {
-    background: #e2daf5;
-  }
-
-  .pair-action-btn:hover:not(:disabled) {
-    background: var(--surface-hover);
-    border-color: rgba(255, 255, 255, 0.22);
-  }
-
-  .pair-action-btn--quiet:hover:not(:disabled) {
-    border-color: transparent;
-    background: var(--surface-hover);
-    color: var(--text-1);
-  }
 }
 
-/* Subtle settle animation on scan swap and inline status notice. */
+/* Subtle settle animation when the QR reveals or a pairing notice appears. */
 
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .pair-modal-scan,
+  html:not([data-reduce-motion]) .pair-qr-plate:not(.pair-qr-reveal),
   html:not([data-reduce-motion]) .mobile-inline-status {
     --motion-from: 0;
     animation: ui-settle var(--motion-menu) var(--motion-out);
@@ -815,10 +710,7 @@
 @media (prefers-reduced-motion: reduce) {
   .mobile-shell *,
   .mobile-shell *::before,
-  .mobile-shell *::after,
-  .pair-modal *,
-  .pair-modal *::before,
-  .pair-modal *::after {
+  .mobile-shell *::after {
     animation: none !important;
     transition: none !important;
   }
@@ -826,18 +718,25 @@
 
 html[data-reduce-motion] .mobile-shell *,
 html[data-reduce-motion] .mobile-shell *::before,
-html[data-reduce-motion] .mobile-shell *::after,
-html[data-reduce-motion] .pair-modal *,
-html[data-reduce-motion] .pair-modal *::before,
-html[data-reduce-motion] .pair-modal *::after {
+html[data-reduce-motion] .mobile-shell *::after {
   animation: none !important;
   transition: none !important;
 }
 
 /* ── Narrow container & touch adaptations ── */
 
-@container (max-width: 560px) {
-  .mobile-pair-trigger,
+@container (max-width: 520px) {
+  .pair-block {
+    flex-direction: column-reverse;
+    align-items: flex-start;
+    gap: 16px;
+  }
+
+  .pair-block-copy {
+    min-height: 0;
+  }
+
+  .pair-action-btn,
   .mobile-row-btn {
     min-height: 44px;
   }
@@ -861,10 +760,8 @@ html[data-reduce-motion] .pair-modal *::after {
 }
 
 @media (pointer: coarse) {
-  .mobile-pair-trigger,
-  .mobile-row-btn,
-  .pair-primary-btn,
-  .pair-action-btn {
+  .pair-action-btn,
+  .mobile-row-btn {
     min-height: 44px;
   }
 }

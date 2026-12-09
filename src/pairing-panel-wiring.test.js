@@ -10,12 +10,11 @@ const roster = text('./PairedPhonesList.jsx')
 const mobile = text('./MobileView.jsx')
 const pairingBundle = [hook, section, card, roster].join('\n')
 
-test('visiting Mobile reads guests but only an explicit consented click mints an invite', () => {
+test('visiting Mobile reads guests and only clicking the blurred QR mints an invite', () => {
   assert.match(hook, /await api\.phones\(\)/)
   assert.match(section, /onStart=\{\(\) => change\('start'\)\}/)
-  assert.match(card, /disabled=\{!!busy \|\| !allowWorkspace\}[\s\S]{0,60}onClick=\{onStart\}/)
+  assert.match(card, /disabled=\{!!busy\}[\s\S]{0,60}onClick=\{onStart\}/)
   assert.doesNotMatch(pairingBundle, /\bapi\.start\(|useEffect\(\(\) => change\('start'\)/)
-  assert.match(hook, /if \(action === 'start'\)[\s\S]{0,160}setAllowWorkspace\(false\)/)
   assert.match(card, /<GuestQrCode url=\{live\.url\}/)
   assert.match(section, /onCancel=\{\(\) => change\('cancel'\)\}/)
 })
@@ -42,4 +41,10 @@ test('account-free guest pairing is separate from Cloud and never starts on Andr
   assert.match(mobile, /id="cloud-phones-heading">Cloud phones/)
   assert.match(card, /any network without signing in/)
   assert.doesNotMatch(pairingBundle, /Same network only|not encrypted|CloudStateRow/i)
+})
+
+test('paired phones header stays silent when healthy and avoids relay jargon', () => {
+  assert.doesNotMatch(roster, /Relay connected|Relay disconnected/i)
+  assert.doesNotMatch(card, /Reconnecting to the relay/i)
+  assert.match(roster, /hasSnapshot && !relayOnline && !pairingActive/)
 })
