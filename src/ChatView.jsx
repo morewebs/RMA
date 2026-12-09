@@ -849,11 +849,11 @@ export default function ChatView({
   const toolCalls = new Set(
     rail.filter((item) => item.kind === 'tool').map((item) => `${item.name}|${JSON.stringify(item.input)}`),
   )
-  // The daemon takes a prompt on any session whose driver is alive - an
-  // idle chat (its last turn finished) is sendable; only stopped/failed
-  // need Resume first. Gating on `running` dead-locked the composer
-  // after the first turn completed.
+  // The daemon takes a prompt on any session whose driver is alive, and
+  // sending into a stopped/failed resumable chat resumes it transparently so
+  // the composer never locks behind a separate Resume button.
   const alive = !['stopped', 'failed'].includes(chat.status)
+  const canCompose = alive || Boolean(chat.resumable)
   // Approvals keep their normal queue behavior; questions use a separate answer form.
   const turnOpen = chat.status === 'running' || chat.status === 'waiting'
   const queue = chat.queue ?? []
@@ -888,7 +888,7 @@ export default function ChatView({
   const harnessText = harnessLabel(harness ?? chat.harness)
   const bound = outgoing(text, attached, { images: takesImages, app: harnessText ?? 'This App', remote: Boolean(elsewhere) }).error
   const hasDraft = text.trim().length > 0 || attached.length > 0
-  const canSend = hasDraft && alive && !busy && !savingPermission && reachable && !bound
+  const canSend = hasDraft && canCompose && !busy && !savingPermission && reachable && !bound
   const { runAction, showSend } = chatSendActions(chat, { reachable, hasDraft })
   // A harness that takes a setting while a turn works: the built-ins whose
   // drivers do, and any installed plugin whose own row says its settings are
@@ -959,7 +959,7 @@ export default function ChatView({
     deviceId: elsewhere ? chat.executor : null,
     inChat: true,
     cloudReady,
-    enabled: alive && reachable,
+    enabled: canCompose && reachable,
     choicesFor: (arg) => {
       if (arg === 'model') return modelItems.map((m) => ({ id: m.id, name: m.name }))
       if (arg === 'effort') return efforts.map((e) => ({ id: e }))
@@ -1002,7 +1002,7 @@ export default function ChatView({
   }, [focused, composerKey])
   const attachInput = useAttachInput(composerKey, {
     enabled: takesImages,
-    disabled: !alive || !reachable || busy,
+    disabled: !canCompose || !reachable || busy,
     onError: setError,
     refuse: takesImages ? null : takesNoPictures(harnessText ?? 'This app'),
     inputRef, setText, workspace: chat.workspace ?? null,
@@ -1337,6 +1337,14 @@ export default function ChatView({
       const { message, pointed, attachments, sent } = await prepare()
       if (message || attachments.length) {
         followLatest.current = true
+        if (!alive && chat.resumable) {
+          try {
+            await resumeChat(chat.id)
+          } catch (err) {
+            // Another device may have resumed the chat just before this send.
+            if (!/already running/i.test(err?.message ?? '')) throw err
+          }
+        }
         if (delivery.send === 'queue') await queueMessage(chat.id, message, pointed, attachments)
         else if (delivery.send === 'dismiss') await steerMessage(chat.id, message, pointed, attachments, { dismissQuestions: true })
         else await sendPrompt(chat.id, message, pointed, attachments)
@@ -1907,7 +1915,7 @@ export default function ChatView({
             }}
             placeholder={
               blocked ??
-              (alive
+              (canCompose
                 ? delivery.send === 'dismiss'
                   ? 'Send a message'
                   : pendingDecision
@@ -1915,11 +1923,9 @@ export default function ChatView({
                   : turnOpen
                     ? 'Queue a message'
                     : 'Send a message'
-                : chat.resumable
-                  ? 'Resume this chat to continue'
-                  : 'This chat never started. Start a new chat to try again.')
+                : 'This chat never started. Start a new chat to try again.')
             }
-            disabled={!alive || !reachable}
+            disabled={!canCompose || !reachable}
             spellCheck={false}
           />
           <div className={`cv-foot${compactControls ? ' is-compact-composer' : ''}`}>
@@ -2122,7 +2128,7 @@ export default function ChatView({
                 composer={chat.id}
                 workspace={chat.workspace ?? null}
                 actions={attachInput.pluginActions}
-                disabled={!alive || !reachable}
+                disabled={!canCompose || !reachable}
               />
               </ComponentBoundary>
               {permissionItems.length > 0 && (
@@ -2195,8 +2201,6 @@ export default function ChatView({
                   : turnOpen ? `Queue (Enter) - ${hintSteer(steerLabel)}` : 'Send')}
                 onSend={send}
                 onInterrupt={interruptReply}
-                onEnd={endRun}
-                onResume={() => runControl(() => resumeChat(chat.id))}
               />
             </div>
           </div>

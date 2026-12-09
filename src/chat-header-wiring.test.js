@@ -12,18 +12,21 @@ test('both desktop panes and signed-in web shell rename their own chat', () => {
   assert.match(read('./ChatView.jsx'), /<ChatHeader[\s\S]*onRename=\{onRename\}/)
 })
 
-test('the run controls use distinct calls and do not share the sending flag', () => {
+test('composer actions are icon-only, stop interrupts cleanly, and sending auto-resumes stopped chats', () => {
   const view = read('./ChatView.jsx')
   assert.match(view, /const runControl = \(action\) => control\(action, \{ report: setRunError, lockComposer: false \}\)/)
   assert.match(view, /const interruptReply = \(\) => runControl\(\(\) => interruptChat\(chat\.id\)\)/)
   assert.match(view, /const endRun = \(\) => runControl\(\(\) => stopChat\(chat\.id\)\)/)
-  assert.match(view, /<ChatSendActions[\s\S]*onResume=\{\(\) => runControl\(\(\) => resumeChat\(chat\.id\)\)\}/)
+  assert.match(view, /const canCompose = alive \|\| Boolean\(chat\.resumable\)/)
+  assert.match(view, /if \(!alive && chat\.resumable\)[\s\S]*await resumeChat\(chat\.id\)/)
+  assert.doesNotMatch(view, /Resume this chat to continue/)
   const actions = read('./ChatSendActions.jsx')
-  assert.match(actions, /className="nc-send cv-run-button" onClick=\{onInterrupt\}/)
-  assert.match(actions, /onClick=\{onSend\} disabled=\{!canSend\}/)
-  assert.match(actions, /<ContextMenu anchor=\{anchor\} anchorSide="above" label="Run actions"/)
+  assert.match(actions, /className=\{`nc-send cv-stop-button\$\{showSend \? ' is-secondary' : ''\}`\}/)
+  assert.match(actions, /onClick=\{onInterrupt\}/)
+  assert.match(actions, /aria-label="Stop reply"/)
+  assert.match(actions, /onClick=\{onSend\}[\s\S]*disabled=\{!canSend\}/)
+  assert.doesNotMatch(actions, /ContextMenu|End run|Resume|<span>Stop<\/span>/)
   assert.doesNotMatch(read('./ChatHeader.jsx'), /onInterrupt|onResume|End run/)
-  assert.match(actions, /onClick=\{onInterrupt\}\s+aria-label="Stop reply"/)
 })
 
 test('question options stay neutral and are actionable only while pending and reachable', () => {
@@ -50,6 +53,6 @@ test('header actions reuse the existing menu, copy and details flows', () => {
 test('the send control transition respects both reduced-motion settings', () => {
   const css = read('./chatview.css')
   assert.match(css, /animation: cv-send-appear/)
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.cv-send-actions > \.nc-send,\s*\.cv-stop-group > \.cv-run-button \{\s*animation: none/)
-  assert.match(css, /html\[data-reduce-motion\] \.cv-send-actions > \.nc-send,\s*html\[data-reduce-motion\] \.cv-stop-group > \.cv-run-button \{\s*animation: none/)
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.cv-send-actions > \.nc-send \{\s*animation: none/)
+  assert.match(css, /html\[data-reduce-motion\] \.cv-send-actions > \.nc-send \{\s*animation: none/)
 })

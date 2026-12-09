@@ -10,10 +10,12 @@ test('the send spot stops a live reply but makes room for a draft', () => {
   }
 })
 
-test('only reachable chats with a conversation to resume replace Send with Resume', () => {
+test('stopped and failed chats keep Send instead of a separate Resume button', () => {
   for (const status of ['stopped', 'failed']) {
     assert.deepEqual(chatSendActions({ status, resumable: true }, { reachable: true, hasDraft: true }),
-      { runAction: 'resume', showSend: false })
+      { runAction: null, showSend: true })
+    assert.deepEqual(chatSendActions({ status, resumable: true }, { reachable: true }),
+      { runAction: null, showSend: true })
     assert.deepEqual(chatSendActions({ status }, { reachable: true }), { runAction: null, showSend: true })
   }
   for (const status of ['idle', 'running', 'stopped']) {
