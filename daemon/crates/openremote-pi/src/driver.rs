@@ -31,6 +31,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+const HANDSHAKE_EXIT_GRACE: Duration = Duration::from_millis(500);
 /// `/compact` summarizes the whole session, which outlasts a plain call.
 const COMPACT_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -418,25 +419,44 @@ async fn kill_and_reap(
     }
 }
 
-/// Race one handshake call against the death of the CLI process (harness
-/// audit F13). Holding the child lock for the race is safe here: nothing
-/// else takes it until spawn returns. When the call wins, the wait is
-/// simply dropped; when the process dies first, the exit status it
-/// already holds becomes the failure, in the first second instead of
-/// after the call timeout.
+/// Race one handshake call against the death of the CLI process. Holding
+/// the child lock is safe here: nothing else takes it until spawn returns.
 async fn race_child_death<T>(
     shared: &Arc<Shared>,
     step: &str,
     call: impl Future<Output = Result<T, DriverError>>,
 ) -> Result<T, DriverError> {
     let mut child = shared.child.lock().await;
-    tokio::select! {
-        result = call => result,
-        waited = child.wait() => Err(DriverError::Protocol(match waited {
-            Ok(status) => format!("pi exited during {step} ({status})"),
-            Err(e) => format!("pi exited during {step} (exit unreadable: {e})"),
-        })),
-    }
+    race_handshake_exit(step, call, child.wait()).await
+}
+
+async fn race_handshake_exit<T>(
+    step: &str,
+    call: impl Future<Output = Result<T, DriverError>>,
+    exit: impl Future<Output = std::io::Result<std::process::ExitStatus>>,
+) -> Result<T, DriverError> {
+    tokio::pin!(exit);
+    let waited = tokio::select! {
+        result = call => {
+            match &result {
+                Err(DriverError::Gone) => {}
+                Err(DriverError::Io(err)) if err.kind() == std::io::ErrorKind::BrokenPipe => {}
+                _ => return result,
+            }
+            // A crashing process can close a pipe before wait sees its exit.
+            // Prefer its real exit status, but preserve the transport error
+            // if the child closed the pipe and stayed alive.
+            match tokio::time::timeout(HANDSHAKE_EXIT_GRACE, &mut exit).await {
+                Ok(Ok(status)) => Ok(status),
+                Ok(Err(_)) | Err(_) => return result,
+            }
+        }
+        waited = &mut exit => waited,
+    };
+    Err(DriverError::Protocol(match waited {
+        Ok(status) => format!("pi exited during {step} ({status})"),
+        Err(e) => format!("pi exited during {step} (exit unreadable: {e})"),
+    }))
 }
 
 /// The CLI's dying words: the last stderr lines queued around the
@@ -1045,6 +1065,62 @@ mod tests {
     }
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_closed_boot_pipe_keeps_the_exit_diagnostic() {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+
+        for transport_error in [
+            DriverError::Io(std::io::ErrorKind::BrokenPipe.into()),
+            DriverError::Gone,
+        ] {
+            let exit = async {
+                // The pipe can close before wait sees the process exit.
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                Ok(std::process::ExitStatus::from_raw(0))
+            };
+            let err =
+                race_handshake_exit("get_state", async { Err::<(), _>(transport_error) }, exit)
+                    .await
+                    .unwrap_err();
+            assert!(
+                err.to_string().contains("pi exited during get_state"),
+                "{err}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_boot_rpc_rejection_does_not_wait_for_process_exit() {
+        let call = async { Err::<(), _>(DriverError::Harness("pi rejected get_state".into())) };
+        let err = tokio::time::timeout(
+            Duration::from_millis(200),
+            race_handshake_exit("get_state", call, std::future::pending()),
+        )
+        .await
+        .expect("an RPC rejection must not wait for the process")
+        .unwrap_err();
+        assert!(matches!(err, DriverError::Harness(_)), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_broken_boot_pipe_without_an_exit_preserves_the_transport_error() {
+        let call = async { Err::<(), _>(DriverError::Io(std::io::ErrorKind::BrokenPipe.into())) };
+        let err = tokio::time::timeout(
+            Duration::from_secs(2),
+            race_handshake_exit("get_state", call, std::future::pending()),
+        )
+        .await
+        .expect("waiting for the exit must be bounded")
+        .unwrap_err();
+        assert!(
+            matches!(err, DriverError::Io(ref io) if io.kind() == std::io::ErrorKind::BrokenPipe),
+            "{err}"
+        );
+    }
 
     #[tokio::test]
     async fn a_timed_out_call_leaves_no_waiter_behind() {
