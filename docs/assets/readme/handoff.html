@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RMA Cloud handoff artwork</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    .art {
+      --ink: #111922;
+      --line: #efba7c;
+      width: 1440px;
+      height: 612px;
+      position: relative;
+      overflow: hidden;
+      border: 1px solid #3a4652;
+      border-radius: 20px;
+      background:
+        radial-gradient(ellipse at 66% 46%, #24303c, transparent 68%),
+        var(--ink);
+      color: #e6ecf1;
+    }
+    .art::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle, #a7b8c7 1px, transparent 1.5px) 1px 1px / 24px 24px;
+      opacity: .19;
+    }
+    .watermark {
+      position: absolute;
+      left: 636px;
+      top: -150px;
+      width: 790px;
+      height: 790px;
+      opacity: .12;
+    }
+    .screen {
+      display: block;
+      position: absolute;
+      overflow: hidden;
+      isolation: isolate;
+      box-shadow: 0 16px 40px #080b1190;
+    }
+    .screen img { position: absolute; max-width: none; }
+    /* Crop the same Codex chat from the existing desktop and Android captures. */
+    .desktop {
+      left: 60px;
+      top: 112px;
+      width: 747px;
+      height: 456px;
+      border-radius: 14px;
+      outline: 1px solid #667280;
+    }
+    .desktop img { width: 1600px; left: -801px; top: -83px; }
+    .phone {
+      left: 1001px;
+      top: 71px;
+      width: 288px;
+      height: 591px;
+      transform: scale(.84);
+      transform-origin: top left;
+      border-radius: 47px;
+    }
+    .phone img { width: 1600px; left: -44px; top: -253px; }
+    .label {
+      position: absolute;
+      top: 35px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      color: #e6ecf1;
+      font: 650 25px/1.15 system-ui, sans-serif;
+      letter-spacing: -.025em;
+    }
+    .label span {
+      color: var(--line);
+      font: 500 19px/1 Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .start { left: 60px; top: 70px; }
+    .finish { left: 1001px; }
+    .signal {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      color: var(--line);
+    }
+    .compact { display: none; }
+    @media (max-width: 850px) {
+      .art { width: 720px; height: 742px; border-radius: 24px; }
+      .watermark { left: 178px; top: 125px; width: 590px; height: 590px; }
+      .label { font-size: 31px; gap: 12px; }
+      .label span { font-size: 23px; }
+      .start { left: 42px; top: 38px; }
+      .desktop { left: 42px; top: 94px; transform: scale(.85); transform-origin: top left; }
+      .phone { left: 409px; top: 227px; transform: scale(.85); }
+      .finish { left: 42px; top: 616px; }
+      .wide { display: none; }
+      .compact { display: block; }
+    }
+  </style>
+</head>
+<body>
+  <main class="art">
+    <img class="watermark" src="../../../brand/openremote-mark.svg" alt="">
+    <div class="label start"><span>01</span> Start on desktop</div>
+    <div class="screen desktop"><img src="showcase-multipane.png" alt="Codex chat waiting for approval on desktop"></div>
+    <div class="label finish"><span>02</span> Approve on Android</div>
+    <svg class="signal wide" viewBox="0 0 1440 612" fill="none" aria-hidden="true">
+      <path d="M807 343h57q16 0 16 16v26q0 16 16 16h105" stroke="currentColor" stroke-width="2"/>
+      <circle cx="807" cy="343" r="5" fill="currentColor"/>
+      <circle cx="1001" cy="401" r="5" fill="currentColor"/>
+      <path d="m930 393 8 8-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <svg class="signal compact" viewBox="0 0 720 742" fill="none" aria-hidden="true">
+      <path d="M161 482v58q0 16 16 16h232" stroke="currentColor" stroke-width="3"/>
+      <circle cx="161" cy="482" r="5" fill="currentColor"/>
+      <circle cx="409" cy="556" r="5" fill="currentColor"/>
+      <path d="m295 547 9 9-9 9" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div class="screen phone"><img src="hero.png" alt="The same Codex approval in the RMA Android app"></div>
+  </main>
+</body>
+</html>
