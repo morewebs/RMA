@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="36" viewBox="0 0 72 36">
+  <rect x="0.5" y="0.5" width="71" height="35" rx="6" fill="#28323f" stroke="#687b91"/>
+  <path d="M17 10.5v10m-4-4 4 4 4-4m-9 8h10" fill="none" stroke="#efba7c" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="31" y="23" fill="#f4f7fb" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="650">DMG</text>
+</svg>

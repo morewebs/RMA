@@ -32,10 +32,12 @@
 
 ## Get RMA
 
-- **Windows x64:** [Get the installer](https://github.com/morewebs/RMA/releases/latest/download/RMA-Setup-x64.exe) or [MSI](https://github.com/morewebs/RMA/releases/latest/download/RMA-Setup-x64.msi)
-- **macOS:** [Get the universal DMG](https://github.com/morewebs/RMA/releases/latest/download/RMA-universal.dmg)
-- **Linux x64:** [Get the AppImage](https://github.com/morewebs/RMA/releases/latest/download/RMA-x86_64.AppImage) or [Debian package](https://github.com/morewebs/RMA/releases/latest/download/RMA-amd64.deb)
-- **Android 8+:** [Get the universal APK](https://github.com/morewebs/RMA/releases/latest/download/RMA-universal.apk)
+| Platform | Download |
+| :--- | :--- |
+| **Windows**<br><sub>x64</sub> | [![Download the Windows x64 EXE installer](docs/assets/readme/downloads/exe.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-Setup-x64.exe) [![Download the Windows x64 MSI package](docs/assets/readme/downloads/msi.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-Setup-x64.msi) |
+| **macOS**<br><sub>Universal</sub> | [![Download the universal macOS DMG](docs/assets/readme/downloads/dmg.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-universal.dmg) |
+| **Linux**<br><sub>x64</sub> | [![Download the Linux x64 AppImage](docs/assets/readme/downloads/appimage.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-x86_64.AppImage) [![Download the Linux x64 Debian package](docs/assets/readme/downloads/deb.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-amd64.deb) |
+| **Android**<br><sub>8 or later</sub> | [![Download the universal Android APK](docs/assets/readme/downloads/apk.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-universal.apk) |
 
 Start in **Local** on your computer. Pick a coding App you've already installed, open a project, and start a chat. No moreweb account required.
 
