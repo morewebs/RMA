@@ -28,10 +28,19 @@ export default function AgentsSection() {
 
   useEffect(() => {
     let cancelled = false
+    setError(null)
+    if (api?.ready === false) {
+      setSettings(null)
+      setError('No computer is online right now.')
+      return undefined
+    }
     api
       .agentSettings()
       .then((value) => {
-        if (!cancelled) setSettings(value)
+        if (!cancelled) {
+          setError(null)
+          setSettings(value)
+        }
       })
       .catch((err) => {
         if (!cancelled) setError(errorCopy(err))

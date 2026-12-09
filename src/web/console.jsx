@@ -19,7 +19,7 @@ import { loadArchived, saveArchived, withArchived } from '../archive.js'
 import { descendantsOf, isAlive } from '../team.js'
 import { errorCopy } from '../error-copy.js'
 import { advanceCursor, mergeSyncedSummaries, syncedSession } from './sync-view.js'
-import { webApi } from './webapi.js'
+import { offlineWebApi, webApi } from './webapi.js'
 import { browserDeviceName } from './peer.js'
 import { accountFetch, accountTokens } from './account-session.js'
 import { startPolling } from './poll.js'
@@ -121,20 +121,18 @@ export function WebConsoleProvider({
   }, [])
 
   const apiFor = useCallback(
-    (deviceId) => webApi(peer, deviceId ?? machineRef.current),
+    (deviceId) => {
+      const targetId = deviceId ?? machineRef.current
+      if (!peer || typeof peer.fetchFor !== 'function' || !targetId) return offlineWebApi(peer)
+      return webApi(peer, targetId)
+    },
     [peer],
   )
 
   const api = useMemo(() => {
-    if (peer && machineId) return webApi(peer, machineId)
-    const fallback = {
-      ready: false,
-      url: apiBase ?? '',
-      decisions: async () => [],
-      device: (id) => (id && peer ? webApi(peer, id) : fallback),
-    }
-    return fallback
-  }, [peer, machineId, apiBase])
+    if (peer && typeof peer.fetchFor === 'function' && machineId) return webApi(peer, machineId)
+    return offlineWebApi(peer)
+  }, [peer, machineId])
 
   // The browser takes its seat in the account once. The id is what the
   // desktop's `thisDevice` means: a device of the account, never a machine.

@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { webApi } from './webapi.js'
+import { offlineWebApi, webApi } from './webapi.js'
 import { PEER_ORIGIN } from './transport.js'
 
 function fakePeer() {
@@ -51,4 +51,17 @@ test('api.device(otherId) switches to that peer directly without a /devices pref
   assert.equal(peer.calls.length, 1)
   assert.equal(peer.calls[0].machineId, 'machine-2')
   assert.equal(peer.calls[0].url, `${PEER_ORIGIN}/plugins`)
+})
+
+test('offlineWebApi exposes the full DaemonApi surface with ready=false and rejects cleanly', async () => {
+  const peer = fakePeer()
+  const api = offlineWebApi(peer)
+  assert.equal(api.ready, false)
+  assert.equal(typeof api.agentSettings, 'function')
+  assert.equal(typeof api.diagnostics, 'function')
+  assert.equal(typeof api.listAcpHarnesses, 'function')
+  await assert.rejects(() => api.agentSettings(), /No computer is online/)
+  const remote = api.device('machine-3')
+  await remote.call('GET', '/plugins')
+  assert.equal(peer.calls[0].machineId, 'machine-3')
 })

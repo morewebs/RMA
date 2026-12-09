@@ -6,6 +6,22 @@
 import { DaemonApi } from '../api/daemon.js'
 import { PEER_ORIGIN } from './transport.js'
 
+const OFFLINE_FETCH = async () => {
+  const error = new Error('No computer is online right now.')
+  error.status = 0
+  throw error
+}
+
+/// A real DaemonApi instance for Web before a machine is online or selected.
+/// Exposes every DaemonApi method so shared views never crash on missing
+/// methods, while `api.ready` stays false and any request rejects cleanly.
+export function offlineWebApi(peer = null) {
+  const api = new DaemonApi(null, null, '', OFFLINE_FETCH)
+  api.messageBodyLimit = 4 * 1024 * 1024
+  api.device = (id) => (id && peer && typeof peer.fetchFor === 'function' ? webApi(peer, id) : api)
+  return api
+}
+
 /// A daemon client whose requests cross the browser's encrypted link to one
 /// machine. The peer fetch carries the path; there is no `/devices/{id}` in
 /// front of it, and no local daemon behind it.

@@ -198,7 +198,7 @@ try {
     if (launchError) throw launchError
     try { return (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split(/\r?\n/)[0] }
     catch { return null }
-  }, 'Chromium did not start')
+  }, 'Chromium did not start', 30000)
   const page = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' }).then((r) => r.json())
   ws = new WebSocket(page.webSocketDebuggerUrl)
   await new Promise((resolve, reject) => {
