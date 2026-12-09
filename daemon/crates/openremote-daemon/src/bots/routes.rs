@@ -7,18 +7,22 @@ use std::path::Path;
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use openremote_bots::{
-    AccessRequest, BotAcl, BotConfig, BotError, ConnectorKind, ConnectorsConfig, GuardAction,
-    GuardRequest, GuardRule, ImportOptions, MemoryMode, PermissionMode, SafetyGuard,
+    AccessRequest, BotAcl, BotConfig, BotError, ConnectorConfig, ConnectorKind, ConnectorsConfig,
+    GuardAction, GuardRequest, GuardRule, ImportOptions, MemoryMode, PermissionMode, SafetyGuard,
     import_bot_folder, normalize_handle, scan_import_folder, starter_templates,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
+use super::webhook::{
+    QueuedWebhook, WebhookError, WebhookVerifyConfig, verify_raw_body, verify_timestamped,
+};
 use super::{BotActivityEntry, BotsState};
 
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -52,6 +56,9 @@ pub fn router(state: BotsState) -> Router {
         )
         .route("/bots/{id}/guard/check", post(check_guard))
         .route("/bots/{id}/activity", get(list_activity))
+        .route("/bots/{id}/webhooks/{webhook_id}", post(ingest_webhook))
+        .route("/bots/{id}/webhooks/queue", get(list_webhook_queue))
+        .route("/bots/{id}/webhooks/queue/drain", post(drain_webhook_queue))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)
 }
@@ -813,4 +820,324 @@ async fn list_activity(
         "bot_id": id,
         "entries": entries,
     })))
+}
+
+impl From<WebhookError> for ApiError {
+    fn from(err: WebhookError) -> Self {
+        let status = match &err {
+            WebhookError::EmptySecret
+            | WebhookError::MalformedSignature
+            | WebhookError::InvalidSignature
+            | WebhookError::TimestampOutOfWindow { .. } => StatusCode::UNAUTHORIZED,
+            WebhookError::ReplayDetected => StatusCode::CONFLICT,
+            WebhookError::InvalidBotId(_) => StatusCode::BAD_REQUEST,
+            WebhookError::PayloadTooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
+            WebhookError::QueueFull { .. } => StatusCode::TOO_MANY_REQUESTS,
+            WebhookError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        Self {
+            status,
+            message: err.to_string(),
+        }
+    }
+}
+
+fn header_str<'a>(headers: &'a HeaderMap, names: &[&str]) -> Option<&'a str> {
+    for name in names {
+        if let Some(val) = headers.get(*name).and_then(|v| v.to_str().ok()) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    None
+}
+
+/// Ingests an HMAC-SHA256 verified webhook delivery for one bot connector,
+/// enforcing replay protection and writing it to the durable 24h offline queue.
+async fn ingest_webhook(
+    State(state): State<BotsState>,
+    AxumPath((id, webhook_id)): AxumPath<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let record = state.store.load_bot(&id)?;
+    let connector = record
+        .connectors
+        .connectors
+        .iter()
+        .find_map(|c| match c {
+            ConnectorConfig::Webhook(w) if w.id == webhook_id => Some(w),
+            _ => None,
+        })
+        .ok_or_else(|| ApiError {
+            status: StatusCode::NOT_FOUND,
+            message: format!("webhook '{webhook_id}' not found on bot '{id}'"),
+        })?;
+    if !connector.enabled {
+        return Err(ApiError {
+            status: StatusCode::CONFLICT,
+            message: format!("webhook '{webhook_id}' is disabled"),
+        });
+    }
+    let secret = state
+        .secrets
+        .get_secret(&connector.signing_secret_ref)
+        .map_err(|e| ApiError {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            message: e.to_string(),
+        })?
+        .ok_or_else(|| ApiError {
+            status: StatusCode::UNAUTHORIZED,
+            message: "webhook signing secret is not configured".to_string(),
+        })?;
+
+    let sig = header_str(
+        &headers,
+        &[
+            "x-openremote-signature",
+            "x-hub-signature-256",
+            "x-signature-256",
+        ],
+    )
+    .ok_or(WebhookError::MalformedSignature)?;
+
+    let now_secs = openremote_core::now_ms() / 1000;
+    let timestamp_header = header_str(&headers, &["x-openremote-timestamp"]);
+    if let Some(ts_raw) = timestamp_header {
+        let ts: i64 = ts_raw
+            .parse()
+            .map_err(|_| WebhookError::MalformedSignature)?;
+        verify_timestamped(
+            secret.as_bytes(),
+            sig,
+            ts,
+            &body,
+            now_secs,
+            WebhookVerifyConfig::default(),
+        )?;
+    } else {
+        verify_raw_body(secret.as_bytes(), sig, &body)?;
+    }
+
+    let delivery_id = header_str(
+        &headers,
+        &["x-openremote-delivery", "x-github-delivery", "x-request-id"],
+    )
+    .map(str::to_string)
+    .unwrap_or_else(|| {
+        let mut hasher = Sha256::new();
+        if let Some(ts) = timestamp_header {
+            hasher.update(ts.as_bytes());
+            hasher.update(b".");
+        }
+        hasher.update(&body);
+        format!("sha256-{:x}", hasher.finalize())
+    });
+    let replay_key = format!("{id}:{webhook_id}:{delivery_id}");
+    state.replay_guard.check_and_record(&replay_key, now_secs)?;
+
+    let event = header_str(&headers, &["x-openremote-event", "x-github-event"]).map(str::to_string);
+    if !connector.event_filters.is_empty() {
+        let matched = event
+            .as_deref()
+            .is_some_and(|ev| connector.event_filters.iter().any(|f| f == "*" || f == ev));
+        if !matched {
+            return Ok((
+                StatusCode::OK,
+                Json(json!({
+                    "queued": false,
+                    "filtered": true,
+                    "bot_id": id,
+                    "webhook_id": webhook_id,
+                    "event": event,
+                })),
+            ));
+        }
+    }
+    let body_text = String::from_utf8(body.to_vec())
+        .map_err(|_| ApiError::bad_request("webhook body must be valid UTF-8"))?;
+    let item = QueuedWebhook {
+        delivery_id: delivery_id.clone(),
+        bot_id: id.clone(),
+        webhook_id: webhook_id.clone(),
+        event: event.clone(),
+        received_at_secs: now_secs,
+        body: body_text,
+    };
+    state.webhook_queue.enqueue(&item, now_secs)?;
+
+    let mut activity = BotActivityEntry::new(
+        &id,
+        "webhook.received",
+        format!("Queued verified webhook '{webhook_id}' delivery {delivery_id}"),
+    );
+    activity.connector = Some(ConnectorKind::Webhook);
+    let _ = state.record_activity(&activity);
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "queued": true,
+            "bot_id": id,
+            "webhook_id": webhook_id,
+            "delivery_id": delivery_id,
+            "event": event,
+        })),
+    ))
+}
+
+async fn list_webhook_queue(
+    State(state): State<BotsState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Json<Value>> {
+    let _ = state.store.get_bot(&id)?;
+    let now_secs = openremote_core::now_ms() / 1000;
+    let items = state.webhook_queue.peek_pending(&id, now_secs)?;
+    Ok(Json(json!({
+        "bot_id": id,
+        "items": items,
+    })))
+}
+
+async fn drain_webhook_queue(
+    State(state): State<BotsState>,
+    AxumPath(id): AxumPath<String>,
+) -> ApiResult<Json<Value>> {
+    let _ = state.store.get_bot(&id)?;
+    let now_secs = openremote_core::now_ms() / 1000;
+    let items = state.webhook_queue.drain_pending(&id, now_secs)?;
+    Ok(Json(json!({
+        "bot_id": id,
+        "drained": items.len(),
+        "items": items,
+    })))
+}
+
+#[cfg(test)]
+mod webhook_route_tests {
+    use super::*;
+    use crate::bots::webhook::sign_timestamped;
+    use axum::body::Body;
+    use axum::http::Request;
+    use openremote_bots::WebhookConnector;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn hmac_webhook_route_verifies_dedups_and_queues_deliveries() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = BotsState::new(dir.path());
+        let bot_id = "ci-bot";
+        let secret_ref = "webhook-ci-secret";
+        let secret = "super-secret-signing-key";
+
+        let config = BotConfig::new(bot_id, "CI Bot", "ci-bot", "claude").unwrap();
+        state.store.create_bot(&config, "# CI\n", "").unwrap();
+        state
+            .store
+            .write_connectors(
+                bot_id,
+                &ConnectorsConfig {
+                    version: 1,
+                    connectors: vec![ConnectorConfig::Webhook(WebhookConnector {
+                        id: "github-ci".into(),
+                        enabled: true,
+                        signing_secret_ref: secret_ref.into(),
+                        label: Some("GitHub CI".into()),
+                        relay_path: None,
+                        event_filters: Vec::new(),
+                    })],
+                },
+            )
+            .unwrap();
+        state.secrets.set_secret(secret_ref, secret).unwrap();
+
+        let app = router(state.clone());
+        let now_secs = openremote_core::now_ms() / 1000;
+        let payload = br#"{"event":"check_run","conclusion":"failure"}"#;
+        let sig = sign_timestamped(secret.as_bytes(), now_secs, payload);
+
+        // 1. Valid signed delivery is accepted and queued.
+        let req = Request::builder()
+            .method("POST")
+            .uri("/bots/ci-bot/webhooks/github-ci")
+            .header("x-openremote-timestamp", now_secs.to_string())
+            .header("x-openremote-signature", sig.clone())
+            .header("x-openremote-delivery", "deliv-1")
+            .header("x-openremote-event", "check_run")
+            .body(Body::from(payload.as_slice()))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::ACCEPTED);
+
+        // 2. Duplicate replay returns 409 Conflict.
+        let replay = Request::builder()
+            .method("POST")
+            .uri("/bots/ci-bot/webhooks/github-ci")
+            .header("x-openremote-timestamp", now_secs.to_string())
+            .header("x-openremote-signature", sig)
+            .header("x-openremote-delivery", "deliv-1")
+            .body(Body::from(payload.as_slice()))
+            .unwrap();
+        let resp = app.clone().oneshot(replay).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+
+        // 3. Invalid signature returns 401 Unauthorized.
+        let bad = Request::builder()
+            .method("POST")
+            .uri("/bots/ci-bot/webhooks/github-ci")
+            .header("x-openremote-timestamp", now_secs.to_string())
+            .header(
+                "x-openremote-signature",
+                "sha256=0000000000000000000000000000000000000000000000000000000000000000",
+            )
+            .header("x-openremote-delivery", "deliv-2")
+            .body(Body::from(payload.as_slice()))
+            .unwrap();
+        let resp = app.clone().oneshot(bad).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // 4. Stale timestamp returns 401 Unauthorized.
+        let stale_ts = now_secs - 600;
+        let stale_sig = sign_timestamped(secret.as_bytes(), stale_ts, payload);
+        let stale = Request::builder()
+            .method("POST")
+            .uri("/bots/ci-bot/webhooks/github-ci")
+            .header("x-openremote-timestamp", stale_ts.to_string())
+            .header("x-openremote-signature", stale_sig)
+            .header("x-openremote-delivery", "deliv-3")
+            .body(Body::from(payload.as_slice()))
+            .unwrap();
+        let resp = app.clone().oneshot(stale).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // 5. Queue inspection and drain return the single verified delivery.
+        let list_req = Request::builder()
+            .method("GET")
+            .uri("/bots/ci-bot/webhooks/queue")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(list_req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let listed: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["items"][0]["delivery_id"], "deliv-1");
+
+        let drain_req = Request::builder()
+            .method("POST")
+            .uri("/bots/ci-bot/webhooks/queue/drain")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.oneshot(drain_req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let drained: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(drained["drained"], 1);
+    }
 }
