@@ -84,6 +84,25 @@ pub struct Peer {
     pubkey: Vec<u8>,
 }
 
+impl Peer {
+    /// Raw pinned X25519 public key bytes for this peer (empty before key
+    /// discovery completes).
+    pub fn pubkey(&self) -> &[u8] {
+        &self.pubkey
+    }
+
+    /// Lowercase hex encoding of the peer's X25519 public key, matching
+    /// [`crate::orchestration::normalize_noise_pubkey_hex`].
+    pub fn pubkey_hex(&self) -> String {
+        let mut out = String::with_capacity(self.pubkey.len() * 2);
+        for byte in &self.pubkey {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{byte:02x}");
+        }
+        out
+    }
+}
+
 struct Call {
     head: Option<Response>,
     body: Vec<u8>,
@@ -2553,5 +2572,26 @@ mod tests {
             "the list is asked for again"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn peer_exposes_pubkey_bytes_and_lowercase_hex() {
+        let key = [0x0au8, 0xbc, 0x00, 0xff];
+        let peer = Peer {
+            id: DeviceId::new(),
+            name: "workstation".into(),
+            platform: "linux".into(),
+            kind: "machine".into(),
+            online: true,
+            app_version: None,
+            last_seen_at: None,
+            created_via: None,
+            auto_update: false,
+            auto_update_override: None,
+            problem: None,
+            pubkey: key.to_vec(),
+        };
+        assert_eq!(peer.pubkey(), &key);
+        assert_eq!(peer.pubkey_hex(), "0abc00ff");
     }
 }

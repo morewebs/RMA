@@ -54,7 +54,13 @@ impl ParentMode {
             Self::Plan
         } else if matches!(
             lower.as_str(),
-            "bypasspermissions" | "full" | "never" | "dontask" | "auto" | "yolo"
+            "bypass_permissions"
+                | "bypasspermissions"
+                | "full"
+                | "never"
+                | "dontask"
+                | "auto"
+                | "yolo"
         ) {
             Self::Full
         } else {
@@ -709,5 +715,25 @@ mod tests {
 
         // Missing App yields None.
         assert!(select_auto_machine(&list, "codex", None).is_none());
+    }
+
+    #[test]
+    fn canonical_bypass_permissions_maps_to_full_parent_mode() {
+        assert_eq!(
+            ParentMode::from_permission_mode(Some("bypass_permissions")),
+            ParentMode::Full
+        );
+        assert_eq!(
+            ParentMode::from_permission_mode(Some("bypassPermissions")),
+            ParentMode::Full
+        );
+        assert_eq!(
+            ParentMode::from_permission_mode(Some("plan")),
+            ParentMode::Plan
+        );
+        assert_eq!(
+            ParentMode::from_permission_mode(Some("manual")),
+            ParentMode::Ask
+        );
     }
 }

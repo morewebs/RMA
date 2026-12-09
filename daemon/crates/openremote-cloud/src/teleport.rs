@@ -186,16 +186,49 @@ impl TeleportBundle {
     }
 }
 
+fn is_windows_reserved_device_name(segment: &str) -> bool {
+    let stem = segment.split('.').next().unwrap_or(segment);
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
 /// Validate a relative path carried inside a tar archive before reading or
 /// writing it.
 ///
-/// Rejects NUL bytes, absolute paths, Windows drive prefixes, backslashes,
-/// `.` and `..` traversal components, and any `.git` segment (case-insensitive).
+/// Rejects NUL bytes, absolute paths, Windows drive/ADS colons, reserved
+/// device names, trailing dots or spaces, backslashes, `.` and `..` traversal
+/// components, and any `.git` segment (case-insensitive).
 pub fn validate_archive_path(raw: &str) -> Result<PathBuf, TeleportError> {
-    if raw.is_empty() || raw.contains('\0') || raw.starts_with('/') || raw.starts_with('\\') {
-        return Err(TeleportError::UnsafeArchivePath(raw.to_string()));
-    }
-    if raw.contains('\\') {
+    if raw.is_empty()
+        || raw.contains('\0')
+        || raw.starts_with('/')
+        || raw.starts_with('\\')
+        || raw.contains('\\')
+        || raw.contains(':')
+    {
         return Err(TeleportError::UnsafeArchivePath(raw.to_string()));
     }
     // Strip a single trailing slash for directory entries in tar headers.
@@ -208,7 +241,10 @@ pub fn validate_archive_path(raw: &str) -> Result<PathBuf, TeleportError> {
         if segment.is_empty()
             || segment == "."
             || segment == ".."
+            || segment.ends_with('.')
+            || segment.ends_with(' ')
             || segment.eq_ignore_ascii_case(".git")
+            || is_windows_reserved_device_name(segment)
         {
             return Err(TeleportError::UnsafeArchivePath(raw.to_string()));
         }
@@ -385,6 +421,7 @@ pub fn inspect_tar_gz_entries(
 
     let mut archive = tar::Archive::new(std::io::Cursor::new(raw_tar));
     let mut decoded = Vec::new();
+    let mut seen_files_lower = std::collections::HashSet::new();
     let mut entry_count: usize = 0;
     let mut total_file_bytes: u64 = 0;
 
@@ -415,6 +452,10 @@ pub fn inspect_tar_gz_entries(
                 decoded.push(ValidatedTarEntry::Directory(rel));
             }
             tar::EntryType::Regular => {
+                let fold_key = path_str.trim_end_matches('/').to_ascii_lowercase();
+                if !seen_files_lower.insert(fold_key) {
+                    return Err(TeleportError::UnsafeArchivePath(path_str));
+                }
                 if entry.size() > limits.max_file_bytes {
                     return Err(TeleportError::EntryTooLarge {
                         path: path_str,
@@ -462,6 +503,14 @@ fn describe_entry_type(kind: tar::EntryType) -> &'static str {
 }
 
 fn ensure_no_symlink_components(dest: &Path, rel: &Path) -> Result<(), TeleportError> {
+    match std::fs::symlink_metadata(dest) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(TeleportError::SymlinkEscape(dest.to_path_buf()));
+        }
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(TeleportError::Io(err)),
+    }
     let mut cursor = dest.to_path_buf();
     for comp in rel.components() {
         let Component::Normal(part) = comp else {
@@ -960,5 +1009,47 @@ mod tests {
         assert_eq!(blocked.blockers.len(), 2);
         assert!(blocked.blockers[0].contains("App 'claude'"));
         assert!(!blocked.blockers[0].contains("harness"));
+    }
+
+    #[test]
+    fn validate_archive_path_blocks_windows_reserved_trailing_and_colons() {
+        for bad in [
+            "CON",
+            "nul.txt",
+            "sub/COM1",
+            "dir/lpt9.log",
+            "foo.",
+            "foo ",
+            "nested/bar./x",
+            "stream:ads",
+            "C:relative",
+        ] {
+            assert!(
+                validate_archive_path(bad).is_err(),
+                "expected UnsafeArchivePath for {bad:?}"
+            );
+        }
+        assert!(validate_archive_path("src/console.rs").is_ok());
+        assert!(validate_archive_path("docs/readme.md").is_ok());
+    }
+
+    #[test]
+    fn inspect_tar_gz_rejects_case_insensitive_duplicate_files() {
+        let mut tar_buf = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut tar_buf);
+            for (name, content) in [("Readme.md", b"one".as_slice()), ("readme.md", b"two")] {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(content.len() as u64);
+                header.set_mode(0o644);
+                header.set_entry_type(tar::EntryType::Regular);
+                header.set_cksum();
+                builder.append_data(&mut header, name, content).unwrap();
+            }
+            builder.finish().unwrap();
+        }
+        let gz = gzip_compress(&tar_buf).unwrap();
+        let err = inspect_tar_gz_entries(&gz, &ArchiveLimits::default()).unwrap_err();
+        assert!(matches!(err, TeleportError::UnsafeArchivePath(_)));
     }
 }

@@ -38,6 +38,8 @@ pub enum TeleportHostError {
     DirtyTarget,
     #[error("invalid teleport branch name: {0}")]
     InvalidBranchName(String),
+    #[error("invalid worktree path: {0}")]
+    InvalidWorktreeDir(String),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("git command failed: {0}")]
@@ -190,6 +192,55 @@ pub fn validate_branch_name(raw: &str) -> Result<String, TeleportHostError> {
         }
     }
     Ok(name.to_string())
+}
+
+/// Validates a caller-supplied isolated worktree destination path: rejects
+/// empty paths, `..` traversal components, `.git` components, symlink targets,
+/// and existing non-empty directories.
+pub fn validate_worktree_dir(dir: &Path) -> Result<(), TeleportHostError> {
+    if dir.as_os_str().is_empty() {
+        return Err(TeleportHostError::InvalidWorktreeDir(
+            "worktree directory cannot be empty".into(),
+        ));
+    }
+    for comp in dir.components() {
+        match comp {
+            std::path::Component::ParentDir => {
+                return Err(TeleportHostError::InvalidWorktreeDir(format!(
+                    "parent traversal '..' is not allowed: {}",
+                    dir.display()
+                )));
+            }
+            std::path::Component::Normal(seg) if seg.eq_ignore_ascii_case(".git") => {
+                return Err(TeleportHostError::InvalidWorktreeDir(format!(
+                    "'.git' segment is not allowed: {}",
+                    dir.display()
+                )));
+            }
+            _ => {}
+        }
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(dir) {
+        if meta.file_type().is_symlink() {
+            return Err(TeleportHostError::InvalidWorktreeDir(format!(
+                "worktree target cannot be a symlink: {}",
+                dir.display()
+            )));
+        }
+        if !meta.is_dir() {
+            return Err(TeleportHostError::InvalidWorktreeDir(format!(
+                "worktree target exists and is not a directory: {}",
+                dir.display()
+            )));
+        }
+        if std::fs::read_dir(dir)?.next().is_some() {
+            return Err(TeleportHostError::InvalidWorktreeDir(format!(
+                "worktree target directory must be empty: {}",
+                dir.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn collect_regular_files(
@@ -491,6 +542,21 @@ pub async fn import_teleport_bundle(
         .apply_strategy
         .ok_or_else(|| TeleportHostError::Git(preflight.blockers.join("; ")))?;
 
+    if let Some(wt) = &req.worktree_dir {
+        validate_worktree_dir(wt)?;
+    }
+
+    let previous_ref = run_git(&repo_root, &["symbolic-ref", "--short", "HEAD"])
+        .await
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .filter(|s| !s.is_empty());
+    let previous_head = run_git(&repo_root, &["rev-parse", "HEAD"])
+        .await
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .filter(|s| !s.is_empty());
+
     let (applied_dir, branch, used_isolated_worktree) = match strategy {
         ApplyStrategy::InPlace => {
             if let Some(explicit) = &req.branch_name {
@@ -539,6 +605,7 @@ pub async fn import_teleport_bundle(
                     .worktree_dir
                     .clone()
                     .unwrap_or_else(|| default_worktree_dir(&repo_root, &bundle.chat_id));
+                validate_worktree_dir(&wt)?;
                 let wt_str = wt.to_string_lossy().into_owned();
                 run_git(
                     &repo_root,
@@ -564,28 +631,56 @@ pub async fn import_teleport_bundle(
         }
     };
 
-    let applied_patch = if let Some(patch_gz) = &bundle.git_patch_gz {
-        let patch = gzip_decompress_bounded(patch_gz, req.limits.max_uncompressed_bytes)?;
-        if patch.is_empty() {
-            false
+    let apply_result: Result<(bool, Vec<PathBuf>, Vec<PathBuf>), TeleportHostError> = async {
+        let applied_patch = if let Some(patch_gz) = &bundle.git_patch_gz {
+            let patch = gzip_decompress_bounded(patch_gz, req.limits.max_uncompressed_bytes)?;
+            if patch.is_empty() {
+                false
+            } else {
+                apply_git_patch(&applied_dir, &patch).await?;
+                true
+            }
         } else {
-            apply_git_patch(&applied_dir, &patch).await?;
-            true
+            false
+        };
+
+        let unpacked_files = if let Some(tar_gz) = &bundle.untracked_tar_gz {
+            unpack_tar_gz_safe(tar_gz, &applied_dir, &req.limits)?
+        } else {
+            Vec::new()
+        };
+
+        let restored_session_files =
+            match (&bundle.native_session_archive_gz, &req.native_session_dest) {
+                (Some(archive), Some(dest)) => unpack_tar_gz_safe(archive, dest, &req.limits)?,
+                _ => Vec::new(),
+            };
+
+        Ok((applied_patch, unpacked_files, restored_session_files))
+    }
+    .await;
+
+    let (applied_patch, unpacked_files, restored_session_files) = match apply_result {
+        Ok(parts) => parts,
+        Err(err) => {
+            // Roll back any newly created worktree or branch so a failed
+            // patch/unpack never leaves orphaned git state behind.
+            if used_isolated_worktree {
+                let wt_str = applied_dir.to_string_lossy().into_owned();
+                let _ = run_git(&repo_root, &["worktree", "remove", "--force", &wt_str]).await;
+                let _ = std::fs::remove_dir_all(&applied_dir);
+                if let Some(created_branch) = &branch {
+                    let _ = run_git(&repo_root, &["branch", "-D", created_branch]).await;
+                }
+            } else if let Some(created_branch) = &branch {
+                let restore_target = previous_ref.as_deref().or(previous_head.as_deref());
+                if let Some(target) = restore_target {
+                    let _ = run_git(&repo_root, &["checkout", "--force", target]).await;
+                }
+                let _ = run_git(&repo_root, &["branch", "-D", created_branch]).await;
+            }
+            return Err(err);
         }
-    } else {
-        false
-    };
-
-    let unpacked_files = if let Some(tar_gz) = &bundle.untracked_tar_gz {
-        unpack_tar_gz_safe(tar_gz, &applied_dir, &req.limits)?
-    } else {
-        Vec::new()
-    };
-
-    let restored_session_files = match (&bundle.native_session_archive_gz, &req.native_session_dest)
-    {
-        (Some(archive), Some(dest)) => unpack_tar_gz_safe(archive, dest, &req.limits)?,
-        _ => Vec::new(),
     };
 
     Ok(ImportReport {
@@ -947,5 +1042,74 @@ mod tests {
                 "expected err for {bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn worktree_dir_validation_blocks_traversal_git_and_non_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(validate_worktree_dir(Path::new("")).is_err());
+        assert!(validate_worktree_dir(Path::new("../escape")).is_err());
+        assert!(validate_worktree_dir(&tmp.path().join(".git/wt")).is_err());
+
+        let non_empty = tmp.path().join("occupied");
+        fs::create_dir_all(&non_empty).unwrap();
+        fs::write(non_empty.join("file.txt"), "x").unwrap();
+        assert!(validate_worktree_dir(&non_empty).is_err());
+
+        let fresh = tmp.path().join("fresh-wt");
+        assert!(validate_worktree_dir(&fresh).is_ok());
+    }
+
+    #[tokio::test]
+    async fn failed_patch_rolls_back_newly_created_worktree_and_branch() {
+        let (tmp, src, dst) = init_pair();
+
+        // Dirty target so import creates an isolated worktree + fresh branch.
+        fs::write(dst.join("tracked.txt"), "local dirty\n").unwrap();
+
+        let chat_id = SessionId::new();
+        let mut bundle = export_teleport_bundle(ExportRequest {
+            repo_dir: src.clone(),
+            chat_id,
+            harness_id: "claude".into(),
+            model: None,
+            effort: None,
+            permission_mode: None,
+            native_session_dir: None,
+            limits: ArchiveLimits::default(),
+        })
+        .await
+        .unwrap();
+
+        // Replace git_patch_gz with an unapplicable patch and reseal integrity.
+        let bad_patch = b"diff --git a/no_such.txt b/no_such.txt\n--- a/no_such.txt\n+++ b/no_such.txt\n@@ -1 +1 @@\n-old\n+new\n";
+        bundle.git_patch_gz = Some(gzip_compress(bad_patch).unwrap());
+        bundle.bundle_sha256 = bundle.compute_sha256();
+
+        let wt_dest = tmp.path().join("rollback-wt");
+        let branch_name = "teleport/rollback-test";
+        let res = import_teleport_bundle(
+            &bundle,
+            ImportRequest {
+                repo_dir: dst.clone(),
+                installed_harnesses: vec!["claude".into()],
+                native_session_dest: None,
+                create_branch_if_dirty: true,
+                branch_name: Some(branch_name.into()),
+                worktree_dir: Some(wt_dest.clone()),
+                limits: ArchiveLimits::default(),
+            },
+        )
+        .await;
+        assert!(res.is_err(), "corrupt patch must fail import");
+        assert!(
+            !wt_dest.exists(),
+            "failed import must clean up newly created worktree directory"
+        );
+        let branches = run_git_sync(&dst, &["branch", "--list", branch_name]);
+        assert!(
+            branches.trim().is_empty(),
+            "failed import must delete newly created branch; found: {branches}"
+        );
     }
 }
