@@ -129,7 +129,7 @@ APKs for universal, ARM64 and ARMv7. Android checks the nightly feed in About
 and downloads the universal APK from that version's dated release. It checks
 the package, version and signing certificate against the installed nightly
 before handing the APK to Android's installer. Android still requires user
-confirmation. If Android asks to allow installs from OpenRemote Nightly, grant
+confirmation. If Android asks to allow installs from RMA Nightly, grant
 the app permission, return to About, and tap Install update again. This path
 is not shipped in stable or Play builds.
 

@@ -276,8 +276,8 @@ jobs:
           ver="${TAG#v}"
           assets="$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)"
           if [ -n "$assets" ] \
-            && grep -qxF "OpenRemote_${ver}_x64_en-US.msi" <<< "$assets" \
-            && grep -qxF "OpenRemote_${ver}_x64-setup.exe" <<< "$assets"; then
+            && grep -qxF "RMA_${ver}_x64_en-US.msi" <<< "$assets" \
+            && grep -qxF "RMA_${ver}_x64-setup.exe" <<< "$assets"; then
             echo "skip=1" >> "$GITHUB_OUTPUT"
           fi
         env:
@@ -333,7 +333,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'workflow_dispatch' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'workflow_dispatch' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
       # Tauri embeds the version in the artifact names
-      # (OpenRemote_0.1.0_x64_en-US.msi, OpenRemote_0.1.0_x64-setup.exe),
+      # (RMA_0.6.16_x64_en-US.msi, RMA_0.6.16_x64-setup.exe),
       # so the globs stay version-proof. Each bundle is staged twice: under
       # its versioned name and under the version-free one, so
       # `/releases/latest/download/OpenRemote-Setup-x64.exe` never changes
@@ -765,7 +765,7 @@ jobs:
         run: |
           set -euo pipefail
           assets="$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)"
-          if grep -qxF "OpenRemote_${TAG#v}_universal.dmg" <<< "$assets"; then
+          if grep -qxF "RMA_${TAG#v}_universal.dmg" <<< "$assets"; then
             echo "skip=1" >> "$GITHUB_OUTPUT"
           fi
         env:

@@ -146,7 +146,7 @@ test('the nightly config takes the overlay identity, the nightly version and the
   const overlay = readRepoJson('src-tauri/tauri.nightly.conf.json')
   const before = JSON.stringify(base)
   const config = nightlyConfig({ base, overlay, version: '0.5.1-nightly.202611130215' })
-  assert.equal(config.productName, 'OpenRemote Nightly')
+  assert.equal(config.productName, 'RMA Nightly')
   assert.equal(config.identifier, 'space.moreweb.openremote.nightly')
   assert.equal(config.version, '0.5.1-nightly.202611130215')
   assert.deepEqual(config.plugins.updater.endpoints, [NIGHTLY_FEED])
@@ -221,4 +221,35 @@ test('Android nightlies use the release stamp for an increasing version code', (
   assert.equal(androidNightlyConfig('0.6.9-nightly.202611180448').bundle.android.versionCode,
     config.bundle.android.versionCode + 1)
   assert.throws(() => androidNightlyConfig('0.6.8-nightly.202602300447'), /invalid nightly stamp/)
+})
+
+test('desktop bundles use RMA branding while keeping upgrade continuity', () => {
+  const base = readRepoJson('src-tauri/tauri.conf.json')
+  const overlay = readRepoJson('src-tauri/tauri.nightly.conf.json')
+  const hooks = readFileSync(join(root, 'src-tauri/nsis/hooks.nsh'), 'utf8')
+  const release = readFileSync(join(root, '.github/workflows/release.yml'), 'utf8')
+
+  assert.equal(base.productName, 'RMA')
+  assert.equal(base.identifier, 'space.moreweb.openremote')
+  assert.equal(overlay.productName, 'RMA Nightly')
+  assert.equal(overlay.identifier, 'space.moreweb.openremote.nightly')
+  // Pinned to the legacy OpenRemote UUIDv5 so MSI upgrades replace in place.
+  assert.equal(base.bundle.windows.wix.upgradeCode, 'b46a903a-ce8d-5b43-85a7-bd2e34f9697e')
+  assert.equal(base.bundle.windows.nsis.installerHooks, 'nsis/hooks.nsh')
+
+  // NSIS hooks migrate pre-rebrand OpenRemote installs even during /UPDATE.
+  assert.match(hooks, /!macro NSIS_HOOK_PREINSTALL/)
+  assert.match(hooks, /!macro NSIS_HOOK_POSTINSTALL/)
+  assert.match(hooks, /!macro NSIS_HOOK_POSTUNINSTALL/)
+  assert.match(hooks, /"OpenRemote"/)
+  assert.match(hooks, /"OpenRemote Nightly"/)
+  assert.match(hooks, /CreateShortcut "\$SMPROGRAMS\\\$\{PRODUCTNAME\}\.lnk"/)
+  assert.match(hooks, /\$UpdateMode = 1/)
+
+  // Rebuild-skip checks match Tauri's rebranded versioned outputs while
+  // keeping legacy version-free updater asset names intact.
+  assert.match(release, /RMA_\$\{ver\}_x64_en-US\.msi/)
+  assert.match(release, /RMA_\$\{ver\}_x64-setup\.exe/)
+  assert.match(release, /RMA_\$\{TAG#v\}_universal\.dmg/)
+  assert.match(release, /OpenRemote-Setup-x64\.exe/)
 })

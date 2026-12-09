@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "OpenRemote",
+  "productName": "RMA",
   "version": "0.6.16",
   "identifier": "space.moreweb.openremote",
   "build": {
@@ -48,6 +48,9 @@
     "windows": {
       "nsis": {
         "installerHooks": "nsis/hooks.nsh"
+      },
+      "wix": {
+        "upgradeCode": "b46a903a-ce8d-5b43-85a7-bd2e34f9697e"
       }
     },
     "resources": [
