@@ -2598,7 +2598,7 @@ impl Supervisor {
             Err(_) => {
                 // Already absent from the live map: still ensure stored status
                 // settles cleanly if a previous stop left it alive.
-                let mut payloads = Vec::new();
+                let mut payloads = self.open_turn_boundary_with(id, TurnOutcome::Interrupted);
                 if let Ok(session) = self.session(id) {
                     if session.status.is_alive() {
                         payloads.push(EventPayload::SessionStatusChanged {
@@ -2607,7 +2607,6 @@ impl Supervisor {
                         });
                     }
                 }
-                payloads.extend(self.open_turn_boundary_with(id, TurnOutcome::Interrupted));
                 if !payloads.is_empty() {
                     let _ = self.emit_all(id, payloads);
                 }
@@ -2628,7 +2627,7 @@ impl Supervisor {
         let _order = tokio::time::timeout(Duration::from_millis(500), entry.order.lock()).await;
         let removed = self.sessions.lock().await.remove(id).is_some();
         if removed {
-            let mut payloads = Vec::new();
+            let mut payloads = self.open_turn_boundary_with(id, TurnOutcome::Interrupted);
             if let Ok(session) = self.session(id) {
                 if session.status.is_alive() {
                     payloads.push(EventPayload::SessionStatusChanged {
@@ -2637,7 +2636,6 @@ impl Supervisor {
                     });
                 }
             }
-            payloads.extend(self.open_turn_boundary_with(id, TurnOutcome::Interrupted));
             if !payloads.is_empty() {
                 let _ = self.emit_all(id, payloads);
             }
@@ -2710,7 +2708,7 @@ impl Supervisor {
             // call) - its events are the record, ours would duplicate.
             return false;
         }
-        let mut payloads: Vec<EventPayload> = Vec::new();
+        let mut payloads = self.open_turn_boundary_with(id, TurnOutcome::Interrupted);
         if let Ok(session) = self.session(id) {
             if session.status.is_alive() {
                 payloads.push(EventPayload::SessionStatusChanged {
@@ -2719,7 +2717,6 @@ impl Supervisor {
                 });
             }
         }
-        payloads.extend(self.open_turn_boundary_with(id, TurnOutcome::Interrupted));
         self.capture_post_turn_for_payloads(id, &payloads).await;
         let _ = self.emit_all(id, payloads);
         let _ = self.with_store(|s| s.retire_pending(id));

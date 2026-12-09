@@ -481,6 +481,85 @@ async fn the_fallback_settle_stands_down_when_the_pump_settled_first() {
     assert_eq!(after.len(), before, "no duplicate events were appended");
 }
 
+/// Force-stop and the stop drain fallback must emit the open turn boundary
+/// before transitioning the session to Stopped, matching `settle_terminal_locked`.
+#[tokio::test]
+async fn force_stop_and_fallback_settle_close_open_turn_before_stopped_status() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    let turn = supervisor.with_store(|s| s.bump_turn(&id)).expect("turn");
+    supervisor
+        .emit_all(
+            &id,
+            vec![
+                EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Working,
+                    reason: None,
+                },
+                EventPayload::TurnStarted { turn },
+            ],
+        )
+        .expect("open turn");
+    let settled = supervisor.force_stop_only(&id).await.expect("force stop");
+    assert_eq!(settled.status, SessionStatus::Stopped);
+    let events = supervisor
+        .with_store(|s| s.events_after(&id, None))
+        .expect("events");
+    let tail: Vec<&EventPayload> = events.iter().rev().take(2).map(|e| &e.payload).collect();
+    assert!(
+        matches!(
+            tail.as_slice(),
+            [
+                EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Stopped,
+                    ..
+                },
+                EventPayload::TurnCompleted {
+                    coarse: TurnOutcome::Interrupted,
+                    ..
+                },
+            ]
+        ),
+        "force_stop_only must close the turn before Stopped; tail: {tail:?}"
+    );
+
+    let (supervisor2, id2) = lifecycle_supervisor().await;
+    let turn2 = supervisor2.with_store(|s| s.bump_turn(&id2)).expect("turn");
+    supervisor2
+        .emit_all(
+            &id2,
+            vec![
+                EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Working,
+                    reason: None,
+                },
+                EventPayload::TurnStarted { turn: turn2 },
+            ],
+        )
+        .expect("open turn");
+    let entry2 = supervisor2.entry(&id2).await.expect("live entry");
+    assert!(supervisor2.settle_stopped(&id2, &entry2).await);
+    let events2 = supervisor2
+        .with_store(|s| s.events_after(&id2, None))
+        .expect("events");
+    let tail2: Vec<&EventPayload> = events2.iter().rev().take(2).map(|e| &e.payload).collect();
+    assert!(
+        matches!(
+            tail2.as_slice(),
+            [
+                EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Stopped,
+                    ..
+                },
+                EventPayload::TurnCompleted {
+                    coarse: TurnOutcome::Interrupted,
+                    ..
+                },
+            ]
+        ),
+        "settle_stopped must close the turn before Stopped; tail: {tail2:?}"
+    );
+}
+
 /// A zombie driver - the channel ends without StdoutClosed (harness
 /// audit F10) - must not leave the entry: the pump's channel-end
 /// path settles the session Failed, closes the dangling turn, and
