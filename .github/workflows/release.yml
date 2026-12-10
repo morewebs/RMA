@@ -451,7 +451,7 @@ jobs:
           scripts/make-update-delta.sh OpenRemote-Setup-x64 "${TAG#v}" \
             "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download" \
             src-tauri/target/stable-raw-tauri.conf.json .
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.build.outputs.skip != '1'
         with:
           name: windows-installers
@@ -527,7 +527,7 @@ jobs:
           scripts/make-update-delta.sh OpenRemote-Nightly-Setup-x64 "$VERSION" \
             "$previous_base" \
             src-tauri/target/nightly-raw-tauri.conf.json staged-nightly
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.nightly_windows.outcome == 'success'
         continue-on-error: true
         with:
@@ -631,7 +631,7 @@ jobs:
           cp daemon/target/x86_64-unknown-linux-gnu/release/rma-mcp rma-mcp-linux-x86_64
           sha256sum openremote-daemon-linux-x86_64 LICENSE THIRD-PARTY_NOTICES.md > SHA256SUMS
           sha256sum rma-cli-linux-x86_64 rma-mcp-linux-x86_64 openremote-daemon-linux-x86_64 > SHA256SUMS-cli-linux-x86_64
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-installers
           path: |
@@ -687,7 +687,7 @@ jobs:
           mkdir -p staged-nightly
           cp "${images[0]}" staged-nightly/OpenRemote-Nightly-x86_64.AppImage
           cp "${sigs[0]}" staged-nightly/OpenRemote-Nightly-x86_64.AppImage.sig
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.nightly_linux.outcome == 'success'
         continue-on-error: true
         with:
@@ -835,7 +835,7 @@ jobs:
             cp "$APK" "OpenRemote_${TAG#v}_${name}.apk"
             cp "$APK" "OpenRemote-${name}.apk"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.build.outputs.skip != '1'
         with:
           name: android-apk
@@ -882,7 +882,7 @@ jobs:
             fi
             cp "$APK" "staged-nightly/OpenRemote-Nightly-${name}.apk"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.nightly_android.outcome == 'success'
         continue-on-error: true
         with:
@@ -933,7 +933,7 @@ jobs:
             exit 1
           fi
           cp "$bundle" OpenRemote-play.aab
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch' && inputs.play_bundle
         with:
           name: android-play-bundle
@@ -1054,7 +1054,7 @@ jobs:
             cp "$ARCHIVE" OpenRemote-universal.app.tar.gz
             cp "$ARCHIVE.sig" OpenRemote-universal.app.tar.gz.sig
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.build.outputs.skip != '1'
         with:
           name: macos-dmg
