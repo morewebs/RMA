@@ -59,6 +59,7 @@ struct ChatWindowEntry {
 pub struct ChatWindowsState {
     next: AtomicU64,
     cascade: AtomicU64,
+    open_lock: tokio::sync::Mutex<()>,
     entries: Mutex<HashMap<String, ChatWindowEntry>>,
 }
 
@@ -283,8 +284,11 @@ fn sanitize_window_title(title: Option<&str>) -> String {
 
 /// Open a conversation in its own standalone window, or focus the existing
 /// window if this conversation is already popped out.
+///
+/// This command must be async: WebView2 window creation can deadlock inside
+/// a synchronous Tauri IPC handler on Windows.
 #[tauri::command]
-pub fn chat_window_open(
+pub async fn chat_window_open(
     app: AppHandle,
     chat_id: String,
     title: Option<String>,
@@ -294,10 +298,14 @@ pub fn chat_window_open(
         return Err("chat_id must not be empty".into());
     }
 
+    // Serialize the lookup and creation across async calls without holding
+    // the entries lock while the native event loop creates a window.
+    let state = app.state::<ChatWindowsState>();
+    let _opening = state.open_lock.lock().await;
+
     // If this chat already has a live pop-out window, bring it forward instead
     // of creating a duplicate.
     let existing = {
-        let state = app.state::<ChatWindowsState>();
         let mut entries = state.entries.lock().expect("chat windows lock");
         entries.retain(|label, _| app.get_webview_window(label).is_some());
         entries
@@ -318,7 +326,6 @@ pub fn chat_window_open(
         }
     }
 
-    let state = app.state::<ChatWindowsState>();
     let seq = state.next.fetch_add(1, Ordering::Relaxed) + 1;
     let label = format!("{LABEL_PREFIX}{seq}");
     let cascade = state.cascade.fetch_add(1, Ordering::Relaxed);

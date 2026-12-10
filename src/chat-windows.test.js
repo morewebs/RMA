@@ -89,6 +89,11 @@ test('desktop shell broadcasts daemon status to pop-outs and keeps main alive wh
   assert.match(desktop, /for label in chat_windows::all_labels\(app\)/)
 })
 
+test('pop-out creation uses async Tauri IPC to avoid a WebView2 deadlock on Windows', () => {
+  const rust = read('../src-tauri/src/chat_windows.rs')
+  assert.match(rust, /#\[tauri::command\]\s+pub async fn chat_window_open\(/)
+})
+
 test('pop-out shell wires pin on top, reopen in main window, desktop Enter handling, and reduced motion', () => {
   const shell = read('./ChatWindowShell.jsx')
   const app = read('./App.jsx')
