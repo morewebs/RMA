@@ -104,7 +104,7 @@ jobs:
         # trim below are bash-isms.
         shell: bash
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The preflight below compares this tag against the previous
           # v* tag's tauri.conf.json (the versionCode check), so the
@@ -539,7 +539,7 @@ jobs:
     needs: release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: channel
         run: |
           set -euo pipefail
@@ -707,7 +707,7 @@ jobs:
     env:
       VITE_ANDROID_DISTRIBUTION: github
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: channel
         run: |
           set -euo pipefail
@@ -951,7 +951,7 @@ jobs:
     needs: release
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: channel
         run: |
           set -euo pipefail
@@ -1085,7 +1085,7 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The notes file is read from the checkout.
           fetch-depth: 0
@@ -1290,7 +1290,7 @@ jobs:
       STAMP: ${{ needs.release.outputs.nightly_stamp }}
       SHA: ${{ needs.release.outputs.nightly_sha }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release.outputs.nightly_sha }}
           fetch-depth: 0
