@@ -32,6 +32,10 @@
     transition: transform var(--motion-view) var(--motion-out);
   }
 
+  html:not([data-reduce-motion]) .sb-projects-head > :is(.sb-section-add, .sb-project-organize) {
+    transition: opacity 0.12s ease;
+  }
+
   html:not([data-reduce-motion]) .project-chat-list[data-project-reveal] {
     animation: sb-project-reveal var(--motion-view) var(--motion-out);
   }
@@ -452,6 +456,15 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sb-list {
   margin-left: 0;
 }
 
+@media (any-hover: hover) {
+  /* Keep the action slots in the header so revealing them never moves it. */
+  .sb-projects-head:not(:hover, :has(> button:is(:focus-visible, [aria-expanded='true'])))
+    > :is(.sb-section-add, .sb-project-organize) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
 :is(.sb-section-add, .sb-project-organize, .sb-project-new, .sb-project-more, .chat-more) {
   display: grid;
   place-items: center;
@@ -485,6 +498,33 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sb-list {
 .sb-chats-title {
   margin-top: var(--sb-chats-section-gap, 4px);
   margin-bottom: var(--sb-chat-gap, 0px);
+  padding-left: 0;
+}
+
+.sb-chats-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--sb-action-size);
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--sb-row-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.sb-chats-toggle:not([aria-disabled='true']):hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.sb-chats-toggle:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .sb-pinned {
@@ -607,7 +647,9 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sb-list {
     --sb-action-size: 32px;
     --sb-action-icon-size: 20px;
   }
+}
 
+@media (any-hover: none) {
   .sidebar .sb-project-new,
   .sidebar .sb-project-more {
     opacity: 1;

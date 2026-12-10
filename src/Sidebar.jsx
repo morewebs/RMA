@@ -1,6 +1,6 @@
 import SearchResetButton from './SearchResetButton.jsx'
 import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Archive,
   DotsThree,
@@ -96,6 +96,7 @@ const projectGroup = (id) => `project:${id}`
 // projects the daemon answers, so an id that no longer exists is forgotten
 // instead of folding a future project that happens to reuse it.
 const COLLAPSED_KEY = 'openremote-collapsed-projects'
+const CHATS_COLLAPSED_KEY = 'openremote-collapsed-chats'
 
 function loadCollapsed() {
   try {
@@ -252,6 +253,14 @@ export default function Sidebar({
     setSearchFocused(false)
   }, [inlineSearch])
   const [collapsed, setCollapsed] = useState(loadCollapsed)
+  const [chatsCollapsed, setChatsCollapsed] = useState(() => {
+    try { return localStorage.getItem(CHATS_COLLAPSED_KEY) === 'true' } catch { return false }
+  })
+  const setChatsFolded = (folded) => {
+    setChatsCollapsed(folded)
+    try { localStorage.setItem(CHATS_COLLAPSED_KEY, String(folded)) } catch { /* this run only */ }
+  }
+  const chatsListId = useId()
   const [revealedProject, setRevealedProject] = useState(null)
   // The leads whose workers are folded away (open by default).
   const [foldedTeams, setFoldedTeams] = useState({})
@@ -388,6 +397,8 @@ export default function Sidebar({
   const filtered = useMemo(() => filterProjectRows(orderedProjects, rows, query, projectFilter), [orderedProjects, rows, query, projectFilter])
   const visible = useMemo(() => [...filtered.rows].sort((a, b) => b.updatedAt - a.updatedAt), [filtered.rows])
   const searching = Boolean(query.trim() || projectFilter)
+  // Search can reveal results without changing the saved fold.
+  const chatsExpanded = !chatsCollapsed || searching
   const filterProject = (projects ?? []).find(p => p.id === projectFilter)
   useEffect(() => {
     if (!teamsActive && projectsAnswered && projectFilter && !filterProject) setProjectFilter(null)
@@ -632,7 +643,8 @@ export default function Sidebar({
   const flatPlan = planFor('flat', 'flat', grouped.flat, CHATS_PAGE)
   const projectPlans = new Map(grouped.projects.map(({ project, items }) =>
     [project.id, planFor(projectGroup(project.id), project.id, items, PROJECT_PAGE)]))
-  const lists = new Map([[PINNED, { shown: pinned }], ['flat', { ...flatPlan, items: grouped.flat }]])
+  const lists = new Map([[PINNED, { shown: pinned }]])
+  if (chatsExpanded) lists.set('flat', { ...flatPlan, items: grouped.flat })
   for (const { project, items } of grouped.projects) {
     if (!folded(project.id)) lists.set(projectGroup(project.id), { ...projectPlans.get(project.id), items })
   }
@@ -662,7 +674,7 @@ export default function Sidebar({
       if (folded(project.id)) return []
       return projectPlans.get(project.id).shown.flatMap(walk)
     }),
-    ...flatPlan.shown.flatMap(walk),
+    ...(chatsExpanded ? flatPlan.shown.flatMap(walk) : []),
   ]
   const step = (pick) => () => {
     if (!order.length) return false
@@ -919,7 +931,10 @@ export default function Sidebar({
     const project = folders.get(projectWorkspace(row))
     setPins((current) => togglePin(current, row.id))
     setRevealedChat(unpin ? row.id : null)
-    if (unpin && !waitingIds.has(row.id) && project && folded(project.id)) toggleProject(project.id)
+    if (unpin && !waitingIds.has(row.id)) {
+      if (project && folded(project.id)) toggleProject(project.id)
+      if (!project && !chatsExpanded) setChatsFolded(false)
+    }
     setCopyNote(unpin ? 'Chat unpinned.' : waitingIds.has(row.id) ? 'Chat pinned. It stays in Needs you while it waits.' : 'Chat pinned.')
     focusArrangedChat(row.id, project?.id)
   }
@@ -1668,8 +1683,8 @@ export default function Sidebar({
 
         <div className="section-title sb-projects-head">
           Projects
-          {!teamsActive && <button type="button" className="sb-project-organize" aria-label="Organize projects" title="Organize projects" aria-haspopup="menu" onClick={e => {
-            setMenu({ anchor: e.currentTarget, items: organizationItems() })
+          {!teamsActive && <button type="button" className="sb-project-organize" aria-label="Organize projects" title="Organize projects" aria-haspopup="menu" aria-expanded={menu?.organizingProjects === true} onClick={e => {
+            setMenu({ anchor: e.currentTarget, organizingProjects: true, items: organizationItems() })
           }}><DotsThree size={20} weight="bold" /></button>}
           {/* The one way a folder becomes a project - the same flow the
               home screen's Add project button opens. */}
@@ -1882,7 +1897,19 @@ export default function Sidebar({
           data-unread={listHasUnread(grouped.flat, unread) ? 'true' : undefined}
           {...dropTarget(null, 'flat')}
         >
-          Chats
+          <button
+            type="button"
+            className="sb-chats-toggle"
+            aria-controls={chatsListId}
+            aria-expanded={chatsExpanded}
+            aria-disabled={searching || undefined}
+            onClick={() => { if (!searching) setChatsFolded(chatsExpanded) }}
+          >
+            <span className={`project-caret${chatsExpanded ? '' : ' closed'}`} aria-hidden="true">
+              <CaretDown size={14} />
+            </span>
+            Chats
+          </button>
           <button
             type="button"
             className="sb-section-add"
@@ -1893,47 +1920,51 @@ export default function Sidebar({
             <Plus size={20} weight="bold" />
           </button>
         </div>
-        {/* Only while there are chats to be outside a project: with every
-            project at zero, the projects say it and this line would be a
-            second sentence about nothing. */}
-        {!searching && grouped.projects.length > 0 && grouped.flat.length === 0 && rows.length > 0 && (
-          <p className="sb-empty">
-            {relocatedChatsLine(
-              needs.chats.some((row) => !folders.has(projectWorkspace(row))),
-              pinned.some((row) => !folders.has(projectWorkspace(row))),
-            ) ?? (sessionsAnswered ? 'No chats outside projects.' : 'Loading your chats…')}
-          </p>
-        )}
-        {!searching && !teamsActive && !paired && !web && !isMobile && mode === 'local'
-          && nativeHistory?.sources.some((source) => !source.label && source.available && source.supported !== false)
-          && !nativeHistory.sources.some((source) => source.enabled) && (
-          <div className="sb-existing-history">
-            <button className="native-button" type="button" disabled={nativeHistory.pending}
-              onClick={() => nativeHistory.configure(nativeHistory.sources.filter((s) => !s.label && s.supported !== false).map((s) => s.id), true)}>
-              Show past chats
-            </button>
-            <p role="status">{nativeHistory.error ? 'Couldn’t show past chats. Try again.'
-              : 'See your Codex and Claude Code history here. It stays on this device.'}</p>
-          </div>
-        )}
-        {flatPlan.shown.map((row) => chatRow(row, 'flat'))}
-        {flatPlan.next > 0 && moreLine('flat', flatPlan)}
+        <div id={chatsListId} hidden={!chatsExpanded}>
+          {chatsExpanded && <>
+            {/* Only while there are chats to be outside a project: with every
+                project at zero, the projects say it and this line would be a
+                second sentence about nothing. */}
+            {!searching && grouped.projects.length > 0 && grouped.flat.length === 0 && rows.length > 0 && (
+              <p className="sb-empty">
+                {relocatedChatsLine(
+                  needs.chats.some((row) => !folders.has(projectWorkspace(row))),
+                  pinned.some((row) => !folders.has(projectWorkspace(row))),
+                ) ?? (sessionsAnswered ? 'No chats outside projects.' : 'Loading your chats…')}
+              </p>
+            )}
+            {!searching && !teamsActive && !paired && !web && !isMobile && mode === 'local'
+              && nativeHistory?.sources.some((source) => !source.label && source.available && source.supported !== false)
+              && !nativeHistory.sources.some((source) => source.enabled) && (
+              <div className="sb-existing-history">
+                <button className="native-button" type="button" disabled={nativeHistory.pending}
+                  onClick={() => nativeHistory.configure(nativeHistory.sources.filter((s) => !s.label && s.supported !== false).map((s) => s.id), true)}>
+                  Show past chats
+                </button>
+                <p role="status">{nativeHistory.error ? 'Couldn’t show past chats. Try again.'
+                  : 'See your Codex and Claude Code history here. It stays on this device.'}</p>
+              </div>
+            )}
+            {flatPlan.shown.map((row) => chatRow(row, 'flat'))}
+            {flatPlan.next > 0 && moreLine('flat', flatPlan)}
 
-        {/* With a project registered and nothing running, the project's own row
-            says it has no chats yet; the generic line would say it twice. An
-            unanswered first poll is not "no chats yet": until the list has
-            answered, the line says it is still reading. */}
-        {!searching && rows.length === 0 && grouped.projects.length === 0 && (
-          <p className="sb-empty">
-            {teamsActive ? 'No team chats yet.' : !sessionsAnswered
-              ? 'Loading your chats…'
-              : query.trim()
-                ? `No chats match “${query.trim()}”.`
-                : mode === 'cloud'
-                  ? 'No synced chats yet.'
-                  : nativeHistory?.sources.some((source) => source.status === 'indexing') ? 'Finding your chats…' : 'No chats yet.'}
-          </p>
-        )}
+            {/* With a project registered and nothing running, the project's own row
+                says it has no chats yet; the generic line would say it twice. An
+                unanswered first poll is not "no chats yet": until the list has
+                answered, the line says it is still reading. */}
+            {!searching && rows.length === 0 && grouped.projects.length === 0 && (
+              <p className="sb-empty">
+                {teamsActive ? 'No team chats yet.' : !sessionsAnswered
+                  ? 'Loading your chats…'
+                  : query.trim()
+                    ? `No chats match “${query.trim()}”.`
+                    : mode === 'cloud'
+                      ? 'No synced chats yet.'
+                      : nativeHistory?.sources.some((source) => source.status === 'indexing') ? 'Finding your chats…' : 'No chats yet.'}
+              </p>
+            )}
+          </>}
+        </div>
         {searching && grouped.projects.length === 0 && visible.length === 0 && (teamsActive || sessionsAnswered) && (
           <p className="sb-empty">{query.trim() ? `No projects or chats match “${query.trim()}”.` : 'No chats in this project yet.'}</p>
         )}
