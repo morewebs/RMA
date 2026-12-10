@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Camera, ImageSquare, Paperclip, Clipboard, At, Globe, PuzzlePiece, CaretRight, Plus, Selection, CursorClick } from '@phosphor-icons/react'
+import { Camera, ImageSquare, Paperclip, Clipboard, At, Globe, PuzzlePiece, CaretRight, Plus, Selection, CursorClick, TerminalWindow } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import { composerActions } from './composer-actions.js'
 import { hasTauri, isMobile } from './platform.js'
@@ -14,11 +14,7 @@ import { errorCopy } from './error-copy.js'
 import { composerChatId } from './composer-scope.js'
 import './composer-add.css'
 
-function SlashSquare({ size }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2" /><path d="m15 7-6 10" /></svg>
-}
-
-const ICONS = { camera: Camera, photos: ImageSquare, files: Paperclip, clipboard: Clipboard, reference: At, browser: Globe, commands: SlashSquare, plugin: PuzzlePiece, region: Selection, element: CursorClick }
+const ICONS = { camera: Camera, photos: ImageSquare, files: Paperclip, clipboard: Clipboard, reference: At, browser: Globe, commands: TerminalWindow, plugin: PuzzlePiece, region: Selection, element: CursorClick }
 
 export default function ComposerAddMenu({ composerKey, takesImages, disabled, pickPhoto, pickFile, pickCamera, pasteClipboard, onReference, onCommands, onPlugins, onError, pluginActions = [] }) {
   const [open, setOpen] = useState(false)

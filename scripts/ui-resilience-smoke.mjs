@@ -268,6 +268,55 @@ try {
     catch (error) { console.error('FAIL', label, error.message); process.exitCode = 1 }
   }
 
+  await check('navigation icons stay legible and the phone composer has one options control', async () => {
+    const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', {
+      width, height, deviceScaleFactor: 1, mobile: false,
+    })
+    try {
+      await resize(1280, 800)
+      await navigate('/', '#new')
+      try {
+        await wait(visible('.sb-tool-tile'), 'Desktop toolbar did not render')
+      } catch (error) {
+        const detail = await evalPage(`({
+          screen: document.body.innerText.trim().slice(0, 500),
+          overlay: document.querySelector('vite-error-overlay')?.shadowRoot?.textContent?.slice(-1000),
+        })`)
+        throw new Error(`${error.message}: ${JSON.stringify(detail)}`)
+      }
+      assert.deepEqual(await evalPage(`[
+        ...document.querySelectorAll('.sb-tool-tile > svg, .sb-foot-tools .sb-foot-icon > svg'),
+      ].map(icon => parseFloat(getComputedStyle(icon).width))`), [18, 18, 20, 20, 20, 20])
+
+      await evalPage("document.querySelector('.sb-tool-tile[aria-haspopup=menu]').click()")
+      await wait(visible('.ctx-menu .ctx-icon > svg'))
+      const menuIcons = await evalPage(`[...document.querySelectorAll('.ctx-menu .ctx-icon > svg')]
+        .map(icon => parseFloat(getComputedStyle(icon).width))`)
+      assert.ok(menuIcons.every(width => width === 18), 'Tool menu icons share the action size')
+
+      const options = "document.querySelector('.nc-mobile-options')"
+      const toolbarPositions = `[...document.querySelectorAll('.nc-foot :is(.ca-attach, .nc-mobile-options, .nc-send)')]
+        .map(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round) })`
+      for (const height of [620, 490]) {
+        await resize(390, height)
+        await navigate('/', '#new')
+        await wait(visible('.nc-mobile-options'))
+        assert.equal(await evalPage(`document.querySelectorAll('.nc-foot button[aria-label="Chat options"]').length`), 1)
+        assert.equal(await evalPage(`${options}.offsetHeight`), 44)
+        const toolbar = await evalPage(toolbarPositions)
+        await evalPage(`${options}.click()`)
+        await wait(visible('.nc-foot [data-picker=model]'))
+        assert.equal(await evalPage(`${options}.getAttribute('aria-expanded')`), 'true')
+        assert.deepEqual(await evalPage(toolbarPositions), toolbar, 'Opening options must not move the toolbar')
+        await evalPage(`${options}.click()`)
+        await wait(`!document.querySelector('.newchat').hasAttribute('data-options-open')`)
+        assert.deepEqual(await evalPage(toolbarPositions), toolbar, 'Closing options must not move the toolbar')
+      }
+    } finally {
+      await send('Emulation.clearDeviceMetricsOverride')
+    }
+  })
+
   for (const path of ['/', '/web.html']) {
     await check(`${path}: missing entry bundle leaves a working reload link`, async () => {
       bundleUnavailable = true

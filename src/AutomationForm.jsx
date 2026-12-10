@@ -401,7 +401,7 @@ export default function AutomationForm({ rule, onClose }) {
                     title="How often the rule fires"
                   >
                     {cadenceOptions.find((option) => option.id === cadence)?.name}
-                    <CaretDown size={10} />
+                    <CaretDown size={14} aria-hidden="true" />
                   </button>
                   {picker?.kind === 'cadence' && (
                     <PickerMenu
@@ -436,7 +436,7 @@ export default function AutomationForm({ rule, onClose }) {
                         onClick={openPicker('hour')}
                       >
                         {hour}
-                        <CaretDown size={10} />
+                        <CaretDown size={14} aria-hidden="true" />
                       </button>
                       <span className="af-time-colon" aria-hidden="true">:</span>
                       <button
@@ -447,7 +447,7 @@ export default function AutomationForm({ rule, onClose }) {
                         onClick={openPicker('minute')}
                       >
                         {minute}
-                        <CaretDown size={10} />
+                        <CaretDown size={14} aria-hidden="true" />
                       </button>
                     </>
                   ) : (
@@ -460,7 +460,7 @@ export default function AutomationForm({ rule, onClose }) {
                       onClick={openPicker('hour')}
                     >
                       Pick a time
-                      <CaretDown size={10} />
+                      <CaretDown size={14} aria-hidden="true" />
                     </button>
                   )}
                   {picker?.kind === 'hour' && (

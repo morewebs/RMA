@@ -950,12 +950,8 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 
 .is-phone[data-options-open] .nc-foot {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) auto;
-  gap: 2px 4px;
-}
-
-.is-phone[data-options-open] .nc-foot:has(> .ca-attach) {
-  grid-template-columns: 44px 44px minmax(0, 1fr) auto;
+  grid-template-columns: 44px minmax(0, 1fr) 44px auto;
+  gap: 4px;
 }
 
 .is-phone[data-options-open] .nc-foot > .ca-attach {
@@ -972,6 +968,14 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 
 .is-phone[data-options-open] .nc-pickers > [data-picker='permission'] {
   grid-column: 2;
+}
+
+.is-phone[data-options-open] .nc-mobile-options {
+  grid-area: 2 / 3;
+}
+
+.is-phone[data-options-open] .nc-mobile-presets {
+  grid-area: 2 / 2;
 }
 
 .is-phone[data-options-open] .nc-pickers > .nc-meta,
@@ -994,15 +998,35 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   white-space: nowrap;
 }
 
+.is-phone[data-options-open] .nc-pickers > [data-picker='harness'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  align-content: center;
+}
+
+.is-phone[data-options-open] [data-picker='harness'] > .nc-mobile-field-label {
+  grid-column: 1 / -1;
+}
+
 .is-phone[data-options-open] .nc-pickers .nc-meta[aria-haspopup='listbox'][data-unset]::after {
   top: 68%;
 }
 
 .is-phone[data-options-open] .nc-send-group {
+  grid-area: 2 / 4;
   flex-wrap: nowrap;
   max-width: 100%;
   width: 100%;
   justify-content: flex-end;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .is-phone[data-options-open] :is(
+    .nc-pickers > :not([data-picker='harness']), .nc-mobile-presets
+  ) {
+    animation: ui-settle var(--motion-view) var(--motion-out);
+  }
 }
 
 .nc-mobile-presets {
@@ -1082,14 +1106,6 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   .is-phone .nc-welcome {
     min-height: 100px;
     padding: 16px 4px;
-  }
-
-  .is-phone[data-options-open] .nc-welcome {
-    display: none;
-  }
-
-  .is-phone[data-options-open] .nc-under {
-    margin-top: auto;
   }
 }
 

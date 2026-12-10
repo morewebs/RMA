@@ -181,8 +181,8 @@
 
 .side-tile svg {
   flex: none;
-  width: var(--icon-ui);
-  height: var(--icon-ui);
+  width: var(--icon-action);
+  height: var(--icon-action);
   color: var(--text-2);
 }
 
@@ -239,11 +239,6 @@
 .sb-tool-tile:hover,
 .sb-tool-tile.on {
   color: var(--text-1);
-}
-
-.sb-tool-tile svg {
-  width: 15px;
-  height: 15px;
 }
 
 /* Keep the gap inside the reveal so it closes with the Machines row. */
@@ -934,7 +929,7 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
 }
 
 .sb-foot {
-  --sb-foot-icon-size: var(--icon-ui);
+  --sb-foot-icon-size: var(--icon-navigation);
   --sb-foot-target: var(--control-standard);
   flex: none;
   padding: var(--space-1) var(--rail-inset);
@@ -1002,8 +997,8 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
 }
 
 .sb-foot-shortcut[data-labeled] .sb-foot-icon > svg {
-  width: var(--icon-ui);
-  height: var(--icon-ui);
+  width: var(--icon-action);
+  height: var(--icon-action);
 }
 
 @media (prefers-reduced-motion: no-preference) {

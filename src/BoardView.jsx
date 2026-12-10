@@ -347,7 +347,7 @@ export default function BoardView({
 
         <div className="bd-toolbar">
           <label className="bd-search">
-            <MagnifyingGlass size={14} aria-hidden="true" />
+            <MagnifyingGlass size={16} aria-hidden="true" />
             <input
               type="text"
               value={query}
@@ -371,7 +371,7 @@ export default function BoardView({
                 aria-label="Clear search"
                 title="Clear search"
               >
-                <X size={12} weight="bold" />
+                <X size={14} weight="bold" aria-hidden="true" />
               </button>
             )}
           </label>
@@ -686,7 +686,7 @@ export default function BoardView({
                                   onClick={() => onStartTask(card)}
                                   title="Open New chat with this task's prompt and folder pre-filled"
                                 >
-                                  <Play size={10} weight="fill" aria-hidden="true" />
+                                  <Play size={14} weight="fill" aria-hidden="true" />
                                   Start chat
                                 </button>
                                 <button

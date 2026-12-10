@@ -24,8 +24,8 @@
 .ca-add-menu:not(.is-phone) .nc-item { min-height: 28px; padding: 4px 8px; border-radius: 6px; color: var(--text-1); font-weight: 400; }
 .ca-add-menu:not(.is-phone) .nc-item-main { min-height: 20px; flex-wrap: nowrap; gap: 10px; }
 .ca-add-menu:not(.is-phone) .nc-item-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ca-add-menu:not(.is-phone) .ca-add-icon { width: 18px; height: 20px; background: none; border-radius: 0; }
-.ca-add-menu:not(.is-phone) .ca-add-icon svg { width: 18px; height: 18px; }
+.ca-add-menu:not(.is-phone) .ca-add-icon { width: var(--icon-action); height: var(--icon-navigation); background: none; border-radius: 0; }
+.ca-add-menu:not(.is-phone) .ca-add-icon svg { width: var(--icon-action); height: var(--icon-action); }
 .ca-add-menu:not(.is-phone) .nc-item-detail { order: 0; flex: 0 1 auto; max-width: 90px; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ca-add-menu:not(.is-phone) .nc-footer { display: none; }
 .ca-add-backdrop { position: fixed; inset: 0; z-index: 119; background: rgba(0,0,0,.48); }

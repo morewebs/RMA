@@ -7,11 +7,14 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowCounterClockwise,
   ArrowElbowDownLeft,
   ArrowRight,
+  ArrowsSplit,
   BookOpen,
   BookmarkSimple,
-  ChartBar,
+  CalendarDots,
+  ChartLineUp,
   Check,
   ClipboardText,
   ClockCounterClockwise,
@@ -33,9 +36,8 @@ import {
   Play,
   Plus,
   PuzzlePiece,
-  Repeat,
   Robot,
-  SquaresFour,
+  Layout,
   StopCircle,
   TrashSimple,
   UserCircle,
@@ -102,12 +104,12 @@ import './keyboard.css'
 
 const viewGlyph = {
   'settings': Gear,
-  'automations': Repeat,
+  'automations': CalendarDots,
   'plugins': PuzzlePiece,
   'machines': HardDrives,
   'account': UserCircle,
   'mobile': DeviceMobile,
-  'metrics': ChartBar,
+  'metrics': ChartLineUp,
   'board': Kanban,
   'feed': ClockCounterClockwise,
   'issues': GitPullRequest,
@@ -458,7 +460,7 @@ export default function CommandPalette({
             key: 'action:chat-job',
             section: 'Actions',
             name: 'Make an automation from this chat',
-            icon: <Repeat size={15} />,
+            icon: <CalendarDots size={15} />,
             run: { job: job.draft },
           },
         ]
@@ -474,7 +476,7 @@ export default function CommandPalette({
         section: 'Actions',
         name: 'Race a prompt across apps',
         ...(raceShort ? { sub: 'No free pane' } : {}),
-        icon: <Repeat size={15} />,
+        icon: <ArrowsSplit size={15} />,
         run: { race: true },
       },
     ]
@@ -517,7 +519,7 @@ export default function CommandPalette({
           },
         ]
       : []
-    const workspaceRow = onWorkspaceLayout ? [{ key: 'action:workspace-layout', section: 'Actions', name: 'Workspace layout', sub: 'Arrange panes, presets and saved layouts', icon: <SquaresFour size={15} />, run: { workspaceLayout: true } }] : []
+    const workspaceRow = onWorkspaceLayout ? [{ key: 'action:workspace-layout', section: 'Actions', name: 'Workspace layout', sub: 'Arrange panes, presets and saved layouts', icon: <Layout size={15} />, run: { workspaceLayout: true } }] : []
     const layoutsRow = savedLayouts.length
       ? [
           {
@@ -525,7 +527,7 @@ export default function CommandPalette({
             section: 'Actions',
             name: 'Layouts',
             sub: `${savedLayouts.length} saved`,
-            icon: <SquaresFour size={15} />,
+            icon: <Layout size={15} />,
             run: { layouts: true },
           },
         ]
@@ -600,7 +602,7 @@ export default function CommandPalette({
             name: 'Reopen closed tab',
             sub: 'The last tab closed in the browser',
             keys: 'Ctrl+Shift+T',
-            icon: <Repeat size={15} />,
+            icon: <ArrowCounterClockwise size={15} />,
             run: { reopenClosed: true },
           },
         ]
@@ -670,7 +672,7 @@ export default function CommandPalette({
           name: entry.name,
           sub: fits ? panesText : 'Needs more workspace room',
           disabled: !fits,
-          icon: <SquaresFour size={15} />,
+          icon: <Layout size={15} />,
           run: { restoreLayout: entry },
         }
         const armed = rowIsArmed(armedLayout, entry.id)
@@ -1270,7 +1272,7 @@ export default function CommandPalette({
             aria-expanded="true"
             aria-controls="kb-list"
           />
-          <button type="button" className="kb-close" onClick={onClose} aria-label="Close search"><X size={16} /></button>
+          <button type="button" className="kb-close" onClick={onClose} aria-label="Close search"><X size={18} aria-hidden="true" /></button>
         </div>
         {!page && scopes.length > 1 && (
           <div className="kb-scopes" role="group" aria-label="Search scope">
@@ -1418,7 +1420,7 @@ export default function CommandPalette({
                       <span className={row.veiled ? 'kb-name pv' : 'kb-name'}>{row.name}</span>
                       {row.sub && <span className={row.subVeiled ? 'kb-sub pv' : 'kb-sub'}>{row.sub}</span>}
                     </span>
-                    {row.selected && <Check size={13} className="kb-check" />}
+                    {row.selected && <Check size={16} weight="bold" className="kb-check" aria-hidden="true" />}
                     {row.keys && <kbd className="kb-keys">{row.keys}</kbd>}
                     {!row.keys && !row.selected && row.run && !row.disabled &&
                       <ArrowElbowDownLeft className="kb-enter-mark" size={15} aria-hidden="true" />}

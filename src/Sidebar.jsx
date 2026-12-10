@@ -1466,7 +1466,7 @@ export default function Sidebar({
             setFoldedTeams((f) => ({ ...f, [row.id]: open }))
           }}
         >
-          <CaretDown size={10} className={`chat-fold-caret${open ? '' : ' closed'}`} />
+          <CaretDown size={14} aria-hidden="true" className={`chat-fold-caret${open ? '' : ' closed'}`} />
         </button>
       )}
       {!phone && !attention && (
@@ -1515,7 +1515,7 @@ export default function Sidebar({
       {modes.map(([id, label, Icon], column) => (
         <button type="button" key={id} className={selectedMode === id ? 'on' : ''} aria-pressed={selectedMode === id}
           style={{ gridColumn: column + 1 }} onClick={() => onMode(id)}>
-          <Icon size={15} weight="duotone" aria-hidden="true" />{label}
+          <Icon size={17} aria-hidden="true" />{label}
         </button>
       ))}
     </div>
@@ -1576,7 +1576,7 @@ export default function Sidebar({
           <div className="sb-project-filter">
             <FolderSimple size={13} />
             <span className="pv">{projectName(filterProject)}</span>
-            <button type="button" aria-label="Clear project filter" title="Clear project filter" onClick={() => setProjectFilter(null)}><X size={12} /></button>
+            <button type="button" aria-label="Clear project filter" title="Clear project filter" onClick={() => setProjectFilter(null)}><X size={14} aria-hidden="true" /></button>
           </div>
         )}
         {!teamsActive && !paired && (

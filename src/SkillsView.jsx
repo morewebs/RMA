@@ -212,7 +212,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
                   aria-pressed={draft.sourceType === 'folder'}
                   onClick={() => setDraft({ ...draft, sourceType: 'folder' })}
                 >
-                  <FolderSimple size={12} aria-hidden="true" />
+                  <FolderSimple size={16} aria-hidden="true" />
                   Folder
                 </button>
                 <button
@@ -221,7 +221,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
                   aria-pressed={draft.sourceType === 'url'}
                   onClick={() => setDraft({ ...draft, sourceType: 'url' })}
                 >
-                  <Globe size={12} aria-hidden="true" />
+                  <Globe size={16} aria-hidden="true" />
                   URL
                 </button>
               </div>
@@ -305,7 +305,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
         {skills.length > 0 && (
           <div className="op-toolbar">
             <label className="op-search">
-              <MagnifyingGlass size={14} aria-hidden="true" />
+              <MagnifyingGlass size={16} aria-hidden="true" />
               <input
                 type="text"
                 value={query}
@@ -328,7 +328,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
                   onClick={() => setQuery('')}
                   aria-label="Clear skill search"
                 >
-                  <X size={12} weight="bold" />
+                  <X size={14} weight="bold" aria-hidden="true" />
                 </button>
               )}
             </label>

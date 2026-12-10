@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowLeft, ArrowRight, Info, List, Plus, SidebarSimple, SquaresFour } from '@phosphor-icons/react'
+import { ArrowLeft, ArrowRight, Info, Layout, List, Plus, SidebarSimple } from '@phosphor-icons/react'
 import AboutModal from '../AboutModal.jsx'
 import { useConsole } from '../state/console.jsx'
 
@@ -100,7 +100,7 @@ export default function WebTitleBar({
             aria-label="Workspace layout"
             onClick={onSplit}
           >
-            <SquaresFour size={16} />
+            <Layout size={18} aria-hidden="true" />
           </button>
         )}
       </div>

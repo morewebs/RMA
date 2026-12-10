@@ -50,7 +50,10 @@
   --control-compact: 28px;
   --control-standard: 32px;
   --control-touch: 44px;
+  --icon-indicator: 14px;
   --icon-ui: 16px;
+  --icon-action: 18px;
+  --icon-navigation: 20px;
   --chrome-height: 36px;
   --rail-width: 264px;
   --rail-inset: var(--space-3);

@@ -7,7 +7,7 @@ export default function ComposerOptions({ items }) {
   return <>
     <button type="button" className="nc-compact-options" title="Chat options" aria-label="Chat options" aria-haspopup="menu" aria-expanded={Boolean(anchor)}
       onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
-      <SlidersHorizontal size={19} />
+      <SlidersHorizontal size={20} aria-hidden="true" />
     </button>
     {anchor && <ContextMenu anchor={anchor} anchorSide="above" compact label="Chat options"
       items={items.map(item => ({ ...item, onSelect: item.onSelect ? () => {

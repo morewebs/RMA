@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRight, ArrowUp, CaretDown, CaretRight, Lightning, Plus, SlidersHorizontal, Star, UserCircle, X } from '@phosphor-icons/react'
+import { ArrowRight, ArrowUp, CaretDown, CaretRight, Lightning, Plus, SlidersHorizontal, Star, TrashSimple, UserCircle } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import { usePrivacyMode } from './privacy.js'
@@ -121,7 +121,7 @@ export default function NewChat({
 }) {
   const phone = usePhoneLayout()
   const narrowComposer = useCompactComposer()
-  const compact = splitCompact || narrowComposer
+  const compact = !phone && (splitCompact || narrowComposer)
   const composerKey = scopedComposerKey('new', composerScope)
   const privacy = usePrivacyMode()
   const {
@@ -203,7 +203,17 @@ export default function NewChat({
   const presetArmWatch = useArmedRow(armedPreset, setArmedPreset)
   const [text, setText, captureDraft] = useComposerDraft(composerKey)
   const [optionsOpen, setOptionsOpen] = useState(false)
-  useBack(phone && optionsOpen, () => setOptionsOpen(false))
+  const optionsAnchors = useRef([])
+  const showPhoneOptions = (open) => {
+    const view = boxRef.current?.closest('.newchat')
+    if (view && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        && !document.documentElement.hasAttribute('data-reduce-motion')) {
+      optionsAnchors.current = [...view.querySelectorAll('.nc-welcome > *, .nc-under, .nc-box > textarea')]
+        .map(node => ({ node, top: node.getBoundingClientRect().top }))
+    }
+    setOptionsOpen(open)
+  }
+  useBack(phone && optionsOpen, () => showPhoneOptions(false))
   // The project the chat runs in: one of the registered projects, or
   // null - a chat that belongs to no project and runs in the home folder.
   const [projectId, setProjectId] = useState(() => setupSeed ? setupSeed.projectId ?? null : presetProject?.id ?? null)
@@ -1017,6 +1027,21 @@ export default function NewChat({
   // its key fall through.
   const boxRef = useRef(null)
   const inputRef = useRef(null)
+  useLayoutEffect(() => {
+    // Options expand above a fixed toolbar. Ease the affected content from
+    // its current visual position, including when the user reverses mid-move.
+    for (const { node, top } of optionsAnchors.current) {
+      if (!node.isConnected) continue
+      node.getAnimations().find(animation => animation.id === 'phone-options')?.cancel()
+      const shift = top - node.getBoundingClientRect().top
+      if (Math.abs(shift) >= 1) {
+        node.animate([{ translate: `0 ${shift}px` }, { translate: '0 0' }], {
+          id: 'phone-options', duration: 180, easing: 'cubic-bezier(0.2, 0.65, 0.3, 1)',
+        })
+      }
+    }
+    optionsAnchors.current = []
+  }, [optionsOpen])
   const bootDraftApplied = useRef(false)
   const pendingBootCaret = useRef(null)
   useLayoutEffect(() => {
@@ -1364,7 +1389,7 @@ export default function NewChat({
                 title={preset.default ? 'New chats open on this setup' : 'Make this the default for new chats'}
                 onClick={() => toggleDefaultPreset(preset.id)}
               >
-                <Star size={11} weight={preset.default ? 'fill' : 'regular'} />
+                <Star size={14} weight={preset.default ? 'fill' : 'regular'} />
               </button>
               <button
                 type="button"
@@ -1379,7 +1404,7 @@ export default function NewChat({
                 onBlur={armed ? presetArmWatch.onBlur : undefined}
                 onClick={() => (armed ? deletePreset(preset.id) : setArmedPreset((curr) => armRow(curr, preset.id)))}
               >
-                {armed ? 'Delete?' : <X size={11} weight="bold" />}
+                {armed ? 'Delete?' : <TrashSimple size={14} aria-hidden="true" />}
               </button>
             </span>
           )
@@ -1405,7 +1430,7 @@ export default function NewChat({
           <span className="nc-mobile-field-label">{permissionTitle}</span>
           <span className="nc-picker-value">
             <span className="nc-control-label">{chosenPermissionLabel}</span>
-            <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+            <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
           </span>
         </button>
       )}
@@ -1458,7 +1483,7 @@ export default function NewChat({
         <HarnessMark harness={currentHarness?.id} size={16} />
         <span className="nc-provider-name">{appName}</span>
       </span>
-      <CaretDown size={11} aria-hidden="true" />
+      <CaretDown size={13} aria-hidden="true" />
     </button>
   )
   const harnessPicker = (
@@ -1675,7 +1700,7 @@ export default function NewChat({
                     <span className="nc-mobile-field-label">Model</span>
                     <span className="nc-picker-value">
                       <span className="nc-control-label">{model ? shownModelName : 'Model'}</span>
-                      <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                      <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
                     </span>
                   </button>
                 ) : (
@@ -1752,7 +1777,7 @@ export default function NewChat({
                       <Lightning size={12} weight="fill" className="nc-effort-chip-fast" aria-hidden="true" />
                     )}
                     <EffortLabel text={phone && optionsOpen && !chosenEffort ? 'App default' : effortLabel(chosenEffort)} />
-                    <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                    <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
                   </span>
                 </button>
                 {(picker?.kind === 'effort' || effortLeaving) && (
@@ -1846,11 +1871,11 @@ export default function NewChat({
                 else if (picker?.kind === 'permission') leavePermission()
                 else if (picker?.kind === 'effort') leaveEffort()
                 else setPicker(null)
-                setOptionsOpen((open) => !open)
+                showPhoneOptions(!optionsOpen)
               }}
               title="Model, effort, permissions and saved setups"
             >
-              <SlidersHorizontal size={20} />
+              <SlidersHorizontal size={20} aria-hidden="true" />
             </button>
           )}
           {phone && optionsOpen && <div className="nc-mobile-presets">{presetsRow}</div>}
@@ -1878,7 +1903,7 @@ export default function NewChat({
                 the last thing to check before a message goes. */}
             {!phone && permissionPicker}
             <button className="nc-send" onClick={start} disabled={!canSend} aria-label="Start chat" title={sendWhy ?? (phone ? 'Start chat' : 'Start chat (Enter)')}>
-              <ArrowUp size={16} weight="bold" />
+              <ArrowUp size={18} weight="bold" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -1953,7 +1978,7 @@ export default function NewChat({
               <span className={chosenProject ? 'nc-context-label pv' : 'nc-context-label'} aria-live="polite">
                 {chosenProject ? projectName(chosenProject) : projectLabel}
               </span>
-              <CaretDown className="nc-context-caret" size={11} aria-hidden="true" />
+              <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />
             </button>
             {picker?.kind === 'project' && (
               <ProjectPicker
@@ -1995,7 +2020,7 @@ export default function NewChat({
                 <span className={targetItem && !targetItem.here ? 'nc-context-label pv' : 'nc-context-label'}>
                   {targetItem?.name ?? (target ? 'Computer unavailable' : 'Choose a computer')}{targetOffline ? ' (offline)' : ''}
                 </span>
-                <CaretDown className="nc-context-caret" size={11} aria-hidden="true" />
+                <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />
               </button>
               {picker?.kind === 'machine' && (
                 <PickerMenu

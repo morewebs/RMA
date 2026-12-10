@@ -390,7 +390,7 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
                       placeholder="Find a bot" aria-label="Find a bot" spellCheck={false} />
                     {query && (
                       <button type="button" className="bt-search-clear" onClick={() => setQuery('')}
-                        aria-label="Clear bot filter"><X size={13} /></button>
+                        aria-label="Clear bot filter"><X size={14} aria-hidden="true" /></button>
                     )}
                   </label>
                 )}
@@ -545,7 +545,7 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
                             })
                           }
                         >
-                          <X size={13} />
+                          <X size={14} aria-hidden="true" />
                         </button>
                       </div>
                     ))}

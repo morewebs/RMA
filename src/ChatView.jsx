@@ -2,7 +2,7 @@ import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowCounterClockwise,
+  ArrowUUpLeft,
   ArrowUpRight,
   Globe,
   ChatCircleText,
@@ -392,7 +392,7 @@ function WorkStepRow({ item, live, chat }) {
         <button type="button" className="cv-step-line" aria-expanded={open} aria-controls={open ? id : undefined}
           onClick={() => setOpen(!open)} disabled={!item.text}>
           <span className="cv-step-words">{reasoningLabel({ live: thinking, durationMs: item.durationMs })}</span>
-          {item.text && (open ? <CaretDown size={11} aria-hidden="true" /> : <CaretRight size={11} aria-hidden="true" />)}
+          {item.text && (open ? <CaretDown size={13} aria-hidden="true" /> : <CaretRight size={13} aria-hidden="true" />)}
         </button>
         {open && <div id={id} className="cv-step-body"><MarkdownBody text={item.text} live={thinking} className="cv-reasoning-body pv" /></div>}
       </li>
@@ -490,7 +490,7 @@ function OutRow({ raw, fold }) {
       <div className="cv-io-row">
         <span className="cv-io-label">Out</span>
         <button type="button" className="cv-fold" onClick={() => setOpen(true)} aria-expanded={false}>
-          <CaretRight size={11} />
+          <CaretRight size={13} aria-hidden="true" />
           Show the page text
         </button>
       </div>
@@ -501,7 +501,7 @@ function OutRow({ raw, fold }) {
       <ToolIo label="Out" raw={raw} />
       {fold && (
         <button type="button" className="cv-fold cv-fold--under" onClick={() => setOpen(false)} aria-expanded>
-          <CaretDown size={11} />
+          <CaretDown size={13} aria-hidden="true" />
           Fold the page text
         </button>
       )}
@@ -1630,7 +1630,7 @@ export default function ChatView({
               title={rewindCheck?.allowed ? 'Fork this chat before this prompt and edit it' : rewindCheck?.reason}
               onClick={() => handleEditAndRewind(item)}
             >
-              <ArrowCounterClockwise size={12} aria-hidden="true" />
+              <ArrowUUpLeft size={16} aria-hidden="true" />
               {rewindingId === item.id ? 'Rewinding…' : 'Edit & rewind'}
             </button>
             <button
@@ -1639,7 +1639,7 @@ export default function ChatView({
               title="Ask a /btw side question about this message"
               onClick={() => openSideChat({ anchor: { message_id: item.id, excerpt: item.text ?? '' } })}
             >
-              <ChatCircleText size={12} aria-hidden="true" />
+              <ChatCircleText size={16} aria-hidden="true" />
               Ask /btw
             </button>
           </div>
@@ -1925,7 +1925,7 @@ export default function ChatView({
               title="Switch App in this chat" aria-label={`App: ${harnessText}`}>
               <HarnessMark harness={chat.harness} size={16} />
               <span className="nc-control-label">{harnessText}</span>
-              <CaretDown size={11} aria-hidden="true" />
+              <CaretDown size={13} aria-hidden="true" />
             </button>}
             <div className="nc-pickers">
               {/* The App changes, not the chat or its composer. */}
@@ -1941,7 +1941,7 @@ export default function ChatView({
               >
                 <HarnessMark harness={chat.harness} size={16} />
                 {harnessText}
-                <CaretDown size={11} aria-hidden="true" />
+                <CaretDown size={13} aria-hidden="true" />
               </button>}
               {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
                 items={!appsOnExecutor && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), disabled: app.id !== chat.harness && !appSwitch.allowed }))}
@@ -1974,7 +1974,7 @@ export default function ChatView({
                 >
                   <span className="nc-picker-value">
                     <span className="nc-control-label">{chat.model ? modelDisplayName(models, chat.model, chat.harness) : 'Model'}</span>
-                    <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                    <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
                   </span>
                 </button>
               ) : (
@@ -2026,7 +2026,7 @@ export default function ChatView({
                         <Lightning size={12} weight="fill" className="nc-effort-chip-fast" aria-hidden="true" />
                       )}
                       <EffortLabel text={effortLabel(chat.effort)} />
-                      <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                      <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
                     </span>
                   </button>
                   {(picker?.kind === 'effort' || effortLeaving) && (
@@ -2132,7 +2132,7 @@ export default function ChatView({
                 >
                   <span className="nc-picker-value">
                     <span className="nc-control-label">{permissionLabel}</span>
-                    <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                    <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
                   </span>
                 </button>
               )}

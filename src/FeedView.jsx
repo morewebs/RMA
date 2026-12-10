@@ -175,7 +175,7 @@ export default function FeedView({
         {allItems.length > 0 && (
           <div className="tf-toolbar">
             <label className="tf-search">
-              <MagnifyingGlass size={14} aria-hidden="true" />
+              <MagnifyingGlass size={16} aria-hidden="true" />
               <input
                 type="text"
                 value={query}
@@ -198,7 +198,7 @@ export default function FeedView({
                   onClick={() => setQuery('')}
                   aria-label="Clear feed search"
                 >
-                  <X size={12} weight="bold" />
+                  <X size={14} weight="bold" aria-hidden="true" />
                 </button>
               )}
             </label>
@@ -214,7 +214,7 @@ export default function FeedView({
                   data-picker="feed-project"
                   onClick={() => setOpenPicker(openPicker === 'project' ? null : 'project')}
                 >
-                  <FolderSimple size={12} aria-hidden="true" />
+                  <FolderSimple size={16} aria-hidden="true" />
                   <span className={activeProjectId !== 'all' ? 'pv' : undefined}>
                     {selectedProjectName}
                   </span>
@@ -248,7 +248,7 @@ export default function FeedView({
                   data-picker="feed-app"
                   onClick={() => setOpenPicker(openPicker === 'app' ? null : 'app')}
                 >
-                  <SlidersHorizontal size={12} aria-hidden="true" />
+                  <SlidersHorizontal size={16} aria-hidden="true" />
                   <span>{selectedAppName}</span>
                   <CaretDown size={11} aria-hidden="true" />
                 </button>
@@ -362,7 +362,7 @@ export default function FeedView({
                               target="_blank"
                               rel="noreferrer"
                             >
-                              <ArrowSquareOut size={12} aria-hidden="true" />
+                              <ArrowSquareOut size={16} aria-hidden="true" />
                               {item.prLabel || 'PR'}
                             </a>
                           )}
@@ -372,7 +372,7 @@ export default function FeedView({
                               className="tf-btn tf-btn--sm"
                               onClick={() => handleJump(onOpenDiff, item)}
                             >
-                              <GitDiff size={12} aria-hidden="true" />
+                              <GitDiff size={16} aria-hidden="true" />
                               Diff
                             </button>
                           )}

@@ -66,7 +66,7 @@ test('deleting is a hover control that asks once, through row-confirm', () => {
   assert.match(newchat, /import \{ armRow, clearRow, rowIsArmed \} from '\.\/row-confirm\.js'/)
   assert.match(newchat, /rowIsArmed\(armedPreset, preset\.id\)/)
   assert.match(newchat, /armed \? deletePreset\(preset\.id\) : setArmedPreset\(\(curr\) => armRow\(curr, preset\.id\)\)/)
-  assert.match(newchat, /\{armed \? 'Delete\?' : <X size=\{11\}/)
+  assert.match(newchat, /\{armed \? 'Delete\?' : <TrashSimple\b/)
 })
 
 test('a preset that cannot be honoured applies what it can, and says nothing about it', () => {

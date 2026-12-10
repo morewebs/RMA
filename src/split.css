@@ -42,7 +42,6 @@
 .split-drag-ghost { position: absolute; z-index: 7; pointer-events: none; max-width: 240px; padding: 8px 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border: 1px solid #6e5c87; border-radius: 8px; background: #2b2435; color: #eee; font-size: 12px; box-shadow: 0 5px 20px #0006; }
 .split-area.is-dragging { user-select: none; }
 .split-area.is-dragging .split-pane.focused { opacity: .45; }
-.split-glyph { display: block; }
 .split-area.is-split .split-body .cv-composer { padding: 0 14px 14px; }
 .split-area.is-split .split-body .newchat { padding: 0 14px 14px; }
 @container workspace-pane (max-width: 560px) {

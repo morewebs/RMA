@@ -22,7 +22,7 @@ export default function ChatSendActions({
           aria-label="Stop reply"
           title={interruptHint('Stop reply')}
         >
-          <Stop size={13} weight="fill" aria-hidden="true" />
+          <Stop size={16} weight="fill" aria-hidden="true" />
         </button>
       )}
       {showSend && (
@@ -34,7 +34,7 @@ export default function ChatSendActions({
           aria-label={sendLabel}
           title={sendHint}
         >
-          <ArrowUp size={15} weight="bold" aria-hidden="true" />
+          <ArrowUp size={18} weight="bold" aria-hidden="true" />
         </button>
       )}
     </div>

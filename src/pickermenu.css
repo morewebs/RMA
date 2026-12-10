@@ -57,6 +57,11 @@
   color: var(--text-3);
 }
 
+.nc-search > svg,
+.nc-check {
+  flex: none;
+}
+
 .nc-search input {
   flex: 1;
   min-width: 0;

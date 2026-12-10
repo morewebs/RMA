@@ -262,7 +262,12 @@ html[data-reduce-motion] .kb-sheet {
   flex: none;
   justify-content: center;
   width: 22px;
-  color: var(--text-3);
+  color: var(--text-2);
+}
+
+.kb-icon > svg {
+  width: var(--icon-action);
+  height: var(--icon-action);
 }
 
 .kb-item.cursor .kb-icon {

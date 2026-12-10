@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ClockCounterClockwise, MagnifyingGlass, X, ArrowLeft } from '@phosphor-icons/react'
+import { Check, MagnifyingGlass, X, ArrowLeft } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
 import { useBack } from './use-back.js'
 import { fitPicker, fitTriggerPicker, isRealPoint, resolvePickerSpot } from './picker-anchor.js'
@@ -11,7 +11,7 @@ import { useDialog } from './dialog-focus.js'
 function PickerQuery({ inputRef, value, onInput, hint, label }) {
   return (
     <label className="nc-search">
-      <MagnifyingGlass size={13} aria-hidden="true" />
+      <MagnifyingGlass size={16} aria-hidden="true" />
       <input
         ref={inputRef}
         value={value}
@@ -282,7 +282,6 @@ export default function PickerMenu({
           <div key={group.label ?? 'all'} className={`nc-group${actions && group.items.every(i => i.tile) ? ' ca-add-tiles' : ''}`}>
             {group.label && !actions && (
               <div className="nc-group-label">
-                {group.label === 'Installed' && <ClockCounterClockwise size={10} />}
                 {group.label}
               </div>
             )}
@@ -312,7 +311,7 @@ export default function PickerMenu({
                         width under them, see nc-item-detail */}
                     {item.detail && <span className="nc-item-detail">{item.detail}</span>}
                     {renderTrailing?.(item)}
-                    {item.id === selectedId && <Check size={13} className="nc-check" />}
+                    {item.id === selectedId && <Check size={16} weight="bold" className="nc-check" aria-hidden="true" />}
                   </span>
                   {renderSubline?.(item)}
                 </button>

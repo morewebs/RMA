@@ -30,15 +30,6 @@
   padding: 8px 12px;
 }
 
-.ctx-menu.is-phone .ctx-icon {
-  width: 18px;
-}
-
-.ctx-menu.is-phone .ctx-icon svg {
-  width: 18px;
-  height: 18px;
-}
-
 .ctx-menu .nc-item:disabled {
   opacity: 0.4;
 }
@@ -47,12 +38,17 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 14px;
-  color: var(--text-3);
+  width: var(--icon-action);
+  color: var(--text-2);
+}
+
+.ctx-icon > svg {
+  width: var(--icon-action);
+  height: var(--icon-action);
 }
 
 .nc-item.cursor .ctx-icon {
-  color: var(--text-2);
+  color: var(--text-1);
 }
 
 .ctx-hint {
@@ -113,12 +109,6 @@
 
 .ctx-menu.is-compact:not(.is-phone) .nc-item-main {
   min-height: 20px;
-}
-
-.ctx-menu.is-compact:not(.is-phone) .ctx-icon,
-.ctx-menu.is-compact:not(.is-phone) .ctx-icon svg {
-  width: 18px;
-  height: 18px;
 }
 
 .ctx-menu.is-compact:not(.is-phone) .ctx-sep {

@@ -35,6 +35,8 @@
 
 .ch-title-button svg {
   flex: none;
+  width: var(--icon-ui);
+  height: var(--icon-ui);
   color: var(--text-3);
 }
 
@@ -137,6 +139,11 @@
   padding: 0;
   border-color: transparent;
   color: var(--text-2);
+}
+
+.ch-more > svg {
+  width: var(--icon-navigation);
+  height: var(--icon-navigation);
 }
 
 .ch-action.is-active {

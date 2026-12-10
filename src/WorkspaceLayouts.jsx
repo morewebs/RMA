@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import { ArrowsLeftRight, FloppyDisk, SquaresFour } from '@phosphor-icons/react'
+import { ArrowsLeftRight, FloppyDisk, Layout } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import { paneCount } from './split.js'
 import { loadLayouts, offerLayouts, SAVED_LAYOUTS_NONE } from './layouts.js'
@@ -77,7 +77,7 @@ export default function WorkspaceLayouts({
           ? <PresetShape preset={item.preset} count={count} />
           : item.id === 'equalize' ? <ArrowsLeftRight size={17} />
             : item.id === 'save' ? <FloppyDisk size={17} />
-              : item.plan ? <SquaresFour size={17} /> : null}
+              : item.plan ? <Layout size={18} /> : null}
         renderSubline={item => item.note && !item.tile ? <span className="nc-item-sub">{item.note}</span> : null}
         footer={<p className="workspace-layout-hint">Drag a pane header to move it.<br />Double-click a divider to equalize panes.</p>}
       />
