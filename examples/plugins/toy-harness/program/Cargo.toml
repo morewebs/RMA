@@ -2,7 +2,7 @@
 name = "toy"
 version = "0.1.0"
 edition = "2021"
-license = "AGPL-3.0-only"
+license = "Apache-2.0"
 publish = false
 description = "An example OpenRemote process plugin: a toy harness and two agent tools in one program"
 

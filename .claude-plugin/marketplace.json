@@ -19,7 +19,7 @@
         "url": "https://moreweb.space"
       },
       "homepage": "https://github.com/morewebs/RMA/tree/main/examples/plugins/dictation",
-      "license": "AGPL-3.0-only",
+      "license": "Apache-2.0",
       "category": "productivity",
       "keywords": [
         "dictation",

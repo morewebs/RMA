@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="https://github.com/morewebs/RMA/releases/latest"><img src="https://img.shields.io/github/v/release/morewebs/RMA?label=release&amp;style=flat-square&amp;labelColor=28323f&amp;color=3b5065" alt="Latest RMA release" height="20"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/AGPL--3.0--only-28323f?style=flat-square" alt="AGPL-3.0-only license" height="20"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Apache--2.0-28323f?style=flat-square" alt="Apache-2.0 license" height="20"></a>
   <a href="docs/cloud-trust-model.md"><img src="https://img.shields.io/badge/local--first-28323f?style=flat-square" alt="Local-first: read the trust model" height="20"></a>
 </p>
 
@@ -75,5 +75,5 @@ Start in **Local** on your computer. Pick a coding App you've already installed,
 </p>
 
 <p align="center">
-  <sub>Built by <a href="https://moreweb.space">moreweb</a> · <a href="LICENSE">AGPL-3.0-only</a> · <a href="THIRD-PARTY_NOTICES.md">Third-party notices</a></sub>
+  <sub>Built by <a href="https://moreweb.space">moreweb</a> · <a href="LICENSE">Apache-2.0</a> · <a href="THIRD-PARTY_NOTICES.md">Third-party notices</a></sub>
 </p>

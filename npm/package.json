@@ -2,7 +2,7 @@
   "name": "@morewebs/rma",
   "version": "0.6.16",
   "description": "The terminal door into RMA: launches the desktop GUI (`rma`), native CLI (`rma-cli`), and local stdio MCP server (`rma-mcp`).",
-  "license": "AGPL-3.0-only",
+  "license": "Apache-2.0",
   "bin": {
     "rma": "bin/rma.mjs",
     "rma-cli": "bin/rma-cli.mjs",

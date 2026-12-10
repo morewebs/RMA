@@ -29,7 +29,8 @@ pub fn spec_json() -> Value {
             "version": env!("CARGO_PKG_VERSION"),
             "summary": "Local loopback HTTP and SSE API for supervising AI coding Apps, machines, bots, and guest pairing.",
             "license": {
-                "name": "AGPL-3.0-only"
+                "name": "Apache License 2.0",
+                "identifier": env!("CARGO_PKG_LICENSE")
             }
         },
         "servers": [
@@ -1286,7 +1287,8 @@ mod tests {
     fn spec_is_valid_openapi_3_1_0_with_required_paths_and_resolvable_refs() {
         let doc = spec_json();
         assert_eq!(doc["openapi"], "3.1.0");
-        assert_eq!(doc["info"]["license"]["name"], "AGPL-3.0-only");
+        assert_eq!(doc["info"]["license"]["name"], "Apache License 2.0");
+        assert_eq!(doc["info"]["license"]["identifier"], "Apache-2.0");
         assert_eq!(
             doc["components"]["securitySchemes"]["bearerAuth"]["scheme"],
             "bearer"

@@ -22,6 +22,7 @@ RUN apt-get update \
     && chown -R openremote:openremote /data /workspace
 
 COPY --from=builder /src/daemon/target/release/openremote-daemon /usr/local/bin/openremote-daemon
+COPY LICENSE THIRD-PARTY_NOTICES.md /usr/share/doc/openremote-daemon/
 
 ENV OPENREMOTE_DATA_DIR=/data
 VOLUME ["/data"]
