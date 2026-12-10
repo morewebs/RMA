@@ -457,7 +457,10 @@ try {
       await send('Input.insertText', { text: 'an unrelated search' })
       await wait("document.querySelector('[aria-label=\"Search projects and chats\"]').value === 'an unrelated search'")
       assert.equal(await evalPage("document.querySelectorAll('.attention-item').length"), 2)
-      await evalPage("document.querySelector('.search-clear').click(); document.querySelector('.attention-item [data-chat-row]').focus()")
+      await evalPage("document.querySelector('.sidebar [aria-label=\"Clear search\"]').click()")
+      await wait("document.activeElement.matches('[aria-label=\"Search projects and chats\"]') && document.activeElement.value === ''",
+        'clearing sidebar search restores the empty field and its focus')
+      await evalPage("document.querySelector('.attention-item [data-chat-row]').focus()")
       const key = async (key, vk, text) => {
         const params = { key, code: key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }
         await send('Input.dispatchKeyEvent', { ...params, type: 'keyDown', text })
