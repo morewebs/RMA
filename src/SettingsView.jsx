@@ -173,6 +173,7 @@ export default function SettingsView({
   const [defaults, setDefaults] = useState(() => loadDefaults())
   const [models, setModels] = useState([])
   const menus = useAnchoredPicker('settings')
+  const pickerOpen = menus.anyOpen
   const [managingEndpoints, setManagingEndpoints] = useState(false)
   const [about, setAbout] = useState(false)
   const [signInFor, setSignInFor] = useState(null)
@@ -874,7 +875,7 @@ export default function SettingsView({
   useEffect(() => {
     const onKey = (e) => {
       if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
-      if (capturing || picker || deleting || about || signInFor) return
+      if (capturing || pickerOpen || deleting || about || signInFor) return
       const target = e.target
       if (
         target instanceof HTMLElement &&
@@ -894,7 +895,7 @@ export default function SettingsView({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [capturing, picker, deleting, about, signInFor, compact, categoryOpen])
+  }, [capturing, pickerOpen, deleting, about, signInFor, compact, categoryOpen])
 
   return (
     <div ref={viewRef} className={`settings${compact ? ' settings--compact' : ''}`}>
@@ -1250,9 +1251,7 @@ export default function SettingsView({
                     groups={null}
                     selectedId={prefs.startup_view}
                     onChoose={(id) => setPref({ startup_view: id })}
-                      onClose={menus.close}
-                    opener={menus.menu.opener}
-                    align="right"
+                    {...menus.menu}
                   />
                 )}
               </div>

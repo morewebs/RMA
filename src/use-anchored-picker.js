@@ -13,6 +13,7 @@ export function useAnchoredPicker(scope) {
       setRequest((previous) => previous?.key === key ? null : { key, element }),
   })
   return {
+    anyOpen: request !== null,
     isOpen, trigger, close,
     menu: { opener: request?.element, align: 'right', onClose: close },
   }

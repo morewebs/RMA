@@ -37,6 +37,13 @@ test('closing a Settings picker does not delay the next interaction', () => {
   assert.doesNotMatch(settings, /pickerLeaving|leaving=\{/)
 })
 
+test('the compact Settings back shortcut defers to an open anchored picker', () => {
+  const settings = read('./SettingsView.jsx')
+  assert.match(settings, /const pickerOpen = menus\.anyOpen/)
+  assert.match(settings, /if \(capturing \|\| pickerOpen \|\| deleting \|\| about \|\| signInFor\) return/)
+  assert.doesNotMatch(settings, /\bcapturing \|\| picker \|\|/)
+})
+
 test('opening a project reveals its chat list, not the layout or project header', () => {
   const css = read('./sidebar.css')
   const sidebar = read('./Sidebar.jsx')
