@@ -41,7 +41,6 @@ import { pickable } from '../harness-manager.js'
 import { carryAppDraft } from '../app-selection.js'
 import { composerDrafts } from '../composer-drafts.js'
 import { scopedComposerKey } from '../composer-scope.js'
-import { moveAttachments } from '../attachments.js'
 import { chatTitle } from '../shape.js'
 import ViewPopup from '../ViewPopup.jsx'
 import { POPUP_VIEWS, onPopup } from '../popups.js'
@@ -885,19 +884,6 @@ function Shell({
     else setLayout((l) => paneCompletion(l, leafId, id).layout)
   }
 
-  const choosePaneApp = (leafId, chatId, { seed, composerKey }) => {
-    const current = workspaceRef.current
-    const leaf = leafById(current.layout, leafId)
-    if (!leaf || (leaf.view ?? current.view) !== chatId) return
-    if (seed.target && !paired) setMachineId(seed.target)
-    const destination = leaf.view === null ? newComposerKey : scopedComposerKey('new', paneScopeOf(leaf))
-    composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), composerDrafts.read(composerKey)))
-    moveAttachments(composerKey, destination)
-    setPresetProject((cur) => (cur?.leafId === leafId ? null : cur))
-    setSetupSeed({ ...seed, leafId, nonce: Date.now() })
-    setLayout((l) => focusLeaf(setLeafView(l, leafId, 'new'), leafId))
-    if (leaf.view === null) go('new')
-  }
 
   const pluginViews = pluginHost?.views
   const paneLabel = (leaf) => {
@@ -1086,7 +1072,6 @@ function Shell({
         onBack={() => (primary ? go('new') : setLayout((l) => setLeafView(l, leaf.id, 'new')))}
         searchMessage={searchMessage?.chat === paneChat.id ? searchMessage : null}
         onSearchMessageRevealed={clearSearchMessage}
-        onChooseApp={(selection) => choosePaneApp(leaf.id, paneChat.id, selection)}
       />
     ) : chatLoads[paneView] === 'error' ? (
       <LoadingStatus pane>The chat could not be reached. Retrying...</LoadingStatus>

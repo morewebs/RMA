@@ -25,7 +25,7 @@ export function metaItems(chat, { app, device = null, gitPlace = null }) {
     { kind: 'folder', label: folderName(chat.workspace), title: chat.workspace ?? undefined },
     ...(gitPlace ? [{ kind: 'branch', label: gitPlace.branch, title: gitPlace.title }] : []),
     { kind: 'app', label: app, device },
-    statusLine(chat.status),
+    chat.status === 'stopped' && chat.freshAppStart ? null : statusLine(chat.status),
   ].filter(Boolean)
 }
 

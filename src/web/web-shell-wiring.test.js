@@ -58,13 +58,12 @@ test('narrow browsers reuse the native phone layout without becoming a native ap
 })
 
 
-test('dashboard drafts and carried attachments stay in the dashboard account scope', () => {
+test('dashboard drafts stay in the dashboard account scope', () => {
   assert.match(read('../web-main.jsx'), /composerScope=\{embeddedAccount \?/)
   const shell = read('WebShell.jsx')
   assert.match(shell, /composerScope=\{composerScope\}/)
   assert.match(shell, /composerScope=\{scope\}/)
   assert.match(shell, /scopedComposerKey\('new', composerScope\)/)
-  assert.match(shell, /moveAttachments\(composerKey, destination\)/)
 })
 
 test('the web shell wires desktop plugins, workspace tools, split panes, and modals', () => {

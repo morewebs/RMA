@@ -22,6 +22,51 @@ test('a session folds into a chat with workspace project and status', () => {
   assert.equal(chatStatus('waiting'), 'waiting')
 })
 
+test('a live App switch replaces native settings without replacing conversation history', () => {
+  const old = session({ updated_at: 100, model: 'opus', effort: 'high', permission_mode: 'acceptEdits',
+    app_account_id: 'account-a', approved_tools: ['write'], fast: true, harness_session_ref: 'old-ref' })
+  const next = session({ harness: 'opencode', status: 'stopped', carry_transcript: 3, updated_at: 200 })
+  const chat = chatFromSession(old)
+  foldEvents(chat, [
+    event(1, { at: 102, type: 'message.added', message: { id: 'first', role: 'user', text: 'keep the history' } }),
+    event(2, { at: 103, type: 'context.used', used: 7000 }),
+    event(3, { at: 200, type: 'session.updated', session: next }),
+  ])
+  const check = (record) => {
+    assert.equal(record.harness, 'opencode')
+    assert.equal(record.status, 'stopped')
+    assert.equal(record.resumable, true)
+    for (const field of ['model', 'effort', 'permissionMode', 'appAccountId', 'context']) assert.equal(record[field], null, field)
+    assert.deepEqual(record.approvedTools, [])
+    assert.equal(record.fast, false)
+    assert.equal(record.timeline[0].id, 'first')
+  }
+  check(chat)
+  check(mergeSessionIntoChat(chat, old))
+  // A fresh snapshot can also beat the event stream to the same pane.
+  const first = chatFromSession(old)
+  foldEvent(first, event(1, { type: 'message.added', message: { id: 'first', role: 'user', text: 'keep it' } }))
+  const snapshot = mergeSessionIntoChat(first, next)
+  foldEvent(snapshot, event(2, { at: 102, type: 'session.updated', session: old }))
+  check(snapshot)
+})
+
+test('reconnecting replays an older failure without putting a resumed chat back into Failed', () => {
+  const chat = chatFromSession(session({ harness: 'opencode', status: 'working', updated_at: 2000 }))
+  foldEvents(chat, [
+    event(9, { type: 'message.delta', at: 1800, turn: 1, text: 'Partial reply' }),
+    event(10, { type: 'session.status_changed', at: 1900, status: 'failed', reason: 'previous outage' }),
+  ])
+  assert.equal(chat.status, 'running')
+  assert.equal(chat.running, true)
+  assert.equal(chat.lastError, null)
+  assert.equal(chat.foldedSeq, 10)
+  assert.equal(chat.timeline[0].text, 'Partial reply')
+  assert.notEqual(chat.timeline[0].kind, 'stream', 'the historical turn still closes')
+  foldEvent(chat, event(11, { type: 'session.status_changed', at: 2100, status: 'stopped' }))
+  assert.equal(chat.status, 'stopped', 'a real stop still applies immediately')
+})
+
 test('the timeline preserves event order: user, tools, decision, answer, agent', () => {
   let chat = chatFromSession(session())
   const events = [

@@ -584,9 +584,9 @@ export function WebConsoleProvider({
   const ensureChat = useCallback((session) => {
     if (!session?.id) return
     setChats((current) =>
-      current[session.id] ? current : { ...current, [session.id]: chatFromSession(session) },
+      current[session.id] ? current : { ...current, [session.id]: chatFromSession(session, { statusSnapshot: Boolean(pairedMachine) }) },
     )
-  }, [])
+  }, [pairedMachine])
 
   const watchChats = useCallback((ids) => {
     const next = [...new Set(Array.isArray(ids) ? ids : [])].sort()
@@ -761,6 +761,22 @@ export function WebConsoleProvider({
     },
     [chatAction],
   )
+
+  const switchChatApp = useCallback(async (id, expected, harness) => {
+    const session = await chatAction(id, client => client.switchChatApp(id, expected, harness))
+    if (!alive.current) return
+    const cached = hydrated.current.get(id)
+    if (cached && (cached.updated_at ?? 0) <= session.updated_at) {
+      hydrated.current.set(id, { ...cached, ...session })
+    }
+    setSessions(current => current.map(row =>
+      row.id === id && (row.updated_at ?? 0) <= session.updated_at ? { ...row, ...session } : row,
+    ))
+    setChats(current => current[id]
+      ? { ...current, [id]: mergeSessionIntoChat(current[id], session) }
+      : current)
+    catchUpChat(id)
+  }, [catchUpChat, chatAction])
 
   const stopTeam = useCallback(
     async (chatId) => {
@@ -1296,6 +1312,7 @@ export function WebConsoleProvider({
       filesFor,
       renameChat,
       moveChat,
+      switchChatApp,
       firstNameFor,
       capabilitiesFor,
       refreshCloud: refreshDevices,
@@ -1405,6 +1422,7 @@ export function WebConsoleProvider({
       filesFor,
       renameChat,
       moveChat,
+      switchChatApp,
       firstNameFor,
       capabilitiesFor,
       refreshDevices,

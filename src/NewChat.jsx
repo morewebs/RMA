@@ -424,7 +424,7 @@ export default function NewChat({
   // Every harness the daemon reports, installed or not: a preset or a saved
   // default still names its harness, and a plugin's harness has a name that
   // only the daemon knows.
-  const harnessList = (target ? targetCaps : phone ? null : capabilities)?.harnesses ?? null
+  const harnessList = (target ? targetCaps : needsMachine ? null : capabilities)?.harnesses ?? null
   useEffect(() => {
     const waiting = pendingWorkspace.current
     if (!waiting || target !== waiting.target) return
@@ -434,7 +434,7 @@ export default function NewChat({
   // Only what the machine reports installed - no dead UI.
   const available = (harnessList ?? []).filter(pickable)
   const currentHarness = available.find((h) => h.id === harness) ?? available[0] ?? null
-  const mobileStatus = phone ? mobileHomeState({
+  const mobileStatus = phone && cloudMode ? mobileHomeState({
     machine: targetItem,
     apps: targetCaps?.harnesses ?? null,
     appsFailed: targetInventory?.deviceId === target && targetInventory?.failed,
@@ -1433,26 +1433,31 @@ export default function NewChat({
     </>
   )
 
+  const appName = currentHarness?.name ?? (mobileStatus?.kind === 'loading' ? 'Loading Apps…' : 'No App selected')
+  const appTrigger = (
+    <button
+      type="button"
+      className={compact ? 'nc-compact-app' : 'nc-meta'}
+      data-unset={!currentHarness || undefined}
+      onClick={togglePicker('harness')}
+      aria-haspopup="listbox"
+      aria-expanded={picker?.kind === 'harness'}
+      aria-label={`App: ${appName}`}
+      data-picker="harness"
+      disabled={phone && !available.length}
+      title={hintHarness('App')}
+    >
+      {!compact && <span className="nc-mobile-field-label">App</span>}
+      <span className="nc-provider" key={currentHarness?.id ?? 'none'}>
+        <HarnessMark harness={currentHarness?.id} size={16} />
+        <span className="nc-provider-name">{appName}</span>
+      </span>
+      <CaretDown size={11} aria-hidden="true" />
+    </button>
+  )
   const harnessPicker = (
     <>
-      <button
-        className="nc-meta"
-        data-unset={!currentHarness || undefined}
-        onClick={togglePicker('harness')}
-        aria-haspopup="listbox"
-        aria-expanded={picker?.kind === 'harness'}
-        data-picker="harness"
-        disabled={phone && !available.length}
-        title={hintHarness('App')}
-      >
-        <span className="nc-mobile-field-label">App</span>
-        <span className="nc-provider" key={currentHarness?.id ?? 'none'}>
-          <HarnessMark harness={currentHarness?.id} size={16} />
-          <span className="nc-provider-name">
-            {currentHarness?.name ?? (phone ? mobileStatus?.kind === 'loading' ? 'Loading Apps…' : 'Apps unavailable' : 'No app installed')}
-          </span>
-        </span>
-      </button>
+      {!compact && appTrigger}
       {(picker?.kind === 'harness' || harnessLeaving) && (
         <PickerMenu
           label="App"
@@ -1465,11 +1470,12 @@ export default function NewChat({
           groups={null}
           selectedId={currentHarness?.id ?? ''}
           onChoose={(id) => {
-            setHarness(id)
-            // Effort words belong to the harness's own catalog - a
-            // switch resets the choice to the new harness's default.
-            setEffort(null)
-            setPermission(null)
+            if (id !== currentHarness?.id) {
+              setHarness(id)
+              // Effort and permission words belong to the selected App.
+              setEffort(null)
+              setPermission(null)
+            }
             leaveHarness('close')
           }}
           onClose={() => leaveHarness('close')}
@@ -1642,10 +1648,7 @@ export default function NewChat({
         )}
         <div className={`nc-foot${compact ? ' is-compact-composer' : ''}`}>
           {attachInput.button}
-          {compact && <button type="button" className="nc-compact-model" onClick={openModelPicker} disabled={modelItems.length === 0}
-            title={model ? shownModelName : defaultLabel ?? 'Model'} aria-label={`Model: ${model ? shownModelName : defaultLabel ?? 'App default'}`}>
-            <HarnessMark harness={currentHarness?.id} size={16} /><span>{model ? shownModelName : defaultLabel ?? 'Model'}</span>
-          </button>}
+          {compact && appTrigger}
           <div className="nc-pickers">
             {harnessPicker}
             {modelsPending ? (
@@ -1846,7 +1849,7 @@ export default function NewChat({
           )}
           {phone && optionsOpen && <div className="nc-mobile-presets">{presetsRow}</div>}
           {compact && <ComposerOptions items={[
-            { label: `App: ${currentHarness?.name ?? 'Choose App'}`, onSelect: togglePicker('harness') },
+            { label: `Model: ${model ? shownModelName : defaultLabel ?? 'App default'}`, disabled: modelItems.length === 0, onSelect: openModelPicker },
             ...(effortTiers.length ? [{ label: `Effort: ${chosenEffort ? effortLabel(chosenEffort) : 'App default'}`, onSelect: toggleEffort }] : []),
             ...(permissionItems.length ? [{ label: `Permission: ${chosenPermissionLabel}`, onSelect: openPermissionPicker }] : []),
             ...(currentHarness?.custom_endpoint_supported && endpoints.length ? [{ label: 'Model provider', onSelect: openPicker('endpoint') }] : []),

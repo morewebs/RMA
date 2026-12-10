@@ -523,7 +523,7 @@ async fn a_failed_step_ends_the_turn_with_opencodes_own_error() {
 /// so the supervisor fails the session instead of leaving it Working
 /// forever behind a live serve child.
 #[tokio::test]
-async fn a_server_side_event_stream_close_lands_the_session_terminal() {
+async fn repeated_server_side_event_stream_closes_land_the_session_terminal() {
     let (daemon, ws) = opencode_daemon(Some("drop")).await;
     let id = create_opencode(&daemon, &ws).await;
     until_kinds(
@@ -546,18 +546,17 @@ async fn a_server_side_event_stream_close_lands_the_session_terminal() {
     // with a failed boundary and fails the session. The old watcher
     // ended silently on a clean EOF and the session sat Working forever
     // behind a live serve child.
-    let events = until_kinds(
-        &daemon,
-        &format!("/sessions/{id}/events"),
-        &[
-            "turn.started",
-            "message.added",
-            "message.delta",
-            "turn.completed",
-            "session.status_changed",
-        ],
+    let path = format!("/sessions/{id}/events");
+    let events = tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        until_kinds(
+            &daemon,
+            &path,
+            &["message.delta", "turn.completed", "session.status_changed"],
+        ),
     )
-    .await;
+    .await
+    .expect("repeated closes must exhaust retries and settle the turn");
     let boundary = events
         .iter()
         .find(|(_, p)| kind(p) == "turn.completed")
@@ -571,7 +570,7 @@ async fn a_server_side_event_stream_close_lands_the_session_terminal() {
     assert_eq!(
         terminal.1["status"],
         "failed",
-        "the clean EOF is a boundary - the session must not sit working; events:\n{}",
+        "exhausting reconnects must not leave the session working; events:\n{}",
         dump(&events)
     );
     assert_eq!(
@@ -581,6 +580,54 @@ async fn a_server_side_event_stream_close_lands_the_session_terminal() {
     );
     let session = call(&daemon, "GET", &format!("/sessions/{id}"), None).await;
     assert_eq!(session.body["status"], "failed", "raw: {}", session.raw);
+}
+
+#[tokio::test]
+async fn a_brief_event_stream_close_does_not_stop_the_open_turn() {
+    let (daemon, ws) = opencode_daemon(Some("reconnect-once")).await;
+    let id = create_opencode(&daemon, &ws).await;
+    let path = format!("/sessions/{id}/events");
+    until_kinds(&daemon, &path, &["session.status_changed"]).await;
+    let prompt = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "oc-reconnect", "text": "keep going"})),
+    )
+    .await;
+    assert_eq!(prompt.status, 200, "raw: {}", prompt.raw);
+
+    let events = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        until_kinds(
+            &daemon,
+            &path,
+            &["turn.completed", "session.status_changed"],
+        ),
+    )
+    .await
+    .expect("the turn should settle promptly");
+    assert!(
+        events.iter().all(|(_, p)| {
+            kind(p) != "session.status_changed"
+                || !matches!(p["status"].as_str(), Some("failed" | "stopped"))
+        }),
+        "no false stop while reconnecting:\n{}",
+        dump(&events)
+    );
+    let completed: Vec<_> = events
+        .iter()
+        .filter(|(_, p)| kind(p) == "turn.completed")
+        .collect();
+    assert_eq!(completed.len(), 1);
+    assert_eq!(completed[0].1["coarse"], "completed");
+    assert!(
+        events
+            .iter()
+            .any(|(_, p)| p["message"]["text"] == "done: keep going"),
+        "reply survived reconnect:\n{}",
+        dump(&events)
+    );
 }
 
 #[tokio::test]

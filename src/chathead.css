@@ -123,12 +123,12 @@
   cursor: pointer;
 }
 
-.ch-action:hover:not(:disabled),
+.ch-action:hover:not(:disabled, [aria-disabled="true"]),
 .ch-action[aria-expanded="true"] {
   background: var(--bg-hover);
 }
 
-.ch-action:disabled {
+.ch-action:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.5;
   cursor: default;
 }

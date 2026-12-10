@@ -1,6 +1,5 @@
 // Selection opens the App picker; management remains an explicit footer
-// action. Selecting another App prepares a new composer because the daemon
-// binds an existing chat to the App that created it.
+// action. Selecting another App changes the existing chat's binding.
 //
 // Source text, like the repo's other wiring checks: this is the half a pure
 // test cannot see, and a call site that loses its import is still valid text.
@@ -16,8 +15,11 @@ test('App selection opens a working picker and management is an explicit action'
   assert.match(view, /onClick=\{togglePicker\('harness'\)\}/)
   assert.match(view, /aria-expanded=\{picker\?\.kind === 'harness'\}/)
   assert.match(view, /kind === 'harness' && <PickerMenu label="App"/)
-  assert.match(view, /onChooseApp\(\{ seed, composerKey \}\)/)
-  assert.match(view, /onSelect: togglePicker\('harness'\)/, 'compact options use the same selector')
+  assert.match(view, /switchChatApp\(chat\.id, chat\.harness, id\)/)
+  assert.doesNotMatch(view, /onChooseApp/)
+  assert.match(view, /compactControls && <button[^>]+className="nc-compact-app"[^>]+onClick=\{togglePicker\('harness'\)\}/,
+    'compact chats expose the App picker directly')
+  assert.match(read('NewChat.jsx'), /\{compact && appTrigger\}/, 'compact New chat exposes the same control as the wide layout')
   assert.match(view, /setManagingHarnesses\(true\)[^\n]*>Manage apps…<\/button>/)
   assert.match(view, /\{managingHarnesses && !paired && createPortal\(/)
   assert.match(view, /<HarnessManagerModal/)
@@ -45,11 +47,7 @@ test('a view imports every harness-names helper it calls', () => {
   }
 })
 
-test('the existing session stays bound to its App; a different App uses a new composer', () => {
-  // The wire, read from the daemon: a chat's settings are the model, the
-  // effort, fast and the permission word, and a harness is chosen when the
-  // session starts. If this ever grows a harness field, a picker becomes
-  // possible again, and this test is the place that says so.
+test('App switching uses a different route from ordinary chat settings', () => {
   const http = readFileSync(
     new URL('../daemon/crates/openremote-daemon/src/http.rs', import.meta.url),
     'utf8',
@@ -59,4 +57,8 @@ test('the existing session stays bound to its App; a different App uses a new co
   assert.doesNotMatch(body[0], /harness/)
   assert.match(body[0], /request_id: String/)
   assert.match(body[0], /permission_mode: Option<String>/)
+  assert.match(http, /route\("\/sessions\/\{id\}\/app", post\(post_session_app\)\)/)
+  for (const file of ['App.jsx', 'web/WebShell.jsx', 'ChatWindowShell.jsx']) {
+    assert.doesNotMatch(read(file), /onChooseApp|choosePaneApp/)
+  }
 })

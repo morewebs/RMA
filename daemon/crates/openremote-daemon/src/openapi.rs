@@ -107,7 +107,8 @@ fn core_schemas() -> Value {
                     "type": "array",
                     "items": { "$ref": "#/components/schemas/Harness" }
                 },
-                "commands_rev": { "type": "integer", "minimum": 0 }
+                "commands_rev": { "type": "integer", "minimum": 0 },
+                "chat_app_switch": { "type": "boolean" }
             }
         },
         "Harness": {
@@ -661,6 +662,29 @@ fn session_paths() -> Value {
                 "summary": "Change model, effort, fast mode, or permission mode on a chat",
                 "responses": {
                     "200": json_response("Updated chat", ref_schema("Session"))
+                }
+            }
+        },
+        "/sessions/{id}/app": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "post": {
+                "operationId": "switchSessionApp",
+                "summary": "Switch the App in the same chat between turns",
+                "requestBody": {
+                    "required": true,
+                    "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["request_id", "expected_harness", "harness"],
+                        "properties": {
+                            "request_id": { "type": "string" },
+                            "expected_harness": { "type": "string", "description": "The chat's current App ID" },
+                            "harness": { "type": "string", "description": "The new App ID" }
+                        }
+                    } } }
+                },
+                "responses": {
+                    "200": json_response("Switch recorded; the receipt result contains the same chat with the new App", ref_schema("Receipt")),
+                    "409": { "description": "The chat or App is not ready to switch" }
                 }
             }
         },

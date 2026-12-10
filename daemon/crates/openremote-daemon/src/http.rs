@@ -335,6 +335,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // parses as one), so the chat can only land in a folder this machine
     // already registered.
     ("POST", "/sessions/{id}/workspace", Tier::Chat),
+    ("POST", "/sessions/{id}/app", Tier::Chat),
     ("POST", "/sessions/{id}/team/stop", Tier::Chat),
     ("GET", "/sessions/{id}/snapshots", Tier::Chat),
     ("POST", "/sessions/{id}/turns/{turn_id}/revert", Tier::Chat),
@@ -544,6 +545,7 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/sessions/{id}/settings", post(post_settings))
         .route("/sessions/{id}/endpoint", post(post_session_endpoint))
         .route("/sessions/{id}/workspace", post(post_workspace))
+        .route("/sessions/{id}/app", post(post_session_app))
         .route("/sessions/{id}/interrupt", post(post_interrupt))
         .route("/sessions/{id}/stop", post(post_stop))
         .route("/sessions/{id}/resume", post(post_resume))
@@ -619,6 +621,7 @@ async fn capabilities(State(app): State<Arc<App>>) -> Response {
     Json(json!({
         "daemon": env!("CARGO_PKG_VERSION"),
         "harnesses": app.supervisor.harnesses(),
+        "chat_app_switch": true,
         // The / menu's lists changed when this moves (composer.rs).
         "commands_rev": app.supervisor.commands_rev(),
     }))
@@ -751,6 +754,39 @@ async fn post_workspace(
         |sid| async move {
             let session = sup.move_chat(&sid, project.as_ref()).await?;
             Ok(serde_json::to_value(&session).unwrap_or(Value::Null))
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct SessionAppBody {
+    request_id: String,
+    expected_harness: String,
+    harness: String,
+}
+
+async fn post_session_app(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<SessionAppBody>,
+) -> Response {
+    let payload_hash = crate::receipts::hash_payload(
+        &serde_json::to_vec(&("switch_app", &body.expected_harness, &body.harness))
+            .expect("string tuple serializes"),
+    );
+    let sup = Arc::clone(&app.supervisor);
+    receipted(
+        &app,
+        body.request_id,
+        &id,
+        crate::receipts::MutationKind::Other,
+        Some(payload_hash),
+        |sid| async move {
+            let session = sup
+                .switch_harness(&sid, &body.expected_harness, &body.harness)
+                .await?;
+            Ok(serde_json::to_value(session).unwrap_or(Value::Null))
         },
     )
     .await

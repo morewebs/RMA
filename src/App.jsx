@@ -68,7 +68,6 @@ import { pickable } from './harness-manager.js'
 import { carryAppDraft } from './app-selection.js'
 import { composerDrafts } from './composer-drafts.js'
 import { scopedComposerKey } from './composer-scope.js'
-import { moveAttachments } from './attachments.js'
 import { chatTitle } from './shape.js'
 import ViewPopup from './ViewPopup.jsx'
 import { POPUP_VIEWS, onPopup } from './popups.js'
@@ -1366,7 +1365,6 @@ function Shell() {
   // The palette's recent chats: the navigation history, newest first.
   const recentChatIds = [...new Set([...history].reverse().filter(isChatView))]
   const primaryFocused = focused?.view === null
-  const primaryLeafId = leaves(layout.root).find(leaf => leaf.view === null)?.id ?? layout.focus
 
   // What the primary pane shows: the view the app's navigation points at.
   // Until this device is in an account, home is the sign-in door. Every
@@ -1566,8 +1564,7 @@ function Shell() {
               onRename={() => openRename(chat.id)}
               onPopOut={desktopPopout ? () => popOutChat(chat.id) : null}
               searchMessage={searchMessage?.chat === chat.id ? searchMessage : null}
-              onSearchMessageRevealed={clearSearchMessage}
-              onChooseApp={selection => choosePaneApp(primaryLeafId, chat.id, selection)} />
+              onSearchMessageRevealed={clearSearchMessage} />
           ) : (
             <div className="cv-none">That chat is no longer in this workspace.</div>
           ))}
@@ -1596,19 +1593,6 @@ function Shell() {
       if (compatibleMode !== current.mode) keepMode(compatibleMode)
       openSession(id)
     } else setLayout(l => paneCompletion(l, leafId, id).layout)
-  }
-  const choosePaneApp = (leafId, chatId, { seed, composerKey }) => {
-    const current = workspaceRef.current
-    const leaf = leafById(current.layout, leafId)
-    if (!leaf || (leaf.view ?? current.view) !== chatId) return
-    const scope = Object.hasOwn(leaf, 'scope') ? leaf.scope : leaf.view === null ? null : leaf.id
-    const destination = scopedComposerKey('new', scope)
-    composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), composerDrafts.read(composerKey)))
-    moveAttachments(composerKey, destination)
-    setPresetProject(current => current?.leafId === leafId ? null : current)
-    setSetupSeed({ ...seed, leafId, nonce: Date.now() })
-    setLayout(l => focusLeaf(setLeafView(l, leafId, 'new'), leafId))
-    if (leaf.view === null) navigate('new')
   }
   const paneContent = (leaf) => {
     const primary = leaf.view === null
@@ -1648,8 +1632,7 @@ function Shell() {
         onRename={() => openRename(paneChat.id)}
         onPopOut={desktopPopout ? () => popOutChat(paneChat.id) : null}
         searchMessage={searchMessage?.chat === paneChat.id ? searchMessage : null}
-        onSearchMessageRevealed={clearSearchMessage}
-        onChooseApp={selection => choosePaneApp(leaf.id, paneChat.id, selection)} />
+        onSearchMessageRevealed={clearSearchMessage} />
     ) : (
       <div className="cv-none">That chat is no longer in this workspace.</div>
     )

@@ -144,7 +144,7 @@ export function createMockBackend() {
       }
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
       if (path === '/healthz') return reply(res, { ok: true, version: 'mock-preview' })
-      if (path === '/capabilities') return reply(res, { harnesses })
+      if (path === '/capabilities') return reply(res, { harnesses, chat_app_switch: true })
       if (path === '/sessions' && method === 'GET') return reply(res, sessions.map(sessionIndexRow))
       if (path === '/sessions' && method === 'POST') {
         const chat = session(randomUUID(), null, body.harness, body.workspace || '/preview/openremote')
@@ -273,6 +273,21 @@ export function createMockBackend() {
         }
         if (!action && method === 'DELETE') { sessions = sessions.filter(s => s.id !== id); return reply(res, { ok: true }) }
         if (!action) return reply(res, chat)
+        if (action === 'app' && method === 'POST') {
+          if (chat.harness !== body.expected_harness || ['working', 'waiting'].includes(chat.status)) {
+            return reply(res, { error: 'The chat is not ready to switch Apps.' }, 409)
+          }
+          const app = harnesses.find(row => row.id === body.harness)
+          if (!app) return reply(res, { error: 'That App is not available.' }, 409)
+          const from = harnesses.find(row => row.id === chat.harness)?.name ?? chat.harness
+          Object.assign(chat, { harness: app.id, status: 'stopped', model: null, effort: null,
+            fast: false, permission_mode: null, harness_session_ref: null, carry_transcript: chat.events.length + 1,
+            queue_paused: Boolean(chat.queue.length) })
+          const { events: _history, ...session } = chat
+          addEvent(chat, { type: 'session.updated', session })
+          addEvent(chat, { type: 'note.added', text: `Switched from ${from} to ${app.name}. Your next message starts a fresh App session with earlier messages as context.` })
+          return reply(res, { status: 'completed', result: { ...session, updated_at: chat.updated_at } })
+        }
         if (action === 'decisions') return reply(res, chat.status === 'waiting'
           ? pendingDecisions(chat) : [])
         const dismissQuestions = action === 'steer' && body.dismiss_questions === true

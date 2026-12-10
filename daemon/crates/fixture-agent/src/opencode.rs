@@ -7,8 +7,8 @@
 //! Scenarios: `plain` completes a turn; `ask` requests a permission
 //! (`permission.v2.asked`) and reflects the reply (once/always → run,
 //! reject → denied); `question` asks a structured question; `drop`
-//! closes the event connection cleanly mid-turn and never finishes the
-//! turn (the idle keep-alive / internal-restart shape).
+//! closes every event connection cleanly from mid-turn onward;
+//! `reconnect-once` finishes the turn on the next connection.
 
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -30,6 +30,7 @@ pub fn main_opencode() {
     let server = Arc::new(Server {
         scenario,
         subscribers: Mutex::new(Vec::new()),
+        event_stream: Mutex::new(EventStreamFault::None),
         pending: Mutex::new(None),
         model: Mutex::new(Value::Null),
     });
@@ -61,9 +62,17 @@ struct Server {
     scenario: String,
     /// SSE subscriber pipes (sync senders → their writer threads).
     subscribers: Mutex<Vec<Sender<Value>>>,
+    /// After a forced EOF, either finish on the next subscriber or keep closing.
+    event_stream: Mutex<EventStreamFault>,
     /// A parked turn waiting for its reply: (request kind, answer sender).
     pending: Mutex<Option<(String, Sender<String>)>>,
     model: Mutex<Value>,
+}
+
+enum EventStreamFault {
+    None,
+    Reconnect { session: String, text: String },
+    Drop,
 }
 
 impl Server {
@@ -209,7 +218,19 @@ impl Server {
                     // second event before it reads the list.
                     let _ = tx.send(json!({"type": "server.connected", "data": {}}));
                     let _ = tx.send(json!({"type": "model.updated", "data": {}}));
-                    self.subscribers.lock().unwrap().push(tx);
+                    {
+                        let mut fault = self.event_stream.lock().unwrap();
+                        if !matches!(*fault, EventStreamFault::Drop) {
+                            self.subscribers.lock().unwrap().push(tx);
+                            if let EventStreamFault::Reconnect { session, text } =
+                                std::mem::replace(&mut *fault, EventStreamFault::None)
+                            {
+                                self.finish(&session, &text, true);
+                            }
+                        } else {
+                            drop(tx);
+                        }
+                    }
                     stream_sse(stream, rx);
                     return Ok(());
                 }
@@ -324,14 +345,6 @@ impl Server {
                         "error": {"type": "unknown", "message": "Provider request failed with HTTP 403"}}
                 }));
             }
-            // The server closes the event connection mid-turn, cleanly -
-            // the idle keep-alive / internal-restart shape (harness
-            // audit F2). No step.ended ever follows: the turn never
-            // finishes on the wire, and the daemon must land the session
-            // terminal, not Working forever behind a live serve child.
-            // The pause before the close is the idle interval a real
-            // keep-alive close sits behind, and it keeps the delta clear
-            // of the EOF race in the driver's event forwarder.
             "stats-v2" => {
                 self.broadcast(json!({
                     "id": evt(), "type": "session.text.ended",
@@ -386,8 +399,17 @@ impl Server {
                     "data": {"sessionID": session}
                 }));
             }
-            "drop" => {
+            "drop" | "reconnect-once" => {
                 std::thread::sleep(std::time::Duration::from_millis(300));
+                let mut fault = self.event_stream.lock().unwrap();
+                *fault = if self.scenario == "reconnect-once" {
+                    EventStreamFault::Reconnect {
+                        session: session.to_owned(),
+                        text: text.to_owned(),
+                    }
+                } else {
+                    EventStreamFault::Drop
+                };
                 self.close_streams();
             }
             _ => {

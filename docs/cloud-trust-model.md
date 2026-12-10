@@ -35,7 +35,7 @@ from a peer's client. That is a property of the design, not an oversight to patc
 
 ## The rows
 
-128 rows: 5 Sync, 99 Machine, 23 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
+129 rows: 5 Sync, 99 Machine, 24 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -158,7 +158,7 @@ chat on it through `POST /sessions`. Installing a harness plugin is therefore
 also a choice about what this computer will run for every device of the
 account.
 
-### Chat tier (23)
+### Chat tier (24)
 
 All 23 require a machine, and a chat that is synced and executing here. What they share: none of them
 can touch a private chat or point a chat at a folder this machine has not registered as a project.
@@ -180,6 +180,7 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `POST /sessions/{id}/resume` | Chat | start the chat again, which re-passes its stored model and permission word | choose new settings as part of the resume |
 | `POST /sessions/{id}/title` | Chat | rename the chat, which every device shows | - |
 | `POST /sessions/{id}/workspace` | Chat | move the chat into one of this machine's projects, named by its id, or out of every project into the home folder; an idle harness restarts there, and its conversation is copied beside the new folder (claude) or carried into the next message | name a folder: the body takes a project id, a path never parses as one (400), and an id that is not one of this machine's projects is 404; move a chat while a turn runs (409) |
+| `POST /sessions/{id}/app` | Chat | switch an idle chat to an enabled, installed App on the same computer; its next message carries bounded chat context into a fresh native session | interrupt a running turn or dismiss a pending decision; use stale App selection; carry over native IDs, provider accounts, endpoints or session tool grants |
 | `POST /sessions/{id}/team/stop` | Chat | stop all worker chats spawned by a synced lead chat running here | touch a private chat or another lead's workers |
 | `GET /sessions/{id}/snapshots` | Chat | list recorded per-turn shadow git snapshots for a synced chat running here | inspect a private chat's snapshots (404) |
 | `POST /sessions/{id}/turns/{turn_id}/revert` | Chat | revert the working tree of a synced chat to a turn's shadow snapshot (`files_only`) | revert a private chat (404) or rewind a synced append-only log (`files_and_rewind` returns conflict on synced chats) |

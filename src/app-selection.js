@@ -1,15 +1,12 @@
-import { pickable } from './harness-manager.js'
-
-/** App-specific model, effort and permission words never cross App boundaries. */
-export function appSelection(chat, app, { projects = [], thisDevice = null } = {}) {
-  if (!chat || !app || !pickable(app) || chat.harness === app.id) return null
-  const target = chat.executor && chat.executor !== thisDevice ? chat.executor : null
-  const seed = { harness: app.id, target, workspace: chat.workspace ?? null }
-  if (!target) {
-    const project = projects.find(p => p.folders?.includes(chat.workspace))
-    if (project) seed.projectId = project.id
+export function appSwitchAvailability({ reachable, supported, busy, queued }) {
+  if (!reachable) return { allowed: false, note: 'Reconnect to the computer running this chat to switch Apps.' }
+  if (!supported) return { allowed: false, note: 'Update RMA on the computer running this chat to switch Apps.' }
+  if (busy) return { allowed: false, note: 'Finish the current turn or stop it before switching Apps.' }
+  return {
+    allowed: true,
+    note: 'Stay in this chat. Your next message shares earlier messages with the new App.'
+      + (queued ? ' Queued messages will stay paused.' : ''),
   }
-  return seed
 }
 
 export function carryAppDraft(waiting, incoming) {

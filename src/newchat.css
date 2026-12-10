@@ -842,6 +842,8 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   margin-top: 6px;
 }
 
+.is-phone .nc-foot > .nc-compact-app { min-height: 44px; }
+
 .is-phone .nc-pickers {
   min-width: 0;
   gap: 2px;
@@ -1182,5 +1184,5 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 
 @media (max-width: 480px) {
   :is(.nc-foot, .cv-foot).is-compact-composer > .nc-pickers { display: none; }
-  :is(.nc-foot, .cv-foot).is-compact-composer > .nc-compact-model { min-width: 64px; }
+  :is(.nc-foot, .cv-foot).is-compact-composer > .nc-compact-app { min-width: 64px; }
 }

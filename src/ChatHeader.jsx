@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import {
-  ArrowCounterClockwise, ArrowSquareOut, ChatCircleText, CloudArrowUp, Copy, DotsThree, FolderSimple, GitBranch, Info,
+  ArrowClockwise, ArrowCounterClockwise, ArrowSquareOut, ChatCircleText, CloudArrowUp, Copy, DotsThree, FolderSimple, GitBranch, Info,
   PencilSimple, Trash, UserCircle,
 } from '@phosphor-icons/react'
 import ContextMenu from './ContextMenu.jsx'
@@ -33,6 +33,7 @@ function MetaItem({ item, privacy }) {
 export default function ChatHeader({
   chat, app, device, gitPlace, access, web, paired = false, cloudReady, accountDisconnected,
   onRename, onDetails, onCopy, onCopyClean, onAccount,
+  onRefresh, canRefresh, refreshing,
   onSync, onDelete, onMakeMachine, error, onClearError,
   onRevert = null, onSideChat = null, sideChatOpen = false,
   onPopOut = null, noticesOnly = false, actionBridgeRef = null,
@@ -118,6 +119,11 @@ export default function ChatHeader({
         ))}
       </div>
       <div className="ch-actions">
+        <button type="button" className="ch-action ch-more" aria-label="Refresh chat"
+          title={refreshing ? 'Refreshing chat…' : 'Refresh chat'}
+          aria-busy={refreshing} aria-disabled={!canRefresh || refreshing} onClick={onRefresh}>
+          <ArrowClockwise size={16} aria-hidden="true" />
+        </button>
         {onPopOut && (
           <button
             type="button"

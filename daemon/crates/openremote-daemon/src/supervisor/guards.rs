@@ -27,8 +27,8 @@ pub fn forget_live_settings(id: &SessionId) {
     lock_recovering(prior_live_settings()).remove(id);
 }
 
-/// The chats being moved right now. A second move of the same chat is refused
-/// rather than queued, so two moves never stop and restart one harness at once.
+/// Chats changing runtime binding or starting a new driver. The operations
+/// cannot overlap on the same chat.
 pub(super) fn moving_chats() -> &'static StdMutex<std::collections::HashSet<SessionId>> {
     static MOVING: std::sync::OnceLock<StdMutex<std::collections::HashSet<SessionId>>> =
         std::sync::OnceLock::new();
@@ -41,7 +41,7 @@ pub(super) fn moving_chats() -> &'static StdMutex<std::collections::HashSet<Sess
 pub(super) fn refuse_moving(id: &SessionId) -> Result<(), SupervisorError> {
     if lock_recovering(moving_chats()).contains(id) {
         return Err(SupervisorError::Conflict(
-            "this chat is being moved to another project - try again in a moment".into(),
+            "this chat is being moved, switched to another App, or restarted - try again in a moment".into(),
         ));
     }
     Ok(())
@@ -49,6 +49,17 @@ pub(super) fn refuse_moving(id: &SessionId) -> Result<(), SupervisorError> {
 
 /// A chat's place in [`moving_chats`], given back however its move ends.
 pub(super) struct Moving(pub(super) SessionId);
+
+impl Moving {
+    pub(super) fn reserve(id: &SessionId) -> Result<Self, SupervisorError> {
+        if !lock_recovering(moving_chats()).insert(*id) {
+            return Err(SupervisorError::Conflict(
+                "this chat is being moved, switched to another App, or restarted - try again in a moment".into(),
+            ));
+        }
+        Ok(Self(*id))
+    }
+}
 
 impl Drop for Moving {
     fn drop(&mut self) {

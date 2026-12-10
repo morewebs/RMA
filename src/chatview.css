@@ -554,7 +554,7 @@
   min-width: 0;
 }
 
-.cv-foot :is(.ca-attach, .nc-meta, .nc-send, .nc-compact-options, .nc-compact-model) {
+.cv-foot :is(.ca-attach, .nc-meta, .nc-send, .nc-compact-options, .nc-compact-app) {
   border-radius: 5px;
   cursor: pointer;
 }
@@ -567,7 +567,7 @@
   outline-offset: -2px;
 }
 
-.is-mobile .cv-foot :is(.nc-compact-model, .nc-compact-options) { min-height: 44px; }
+.is-mobile .cv-foot :is(.nc-compact-app, .nc-compact-options) { min-height: 44px; }
 .is-mobile .cv-foot .nc-compact-options { width: 44px; }
 
 .cv-send-actions {

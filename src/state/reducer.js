@@ -40,20 +40,29 @@ export function firstPromptText(timeline) {
   return null
 }
 
-/// A fresh chat view over one daemon session (plus any known events).
-export function chatFromSession(session) {
-  const chat = {
-    id: session.id,
+function appBinding(session) {
+  return {
     harness: session.harness,
     appAccountId: session.app_account_id ?? null,
-    status: chatStatus(session.status),
-    workspace: session.workspace,
-    project: workspaceName(session.workspace),
     model: session.model ?? null,
     effort: session.effort ?? null,
     permissionMode: session.permission_mode ?? null,
     fast: session.fast ?? false,
     approvedTools: session.approved_tools ?? [],
+    resumable: Boolean(session.harness_session_ref) || session.carry_transcript != null,
+    freshAppStart: !session.harness_session_ref && session.carry_transcript != null,
+  }
+}
+const APP_BINDING_FIELDS = Object.keys(appBinding({}))
+
+/// A fresh chat view over one daemon session (plus any known events).
+export function chatFromSession(session, { statusSnapshot = true } = {}) {
+  const chat = {
+    id: session.id,
+    ...appBinding(session),
+    status: chatStatus(session.status),
+    workspace: session.workspace,
+    project: workspaceName(session.workspace),
     // The harness's own context numbers, when it reports them.
     context: null,
     // The session's running cost in USD - the harness's own numbers,
@@ -64,12 +73,6 @@ export function chatFromSession(session) {
     thinkingTokens: 0,
     lastError: session.last_error ?? null,
     running: isActive(session.status),
-    // The harness has its own conversation for this chat (claude's
-    // `--resume` id, codex's thread id, ...). Without one - a chat stopped
-    // before its first message - there is nothing to resume, ever. A chat
-    // moved where its conversation couldn't follow resumes as a fresh one,
-    // carrying the chat so far.
-    resumable: Boolean(session.harness_session_ref) || session.carry_transcript != null,
     // The daemon keeps each chat's title, so every device shows the same
     // name before the transcript loads.
     title: session.title ?? null,
@@ -77,6 +80,8 @@ export function chatFromSession(session) {
     // taken at some moment: comparing stamps is how the merge knows
     // whether the name it carries is newer than the one on screen.
     updatedAt: session.updated_at ?? 0,
+    // Account web summaries reconstruct status from history, not a live GET.
+    statusSnapshotAt: statusSnapshot ? session.updated_at ?? 0 : 0,
     // The device that runs a synced chat; none for a private one.
     executor: session.executor ?? null,
     // The chat whose agent started this one, when one did: this chat is a
@@ -136,18 +141,23 @@ export function mergeSessionIntoChat(existing, session) {
   // first paint, a test fixture) has no `foldedAt` and compares exactly as before.
   const settled = Math.max(existing.updatedAt ?? 0, existing.foldedAt ?? 0)
   const beatIsNewer = (fresh.updatedAt ?? 0) >= settled
+  const staleAppFields = beatIsNewer ? null :
+    Object.fromEntries(APP_BINDING_FIELDS.map(key => [key, existing[key]]))
+  const appChanged = beatIsNewer && existing.harness && fresh.harness !== existing.harness
   const merged = {
     ...fresh,
+    ...staleAppFields,
     title: (beatIsNewer ? fresh.title : null) ?? existing.title,
     // The title was gated this way and these were not, so the same beat could put the
     // older answer back into the state, its reason, its liveness and its queue: a finished
     // turn flickered to running, the error line vanished for a beat.
     status: beatIsNewer ? fresh.status : existing.status,
     running: beatIsNewer ? fresh.running : existing.running,
-    permissionMode: beatIsNewer ? fresh.permissionMode : existing.permissionMode,
     lastError: beatIsNewer ? fresh.lastError : existing.lastError,
     queue: beatIsNewer ? fresh.queue : existing.queue,
+    queuePaused: beatIsNewer ? fresh.queuePaused : existing.queuePaused,
     updatedAt: Math.max(existing.updatedAt ?? 0, fresh.updatedAt ?? 0),
+    statusSnapshotAt: beatIsNewer ? fresh.statusSnapshotAt : existing.statusSnapshotAt,
     // Kept through the merge: it is the record's memory of the newest event folded, and
     // the next beat is measured against it.
     foldedAt: existing.foldedAt,
@@ -155,7 +165,7 @@ export function mergeSessionIntoChat(existing, session) {
     lastIdlePromptId: existing.lastIdlePromptId,
     foldedSeq: existing.foldedSeq,
     pendingDecisionId: existing.pendingDecisionId,
-    context: existing.context,
+    context: appChanged ? null : existing.context,
     decisionsList: existing.decisionsList,
     costUsd: existing.costUsd ?? 0,
     thinkingTokens: existing.thinkingTokens ?? 0,
@@ -319,17 +329,24 @@ export function foldEvent(chat, event) {
   // the timeline already accounts for it. Folding is idempotent, so no
   // caller (a reopened chat, a reconnect) can double the transcript.
   if (event.seq != null && chat.foldedSeq != null && event.seq <= chat.foldedSeq) return chat
+  // On replay, history can arrive in more than one frame. Its status must
+  // not undo a newer session snapshot before the rest of the replay arrives.
+  const historicalStatus = event.at != null && event.at < (chat.statusSnapshotAt ?? 0)
   switch (payload.type) {
     case 'session.created': {
       const session = payload.session
-      chat.status = chatStatus(session.status)
+      if (!historicalStatus) {
+        if (session.harness) Object.assign(chat, appBinding(session))
+        chat.status = chatStatus(session.status)
+        chat.running = isActive(session.status)
+      }
       chat.workspace = session.workspace
       chat.project = workspaceName(session.workspace)
       break
     }
     case 'session.status_changed': {
-      chat.status = chatStatus(payload.status)
-      if (chat.status === 'idle') {
+      const status = chatStatus(payload.status)
+      if (status === 'idle') {
         chat.lastIdlePromptId = chat.timeline.findLast(item => item.kind === 'message' && item.role === 'user')?.id
       } else if (isActive(payload.status)) {
         chat.lastIdlePromptId = undefined
@@ -338,9 +355,12 @@ export function foldEvent(chat, event) {
       // healthy again: a non-failed status with no reason clears it, so
       // a later failure that carries no reason of its own never
       // resurfaces an old, unrelated failure's words.
-      if (payload.reason != null) chat.lastError = payload.reason
-      else if (payload.status !== 'failed') chat.lastError = null
-      chat.running = isActive(payload.status)
+      if (!historicalStatus) {
+        chat.status = status
+        if (payload.reason != null) chat.lastError = payload.reason
+        else if (payload.status !== 'failed') chat.lastError = null
+        chat.running = isActive(payload.status)
+      }
       // A stop or a failure can end the turn without a settled message.
       // Keep the partial text, but only show the live caret while the
       // turn is still working or waiting on an answer.
@@ -359,13 +379,19 @@ export function foldEvent(chat, event) {
       // grant landing. The whole session rides along; fold the fields the
       // facts row renders.
       const session = payload.session
-      chat.status = chatStatus(session.status)
-      chat.running = isActive(session.status)
       // The same error latch as session.status_changed: set when the
       // payload carries one, keep on a failure without one, clear when
       // the session is healthy and reports no error.
-      if (session.last_error != null) chat.lastError = session.last_error
-      else if (session.status !== 'failed') chat.lastError = null
+      if (!historicalStatus) {
+        if (session.harness) {
+          if (chat.harness && chat.harness !== session.harness) chat.context = null
+          Object.assign(chat, appBinding(session))
+        }
+        chat.status = chatStatus(session.status)
+        chat.running = isActive(session.status)
+        if (session.last_error != null) chat.lastError = session.last_error
+        else if (session.status !== 'failed') chat.lastError = null
+      }
       // A rename arrives as this event with the whole session, so the name
       // the user asked for lands on the open chat now instead of on the
       // next beat. The stamp is what keeps a beat read before the rename
@@ -374,18 +400,10 @@ export function foldEvent(chat, event) {
       if (Number.isFinite(session.updated_at)) {
         chat.updatedAt = Math.max(chat.updatedAt ?? 0, session.updated_at)
       }
-      if (session.model) chat.model = session.model
-      if (session.effort) chat.effort = session.effort
-      if (session.permission_mode) chat.permissionMode = session.permission_mode
-      if (session.harness_session_ref || session.carry_transcript != null) chat.resumable = true
       // A move: the whole session rides along, so an absent folder is the
       // chat leaving every project, never a missing fact.
       chat.workspace = session.workspace ?? null
       chat.project = workspaceName(session.workspace)
-      chat.fast = session.fast ?? chat.fast
-      // An empty list is left off the wire: absent is none (a move into a
-      // fresh conversation drops the grants the old one had).
-      chat.approvedTools = session.approved_tools ?? []
       break
     }
     case 'message.added': {
@@ -461,7 +479,9 @@ export function foldEvent(chat, event) {
       break
     }
     case 'context.used': {
-      chat.context = { used: payload.used, window: payload.window ?? null }
+      if (!historicalStatus || !chat.freshAppStart) {
+        chat.context = { used: payload.used, window: payload.window ?? null }
+      }
       break
     }
     case 'usage.cost': {
