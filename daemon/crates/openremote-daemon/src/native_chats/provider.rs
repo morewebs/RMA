@@ -86,15 +86,17 @@ pub(super) fn stable_id(parts: &[&str]) -> String {
 pub(super) fn canonical_existing_prefix(path: &Path) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     for parent in absolute.ancestors() {
-        if let Ok(canonical) = parent.canonicalize()
-            && let Ok(suffix) = absolute.strip_prefix(parent)
-        {
-            return if suffix.as_os_str().is_empty() {
-                canonical
-            } else {
-                canonical.join(suffix)
-            };
-        }
+        let Ok(canonical) = parent.canonicalize() else {
+            continue;
+        };
+        let Ok(suffix) = absolute.strip_prefix(parent) else {
+            continue;
+        };
+        return if suffix.as_os_str().is_empty() {
+            canonical
+        } else {
+            canonical.join(suffix)
+        };
     }
     absolute
 }
@@ -248,11 +250,10 @@ impl Source {
                     cwd = value.map(str::to_owned);
                 }
             }
-            if title.is_none()
-                && let Some(item) = item(self.app, 0, record)
-                && item.role == "user"
-            {
-                title = Some(first_line(&item.text));
+            if title.is_none() {
+                title = item(self.app, 0, record)
+                    .filter(|item| item.role == "user")
+                    .map(|item| first_line(&item.text));
             }
         }
         if !recognized {
@@ -264,11 +265,18 @@ impl Source {
                 .into_iter()
                 .rev()
             {
-                if let Some(value) = record.value
-                    && value["type"] == "custom-title"
-                    && value["sessionId"].as_str() == Some(native_id.as_str())
-                    && let Some(custom) = value["customTitle"].as_str().map(first_line)
-                    && !custom.is_empty()
+                let Some(value) = record.value else {
+                    continue;
+                };
+                if value["type"] != "custom-title"
+                    || value["sessionId"].as_str() != Some(native_id.as_str())
+                {
+                    continue;
+                }
+                if let Some(custom) = value["customTitle"]
+                    .as_str()
+                    .map(first_line)
+                    .filter(|custom| !custom.is_empty())
                 {
                     title = Some(custom);
                     break;
@@ -535,7 +543,7 @@ pub(super) fn file_identity(_file: &File, _metadata: &Metadata) -> String {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        return format!("{}:{}", _metadata.dev(), _metadata.ino());
+        format!("{}:{}", _metadata.dev(), _metadata.ino())
     }
     #[cfg(not(unix))]
     format!("{:?}", _metadata.created().ok())
@@ -601,11 +609,14 @@ pub(super) fn item(app: AppKind, offset: u64, record: &Value) -> Option<Item> {
     if app == AppKind::Claude
         && record["isSidechain"] != true
         && matches!(record["type"].as_str(), Some("user" | "assistant"))
-        && let Some(blocks) = record["message"]["content"].as_array()
-        && !blocks.iter().any(|block| block["type"] == "text")
-        && blocks
-            .iter()
-            .any(|block| matches!(block["type"].as_str(), Some("tool_use" | "tool_result")))
+        && record["message"]["content"]
+            .as_array()
+            .is_some_and(|blocks| {
+                !blocks.iter().any(|block| block["type"] == "text")
+                    && blocks.iter().any(|block| {
+                        matches!(block["type"].as_str(), Some("tool_use" | "tool_result"))
+                    })
+            })
     {
         return Some(Item {
             id: offset,

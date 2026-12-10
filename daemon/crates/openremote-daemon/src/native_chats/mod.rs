@@ -322,9 +322,10 @@ impl NativeChats {
                 continue;
             }
             if source.root.canonicalize().ok().as_ref() != Some(&source.root) {
-                if !source.root.exists()
-                    && let Some(parent) = source.root.ancestors().skip(1).find(|path| path.is_dir())
-                {
+                if source.root.exists() {
+                    continue;
+                }
+                if let Some(parent) = source.root.ancestors().skip(1).find(|path| path.is_dir()) {
                     wanted.insert(parent.to_path_buf(), RecursiveMode::NonRecursive);
                 }
                 continue;
@@ -469,8 +470,10 @@ impl NativeChats {
             else {
                 continue;
             };
-            if let Some(Some(session)) = matches.get(&(id.as_str(), entry.native_id.as_str()))
-                && session.harness == "codex"
+            if let Some(session) = matches
+                .get(&(id.as_str(), entry.native_id.as_str()))
+                .and_then(Option::as_ref)
+                .filter(|session| session.harness == "codex")
             {
                 row.rma_session_id = Some(session.id);
             }

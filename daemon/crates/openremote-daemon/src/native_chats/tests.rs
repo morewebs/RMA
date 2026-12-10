@@ -14,7 +14,7 @@ async fn watcher_discovers_an_append_and_restart_keeps_consent() {
     mirror.start();
     let mut rev = mirror.subscribe();
     assert!(!mirror.snapshot(&CatalogQuery::default()).unwrap().sources[0].enabled);
-    mirror.configure(&[id.clone()], true).unwrap();
+    mirror.configure(std::slice::from_ref(&id), true).unwrap();
     wait_for_revision(&mut rev, || {
         mirror.snapshot(&CatalogQuery::default()).unwrap().sources[0].status == "ready"
     })
