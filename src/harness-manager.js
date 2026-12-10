@@ -67,16 +67,18 @@ export function harnessRows(capabilities, installable) {
       const signedOut = h.signed_in === false
       const relayable = signedOut && SIGNIN_HARNESSES.has(h.id)
       const usingApiKey = h.using_api_key && h.signed_in !== true
-      const defaultSignin = usingApiKey ? 'Using API key' : signedOut ? 'Not signed in' : 'Ready'
+      const needsProviderSetup = h.id === 'kilo' && h.signed_in == null
+      const defaultSignin = usingApiKey ? 'Using API key' : signedOut ? 'Not signed in' : needsProviderSetup ? 'Installed' : 'Ready'
       const supportsAccounts = h.app_accounts_supported === true
       return {
         id: h.id,
         name,
         statusLabel: supportsAccounts ? 'Installed' : defaultSignin,
-        ready: !signedOut || usingApiKey,
+        ready: (!signedOut && !needsProviderSetup) || usingApiKey,
         installed: true,
         defaultSignin,
         canSignIn: relayable,
+        providerSetup: h.id === 'kilo',
         // A harness the daemon cannot sign in for says how its own sign-in works,
         // in the note slot the missing rows use: the row states a fault, and it used
         // to offer nothing at all beside it.

@@ -436,6 +436,9 @@ impl Backend {
             // A plugin declares its catalog in the manifest, in the harness's
             // own words. `None` keeps the slot reserved.
             Backend::Plugin(plugin) => Ok(plugin.spec.models.clone()),
+            Backend::Acp(acp) if acp.config.id == crate::kilo::ID => {
+                crate::kilo::models(&acp.resolution).await.map(Some)
+            }
             Backend::Acp(_) => Ok(None),
         }
     }
@@ -538,7 +541,11 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             attachments: true,
             ..Default::default()
         },
-        crate::kilo::ID => acp_honors(),
+        crate::kilo::ID => openremote_core::HarnessHonors {
+            attachments: true,
+            effort: true,
+            ..acp_honors()
+        },
         _ => openremote_core::HarnessHonors::default(),
     }
 }
@@ -604,7 +611,11 @@ fn harness_from(id: &str, name: &str, resolution: &Resolution, version: Option<&
         default_model: None,
         default_effort: None,
         custom_endpoint_supported: custom_endpoint_supported(id),
-        permission_modes: permission_modes(id).to_vec(),
+        permission_modes: if id == crate::kilo::ID {
+            crate::kilo::modes()
+        } else {
+            permission_modes(id).to_vec()
+        },
         default_permission: default_permission(id).map(String::from),
         // A built-in harness keeps its list in code, which is always the
         // build's own; nothing on this machine captured it.

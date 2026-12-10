@@ -561,7 +561,11 @@ export default function NewChat({
           setModel(back)
           droppedAtSwitch.current = droppedAtSwitch.current.filter((key) => key !== 'model')
         } else if (!pendingPreset.current) {
-          setModel((current) => selectCatalogModel(list, current))
+          // Kilo's catalog has no default marker. Let its own config
+          // choose the model instead of silently pinning the first row.
+          setModel((current) => selectCatalogModel(list, current, {
+            fallbackToFirst: currentHarness.id !== 'kilo',
+          }))
         }
         // The opening preset, or one whose chip switched the harness, is
         // settled here: this is the first moment its model and effort can
@@ -729,6 +733,7 @@ export default function NewChat({
   // harness's default holds. A saved default that the harness no longer
   // offers is dropped, like the effort slot's.
   const permissionWords = currentHarness?.permission_modes ?? []
+  const permissionTitle = permissionWords.some((word) => word?.native) ? 'Mode' : 'Permission'
   const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, currentHarness?.default_permission)
   const [permission, setPermission] = useState(null)
@@ -915,6 +920,7 @@ export default function NewChat({
     model: m.model,
   }))
   const modelItems = [
+    ...(currentHarness?.id === 'kilo' && models.length > 0 ? [{ id: '', name: 'App default' }] : []),
     ...models.map((m) => ({
       id: m.model,
       name: prettyModelName(m.display_name ?? m.model, currentHarness?.id),
@@ -976,7 +982,7 @@ export default function NewChat({
       setModel(custom.model)
       setEndpointId(custom.endpointId)
     } else {
-      setModel(id)
+      setModel(id || null)
       setEndpointId(null)
     }
     setEffort(null)
@@ -1392,11 +1398,11 @@ export default function NewChat({
           onClick={openPermissionPicker}
           aria-haspopup="listbox"
           aria-expanded={picker?.kind === 'permission'}
-          aria-label={`Permission: ${chosenPermissionLabel}`}
+          aria-label={`${permissionTitle}: ${chosenPermissionLabel}`}
           data-picker="permission"
-          title={hintPermission('What the app may do without asking')}
+          title={hintPermission(permissionTitle === 'Mode' ? 'Kilo Code mode' : 'What the app may do without asking')}
         >
-          <span className="nc-mobile-field-label">Permission</span>
+          <span className="nc-mobile-field-label">{permissionTitle}</span>
           <span className="nc-picker-value">
             <span className="nc-control-label">{chosenPermissionLabel}</span>
             <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
@@ -1405,7 +1411,7 @@ export default function NewChat({
       )}
       {(picker?.kind === 'permission' || permissionLeaving) && (
         <PickerMenu
-          label="Permission"
+          label={permissionTitle}
           portal
           wide
           align="right"
@@ -1851,7 +1857,7 @@ export default function NewChat({
           {compact && <ComposerOptions items={[
             { label: `Model: ${model ? shownModelName : defaultLabel ?? 'App default'}`, disabled: modelItems.length === 0, onSelect: openModelPicker },
             ...(effortTiers.length ? [{ label: `Effort: ${chosenEffort ? effortLabel(chosenEffort) : 'App default'}`, onSelect: toggleEffort }] : []),
-            ...(permissionItems.length ? [{ label: `Permission: ${chosenPermissionLabel}`, onSelect: openPermissionPicker }] : []),
+            ...(permissionItems.length ? [{ label: `${permissionTitle}: ${chosenPermissionLabel}`, onSelect: openPermissionPicker }] : []),
             ...(currentHarness?.custom_endpoint_supported && endpoints.length ? [{ label: 'Model provider', onSelect: openPicker('endpoint') }] : []),
           ]} />}
           <div className="nc-send-group">

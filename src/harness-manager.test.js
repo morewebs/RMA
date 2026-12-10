@@ -13,6 +13,13 @@ const spec = (harnessId, extra = {}) => ({
   ...extra,
 })
 
+test('installed Kilo distinguishes a CLI install from provider setup', () => {
+  const [row] = harnessRows(cap([{ id: 'kilo', available: true }]), [])
+  assert.equal(row.statusLabel, 'Installed')
+  assert.equal(row.canSignIn, false)
+  assert.equal(row.providerSetup, true)
+})
+
 test('a harness advertises what it honors, and a missing answer stays unknown', () => {
   const caps = capabilityWords({
     honors: { effort: true, fast: false, mcp: true, plugins: false, tools: true, attachments: false },

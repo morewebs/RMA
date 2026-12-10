@@ -890,6 +890,7 @@ export default function ChatView({
   const attachmentHarness = elsewhere ? appCaps?.harnesses?.find((h) => h.id === chat.harness) : localHarness
   const harness = attachmentHarness ?? localHarness
   const permissionWords = attachmentHarness?.permission_modes ?? []
+  const permissionTitle = permissionWords.some((word) => word?.native) ? 'Mode' : 'Permission'
   const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, attachmentHarness?.default_permission)
   const takesImages = takesPictures(attachmentHarness, chat.harness)
@@ -908,7 +909,7 @@ export default function ChatView({
   const live =
     LIVE_SETTINGS[chat.harness]
     ?? (harness?.settings_live
-      ? { model: true, effort: false, fast: false }
+      ? { model: true, effort: chat.harness === 'kilo' && harness.honors?.effort === true, fast: false }
       : { model: false, effort: false, fast: false })
   const canChange = chat.running
     ? live
@@ -2099,7 +2100,7 @@ export default function ChatView({
             {compactControls && <ComposerOptions items={[
               { label: `Model: ${chat.model ? modelDisplayName(models, chat.model, chat.harness) : 'App default'}`, disabled: !canChange.model, onSelect: togglePicker('model') },
               ...(canChange.effort && efforts.length ? [{ label: `Effort: ${chat.effort ? effortLabel(chat.effort) : 'App default'}`, onSelect: toggleEffort }] : []),
-              ...(permissionItems.length ? [{ label: `Permission: ${permissionLabel}`, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
+              ...(permissionItems.length ? [{ label: `${permissionTitle}: ${permissionLabel}`, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
               ...(canSwitchEndpoint ? [{ label: 'Model provider', onSelect: togglePicker('endpoint') }] : []),
             ]} />}
             <div className="nc-send-group">
@@ -2125,9 +2126,9 @@ export default function ChatView({
                   onClick={togglePicker('permission')}
                   aria-haspopup="listbox"
                   aria-expanded={picker?.kind === 'permission'}
-                  aria-label={`Permission: ${permissionLabel}`}
+                  aria-label={`${permissionTitle}: ${permissionLabel}`}
                   data-picker="permission"
-                  title={hintPermission('Permission for the next prompt')}
+                  title={hintPermission(`${permissionTitle} for the next prompt`)}
                 >
                   <span className="nc-picker-value">
                     <span className="nc-control-label">{permissionLabel}</span>
@@ -2137,7 +2138,7 @@ export default function ChatView({
               )}
               {picker?.kind === 'permission' && (
                 <PickerMenu
-                  label="Permission"
+                  label={permissionTitle}
                   portal
                   wide
                   align="right"

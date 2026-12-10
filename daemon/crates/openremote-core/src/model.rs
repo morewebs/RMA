@@ -26,6 +26,9 @@ pub struct PermissionWord {
     /// Short description shown below the label in pickers.
     #[serde(rename = "d", default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// A native agent mode, not one of RMA's approval policies.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native: bool,
 }
 
 impl PermissionWord {
@@ -35,6 +38,7 @@ impl PermissionWord {
             word: word.into(),
             label: label.into(),
             description: None,
+            native: false,
         }
     }
 
@@ -44,6 +48,15 @@ impl PermissionWord {
             word: word.into(),
             label: label.into(),
             description: Some(description.into()),
+            native: false,
+        }
+    }
+
+    #[must_use]
+    pub fn native(word: &str, label: &str) -> Self {
+        Self {
+            native: true,
+            ..Self::new(word, label)
         }
     }
 }

@@ -32,6 +32,14 @@ test('catalog updates preserve a usable selection, then prefer the App default',
   assert.equal(selectCatalogModel([], 'typed-model'), 'typed-model')
 })
 
+test('Kilo leaves model choice with the App when the catalog has no default', () => {
+  const options = { fallbackToFirst: false }
+  const catalog = [{ model: 'provider/first' }, { model: 'provider/second' }]
+  assert.equal(selectCatalogModel(catalog, null, options), null)
+  assert.equal(selectCatalogModel(catalog, 'stale', options), null)
+  assert.equal(selectCatalogModel(catalog, 'provider/second', options), 'provider/second')
+})
+
 test('catalog titles distinguish IDs from names and keep existing capitalization', () => {
   assert.equal(pluginTitle('  runway-dev  '), 'Runway Dev')
   assert.equal(pluginTitle('MCP Inspector'), 'MCP Inspector')

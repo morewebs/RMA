@@ -2443,10 +2443,19 @@ impl Supervisor {
                             .map_err(openremote_core::store::StoreError::Conflict)?;
                     }
                 }
+                // Kilo's reasoning levels belong to the selected model.
+                // A model-only change must not carry a stale level into resume.
+                let session = s.session(id)?;
+                let effort = settings.effort.clone().or_else(|| {
+                    (session.harness == crate::kilo::ID
+                        && settings.model.is_some()
+                        && settings.model != session.model)
+                        .then(String::new)
+                });
                 s.update_session_settings(
                     id,
                     settings.model.clone(),
-                    settings.effort.clone(),
+                    effort,
                     settings.fast,
                     settings.permission_mode.clone(),
                 )
