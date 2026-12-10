@@ -170,7 +170,7 @@ export default function PluginsView() {
           state the user typed, and going to Installed to check something
           and coming back used to empty all of it. */}
       <div className="pg-stage" hidden={tab !== 'discover'} role="tabpanel" id={panelId('discover')} aria-labelledby={tabId('discover')}>
-        {pluginCatalogPending ? <LoadingIndicator label="Loading plugins and marketplaces" /> : (
+        {pluginCatalogPending ? <LoadingIndicator label="Loading plugins and marketplaces" skeleton /> : (
           <PluginDiscover
             onInstall={(entry) => setInstalling({ entry })}
             toolbarHost={toolbarHost}
@@ -181,7 +181,7 @@ export default function PluginsView() {
         )}
       </div>
       <div className="pg-stage" hidden={tab !== 'installed'} role="tabpanel" id={panelId('installed')} aria-labelledby={tabId('installed')}>
-        {tab === 'installed' && (pluginCatalogPending ? <LoadingIndicator label="Loading installed plugins" /> : (
+        {tab === 'installed' && (pluginCatalogPending ? <LoadingIndicator label="Loading installed plugins" skeleton /> : (
           <InstalledPlugins
             onUpdate={(entry) => setInstalling({ entry })}
             onReview={(source) => setInstalling({ source })}
@@ -190,7 +190,7 @@ export default function PluginsView() {
         ))}
       </div>
       <div className="pg-stage" hidden={tab !== 'marketplaces'} role="tabpanel" id={panelId('marketplaces')} aria-labelledby={tabId('marketplaces')}>
-        {tab === 'marketplaces' && (pluginCatalogPending ? <LoadingIndicator label="Loading marketplaces" /> : <PluginMarketplaces />)}
+        {tab === 'marketplaces' && (pluginCatalogPending ? <LoadingIndicator label="Loading marketplaces" skeleton /> : <PluginMarketplaces />)}
       </div>
 
       {installing && (

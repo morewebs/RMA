@@ -2,6 +2,7 @@
 // machine; a key never leaves it. (Plugins can ship MCP servers of their
 // own - those live with their plugin, not here.)
 
+import { PanelSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useRef, useState } from 'react'
 import { createRemovalLock } from './removal-lock.js'
 import AddMcpServerModal from './AddMcpServerModal.jsx'
@@ -164,13 +165,15 @@ export default function McpServersSection() {
       </div>
       )}
       <section className="mcp-creator" aria-label="Add an MCP server">
-        {!installed.length && (
+        {!installed.length && (globalThis.window?.__OPENREMOTE_WEB__ && !mcpServersAnswered ? (
+          <PanelSkeleton label="Checking for MCP servers" />
+        ) : (
           <p className="pn-empty" role="status">
             {!mcpServersAnswered
               ? 'Checking for MCP servers…'
               : `No MCP servers on ${oneMachine ? 'this computer' : 'your machines'} yet.`}
           </p>
-        )}
+        ))}
         <div className="pn-row" data-stg="mcp-add">
           <div>
             <div className="pn-name">Add an MCP server</div>

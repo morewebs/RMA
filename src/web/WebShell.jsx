@@ -77,6 +77,7 @@ import { useConsole } from '../state/console.jsx'
 import { WebConsoleProvider } from './console.jsx'
 import LoadingStatus from './LoadingStatus.jsx'
 import { ChatSkeleton, NewChatSkeleton } from './ConsoleSkeleton.jsx'
+import { readStartupDraft } from './startup-draft.js'
 import WebLoadingScreen from './WebLoadingScreen.jsx'
 import { resolveWebBootState, SLOW_BOOT_MS } from './boot-state.js'
 import ViewBoundary from '../ViewBoundary.jsx'
@@ -130,6 +131,7 @@ function loadWebLayout(singlePane) {
 function Shell({
   onSignOut,
   target,
+  bootDraftEnabled,
   pairedMachine,
   pinnedMachine = false,
   initialMachineName = null,
@@ -1053,6 +1055,7 @@ function Shell({
           mode="cloud"
           web
           paired={paired}
+          bootDraft={primary && bootDraftEnabled ? readStartupDraft() : null}
           machinesOnly
           composerScope={scope}
           compact={paneCount(layout) > 1}
@@ -1403,6 +1406,7 @@ function Shell({
 
 export default function WebShell({
   machine,
+  bootDraftEnabled = false,
   pinnedMachine = false,
   peer,
   tokens,
@@ -1427,6 +1431,7 @@ export default function WebShell({
             onSignOut={onSignOut}
             target={target}
             pinnedMachine={pinnedMachine}
+            bootDraftEnabled={bootDraftEnabled}
             initialMachineName={machine?.name ?? null}
             composerScope={composerScope}
             pairedMachine={paired ? machine : null}

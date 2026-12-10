@@ -1,6 +1,7 @@
 // GitHub & Linear Issues / PR CI Checks panel: clean underline tabs, title-first
 // divided rows, quiet inline metadata, and 1-click chat handoff actions.
 
+import { PanelSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowSquareOut,
@@ -391,7 +392,9 @@ export default function IssuesView({
           </div>
         )}
 
-        {visible.length === 0 ? (
+        {globalThis.window?.__OPENREMOTE_WEB__ && status === 'idle' && !error && !activeItems.length ? (
+          <PanelSkeleton label={tab === 'issues' ? 'Loading issues' : 'Loading pull requests'} />
+        ) : visible.length === 0 ? (
           <section className="op-empty-box">
             <p>
               {activeItems.length === 0

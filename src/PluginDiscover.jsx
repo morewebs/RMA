@@ -322,7 +322,7 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
             </p>
           )}
           {all.length === 0 && fetching.length > 0 && (
-            <LoadingIndicator label="Reading marketplace catalogs" />
+            <LoadingIndicator label="Reading marketplace catalogs" skeleton />
           )}
           <PluginNewSection
             entries={featured}

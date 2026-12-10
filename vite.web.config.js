@@ -5,12 +5,14 @@
 // `base: '/app/'` is where the shipped page lives; a dev or preview server
 // serves the same tree under that path, which keeps asset URLs identical
 // between the two.
-import { renameSync } from 'node:fs'
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { frontendWatch } from './vite.watch.js'
+import { workspaceBoot } from './vite.workspace-boot.js'
 
 const pairingFixture = process.env.OPENREMOTE_PAIRING_FIXTURE
 const fixtureOrigin = pairingFixture === 'https://api.moreweb.space' ||
@@ -30,15 +32,42 @@ function indexAtTheSiteRoot() {
       const out = options.dir
       if (!out) return
       const page = Object.keys(bundle).find((name) => name.endsWith('.html'))
-      if (!page || page === 'index.html') return
-      renameSync(join(out, page), join(out, 'index.html'))
+      if (!page) return
+      if (page !== 'index.html') renameSync(join(out, page), join(out, 'index.html'))
+
+      // Prime the entry and workspace together, but not optional document
+      // workers. A startup document is never cached without its own bundle.
+      const files = new Set(['ui-recovery.css', 'app-icon.svg', 'manifest.webmanifest'])
+      const visit = (chunk) => {
+        if (chunk?.type !== 'chunk' || files.has(chunk.fileName)) return
+        files.add(chunk.fileName)
+        for (const css of chunk.viteMetadata?.importedCss ?? []) files.add(css)
+        for (const dependency of chunk.imports) visit(bundle[dependency])
+      }
+      const chunks = Object.values(bundle).filter((item) => item.type === 'chunk')
+      const entry = chunks.find((chunk) => chunk.isEntry && chunk.facadeModuleId?.endsWith('/web.html'))
+        ?? chunks.find((chunk) => chunk.isEntry)
+      if (!entry) throw new Error('Unable to find the web console entry')
+      visit(entry)
+      visit(chunks.find((chunk) => chunk.name === 'WebShell'))
+      const workerFile = join(out, 'sw.js')
+      const worker = readFileSync(workerFile, 'utf8')
+      const index = join(out, 'index.html')
+      const document = readFileSync(index, 'utf8')
+      const signature = createHash('sha256').update(worker).update(document)
+      for (const file of [...files].sort()) signature.update(file).update(readFileSync(join(out, file)))
+      const build = { revision: signature.digest('hex').slice(0, 16), entry: entry.fileName, assets: [...files].sort() }
+      const marker = 'const STARTUP_BUILD = null'
+      if (!worker.includes(marker)) throw new Error('Web startup cache marker is missing')
+      writeFileSync(index, document.replace('</head>', () => `  <meta name="rma-ui-build" content="${build.revision}" />\n  </head>`))
+      writeFileSync(workerFile, worker.replace(marker, `const STARTUP_BUILD = ${JSON.stringify(build)}`))
     },
   }
 }
 
 export default defineConfig({
   base: '/app/',
-  plugins: [react(), frontendWatch(), indexAtTheSiteRoot()],
+  plugins: [workspaceBoot(), react(), frontendWatch(), indexAtTheSiteRoot()],
   build: {
     outDir: 'dist-web',
     emptyOutDir: true,

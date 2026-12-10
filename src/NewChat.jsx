@@ -116,6 +116,7 @@ export default function NewChat({
   onOpenPlugins = null,
   topRight = null,
   composerScope = null,
+  bootDraft = null,
   compact: splitCompact = false,
 }) {
   const phone = usePhoneLayout()
@@ -124,7 +125,7 @@ export default function NewChat({
   const composerKey = scopedComposerKey('new', composerScope)
   const privacy = usePrivacyMode()
   const {
-    connection, capabilities, chats, createChat, modelsFor, endpointsFor, refreshEndpoints,
+    connection, capabilities, capabilitiesByDevice, chats, createChat, modelsFor, endpointsFor, refreshEndpoints,
     refreshModels, endpointModelsFor, devices, thisDevice,
     capabilitiesFor, apiFor, projects, addProject, plugins, cloud, renameChat, devicesAnswered,
   } = useConsole()
@@ -135,7 +136,7 @@ export default function NewChat({
   const [target, setTarget] = useState(() => {
     if (mode !== 'cloud') return null
     return setupSeed && Object.hasOwn(setupSeed, 'target')
-      ? setupSeed.target : presetProject?.target ?? null
+      ? setupSeed.target : presetProject?.target ?? (web ? defaultTarget : null)
   })
   const [botTarget, setBotTarget] = useState(() =>
     !paired && setupSeed?.botId
@@ -159,7 +160,8 @@ export default function NewChat({
 
   const [targetInventory, setTargetInventory] = useState(null)
   const [targetRevision, setTargetRevision] = useState(0)
-  const targetCaps = targetInventory?.deviceId === target ? targetInventory?.capabilities : null
+  const targetCaps = (targetInventory?.deviceId === target ? targetInventory?.capabilities : null)
+    ?? (web && target ? capabilitiesByDevice?.[target] : null)
   const [picking, setPicking] = useState(false)
   const [addProjectError, setAddProjectError] = useState(null)
   const cloudMode = mode === 'cloud'
@@ -1009,6 +1011,23 @@ export default function NewChat({
   // its key fall through.
   const boxRef = useRef(null)
   const inputRef = useRef(null)
+  const bootDraftApplied = useRef(false)
+  const pendingBootCaret = useRef(null)
+  useLayoutEffect(() => {
+    if (!bootDraft || bootDraftApplied.current) return
+    bootDraftApplied.current = true
+    bootDraft.clear()
+    if (bootDraft.focused) pendingBootCaret.current = bootDraft
+    if (bootDraft.text !== null) setText(bootDraft.text)
+  }, [bootDraft, setText])
+  useLayoutEffect(() => {
+    const caret = pendingBootCaret.current
+    const field = inputRef.current
+    if (!caret || !field || (caret.text !== null && field.value !== caret.text)) return
+    pendingBootCaret.current = null
+    field.focus({ preventScroll: true })
+    field.setSelectionRange(caret.start, caret.end)
+  }, [bootDraft, text])
   useEffect(() => {
     if (!phone || !inputRef.current) return
     const field = inputRef.current

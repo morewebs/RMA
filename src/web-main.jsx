@@ -39,10 +39,11 @@ openLinksOutside(document)
 function WebRoot({ embeddedAccount, dashboard }) {
   const [route, setRoute] = useState({ step: 'booting' })
   const [slowBoot, setSlowBoot] = useState(false)
+  const [restoreAttempt, setRestoreAttempt] = useState(0)
   const [peer, setPeer] = useState(null)
   const [tokens, setTokens] = useState(null)
   const sessionEpoch = useRef(0)
-  const openingWorkspace = route.step !== 'signin'
+  const openingWorkspace = route.step === 'booting' || route.step === 'shell'
   const target = embeddedAccount ? PRODUCTION : cloudTarget({
     search: window.location.search,
     env: window.__OPENREMOTE_CLOUD__,
@@ -55,7 +56,7 @@ function WebRoot({ embeddedAccount, dashboard }) {
     }
     const timer = setTimeout(() => setSlowBoot(true), SLOW_BOOT_MS)
     return () => clearTimeout(timer)
-  }, [openingWorkspace])
+  }, [openingWorkspace, restoreAttempt])
 
   // A machine picked on an earlier visit is worth exactly as much as the link
   // that carried it: without the link, or without the account tokens that got
@@ -80,19 +81,23 @@ function WebRoot({ embeddedAccount, dashboard }) {
           accessToken: savedTokens.access,
           name: browserDeviceName(),
         })
-      } catch {
-        if (!cancelled) setRoute({ step: 'signin' })
+      } catch (error) {
+        if (!cancelled) {
+          setRoute(error?.code === 'session_expired'
+            ? { step: 'signin' }
+            : { step: 'restore-error' })
+        }
         return
       }
       if (!cancelled) {
         setTokens(savedTokens)
-        setRoute({ step: 'shell', machine: saved })
+        setRoute({ step: 'shell', machine: saved, restored: true })
       }
     })()
     return () => {
       cancelled = true
     }
-  }, [target.api, target.issuer, dashboard?.machine])
+  }, [target.api, target.issuer, dashboard?.machine, restoreAttempt])
 
   const linked = async (machine) => {
     const epoch = sessionEpoch.current
@@ -139,6 +144,7 @@ function WebRoot({ embeddedAccount, dashboard }) {
         <Suspense fallback={<WebLoadingScreen state={loading} onSignOut={signOut} />}>
           <WebShell
             machine={route.machine}
+            bootDraftEnabled={route.restored && !embeddedAccount}
             pinnedMachine={Boolean(dashboard?.machine)}
             peer={peer}
             tokens={tokens}
@@ -151,6 +157,18 @@ function WebRoot({ embeddedAccount, dashboard }) {
       </StrictMode>
     )
   }
+  if (route.step === 'restore-error') {
+    return <WebLoadingScreen
+      state={{ screen: true, tone: 'error', heading: 'Could not open your workspace', detail: 'Check your connection and try again. Your sign-in is still saved.' }}
+      onRetry={() => {
+        setSlowBoot(false)
+        setRoute({ step: 'booting' })
+        setRestoreAttempt((attempt) => attempt + 1)
+      }}
+      onSignOut={signOut}
+    />
+  }
+
   const bootState =
     route.step === 'booting'
       ? resolveWebBootState({

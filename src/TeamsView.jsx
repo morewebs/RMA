@@ -1,3 +1,4 @@
+import LoadingIndicator from './LoadingIndicator.jsx'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { ArrowLeft, CaretRight, SquaresFour, UsersThree } from '@phosphor-icons/react'
 import { seg } from './shape.js'
@@ -102,7 +103,7 @@ function TeamDetail({ team, request, self, refreshDirectory, revision }) {
     }
   }
   if (error) return <div role="status">{error} <button type="button" className="pn-btn" onClick={() => { setError(null); setVersion((n) => n + 1) }}>Retry</button></div>
-  if (!data) return <p role="status">Loading team...</p>
+  if (!data) return <LoadingIndicator skeleton label="Loading team" />
   const roles = teamRoles(data.role)
   return (
     <section className="teams-detail" aria-labelledby={id + '-name'}>
@@ -252,7 +253,7 @@ export default function TeamsView({ directory, email, signedIn, onAccount, onWor
             {onAccount && <button type="button" className="pn-btn primary" onClick={onAccount}>Open Account</button>}
           </section>
         ) : !state ? (
-          <p role="status">Loading your teams...</p>
+          <LoadingIndicator skeleton label="Loading your teams" />
         ) : state.error ? (
           <p role="status">{state.error} <button type="button" className="pn-btn" onClick={reload}>Retry</button></p>
         ) : (

@@ -8,27 +8,33 @@ const appJs = `${scope}assets/web-aBcD_123.js`
 const javascript = () => new Response('export {}', { headers: { 'Content-Type': 'text/javascript; charset=utf-8' } })
 const source = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8')
 
-function setup(network = javascript, { failWrite = false } = {}) {
+function setup(network = javascript, { failWrite = false, build = null } = {}) {
   const listeners = new Map()
   const stored = new Map()
   const requests = []
+  const urlOf = (request) => typeof request === 'string' ? request : request.url
   const cache = {
-    match: async ({ url }) => stored.get(url)?.clone(),
-    put: async ({ url }, response) => {
+    match: async (request) => stored.get(urlOf(request))?.clone(),
+    put: async (request, response) => {
       if (failWrite) throw new Error('storage quota')
-      stored.set(url, response)
+      stored.set(urlOf(request), response)
     },
     keys: async () => [...stored.keys()].map((url) => ({ url })),
     delete: async ({ url }) => stored.delete(url),
   }
-  runInNewContext(source, {
-    URL,
-    self: { registration: { scope }, addEventListener: (name, callback) => listeners.set(name, callback) },
+  runInNewContext(source.replace('const STARTUP_BUILD = null', `const STARTUP_BUILD = ${JSON.stringify(build)}`), {
+    URL, AbortSignal,
+    self: { registration: { scope }, skipWaiting: () => {}, addEventListener: (name, callback) => listeners.set(name, callback) },
     caches: { open: async () => cache },
-    fetch: async (request) => { requests.push(request.url); return network(request) },
+    fetch: async (request) => { requests.push(urlOf(request)); return network(urlOf(request)) },
   })
   return {
     stored, requests,
+    async install() {
+      let pending
+      listeners.get('install')({ waitUntil: (value) => { pending = value } })
+      await pending
+    },
     async fetch(request) {
       let response
       let pending
@@ -91,6 +97,41 @@ test('storage failure is invisible to the asset request', async () => {
   const worker = setup(javascript, { failWrite: true })
   assert.equal(await (await worker.fetch(new Request(appJs))).text(), 'export {}')
   assert.equal(worker.stored.size, 0)
+})
+
+const build = { revision: 'same-build', entry: 'assets/web-aBcD_123.js', assets: ['assets/web-aBcD_123.js'] }
+const startupPage = (revision) => new Response(`<meta name="rma-ui-build" content="${revision}"><script src="/app/${build.entry}"></script>`, {
+  headers: { 'Content-Type': 'text/html' },
+})
+const navigation = (url, cache = 'default') => {
+  const request = new Request(url, { cache })
+  Object.defineProperty(request, 'mode', { value: 'navigate' })
+  return request
+}
+
+test('warm builds serve the complete clean startup document, without touching callbacks or explicit reloads', async () => {
+  let online = true
+  const worker = setup((url) => {
+    if (!online) throw new Error('offline')
+    return url === scope ? startupPage(build.revision) : javascript()
+  }, { build })
+  await worker.install()
+  online = false
+  assert.ok((await worker.fetch(navigation(scope))).ok)
+  assert.ok((await worker.fetch(new Request(appJs))).ok)
+  assert.equal(await worker.fetch(navigation(scope + '?code=fixture')), undefined)
+  assert.equal(await worker.fetch(navigation(scope, 'reload')), undefined)
+})
+
+test('an outdated document or failed dependency cannot be installed as the startup document', async () => {
+  for (const network of [
+    (url) => url === scope ? startupPage('different-build') : javascript(),
+    (url) => url === scope ? startupPage(build.revision) : new Response('not found', { status: 404 }),
+  ]) {
+    const worker = setup(network, { build })
+    await worker.install()
+    assert.ok(!worker.stored.has(scope))
+  }
 })
 
 test('old assets are evicted as successive builds fill the cache', async () => {

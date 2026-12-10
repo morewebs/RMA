@@ -83,6 +83,29 @@
   min-height: 44px;
 }
 
+.console-panel-skeleton {
+  position: relative;
+  width: 100%;
+  margin-block: 8px 12px;
+}
+.console-panel-skeleton-rows {
+  border-block-start: 1px solid var(--line);
+}
+.console-panel-skeleton-row {
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 9px;
+  border-block-end: 1px solid var(--line);
+}
+.console-panel-skeleton-row .console-panel-skeleton-mark {
+  height: 27px;
+  border-radius: var(--radius-control, 8px);
+}
+.console-panel-skeleton-label { display: grid; gap: 6px; flex: 1; min-width: 0; }
+.console-panel-skeleton-label > :last-child { height: 6px; opacity: .7; }
+
 .console-skeleton-row { position: relative; }
 
 .console-skeleton-row-shape {

@@ -5,16 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RMA</title>
     <link rel="stylesheet" href="/ui-recovery.css" />
+    <link rel="stylesheet" href="/src/workspace-boot.css" />
   </head>
   <body>
     <div id="root"></div>
-    <main id="ui-recovery">
+    <main id="ui-recovery" data-desktop-boot data-skeleton-delay="750">
       <div class="boot-drag-region" data-tauri-drag-region></div>
       <div class="boot-wait">
         <div class="boot-ring" role="status" aria-label="Starting RMA"></div>
         <a href="">Reload RMA</a>
       </div>
+      <!-- workspace-first-paint -->
     </main>
+    <script>
+      const recovery = document.getElementById("ui-recovery")
+      setTimeout(() => { recovery.dataset.expanded = "" }, Math.max(0, Number(recovery.dataset.skeletonDelay) - performance.now()))
+      setTimeout(() => { recovery.querySelector("[data-startup-reload]").hidden = false }, 6000)
+    </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

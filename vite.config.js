@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { frontendWatch } from './vite.watch.js'
+import { workspaceBoot } from './vite.workspace-boot.js'
 
 export default defineConfig({
-  plugins: [react(), frontendWatch()],
+  plugins: [workspaceBoot(), react(), frontendWatch()],
   server: {
     // Localhost only (vite's default): nothing consumes the dev server
     // off this machine, and binding all interfaces would put the dev

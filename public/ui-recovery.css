@@ -43,7 +43,7 @@
   to { transform: rotate(1turn); }
 }
 
-#ui-recovery a {
+#ui-recovery .boot-wait a {
   position: absolute;
   top: calc(100% + 15px);
   left: 50%;
@@ -55,12 +55,12 @@
   white-space: nowrap;
 }
 
-#ui-recovery a:hover {
+#ui-recovery .boot-wait a:hover {
   background: rgba(255, 255, 255, 0.05);
   color: #e8e8e8;
 }
 
-#ui-recovery a:focus-visible {
+#ui-recovery .boot-wait a:focus-visible {
   outline: 2px solid #a39bb8;
   outline-offset: 2px;
 }
