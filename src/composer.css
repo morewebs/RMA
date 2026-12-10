@@ -209,14 +209,17 @@ html[data-reduce-motion] .nc-skeleton {
   animation: none;
 }
 
-/* Fast is a switch, not a status. Off stays quiet; on is white. */
 .nc-fast {
-  cursor: default;
+  cursor: pointer;
 }
 
-.nc-fast.on,
-.nc-fast.on svg {
-  color: #fff;
+.nc-fast.on {
+  color: var(--text-accent);
+  background: var(--surface-selected);
+}
+
+.nc-fast.on > svg {
+  color: currentColor;
 }
 
 .nc-device {

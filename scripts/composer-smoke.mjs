@@ -147,14 +147,22 @@ try {
 
   for (const width of [320, 412]) {
     await navigate('mobile', width)
-    assert.ok(await evaluate(`(() => {
+    await wait("Array.from(document.querySelectorAll('.nc-below button')).some(button => button.textContent.trim() === 'Save setup' && !button.disabled)")
+    const destinationControls = await evaluate(`(() => {
       const strip = document.querySelector('.nc-below').getBoundingClientRect()
-      const buttons = [...document.querySelectorAll('.nc-below button')]
-      return buttons.length === 2 && buttons.every(button => {
+      return [...document.querySelectorAll('.nc-below button')].map(button => {
         const rect = button.getBoundingClientRect()
-        return rect.height >= 44 && rect.left >= strip.left && rect.right <= strip.right
+        return {
+          text: button.textContent.trim(),
+          fits: rect.height >= 44 && rect.left >= strip.left && rect.right <= strip.right,
+        }
       })
-    })()`))
+    })()`)
+    assert.deepEqual(destinationControls, [
+      { text: 'No project', fits: true },
+      { text: 'Workstation', fits: true },
+      { text: 'Save setup', fits: true },
+    ], `Mobile destination controls fit the strip and keep their touch targets at ${width}px`)
     await click('[aria-label="Add to chat"]')
     await wait('document.querySelector(".ca-add-menu") !== null')
     await pause(200)
@@ -240,7 +248,10 @@ try {
     await navigate(query,1280)
     await setFiles([resolve(root,'brief.md')])
     await wait('window.fixture.attachments("fixture-chat")[0]?.status === "ready"')
-    await click('.nc-send')
+    const action = query.includes('running') ? 'Queue message' : 'Send message'
+    const sendButton = `[aria-label="${action}"]:not(:disabled)`
+    await wait(`Boolean(document.querySelector(${JSON.stringify(sendButton)}))`)
+    await click(sendButton)
     await wait('window.delivered !== undefined')
     assert.match(await evaluate('window.delivered[1]'), /A real document/)
   }

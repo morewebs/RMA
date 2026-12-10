@@ -1,0 +1,14 @@
+.workspace-pane-view {
+  display: flex;
+  flex: auto;
+  flex-flow: column nowrap;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .workspace-pane-view {
+    --motion-from: 0.48;
+    animation: ui-settle var(--motion-view) var(--motion-out);
+  }
+}

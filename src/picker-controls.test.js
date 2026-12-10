@@ -36,13 +36,14 @@ test('the controls that used to be native selects open PickerMenu', () => {
   for (const file of ['AutomationForm.jsx', 'EndpointManager.jsx', 'PluginDiscover.jsx']) {
     const text = source(file)
     assert.match(text, /import PickerMenu from '\.\/PickerMenu\.jsx'/, `${file} imports the engine`)
-    assert.match(text, /aria-haspopup="listbox"/, `${file} marks its trigger as a list popup`)
+    if (file !== 'PluginDiscover.jsx') assert.match(text, /aria-haspopup="listbox"/)
   }
   // Two time fields in one form, two filters in one toolbar: each trigger
   // needs its own kind, so a picker open on one never answers for the other.
   assert.match(source('AutomationForm.jsx'), /openPicker\('hour'\)/)
   assert.match(source('AutomationForm.jsx'), /openPicker\('minute'\)/)
-  assert.match(source('PluginDiscover.jsx'), /openPicker\('category'\)/)
-  assert.match(source('PluginDiscover.jsx'), /openPicker\('market'\)/)
+  assert.match(source('PluginDiscover.jsx'), /menus.trigger\('category'\)/)
+  assert.match(source('PluginDiscover.jsx'), /menus.trigger\('market'\)/)
   assert.match(source('EndpointManager.jsx'), /openPicker\('authKind'\)/)
+  assert.match(source('use-anchored-picker.js'), /'aria-haspopup': 'listbox'/)
 })

@@ -1,0 +1,36 @@
+.search-reset {
+  --reset-size: 26px;
+  inline-size: var(--reset-size);
+  block-size: var(--reset-size);
+  display: inline-grid;
+  place-content: center;
+  flex: 0 0 auto;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-compact);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.search-reset[data-variant='rail'] {
+  --reset-size: 20px;
+}
+
+.search-reset[data-variant='catalog'] {
+  --reset-size: var(--control-compact);
+  position: absolute;
+  inset-inline-end: var(--space-1);
+  inset-block: 0;
+  margin-block: auto;
+}
+
+.search-reset:is(:hover, :focus-visible) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.search-reset:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}

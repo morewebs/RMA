@@ -24,53 +24,25 @@
   max-width: 100%;
 }
 
-/* glow layer: negative z-index paints it above the app background
-   but below the greeting/composer, so it can animate on its own */
+/* The welcome and composer share one stationary backdrop. Only its light animates. */
 .newchat::before {
+  content: '';
   position: absolute;
   inset: 0;
   z-index: -1;
-  content: '';
   background:
-    radial-gradient(620px 420px at 78% 8%, rgba(255, 255, 255, 0.035), transparent 70%),
-    radial-gradient(520px 400px at 8% 92%, rgba(255, 255, 255, 0.025), transparent 70%),
-    radial-gradient(900px 520px at 50% 125%, rgba(255, 255, 255, 0.02), transparent 75%);
-  animation: nc-glow-breathe 9s ease-in-out infinite;
+    radial-gradient(ellipse at 50% 10%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 60%),
+    radial-gradient(ellipse at 85% 100%, var(--surface-control), transparent 65%);
 }
 
-@keyframes nc-glow-breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-
-  50% {
-    opacity: 0.85;
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .newchat::before {
+    animation: composer-light 7s ease-in-out infinite alternate;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .newchat::before {
-    animation: none;
-  }
-}
-
-/* The in-app switch, for someone who turned motion off in Settings: the
-   glow does not breathe. */
-html[data-reduce-motion] .newchat::before {
-  animation: none;
-}
-
-html[data-reduce-motion] :is(.nc-greeting, .nc-provider) {
-  transition: none;
-  animation: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :is(.nc-greeting, .nc-provider) {
-    transition: none;
-    animation: none;
-  }
+@keyframes composer-light {
+  to { opacity: 0.45; }
 }
 
 /* The page's own top row: the saved setups on the left, and the floating shortcut
@@ -104,37 +76,27 @@ html[data-reduce-motion] :is(.nc-greeting, .nc-provider) {
 }
 
 .nc-greeting {
-  grid-row: 1;
-  align-self: end;
-  margin: 0 0 28px;
-  /* The contract's one 24px line: the New chat greeting. */
-  font-family: var(--font-sans);
-  font-size: 24px;
+  margin-block: 0 var(--space-6);
+  color: var(--text-primary);
+  font-size: 1.5rem;
   font-weight: 600;
-  letter-spacing: -0.01em;
-  color: #d4d4d4;
-  opacity: 1;
-  transition: opacity 0.32s ease;
-}
-
-.nc-greeting.is-out {
-  opacity: 0;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 
 .nc-box {
-  /* the / and @ menu anchors to the box */
   position: relative;
   grid-row: 2;
-  width: min(620px, 100%);
-  max-width: 620px;
-  padding: 14px 16px 10px;
+  inline-size: min(620px, 100%);
+  padding: var(--space-3) var(--space-4) var(--space-2);
   border: 1px solid var(--line);
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.04);
+  border-radius: var(--radius-panel);
+  background: var(--surface-rail);
 }
 
 .nc-box:focus-within {
-  border-color: var(--line);
+  border-color: var(--line-control);
 }
 
 .nc-box textarea {
@@ -161,35 +123,31 @@ html[data-reduce-motion] :is(.nc-greeting, .nc-provider) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-top: 10px;
+  column-gap: var(--space-2);
+  margin-block-start: var(--space-3);
 }
 
-.nc-box .nc-pickers {
-  min-width: 0;
-  flex: 1;
+.nc-foot > .nc-pickers {
+  flex: 1 1 0;
+  min-inline-size: 0;
 }
 
-/* Permission stays on the footer's right edge, opposite the model chip,
-   and does not slide when the provider name changes width. */
-.nc-box .nc-send-group {
-  margin-left: auto;
-  flex: none;
+/* The action group keeps its own width as model and provider labels change. */
+.nc-foot > .nc-send-group {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-inline-start: auto;
 }
 
 .nc-provider {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  column-gap: var(--space-1);
 }
 
-.nc-effort-wrap {
-  position: relative;
-}
-
-.nc-effort-wrap > .nc-meta svg:not(.nc-picker-caret) {
+.nc-effort-wrap > button > svg:not(.nc-picker-caret) {
+  flex-shrink: 0;
   color: var(--text-accent);
-  flex: none;
 }
 
 .nc-right {
@@ -416,7 +374,7 @@ html[data-reduce-motion] :is(.nc-greeting, .nc-provider) {
 }
 
 .nc-box--auth:focus-within {
-  border-color: var(--line);
+  border-color: var(--line-control);
 }
 
 .nc-auth {
@@ -523,9 +481,9 @@ html[data-reduce-motion] :is(.nc-greeting, .nc-provider) {
   gap: 14px;
   margin: -8px 0 16px;
   padding: 10px 14px;
-  border: 1px solid rgba(122, 92, 255, 0.35);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
   border-radius: 10px;
-  background: rgba(122, 92, 255, 0.07);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
 
 .nc-signin-note {

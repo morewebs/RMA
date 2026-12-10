@@ -87,30 +87,6 @@
   -webkit-appearance: none;
 }
 
-.stg-search-clear {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  flex: none;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-3);
-  line-height: 0;
-  cursor: pointer;
-}
-
-.stg-search-clear svg {
-  display: block;
-}
-
-.stg-search-clear:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-1);
-}
-
 .stg-search-key {
   flex: none;
   min-width: 16px;
@@ -268,7 +244,7 @@
 }
 
 .stg-subhead {
-  margin: 18px 0 8px;
+  margin-block: var(--space-4) var(--space-2);
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text-1);
@@ -289,50 +265,6 @@
   margin-inline: 16px;
 }
 
-.ep-empty {
-  margin: 0;
-}
-
-.ep-add {
-  margin-top: 12px;
-}
-
-/* ── grouped rows: one hairline card per list, dividers between rows ── */
-
-.stg-panel .pn-list,
-.stg-panel .pn-list--wide {
-  width: 100%;
-  gap: 0;
-  margin-top: 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface-field);
-}
-
-.stg-panel .pn-list + .pn-list {
-  margin-top: 20px;
-}
-
-.stg-panel .pn-row {
-  padding: 13px 16px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.stg-panel .pn-row > div:first-child {
-  flex: 1;
-  min-width: 0;
-}
-
-.stg-panel .pn-row + .pn-row {
-  border-top: 1px solid var(--line);
-}
-
-.stg-panel .pn-row--stack {
-  gap: 10px;
-}
-
 /* Leave the search landing visible without moving any controls. */
 .stg-section.stg-found > .stg-head .stg-title {
   color: var(--text-accent);
@@ -347,35 +279,6 @@
 /* the keyboard section's groups are their own cards, each led by its name */
 .stg-panel .kb-set {
   margin-top: 12px;
-}
-
-/* The key already is the chip. The button around it was a second box. */
-.stg-panel .pn-btn:has(> .kb-keys) {
-  height: auto;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-.stg-panel .pn-btn:has(> .kb-keys):hover {
-  background: transparent;
-}
-
-/* The empty sentence lives in the add card. No second hairline above it. */
-.stg-panel .mcp-add {
-  border: 0;
-  background: transparent;
-  overflow: visible;
-}
-
-.stg-panel .mcp-add .mcp-none {
-  margin: 0 0 10px;
-  padding: 0;
-}
-
-.stg-panel .mcp-add .pn-row {
-  border: 1px solid var(--line);
-  border-radius: 12px;
 }
 
 .stg-panel .kb-set .kb-group-label {

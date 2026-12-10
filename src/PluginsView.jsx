@@ -4,8 +4,10 @@
 // was given. Marketplaces: where Discover's plugins come from. MCP servers
 // set up by hand live in Settings, under MCP servers.
 
+import './settings-list.css'
+import SearchResetButton from './SearchResetButton.jsx'
 import { useId, useRef, useState } from 'react'
-import { MagnifyingGlass, Plus, X } from '@phosphor-icons/react'
+import { MagnifyingGlass, Plus } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { HarnessMark } from './brand-marks.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
@@ -366,15 +368,7 @@ function InstalledPlugins({ onUpdate, onReview, enablement }) {
               aria-label="Search installed plugins"
             />
             {query && (
-              <button
-                type="button"
-                className="pg-search-clear"
-                onClick={() => setQuery('')}
-                aria-label="Clear search"
-                title="Clear search"
-              >
-                <X size={13} weight="bold" />
-              </button>
+              <SearchResetButton variant="catalog" onClear={() => setQuery('')} />
             )}
           </div>
           {/* The count only while a query is on: at rest the section has no

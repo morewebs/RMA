@@ -23,7 +23,7 @@ test('one search field over the installed list, and only when there is a list', 
   assert.match(view, /className="pg-search-box"/)
   assert.match(view, /className="pg-search-input"/)
   assert.match(view, /className="pg-search-icon"/)
-  assert.match(view, /className="pg-search-clear"/)
+  assert.match(view, /<SearchResetButton variant="catalog" onClear=/)
   assert.match(view, /aria-label="Search installed plugins"/)
 })
 

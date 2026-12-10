@@ -294,8 +294,8 @@ export default function EndpointManager({ harness, deviceId = null, onChanged = 
       ) : (
         <>
           {endpoints.length === 0 && !editing && (
-            <p className="pn-empty ep-empty">
-              No custom endpoints yet. Chats run through {harnessName(harness)}'s own provider.
+            <p className="pn-empty ep-unconfigured">
+              No endpoints configured. {harnessName(harness)} uses its default provider.
             </p>
           )}
           {endpoints.length > 0 && (
@@ -378,7 +378,7 @@ export default function EndpointManager({ harness, deviceId = null, onChanged = 
         </p>
       )}
       {!editing ? (
-        <button type="button" className="pn-btn ep-add" data-stg="models-endpoint-add" onClick={startAdd}>
+        <button type="button" className="pn-btn ep-new-action" data-stg="models-endpoint-add" onClick={startAdd}>
           Add endpoint
         </button>
       ) : (

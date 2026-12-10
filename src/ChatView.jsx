@@ -1169,6 +1169,17 @@ export default function ChatView({
 
   const hidePicker = () => dismiss(picker?.kind)
   const leaveEffort = () => dismiss('effort')
+  const composerMenu = {
+    onClose: hidePicker,
+    opener: picker?.opener,
+    place: 'above',
+    leaving: pickerLeaving,
+  }
+  const openModelSettings = () => {
+    cancelExit()
+    setPicker(null)
+    setManageModels(true)
+  }
   const togglePicker = (kind) => (event) => {
     if (picker?.kind === kind) {
       dismiss(kind)
@@ -1182,27 +1193,23 @@ export default function ChatView({
   }
   const toggleEffort = togglePicker('effort')
 
-  const applySettings = async (settings) => {
+  async function saveChatOptions(settings, { finish = false } = {}) {
+    if (finish) {
+      cancelExit()
+      setPicker(null)
+      setBusy(true)
+    }
     setError(null)
     try {
       await updateChatSettings(chat.id, settings)
-    } catch (err) {
-      setError(err.message ?? String(err))
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      if (finish) setBusy(false)
     }
   }
 
-  const changeSettings = async (settings) => {
-    setPicker(null)
-    setBusy(true)
-    setError(null)
-    try {
-      await updateChatSettings(chat.id, settings)
-    } catch (err) {
-      setError(err.message ?? String(err))
-    } finally {
-      setBusy(false)
-    }
-  }
+  const changeSettings = (settings) => saveChatOptions(settings, { finish: true })
 
   // A stopped chat's endpoint switch lands on resume; a live chat
   // refuses with 409 - the chip only opens where a switch can land.
@@ -1419,20 +1426,14 @@ export default function ChatView({
   )
   useShortcut('pick-model', () => canChange.model && modelItems.length ? togglePicker('model')() : false, focused)
   useShortcut('pick-harness', () => onChooseApp ? togglePicker('harness')() : false, focused)
-  useShortcut(
-    'pick-effort',
-    () => {
-      if (!canChange.effort || efforts.length === 0) return false
-      return toggleEffort()
-    },
-    focused,
-  )
+  useShortcut('pick-effort', () =>
+    canChange.effort && efforts.length > 0 ? toggleEffort() : false, focused)
   useShortcut('pick-permission', () => canPickPermission ? togglePicker('permission')() : false, focused)
   useShortcut(
     'toggle-fast',
     () => {
       if (!canChange.fast || !harness?.fast_supported) return false
-      applySettings({ fast: !chat.fast })
+      saveChatOptions({ fast: !chat.fast })
     },
     focused,
   )
@@ -1957,10 +1958,7 @@ export default function ChatView({
                   groups={customItems.length > 0}
                   selectedId={chat.model ?? ''}
                   onChoose={chooseModelId}
-                  leaving={pickerLeaving}
-                  place="above"
-                  onClose={hidePicker}
-                  opener={picker.opener}
+                  {...composerMenu}
                   renderSubline={(m) =>
                     m.group ? <span className="nc-item-sub">via {m.group}</span> : null
                   }
@@ -1968,10 +1966,7 @@ export default function ChatView({
                     customEndpoints ? (
                       <button
                         type="button"
-                        onClick={() => {
-                          setPicker(null)
-                          setManageModels(true)
-                        }}
+                        onClick={openModelSettings}
                       >
                         Manage models…
                       </button>
@@ -2007,8 +2002,8 @@ export default function ChatView({
                       opener={picker?.opener}
                       fast={Boolean(chat.fast)}
                       fastSupported={canChange.fast && harness?.fast_supported === true}
-                      onEffort={(tier) => applySettings({ effort: tier })}
-                      onFast={() => applySettings({ fast: !chat.fast })}
+                      onEffort={(tier) => saveChatOptions({ effort: tier })}
+                      onFast={() => saveChatOptions({ fast: !chat.fast })}
                       onPickModel={canChange.model ? () => togglePicker('model')() : null}
                       onClose={leaveEffort}
                     />
@@ -2051,10 +2046,7 @@ export default function ChatView({
                   groups={null}
                   selectedId={chat.endpoint_id ?? ''}
                   onChoose={(id) => changeEndpoint(id)}
-                  leaving={pickerLeaving}
-                  place="above"
-                  onClose={hidePicker}
-                  opener={picker.opener}
+                  {...composerMenu}
                   footer={
                     <button
                       type="button"
@@ -2123,10 +2115,7 @@ export default function ChatView({
                   selectedId={resolvedPermission ?? defaultPermission ?? ''}
                   onChoose={changePermission}
                   note="Applies to the next prompt. A reply already in progress keeps its current permission."
-                  leaving={pickerLeaving}
-                  place="above"
-                  onClose={hidePicker}
-                  opener={picker.opener}
+                  {...composerMenu}
                   renderSubline={(item) =>
                     item.id === defaultPermission ? (
                       <span className="nc-item-sub">

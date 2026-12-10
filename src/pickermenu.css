@@ -77,16 +77,9 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding-right: 2px;
-}
-
-.nc-items::-webkit-scrollbar {
-  width: 4px;
-}
-
-.nc-items::-webkit-scrollbar-thumb {
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-control) transparent;
+  padding-inline-end: 2px;
 }
 
 .nc-group + .nc-group {
@@ -105,23 +98,24 @@
 }
 
 .nc-item {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: center;
-  width: 100%;
-  min-height: 34px;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: 10px;
-  background: none;
-  color: var(--text-2);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: default;
-  text-align: left;
-  transition: background 0.16s ease, color 0.16s ease;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  inline-size: 100%;
+  min-block-size: calc(var(--control-standard) + 2px);
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font: 500 var(--type-ui) var(--font-sans);
+  text-align: start;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .nc-item {
+    transition: color 100ms ease-out, background-color 100ms ease-out;
+  }
 }
 
 /* the item's main row (name + trailing + check); the subline sits under */

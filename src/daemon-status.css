@@ -86,7 +86,7 @@
   font-size: 13px;
   font-weight: 500;
   cursor: default;
-  box-shadow: 0 0 18px rgba(122, 92, 255, 0.25);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 25%, transparent);
   transition:
     transform 0.12s cubic-bezier(0.2, 0, 0, 1),
     box-shadow 0.12s cubic-bezier(0.2, 0, 0, 1);

@@ -193,24 +193,6 @@
   flex-direction: column;
 }
 
-.pg-panel .pn-list {
-  width: 100%;
-  max-width: 100%;
-  gap: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-}
-
-.pg-panel .pn-row {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.pg-panel .pn-row + .pn-row {
-  border-top: 1px solid var(--line);
-}
-
 /* ---- the three tabs ---- */
 
 .pg-navigation {
@@ -260,16 +242,6 @@
   border-radius: 2px;
   background: var(--accent);
   content: '';
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pg-stage {
-    animation: none;
-  }
-}
-
-html[data-reduce-motion] .pg-stage {
-  animation: none;
 }
 
 .pg-tab:hover,
@@ -397,34 +369,6 @@ html[data-reduce-motion] .pg-stage {
 .pg-search-input:focus,
 .pg-add-input:focus {
   border-color: var(--focus-ring);
-}
-
-.pg-search-clear {
-  position: absolute;
-  top: 50%;
-  right: var(--space-1);
-  display: grid;
-  place-items: center;
-  width: var(--control-compact);
-  height: var(--control-compact);
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-compact);
-  background: transparent;
-  color: var(--text-3);
-  line-height: 0;
-  cursor: default;
-  transform: translateY(-50%);
-  transition: color 120ms ease, background-color 120ms ease;
-}
-
-.pg-search-clear svg {
-  display: block;
-}
-
-.pg-search-clear:hover {
-  background: var(--bg-hover);
-  color: var(--text-1);
 }
 
 /* The Installed tab's own search: the Discover field's geometry, over the list
@@ -915,7 +859,6 @@ html[data-reduce-motion] .pg-stage {
   .pg-card,
   .pg-expand-btn,
   .pg-search-input,
-  .pg-search-clear,
   .pg-select,
   .pg-add-input,
   .pg-spin {
@@ -928,7 +871,6 @@ html[data-reduce-motion] .pg-tab,
 html[data-reduce-motion] .pg-card,
 html[data-reduce-motion] .pg-expand-btn,
 html[data-reduce-motion] .pg-search-input,
-html[data-reduce-motion] .pg-search-clear,
 html[data-reduce-motion] .pg-select,
 html[data-reduce-motion] .pg-add-input,
 html[data-reduce-motion] .pg-spin {

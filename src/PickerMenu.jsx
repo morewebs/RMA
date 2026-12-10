@@ -8,6 +8,23 @@ import { filterPickerItems } from './picker-filter.js'
 import './pickermenu.css'
 import { useDialog } from './dialog-focus.js'
 
+function PickerQuery({ inputRef, value, onInput, hint, label }) {
+  return (
+    <label className="nc-search">
+      <MagnifyingGlass size={13} aria-hidden="true" />
+      <input
+        ref={inputRef}
+        value={value}
+        onChange={({ target }) => onInput(target.value)}
+        placeholder={hint}
+        aria-label={hint || `Search ${label.toLowerCase()}`}
+        autoComplete="off"
+        spellCheck={false}
+      />
+    </label>
+  )
+}
+
 /**
  * The cozy dropdown engine shared by the model / harness / device pickers.
  * Opens next to its trigger, searches, groups (optional), keyboard-navigates,
@@ -36,8 +53,8 @@ export default function PickerMenu({
   className, // surface-specific styling without a separate dropdown engine
   footer, // a pinned action row under the list; renders in the empty state too
   note, // one line under the search field, for a list the caller knows is stale
-  hideSearch = false,
-  leaving = false,
+  hideSearch,
+  leaving,
   place = 'below',
   align = 'left',
   presentation = 'picker',
@@ -85,8 +102,7 @@ export default function PickerMenu({
     const returnTo = triggerRef.current ?? openerRef.current
     const close = (e) => {
       if (ref.current && ref.current.contains(e.target)) return
-      // The chip that opened this menu handles a second press itself. Closing
-      // here would run first, and the click would open the menu again.
+      // A press on a picker trigger belongs to that trigger's toggle handler.
       if (openerRef.current?.contains(e.target) || e.target.closest?.('[data-picker]')) return
       // In the capture phase, because React delegates its handlers at the root: a
       // dialog's backdrop close ran before a bubble-phase window listener in the same
@@ -175,7 +191,8 @@ export default function PickerMenu({
       else onClose()
       return
     }
-    if (!hideSearch && e.target !== searchRef.current) return
+    const typingInQuery = searchRef.current === e.target
+    if (!(hideSearch || typingInQuery)) return
     if (actions && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault()
       const rows = [...ref.current.querySelectorAll('.nc-item')]
@@ -247,20 +264,18 @@ export default function PickerMenu({
         <span>{label}</span>
         <button type="button" onClick={onClose} aria-label="Close Add to chat"><X size={20} /></button>
       </div>}
-      {!hideSearch && <label className="nc-search">
-        <MagnifyingGlass size={13} />
-        <input
-          ref={searchRef}
+      {hideSearch ? null : (
+        <PickerQuery
+          inputRef={searchRef}
           value={query}
-          onChange={(e) => {
-            setQuery(e.target.value)
+          hint={searchPlaceholder}
+          label={label}
+          onInput={(text) => {
+            setQuery(text)
             setCursor(0)
           }}
-          placeholder={searchPlaceholder}
-          aria-label={searchPlaceholder}
-          spellCheck={false}
         />
-      </label>}
+      )}
       {note && <p className="nc-note">{note}</p>}
       <div className="nc-items" role={actions && phone ? 'menu' : undefined} aria-label={actions && phone ? label : undefined}>
         {grouped.map((group) => (

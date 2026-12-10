@@ -10,6 +10,7 @@
 :root {
   color-scheme: dark;
   --surface-canvas: #17181b;
+  --surface-scrim: rgb(5 7 12 / 58%);
   --surface-rail: #25262a;
   --surface-raised: #2d2e33;
   --surface-field: #1e1f23;

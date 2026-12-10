@@ -65,12 +65,8 @@ export function ClaudeMark() {
   )
 }
 
-function ImageMark({ src, title }) {
-  return <img className="brand-mark" src={src} alt={title} />
-}
-
 export function CodexMark() {
-  return <ImageMark src={codexUrl} title="Codex" />
+  return <img alt="Codex" src={codexUrl} className="brand-mark" draggable={false} />
 }
 
 export function GrokMark() {

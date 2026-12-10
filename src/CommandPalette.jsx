@@ -100,22 +100,26 @@ import {
 } from './rule-run.js'
 import './keyboard.css'
 
-const VIEW_ICONS = {
-  'view-settings': <Gear size={16} weight="duotone" />,
-  'view-automations': <Repeat size={16} />,
-  'view-plugins': <PuzzlePiece size={16} weight="duotone" />,
-  'view-machines': <HardDrives size={16} weight="duotone" />,
-  'view-account': <UserCircle size={16} weight="duotone" />,
-  'view-mobile': <DeviceMobile size={16} weight="duotone" />,
-  'view-metrics': <ChartBar size={16} weight="duotone" />,
-  'view-board': <Kanban size={16} />,
-  'view-feed': <ClockCounterClockwise size={16} />,
-  'view-issues': <GitPullRequest size={16} />,
-  'view-skills': <BookOpen size={16} />,
-  'view-bots': <Robot size={16} />,
-  'view-teams': <UsersThree size={16} />,
-  'view-team-new': <UsersThree size={16} />,
+const viewGlyph = {
+  'settings': Gear,
+  'automations': Repeat,
+  'plugins': PuzzlePiece,
+  'machines': HardDrives,
+  'account': UserCircle,
+  'mobile': DeviceMobile,
+  'metrics': ChartBar,
+  'board': Kanban,
+  'feed': ClockCounterClockwise,
+  'issues': GitPullRequest,
+  'skills': BookOpen,
+  'bots': Robot,
+  'teams': UsersThree,
+  'team-new': UsersThree,
 }
+
+const VIEW_ICONS = Object.fromEntries(
+  Object.entries(viewGlyph).map(([view, Glyph]) => [`view-${view}`, <Glyph size={16} aria-hidden="true" />]),
+)
 
 // The lists an action opens inside the palette, and what each is called.
 const PAGES = [

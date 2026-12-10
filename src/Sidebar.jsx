@@ -1,3 +1,4 @@
+import SearchResetButton from './SearchResetButton.jsx'
 import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -240,14 +241,15 @@ export default function Sidebar({
     storeProjectPreferences(next)
     return next
   })
-  const [searchOn, setSearchOn] = useState(false)
+  const [searchFocused, setSearchFocused] = useState(false)
+  const navigationHighlight = searchFocused ? null : active
   // The project menu can still filter its own chats without changing the
   // global preference. An inline query never silently filters palette mode.
   const inlineSearch = searchMode === 'inline' || !onOpenSearch || Boolean(projectFilter)
   useEffect(() => {
     if (inlineSearch) return
     setQuery('')
-    setSearchOn(false)
+    setSearchFocused(false)
   }, [inlineSearch])
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   const [revealedProject, setRevealedProject] = useState(null)
@@ -1350,7 +1352,7 @@ export default function Sidebar({
       }}
     >
       <button
-        className={`chat-row${row.id === active && !searchOn ? ' active' : ''}`}
+        className={`chat-row${row.id === navigationHighlight ? ' active' : ''}`}
         // A lead's status speaks for its team too, folded or not.
         data-status={attention ? 'waiting' : workerCount > 0 ? rolled(row) : row.status}
         // The quiet mark: one white-alpha tint step,
@@ -1523,14 +1525,18 @@ export default function Sidebar({
             Search
             {paletteKey && <kbd className="kb-keys" aria-hidden="true">{paletteKey}</kbd>}
           </button>
-        ) : <label className="side-tile search">
+        ) : <label
+          className="side-tile search"
+          onFocusCapture={() => setSearchFocused(true)}
+          onBlurCapture={({ currentTarget, relatedTarget }) => {
+            if (!currentTarget.contains(relatedTarget)) setSearchFocused(false)
+          }}
+        >
           <MagnifyingGlass size={16} weight="bold" className="search-icon" />
           <input
             ref={searchRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onFocus={() => setSearchOn(true)}
-            onBlur={() => setSearchOn(false)}
             onKeyDown={(e) => {
               // Esc in the search clears it, then leaves it.
               if (e.key === 'Escape') {
@@ -1545,9 +1551,7 @@ export default function Sidebar({
             spellCheck={false}
           />
           {query && (
-            <button className="search-clear" onClick={() => setQuery('')} title="Clear">
-              <X size={12} weight="bold" />
-            </button>
+            <SearchResetButton variant="rail" onClear={() => setQuery('')} inputRef={searchRef} />
           )}
         </label>}
         {filterProject && (
@@ -1558,13 +1562,13 @@ export default function Sidebar({
           </div>
         )}
         {!teamsActive && !paired && (
-          <SidebarTools active={searchOn ? null : active} onSelect={onSelect}
+          <SidebarTools active={navigationHighlight} onSelect={onSelect}
             onBrowser={onBrowser} browserOpen={browserOpen} />
         )}
         {!teamsActive && <div className={`machines-reveal sb-machines${mode === 'cloud' ? '' : ' closed'}`}>
           <div className="machines-clip">
             <button
-              className={`side-tile${active === 'machines' && !searchOn ? ' on' : ''}`}
+              className={`side-tile${navigationHighlight === 'machines' ? ' on' : ''}`}
               onClick={() => onSelect('machines')}
             >
               <Desktop size={18} weight="duotone" />

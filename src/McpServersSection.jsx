@@ -163,14 +163,12 @@ export default function McpServersSection() {
         })}
       </div>
       )}
-      <div className="pn-list pn-list--tight mcp-add">
-        {installed.length === 0 && (
-          <p className="pn-empty mcp-none">
-            {mcpServersAnswered
-              ? oneMachine
-                ? 'No MCP servers on this computer yet. Add one below.'
-                : 'No MCP servers on your machines yet. Add one below.'
-              : 'Loading your MCP servers…'}
+      <section className="mcp-creator" aria-label="Add an MCP server">
+        {!installed.length && (
+          <p className="pn-empty" role="status">
+            {!mcpServersAnswered
+              ? 'Checking for MCP servers…'
+              : `No MCP servers on ${oneMachine ? 'this computer' : 'your machines'} yet.`}
           </p>
         )}
         <div className="pn-row" data-stg="mcp-add">
@@ -182,7 +180,7 @@ export default function McpServersSection() {
             Add
           </button>
         </div>
-      </div>
+      </section>
       {error && <p className="pn-error">{error}</p>}
       {adding && <AddMcpServerModal onClose={() => setAdding(false)} />}
     </>

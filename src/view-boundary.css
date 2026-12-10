@@ -104,7 +104,7 @@
 /* Amber marks the primary interaction, and only the border and the label
    say so: no fill, no shadow. */
 .vb-btn--primary {
-  border-color: rgba(122, 92, 255, 0.45);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--accent);
 }
 

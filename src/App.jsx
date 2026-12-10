@@ -50,6 +50,7 @@ import { pushBack, useBack } from './use-back.js'
 import { useMobileDrawer } from './use-mobile-drawer.js'
 import SplitArea from './SplitArea.jsx'
 import ViewBoundary from './ViewBoundary.jsx'
+import WorkspacePane from './WorkspacePane.jsx'
 import ContextMenu from './ContextMenu.jsx'
 import { useMoveChat } from './useMoveChat.jsx'
 import { textFieldOf, textMenuItems } from './text-menu.js'
@@ -1661,7 +1662,7 @@ function Shell() {
   // back hands the next view a boundary with no failure in it; without
   // that, a panel would outlive the view it was about.
   const renderPane = (leaf) => (
-    <ViewBoundary
+    <WorkspacePane
       key={leaf.view ?? view}
       onNewChat={() => {
         if (leaf.view === null) {
@@ -1671,10 +1672,8 @@ function Shell() {
         setLayout((l) => focusLeaf(setLeafView(l, leaf.id, 'new'), leaf.id))
       }}
     >
-      <div key={leaf.view ?? view} className="pane-switch">
-        {paneContent(leaf)}
-      </div>
-    </ViewBoundary>
+      {paneContent(leaf)}
+    </WorkspacePane>
   )
 
   // First boot cannot render a workspace and then take it away when the

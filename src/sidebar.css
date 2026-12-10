@@ -17,17 +17,8 @@
   min-height: 0;
 }
 
-.pane-switch {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-}
-
 @media (prefers-reduced-motion: no-preference) {
-  /* These wrappers mount for navigation, not for incoming chat updates. */
-  html:not([data-reduce-motion]) .pane-switch,
+  /* Changing connection mode only animates the changing surface. */
   html:not([data-reduce-motion]) .sb-mode-fade {
     --motion-from: 0.48;
     animation: ui-settle var(--motion-view) var(--motion-out);
@@ -268,9 +259,9 @@
   color: var(--text-accent);
 }
 
-button:active,
-.mode-switch button:active {
-  transform: none;
+/* Rail controls keep their target under the pointer throughout a press. */
+.sidebar button:active {
+  translate: none;
 }
 
 .search {
@@ -295,8 +286,7 @@ button:active,
   margin-left: auto;
 }
 
-.search:hover,
-.search:focus-within {
+.search:is(:hover, :focus-within) {
   background: var(--surface-hover);
 }
 
@@ -310,11 +300,9 @@ button:active,
   min-width: 0;
   border: 0;
   outline: none;
-  box-shadow: none;
-  appearance: none;
-  background: transparent;
-  color: var(--text-1);
-  font-family: var(--font-sans);
+  background: none;
+  color: var(--text-primary);
+  font-family: inherit;
   font-size: inherit;
   font-weight: 500;
 }
@@ -327,30 +315,6 @@ button:active,
    the resting tile keeps full opacity like the other side-tiles */
 .search input:focus::placeholder {
   color: var(--text-3);
-}
-
-.search-clear {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  flex: none;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-3);
-  line-height: 0;
-  cursor: pointer;
-}
-
-.search-clear svg {
-  display: block;
-}
-
-.search-clear:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-1);
 }
 
 .sb-list {
@@ -1327,6 +1291,12 @@ of the list rather than as a banner that arrived from somewhere else. */
   margin-top: var(--sb-chat-gap, 0px);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .chat-more {
+    transition: opacity var(--motion-menu) var(--motion-out), color var(--motion-menu) ease-out;
+  }
+}
+
 .chat-more {
   position: absolute;
   /* Layout centering survives the shared button:active transform reset. */
@@ -1336,7 +1306,7 @@ of the list rather than as a banner that arrived from somewhere else. */
   right: 2px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+
 }
 
 .chat-item:is(:hover, :focus-within, [data-menu-open='true']) {
