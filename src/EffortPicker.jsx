@@ -8,6 +8,8 @@ import './effort-panel.css'
 
 export { effortLabel } from './effort-picker.js'
 
+const THUMB_RADIUS = 13
+
 export function EffortLabel({ text }) {
   return <span className="effort-chip-label" title={text}>{text}</span>
 }
@@ -85,9 +87,8 @@ export function EffortSlider({
 
   function indexAt(event) {
     const { left, width } = event.currentTarget.getBoundingClientRect()
-    const thumbRadius = 9
-    const travel = Math.max(width - 2 * thumbRadius, 1)
-    const fraction = Math.max(0, Math.min(1, (event.clientX - left - thumbRadius) / travel))
+    const travel = Math.max(width - 2 * THUMB_RADIUS, 1)
+    const fraction = Math.max(0, Math.min(1, (event.clientX - left - THUMB_RADIUS) / travel))
     return Math.round(fraction * maximum)
   }
 
@@ -148,46 +149,54 @@ export function EffortSlider({
           </button>
         )}
       </div>
-      <input
-        className="effort-panel-range"
-        type="range"
-        step={1}
-        min={0}
-        max={maximum}
-        value={current}
-        ref={rangeRef}
-        aria-label="Reasoning effort"
-        aria-valuetext={tier}
-        style={{ '--effort-progress': `${maximum ? current / maximum * 100 : 0}%` }}
-        onPointerDown={(event) => {
-          if (!event.isPrimary || event.button !== 0) return
-          // Keep the input's native focus and semantics, but commit after
-          // release instead of letting Chromium commit a track press early.
-          event.preventDefault()
-          pointerId.current = event.pointerId
-          event.currentTarget.focus({ preventScroll: true })
-          event.currentTarget.setPointerCapture(event.pointerId)
-          setPreview(indexAt(event))
-        }}
-        onPointerMove={(event) => {
-          if (pointerId.current === event.pointerId) setPreview(indexAt(event))
-        }}
-        onPointerUp={(event) => finishPointer(event)}
-        onPointerCancel={(event) => finishPointer(event, true)}
-        onLostPointerCapture={(event) => finishPointer(event, true)}
-        onChange={({ currentTarget }) => {
-          if (pointerId.current == null) commit(currentTarget.valueAsNumber)
-        }}
-        onKeyDown={(event) => {
-          const next = nextEffortIndex(current, event.key, tiers.length)
-          if (next == null) return
-          event.preventDefault()
-          event.stopPropagation()
-          if (next !== current) commit(next)
-        }}
-      />
-      <div className="effort-panel-ticks" aria-hidden="true">
-        {tiers.map((level, index) => <span key={level} data-active={index === current || undefined} />)}
+      <div className="effort-panel-slider" style={{
+        '--effort-position': maximum ? current / maximum : 0,
+        '--effort-thumb-size': `${THUMB_RADIUS * 2}px`,
+      }}>
+        <span className="effort-panel-track" aria-hidden="true" />
+        <span className="effort-panel-fill" aria-hidden="true" />
+        {tiers.map((level, index) => (
+          <span key={level} className="effort-panel-stop" aria-hidden="true"
+            data-passed={index < current || undefined} style={{ '--effort-position': maximum ? index / maximum : 0 }} />
+        ))}
+        <span className="effort-panel-thumb" aria-hidden="true" />
+        <input
+          className="effort-panel-range"
+          type="range"
+          step={1}
+          min={0}
+          max={maximum}
+          value={current}
+          ref={rangeRef}
+          aria-label="Reasoning effort"
+          aria-valuetext={tier}
+          onPointerDown={(event) => {
+            if (!event.isPrimary || event.button !== 0) return
+            // Keep the input's native focus and semantics, but commit after
+            // release instead of letting Chromium commit a track press early.
+            event.preventDefault()
+            pointerId.current = event.pointerId
+            event.currentTarget.focus({ preventScroll: true })
+            event.currentTarget.setPointerCapture(event.pointerId)
+            setPreview(indexAt(event))
+          }}
+          onPointerMove={(event) => {
+            if (pointerId.current === event.pointerId) setPreview(indexAt(event))
+          }}
+          onPointerUp={(event) => finishPointer(event)}
+          onPointerCancel={(event) => finishPointer(event, true)}
+          onLostPointerCapture={(event) => finishPointer(event, true)}
+          onChange={({ currentTarget }) => {
+            if (pointerId.current == null) commit(currentTarget.valueAsNumber)
+          }}
+          onKeyDown={(event) => {
+            const next = nextEffortIndex(current, event.key, tiers.length)
+            if (next == null) return
+            event.preventDefault()
+            event.stopPropagation()
+            if (next !== current) commit(next)
+          }}
+        />
       </div>
     </div>,
     document.body,

@@ -445,7 +445,6 @@ html[data-reduce-motion] .ca-remove {
   }
 
   .split-area.is-split .effort-chip-label {
-    width: auto;
     white-space: normal;
   }
 

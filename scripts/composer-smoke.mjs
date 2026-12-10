@@ -72,6 +72,67 @@ const setFiles = async paths => {
 await send('Runtime.enable')
 await send('Page.enable')
 try {
+
+  const effortChip = '[data-picker="effort"]'
+  const effortSlider = '[aria-label="Reasoning effort"]'
+  const effortGap = `(() => {
+    const label = document.querySelector('.effort-chip-label')
+    const caret = label.nextElementSibling
+    const text = document.createRange()
+    text.selectNodeContents(label)
+    return caret.getBoundingClientRect().left - text.getBoundingClientRect().right
+  })()`
+  for (const [view, query] of [['new', 'effort-picker'], ['chat', 'chat&effort-picker']]) {
+    await navigate(query, 1000, 700)
+    await wait('document.querySelector(".effort-chip-label")?.textContent === "medium"')
+    await click(effortChip)
+    await wait('document.activeElement === document.querySelector(' + JSON.stringify(effortSlider) + ')')
+    await evaluate('Promise.all(document.querySelector(".effort-panel").getAnimations().map(a => a.finished))')
+    await screenshot('effort-' + view)
+    const gap = await evaluate(effortGap)
+    assert.ok(gap >= 3 && gap <= 6, view + ': effort caret should sit beside the label; gap ' + gap)
+    assert.equal(await evaluate('document.querySelector(".effort-panel-track")?.offsetHeight'), 24, view + ': restore the full-height rail')
+    assert.equal(await evaluate('document.querySelector(".effort-panel-thumb")?.offsetWidth'), 26, view + ': restore the circular thumb')
+    assert.equal(await evaluate('getComputedStyle(document.querySelector(".effort-panel-fill")).backgroundColor'), 'rgb(59, 130, 246)', view + ': restore the blue fill')
+    assert.match(await evaluate('document.querySelector(".effort-panel-model, .effort-panel-caption").textContent'), /Claude Sonnet/)
+    if (view === 'new') {
+      await key('ArrowRight')
+      await wait('document.querySelector(".effort-chip-label")?.textContent === "high"')
+      const track = await evaluate(`(() => {
+        const {left, top, width, height} = document.querySelector('[aria-label="Reasoning effort"]').getBoundingClientRect()
+        return {x: left + width / 2, y: top + height / 2}
+      })()`)
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...track, button: 'left', clickCount: 1 })
+      await wait('document.querySelector(' + JSON.stringify(effortSlider) + ').getAttribute("aria-valuetext") === "medium"')
+      assert.equal(await evaluate('document.querySelector(".effort-chip-label").textContent'), 'high', 'Dragging previews without changing the applied tier')
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...track, button: 'left', clickCount: 1 })
+      await wait('document.querySelector(".effort-chip-label")?.textContent === "medium"')
+    }
+    await key('Escape')
+    await wait('!document.querySelector(".effort-panel")')
+    assert.equal(await evaluate('document.activeElement === document.querySelector(' + JSON.stringify(effortChip) + ')'), true)
+  }
+
+  await navigate('mobile&effort-picker', 390, 460)
+  await click('.nc-mobile-options')
+  await wait('document.querySelector(".newchat[data-options-open]") && document.querySelector(".effort-chip-label")?.textContent === "medium"')
+  await evaluate('Promise.all(document.querySelector(".newchat").getAnimations({ subtree: true }).map(a => a.finished))')
+  const composer = 'document.querySelector(".nc-box").getBoundingClientRect().top'
+  const anchor = await evaluate(composer)
+  await click(effortChip)
+  await wait('Boolean(document.querySelector(".effort-panel--phone"))')
+  await evaluate('Promise.all(document.querySelector(".effort-panel").getAnimations().map(a => a.finished))')
+  assert.equal(await evaluate(composer), anchor, 'Opening reasoning should not shift the composer')
+  assert.equal(await evaluate(`(() => {
+    const panel = document.querySelector('.effort-panel--phone')
+    const { left, right, top, bottom } = panel.getBoundingClientRect()
+    return left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight &&
+      panel.querySelector('.effort-panel-range').offsetHeight >= 44
+  })()`), true, 'The short viewport contains the panel and keeps a touch-sized slider')
+  await screenshot('effort-phone')
+
+  console.log('PASS reasoning slider restores its blue rail and compact label on desktop and phone, with keyboard and pointer selection')
+
   await navigate('project-picker', 1000, 700)
   await click('[data-picker="project"]')
   await wait('document.querySelectorAll(".project-picker [role=option]").length === 5')
