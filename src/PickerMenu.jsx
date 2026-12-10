@@ -47,7 +47,6 @@ export default function PickerMenu({
   const actions = presentation === 'actions'
   const [query, setQuery] = useState('')
   const [cursor, setCursor] = useState(0)
-  const [side, setSide] = useState(place)
   const panelRef = useRef(null)
   const ref = panelRef
   const searchRef = useRef(null)
@@ -78,8 +77,8 @@ export default function PickerMenu({
   useEffect(() => {
     // On a phone the keyboard would cover the list it's searching; the
     // search field is a tap away.
-    if (!hideSearch && !phone) searchRef.current?.focus()
-    else ref.current?.focus()
+    const focusTarget = phone ? panelRef.current : searchRef.current ?? panelRef.current
+    focusTarget?.focus({ preventScroll: true })
     // The trigger is what held focus when this menu opened (see the comment above):
     // without this, closing the menu left focus on the document body, so a person who
     // chose with Enter had lost their place in the page.
@@ -133,8 +132,10 @@ export default function PickerMenu({
       const position = anchored ?? fitPicker(spot, size, viewport, place)
       if (anchored) el.style.maxHeight = `${Math.min(heightLimit, anchored.maxHeight)}px`
       el.style.left = `${position.left}px`
-      el.style.top = `${position.top}px`
-      setSide(anchored?.place ?? place)
+      const unanchoredTop = place === 'above'
+        ? position.top - Math.min(size.height, position.maxHeight) - 8
+        : position.top
+      el.style.top = `${anchored?.visualTop ?? unanchoredTop}px`
     }
     keepInView()
     // Fonts and async rows can change the height after the first layout.
@@ -234,7 +235,7 @@ export default function PickerMenu({
   const menu = (
     <div
       ref={panelRef}
-      className={`nc-menu${phone ? ' is-phone' : ''}${wide ? ' nc-menu--wide' : ''}${compact ? ' nc-menu--compact' : ''}${leaving ? ' is-out' : ''}${side === 'above' ? ' is-above' : ''}${actions ? ' ca-add-menu' : ''}${className ? ` ${className}` : ''}`}
+      className={`nc-menu${phone ? ' is-phone' : ''}${wide ? ' nc-menu--wide' : ''}${compact ? ' nc-menu--compact' : ''}${leaving ? ' is-out' : ''}${actions ? ' ca-add-menu' : ''}${className ? ` ${className}` : ''}`}
       role={actions ? (phone ? 'dialog' : 'menu') : 'listbox'}
       aria-modal={actions && phone ? true : undefined}
       tabIndex={-1}

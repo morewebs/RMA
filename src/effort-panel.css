@@ -1,0 +1,188 @@
+.effort-chip-label {
+  display: block;
+  inline-size: 10ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.effort-panel {
+  position: fixed;
+  z-index: 120;
+  box-sizing: border-box;
+  inline-size: 264px;
+  max-inline-size: calc(100vw - 16px);
+  padding: var(--space-3);
+  overflow: auto;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 38%);
+}
+
+.effort-panel-summary {
+  display: grid;
+  grid-template-columns: var(--control-standard) minmax(0, 1fr) var(--control-standard);
+  align-items: center;
+  row-gap: var(--space-1);
+  text-align: center;
+}
+
+.effort-panel-summary strong {
+  grid-column: 2;
+  grid-row: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text-accent);
+}
+
+.effort-panel-model,
+.effort-panel-caption {
+  grid-column: 2;
+  grid-row: 2;
+  max-inline-size: 100%;
+  justify-self: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--type-caption);
+}
+
+.effort-panel-model,
+.effort-panel-fast {
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+}
+
+.effort-panel-model {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+}
+
+.effort-panel-model span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.effort-panel-model svg {
+  flex: none;
+}
+
+.effort-panel-fast {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  display: grid;
+  place-items: center;
+  inline-size: var(--control-standard);
+  block-size: var(--control-standard);
+  color: var(--text-secondary);
+}
+
+.effort-panel-fast[aria-pressed="true"] {
+  color: var(--text-accent);
+  background: var(--surface-selected);
+}
+
+.effort-panel--phone .effort-panel-summary {
+  grid-template-columns: var(--control-touch) minmax(0, 1fr) var(--control-touch);
+}
+
+.effort-panel--phone :is(.effort-panel-fast, .effort-panel-model) {
+  min-block-size: var(--control-touch);
+}
+
+.effort-panel--phone .effort-panel-fast {
+  inline-size: var(--control-touch);
+}
+
+:is(.effort-panel-fast, .effort-panel-model):hover {
+  background: var(--surface-hover);
+}
+
+.effort-panel-range {
+  display: block;
+  appearance: none;
+  inline-size: 100%;
+  block-size: var(--control-touch);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.effort-panel-range::-webkit-slider-runnable-track {
+  block-size: 6px;
+  border-radius: 6px;
+  background: linear-gradient(to right, var(--accent) var(--effort-progress), var(--surface-field) var(--effort-progress));
+}
+
+.effort-panel-range::-webkit-slider-thumb {
+  appearance: none;
+  inline-size: 18px;
+  block-size: 18px;
+  margin-block-start: -6px;
+  border: 2px solid var(--surface-raised);
+  border-radius: 50%;
+  background: var(--text-primary);
+}
+
+.effort-panel-range::-moz-range-track {
+  block-size: 6px;
+  border-radius: 6px;
+  background: var(--surface-field);
+}
+
+.effort-panel-range::-moz-range-progress {
+  block-size: 6px;
+  border-radius: 6px;
+  background: var(--accent);
+}
+
+.effort-panel-range::-moz-range-thumb {
+  inline-size: 14px;
+  block-size: 14px;
+  border: 2px solid var(--surface-raised);
+  border-radius: 50%;
+  background: var(--text-primary);
+}
+
+.effort-panel-ticks {
+  display: flex;
+  justify-content: space-between;
+  margin-inline: 7px;
+  pointer-events: none;
+}
+
+.effort-panel-ticks span {
+  inline-size: 4px;
+  block-size: 4px;
+  border-radius: 50%;
+  background: var(--line-control);
+}
+
+.effort-panel-ticks [data-active] {
+  background: var(--accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .effort-panel {
+    animation: ui-settle var(--motion-menu) var(--motion-out);
+  }
+
+  html:not([data-reduce-motion]) .effort-panel[data-closing] {
+    animation: effort-dismiss 140ms ease-out forwards;
+  }
+}
+
+@keyframes effort-dismiss {
+  to { opacity: 0; }
+}

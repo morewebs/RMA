@@ -51,7 +51,10 @@ const context = {
   api: { pluginFile: async () => ({type:'application/javascript',bytes:new TextEncoder().encode(pluginSource).buffer}) },
   capabilitiesFor: async () => ({ harnesses }), apiFor: () => ({
     projects: readProjects,
-    fsDirs: async () => ({ path: '/home/fixture', home: '/home/fixture', dirs: [] }),
+    fsDirs: async () => {
+      if (params.has('folder-pending')) await new Promise(resolve => { window.finishFolderRead = resolve })
+      return { path: '/home/fixture', home: '/home/fixture', dirs: [] }
+    },
   }), modelsFor: async () => models,
   commandsFor: async () => ({ commands: [{ name: 'review', description: 'Review your changes', kind: 'command', available: true }], agents: [] }), filesFor: async () => ({ entries: [{ path: 'README.md', kind: 'file' }] }),
   endpointsFor: async () => [], endpointModelsFor: async () => [], createChat: capture, sendPrompt: capture, queueMessage: capture, steerMessage: capture,

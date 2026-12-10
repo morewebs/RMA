@@ -118,33 +118,33 @@
 }
 
 .mode-switch {
-  position: relative;
-  display: flex;
-  gap: 2px;
+  --segment-gap: 2px;
+  display: grid;
+  isolation: isolate;
+  gap: var(--segment-gap);
   margin-bottom: var(--space-2);
   padding: 3px;
   border-radius: var(--radius-control);
   background: var(--surface-field);
 }
 
-/* One selected surface follows the active workspace mode. */
-.mode-switch-thumb {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 3px;
-  width: calc((100% - 4px) / var(--mode-count, 2) - 2px);
+.mode-switch::before {
+  content: '';
+  grid-area: 1 / 1;
+  z-index: -1;
   border-radius: var(--radius-compact);
   background: var(--surface-selected);
-  pointer-events: none;
-  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-  transform: translateX(calc((100% + 2px) * var(--mode-index, 0)));
+  translate: calc((100% + var(--segment-gap)) * var(--selected-column));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .mode-switch::before {
+    transition: translate var(--motion-view) var(--motion-out);
+  }
 }
 
 .mode-switch button {
-  position: relative;
-  z-index: 1;
-  flex: 1;
+  grid-row: 1;
   min-width: 0;
   padding-inline: 3px;
   display: flex;
@@ -1047,7 +1047,6 @@ html[data-reduce-motion] .dot--running {
 }
 
 html[data-reduce-motion] .app-frame.is-mobile .app-sheet,
-html[data-reduce-motion] .mode-switch-thumb,
 html[data-reduce-motion] .sidebar,
 html[data-reduce-motion] .sidebar.collapsed,
 html[data-reduce-motion] .machines-reveal,
@@ -1065,7 +1064,6 @@ html[data-reduce-motion] .ab-bar span {
     animation: none;
   }
 
-  .mode-switch-thumb,
   .machines-reveal,
   .machines-reveal > *,
   :is(.sb-project-new, .sb-project-more, .chat-more) {

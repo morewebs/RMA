@@ -397,19 +397,18 @@ function Shell() {
   // chat in the primary pane, so a private chat went on streaming under a window
   // that said Cloud. The mode's own list rule decides (cloud.js), and a chat it
   // does not hold opens New chat.
-  const chatInMode = (id) =>
-    isChatView(id) &&
-    sessionsForMode(sessions, mode, thisDevice).some((s) => s.id === id)
-  // A chat just created is in the console before the session list catches
-  // up. Treating that gap as "the other mode" bounced the view back to New
-  // chat, so sending never landed in the chat it had just made.
-  const listed = stored != null && (sessions ?? []).some((s) => s.id === stored)
+  // Navigation can reach the chat before its row arrives from the daemon.
+  // Only redirect once an authoritative session record says it belongs elsewhere.
+  const storedSession = isChatView(stored) && chats[stored]
+    ? sessions?.find(({ id }) => id === stored)
+    : null
+  const outsideMode = storedSession != null && sessionsForMode([storedSession], mode, thisDevice).length === 0
   const view =
     OTHER_MODE[mode].includes(stored) ||
     POPUP_VIEWS.includes(stored) ||
     stored === 'browser' ||
     (mode !== 'local' && isNativeChatId(stored)) ||
-    (listed && chats[stored] && !chatInMode(stored))
+    outsideMode
       ? 'new'
       : stored
   const teamsActive = view === 'team-new' || view === 'teams' && directory.teams.length > 0

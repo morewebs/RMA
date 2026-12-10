@@ -1,12 +1,9 @@
 .ob {
+  display: grid;
   flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background:
-    radial-gradient(620px 420px at 78% 8%, rgba(255, 255, 255, 0.03), transparent 70%),
-    radial-gradient(520px 400px at 8% 92%, rgba(255, 255, 255, 0.02), transparent 70%),
-    var(--bg-app);
+  place-items: center;
+  padding: var(--space-3);
+  background: radial-gradient(ellipse at 50% 0, var(--surface-rail), var(--surface-canvas) 68%);
 }
 
 .ob-panel {
@@ -22,22 +19,18 @@
 }
 
 .ob-title {
-  margin: 0;
-  font-family: var(--font-sans);
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text-1);
-  text-wrap: balance;
+  margin-block: 0 var(--space-1);
+  color: var(--text-primary);
+  font-size: 1.375rem;
+  font-weight: 650;
+  line-height: 1.25;
 }
 
 .ob-sub {
-  margin: 0 0 6px;
-  color: var(--text-2);
-  font-family: var(--font-sans);
-  font-size: 13.5px;
-  line-height: 1.6;
-  text-wrap: balance;
+  margin-block: 0 var(--space-2);
+  color: var(--text-secondary);
+  line-height: 1.55;
+  font-size: var(--type-ui);
 }
 
 .ob-cta {
@@ -62,7 +55,8 @@
 }
 
 .ob-cta--primary {
-  width: 100%;
+  align-self: stretch;
+  inline-size: 100%;
   background: var(--text-1);
   color: #10131a;
 }
@@ -198,38 +192,24 @@
   gap: 6px;
 }
 
-.ob-dot {
-  width: 9px;
-  height: 7px;
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.14);
-  transition: background 0.22s cubic-bezier(0.2, 0, 0, 1);
+.ob-progress > span {
+  display: block;
+  inline-size: 10px;
+  block-size: 5px;
+  border-radius: var(--radius-compact);
+  background: var(--surface-control);
 }
 
-.ob-dot.on {
-  background: var(--text-2);
+.ob-progress > [data-reached] {
+  background: var(--text-muted);
 }
 
-/* The welcome card is one centered column: the title, the sentence, and a
-   button that fills the row, so the dots under it sit on the same axis. */
-.ob-stage.is-welcome {
+.ob-stage[data-step='welcome'] {
   text-align: center;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .ob-stage {
-    animation: none;
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .ob-progress > span {
+    transition: background-color var(--motion-view) var(--motion-out);
   }
-
-  .ob-dot {
-    transition: none;
-  }
-}
-
-html[data-reduce-motion] .ob-stage {
-  animation: none;
-}
-
-html[data-reduce-motion] .ob-dot {
-  transition: none;
 }

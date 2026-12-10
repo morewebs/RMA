@@ -1483,11 +1483,18 @@ export default function Sidebar({
   ]
   const selectedMode = teamsActive ? 'teams' : mode
   const modeSwitch = modes.length > 1 && (
-    <div className="mode-switch" data-mode={selectedMode} role="group" aria-label="Connection mode"
-      style={{ '--mode-count': modes.length, '--mode-index': modes.findIndex(([id]) => id === selectedMode) }}>
-      <span className="mode-switch-thumb" aria-hidden="true" />
-      {modes.map(([id, label, Icon]) => (
-        <button type="button" key={id} className={selectedMode === id ? 'on' : ''} aria-pressed={selectedMode === id} onClick={() => onMode(id)}>
+    <div
+      className="mode-switch"
+      role="group"
+      aria-label="Connection mode"
+      style={{
+        gridTemplateColumns: `repeat(${modes.length}, minmax(0, 1fr))`,
+        '--selected-column': modes.findIndex(([id]) => id === selectedMode),
+      }}
+    >
+      {modes.map(([id, label, Icon], column) => (
+        <button type="button" key={id} className={selectedMode === id ? 'on' : ''} aria-pressed={selectedMode === id}
+          style={{ gridColumn: column + 1 }} onClick={() => onMode(id)}>
           <Icon size={15} weight="duotone" aria-hidden="true" />{label}
         </button>
       ))}

@@ -81,32 +81,34 @@ export default function FolderPickerModal({ api, where, start, onChoose, onClose
         <div className="fb-path pv" title={privacy ? undefined : listing?.path}>
           {listing?.path ?? ' '}
         </div>
-        <div className="fb-list" aria-busy={loading}>
-          {loading && <p className="fb-empty" role="status">Loading folders…</p>}
-          {error && <div className="fb-failure" role="alert">
-            <p className="dv-error">{error}</p>
-            <button type="button" className="dv-act" onClick={() => open(requestedPath.current)}>Try again</button>
-          </div>}
-          {listing?.parent && (
-            <button type="button" className="fb-row" onClick={() => open(listing.parent)}>
-              <ArrowUp size={13} />
-              Up
-            </button>
-          )}
-          {listing && listing.home !== listing.path && (
-            <button type="button" className="fb-row" onClick={() => open(listing.home)}>
-              <House size={13} />
-              Home
-            </button>
-          )}
-          {(listing?.dirs ?? []).map((dir) => (
-            <button type="button" key={dir.path} className="fb-row" onClick={() => open(dir.path)}>
-              <Folder size={13} />
-              <span className="pv">{dir.name}</span>
-            </button>
-          ))}
-          {listing && !loading && !error && listing.dirs.length === 0 && <p className="fb-empty">No folders inside.</p>}
-          {listing?.truncated && <p className="fb-empty">Showing the first 2000 folders.</p>}
+        <div className="fb-content">
+          <div className="fb-list" aria-busy={loading}>
+            {error && <div className="fb-failure" role="alert">
+              <p className="dv-error">{error}</p>
+              <button type="button" className="dv-act" onClick={() => open(requestedPath.current)}>Try again</button>
+            </div>}
+            {listing?.parent && (
+              <button type="button" className="fb-row" onClick={() => open(listing.parent)}>
+                <ArrowUp size={13} />
+                Up
+              </button>
+            )}
+            {listing && listing.home !== listing.path && (
+              <button type="button" className="fb-row" onClick={() => open(listing.home)}>
+                <House size={13} />
+                Home
+              </button>
+            )}
+            {(listing?.dirs ?? []).map((dir) => (
+              <button type="button" key={dir.path} className="fb-row" onClick={() => open(dir.path)}>
+                <Folder size={13} />
+                <span className="pv">{dir.name}</span>
+              </button>
+            ))}
+            {listing && !loading && !error && listing.dirs.length === 0 && <p className="fb-empty">No folders inside.</p>}
+            {listing?.truncated && <p className="fb-empty">Showing the first 2000 folders.</p>}
+          </div>
+          {loading && <p className="fb-loading" role="status">Loading folders…</p>}
         </div>
         <div className="fb-foot">
           <button type="button" className="dv-act" onClick={onClose}>

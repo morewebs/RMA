@@ -41,8 +41,9 @@ import { activeQuestions, chatQuestion } from './chat-question.js'
 import { chatSendActions, composerDelivery } from './chat-send.js'
 import PickerMenu from './PickerMenu.jsx'
 import ComposerOptions from './ComposerOptions.jsx'
-import { EffortSlider, EffortLabel, effortLabel } from './NewChat.jsx'
-import { composerPickerTrigger } from './picker-anchor.js'
+import { EffortSlider, EffortLabel, effortLabel } from './EffortPicker.jsx'
+import { composerOpener } from './composer-controls.js'
+import { usePickerDismissal } from './use-picker-dismissal.js'
 import { EndpointManagerModal } from './EndpointManager.jsx'
 import { hasTauri, isMobile } from './platform.js'
 import { useCompactComposer, usePhoneLayout } from './phone-layout.js'
@@ -755,10 +756,9 @@ export default function ChatView({
   const [error, setError] = useState(null)
   const [runError, setRunError] = useState(null)
   const [picker, setPicker] = useState(null)
-  const [pickerLeaving, setPickerLeaving] = useState(false)
-  const pickerLeavingRef = useRef(false)
-  const [effortLeaving, setEffortLeaving] = useState(false)
-  const effortLeavingRef = useRef(false)
+  const { exiting, cancelExit, dismiss } = usePickerDismissal(setPicker)
+  const pickerLeaving = exiting != null && exiting !== 'effort'
+  const effortLeaving = exiting === 'effort'
   const [models, setModels] = useState([])
   const [modelsPending, setModelsPending] = useState(true)
   // Custom endpoints on the machine running this chat: the records and
@@ -1167,52 +1167,20 @@ export default function ChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat.harness, connection.state, customEndpoints, elsewhere ? chat.executor : null])
 
-  const hidePicker = () => {
-    if (!picker || pickerLeavingRef.current) return
-    pickerLeavingRef.current = true
-    setPickerLeaving(true)
-    setTimeout(() => {
-      pickerLeavingRef.current = false
-      setPickerLeaving(false)
-      setPicker(null)
-    }, 160)
-  }
-
-  const togglePicker = (kind) => (e) => {
+  const hidePicker = () => dismiss(picker?.kind)
+  const leaveEffort = () => dismiss('effort')
+  const togglePicker = (kind) => (event) => {
     if (picker?.kind === kind) {
-      hidePicker()
+      dismiss(kind)
       return true
     }
-    if (pickerLeavingRef.current) return false
-    const opener = e?.currentTarget ?? composerPickerTrigger(composerBoxRef.current, kind)
+    const opener = composerOpener(composerBoxRef.current, kind, event?.currentTarget)
     if (!opener) return false
-    setPickerLeaving(false)
+    cancelExit()
     setPicker({ kind, opener })
     return true
   }
-
-  const leaveEffort = () => {
-    if (effortLeavingRef.current) return
-    effortLeavingRef.current = true
-    setEffortLeaving(true)
-    setTimeout(() => {
-      effortLeavingRef.current = false
-      setEffortLeaving(false)
-      setPicker((current) => (current?.kind === 'effort' ? null : current))
-    }, 160)
-  }
-
-  const toggleEffort = (e) => {
-    if (picker?.kind === 'effort') {
-      leaveEffort()
-      return true
-    }
-    if (effortLeavingRef.current) return false
-    const opener = e?.currentTarget ?? composerPickerTrigger(composerBoxRef.current, 'effort')
-    if (!opener) return false
-    setPicker({ kind: 'effort', opener })
-    return true
-  }
+  const toggleEffort = togglePicker('effort')
 
   const applySettings = async (settings) => {
     setError(null)
@@ -1222,16 +1190,6 @@ export default function ChatView({
       setError(err.message ?? String(err))
     }
   }
-
-  useEffect(() => {
-    if (picker?.kind !== 'effort') return
-    const close = (e) => {
-      if (e.target.closest?.('.nc-effort-wrap, .nc-effort')) return
-      leaveEffort()
-    }
-    window.addEventListener('mousedown', close)
-    return () => window.removeEventListener('mousedown', close)
-  }, [picker?.kind])
 
   const changeSettings = async (settings) => {
     setPicker(null)

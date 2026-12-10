@@ -26,14 +26,17 @@ export const POWER_SHORT = {
   microphone: 'Microphone',
 }
 
-// Catalog ids are often "browser-use". The card should read "Browser Use".
-export function pluginTitle(name) {
-  const text = String(name ?? '').trim()
-  if (!text) return ''
-  if (/[A-Z]/.test(text) && !/[-_]/.test(text)) return text
-  return text
-    .replace(/[-_]+/g, ' ')
-    .replace(/\b[a-z]/g, (letter) => letter.toUpperCase())
+// Marketplace IDs can double as labels when no display name is supplied.
+export function pluginTitle(value) {
+  const label = String(value ?? '').trim()
+  if (!label) return ''
+  const words = label.split(/[-_]+/u).filter(Boolean)
+  if (words.length === 0) return ''
+  if (words.length === 1 && /\p{Lu}/u.test(label) && words[0] === label) return label
+  return words.map((word) => {
+    const [initial, ...rest] = word
+    return initial.toUpperCase() + rest.join('')
+  }).join(' ')
 }
 
 export const CLAUDE_PART_LABEL = {

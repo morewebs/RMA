@@ -72,11 +72,9 @@ button.nc-meta:not(:disabled) {
   color: var(--text-2);
 }
 
-.nc-meta:focus,
-.nc-meta:focus-visible,
-.nc-meta:active {
-  outline: none;
-  box-shadow: none;
+.nc-meta:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .nc-meta--picker {
@@ -233,53 +231,33 @@ html[data-reduce-motion] .nc-skeleton {
 }
 
 .nc-send {
-  display: grid;
+  display: inline-grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  inline-size: var(--control-standard);
+  block-size: var(--control-standard);
+  padding: 0;
   border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-3);
-  cursor: default;
-}
-
-/* The film's send: the composer's one recurring primary action carries
-   the brand amber when ready, and the press blooms - a scale dip plus a
-   glow pulse, the round trip ~0.24s on the house curve. Empty stays
-   quiet: transparent, muted arrow. */
-.nc-send:not(:disabled) {
-  background: #d4d4d8;
-  color: #1c1c1c;
-  box-shadow: none;
-  transition:
-    transform 0.12s cubic-bezier(0.2, 0, 0, 1),
-    box-shadow 0.12s cubic-bezier(0.2, 0, 0, 1);
+  border-radius: var(--radius-control);
+  background: var(--text-primary);
+  color: var(--surface-field);
 }
 
 .nc-send:not(:disabled):hover {
-  filter: brightness(1.08);
+  background: white;
 }
 
 .nc-send:not(:disabled):active {
-  transform: none;
+  background: var(--text-secondary);
+}
+
+.nc-send:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .nc-send:disabled {
   background: transparent;
-  color: var(--text-3);
-}
-
-/* The send's press pulse settles for either switch: the system preference
-   and the in-app setting are one rule, written twice. */
-@media (prefers-reduced-motion: reduce) {
-  .nc-send:not(:disabled) {
-    transition: none;
-  }
-}
-
-html[data-reduce-motion] .nc-send:not(:disabled) {
-  transition: none;
+  color: var(--text-muted);
 }
 
 /* The composer's attachments: chips above the text - a picture's
@@ -463,7 +441,7 @@ html[data-reduce-motion] .ca-remove {
     flex: none;
   }
 
-  .split-area.is-split .nc-label-swap {
+  .split-area.is-split .effort-chip-label {
     width: auto;
     white-space: normal;
   }

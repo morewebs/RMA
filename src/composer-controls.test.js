@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { composerOpener } from './composer-controls.js'
+import { selectCatalogModel } from './harness-carry.js'
+import { pluginTitle } from './plugins.js'
+
+test('a composer menu opens from its clicked button or its visible compact control', () => {
+  const visible = { getClientRects: () => [{}] }
+  const hidden = { getClientRects: () => [] }
+  const disabled = { getClientRects: () => [{}], disabled: true }
+  const root = {
+    querySelectorAll: (selector) => ({
+      '[data-picker="model"]': [hidden, disabled],
+      '.nc-compact-model': [visible],
+      '[data-picker="effort"]': [hidden],
+      '.nc-compact-options': [visible],
+    })[selector] ?? [],
+  }
+  assert.equal(composerOpener(root, 'model'), visible)
+  assert.equal(composerOpener(root, 'effort'), visible)
+  assert.equal(composerOpener(root, 'model', visible), visible)
+  assert.equal(composerOpener(null, 'model'), null)
+})
+
+test('catalog updates preserve a usable selection, then prefer the App default', () => {
+  const catalog = [{ model: 'first' }, { model: 'default', is_default: true }]
+  assert.equal(selectCatalogModel(catalog, 'first'), 'first')
+  assert.equal(selectCatalogModel(catalog, 'stale'), 'default')
+  assert.equal(selectCatalogModel([catalog[0]], null), 'first')
+  assert.equal(selectCatalogModel([], 'typed-model'), 'typed-model')
+})
+
+test('catalog titles distinguish IDs from names and keep existing capitalization', () => {
+  assert.equal(pluginTitle('  runway-dev  '), 'Runway Dev')
+  assert.equal(pluginTitle('MCP Inspector'), 'MCP Inspector')
+  assert.equal(pluginTitle('équipe_sync'), 'Équipe Sync')
+  assert.equal(pluginTitle(null), '')
+})

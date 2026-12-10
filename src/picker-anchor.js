@@ -59,12 +59,3 @@ export function fitTriggerPicker(trigger, size, viewport, { prefer = 'below', al
   // PickerMenu and Effort keep the existing above-menu CSS translation.
   return { left, top: place === 'above' ? above + 8 : below, visualTop, place, maxHeight }
 }
-
-// In compact composers a keyboard shortcut or a second-level action can
-// have a hidden chip; use the visible Model or Chat options control instead.
-export function composerPickerTrigger(box, kind) {
-  const chip = box?.querySelector(`[data-picker="${kind}"]`)
-  if (chip?.getClientRects().length && !chip.disabled) return chip
-  const compact = box?.querySelector(kind === 'model' ? '.nc-compact-model' : '.nc-compact-options')
-  return compact?.getClientRects().length && !compact.disabled ? compact : null
-}

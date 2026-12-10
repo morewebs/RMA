@@ -15,7 +15,7 @@ import { useConsole } from './state/console.jsx'
 import { harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
-import { effortIndexFromRatio, nextEffortIndex } from './effort-picker.js'
+import { EffortLabel, EffortSlider, effortLabel } from './EffortPicker.jsx'
 import { relativeTime } from './relative-time.js'
 import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
@@ -44,10 +44,11 @@ import {
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import { useArmedRow } from './use-armed-row.js'
 import { folderless, projectName } from './projects.js'
-import { carrySetup, restoreFromCatalog } from './harness-carry.js'
+import { carrySetup, restoreFromCatalog, selectCatalogModel } from './harness-carry.js'
 import { keepLine, keepSelection } from './composer-selection.js'
 import { clashes } from './plugins.js'
-import { composerPickerTrigger, fitTriggerPicker } from './picker-anchor.js'
+import { composerOpener } from './composer-controls.js'
+import { usePickerDismissal } from './use-picker-dismissal.js'
 import { useComposerMenus } from './useComposerMenus.jsx'
 import { mentionedChats, ownCommands, takeCommands } from './composer-menus.js'
 import { ACTION_TARGETS, refusalFor } from './slash-actions.js'
@@ -96,237 +97,6 @@ function ComputerMark({ status }) {
         : <circle className="nc-computer-lamp" data-status={status} cx="10.75" cy="7" r="1.4" />}
     </svg>
   )
-}
-
-// The harness's own effort word, exactly as the harness spells it: `xhigh`
-// stays `xhigh`. Mapping it to "Extra High" put two names on one tier - the
-// facts row, a saved preset and the harness itself all say the harness's own
-// word - and a renamed tier is the console inventing a vocabulary its
-// harness does not have. The chip passes the word through, it does not
-// translate it.
-export function effortLabel(tier) {
-  if (!tier) return 'Effort'
-  return tier
-}
-
-export function EffortLabel({ text, className }) {
-  return (
-    <span className={`nc-label-swap${className ? ` ${className}` : ''}`}>
-      <span>{text}</span>
-    </span>
-  )
-}
-
-export function EffortSlider({
-  tiers,
-  value,
-  modelLabel = null,
-  opener,
-  fast,
-  fastSupported,
-  leaving,
-  onEffort,
-  onFast,
-  onPickModel = null,
-  onClose = null,
-}) {
-  const phone = usePhoneLayout()
-  const index = Math.max(0, tiers.indexOf(value ?? tiers[0]))
-  const last = Math.max(1, tiers.length - 1)
-  const snapped = tiers.length < 2 ? 0 : (index / last) * 100
-  const trackRef = useRef(null)
-  const panelRef = useRef(null)
-  const openerRef = useRef(opener)
-  const draggingRef = useRef(false)
-  const [dragging, setDragging] = useState(false)
-  const [live, setLive] = useState(snapped)
-  const [place, setPlace] = useState('above')
-
-  useLayoutEffect(() => {
-    const panel = panelRef.current
-    const trigger = openerRef.current
-    if (!panel || !trigger) return
-    const visualViewport = window.visualViewport
-    const fit = () => {
-      const viewport = {
-        width: visualViewport?.width ?? window.innerWidth,
-        height: visualViewport?.height ?? window.innerHeight,
-        offsetTop: visualViewport?.offsetTop ?? 0,
-        offsetLeft: visualViewport?.offsetLeft ?? 0,
-      }
-      panel.style.maxWidth = `${Math.max(0, viewport.width - 16)}px`
-      panel.style.maxHeight = `${Math.max(0, viewport.height - 16)}px`
-      const at = fitTriggerPicker(trigger.getBoundingClientRect(), panel.getBoundingClientRect(), viewport, { prefer: 'above', align: 'center' })
-      if (!at) return
-      panel.style.maxHeight = `${at.maxHeight}px`
-      panel.style.left = `${at.left}px`
-      panel.style.top = `${at.top}px`
-      setPlace(at.place)
-    }
-    fit()
-    const observer = new ResizeObserver(fit)
-    observer.observe(panel)
-    observer.observe(trigger)
-    const onScroll = (event) => {
-      if (!panel.contains(event.target)) fit()
-    }
-    document.addEventListener('scroll', onScroll, true)
-    window.addEventListener('resize', fit)
-    visualViewport?.addEventListener('resize', fit)
-    visualViewport?.addEventListener('scroll', fit)
-    return () => {
-      observer.disconnect()
-      document.removeEventListener('scroll', onScroll, true)
-      window.removeEventListener('resize', fit)
-      visualViewport?.removeEventListener('resize', fit)
-      visualViewport?.removeEventListener('scroll', fit)
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!draggingRef.current) setLive(snapped)
-  }, [snapped])
-
-  useEffect(() => {
-    if (!onClose) return undefined
-    const onKey = (e) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      onClose()
-      openerRef.current?.focus?.({ preventScroll: true })
-    }
-    document.addEventListener('keydown', onKey, true)
-    return () => document.removeEventListener('keydown', onKey, true)
-  }, [onClose])
-
-  const pctFrom = (e) => {
-    const rect = trackRef.current?.getBoundingClientRect()
-    if (!rect || rect.width <= 0) return snapped
-    // Map across the thumb's center travel range (13px inset on each end) so
-    // clicking or dragging to either end hits the first/last stop cleanly.
-    const inset = 13
-    const usable = Math.max(1, rect.width - inset * 2)
-    const x = Math.min(Math.max(0, e.clientX - rect.left - inset), usable)
-    return (x / usable) * 100
-  }
-
-  const release = (e) => {
-    if (!draggingRef.current) return
-    draggingRef.current = false
-    setDragging(false)
-    const pct = pctFrom(e)
-    const next = effortIndexFromRatio(pct / 100, tiers.length)
-    setLive(tiers.length < 2 ? 0 : (next / last) * 100)
-    onEffort(tiers[next])
-  }
-
-  const liveIndex = dragging ? effortIndexFromRatio(live / 100, tiers.length) : index
-  const shownTier = tiers[liveIndex] ?? value ?? tiers[0]
-
-  const panel = (
-    <div
-      className={`nc-effort${phone ? ' is-phone' : ''}${fast ? ' is-fast' : ''}${leaving ? ' is-out' : ''}${place === 'above' ? ' is-above' : ''}`}
-      ref={panelRef}
-      role="group"
-      aria-label="Effort"
-    >
-      <div className="nc-effort-head">
-        {fastSupported ? (
-          <button
-            type="button"
-            className={`nc-effort-fast${fast ? ' on' : ''}`}
-            aria-pressed={fast}
-            aria-label={fast ? 'Fast mode on' : 'Fast mode off'}
-            title={fast ? 'Fast mode: on' : 'Fast mode: off'}
-            onClick={onFast}
-          >
-            <Lightning size={15} weight={fast ? 'fill' : 'regular'} className="nc-effort-bolt" />
-          </button>
-        ) : (
-          <span className="nc-effort-head-spacer" />
-        )}
-        <div className="nc-effort-center">
-          <EffortLabel className="nc-effort-name" text={effortLabel(shownTier)} />
-          {modelLabel && (
-            onPickModel ? (
-              <button
-                type="button"
-                className="nc-effort-model"
-                onClick={onPickModel}
-                title="Switch model"
-              >
-                <span className="nc-effort-model-text">{modelLabel}</span>
-                <CaretRight size={11} aria-hidden="true" />
-              </button>
-            ) : (
-              <span className="nc-effort-model nc-effort-model--static">
-                <span className="nc-effort-model-text">{modelLabel}</span>
-              </span>
-            )
-          )}
-        </div>
-        <span className="nc-effort-head-spacer" />
-      </div>
-
-      <div
-        className={`nc-effort-slider${dragging ? ' is-drag' : ''}${fast ? ' is-fast' : ''}`}
-        ref={trackRef}
-        role="slider"
-        tabIndex={0}
-        aria-label="Reasoning effort"
-        aria-valuemin={0}
-        aria-valuemax={last}
-        aria-valuenow={liveIndex}
-        aria-valuetext={shownTier ?? ''}
-        onKeyDown={(e) => {
-          const next = nextEffortIndex(index, e.key, tiers.length)
-          if (next === null) return
-          e.preventDefault()
-          e.stopPropagation()
-          onEffort(tiers[next])
-        }}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return
-          draggingRef.current = true
-          setDragging(true)
-          setLive(pctFrom(e))
-          e.currentTarget.setPointerCapture(e.pointerId)
-        }}
-        onPointerMove={(e) => {
-          if (!draggingRef.current) return
-          setLive(pctFrom(e))
-        }}
-        onPointerUp={release}
-        onPointerCancel={() => {
-          draggingRef.current = false
-          setDragging(false)
-          setLive(snapped)
-        }}
-      >
-        <span className="nc-effort-track" />
-        <span
-          className="nc-effort-fill"
-          style={{ width: `calc(24px + (100% - 24px) * ${live / 100})` }}
-        />
-        {tiers.map((tier, i) => {
-          const at = tiers.length < 2 ? 0 : i / last
-          const underThumb = Math.abs(at * 100 - live) < 3.5
-          return (
-            <span
-              key={tier}
-              className={`nc-effort-dot${at * 100 < live ? ' on' : ''}${underThumb ? ' under' : ''}`}
-              style={{ left: `calc(12px + (100% - 24px) * ${at})` }}
-            />
-          )
-        })}
-        <span
-          className="nc-effort-thumb"
-          style={{ left: `calc(12px + (100% - 24px) * ${live / 100})` }}
-        />
-      </div>
-    </div>
-  )
-  return createPortal(panel, document.body)
 }
 
 const EMPTY_PROJECTS = []
@@ -437,12 +207,11 @@ export default function NewChat({
   const [projectId, setProjectId] = useState(() => setupSeed ? setupSeed.projectId ?? null : presetProject?.id ?? null)
   const pendingWorkspace = useRef(setupSeed?.workspace ? { workspace: setupSeed.workspace, target: setupSeed.target ?? null } : null)
   const [picker, setPicker] = useState(null)
-  const [harnessLeaving, setHarnessLeaving] = useState(false)
-  const [modelLeaving, setModelLeaving] = useState(false)
-  const [effortLeaving, setEffortLeaving] = useState(false)
-  const [permissionLeaving, setPermissionLeaving] = useState(false)
-  const permissionLeavingRef = useRef(false)
-  const effortLeavingRef = useRef(false)
+  const { exiting, cancelExit, dismiss } = usePickerDismissal(setPicker)
+  const harnessLeaving = exiting === 'harness'
+  const modelLeaving = exiting === 'model'
+  const permissionLeaving = exiting === 'permission'
+  const effortLeaving = exiting === 'effort'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [showHelp, setShowHelp] = useState(false)
@@ -785,15 +554,12 @@ export default function NewChat({
         // The catalog is the real answer about the model: one the setup
         // change had to drop comes back if this harness carries the same row.
         const back = restoreFromCatalog(pendingCarry.current, list ?? [])
-        const first = (list ?? []).find((m) => m.is_default)?.model ?? (list ?? [])[0]?.model ?? null
         if (back && !pendingPreset.current) {
           pendingCarry.current = null
           setModel(back)
           droppedAtSwitch.current = droppedAtSwitch.current.filter((key) => key !== 'model')
-        } else if (!pendingPreset.current && first) {
-          setModel((current) =>
-            current && (list ?? []).some((m) => m.model === current) ? current : first,
-          )
+        } else if (!pendingPreset.current) {
+          setModel((current) => selectCatalogModel(list, current))
         }
         // The opening preset, or one whose chip switched the harness, is
         // settled here: this is the first moment its model and effort can
@@ -1216,84 +982,26 @@ export default function NewChat({
   }
 
   const openPicker = (kind) => (e) => {
-    const opener = e?.currentTarget ?? composerPickerTrigger(boxRef.current, kind)
+    const opener = composerOpener(boxRef.current, kind, e?.currentTarget)
     if (!opener) return false
+    cancelExit()
     setPicker({ kind, opener })
     return true
   }
-  const leavePermission = () => {
-    if (permissionLeavingRef.current) return
-    permissionLeavingRef.current = true
-    setPermissionLeaving(true)
-    setTimeout(() => {
-      permissionLeavingRef.current = false
-      setPermissionLeaving(false)
-      setPicker((current) => (current?.kind === 'permission' ? null : current))
-    }, 160)
+  const leavePermission = () => dismiss('permission')
+  const leaveEffort = () => dismiss('effort')
+  const leaveModel = () => dismiss('model')
+  const leaveHarness = (intent) => dismiss('harness', intent === 'manage' ? () => setManagingHarnesses(true) : null)
+
+  const togglePicker = (kind) => (event) => {
+    if (picker?.kind !== kind) return openPicker(kind)(event)
+    if (kind === 'project') setPicker(null)
+    else dismiss(kind)
+    return true
   }
-  const openPermissionPicker = (e) => {
-    if (picker?.kind === 'permission') {
-      leavePermission()
-      return
-    }
-    return openPicker('permission')(e)
-  }
-  const openProjectPicker = (e) => {
-    if (picker?.kind === 'project') {
-      setPicker(null)
-      return
-    }
-    return openPicker('project')(e)
-  }
-  const leaveEffort = () => {
-    if (effortLeavingRef.current) return
-    effortLeavingRef.current = true
-    setEffortLeaving(true)
-    setTimeout(() => {
-      effortLeavingRef.current = false
-      setEffortLeaving(false)
-      setPicker((current) => (current?.kind === 'effort' ? null : current))
-    }, 160)
-  }
-  const toggleEffort = (e) => {
-    if (picker?.kind === 'effort') leaveEffort()
-    else if (!effortLeaving) return openPicker('effort')(e)
-  }
-  const leaveModel = () => {
-    if (modelLeaving) return
-    setModelLeaving(true)
-    setTimeout(() => {
-      setModelLeaving(false)
-      setPicker((current) => (current?.kind === 'model' ? null : current))
-    }, 160)
-  }
-  const leaveHarness = (next) => {
-    if (harnessLeaving) return
-    setHarnessLeaving(true)
-    setTimeout(() => {
-      setHarnessLeaving(false)
-      setPicker((current) => (current?.kind === 'harness' ? null : current))
-      if (next === 'manage') setManagingHarnesses(true)
-    }, 160)
-  }
-  useEffect(() => {
-    if (picker?.kind !== 'effort') return
-    const close = (e) => {
-      if (e.target.closest?.('.nc-effort-wrap, .nc-effort')) return
-      leaveEffort()
-    }
-    window.addEventListener('mousedown', close)
-    return () => window.removeEventListener('mousedown', close)
-  }, [picker?.kind])
-  const togglePicker = (kind) => (e) => {
-    if (picker?.kind === kind) {
-      if (kind === 'harness') leaveHarness('close')
-      else if (kind === 'model') leaveModel()
-      else setPicker(null)
-      return
-    }
-    return openPicker(kind)(e)
-  }
+  const openPermissionPicker = togglePicker('permission')
+  const openProjectPicker = togglePicker('project')
+  const toggleEffort = togglePicker('effort')
   const openModelPicker = togglePicker('model')
 
   // The keyboard acts on the focused pane's composer (keyboard.jsx); a

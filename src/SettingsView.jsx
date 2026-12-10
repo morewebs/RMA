@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { selectCatalogModel } from './harness-carry.js'
 import {
   CaretLeft,
   CircleNotch,
@@ -252,10 +253,9 @@ export default function SettingsView({
       const rows = list ?? []
       setModels(rows)
       const current = loadDefaults()
-      const known = rows.some((m) => m.model === current.model)
-      const first = rows.find((m) => m.is_default)?.model ?? rows[0]?.model ?? null
-      if (!known && first) {
-        saveDefaults({ model: first })
+      const selected = selectCatalogModel(rows, current.model)
+      if (selected != null && selected !== current.model) {
+        saveDefaults({ model: selected })
         setDefaults(loadDefaults())
       }
     }).catch(() => {
@@ -321,21 +321,8 @@ export default function SettingsView({
   // Closing never holds a lock on the next picker.
   const hidePicker = useCallback(() => setPicker(null), [])
 
-  const openPicker = (kind) => (e) => {
-    if (picker?.kind === kind) {
-      hidePicker()
-      return
-    }
-    const btn = e.currentTarget.getBoundingClientRect()
-    if (btn.width > 0) {
-      setPicker({
-        kind,
-        x: Math.max(8, Math.round(btn.right - 264)),
-        y: Math.round(btn.bottom + 4),
-      })
-      return
-    }
-    setPicker({ kind, x: e.clientX, y: e.clientY })
+  const openPicker = (kind) => ({ currentTarget }) => {
+    setPicker((active) => active?.kind === kind ? null : { kind, opener: currentTarget })
   }
 
   // The document attribute follows the stored preference, never ahead of it: a
@@ -1054,7 +1041,8 @@ export default function SettingsView({
                     selectedId={defaultHarness?.id ?? ''}
                     onChoose={(id) => set({ harness: id, model: null })}
                     onClose={hidePicker}
-                    anchor={{ left: picker.x, top: picker.y }}
+                    opener={picker.opener}
+                    align="right"
                   />
                 )}
               </div>
@@ -1092,7 +1080,8 @@ export default function SettingsView({
                       selectedId={defaults.model ?? ''}
                       onChoose={(id) => set({ model: id })}
                       onClose={hidePicker}
-                      anchor={{ left: picker.x, top: picker.y }}
+                      opener={picker.opener}
+                      align="right"
                       renderIcon={(m) => (
                         <ModelMark maker={modelMaker(defaultHarness?.id, m.id, m.resolved_model)} size={14} />
                       )}
@@ -1139,7 +1128,8 @@ export default function SettingsView({
                         set({ efforts: { ...defaults.efforts, [defaultHarness.id]: id } })
                       }
                       onClose={hidePicker}
-                      anchor={{ left: picker.x, top: picker.y }}
+                      opener={picker.opener}
+                      align="right"
                     />
                   )}
                 </div>
@@ -1173,7 +1163,8 @@ export default function SettingsView({
                         set({ permissions: { ...defaults.permissions, [defaultHarness.id]: id } })
                       }
                       onClose={hidePicker}
-                      anchor={{ left: picker.x, top: picker.y }}
+                      opener={picker.opener}
+                      align="right"
                       renderSubline={(item) =>
                         item.id === defaultPermission ? (
                           <span className="nc-item-sub">
@@ -1293,7 +1284,8 @@ export default function SettingsView({
                     selectedId={prefs.startup_view}
                     onChoose={(id) => setPref({ startup_view: id })}
                       onClose={hidePicker}
-                    anchor={{ left: picker.x, top: picker.y }}
+                    opener={picker.opener}
+                    align="right"
                   />
                 )}
               </div>
@@ -1723,7 +1715,8 @@ export default function SettingsView({
                         setPicker(null)
                       }}
                       onClose={hidePicker}
-                      anchor={{ left: picker.x, top: picker.y }}
+                      opener={picker.opener}
+                      align="right"
                     />
                   )}
                 </div>
@@ -1756,7 +1749,8 @@ export default function SettingsView({
                         setPicker(null)
                       }}
                       onClose={hidePicker}
-                      anchor={{ left: picker.x, top: picker.y }}
+                      opener={picker.opener}
+                      align="right"
                     />
                   )}
                 </div>

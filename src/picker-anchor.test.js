@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { composerPickerTrigger, isRealPoint, resolvePickerSpot, spotBelow } from './picker-anchor.js'
+import { isRealPoint, resolvePickerSpot, spotBelow } from './picker-anchor.js'
 
 test('a pointer position is kept exactly as the caller gave it', () => {
   const anchor = { left: 314, top: 208 }
@@ -35,18 +35,4 @@ test('a malformed anchor is not a point', () => {
   assert.equal(isRealPoint({ left: Number.NaN, top: 4 }), false)
   assert.equal(isRealPoint({}), false)
   assert.equal(isRealPoint(null), false)
-})
-
-test('compact composer shortcuts use the visible replacement controls', () => {
-  const hidden = { getClientRects: () => [] }
-  const model = { getClientRects: () => [{}] }
-  const options = { getClientRects: () => [{}] }
-  const box = { querySelector: selector => ({
-    '[data-picker="model"]': hidden,
-    '[data-picker="effort"]': hidden,
-    '.nc-compact-model': model,
-    '.nc-compact-options': options,
-  })[selector] }
-  assert.equal(composerPickerTrigger(box, 'model'), model)
-  assert.equal(composerPickerTrigger(box, 'effort'), options)
 })

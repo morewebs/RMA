@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { effortLabel } from './effort-picker.js'
 
 const read = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
@@ -16,11 +17,10 @@ test('the effort chip prints the App tier, not a name OpenRemote made up', () =>
   assert.doesNotMatch(view, /EFFORT_LABELS/)
   assert.doesNotMatch(view, /'Extra High'/)
   assert.doesNotMatch(view, /toUpperCase\(\)/)
-  // What is left passes the tier through, and names the empty case.
-  assert.match(
-    view,
-    /export function effortLabel\(tier\) \{\s*\n\s*if \(!tier\) return 'Effort'\s*\n\s*return tier\s*\n\}/,
-  )
+  assert.equal(effortLabel('xhigh'), 'xhigh')
+  assert.equal(effortLabel('50 tokens'), '50 tokens')
+  assert.equal(effortLabel(null), 'Effort')
+  assert.match(view, /from '\.\/EffortPicker\.jsx'/)
   // The tiers offered are the catalog's own strings, untouched: the slider
   // shows what the App accepts rather than a parallel set of labels.
   assert.match(view, /const effortTiers = activeModel\?\.reasoning_efforts \?\? \[\]/)

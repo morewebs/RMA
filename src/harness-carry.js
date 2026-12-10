@@ -58,3 +58,14 @@ export function restoreFromCatalog(model, models) {
   if (!model) return null
   return findModel(models, model) ? model : null
 }
+
+// Never clear a typed choice just because an App returned an empty catalog.
+export function selectCatalogModel(rows, current) {
+  if (!rows?.length) return current
+  let preferred
+  for (const entry of rows) {
+    if (entry.model === current) return current
+    if (entry.is_default && preferred == null) preferred = entry.model
+  }
+  return preferred ?? rows[0].model ?? current
+}
