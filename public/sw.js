@@ -1,6 +1,65 @@
-// RMA minimal Service Worker for Web Push notifications and standalone
-// launch focus. Deliberately omits aggressive HTML or bundle caching so web
-// console updates take effect immediately on reload.
+// Cache only fingerprinted UI assets. The document and live requests stay on
+// the network, so a reload can see a new build and never opens a cached account.
+
+const UI_CACHE = 'rma-web-ui-v1'
+const UI_CACHE_LIMIT = 160
+const ASSET_TYPES = {
+  css: ['text/css'],
+  js: ['text/javascript', 'application/javascript'],
+  mjs: ['text/javascript', 'application/javascript'],
+  wasm: ['application/wasm'],
+  woff: ['font/woff', 'application/font-woff'],
+  woff2: ['font/woff2'],
+  ttf: ['font/ttf', 'application/x-font-ttf'],
+  ico: ['image/vnd.microsoft.icon', 'image/x-icon'],
+  svg: ['image/svg+xml'],
+  png: ['image/png'],
+  webp: ['image/webp'],
+}
+
+function uiAssetTypes(request) {
+  if (request.method !== 'GET' || request.mode === 'navigate' || request.cache === 'no-store'
+      || request.headers.has('authorization') || request.headers.has('range')) return null
+  const scope = new URL(self.registration.scope)
+  const url = new URL(request.url)
+  const prefix = `${scope.pathname}assets/`
+  if (url.origin !== scope.origin || url.search || !url.pathname.startsWith(prefix)) return null
+  const asset = url.pathname.slice(prefix.length).match(/^[\w.-]+-[\w-]{8}\.([a-z0-9]+)$/)
+  return asset && Object.hasOwn(ASSET_TYPES, asset[1]) ? ASSET_TYPES[asset[1]] : null
+}
+
+async function storeUiAsset(cache, request, response) {
+  await cache.put(request, response)
+  const keys = await cache.keys()
+  await Promise.all(keys.slice(0, Math.max(0, keys.length - UI_CACHE_LIMIT)).map((key) => cache.delete(key)))
+}
+
+async function getUiAsset(request, types) {
+  let cache
+  try {
+    cache = await caches.open(UI_CACHE)
+    const cached = await cache.match(request)
+    if (cached) return { response: cached }
+  } catch {
+    // Browsing and the HTTP cache still work without Cache Storage.
+  }
+  const response = await fetch(request)
+  const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase()
+  const control = response.headers.get('cache-control') ?? ''
+  const stored = cache && response.status === 200 && !response.redirected && types.includes(type)
+    && !/\b(?:private|no-store)\b/i.test(control)
+    ? storeUiAsset(cache, request, response.clone()).catch(() => {})
+    : undefined
+  return { response, stored }
+}
+
+self.addEventListener('fetch', (event) => {
+  const types = uiAssetTypes(event.request)
+  if (!types) return
+  const asset = getUiAsset(event.request, types)
+  event.respondWith(asset.then(({ response }) => response))
+  event.waitUntil(asset.then(({ stored }) => stored).catch(() => {}))
+})
 
 const EVENT_COPY = {
   approval_needed: {

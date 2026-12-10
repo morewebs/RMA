@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { SplashMark } from '../Splash.jsx'
 import LoadingStatus from './LoadingStatus.jsx'
-import WebShell from './WebShell.jsx'
+import WebShell, { preloadWebShell } from './LazyWebShell.jsx'
+import WebLoadingScreen from './WebLoadingScreen.jsx'
+import { resolveWebBootState } from './boot-state.js'
 import { createPairedLink } from './paired-link.js'
 import './web-signin.css'
 
@@ -18,6 +20,7 @@ export default function PairedEntry({ pairing }) {
   async function connect() {
     setBusy(true)
     setError(null)
+    preloadWebShell()
     try {
       setMachine(await link.connect(invite, 'Phone browser'))
       setInvite(null)
@@ -34,10 +37,16 @@ export default function PairedEntry({ pairing }) {
   }, [])
 
   if (machine) {
-    return <WebShell machine={machine} peer={link} paired onSignOut={() => {
+    const forget = () => {
       link.forget()
       setMachine(null)
-    }} />
+    }
+    const loading = resolveWebBootState({ phase: 'booting', paired: true, machineName: machine.name })
+    return (
+      <Suspense fallback={<WebLoadingScreen state={loading} paired onSignOut={forget} />}>
+        <WebShell machine={machine} peer={link} paired onSignOut={forget} />
+      </Suspense>
+    )
   }
   const canConnect = Boolean(invite || link.saved)
   return (

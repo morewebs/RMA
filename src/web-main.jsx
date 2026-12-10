@@ -7,13 +7,12 @@
 // another device would: through the account's relay, asking only what a peer
 // may ask a machine for.
 
-import { StrictMode, useEffect, useRef, useState } from 'react'
+import { StrictMode, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource/inter/400.css'
 import '@fontsource/inter/500.css'
 import '@fontsource/inter/600.css'
 import '@fontsource/geist-mono/400.css'
-import 'katex/dist/katex.min.css'
 import './base.css'
 import './privacy.css'
 import WebLoadingScreen from './web/WebLoadingScreen.jsx'
@@ -24,7 +23,7 @@ import { loadPeer, browserDeviceName } from './web/peer.js'
 import { cloudTarget, PRODUCTION } from './web/cloud.js'
 import { accountTokens } from './web/account-session.js'
 import { clearDevice, clearTokens, configureDashboardSession, loadDevice, loadTokens, saveDevice } from './web/session.js'
-import WebShell from './web/WebShell.jsx'
+import WebShell, { preloadWebShell } from './web/LazyWebShell.jsx'
 import SignInSurface from './web/SignInSurface.jsx'
 import PairedEntry from './web/PairedEntry.jsx'
 import { pairingRoute } from './web/paired-link.js'
@@ -43,19 +42,20 @@ function WebRoot({ embeddedAccount, dashboard }) {
   const [peer, setPeer] = useState(null)
   const [tokens, setTokens] = useState(null)
   const sessionEpoch = useRef(0)
+  const openingWorkspace = route.step !== 'signin'
   const target = embeddedAccount ? PRODUCTION : cloudTarget({
     search: window.location.search,
     env: window.__OPENREMOTE_CLOUD__,
   })
 
   useEffect(() => {
-    if (route.step !== 'booting') {
+    if (!openingWorkspace) {
       setSlowBoot(false)
       return undefined
     }
     const timer = setTimeout(() => setSlowBoot(true), SLOW_BOOT_MS)
     return () => clearTimeout(timer)
-  }, [route.step])
+  }, [openingWorkspace])
 
   // A machine picked on an earlier visit is worth exactly as much as the link
   // that carried it: without the link, or without the account tokens that got
@@ -72,6 +72,7 @@ function WebRoot({ embeddedAccount, dashboard }) {
         setRoute({ step: 'signin' })
         return
       }
+      preloadWebShell()
       try {
         savedTokens = await accountTokens(target)
         await link.ensureDevice({
@@ -101,6 +102,7 @@ function WebRoot({ embeddedAccount, dashboard }) {
       return false
     }
     setPeer(link)
+    preloadWebShell()
     try {
       savedTokens = await accountTokens(target)
       await link.ensureDevice({
@@ -129,18 +131,23 @@ function WebRoot({ embeddedAccount, dashboard }) {
   }
 
   if (route.step === 'shell' && peer && tokens) {
+    const loading = resolveWebBootState({
+      phase: 'booting', pinnedMachine: Boolean(dashboard?.machine), machineName: route.machine.name, slow: slowBoot,
+    })
     return (
       <StrictMode>
-        <WebShell
-          machine={route.machine}
-          pinnedMachine={Boolean(dashboard?.machine)}
-          peer={peer}
-          tokens={tokens}
-          target={target}
-          onSignOut={signOut}
-          openDevices={dashboard?.openDevices}
-          composerScope={embeddedAccount ? `dashboard:${embeddedAccount}` : null}
-        />
+        <Suspense fallback={<WebLoadingScreen state={loading} onSignOut={signOut} />}>
+          <WebShell
+            machine={route.machine}
+            pinnedMachine={Boolean(dashboard?.machine)}
+            peer={peer}
+            tokens={tokens}
+            target={target}
+            onSignOut={signOut}
+            openDevices={dashboard?.openDevices}
+            composerScope={embeddedAccount ? `dashboard:${embeddedAccount}` : null}
+          />
+        </Suspense>
       </StrictMode>
     )
   }

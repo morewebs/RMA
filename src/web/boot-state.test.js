@@ -70,6 +70,22 @@ test('unified console still opens when a single machine cannot be reached', () =
   assert.equal(entered.ready, true)
 })
 
+test('workspace opens when its connection is ready, without waiting for projects or chat history', () => {
+  const connection = {
+    machineId: 'm1',
+    devicesAnswered: true,
+    capabilities: { harnesses: [] },
+    machineLoading: false,
+    sessionsAnswered: false,
+    projectsAnswered: false,
+  }
+  for (const scope of [{}, { paired: true }, { pinnedMachine: true }]) {
+    const state = resolveWebBootState({ ...connection, ...scope })
+    assert.equal(state.ready, true)
+    assert.equal(state.screen, false)
+  }
+})
+
 test('unified console shows an error only when the account connection itself fails', () => {
   const accountErr = resolveWebBootState({
     phase: 'shell',
@@ -171,7 +187,7 @@ test('summary poll failure does not trap the user on boot once devices and machi
   assert.equal(recovered.ready, true)
 })
 
-test('accounts with zero machines settle cleanly once devices and summaries answer', () => {
+test('accounts with zero machines settle cleanly once the device list answers', () => {
   const pending = resolveWebBootState({
     phase: 'shell',
     machineId: null,
@@ -184,7 +200,7 @@ test('accounts with zero machines settle cleanly once devices and summaries answ
     phase: 'shell',
     machineId: null,
     devicesAnswered: true,
-    sessionsAnswered: true,
+    sessionsAnswered: false,
   })
   assert.equal(emptyReady.screen, false)
   assert.equal(emptyReady.ready, true)

@@ -36,6 +36,7 @@ import PickerMenu from './PickerMenu.jsx'
 import AttentionRowContent from './AttentionRowContent.jsx'
 import SidebarFooter from './SidebarFooter.jsx'
 import SidebarTools from './SidebarTools.jsx'
+import { SidebarSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useConsole } from './state/console.jsx'
 import { chatStatus } from './state/reducer.js'
 import { attentionForSession, attentionTitle, needsYou } from './needs-you.js'
@@ -178,7 +179,9 @@ export default function Sidebar({
   nativeSessions = NO_NATIVE_ROWS,
   nativeLinks = null,
 }) {
-  const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, capabilities, removeProject, archived, setChatArchived, deleteChat, api, reconnecting } = useConsole()
+  const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, summariesError, capabilities, removeProject, archived, setChatArchived, deleteChat, api, reconnecting } = useConsole()
+  const canShowChatSkeleton = web && !teamsActive && !sessionsAnswered && !summariesError
+  const chatLoadText = web && summariesError ? 'Could not load chats. Retrying...' : 'Loading your chats…'
   const [phoneProjectRev, setPhoneProjectRev] = useState(0)
   const phone = usePhoneLayout()
   const phoneCloud = !teamsActive && isMobile && !web && mode === 'cloud'
@@ -1688,9 +1691,9 @@ export default function Sidebar({
         {phoneProjectNotice && <p className="sb-empty" role="status">{phoneProjectNotice}</p>}
         {catalogNotices.map(notice => <p key={notice.id} className="sb-empty" role="status">{notice.text}</p>)}
         {!phoneProjectNotice && catalogNotices.length === 0 && grouped.projects.length === 0 && !searching && (
-          <p className="sb-empty">
-            {projectsAnswered ? 'No projects yet.' : 'Loading your projects…'}
-          </p>
+          web && !projectsAnswered ? (
+            <SidebarSkeleton area="projects">Loading your projects...</SidebarSkeleton>
+          ) : <p className="sb-empty">{projectsAnswered ? 'No projects yet.' : 'Loading your projects…'}</p>
         )}
         {grouped.projects.map(({ project, items }, index) => {
           const isCollapsed = folded(project.id)
@@ -1859,14 +1862,18 @@ export default function Sidebar({
               {!isCollapsed && (
                 <div className="project-chat-list" data-project-reveal={!searching && revealedProject === project.id ? '' : undefined}>
                   {items.length === 0 && (
-                    <p className="sb-empty sb-project-empty">
-                      {folderIsGone
-                        ? (paired ? "This project's folder is gone." : "This project's folder is gone. Remove the project to clear it.")
-                        : query.trim()
-                          ? 'No chats match this search.'
-                          : relocatedChatsLine(waitingCount, pinnedCount)
-                            ?? (sessionsAnswered ? 'No chats yet.' : 'Loading your chats…')}
-                    </p>
+                    canShowChatSkeleton && !folderIsGone && !query.trim() && !waitingCount && !pinnedCount ? (
+                      <SidebarSkeleton area="chats" nested>Loading your chats...</SidebarSkeleton>
+                    ) : (
+                      <p className="sb-empty sb-project-empty">
+                        {folderIsGone
+                          ? (paired ? "This project's folder is gone." : "This project's folder is gone. Remove the project to clear it.")
+                          : query.trim()
+                            ? 'No chats match this search.'
+                            : relocatedChatsLine(waitingCount, pinnedCount)
+                              ?? (sessionsAnswered ? 'No chats yet.' : chatLoadText)}
+                      </p>
+                    )
                   )}
                   {plan.shown.map((row) => chatRow(row, projectGroup(project.id)))}
                   {plan.next > 0 && moreLine(project.id, plan)}
@@ -1901,7 +1908,7 @@ export default function Sidebar({
             {relocatedChatsLine(
               needs.chats.some((row) => !folders.has(projectWorkspace(row))),
               pinned.some((row) => !folders.has(projectWorkspace(row))),
-            ) ?? (sessionsAnswered ? 'No chats outside projects.' : 'Loading your chats…')}
+            ) ?? (sessionsAnswered ? 'No chats outside projects.' : chatLoadText)}
           </p>
         )}
         {!searching && !teamsActive && !paired && !web && !isMobile && mode === 'local'
@@ -1924,15 +1931,19 @@ export default function Sidebar({
             unanswered first poll is not "no chats yet": until the list has
             answered, the line says it is still reading. */}
         {!searching && rows.length === 0 && grouped.projects.length === 0 && (
-          <p className="sb-empty">
-            {teamsActive ? 'No team chats yet.' : !sessionsAnswered
-              ? 'Loading your chats…'
-              : query.trim()
-                ? `No chats match “${query.trim()}”.`
-                : mode === 'cloud'
-                  ? 'No synced chats yet.'
-                  : nativeHistory?.sources.some((source) => source.status === 'indexing') ? 'Finding your chats…' : 'No chats yet.'}
-          </p>
+          canShowChatSkeleton ? (
+            <SidebarSkeleton area="chats">Loading your chats...</SidebarSkeleton>
+          ) : (
+            <p className="sb-empty">
+              {teamsActive ? 'No team chats yet.' : !sessionsAnswered
+                ? chatLoadText
+                : query.trim()
+                  ? `No chats match “${query.trim()}”.`
+                  : mode === 'cloud'
+                    ? 'No synced chats yet.'
+                    : nativeHistory?.sources.some((source) => source.status === 'indexing') ? 'Finding your chats…' : 'No chats yet.'}
+            </p>
+          )
         )}
         {searching && grouped.projects.length === 0 && visible.length === 0 && (teamsActive || sessionsAnswered) && (
           <p className="sb-empty">{query.trim() ? `No projects or chats match “${query.trim()}”.` : 'No chats in this project yet.'}</p>

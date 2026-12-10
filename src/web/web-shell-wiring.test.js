@@ -9,9 +9,10 @@ const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
 
 test('the web entry mounts the desktop shell, not the old web-only view', () => {
   const main = read('../web-main.jsx')
-  assert.match(main, /import WebShell from '\.\/web\/WebShell\.jsx'/)
+  assert.match(main, /import WebShell, \{ preloadWebShell \} from '\.\/web\/LazyWebShell\.jsx'/)
   assert.match(main, /<WebShell/)
   assert.doesNotMatch(main, /DeviceView/)
+  assert.match(read('LazyWebShell.jsx'), /import\('\.\/WebShell\.jsx'\)/)
 })
 
 test('the shell reuses the desktop sidebar, New chat and chat view', () => {

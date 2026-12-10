@@ -76,6 +76,7 @@ import { useMobileDrawer } from '../use-mobile-drawer.js'
 import { useConsole } from '../state/console.jsx'
 import { WebConsoleProvider } from './console.jsx'
 import LoadingStatus from './LoadingStatus.jsx'
+import { ChatSkeleton, NewChatSkeleton } from './ConsoleSkeleton.jsx'
 import WebLoadingScreen from './WebLoadingScreen.jsx'
 import { resolveWebBootState, SLOW_BOOT_MS } from './boot-state.js'
 import ViewBoundary from '../ViewBoundary.jsx'
@@ -89,6 +90,7 @@ import { webTeamsRequest } from './teams-api.js'
 import WebSettingsView from './WebSettingsView.jsx'
 import LeadWorkersModal from '../LeadWorkersModal.jsx'
 import { installVisualViewportKeyboardPin } from './pwa.js'
+import 'katex/dist/katex.min.css'
 import './web-shell.css'
 
 const STATIC_VIEWS = [
@@ -147,7 +149,6 @@ function Shell({
     automations,
     capabilities,
     projects,
-    projectsAnswered,
     thisDevice,
     ensureChat,
     watchChats,
@@ -161,8 +162,6 @@ function Shell({
     retryMachine,
     refreshCloud,
     chatLoads,
-    sessionsAnswered,
-    summariesError,
     cloud,
   } = useConsole()
 
@@ -184,9 +183,6 @@ function Shell({
     capabilities,
     machineLoading,
     machineError,
-    sessionsAnswered,
-    summariesError,
-    projectsAnswered,
     connection,
     slow: slowBoot,
   })
@@ -1025,13 +1021,13 @@ function Shell({
     if (paneView === 'new') {
       if (primary && machineLoading) {
         return (
-          <LoadingStatus pane>
+          <NewChatSkeleton phone={phone}>
             {activeMachineName ? (
               <>Loading Apps for <span className="pv">{activeMachineName}</span>...</>
             ) : (
               "Loading your computer's Apps..."
             )}
-          </LoadingStatus>
+          </NewChatSkeleton>
         )
       }
       if (primary && !machineLoading && machineError) {
@@ -1089,13 +1085,9 @@ function Shell({
         onSearchMessageRevealed={clearSearchMessage}
         onChooseApp={(selection) => choosePaneApp(leaf.id, paneChat.id, selection)}
       />
-    ) : (
-      <LoadingStatus pane>
-        {chatLoads[paneView] === 'error'
-          ? 'The chat could not be reached. Retrying...'
-          : 'Loading chat...'}
-      </LoadingStatus>
-    )
+    ) : chatLoads[paneView] === 'error' ? (
+      <LoadingStatus pane>The chat could not be reached. Retrying...</LoadingStatus>
+    ) : <ChatSkeleton />
   }
 
   const renderPane = (leaf) => (

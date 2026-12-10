@@ -18,6 +18,7 @@ import {
 import { loadArchived, saveArchived, withArchived } from '../archive.js'
 import { descendantsOf, isAlive } from '../team.js'
 import { errorCopy } from '../error-copy.js'
+import { createChatPageCache } from './chat-page-cache.js'
 import { advanceCursor, mergeSyncedSummaries, syncedSession } from './sync-view.js'
 import { offlineWebApi, webApi } from './webapi.js'
 import { browserDeviceName } from './peer.js'
@@ -102,8 +103,11 @@ export function WebConsoleProvider({
 
   const alive = useRef(true)
   const hydrated = useRef(new Map())
+  const chatPages = useMemo(createChatPageCache, [peer, pairedMachine])
   const cursors = useRef(new Map())
+  const chatPolls = useRef(new Map())
   const summaryInFlight = useRef(false)
+  const warmInFlight = useRef(false)
   const chatsRef = useRef(chats)
   chatsRef.current = chats
   const sessionsRef = useRef(sessions)
@@ -135,6 +139,13 @@ export function WebConsoleProvider({
     if (peer && typeof peer.fetchFor === 'function' && machineId) return webApi(peer, machineId)
     return offlineWebApi(peer)
   }, [peer, machineId])
+
+  const readChatPage = useCallback((executor, id, from, { warm = false } = {}) => {
+    const load = () => apiFor(executor).call(
+      'GET', `/sync/sessions/${encodeURIComponent(id)}/events?from=${from}`, null, { timeoutMs: 20000 },
+    )
+    return from === 0 ? chatPages.read(executor, id, load, { warm }) : load()
+  }, [apiFor, chatPages])
 
   // The browser takes its seat in the account once. The id is what the
   // desktop's `thisDevice` means: a device of the account, never a machine.
@@ -254,33 +265,48 @@ export function WebConsoleProvider({
         throw new Error('Your computers could not be reached.')
       }
       const rows = mergeSyncedSummaries(payloads.filter(Boolean))
-      setSessions(rows.map((row) => hydrated.current.get(row.id) ?? syncedSession(row, [])))
+      const cachedSession = (row) => {
+        const session = hydrated.current.get(row.id)
+        return session?.executor === row.executor ? session : null
+      }
+      setSessions(rows.map((row) => {
+        const cached = cachedSession(row)
+        return cached
+          ? { ...cached, head: row.head, updated_at: Math.max(cached.updated_at, row.updatedAt) }
+          : syncedSession(row)
+      }))
       setSessionsAnswered(true)
       setSummariesError(null)
-      const missing = rows.filter((row) => !hydrated.current.has(row.id)).slice(0, 12)
+      if (warmInFlight.current) return
+      const missing = rows.filter((row) => row.executor && !cachedSession(row)).slice(0, 12)
       if (!missing.length) return
       let next = 0
       const worker = async () => {
-        while (next < missing.length) {
+        while (alive.current && next < missing.length) {
           const row = missing[next]
           next += 1
           try {
-            const page = await apiFor(row.executor).call(
-              'GET',
-              `/sync/sessions/${encodeURIComponent(row.id)}/events?from=0`,
-              null,
-              { timeoutMs: 20000 },
-            )
-            hydrated.current.set(row.id, syncedSession(row, page?.events ?? []))
+            const page = await readChatPage(row.executor, row.id, 0, { warm: true })
+            if (!alive.current) return
+            if (!page?.events?.length) continue
+            const session = syncedSession(row, page?.events ?? [])
+            hydrated.current.set(row.id, session)
+            // Each row can show its label without waiting for other machines.
+            setSessions((current) => current.map((item) =>
+              item.id === row.id && item.executor === row.executor && !item.harness
+                ? { ...session, head: item.head, updated_at: Math.max(item.updated_at, session.updated_at), title: item.title ?? session.title }
+                : item,
+            ))
           } catch {
             // A row whose log cannot be read still lists; opening it retries.
           }
         }
       }
-      await Promise.all(Array.from({ length: Math.min(3, missing.length) }, worker))
-      if (!alive.current) return
-      setSessions(rows.map((row) => hydrated.current.get(row.id) ?? syncedSession(row, [])))
-      setSessionsAnswered(true)
+      // Keep the list polling even if a machine is slow to serve its history.
+      warmInFlight.current = true
+      void Promise.all(Array.from({ length: Math.min(3, missing.length) }, worker)).finally(() => {
+        warmInFlight.current = false
+      })
     } catch (error) {
       if (alive.current) {
         setSummariesError(error?.message ?? 'Your chats could not be reached.')
@@ -298,53 +324,68 @@ export function WebConsoleProvider({
     } finally {
       summaryInFlight.current = false
     }
-  }, [devices, apiFor, pairedMachine])
+  }, [devices, apiFor, pairedMachine, readChatPage])
 
   useEffect(() => {
-    return startPolling(refreshDevices, { interval: 30000, maxDelay: 120000 })
+    return startPolling(refreshDevices, { interval: 30000, maxDelay: 120000 }).stop
   }, [refreshDevices])
 
   useEffect(() => {
     if (!devicesAnswered) return
-    return startPolling(refreshSummaries, { interval: 5000, maxDelay: 30000 })
+    return startPolling(refreshSummaries, { interval: 5000, maxDelay: 30000 }).stop
   }, [devicesAnswered, refreshSummaries])
 
   // The open chat's transcript, folded from the range route on a short timer.
   useEffect(() => {
     let cancelled = false
-    const stops = []
+    const polls = chatPolls.current
     const tick = async (id) => {
       const chat = chatsRef.current[id]
       if (!chat?.executor) return
       try {
-        const page = await apiFor(chat.executor).call(
-          'GET',
-          `/sync/sessions/${encodeURIComponent(id)}/events?from=${cursors.current.get(id) ?? 0}`,
-          null,
-          { timeoutMs: 20000 },
-        )
-        if (cancelled || !alive.current) return
-        setChatLoads((current) => (current[id] === 'ready' ? current : { ...current, [id]: 'ready' }))
-        const events = Array.isArray(page?.events) ? page.events : []
-        if (!events.length) return
-        const latest = chatsRef.current[id] ?? chat
-        const folded = foldEvents({ ...latest, timeline: [...latest.timeline] }, events)
-        cursors.current.set(id, advanceCursor(cursors.current.get(id) ?? 0, page))
-        setChats((current) => ({ ...current, [id]: folded }))
-        if (folded.title) {
-          setSessions((current) =>
-            current.map((session) => (session.id === id ? { ...session, title: folded.title } : session)),
-          )
+        let cursor = cursors.current.get(id) ?? -1
+        // Drain a backlog without making it wait a full poll per page.
+        // Publish each page before asking for the next so a slow continuation
+        // cannot keep the pane on its loading screen or discard earlier pages.
+        for (let n = 0; n < 8; n++) {
+          const page = await readChatPage(chat.executor, id, cursor + 1)
+          if (cancelled || !alive.current || !polls.has(id)) return
+          const events = Array.isArray(page?.events) ? page.events : []
+          const next = advanceCursor(cursor, page)
+          if (events.length) {
+            const snapshot = !pairedMachine && cursor < 0
+              ? events.findLast((event) => event?.type === 'session.created' || event?.type === 'session.updated')?.session
+              : null
+            setChats((current) => {
+              const existing = current[id]
+              if (!existing || existing.executor !== chat.executor) return current
+              const latest = snapshot && !existing.harness ? { ...existing, harness: snapshot.harness } : existing
+              return { ...current, [id]: foldEvents({ ...latest, timeline: [...latest.timeline] }, events) }
+            })
+            const title = events.findLast((event) => event?.type === 'session.updated' && event.session?.title)?.session.title
+            const first = !title && events.find((event) => event?.type === 'message.added' && event.message?.role === 'user'
+              && typeof event.message.text === 'string' && event.message.text.trim())?.message.text
+            if (title || first) {
+              setSessions((current) => current.map((session) =>
+                session.id === id && (title || !session.title) ? { ...session, title: title || titleFrom(first) } : session,
+              ))
+            }
+          }
+          setChatLoads((current) => (current[id] === 'ready' ? current : { ...current, [id]: 'ready' }))
+          if (next <= cursor) break
+          cursor = next
+          cursors.current.set(id, cursor)
+          if (!(cursor + 1 < page.head)) break
         }
       } catch (error) {
-        if (!cancelled && alive.current) {
+        if (!cancelled && alive.current && polls.has(id)) {
           setChatLoads((current) => (current[id] === 'ready' ? current : { ...current, [id]: 'error' }))
         }
         throw error
       }
     }
     for (const id of watched) {
-      stops.push(startPolling(() => tick(id), pairedMachine ? { interval: 2500 } : undefined))
+      polls.set(id, startPolling(() => tick(id)))
       // Load pending decisions once when opening a chat in Account mode.
       if (!pairedMachine) {
         const chat = chatsRef.current[id]
@@ -363,9 +404,18 @@ export function WebConsoleProvider({
     }
     return () => {
       cancelled = true
-      for (const stop of stops) stop()
+      for (const { stop } of polls.values()) stop()
+      polls.clear()
     }
-  }, [watched, apiFor, pairedMachine])
+  }, [watched, apiFor, pairedMachine, readChatPage])
+
+  const refreshChat = useCallback(async (id) => {
+    const poll = chatPolls.current.get(id)
+    if (!poll) throw new Error('This chat is not connected.')
+    await poll.refresh()
+  }, [])
+
+  const catchUpChat = useCallback((id) => chatPolls.current.get(id)?.nudge(), [])
 
   // ---- capabilities & per-machine resources ----
 
@@ -606,48 +656,57 @@ export function WebConsoleProvider({
           }
         })
       })
+      void delivery.then(() => catchUpChat(session.id), () => {})
       if (returnDelivery) return { id: session.id, delivery }
       delivery.catch(() => {})
       return session.id
     },
-    [apiFor, ensureChat, pairedMachine],
+    [apiFor, catchUpChat, ensureChat, pairedMachine],
   )
 
   const sendPrompt = useCallback(
-    (chatId, text, mentioned = [], attachments = []) => {
+    async (chatId, text, mentioned = [], attachments = []) => {
       const executor = executorOf(chatId)
-      return apiFor(executor).prompt(chatId, text, mentioned, attachments)
+      const reply = await apiFor(executor).prompt(chatId, text, mentioned, attachments)
+      catchUpChat(chatId)
+      return reply
     },
-    [apiFor, executorOf],
+    [apiFor, catchUpChat, executorOf],
   )
 
   const updateChatSettings = useCallback(
-    (chatId, settings) => {
+    async (chatId, settings) => {
       const executor = executorOf(chatId)
-      return apiFor(executor).updateSettings(chatId, settings)
+      const reply = await apiFor(executor).updateSettings(chatId, settings)
+      catchUpChat(chatId)
+      return reply
     },
-    [apiFor, executorOf],
+    [apiFor, catchUpChat, executorOf],
   )
 
   const answerDecision = useCallback(
-    (decisionId, choice) => {
+    async (decisionId, choice) => {
       const chat = Object.values(chatsRef.current).find(
         (row) =>
           row.pendingDecisionId === decisionId ||
           row.timeline.some((item) => item.kind === 'decision' && item.id === decisionId),
       )
       if (!chat?.executor) return Promise.reject(new Error('That decision is not in a reachable chat.'))
-      return apiFor(chat.executor).answer(decisionId, choice)
+      const reply = await apiFor(chat.executor).answer(decisionId, choice)
+      catchUpChat(chat.id)
+      return reply
     },
-    [apiFor],
+    [apiFor, catchUpChat],
   )
 
   const chatAction = useCallback(
-    (chatId, run) => {
+    async (chatId, run) => {
       const executor = executorOf(chatId)
-      return run(apiFor(executor))
+      const reply = await run(apiFor(executor))
+      catchUpChat(chatId)
+      return reply
     },
-    [apiFor, executorOf],
+    [apiFor, catchUpChat, executorOf],
   )
 
   const stopChat = useCallback((chatId) => chatAction(chatId, (client) => client.stop(chatId)), [chatAction])
@@ -793,7 +852,7 @@ export function WebConsoleProvider({
         if (choice === 'delete') {
           for (const { session } of [...team].reverse()) {
             try {
-              await chatAction(session.id, (client) => client.deleteSession(session.id))
+            await apiFor(executorOf(session.id)).deleteSession(session.id)
               gone.add(session.id)
             } catch {
               /* skip if unreachable */
@@ -801,8 +860,11 @@ export function WebConsoleProvider({
           }
         }
       }
-      await chatAction(id, (client) => client.deleteSession(id))
+      await apiFor(executorOf(id)).deleteSession(id)
       for (const one of gone) {
+        chatPolls.current.get(one)?.stop()
+        chatPolls.current.delete(one)
+        chatPages.drop(executorOf(one), one)
         applyArchived(one, false)
         hydrated.current.delete(one)
         cursors.current.delete(one)
@@ -814,7 +876,7 @@ export function WebConsoleProvider({
         return next
       })
     },
-    [pairedMachine, askTeam, chatAction, applyArchived],
+    [pairedMachine, askTeam, apiFor, chatPages, executorOf, applyArchived],
   )
 
   // ---- models & endpoints ----
@@ -1260,6 +1322,7 @@ export function WebConsoleProvider({
       steerMessage,
       resumeQueue,
       resumeChat,
+      refreshChat,
       createMachine: UNAVAILABLE,
       removeMachine: UNAVAILABLE,
       installHarness,
@@ -1364,6 +1427,7 @@ export function WebConsoleProvider({
       steerMessage,
       resumeQueue,
       resumeChat,
+      refreshChat,
       installHarness,
       signIn,
       feedSignIn,

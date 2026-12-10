@@ -46,9 +46,6 @@ export function resolveWebBootState({
   capabilities = null,
   machineLoading = false,
   machineError = null,
-  sessionsAnswered = false,
-  summariesError = null,
-  projectsAnswered = false,
   connection = null,
   slow = false,
 } = {}) {
@@ -139,16 +136,9 @@ export function resolveWebBootState({
     ? !machineLoading &&
       (Boolean(capabilities) || (!deviceScoped && Boolean(machineError)))
     : devicesAnswered
-  const projectsSettled =
-    !machineId || (!deviceScoped && Boolean(machineError))
-      ? devicesAnswered
-      : projectsAnswered
-  // Once the machine probe has settled, a failed chat-summary poll does not
-  // hold the loading screen while background polling retries.
-  const chatsSettled =
-    sessionsAnswered || (machineSettled && Boolean(summariesError))
-
-  if (devicesAnswered && machineSettled && projectsSettled && chatsSettled) {
+  // The sidebar and composer already represent loading separately. A slow
+  // history or projects request should not block the rest of the workspace.
+  if (devicesAnswered && machineSettled) {
     return {
       screen: false,
       ready: true,

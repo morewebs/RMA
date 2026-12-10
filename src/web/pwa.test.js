@@ -217,7 +217,7 @@ test('PWA manifest, service worker, web.html, CSS, and WebPushSection satisfy co
   assert.match(sw, /addEventListener\('activate'/)
   assert.match(sw, /addEventListener\('push'/)
   assert.match(sw, /addEventListener\('notificationclick'/)
-  assert.doesNotMatch(sw, /caches\.open/)
+  assert.match(sw, /addEventListener\('fetch'/)
 
   const html = read('web.html')
   assert.match(html, /viewport-fit=cover/)
