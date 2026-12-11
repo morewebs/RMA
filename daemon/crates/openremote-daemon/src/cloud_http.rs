@@ -584,6 +584,7 @@ const FORWARDED: &[&str] = &[
     "/sessions/{id}/resume",
     "/sessions/{id}/title",
     "/sessions/{id}/workspace",
+    "/sessions/{id}/app",
     "/decisions/{id}/answer",
 ];
 

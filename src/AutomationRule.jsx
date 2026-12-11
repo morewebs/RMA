@@ -66,12 +66,12 @@ export default function AutomationRule({
         <div className="am-actions">
           {control === 'stop' ? (
             <button type="button" className="am-button am-run" title={`Stop "${stopName}"`} disabled={busyId != null} onClick={onStop}>
-              <Stop size={13} weight="fill" aria-hidden="true" />{pending ? 'Working…' : 'Stop'}
+              <Stop size={16} weight="fill" aria-hidden="true" />{pending ? 'Working…' : 'Stop'}
             </button>
           ) : (
             <button type="button" className="am-button am-run" title={ruleCannotRunTitle(blocked)}
               disabled={blocked !== null || busyId != null} onClick={onRun}>
-              <Play size={13} weight="fill" aria-hidden="true" />{pending ? 'Working…' : 'Run now'}
+              <Play size={16} weight="fill" aria-hidden="true" />{pending ? 'Working…' : 'Run now'}
             </button>
           )}
         </div>
@@ -120,11 +120,11 @@ export default function AutomationRule({
             )}
             <AutomationRunHistory runs={rule.runs} onOpenChat={onOpenChat} sessionIds={sessionIds} />
             <div className="am-detail-actions">
-              <button type="button" className="am-button" disabled={pending} onClick={onEdit}><PencilSimple size={14} aria-hidden="true" /> Edit rule</button>
+              <button type="button" className="am-button" disabled={pending} onClick={onEdit}><PencilSimple size={16} aria-hidden="true" /> Edit rule</button>
               <button type="button" className="am-button" disabled={busyId != null} onClick={onEnable}>{rule.enabled ? 'Pause rule' : 'Enable rule'}</button>
               {sessionIds.has(rule.last_chat) && (
                 <button type="button" className="am-button" onClick={() => onOpenChat?.(rule.last_chat)}>
-                  Last chat <ArrowUpRight size={14} aria-hidden="true" />
+                  Last chat <ArrowUpRight size={16} aria-hidden="true" />
                 </button>
               )}
               {rowIsArmed(armed, rule.id) ? (

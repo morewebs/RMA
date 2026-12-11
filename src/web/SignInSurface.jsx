@@ -24,6 +24,7 @@ import {
 } from './cloud.js'
 import { machineLine, machinesOf, pickRefusal } from './devices.js'
 import { browserDeviceName, loadPeer } from './peer.js'
+import { preloadWebShell } from './LazyWebShell.jsx'
 import LoadingStatus from './LoadingStatus.jsx'
 import { accountFetch } from './account-session.js'
 import TeamsView, { useTeams } from '../TeamsView.jsx'
@@ -101,7 +102,9 @@ export default function SignInSurface({ onLinked, onSignOut, embeddedAccount, op
         return
       }
       const payload = await response.json().catch(() => null)
-      setMachines(machinesOf(payload))
+      const machines = machinesOf(payload)
+      if (peer && machines.some((machine) => machine.online)) preloadWebShell()
+      setMachines(machines)
       setAccount(payload?.account ?? null)
       setLinking(Boolean(peer))
       setStep('devices')

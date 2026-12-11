@@ -41,6 +41,10 @@
     transition: transform var(--motion-view) var(--motion-out);
   }
 
+  html:not([data-reduce-motion]) .sb-projects-head > :is(.sb-section-add, .sb-project-organize) {
+    transition: opacity 0.12s ease;
+  }
+
   html:not([data-reduce-motion]) .project-chat-list[data-project-reveal] {
     animation: sb-project-reveal var(--motion-view) var(--motion-out);
   }
@@ -186,8 +190,8 @@
 
 .side-tile svg {
   flex: none;
-  width: var(--icon-ui);
-  height: var(--icon-ui);
+  width: var(--icon-action);
+  height: var(--icon-action);
   color: var(--text-2);
 }
 
@@ -244,11 +248,6 @@
 .sb-tool-tile:hover,
 .sb-tool-tile.on {
   color: var(--text-1);
-}
-
-.sb-tool-tile svg {
-  width: 15px;
-  height: 15px;
 }
 
 /* Keep the gap inside the reveal so it closes with the Machines row. */
@@ -488,6 +487,15 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sb-list {
   margin-left: 0;
 }
 
+@media (any-hover: hover) {
+  /* Keep the action slots in the header so revealing them never moves it. */
+  .sb-projects-head:not(:hover, :has(> button:is(:focus-visible, [aria-expanded='true'])))
+    > :is(.sb-section-add, .sb-project-organize) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
 :is(.sb-section-add, .sb-project-organize, .sb-project-new, .sb-project-more, .chat-more) {
   display: grid;
   place-items: center;
@@ -521,6 +529,33 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sb-list {
 .sb-chats-title {
   margin-top: var(--sb-chats-section-gap, 4px);
   margin-bottom: var(--sb-chat-gap, 0px);
+  padding-left: 0;
+}
+
+.sb-chats-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--sb-action-size);
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--sb-row-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.sb-chats-toggle:not([aria-disabled='true']):hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.sb-chats-toggle:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .sb-pinned {
@@ -643,7 +678,9 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sb-list {
     --sb-action-size: 32px;
     --sb-action-icon-size: 20px;
   }
+}
 
+@media (any-hover: none) {
   .sidebar .sb-project-new,
   .sidebar .sb-project-more {
     opacity: 1;
@@ -928,7 +965,7 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
 }
 
 .sb-foot {
-  --sb-foot-icon-size: var(--icon-ui);
+  --sb-foot-icon-size: var(--icon-navigation);
   --sb-foot-target: var(--control-standard);
   flex: none;
   padding: var(--space-1) var(--rail-inset);
@@ -996,8 +1033,8 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
 }
 
 .sb-foot-shortcut[data-labeled] .sb-foot-icon > svg {
-  width: var(--icon-ui);
-  height: var(--icon-ui);
+  width: var(--icon-action);
+  height: var(--icon-action);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1246,34 +1283,34 @@ of the list rather than as a banner that arrived from somewhere else. */
   background: rgba(0, 0, 0, 0.22);
 }
 
-@media (max-width: 639px) {
-  .sidebar {
-    position: fixed;
-    top: 36px;
-    bottom: 0;
-    left: 0;
-    z-index: 30;
-    width: 264px;
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
-    transition:
-      transform 0.34s cubic-bezier(0.25, 0.46, 0.45, 0.94),
-      visibility 0.34s;
-  }
+/* The shell keeps this layout in sync with the sidebar state. A transient
+   viewport during minimize must not switch the rail to an overlay. */
+:where(.app-frame.is-narrow) .sidebar {
+  position: fixed;
+  top: 36px;
+  bottom: 0;
+  left: 0;
+  z-index: 30;
+  width: 264px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  transition:
+    transform 0.34s cubic-bezier(0.25, 0.46, 0.45, 0.94),
+    visibility 0.34s;
+}
 
-  .sidebar.collapsed {
-    transform: translateX(-100%);
-    margin-left: 0;
-    margin-right: 0;
-    width: 264px;
-  }
+:where(.app-frame.is-narrow) .sidebar.collapsed {
+  transform: translateX(-100%);
+  margin-left: 0;
+  margin-right: 0;
+  width: 264px;
+}
 
-  .sb-backdrop {
-    display: block;
-    position: fixed;
-    inset: 36px 0 0 0;
-    z-index: 25;
-    background: rgba(0, 0, 0, 0.45);
-  }
+:where(.app-frame.is-narrow) .sb-backdrop {
+  display: block;
+  position: fixed;
+  inset: 36px 0 0 0;
+  z-index: 25;
+  background: rgba(0, 0, 0, 0.45);
 }
 
 /* the Machines nav tile - a chat-row in shape, a view switch in kind */

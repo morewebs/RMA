@@ -2,7 +2,7 @@
 
 Zero-dependency JavaScript and TypeScript client for the local RMA daemon HTTP and Server-Sent Events API.
 
-Licensed under `AGPL-3.0-only`.
+Licensed under `Apache-2.0`.
 
 ## Quickstart
 

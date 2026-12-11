@@ -56,7 +56,7 @@ export default function InfoBadge({ onAbout }) {
           title="About RMA"
           aria-label="About RMA"
         >
-          <Info size={14} weight="duotone" />
+          <Info size={16} aria-hidden="true" />
         </button>
       )}
       {confirming && s.available && (

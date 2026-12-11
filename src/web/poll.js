@@ -2,13 +2,13 @@
 //
 // Over the link there is no stream: the console asks a machine for a range of a
 // chat's log and asks again later. That makes the schedule a rule worth
-// pinning: one poll at a time, faster while a send is waiting, backing off on
+// pinning: one poll at a time, catching up after a write, backing off on
 // failure, paused when the tab is hidden, and one immediate catch-up when it
 // comes back.
 
 /// How long between polls while a chat is open and the tab visible. The daemon
 /// keeps no push channel here, so this is the freshness a person gets.
-export const POLL_MS = 1500
+export const POLL_MS = 1000
 
 /// The longest wait between attempts after failures: long enough to stop
 /// hammering a machine that is asleep, short enough that a recovered link is
@@ -43,27 +43,54 @@ export function startPolling(task, {
   setTimeout: later = globalThis.setTimeout, clearTimeout: cancel = globalThis.clearTimeout,
 } = {}) {
   let stopped = false
-  let inFlight = false
+  let inFlight = null
   let timer = null
   let failures = 0
+  let catchUp = false
   const visible = () => page?.visibilityState !== 'hidden'
-  const tick = async () => {
-    if (stopped || inFlight || !visible()) return
-    inFlight = true
-    try { await task(); failures = 0 } catch { failures++ } finally {
-      inFlight = false
-      if (!stopped && visible()) timer = later(tick, Math.min(interval * 2 ** Math.min(failures, 8), maxDelay))
-    }
+  const refresh = () => {
+    if (inFlight) return inFlight
+    if (stopped || !visible()) return Promise.resolve()
+    cancel(timer)
+    timer = null
+    catchUp = false
+    let result
+    try { result = task() } catch (error) { result = Promise.reject(error) }
+    inFlight = (async () => {
+      try {
+        await result
+        failures = 0
+      } catch (error) {
+        failures++
+        throw error
+      } finally {
+        inFlight = null
+        if (!stopped && visible()) {
+          if (catchUp && failures === 0) tick()
+          else timer = later(tick, Math.min(interval * 2 ** Math.min(failures, 8), maxDelay))
+        }
+      }
+    })()
+    return inFlight
+  }
+  const tick = () => { void refresh().catch(() => {}) }
+  // A range already in flight may have been read before the write. Unlike a
+  // manual refresh, joining it is not enough; request one follow-up read.
+  const nudge = () => {
+    if (stopped || !visible()) return
+    if (inFlight) catchUp = true
+    else tick()
   }
   const visibility = () => {
     cancel(timer)
-    if (visible()) void tick()
+    if (visible()) tick()
   }
   page?.addEventListener('visibilitychange', visibility)
-  void tick()
-  return () => {
+  tick()
+  const stop = () => {
     stopped = true
     cancel(timer)
     page?.removeEventListener('visibilitychange', visibility)
   }
+  return { stop, refresh, nudge }
 }

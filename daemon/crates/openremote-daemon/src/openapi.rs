@@ -29,7 +29,8 @@ pub fn spec_json() -> Value {
             "version": env!("CARGO_PKG_VERSION"),
             "summary": "Local loopback HTTP and SSE API for supervising AI coding Apps, machines, bots, and guest pairing.",
             "license": {
-                "name": "AGPL-3.0-only"
+                "name": "Apache License 2.0",
+                "identifier": env!("CARGO_PKG_LICENSE")
             }
         },
         "servers": [
@@ -106,7 +107,8 @@ fn core_schemas() -> Value {
                     "type": "array",
                     "items": { "$ref": "#/components/schemas/Harness" }
                 },
-                "commands_rev": { "type": "integer", "minimum": 0 }
+                "commands_rev": { "type": "integer", "minimum": 0 },
+                "chat_app_switch": { "type": "boolean" }
             }
         },
         "Harness": {
@@ -660,6 +662,29 @@ fn session_paths() -> Value {
                 "summary": "Change model, effort, fast mode, or permission mode on a chat",
                 "responses": {
                     "200": json_response("Updated chat", ref_schema("Session"))
+                }
+            }
+        },
+        "/sessions/{id}/app": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "post": {
+                "operationId": "switchSessionApp",
+                "summary": "Switch the App in the same chat between turns",
+                "requestBody": {
+                    "required": true,
+                    "content": { "application/json": { "schema": {
+                        "type": "object",
+                        "required": ["request_id", "expected_harness", "harness"],
+                        "properties": {
+                            "request_id": { "type": "string" },
+                            "expected_harness": { "type": "string", "description": "The chat's current App ID" },
+                            "harness": { "type": "string", "description": "The new App ID" }
+                        }
+                    } } }
+                },
+                "responses": {
+                    "200": json_response("Switch recorded; the receipt result contains the same chat with the new App", ref_schema("Receipt")),
+                    "409": { "description": "The chat or App is not ready to switch" }
                 }
             }
         },
@@ -1286,7 +1311,8 @@ mod tests {
     fn spec_is_valid_openapi_3_1_0_with_required_paths_and_resolvable_refs() {
         let doc = spec_json();
         assert_eq!(doc["openapi"], "3.1.0");
-        assert_eq!(doc["info"]["license"]["name"], "AGPL-3.0-only");
+        assert_eq!(doc["info"]["license"]["name"], "Apache License 2.0");
+        assert_eq!(doc["info"]["license"]["identifier"], "Apache-2.0");
         assert_eq!(
             doc["components"]["securitySchemes"]["bearerAuth"]["scheme"],
             "bearer"

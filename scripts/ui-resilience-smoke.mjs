@@ -268,6 +268,91 @@ try {
     catch (error) { console.error('FAIL', label, error.message); process.exitCode = 1 }
   }
 
+  await check('desktop sidebar stays put on window restore', async () => {
+    const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', {
+      width, height, deviceScaleFactor: 1, mobile: false,
+    })
+    const sidebar = "document.querySelector('.sidebar')"
+    try {
+      await resize(1280, 800)
+      await navigate('/', '#new')
+      await wait(workspace)
+      for (const { width, height, open } of [
+        { width: 1280, height: 800, open: true },
+        { width: 1024, height: 640, open: false },
+      ]) {
+        await resize(width, height)
+        if (!open) {
+          await evalPage(`document.querySelector('.tb-toggle[title^="Collapse sidebar"]').click()`)
+          await wait(`getComputedStyle(${sidebar}).visibility === 'hidden'`)
+        }
+        const left = await evalPage(`${sidebar}.getBoundingClientRect().left`)
+        // Model the transient viewport reported by a minimized webview.
+        await resize(1, 1)
+        await wait('innerWidth === 1 && innerHeight === 1')
+        await sleep(400)
+        assert.equal(await evalPage(`getComputedStyle(${sidebar}).position`), 'relative',
+          'the docked rail must not become a compact overlay while minimized')
+        await resize(width, height)
+        await wait(`innerWidth === ${width} && innerHeight === ${height}`)
+        const restored = await evalPage(`(async () => {
+          const el = ${sidebar}
+          const frames = []
+          for (let i = 0; i < 4; i++) {
+            await new Promise(requestAnimationFrame)
+            frames.push({ left: el.getBoundingClientRect().left, collapsed: el.classList.contains('collapsed'), motion: el.getAnimations().length })
+          }
+          return frames
+        })()`)
+        assert.deepEqual(restored, Array.from({ length: 4 }, () => ({ left, collapsed: !open, motion: 0 })),
+          `restoring a ${open ? 'docked' : 'collapsed'} sidebar at ${width}px must preserve its position and state`)
+      }
+    } finally {
+      await send('Emulation.clearDeviceMetricsOverride')
+    }
+  })
+
+  await check('navigation icons stay legible and the phone composer has one options control', async () => {
+    const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', {
+      width, height, deviceScaleFactor: 1, mobile: false,
+    })
+    try {
+      await resize(1280, 800)
+      await navigate('/', '#new')
+      await wait(visible('.sb-tool-tile'))
+      assert.deepEqual(await evalPage(`[
+        ...document.querySelectorAll('.sb-tool-tile > svg, .sb-foot-tools .sb-foot-icon > svg'),
+      ].map(icon => parseFloat(getComputedStyle(icon).width))`), [18, 18, 20, 20, 20, 20])
+
+      await evalPage("document.querySelector('.sb-tool-tile[aria-haspopup=menu]').click()")
+      await wait(visible('.ctx-menu .ctx-icon > svg'))
+      const menuIcons = await evalPage(`[...document.querySelectorAll('.ctx-menu .ctx-icon > svg')]
+        .map(icon => parseFloat(getComputedStyle(icon).width))`)
+      assert.ok(menuIcons.every(width => width === 18), 'Tool menu icons share the action size')
+
+      const options = "document.querySelector('.nc-mobile-options')"
+      const toolbarPositions = `[...document.querySelectorAll('.nc-foot :is(.ca-attach, .nc-mobile-options, .nc-send)')]
+        .map(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round) })`
+      for (const height of [620, 490]) {
+        await resize(390, height)
+        await navigate('/', '#new')
+        await wait(visible('.nc-mobile-options'))
+        assert.equal(await evalPage(`document.querySelectorAll('.nc-foot button[aria-label="Chat options"]').length`), 1)
+        assert.equal(await evalPage(`${options}.offsetHeight`), 44)
+        const toolbar = await evalPage(toolbarPositions)
+        await evalPage(`${options}.click()`)
+        await wait(visible('.nc-foot [data-picker=model]'))
+        assert.equal(await evalPage(`${options}.getAttribute('aria-expanded')`), 'true')
+        assert.deepEqual(await evalPage(toolbarPositions), toolbar, 'Opening options must not move the toolbar')
+        await evalPage(`${options}.click()`)
+        await wait(`!document.querySelector('.newchat').hasAttribute('data-options-open')`)
+        assert.deepEqual(await evalPage(toolbarPositions), toolbar, 'Closing options must not move the toolbar')
+      }
+    } finally {
+      await send('Emulation.clearDeviceMetricsOverride')
+    }
+  })
+
   for (const path of ['/', '/web.html']) {
     await check(`${path}: missing entry bundle leaves a working reload link`, async () => {
       bundleUnavailable = true
@@ -310,6 +395,108 @@ try {
   })
   const resetPreview = (scenario) => fetch(`${origin}/__fixture/__preview/reset`, {
     method: 'POST', body: JSON.stringify({ scenario }),
+  })
+  await check('sidebar reveals project actions and remembers the Chats fold', async () => {
+    const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', {
+      width, height, deviceScaleFactor: 1, mobile: false,
+    })
+    const moveMouse = (x, y) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+    const activate = async (key, code, windowsVirtualKeyCode) => {
+      for (const type of ['keyDown', 'keyUp']) {
+        await send('Input.dispatchKeyEvent', { key, code, windowsVirtualKeyCode, type })
+      }
+    }
+    const query = (selector) => `document.querySelector(${JSON.stringify(selector)})`
+    const header = query('.sb-projects-head')
+    const organize = query('.sb-project-organize')
+    const add = query('.sb-projects-head .sb-section-add')
+    const rowAction = query('.project .sb-project-new')
+    const toggle = query('.sb-chats-toggle')
+    const chats = `document.getElementById(${toggle}.getAttribute('aria-controls'))`
+    const opacity = (node, value) => `getComputedStyle(${node}).opacity === '${value}'`
+    const anchor = `JSON.stringify(${header}.getBoundingClientRect())`
+    await resize(1100, 800)
+    await navigate('/', '#new')
+    const prefs = await evalPage("localStorage.getItem('openremote-prefs')")
+    try {
+      await resetPreview('default')
+      const created = await fetch(`${origin}/__fixture/sessions`, {
+        method: 'POST', body: JSON.stringify({ harness: 'codex', workspace: '/preview/unfiled' }),
+      })
+      assert.ok(created.ok, 'create a fixture chat outside projects')
+      const { id } = await created.json()
+      const renamed = await fetch(`${origin}/__fixture/sessions/${id}/title`, {
+        method: 'POST', body: JSON.stringify({ title: 'Unfiled smoke chat' }),
+      })
+      assert.ok(renamed.ok, 'name the fixture chat for search')
+      const flatRow = query(`[data-chat-row="${id}"]`)
+
+      await evalPage(`localStorage.setItem('openremote-prefs', JSON.stringify({
+        ...JSON.parse(localStorage.getItem('openremote-prefs') || '{}'), sidebar_search: 'inline',
+      }))`)
+      await navigate('/', '#new')
+      await wait(`${flatRow} && ${toggle}.getAttribute('aria-expanded') === 'true'`, 'Chats initially shows the unfiled fixture')
+
+      for (const [width, height] of [[1100, 800], [800, 365]]) {
+        await resize(width, height)
+        await evalPage(`document.documentElement.dataset.density = '${height < 400 ? 'compact' : 'comfortable'}'`)
+        await moveMouse(width - 10, 100)
+        await evalPage(`${header}.scrollIntoView({ block: 'nearest' })`)
+        await wait(`${opacity(organize, 0)} && ${opacity(add, 0)} && ${opacity(rowAction, 0)}`)
+        const before = await evalPage(anchor)
+        const { x, y, height: barHeight } = JSON.parse(before)
+        await moveMouse(x + 10, y + barHeight / 2)
+        assert.equal(await evalPage(anchor), before, 'header stays anchored as hover begins')
+        await wait(`${opacity(organize, 1)} && ${opacity(add, 1)}`)
+        assert.equal(await evalPage(anchor), before, 'header stays anchored after the reveal')
+        assert.equal(await evalPage(opacity(rowAction, 0)), true, 'hovering the section does not reveal other rows')
+        const row = await evalPage(`${query('.project-head')}.getBoundingClientRect().toJSON()`)
+        await moveMouse(row.x + 10, row.y + row.height / 2)
+        await wait(`${opacity(rowAction, 1)} && ${opacity(organize, 0)}`)
+      }
+
+      await moveMouse(790, 100)
+      await activate('Tab', 'Tab', 9)
+      await evalPage(`${organize}.focus()`)
+      await wait(opacity(organize, 1))
+      await evalPage(`${organize}.click()`)
+      await wait(`${organize}.getAttribute('aria-expanded') === 'true' && ${opacity(organize, 1)}`)
+      await activate('Escape', 'Escape', 27)
+
+      await evalPage(`${toggle}.focus()`)
+      await activate(' ', 'Space', 32)
+      await wait(`${toggle}.getAttribute('aria-expanded') === 'false' && ${chats}.hidden && !${flatRow}`, 'Space folds Chats')
+      assert.equal(await evalPage(`document.activeElement === ${toggle}`), true)
+      assert.equal(await evalPage(visible('.project-head')), true, 'projects are not part of the fold')
+
+      await navigate('/', '#new')
+      await wait(`${toggle}?.getAttribute('aria-expanded') === 'false'`)
+      const search = query('.side-tile.search input')
+      await evalPage(`${search}.focus()`)
+      await send('Input.insertText', { text: 'Unfiled smoke chat' })
+      await wait(`${flatRow} && ${toggle}.getAttribute('aria-expanded') === 'true'`, 'Search finds the chat while Chats is folded')
+      await evalPage(`document.querySelector('.search-clear').click()`)
+      await wait(`!${flatRow} && ${toggle}.getAttribute('aria-expanded') === 'false'`)
+      await evalPage(`${toggle}.focus()`)
+      await activate(' ', 'Space', 32)
+      await wait(`${flatRow} && ${toggle}.getAttribute('aria-expanded') === 'true'`, 'Space unfolds Chats')
+
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+      assert.equal(await evalPage(`getComputedStyle(${organize}).transitionDuration`), '0s')
+      assert.equal(await evalPage(`getComputedStyle(${toggle}.firstElementChild).transitionDuration`), '0s')
+
+      await send('Emulation.setTouchEmulationEnabled', { enabled: true })
+      await moveMouse(790, 100)
+      await wait(`matchMedia('(any-hover: none)').matches && ${opacity(organize, 1)} && ${opacity(add, 1)} && ${opacity(rowAction, 1)}`)
+    } finally {
+      await evalPage(`localStorage.removeItem('openremote-collapsed-chats')
+        if (${JSON.stringify(prefs)} === null) localStorage.removeItem('openremote-prefs')
+        else localStorage.setItem('openremote-prefs', ${JSON.stringify(prefs)})`)
+      await send('Emulation.setTouchEmulationEnabled', { enabled: false })
+      await send('Emulation.setEmulatedMedia', { features: [] })
+      await send('Emulation.clearDeviceMetricsOverride')
+      await resetPreview('default')
+    }
   })
   await check('sidebar opens app-wide search by default and remembers the inline opt-out', async () => {
     await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 850, deviceScaleFactor: 1, mobile: false })

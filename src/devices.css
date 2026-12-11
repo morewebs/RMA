@@ -222,6 +222,11 @@
   cursor: default;
 }
 
+.dv-modal-close > svg {
+  width: var(--icon-action);
+  height: var(--icon-action);
+}
+
 .dv-modal-close:hover {
   background: var(--bg-hover);
   color: var(--text-1);

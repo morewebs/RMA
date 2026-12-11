@@ -37,5 +37,5 @@ test('the surfaces a person meets say App', () => {
   assert.match(source('AgentsSection.jsx'), />Apps workers may use</)
   assert.doesNotMatch(source('AgentsSection.jsx'), /any harness installed|>Harnesses/)
   assert.equal(HARNESS_STOP_NAME, "Stop one app's chats")
-  assert.equal(ACTIONS.find((a) => a.id === 'pick-harness').label, 'App (new chat)')
+  assert.equal(ACTIONS.find((a) => a.id === 'pick-harness').label, 'Choose App')
 })

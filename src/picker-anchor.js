@@ -61,10 +61,10 @@ export function fitTriggerPicker(trigger, size, viewport, { prefer = 'below', al
 }
 
 // In compact composers a keyboard shortcut or a second-level action can
-// have a hidden chip; use the visible Model or Chat options control instead.
+// have a hidden chip; use the visible Chat options control instead.
 export function composerPickerTrigger(box, kind) {
   const chip = box?.querySelector(`[data-picker="${kind}"]`)
   if (chip?.getClientRects().length && !chip.disabled) return chip
-  const compact = box?.querySelector(kind === 'model' ? '.nc-compact-model' : '.nc-compact-options')
+  const compact = box?.querySelector('.nc-compact-options')
   return compact?.getClientRects().length && !compact.disabled ? compact : null
 }

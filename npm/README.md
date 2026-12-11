@@ -58,4 +58,4 @@ Optional safety and toolset flags:
 - `--toolsets core,bots,github` or `--toolsets all`.
 - `--no-autostart`: connect only to an already-running RMA daemon.
 
-AGPL-3.0-only. Harness names and marks belong to their owners; RMA is not affiliated with them.
+Apache-2.0. Harness names and marks belong to their owners; RMA is not affiliated with them.

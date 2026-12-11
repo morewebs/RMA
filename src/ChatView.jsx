@@ -2,7 +2,7 @@ import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowCounterClockwise,
+  ArrowUUpLeft,
   ArrowUpRight,
   Globe,
   ChatCircleText,
@@ -27,7 +27,7 @@ import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from 
 import { HarnessMark } from './brand-marks.jsx'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { pickable } from './harness-manager.js'
-import { appSelection } from './app-selection.js'
+import { appSwitchAvailability } from './app-selection.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import { isCommandRun, shellInner } from './command-card.js'
 import { renderMarkdown } from './markdown.js'
@@ -391,7 +391,7 @@ function WorkStepRow({ item, live, chat }) {
         <button type="button" className="cv-step-line" aria-expanded={open} aria-controls={open ? id : undefined}
           onClick={() => setOpen(!open)} disabled={!item.text}>
           <span className="cv-step-words">{reasoningLabel({ live: thinking, durationMs: item.durationMs })}</span>
-          {item.text && (open ? <CaretDown size={11} aria-hidden="true" /> : <CaretRight size={11} aria-hidden="true" />)}
+          {item.text && (open ? <CaretDown size={13} aria-hidden="true" /> : <CaretRight size={11} aria-hidden="true" />)}
         </button>
         {open && <div id={id} className="cv-step-body"><MarkdownBody text={item.text} live={thinking} className="cv-reasoning-body pv" /></div>}
       </li>
@@ -500,7 +500,7 @@ function OutRow({ raw, fold }) {
       <ToolIo label="Out" raw={raw} />
       {fold && (
         <button type="button" className="cv-fold cv-fold--under" onClick={() => setOpen(false)} aria-expanded>
-          <CaretDown size={11} />
+          <CaretDown size={13} />
           Fold the page text
         </button>
       )}
@@ -687,7 +687,7 @@ const LIVE_SETTINGS = {
 
 export default function ChatView({
   chat, onBack, focused = true, web = false, paired = false, onOpenPlugins = null, composerScope = null,
-  compact = false, onChooseApp = null, onRename = null, searchMessage = null, onSearchMessageRevealed,
+  compact = false, onRename = null, searchMessage = null, onSearchMessageRevealed,
   onPopOut = null, popoutHeader = false, sideChatOpen: controlledSideChatOpen = undefined, onSideChatOpenChange = null,
   popoutActionsRef = null,
 }) {
@@ -698,14 +698,15 @@ export default function ChatView({
   const {
     capabilities,
     capabilitiesFor,
-    projects,
     connection,
     sendPrompt,
     updateChatSettings,
+    switchChatApp,
     answerDecision,
     stopChat,
     interruptChat,
     resumeChat,
+    refreshChat,
     modelsFor,
     endpointsFor,
     endpointModelsFor,
@@ -727,6 +728,8 @@ export default function ChatView({
     apiFor,
   } = useConsole()
   const [headerError, setHeaderError] = useState(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const refreshInFlight = useRef(false)
   // /help and /status open the console's own dialogs; /copy and /export say
   // what they did on the line under the composer.
   const [slashDialog, setSlashDialog] = useState(null)
@@ -734,6 +737,7 @@ export default function ChatView({
   // A synced chat may run on another device: what can be done from here.
   const access = chatAccess(chat, devices, thisDevice, cloud)
   const reachable = access === 'here' || access === 'remote'
+  const canRefresh = reachable && connection.state === 'connected'
   const elsewhere = chat.executor && chat.executor !== thisDevice
   const where = elsewhere ? deviceName(devices, chat.executor) : 'this computer'
   // The chat folder's git branch and worktree label, read from whichever
@@ -874,11 +878,19 @@ export default function ChatView({
     }).catch(() => { if (!cancelled) setAppError(`Could not load Apps on ${where}.`) })
     return () => { cancelled = true }
   }, [elsewhere, chat.executor, reachable, capabilitiesFor, appAttempt, where])
-  const availableApps = ((elsewhere ? appCaps : capabilities)?.harnesses ?? []).filter(pickable)
+  const appsOnExecutor = elsewhere ? appCaps : capabilities
+  const availableApps = (appsOnExecutor?.harnesses ?? []).filter(pickable)
+  const appSwitch = appSwitchAvailability({
+    reachable: canRefresh,
+    supported: appsOnExecutor?.chat_app_switch === true,
+    busy: busy || savingPermission || turnOpen || Boolean(pendingDecision) || questions.length > 0,
+    queued: queue.length > 0,
+  })
   // Only the executor's App row can decide what its driver carries.
   const attachmentHarness = elsewhere ? appCaps?.harnesses?.find((h) => h.id === chat.harness) : localHarness
   const harness = attachmentHarness ?? localHarness
   const permissionWords = attachmentHarness?.permission_modes ?? []
+  const permissionTitle = permissionWords.some((word) => word?.native) ? 'Mode' : 'Permission'
   const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, attachmentHarness?.default_permission)
   const takesImages = takesPictures(attachmentHarness, chat.harness)
@@ -897,7 +909,7 @@ export default function ChatView({
   const live =
     LIVE_SETTINGS[chat.harness]
     ?? (harness?.settings_live
-      ? { model: true, effort: false, fast: false }
+      ? { model: true, effort: chat.harness === 'kilo' && harness.honors?.effort === true, fast: false }
       : { model: false, effort: false, fast: false })
   const canChange = chat.running
     ? live
@@ -1106,6 +1118,9 @@ export default function ChatView({
 
   useEffect(() => {
     let cancelled = false
+    setModels([])
+    setEndpoints([])
+    setEndpointModels([])
     if (!canChange.model && !canChange.effort) {
       setModelsPending(false)
       return
@@ -1406,6 +1421,17 @@ export default function ChatView({
     }
   }
   const headerControl = (action) => control(action, { report: setHeaderError, lockComposer: false })
+  const handleRefresh = async () => {
+    if (!canRefresh || refreshInFlight.current) return
+    refreshInFlight.current = true
+    setRefreshing(true)
+    try {
+      await headerControl(() => refreshChat(chat.id))
+    } finally {
+      refreshInFlight.current = false
+      setRefreshing(false)
+    }
+  }
   const runControl = (action) => control(action, { report: setRunError, lockComposer: false })
   const interruptReply = () => runControl(() => interruptChat(chat.id))
   const endRun = () => runControl(() => stopChat(chat.id))
@@ -1460,7 +1486,7 @@ export default function ChatView({
     focused,
   )
   useShortcut('pick-model', () => canChange.model && modelItems.length ? togglePicker('model')() : false, focused)
-  useShortcut('pick-harness', () => onChooseApp ? togglePicker('harness')() : false, focused)
+  useShortcut('pick-harness', () => togglePicker('harness')(), focused)
   useShortcut(
     'pick-effort',
     () => {
@@ -1645,7 +1671,7 @@ export default function ChatView({
               title={rewindCheck?.allowed ? 'Fork this chat before this prompt and edit it' : rewindCheck?.reason}
               onClick={() => handleEditAndRewind(item)}
             >
-              <ArrowCounterClockwise size={12} aria-hidden="true" />
+              <ArrowUUpLeft size={16} aria-hidden="true" />
               {rewindingId === item.id ? 'Rewinding…' : 'Edit & rewind'}
             </button>
             <button
@@ -1654,7 +1680,7 @@ export default function ChatView({
               title="Ask a /btw side question about this message"
               onClick={() => openSideChat({ anchor: { message_id: item.id, excerpt: item.text ?? '' } })}
             >
-              <ChatCircleText size={12} aria-hidden="true" />
+              <ChatCircleText size={16} aria-hidden="true" />
               Ask /btw
             </button>
           </div>
@@ -1732,6 +1758,7 @@ export default function ChatView({
       app: harnessText,
       device: elsewhere ? where : null,
       openDetails: () => setSlashDialog('status'),
+      refresh: canRefresh && !refreshing ? handleRefresh : null,
       copy: () => headerControl(copyConversation),
       copyClean: () => headerControl(() => copyConversation({ conversationOnly: true })),
       openRevert: canRevert ? () => setRevertModal({ turn: null }) : null,
@@ -1758,6 +1785,9 @@ export default function ChatView({
           onClearError={() => setHeaderError(null)}
           onRename={onRename}
           onDetails={() => setSlashDialog('status')}
+          onRefresh={handleRefresh}
+          canRefresh={canRefresh}
+          refreshing={refreshing}
           onCopy={() => headerControl(copyConversation)}
           onCopyClean={() => headerControl(() => copyConversation({ conversationOnly: true }))}
           onAccount={!paired ? () => setManagingHarnesses(chat.harness) : null}
@@ -1930,36 +1960,41 @@ export default function ChatView({
           />
           <div className={`cv-foot${compactControls ? ' is-compact-composer' : ''}`}>
             {attachInput.button}
-            {compactControls && <button type="button" className="nc-compact-model" onClick={togglePicker('model')} disabled={!canChange.model}
-              title={chat.model ? modelDisplayName(models, chat.model, chat.harness) : 'Model'} aria-label={`Model: ${chat.model ? modelDisplayName(models, chat.model, chat.harness) : 'App default'}`}>
-              <HarnessMark harness={chat.harness} size={16} /><span>{chat.model ? modelDisplayName(models, chat.model, chat.harness) : 'Model'}</span>
+            {compactControls && <button type="button" className="nc-compact-app" data-picker="harness"
+              onClick={togglePicker('harness')} aria-haspopup="listbox"
+              aria-expanded={picker?.kind === 'harness'}
+              title="Switch App in this chat" aria-label={`App: ${harnessText}`}>
+              <HarnessMark harness={chat.harness} size={16} />
+              <span className="nc-control-label">{harnessText}</span>
+              <CaretDown size={13} aria-hidden="true" />
             </button>}
             <div className="nc-pickers">
-              {/* A different App prepares a new chat in this pane. The picker
-                  states that transition before the person chooses. */}
-              <button
+              {/* The App changes, not the chat or its composer. */}
+              {!compactControls && <button
                 type="button"
                 className="nc-meta"
                 onClick={togglePicker('harness')}
-                disabled={!onChooseApp}
                 aria-haspopup="listbox"
                 aria-expanded={picker?.kind === 'harness'}
                 data-picker="harness"
-                title={`App - ${harnessText}`}
+                aria-label={`App: ${harnessText}`}
+                title="Switch App in this chat"
               >
                 <HarnessMark harness={chat.harness} size={16} />
                 {harnessText}
-              </button>
+                <CaretDown size={13} aria-hidden="true" />
+              </button>}
               {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
-                items={elsewhere && !appCaps && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), disabled: app.id !== chat.harness && !onChooseApp }))}
+                items={!appsOnExecutor && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), disabled: app.id !== chat.harness && !appSwitch.allowed }))}
                 groups={null} selectedId={chat.harness} leaving={pickerLeaving} onClose={hidePicker} opener={picker.opener}
-                note={appError ?? 'Choose another App to prepare a new chat with your draft and project.'}
+                note={appError ?? (appsOnExecutor ? appSwitch.note : null)}
                 renderIcon={app => <HarnessMark harness={app.id} size={16} />}
                 onChoose={id => {
+                  if (pickerLeavingRef.current) return
                   if (id === chat.harness) { hidePicker(); return }
-                  const seed = appSelection(chat, availableApps.find(app => app.id === id), { projects, thisDevice })
-                  if (!seed || !onChooseApp) return
-                  onChooseApp({ seed, composerKey })
+                  if (!appSwitch.allowed || !availableApps.some(app => app.id === id)) return
+                  setPicker(null)
+                  void control(() => switchChatApp(chat.id, chat.harness, id))
                 }}
                 footer={appError ? <button type="button" onClick={() => setAppAttempt(n => n + 1)}>Retry</button>
                   : !paired && reachable ? <button type="button" onClick={() => { hidePicker(); setManagingHarnesses(true) }}>Manage apps…</button> : null}
@@ -1979,7 +2014,7 @@ export default function ChatView({
                 >
                   <span className="nc-picker-value">
                     <span className="nc-control-label">{chat.model ? modelDisplayName(models, chat.model, chat.harness) : 'Model'}</span>
-                    <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                    <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
                   </span>
                 </button>
               ) : (
@@ -2037,7 +2072,7 @@ export default function ChatView({
                         <Lightning size={12} weight="fill" className="nc-effort-chip-fast" aria-hidden="true" />
                       )}
                       <EffortLabel text={effortLabel(chat.effort)} />
-                      <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                      <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
                     </span>
                   </button>
                   {(picker?.kind === 'effort' || effortLeaving) && (
@@ -2112,9 +2147,9 @@ export default function ChatView({
               )}
             </div>
             {compactControls && <ComposerOptions items={[
-              { label: `App: ${harnessText}`, disabled: !onChooseApp, onSelect: togglePicker('harness') },
+              { label: `Model: ${chat.model ? modelDisplayName(models, chat.model, chat.harness) : 'App default'}`, disabled: !canChange.model, onSelect: togglePicker('model') },
               ...(canChange.effort && efforts.length ? [{ label: `Effort: ${chat.effort ? effortLabel(chat.effort) : 'App default'}`, onSelect: toggleEffort }] : []),
-              ...(permissionItems.length ? [{ label: `Permission: ${permissionLabel}`, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
+              ...(permissionItems.length ? [{ label: `${permissionTitle}: ${permissionLabel}`, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
               ...(canSwitchEndpoint ? [{ label: 'Model provider', onSelect: togglePicker('endpoint') }] : []),
             ]} />}
             <div className="nc-send-group">
@@ -2140,19 +2175,19 @@ export default function ChatView({
                   onClick={togglePicker('permission')}
                   aria-haspopup="listbox"
                   aria-expanded={picker?.kind === 'permission'}
-                  aria-label={`Permission: ${permissionLabel}`}
+                  aria-label={`${permissionTitle}: ${permissionLabel}`}
                   data-picker="permission"
-                  title={hintPermission('Permission for the next prompt')}
+                  title={hintPermission(`${permissionTitle} for the next prompt`)}
                 >
                   <span className="nc-picker-value">
                     <span className="nc-control-label">{permissionLabel}</span>
-                    <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                    <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
                   </span>
                 </button>
               )}
               {picker?.kind === 'permission' && (
                 <PickerMenu
-                  label="Permission"
+                  label={permissionTitle}
                   portal
                   wide
                   align="right"

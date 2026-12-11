@@ -51,6 +51,118 @@ pub struct SessionInitInfo {
     pub model: Option<String>,
     pub permission_mode: Option<String>,
     pub available_models: Vec<ModelDescriptor>,
+    pub config: SessionConfig,
+}
+
+#[derive(Clone, Copy)]
+pub enum ConfigCategory {
+    Model,
+    Mode,
+    Effort,
+}
+
+#[derive(Clone, Debug)]
+pub struct ConfigSelect {
+    pub id: String,
+    pub current: String,
+    values: Vec<ConfigValue>,
+}
+
+#[derive(Clone, Debug)]
+struct ConfigValue {
+    id: String,
+    name: Option<String>,
+    description: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SessionConfig {
+    model: Option<ConfigSelect>,
+    mode: Option<ConfigSelect>,
+    effort: Option<ConfigSelect>,
+}
+
+impl SessionConfig {
+    pub fn parse(result: &Value) -> Option<Self> {
+        let mut config = Self::default();
+        for item in result.get("configOptions")?.as_array()? {
+            let slot = match item.get("category").and_then(Value::as_str) {
+                Some("model") => &mut config.model,
+                Some("mode") => &mut config.mode,
+                Some("thought_level") => &mut config.effort,
+                _ => continue,
+            };
+            if slot.is_some() || item.get("type").and_then(Value::as_str) != Some("select") {
+                continue;
+            }
+            let (Some(id), Some(current), Some(values)) = (
+                item.get("id")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty()),
+                item.get("currentValue").and_then(Value::as_str),
+                item.get("options").and_then(Value::as_array),
+            ) else {
+                continue;
+            };
+            let values = values
+                .iter()
+                .flat_map(|option| {
+                    option
+                        .get("options")
+                        .and_then(Value::as_array)
+                        .map_or_else(|| std::slice::from_ref(option), Vec::as_slice)
+                })
+                .filter_map(|value| {
+                    Some(ConfigValue {
+                        id: value.get("value")?.as_str()?.to_owned(),
+                        name: value.get("name").and_then(Value::as_str).map(String::from),
+                        description: value
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .map(String::from),
+                    })
+                })
+                .collect();
+            *slot = Some(ConfigSelect {
+                id: id.to_owned(),
+                current: current.to_owned(),
+                values,
+            });
+        }
+        Some(config)
+    }
+
+    pub fn get(&self, category: ConfigCategory) -> Option<&ConfigSelect> {
+        match category {
+            ConfigCategory::Model => self.model.as_ref(),
+            ConfigCategory::Mode => self.mode.as_ref(),
+            ConfigCategory::Effort => self.effort.as_ref(),
+        }
+    }
+
+    pub fn models(&self) -> Option<Vec<ModelDescriptor>> {
+        let model = self.model.as_ref()?;
+        Some(
+            model
+                .values
+                .iter()
+                .map(|value| ModelDescriptor {
+                    model: value.id.clone(),
+                    display_name: value.name.clone(),
+                    resolved_model: None,
+                    reasoning_efforts: self
+                        .effort
+                        .as_ref()
+                        .filter(|_| value.id == model.current)
+                        .map(|effort| effort.values.iter().map(|value| value.id.clone()).collect())
+                        .unwrap_or_default(),
+                    is_default: value.id == model.current,
+                    detail: value.description.clone(),
+                    note: None,
+                })
+                .collect(),
+        )
+    }
 }
 
 /// Classification of one parsed JSON-RPC 2.0 line received from agent stdout.
@@ -389,11 +501,21 @@ fn extract_session_meta(session_id: String, result: &Value) -> SessionInitInfo {
                 .collect()
         })
         .unwrap_or_default();
+    let config = SessionConfig::parse(result).unwrap_or_default();
     SessionInitInfo {
         session_id,
-        model,
-        permission_mode,
-        available_models,
+        model: config
+            .model
+            .as_ref()
+            .map(|option| option.current.clone())
+            .or(model),
+        permission_mode: config
+            .mode
+            .as_ref()
+            .map(|option| option.current.clone())
+            .or(permission_mode),
+        available_models: config.models().unwrap_or(available_models),
+        config,
     }
 }
 

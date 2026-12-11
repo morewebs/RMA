@@ -1,0 +1,93 @@
+.console-skeleton-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.console-skeleton-line {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  height: 9px;
+  border-radius: var(--radius-compact, 6px);
+  background: var(--surface-hover, rgba(239, 237, 248, 0.09));
+}
+
+.console-skeleton,
+.console-skeleton-row {
+  pointer-events: none;
+}
+
+.console-skeleton.newchat::before {
+  animation: none;
+}
+
+.console-skeleton :is(.ch-title, .ch-meta, .ch-actions, .nc-greeting) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.console-skeleton .ch-title { min-height: 24px; }
+.console-skeleton .ch-meta { min-height: 16px; }
+.console-skeleton .nc-greeting { min-height: 30px; }
+.console-skeleton :is(.nc-greeting, .ch-title) .console-skeleton-line { height: 13px; }
+
+.console-skeleton .cv-scroll {
+  overflow: hidden;
+}
+
+.console-skeleton-message {
+  width: clamp(90px, 42%, 300px);
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+}
+
+.console-skeleton-reply {
+  display: grid;
+  gap: 9px;
+  width: min(88%, 460px);
+}
+
+.console-skeleton-input {
+  min-height: 64px;
+  padding-block-start: 6px;
+}
+
+.console-skeleton-input.is-chat { min-height: 38px; }
+.console-skeleton.is-phone .console-skeleton-input { min-height: 24px; }
+
+.console-skeleton-tools {
+  min-width: 0;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.console-skeleton .console-skeleton-chip { height: 24px; }
+.console-skeleton .console-skeleton-send { margin-inline-start: auto; }
+
+.console-skeleton-context {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 12px;
+  padding-block-start: 12px;
+}
+
+.console-skeleton.is-phone .console-skeleton-context {
+  align-items: center;
+  min-height: 44px;
+}
+
+.console-skeleton-row { position: relative; }
+
+.console-skeleton-row-shape {
+  height: 1.5em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

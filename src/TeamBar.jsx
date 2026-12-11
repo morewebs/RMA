@@ -52,7 +52,7 @@ export default function TeamBar({ chat, canAct }) {
             onClick={() => act(() => stopTeam(chat.id))}
             title="Stop every worker that is still running - this chat stays up"
           >
-            <Stop size={11} weight="fill" />
+            <Stop size={14} weight="fill" />
             Stop all
           </button>
         )}
@@ -85,7 +85,7 @@ export default function TeamBar({ chat, canAct }) {
                   onClick={() => act(() => stopChat(session.id))}
                   title="Stop this worker"
                 >
-                  <Stop size={11} weight="fill" />
+                  <Stop size={14} weight="fill" />
                   Stop
                 </button>
               )}

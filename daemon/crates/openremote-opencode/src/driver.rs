@@ -30,14 +30,12 @@ use crate::listen::{Wire, parse_listen_line};
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// A transport error on the event stream is retried while the serve
-/// child stays alive: a momentary loopback hiccup must not end a healthy
-/// session's stream. Five attempts with doubling
-/// backoff starting at 250ms stays well inside the supervisor's stop
-/// drain (3s) when the stream dies during a stop, and the child liveness
-/// gate means a dead serve never pays the full ladder.
+/// The event connection can close cleanly without its serve child exiting.
+/// Bound redials for an unavailable feed; a sustained connection resets the
+/// budget so unrelated closures over a long chat do not accumulate.
 const SSE_RETRY_LIMIT: usize = 5;
 const SSE_RETRY_PAUSE: Duration = Duration::from_millis(250);
+const SSE_RETRY_RESET_AFTER: Duration = Duration::from_secs(10);
 
 pub struct Driver {
     child: Arc<AsyncMutex<Child>>,
@@ -565,62 +563,63 @@ async fn spawn_serve(
         wire,
         turn_open: Arc::clone(&turn_open),
     };
-    // The bus watcher: every event for our session rides the driver
-    // channel. A clean server-side close of the event connection is a
-    // real EOF for this stream: the watcher reports it (StdoutClosed) so
-    // the session lands on a recorded boundary instead of Working
-    // forever behind a live serve child; a transport error is retried a
-    // few times while the serve child stays alive (a momentary loopback
-    // hiccup must not fail a healthy session) before the same boundary
-    // is reported.
+    // An SSE EOF is a socket boundary, not a turn or process boundary.
+    // Redial the same session while the child lives, without replaying the
+    // prompt. Only an exhausted feed or a dead child closes the driver.
     let watch_client = crate::http::HttpClient::new(port, &password);
     let watch_child = child;
     let event_tx = tx.clone();
-    let end_tx = tx.clone();
     let watch_session = session_id.clone();
     let tool_names = Arc::new(Mutex::new(HashMap::<String, String>::new()));
     let event_path = event_stream_path(wire);
     tokio::spawn(async move {
         let mut backoff = SSE_RETRY_PAUSE;
-        for attempt in 0..SSE_RETRY_LIMIT {
+        let mut attempts = 0;
+        loop {
             let attempt_tx = event_tx.clone();
             let attempt_session = watch_session.clone();
             let attempt_tools = Arc::clone(&tool_names);
             let attempt_open = Arc::clone(&turn_open);
-            let result = watch_client
-                .sse(&event_path, move |event| {
-                    remember_tool(&attempt_tools, &event);
-                    let event = with_remembered_tool(&attempt_tools, event);
-                    let mapped: Vec<DriverEvent> = map_wire_events(wire, &event, &attempt_session)
-                        .into_iter()
-                        .filter(|ev| {
-                            !matches!(ev, DriverEvent::TurnCompleted { .. })
-                                || attempt_open.swap(false, Ordering::SeqCst)
-                        })
-                        .collect();
-                    let tx = attempt_tx.clone();
-                    async move {
-                        for ev in mapped {
-                            if tx.send(ev).await.is_err() {
-                                return false;
-                            }
+            let connected_since = tokio::time::Instant::now();
+            let subscribe = watch_client.sse(&event_path, move |event| {
+                remember_tool(&attempt_tools, &event);
+                let event = with_remembered_tool(&attempt_tools, event);
+                let mapped: Vec<DriverEvent> = map_wire_events(wire, &event, &attempt_session)
+                    .into_iter()
+                    .filter(|ev| {
+                        !matches!(ev, DriverEvent::TurnCompleted { .. })
+                            || attempt_open.swap(false, Ordering::SeqCst)
+                    })
+                    .collect();
+                let tx = attempt_tx.clone();
+                async move {
+                    for ev in mapped {
+                        if tx.send(ev).await.is_err() {
+                            return false;
                         }
-                        true
                     }
-                })
-                .await;
-            match result {
-                Ok(()) => break,
-                Err(_)
-                    if attempt + 1 < SSE_RETRY_LIMIT && watch_child_alive(&watch_child).await =>
-                {
-                    tokio::time::sleep(backoff).await;
-                    backoff *= 2;
+                    true
                 }
-                Err(_) => break,
+            });
+            tokio::select! {
+                _ = event_tx.closed() => return,
+                _ = subscribe => {}
             }
+            if connected_since.elapsed() >= SSE_RETRY_RESET_AFTER {
+                attempts = 0;
+                backoff = SSE_RETRY_PAUSE;
+            }
+            attempts += 1;
+            if attempts >= SSE_RETRY_LIMIT || !watch_child_alive(&watch_child).await {
+                break;
+            }
+            tokio::select! {
+                _ = event_tx.closed() => return,
+                _ = tokio::time::sleep(backoff) => {}
+            }
+            backoff *= 2;
         }
-        let _ = end_tx.send(DriverEvent::StdoutClosed).await;
+        let _ = event_tx.send(DriverEvent::StdoutClosed).await;
     });
     Ok((driver, rx))
 }

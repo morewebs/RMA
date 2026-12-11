@@ -45,7 +45,7 @@
     <text x="29" y="19.5" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="12" font-weight="600" fill="#f5f6f8">Local-First</text>
 
     <rect x="134" y="0" width="106" height="30" rx="8" fill="#161b26" stroke="#262c38"/>
-    <text x="187" y="19.5" text-anchor="middle" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="12" font-weight="500" fill="#9aa3b2">AGPL-3.0</text>
+    <text x="187" y="19.5" text-anchor="middle" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="12" font-weight="500" fill="#9aa3b2">Apache-2.0</text>
 
     <rect x="250" y="0" width="124" height="30" rx="8" fill="#0f241d" stroke="#1f533e"/>
     <text x="312" y="19.5" text-anchor="middle" font-family="ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace" font-size="12" font-weight="600" fill="#4AD295">E2EE Relay</text>

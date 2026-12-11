@@ -24,6 +24,12 @@
   cursor: pointer;
 }
 
+.titlebar:not(.is-mobile) .tb-toggle > svg {
+  width: var(--icon-action);
+  height: var(--icon-action);
+  flex: none;
+}
+
 .tb-toggle:hover {
   background: var(--surface-hover);
   color: var(--text-1);

@@ -35,6 +35,7 @@ use crate::slash;
 mod accounts;
 mod attention;
 mod carry;
+mod switch_harness;
 mod composer;
 mod guards;
 pub use composer::{AgentEntry, CommandEntry, CommandsView, McpServerName};
@@ -555,8 +556,13 @@ impl Supervisor {
         payloads: Vec<EventPayload>,
     ) -> Result<Vec<Event>, SupervisorError> {
         let events = self.with_store(|s| s.append_batch(*id, payloads))?;
+        self.publish_batch(id, &events);
+        Ok(events)
+    }
+
+    fn publish_batch(&self, id: &SessionId, events: &[Event]) {
         let mut structural = false;
-        for event in &events {
+        for event in events {
             if !matches!(
                 event.payload,
                 EventPayload::MessageDelta { .. }
@@ -569,11 +575,10 @@ impl Supervisor {
                 .events
                 .send(serde_json::to_string(event).unwrap_or_default());
         }
-        self.sync_lifecycle_events(id, &events);
+        self.sync_lifecycle_events(id, events);
         if structural {
             self.bump_workspace_rev();
         }
-        Ok(events)
     }
 
     pub fn sessions(&self) -> Vec<Session> {
@@ -2350,6 +2355,7 @@ impl Supervisor {
             return self.session(id);
         }
         self.ensure_here(id)?;
+        let _change = Moving::reserve(id)?;
         if let Some(mode) = settings.permission_mode.as_deref() {
             openremote_core::validate_argv_word(mode).map_err(SupervisorError::Conflict)?;
             if settings.model.is_none() && settings.effort.is_none() && settings.fast.is_none() {
@@ -2414,7 +2420,7 @@ impl Supervisor {
             // Same conversation, new process. Resume passes the model
             // just stored. A stop that already settled is still resumable.
             self.stop(id).await?;
-            return self.resume(id).await;
+            return self.resume_here(id).await;
         }
         Ok(updated)
     }
@@ -2437,10 +2443,19 @@ impl Supervisor {
                             .map_err(openremote_core::store::StoreError::Conflict)?;
                     }
                 }
+                // Kilo's reasoning levels belong to the selected model.
+                // A model-only change must not carry a stale level into resume.
+                let session = s.session(id)?;
+                let effort = settings.effort.clone().or_else(|| {
+                    (session.harness == crate::kilo::ID
+                        && settings.model.is_some()
+                        && settings.model != session.model)
+                        .then(String::new)
+                });
                 s.update_session_settings(
                     id,
                     settings.model.clone(),
-                    settings.effort.clone(),
+                    effort,
                     settings.fast,
                     settings.permission_mode.clone(),
                 )
@@ -2498,6 +2513,8 @@ impl Supervisor {
         id: &SessionId,
         endpoint_id: Option<&str>,
     ) -> Result<Session, SupervisorError> {
+        self.ensure_here(id)?;
+        let _change = Moving::reserve(id)?;
         let cleaned = endpoint_id.map(str::trim).filter(|s| !s.is_empty());
         if self.entry(id).await.is_ok()
             || self
@@ -2510,7 +2527,6 @@ impl Supervisor {
                     .into(),
             ));
         }
-        self.ensure_here(id)?;
         if cleaned.is_some() && self.session(id)?.app_account_id.is_some() {
             return Err(SupervisorError::Conflict(
                 "this chat uses an App account. Start a new chat to use a custom endpoint.".into(),
@@ -2548,10 +2564,20 @@ impl Supervisor {
     /// before the entry goes. Returns the session as it settled (stopped,
     /// or failed if the process died first).
     pub async fn stop_only(&self, id: &SessionId) -> Result<Session, SupervisorError> {
+        self.stop_driver(id, false).await
+    }
+
+    async fn stop_driver(&self, id: &SessionId, for_app_switch: bool) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
         let entry = self.entry(id).await?;
         {
             let _order = entry.order.lock().await;
+            if for_app_switch {
+                self.ensure_app_switch_is_quiet(id, true)?;
+            }
+            if entry.stopping.load(AtomicOrdering::SeqCst) {
+                return Err(SupervisorError::Conflict("The chat is already stopping.".into()));
+            }
             self.hold_queue(id)?;
             entry.stopping.store(true, AtomicOrdering::SeqCst);
         }
@@ -2865,7 +2891,7 @@ impl Supervisor {
     /// (claude `--resume=<id>`, codex `thread/resume`, pi `--session`, …).
     pub async fn resume(self: &Arc<Self>, id: &SessionId) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
-        refuse_moving(id)?;
+        let _change = Moving::reserve(id)?;
         self.resume_here(id).await
     }
 
@@ -3085,15 +3111,7 @@ impl Supervisor {
         // A turn that opens while the project is looked up still wins: the
         // rule runs again under the move slot, just before the stop.
         refuse_busy(&self.session(id)?, self.entry(id).await.is_ok())?;
-        let _moving = {
-            let mut moving = lock_recovering(moving_chats());
-            if !moving.insert(*id) {
-                return Err(SupervisorError::Conflict(
-                    "this chat is already moving".into(),
-                ));
-            }
-            Moving(*id)
-        };
+        let _moving = Moving::reserve(id)?;
         let live = self.entry(id).await.is_ok();
         refuse_busy(&self.session(id)?, live)?;
         if live {
@@ -4383,6 +4401,7 @@ impl Supervisor {
             }
             Reverting(*id)
         };
+        refuse_moving(id)?;
         let session = self.session(id)?;
         let live = self.entry(id).await.is_ok();
         if matches!(

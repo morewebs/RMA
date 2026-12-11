@@ -93,6 +93,18 @@ signed-in third-party client. Before labeling an individual CLI, editor or
 Desktop surface supported, repeat the scratch release checks in the
 [native chat sync design](design/native-chat-sync.md).
 
+## Installed Kilo Code, no account or paid provider
+
+Build the debug daemon and pass its binary and an installed Kilo CLI:
+
+    node scripts/check-kilo-client.mjs <daemon> <kilo>
+
+The probe uses a scratch Kilo configuration and an in-process loopback
+model endpoint. It covers catalog discovery, Kilo's configured default,
+native modes, live model and effort changes, image delivery, persisted
+streamed replies, and resume without replaying old replies. It does not
+test managed provider sign-in or a hosted model.
+
 ## Native browser on Windows
 
 For the native browser probe, use an isolated dev profile with a fixture App

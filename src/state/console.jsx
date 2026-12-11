@@ -514,9 +514,18 @@ export function ConsoleProvider({ children }) {
     const beat = createBeatLoop({
       currentConnection: () => connectionRef.current,
       run: async () => {
+        // Chat metadata is time-sensitive. A slow capability or Cloud
+        // probe must not hold up a session list that already arrived.
+        const sessionRead = api.sessions().then(list => {
+          if (stillCurrent(api)) {
+            setSessions(list ?? [])
+            setSessionsAnswered(true)
+          }
+          return list
+        })
         const [sessionList, machineList, mcpList, ruleList, projectList, cloudView, deviceList, caps] =
           await Promise.allSettled([
-            api.sessions(),
+            sessionRead,
             api.machines(),
             api.mcpServers(),
             api.automations(),
@@ -532,10 +541,6 @@ export function ConsoleProvider({ children }) {
           setDevices(deviceList.value?.devices ?? [])
           setDevicesAnswered(true)
         }
-        if (sessionList.status === 'fulfilled') {
-        setSessions(sessionList.value ?? [])
-        setSessionsAnswered(true)
-      }
         if (machineList.status === 'fulfilled') {
           setMachines(machineList.value ?? [])
           setMachinesAnswered(true)
@@ -705,6 +710,7 @@ export function ConsoleProvider({ children }) {
     (id) => {
       const stream = { cancelled: false, stop: null, retry: null, retryDelay: 0 }
       const apply = (event) => {
+        if (stream.cancelled) return
         // The wire is talking again: the next close starts the ladder over,
         // and the screen stops saying it is waiting for one.
         stream.retryDelay = 0
@@ -717,6 +723,9 @@ export function ConsoleProvider({ children }) {
         stream.stop = api.events(id, {
           after,
           onEvent: apply,
+          onOpen: () => {
+            if (!stream.cancelled) markReconnecting(id, false)
+          },
           onClose: (_cursor, err) => {
             if (stream.cancelled) return
             // A deleted session is terminal (the daemon answered "no
@@ -824,6 +833,43 @@ export function ConsoleProvider({ children }) {
     for (const id of want) if (!streams.has(id)) streams.set(id, openStream(id))
   }, [watched, connection.state, openStream])
 
+  const reopenChatStream = useCallback((id) => {
+    const streams = streamsRef.current
+    const old = streams.get(id)
+    if (!old) return
+    old.close()
+    streams.set(id, openStream(id))
+  }, [openStream])
+
+  const refreshChat = useCallback(async (id) => {
+    reopenChatStream(id)
+    const session = await api.session(id)
+    if (!stillCurrent(api) || session?.id !== id) return
+    setChats(current => {
+      const existing = current[id]
+      if (!existing) return current
+      const merged = mergeSessionIntoChat(existing, session)
+      return merged === existing ? current : { ...current, [id]: merged }
+    })
+  }, [api, reopenChatStream, stillCurrent])
+
+  useEffect(() => {
+    if (connection.state !== 'connected') return
+    let last = Date.now()
+    const catchUp = () => {
+      if (document.hidden || Date.now() - last < 1000) return
+      last = Date.now()
+      beatLoopRef.current?.notify()
+      for (const id of streamsRef.current.keys()) reopenChatStream(id)
+    }
+    window.addEventListener('focus', catchUp)
+    document.addEventListener('visibilitychange', catchUp)
+    return () => {
+      window.removeEventListener('focus', catchUp)
+      document.removeEventListener('visibilitychange', catchUp)
+    }
+  }, [connection.state, reopenChatStream])
+
   const ensureChat = useCallback(
     (session) => {
       // Merge into the map - the record never replaces it. Idempotent, so
@@ -906,6 +952,17 @@ export function ConsoleProvider({ children }) {
   )
 
   const renameChat = useCallback(async (chatId, title) => api.rename(chatId, title), [api])
+
+  const switchChatApp = useCallback(async (id, expected, harness) => {
+    const session = await api.switchChatApp(id, expected, harness)
+    if (!stillCurrent(api)) return
+    setSessions(current => current.map(row =>
+      row.id === id && (row.updated_at ?? 0) <= session.updated_at ? { ...row, ...session } : row,
+    ))
+    setChats(current => current[id]
+      ? { ...current, [id]: mergeSessionIntoChat(current[id], session) }
+      : current)
+  }, [api, stillCurrent])
 
   // Move a chat into one of its machine's projects (null: out of every
   // project). The sidebar regroups at once from the daemon's answer; the
@@ -1694,6 +1751,7 @@ export function ConsoleProvider({ children }) {
       filesFor,
       renameChat,
       moveChat,
+      switchChatApp,
       firstNameFor,
       capabilitiesFor,
       refreshCloud,
@@ -1721,6 +1779,7 @@ export function ConsoleProvider({ children }) {
       steerMessage,
       resumeQueue,
       resumeChat,
+      refreshChat,
       createMachine,
       removeMachine,
       installHarness,
@@ -1793,6 +1852,7 @@ export function ConsoleProvider({ children }) {
       filesFor,
       renameChat,
       moveChat,
+      switchChatApp,
       firstNameFor,
       capabilitiesFor,
       refreshCloud,
@@ -1820,6 +1880,7 @@ export function ConsoleProvider({ children }) {
       steerMessage,
       resumeQueue,
       resumeChat,
+      refreshChat,
       createMachine,
       removeMachine,
       installHarness,

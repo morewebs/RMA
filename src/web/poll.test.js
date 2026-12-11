@@ -36,7 +36,7 @@ test('the running poller waits for completion, backs off, pauses and cleans up',
   let delay
   let finish
   let calls = 0
-  const stop = startPolling(() => { calls++; return new Promise((resolve, reject) => { finish = { resolve, reject } }) }, {
+  const { stop } = startPolling(() => { calls++; return new Promise((resolve, reject) => { finish = { resolve, reject } }) }, {
     document: page, interval: 1000, maxDelay: 8000,
     setTimeout: (fn, ms) => { scheduled = fn; delay = ms; return 1 }, clearTimeout: () => { scheduled = null },
   })
@@ -59,4 +59,70 @@ test('the running poller waits for completion, backs off, pauses and cleans up',
   stop()
   assert.equal(scheduled, null)
   assert.equal(visibility, null)
+})
+
+test('manual refresh skips the wait, joins an active read and reports failure', async () => {
+  const { startPolling } = await import('./poll.js')
+  const requests = []
+  const timers = new Set()
+  const { refresh, stop } = startPolling(() => new Promise((resolve, reject) => requests.push({ resolve, reject })), {
+    document: null,
+    setTimeout(fn) { timers.add(fn); return fn },
+    clearTimeout(fn) { timers.delete(fn) },
+  })
+  try {
+    const initial = refresh()
+    assert.equal(refresh(), initial)
+    assert.equal(requests.length, 1)
+    requests[0].resolve()
+    await initial
+    assert.equal(timers.size, 1)
+
+    const manual = refresh()
+    assert.equal(timers.size, 0)
+    assert.equal(requests.length, 2)
+    const failed = assert.rejects(manual, /offline/)
+    requests[1].reject(new Error('offline'))
+    await failed
+    assert.equal(timers.size, 1, 'the automatic retry still runs')
+  } finally {
+    stop()
+  }
+  assert.equal(timers.size, 0)
+})
+
+test('a mutation schedules one fresh read after a pre-mutation read finishes', async () => {
+  const { startPolling } = await import('./poll.js')
+  const requests = []
+  const timers = new Set()
+  const poll = startPolling(() => new Promise((resolve) => requests.push(resolve)), {
+    document: null,
+    setTimeout(fn) { timers.add(fn); return fn },
+    clearTimeout(fn) { timers.delete(fn) },
+  })
+  try {
+    const old = poll.refresh()
+    poll.nudge()
+    poll.nudge()
+    assert.equal(requests.length, 1, 'never two requests in flight')
+    requests[0]()
+    await old
+    assert.equal(requests.length, 2, 'catch up immediately, without waiting for the timer')
+    assert.equal(timers.size, 0)
+    const current = poll.refresh()
+    requests[1]()
+    await current
+    assert.equal(timers.size, 1, 'resume the normal schedule')
+    poll.nudge()
+    assert.equal(requests.length, 3, 'skip an already-scheduled timer')
+    assert.equal(timers.size, 0)
+    const last = poll.refresh()
+    poll.nudge()
+    poll.stop()
+    requests[2]()
+    await last
+    assert.equal(requests.length, 3, 'do not restart after cleanup')
+  } finally {
+    poll.stop()
+  }
 })

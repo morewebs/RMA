@@ -565,6 +565,12 @@
   cursor: pointer;
 }
 
+.bd-icon-btn > svg {
+  flex: none;
+  width: var(--icon-ui);
+  height: var(--icon-ui);
+}
+
 .bd-icon-btn:hover:not(:disabled) {
   border-color: var(--line);
   background: var(--bg-hover);

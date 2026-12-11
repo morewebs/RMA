@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowCounterClockwise,
+  ArrowUUpLeft,
   CaretDown,
   CheckCircle,
   GitBranch,
@@ -400,7 +400,7 @@ export default function TurnRevertModal({
                 disabled={busy || !selectedGuard.allowed || Boolean(conflict)}
                 onClick={() => runRevert(false)}
               >
-                <ArrowCounterClockwise size={13} weight="bold" aria-hidden="true" />
+                <ArrowUUpLeft size={16} weight="bold" aria-hidden="true" />
                 {busy
                   ? 'Reverting...'
                   : mode === 'files_and_rewind'

@@ -7,6 +7,7 @@ two ways, and both are kept small because they are paid again and again:
    (`daemon/crates/openremote-daemon/src/mcp_chat.rs`). Every tool listed is
    sent with every model request: every step of a turn, not just every
    message.
+
 2. **The open-tabs note** added to a delivered message
    (`browser/mod.rs`, `tabs_note`). It stays in the conversation, so every
    note is paid for the rest of the chat.
@@ -14,6 +15,13 @@ two ways, and both are kept small because they are paid again and again:
 Claude Code, Codex, OpenCode, ACP and plugin Apps whose manifest says
 `"mcp": true` (and granted `AgentTools`) get both. Pi, Antigravity and Grok
 get neither.
+
+When a chat switches Apps, it keeps its RMA history but starts a fresh native
+conversation. The first plain message includes a marked excerpt of earlier
+messages and tool names, budgeted at 40,000 bytes (12,000 for Apps that pass a
+prompt on the command line). The new message is not shortened. Earlier
+attachments, tool inputs, outputs and approvals are not part of the excerpt.
+Choosing an App does not start a turn or send the excerpt.
 
 ## How each part is kept small
 

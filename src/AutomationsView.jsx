@@ -225,7 +225,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
                       />
                       {query && <button type="button" className="am-icon am-search-clear" aria-label="Clear search"
                         onClick={(e) => { setQuery(''); e.currentTarget.previousElementSibling?.focus() }}>
-                        <X size={13} aria-hidden="true" />
+                        <X size={14} aria-hidden="true" />
                       </button>}
                     </div>
                   </div>

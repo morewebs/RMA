@@ -63,6 +63,8 @@
 
 .stg-search-icon {
   flex: none;
+  width: var(--icon-ui);
+  height: var(--icon-ui);
   color: var(--text-3);
 }
 
@@ -102,8 +104,11 @@
   cursor: pointer;
 }
 
-.stg-search-clear svg {
+.stg-search-clear > svg,
+.stg-kb-clear > svg {
   display: block;
+  width: var(--icon-indicator);
+  height: var(--icon-indicator);
 }
 
 .stg-search-clear:hover {

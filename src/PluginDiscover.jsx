@@ -174,7 +174,7 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
             aria-label="Clear search"
             title="Clear search"
           >
-            <X size={13} weight="bold" />
+            <X size={14} weight="bold" aria-hidden="true" />
           </button>
         )}
       </div>

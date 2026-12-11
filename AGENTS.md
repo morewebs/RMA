@@ -49,7 +49,7 @@ Daemon CLI subcommands: `openremote-daemon` (sidecar), `agent` (systemd service;
 - **Design & copy contracts**: Windows first (frameless, Segoe MDL2 titlebar, dark theme, Inter + Geist Mono). Respect both `@media (prefers-reduced-motion)` and `html[data-reduce-motion]`. Keep native harness vocabulary (models, efforts, approval words). No em dashes anywhere in code or copy; use spaced hyphens. Public-repo comments only (no internal process artifacts).
 - **Harness IDs**: `claude`, `codex`, `grok`, `pi`, `opencode`, `agy` are reserved (`src/harness-names.js`, `src/brand-marks.jsx` verbatim owner marks); plugin and ACP harnesses use distinct IDs.
 - **Version bumps**: bump `package.json`, `npm/package.json`, `src-tauri/tauri.conf.json` (and strictly increment `bundle.android.versionCode`), and `src-tauri/Cargo.toml` together. Push `main` before tagging `v*`.
-- **License**: AGPL-3.0-only. RMA is not affiliated with harness vendors.
+- **License**: Apache-2.0. RMA is not affiliated with harness vendors.
 
 ## Deep References (Consult When Touching That Domain)
 

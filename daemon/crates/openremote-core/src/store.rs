@@ -456,7 +456,7 @@ impl Store {
     }
 
     /// Record a live model, effort, or fast change. A `None` field is left
-    /// as it was; fast is only written when the caller changed it.
+    /// as it was. An empty effort word returns to the App's default.
     /// Permission is start-time everywhere - the write lands on the next
     /// resume, never on a live process.
     #[allow(clippy::too_many_arguments)]
@@ -483,7 +483,7 @@ impl Store {
             }
         }
         if effort.is_some() {
-            session.effort = effort;
+            session.effort = effort.filter(|word| !word.trim().is_empty());
         }
         if let Some(fast) = fast {
             session.fast = fast;

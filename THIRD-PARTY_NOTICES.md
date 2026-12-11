@@ -1,6 +1,6 @@
 # Third-party notices
 
-OpenRemote is Copyright (C) 2026 moreweb, licensed AGPL-3.0-only; the
+RMA is Copyright (C) 2026 moreweb, licensed Apache-2.0; the
 license lives in LICENSE beside this file. This file credits the
 third-party software and fonts that ship inside its artifacts, and
 carries the license texts at the end.

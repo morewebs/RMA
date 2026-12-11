@@ -629,7 +629,7 @@ jobs:
           cp daemon/target/x86_64-unknown-linux-gnu/release/openremote-daemon openremote-daemon-linux-x86_64
           cp daemon/target/x86_64-unknown-linux-gnu/release/rma-cli rma-cli-linux-x86_64
           cp daemon/target/x86_64-unknown-linux-gnu/release/rma-mcp rma-mcp-linux-x86_64
-          sha256sum openremote-daemon-linux-x86_64 THIRD-PARTY_NOTICES.md > SHA256SUMS
+          sha256sum openremote-daemon-linux-x86_64 LICENSE THIRD-PARTY_NOTICES.md > SHA256SUMS
           sha256sum rma-cli-linux-x86_64 rma-mcp-linux-x86_64 openremote-daemon-linux-x86_64 > SHA256SUMS-cli-linux-x86_64
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -643,6 +643,7 @@ jobs:
             openremote-daemon-linux-x86_64
             rma-cli-linux-x86_64
             rma-mcp-linux-x86_64
+            LICENSE
             THIRD-PARTY_NOTICES.md
             SHA256SUMS
             SHA256SUMS-cli-linux-x86_64
@@ -1136,7 +1137,7 @@ jobs:
                -o -name '*.dmg' -o -name '*.apk' -o -name 'openremote-daemon-linux-x86_64' \
                -o -name 'openremote-daemon-macos-universal' \
                -o -name 'rma-cli-*' -o -name 'rma-mcp-*' \
-               -o -name 'THIRD-PARTY_NOTICES.md' -o -name 'SHA256SUMS' \
+               -o -name 'LICENSE' -o -name 'THIRD-PARTY_NOTICES.md' -o -name 'SHA256SUMS' \
                -o -name 'SHA256SUMS-portable-windows-x64' -o -name 'SHA256SUMS-cli-*' \
                -o -name '*.app.tar.gz' -o -name '*.sig' -o -name '*.update.zst' -o -name '*.patch.zst' \) | sort)
           have=()

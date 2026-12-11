@@ -367,7 +367,10 @@ function AppDetails({ row, installBlocked, installError, onInstall, onSignIn, de
               <SignIn size={15} />Sign in to {row.name}
             </button>
           )}
-          {row.installed && !note && !signIn && <p>Multiple accounts are unavailable for this app on this machine.</p>}
+          {row.providerSetup && (
+            <p>To connect or change providers, open Kilo Code in a terminal on this machine and run <code>/connect</code>. RMA uses that setup.</p>
+          )}
+          {row.installed && !row.providerSetup && !note && !signIn && <p>Multiple accounts are unavailable for this app on this machine.</p>}
         </div>
       )}
       {(probe || row.installCommand || row.caps) && (

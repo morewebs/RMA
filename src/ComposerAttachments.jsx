@@ -67,7 +67,7 @@ function Chip({ item, off, why, onRemove }) {
         </span>
       )}
       <button type="button" className="ca-remove" onClick={onRemove} title="Remove" aria-label={`Remove ${name}`}>
-        <X size={11} weight="bold" />
+        <X size={14} weight="bold" aria-hidden="true" />
       </button>
     </div>
   )
@@ -95,7 +95,7 @@ export function AttachmentChips({ composerKey, takesImages = true, app = 'This a
               <span className="ca-label pv"><span className="ca-name">{item.name}</span><span className="ca-where">{item.status === 'pending' ? 'Preparing…' : item.status === 'error' ? item.error : `${item.format} · ${item.text?.length.toLocaleString()} characters`}</span></span>
             </button>
             {item.status === 'error' && <button type="button" className="ca-retry" onClick={() => retryImport(composerKey, item.id)}>Retry</button>}
-            <button type="button" className="ca-remove" onClick={() => removeAttachment(composerKey, item.id)} aria-label={`Remove ${item.name}`} title="Remove"><X size={12} /></button>
+            <button type="button" className="ca-remove" onClick={() => removeAttachment(composerKey, item.id)} aria-label={`Remove ${item.name}`} title="Remove"><X size={14} aria-hidden="true" /></button>
           </div>
         }
         return (

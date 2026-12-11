@@ -3,10 +3,7 @@
 RMA should show the chats a person already has, not just the ones they started
 in RMA. Start a Codex or Claude Code chat outside RMA, see it appear without
 refreshing, and see new messages as the App saves them. It's the same chat
-when switching surfaces, not a copy with a new conversation ID. The regular
-Chats list, project groups, and search are the only inbox. A one-time
-Show past chats action enables local history; source controls live in
-Settings > Apps.
+when switching surfaces, not a copy with a new conversation ID.
 
 ## What exists today
 
@@ -82,7 +79,7 @@ not discoverable; a newly created empty file is not yet a chat.
    local-only revision notifications. Default to disabled until the user
    enables a source. Match an existing RMA row only when its local executor,
    App, proven account/root binding and native resume ID agree. Keep that
-   RMA row and its operational history; allow opening its original history
+   RMA row and its operational history; allow opening its native history
    from the same row. Never append watched records to the RMA session log
    or overwrite either transcript. Hide the external twin only on an exact,
    unique binding, not based on a match of titles or timestamps. Preserve

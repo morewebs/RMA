@@ -139,7 +139,7 @@ export default function ComposerMenu({ items, active, query = '', kind = '/', on
             onClick={() => setShowUnavailable((open) => !open)}
           >
             <span>{unavailable.length} unavailable</span>
-            <CaretDown size={11} aria-hidden="true" />
+            <CaretDown size={13} aria-hidden="true" />
           </button>
         )}
       </div>

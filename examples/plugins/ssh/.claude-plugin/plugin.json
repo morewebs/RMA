@@ -8,6 +8,6 @@
   },
   "homepage": "https://github.com/morewebs/RMA/tree/main/examples/plugins/ssh",
   "repository": "https://github.com/morewebs/RMA",
-  "license": "AGPL-3.0-only",
+  "license": "Apache-2.0",
   "keywords": ["ssh", "vps", "servers", "remote", "openremote"]
 }

@@ -178,6 +178,14 @@ function wireRank(canonical, word) {
  */
 export function permissionModeItems(rawModes) {
   const rows = Array.isArray(rawModes) ? rawModes : []
+  if (rows.some((row) => row?.native === true)) {
+    return rows.filter((row) => row?.native === true && rowWord(row)).map((row) => ({
+      id: rowWord(row),
+      name: rowLabel(row) || rowWord(row),
+      detail: row.d,
+      wireWords: [rowWord(row)],
+    }))
+  }
   const buckets = new Map()
   for (const row of rows) {
     const word = rowWord(row)
@@ -236,6 +244,7 @@ export function permissionModeLabel(rawModes, word, defaultPermission = null) {
   const items = permissionModeItems(rawModes)
   const exact = items.find((item) => item.id === target || item.wireWords.includes(target))
   if (exact) return exact.name
+  if (rawModes?.some?.((row) => row?.native === true)) return target
   const canonical = canonicalPermissionId(target)
   if (canonical && BY_ID.has(canonical)) return BY_ID.get(canonical).label
   return target

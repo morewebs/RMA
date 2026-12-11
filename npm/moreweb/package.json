@@ -2,7 +2,7 @@
   "name": "moreweb",
   "version": "1.0.0",
   "description": "Launch the RMA desktop app with npx moreweb.",
-  "license": "AGPL-3.0-only",
+  "license": "Apache-2.0",
   "bin": {
     "moreweb": "bin/moreweb.mjs"
   },

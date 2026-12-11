@@ -39,14 +39,15 @@ test('a malformed anchor is not a point', () => {
 
 test('compact composer shortcuts use the visible replacement controls', () => {
   const hidden = { getClientRects: () => [] }
-  const model = { getClientRects: () => [{}] }
+  const app = { getClientRects: () => [{}] }
   const options = { getClientRects: () => [{}] }
   const box = { querySelector: selector => ({
     '[data-picker="model"]': hidden,
     '[data-picker="effort"]': hidden,
-    '.nc-compact-model': model,
+    '[data-picker="harness"]': app,
     '.nc-compact-options': options,
   })[selector] }
-  assert.equal(composerPickerTrigger(box, 'model'), model)
+  assert.equal(composerPickerTrigger(box, 'model'), options)
   assert.equal(composerPickerTrigger(box, 'effort'), options)
+  assert.equal(composerPickerTrigger(box, 'harness'), app)
 })

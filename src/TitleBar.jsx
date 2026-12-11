@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ArrowRight, Globe, Info, SidebarSimple } from '@phosphor-icons/react'
+import { ArrowLeft, ArrowRight, Globe, Info, Layout, SidebarSimple } from '@phosphor-icons/react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import AboutModal from './AboutModal.jsx'
 import InfoBadge from './InfoBadge.jsx'
-import SplitGlyph from './SplitGlyph.jsx'
 import { useConsole } from './state/console.jsx'
 import { isMobile } from './platform.js'
 import { isMac, useHint } from './keyboard.jsx'
@@ -159,7 +158,7 @@ export default function TitleBar({
       <div className="tb-right">
         {onSplit && (
           <button className="tb-toggle" data-picker="workspace-layout" onClick={onSplit} title="Workspace layout" aria-label="Workspace layout" aria-haspopup="menu">
-            <SplitGlyph />
+            <Layout size={18} aria-hidden="true" />
           </button>
         )}
         {!MAC && (

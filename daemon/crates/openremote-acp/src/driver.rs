@@ -27,20 +27,20 @@ use openremote_harness::{
     DriverError, DriverEvent, LineReader, ModelDescriptor, Prompt, Resolution, SessionSettings,
     SpawnOptions, kill_tree,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 
 use crate::config::AcpHarnessConfig;
 use crate::protocol::{
-    AgentCapabilities, HOST_CALL_ID_BASE, IncomingFrame, METHOD_NOT_FOUND_CODE, SessionStreamState,
-    classify_frame, decode_request_id, error_response_frame, format_rpc_error, initialize_params,
-    notification_frame, parse_initialize_result, parse_session_load_result,
-    parse_session_new_result, permission_selected_result, prompt_response_events, request_frame,
-    result_response_frame, session_cancel_params, session_load_params, session_new_params,
-    session_prompt_params, session_set_mode_params, session_set_model_params,
-    validate_permission_choice,
+    AgentCapabilities, ConfigCategory, HOST_CALL_ID_BASE, IncomingFrame, METHOD_NOT_FOUND_CODE,
+    SessionConfig, SessionStreamState, classify_frame, decode_request_id, error_response_frame,
+    format_rpc_error, initialize_params, notification_frame, parse_initialize_result,
+    parse_session_load_result, parse_session_new_result, permission_selected_result,
+    prompt_response_events, request_frame, result_response_frame, session_cancel_params,
+    session_load_params, session_new_params, session_prompt_params, session_set_mode_params,
+    session_set_model_params, validate_permission_choice,
 };
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -158,6 +158,7 @@ pub struct Driver {
     next_id: u64,
     capabilities: AgentCapabilities,
     available_models: Vec<ModelDescriptor>,
+    config: SessionConfig,
 }
 
 impl Driver {
@@ -242,6 +243,7 @@ impl Driver {
             next_id: HOST_CALL_ID_BASE,
             capabilities: AgentCapabilities::default(),
             available_models: Vec::new(),
+            config: SessionConfig::default(),
         };
 
         let boot_result =
@@ -293,6 +295,7 @@ impl Driver {
             next_id: HOST_CALL_ID_BASE,
             capabilities: AgentCapabilities::default(),
             available_models: Vec::new(),
+            config: SessionConfig::default(),
         };
         driver.handshake(&opts, &tx).await?;
         Ok((driver, rx))
@@ -351,8 +354,8 @@ impl Driver {
         Ok(())
     }
 
-    /// Apply live session settings. ACP exposes `session/set_model`; effort,
-    /// fast mode, and live permission-mode switches are refused explicitly.
+    /// Apply model and effort through the agent's advertised options.
+    /// Older agents keep their legacy model RPC.
     pub async fn apply_settings(&mut self, settings: &SessionSettings) -> Result<(), DriverError> {
         if settings.fast.is_some() {
             return Err(DriverError::Harness(format!(
@@ -360,7 +363,10 @@ impl Driver {
                 self.shared.label
             )));
         }
-        if settings.effort.is_some() {
+        if settings.effort.is_some()
+            && self.config.get(ConfigCategory::Effort).is_none()
+            && (settings.model.is_none() || self.config.get(ConfigCategory::Model).is_none())
+        {
             return Err(DriverError::Harness(format!(
                 "{} does not accept live effort changes over ACP",
                 self.shared.label
@@ -374,6 +380,47 @@ impl Driver {
         }
         if let Some(model) = &settings.model {
             validate_rpc_word("model", model)?;
+        }
+        if let Some(effort) = &settings.effort {
+            validate_rpc_word("effort", effort)?;
+        }
+        let prior_model = self
+            .config
+            .get(ConfigCategory::Model)
+            .map(|option| option.current.clone());
+        let prior_effort = self
+            .config
+            .get(ConfigCategory::Effort)
+            .map(|option| option.current.clone());
+        if let Some(model) = &settings.model {
+            self.set_model(model).await?;
+        }
+        if let Some(effort) = &settings.effort {
+            let error = match self.set_config(ConfigCategory::Effort, effort).await {
+                Ok(true) => return Ok(()),
+                Ok(false) => DriverError::Harness(format!(
+                    "{} does not offer reasoning effort for this model",
+                    self.shared.label
+                )),
+                Err(error) => error,
+            };
+            // A combined PATCH must not leave the process on a new model
+            // while the supervisor rolls the stored settings back.
+            if settings.model.is_some() {
+                if let Some(model) = prior_model {
+                    self.set_model(&model).await?;
+                }
+                if let Some(effort) = prior_effort {
+                    self.set_config(ConfigCategory::Effort, &effort).await?;
+                }
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    async fn set_model(&mut self, model: &str) -> Result<(), DriverError> {
+        if !self.set_config(ConfigCategory::Model, model).await? {
             self.call(
                 "session/set_model",
                 session_set_model_params(&self.session_id, model),
@@ -381,6 +428,46 @@ impl Driver {
             .await?;
         }
         Ok(())
+    }
+
+    /// Returns false only when the agent has no selector for this category.
+    async fn set_config(
+        &mut self,
+        category: ConfigCategory,
+        value: &str,
+    ) -> Result<bool, DriverError> {
+        let Some(option) = self.config.get(category) else {
+            return Ok(false);
+        };
+        if option.current == value {
+            return Ok(true);
+        }
+        let result = self
+            .call(
+                "session/set_config_option",
+                json!({
+                    "sessionId": self.session_id, "configId": option.id, "value": value
+                }),
+            )
+            .await?;
+        self.config = SessionConfig::parse(&result).ok_or_else(|| {
+            DriverError::Protocol("ACP session/set_config_option returned no configOptions".into())
+        })?;
+        if let Some(models) = self.config.models() {
+            self.available_models = models;
+        }
+        if self
+            .config
+            .get(category)
+            .map(|option| option.current.as_str())
+            != Some(value)
+        {
+            return Err(DriverError::Harness(format!(
+                "{} did not apply the requested setting '{value}'",
+                self.shared.label
+            )));
+        }
+        Ok(true)
     }
 
     /// Request cancellation of the running turn via `session/cancel`.
@@ -467,36 +554,55 @@ impl Driver {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(session.session_id.clone());
 
+        self.session_id = session.session_id.clone();
+        self.available_models = session.available_models;
+        self.config = session.config;
+
+        // The mode can change the default model, and the model determines
+        // which reasoning levels are available.
+        let mut mode_applied = false;
+        if let Some(mode) = opts.permission_mode.as_deref() {
+            mode_applied = self.set_config(ConfigCategory::Mode, mode).await?;
+        }
         if let Some(model) = opts.model.as_deref() {
-            if session.model.as_deref() != Some(model) {
-                self.call(
-                    "session/set_model",
-                    session_set_model_params(&session.session_id, model),
-                )
-                .await?;
+            if self.config.get(ConfigCategory::Model).is_some()
+                || session.model.as_deref() != Some(model)
+            {
+                self.set_model(model).await?;
                 session.model = Some(model.to_string());
             }
         }
         if let Some(mode) = opts.permission_mode.as_deref() {
             if session.permission_mode.as_deref() != Some(mode) {
-                self.call(
-                    "session/set_mode",
-                    session_set_mode_params(&session.session_id, mode),
-                )
-                .await?;
+                if !mode_applied {
+                    self.call(
+                        "session/set_mode",
+                        session_set_mode_params(&self.session_id, mode),
+                    )
+                    .await?;
+                }
                 session.permission_mode = Some(mode.to_string());
             }
         }
 
-        self.session_id = session.session_id.clone();
+        if let Some(effort) = opts.effort.as_deref() {
+            self.set_config(ConfigCategory::Effort, effort).await?;
+        }
         self.capabilities = capabilities;
-        self.available_models = session.available_models;
 
         let _ = tx
             .send(DriverEvent::Initialized {
                 session_ref: session.session_id,
-                model: session.model,
-                permission_mode: session.permission_mode,
+                model: self
+                    .config
+                    .get(ConfigCategory::Model)
+                    .map(|option| option.current.clone())
+                    .or(session.model),
+                permission_mode: self
+                    .config
+                    .get(ConfigCategory::Mode)
+                    .map(|option| option.current.clone())
+                    .or(session.permission_mode),
             })
             .await;
         Ok(())
@@ -547,6 +653,9 @@ fn validate_spawn_options(label: &str, opts: &SpawnOptions) -> Result<(), Driver
     }
     if let Some(model) = opts.model.as_deref() {
         validate_rpc_word("model", model)?;
+    }
+    if let Some(effort) = opts.effort.as_deref() {
+        validate_rpc_word("effort", effort)?;
     }
     if let Some(mode) = opts.permission_mode.as_deref() {
         validate_rpc_word("permission_mode", mode)?;
@@ -624,21 +733,33 @@ async fn read_stdout<R>(
             }
             IncomingFrame::Notification { method, params } => {
                 if method == "session/update" {
+                    // session/load can replay old reasoning and tool calls
+                    // as well as text. Keep metadata, not transcript items.
+                    let active = !shared
+                        .in_flight_prompts
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .is_empty();
+                    if !active
+                        && matches!(
+                            params
+                                .pointer("/update/sessionUpdate")
+                                .and_then(Value::as_str),
+                            Some(
+                                "agent_message_chunk"
+                                    | "agent_thought_chunk"
+                                    | "tool_call"
+                                    | "tool_call_update"
+                            )
+                        )
+                    {
+                        continue;
+                    }
                     let events = state.on_session_update(&params, expected_session.as_deref());
                     let mut output = Vec::new();
                     for event in events {
                         match event {
                             DriverEvent::TextDelta { ref text } => {
-                                // session/load replays history we already hold. Only
-                                // a live prompt's chunks belong in this transcript.
-                                let active = !shared
-                                    .in_flight_prompts
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .is_empty();
-                                if !active {
-                                    continue;
-                                }
                                 if reply.len() + text.len() > MAX_BUFFERED_REPLY_BYTES {
                                     output.extend(take_reply(&mut reply));
                                 }
@@ -1379,6 +1500,100 @@ mod tests {
             Err(err) => err,
         };
         assert!(matches!(err, DriverError::Gone));
+    }
+
+    #[tokio::test]
+    async fn modern_session_options_route_model_mode_and_effort() {
+        let (client_read, mut server_write) = tokio::io::duplex(8192);
+        let (server_read, client_write) = tokio::io::duplex(8192);
+        let server = tokio::spawn(async move {
+            let mut reader = BufReader::new(server_read);
+            let init = read_json_line(&mut reader).await;
+            write_json_line(
+                &mut server_write,
+                &json!({
+                    "jsonrpc": "2.0", "id": init["id"], "result": { "protocolVersion": 1 }
+                }),
+            )
+            .await;
+            let new = read_json_line(&mut reader).await;
+            assert_eq!(new["method"], "session/new");
+            let mut options = json!([
+                {"type":"select","category":"mode","id":"agent","currentValue":"code",
+                 "options":[{"value":"code"},{"value":"plan"}]},
+                {"type":"select","category":"model","id":"provider-model","currentValue":"test/one",
+                 "options":[{"group":"test","name":"Test","options":[{"value":"test/one"},{"value":"test/two","name":"Two"}]}]}
+            ]);
+            write_json_line(
+                &mut server_write,
+                &json!({
+                    "jsonrpc": "2.0", "id": new["id"],
+                    "result": { "sessionId": "modern", "configOptions": options }
+                }),
+            )
+            .await;
+            for (id, value) in [
+                ("agent", "plan"),
+                ("provider-model", "test/two"),
+                ("reasoning", "high"),
+                ("reasoning", "low"),
+            ] {
+                let change = read_json_line(&mut reader).await;
+                assert_eq!(change["method"], "session/set_config_option");
+                assert_eq!(
+                    change["params"],
+                    json!({"sessionId":"modern","configId":id,"value":value})
+                );
+                if id == "provider-model" {
+                    options.as_array_mut().unwrap().push(json!({
+                        "type":"select","category":"thought_level","id":"reasoning","currentValue":"low",
+                        "options":[{"value":"low"},{"value":"high"}]
+                    }));
+                }
+                for option in options.as_array_mut().unwrap() {
+                    if option["id"] == id {
+                        option["currentValue"] = json!(value);
+                    }
+                }
+                write_json_line(
+                    &mut server_write,
+                    &json!({
+                        "jsonrpc": "2.0", "id": change["id"], "result": { "configOptions": options }
+                    }),
+                )
+                .await;
+            }
+            let mut eof = String::new();
+            let _ = reader.read_line(&mut eof).await;
+        });
+        let opts = SpawnOptions {
+            model: Some("test/two".into()),
+            permission_mode: Some("plan".into()),
+            effort: Some("high".into()),
+            ..Default::default()
+        };
+        let (mut driver, mut rx) =
+            Driver::from_streams("Modern ACP", client_read, client_write, 8192, opts)
+                .await
+                .unwrap();
+        assert_eq!(
+            driver.available_models()[1].display_name.as_deref(),
+            Some("Two")
+        );
+        assert!(
+            matches!(rx.recv().await.unwrap(), DriverEvent::Initialized {
+            model: Some(model), permission_mode: Some(mode), ..
+        } if model == "test/two" && mode == "plan")
+        );
+        driver
+            .apply_settings(&SessionSettings {
+                effort: Some("low".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        driver.shutdown().await.unwrap();
+        server.await.unwrap();
     }
 
     #[tokio::test]

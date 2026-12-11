@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRight, ArrowUp, CaretDown, CaretRight, Lightning, Plus, SlidersHorizontal, Star, UserCircle, X } from '@phosphor-icons/react'
+import { ArrowRight, ArrowUp, CaretDown, CaretRight, Lightning, Plus, SlidersHorizontal, Star, TrashSimple, UserCircle } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import { usePrivacyMode } from './privacy.js'
@@ -350,7 +350,7 @@ export default function NewChat({
 }) {
   const phone = usePhoneLayout()
   const narrowComposer = useCompactComposer()
-  const compact = splitCompact || narrowComposer
+  const compact = !phone && (splitCompact || narrowComposer)
   const composerKey = scopedComposerKey('new', composerScope)
   const privacy = usePrivacyMode()
   const {
@@ -431,7 +431,17 @@ export default function NewChat({
   const presetArmWatch = useArmedRow(armedPreset, setArmedPreset)
   const [text, setText, captureDraft] = useComposerDraft(composerKey)
   const [optionsOpen, setOptionsOpen] = useState(false)
-  useBack(phone && optionsOpen, () => setOptionsOpen(false))
+  const optionsAnchors = useRef([])
+  const showPhoneOptions = (open) => {
+    const view = boxRef.current?.closest('.newchat')
+    if (view && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        && !document.documentElement.hasAttribute('data-reduce-motion')) {
+      optionsAnchors.current = [...view.querySelectorAll('.nc-welcome > *, .nc-under, .nc-box > textarea')]
+        .map(node => ({ node, top: node.getBoundingClientRect().top }))
+    }
+    setOptionsOpen(open)
+  }
+  useBack(phone && optionsOpen, () => showPhoneOptions(false))
   // The project the chat runs in: one of the registered projects, or
   // null - a chat that belongs to no project and runs in the home folder.
   const [projectId, setProjectId] = useState(() => setupSeed ? setupSeed.projectId ?? null : presetProject?.id ?? null)
@@ -653,7 +663,7 @@ export default function NewChat({
   // Every harness the daemon reports, installed or not: a preset or a saved
   // default still names its harness, and a plugin's harness has a name that
   // only the daemon knows.
-  const harnessList = (target ? targetCaps : phone ? null : capabilities)?.harnesses ?? null
+  const harnessList = (target ? targetCaps : needsMachine ? null : capabilities)?.harnesses ?? null
   useEffect(() => {
     const waiting = pendingWorkspace.current
     if (!waiting || target !== waiting.target) return
@@ -663,7 +673,7 @@ export default function NewChat({
   // Only what the machine reports installed - no dead UI.
   const available = (harnessList ?? []).filter(pickable)
   const currentHarness = available.find((h) => h.id === harness) ?? available[0] ?? null
-  const mobileStatus = phone ? mobileHomeState({
+  const mobileStatus = phone && cloudMode ? mobileHomeState({
     machine: targetItem,
     apps: targetCaps?.harnesses ?? null,
     appsFailed: targetInventory?.deviceId === target && targetInventory?.failed,
@@ -785,7 +795,8 @@ export default function NewChat({
         // The catalog is the real answer about the model: one the setup
         // change had to drop comes back if this harness carries the same row.
         const back = restoreFromCatalog(pendingCarry.current, list ?? [])
-        const first = (list ?? []).find((m) => m.is_default)?.model ?? (list ?? [])[0]?.model ?? null
+        const first = (list ?? []).find((m) => m.is_default)?.model
+          ?? (currentHarness.id === 'kilo' ? null : (list ?? [])[0]?.model ?? null)
         if (back && !pendingPreset.current) {
           pendingCarry.current = null
           setModel(back)
@@ -961,6 +972,7 @@ export default function NewChat({
   // harness's default holds. A saved default that the harness no longer
   // offers is dropped, like the effort slot's.
   const permissionWords = currentHarness?.permission_modes ?? []
+  const permissionTitle = permissionWords.some((word) => word?.native) ? 'Mode' : 'Permission'
   const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, currentHarness?.default_permission)
   const [permission, setPermission] = useState(null)
@@ -1147,6 +1159,7 @@ export default function NewChat({
     model: m.model,
   }))
   const modelItems = [
+    ...(currentHarness?.id === 'kilo' && models.length > 0 ? [{ id: '', name: 'App default' }] : []),
     ...models.map((m) => ({
       id: m.model,
       name: prettyModelName(m.display_name ?? m.model, currentHarness?.id),
@@ -1208,7 +1221,7 @@ export default function NewChat({
       setModel(custom.model)
       setEndpointId(custom.endpointId)
     } else {
-      setModel(id)
+      setModel(id || null)
       setEndpointId(null)
     }
     setEffort(null)
@@ -1301,6 +1314,21 @@ export default function NewChat({
   // its key fall through.
   const boxRef = useRef(null)
   const inputRef = useRef(null)
+  useLayoutEffect(() => {
+    // Options expand above a fixed toolbar. Ease the affected content from
+    // its current visual position, including when the user reverses mid-move.
+    for (const { node, top } of optionsAnchors.current) {
+      if (!node.isConnected) continue
+      node.getAnimations().find(animation => animation.id === 'phone-options')?.cancel()
+      const shift = top - node.getBoundingClientRect().top
+      if (Math.abs(shift) >= 1) {
+        node.animate([{ translate: `0 ${shift}px` }, { translate: '0 0' }], {
+          id: 'phone-options', duration: 180, easing: 'cubic-bezier(0.2, 0.65, 0.3, 1)',
+        })
+      }
+    }
+    optionsAnchors.current = []
+  }, [optionsOpen])
   useEffect(() => {
     if (!phone || !inputRef.current) return
     const field = inputRef.current
@@ -1631,7 +1659,7 @@ export default function NewChat({
                 title={preset.default ? 'New chats open on this setup' : 'Make this the default for new chats'}
                 onClick={() => toggleDefaultPreset(preset.id)}
               >
-                <Star size={11} weight={preset.default ? 'fill' : 'regular'} />
+                <Star size={14} weight={preset.default ? 'fill' : 'regular'} />
               </button>
               <button
                 type="button"
@@ -1646,7 +1674,7 @@ export default function NewChat({
                 onBlur={armed ? presetArmWatch.onBlur : undefined}
                 onClick={() => (armed ? deletePreset(preset.id) : setArmedPreset((curr) => armRow(curr, preset.id)))}
               >
-                {armed ? 'Delete?' : <X size={11} weight="bold" />}
+                {armed ? 'Delete?' : <TrashSimple size={14} aria-hidden="true" />}
               </button>
             </span>
           )
@@ -1665,20 +1693,20 @@ export default function NewChat({
           onClick={openPermissionPicker}
           aria-haspopup="listbox"
           aria-expanded={picker?.kind === 'permission'}
-          aria-label={`Permission: ${chosenPermissionLabel}`}
+          aria-label={`${permissionTitle}: ${chosenPermissionLabel}`}
           data-picker="permission"
-          title={hintPermission('What the app may do without asking')}
+          title={hintPermission(permissionTitle === 'Mode' ? 'Kilo Code mode' : 'What the app may do without asking')}
         >
-          <span className="nc-mobile-field-label">Permission</span>
+          <span className="nc-mobile-field-label">{permissionTitle}</span>
           <span className="nc-picker-value">
             <span className="nc-control-label">{chosenPermissionLabel}</span>
-            <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+            <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
           </span>
         </button>
       )}
       {(picker?.kind === 'permission' || permissionLeaving) && (
         <PickerMenu
-          label="Permission"
+          label={permissionTitle}
           portal
           wide
           align="right"
@@ -1706,26 +1734,31 @@ export default function NewChat({
     </>
   )
 
+  const appName = currentHarness?.name ?? (mobileStatus?.kind === 'loading' ? 'Loading Apps…' : 'No App selected')
+  const appTrigger = (
+    <button
+      type="button"
+      className={compact ? 'nc-compact-app' : 'nc-meta'}
+      data-unset={!currentHarness || undefined}
+      onClick={togglePicker('harness')}
+      aria-haspopup="listbox"
+      aria-expanded={picker?.kind === 'harness'}
+      aria-label={`App: ${appName}`}
+      data-picker="harness"
+      disabled={phone && !available.length}
+      title={hintHarness('App')}
+    >
+      {!compact && <span className="nc-mobile-field-label">App</span>}
+      <span className="nc-provider" key={currentHarness?.id ?? 'none'}>
+        <HarnessMark harness={currentHarness?.id} size={16} />
+        <span className="nc-provider-name">{appName}</span>
+      </span>
+      <CaretDown size={13} aria-hidden="true" />
+    </button>
+  )
   const harnessPicker = (
     <>
-      <button
-        className="nc-meta"
-        data-unset={!currentHarness || undefined}
-        onClick={togglePicker('harness')}
-        aria-haspopup="listbox"
-        aria-expanded={picker?.kind === 'harness'}
-        data-picker="harness"
-        disabled={phone && !available.length}
-        title={hintHarness('App')}
-      >
-        <span className="nc-mobile-field-label">App</span>
-        <span className="nc-provider" key={currentHarness?.id ?? 'none'}>
-          <HarnessMark harness={currentHarness?.id} size={16} />
-          <span className="nc-provider-name">
-            {currentHarness?.name ?? (phone ? mobileStatus?.kind === 'loading' ? 'Loading Apps…' : 'Apps unavailable' : 'No app installed')}
-          </span>
-        </span>
-      </button>
+      {!compact && appTrigger}
       {(picker?.kind === 'harness' || harnessLeaving) && (
         <PickerMenu
           label="App"
@@ -1738,11 +1771,12 @@ export default function NewChat({
           groups={null}
           selectedId={currentHarness?.id ?? ''}
           onChoose={(id) => {
-            setHarness(id)
-            // Effort words belong to the harness's own catalog - a
-            // switch resets the choice to the new harness's default.
-            setEffort(null)
-            setPermission(null)
+            if (id !== currentHarness?.id) {
+              setHarness(id)
+              // Effort and permission words belong to the selected App.
+              setEffort(null)
+              setPermission(null)
+            }
             leaveHarness('close')
           }}
           onClose={() => leaveHarness('close')}
@@ -1915,10 +1949,7 @@ export default function NewChat({
         )}
         <div className={`nc-foot${compact ? ' is-compact-composer' : ''}`}>
           {attachInput.button}
-          {compact && <button type="button" className="nc-compact-model" onClick={openModelPicker} disabled={modelItems.length === 0}
-            title={model ? shownModelName : defaultLabel ?? 'Model'} aria-label={`Model: ${model ? shownModelName : defaultLabel ?? 'App default'}`}>
-            <HarnessMark harness={currentHarness?.id} size={16} /><span>{model ? shownModelName : defaultLabel ?? 'Model'}</span>
-          </button>}
+          {compact && appTrigger}
           <div className="nc-pickers">
             {harnessPicker}
             {modelsPending ? (
@@ -1939,7 +1970,7 @@ export default function NewChat({
                     <span className="nc-mobile-field-label">Model</span>
                     <span className="nc-picker-value">
                       <span className="nc-control-label">{model ? shownModelName : 'Model'}</span>
-                      <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                      <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
                     </span>
                   </button>
                 ) : (
@@ -2016,7 +2047,7 @@ export default function NewChat({
                       <Lightning size={12} weight="fill" className="nc-effort-chip-fast" aria-hidden="true" />
                     )}
                     <EffortLabel text={phone && optionsOpen && !chosenEffort ? 'App default' : effortLabel(chosenEffort)} />
-                    <CaretDown className="nc-picker-caret" size={11} aria-hidden="true" />
+                    <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
                   </span>
                 </button>
                 {(picker?.kind === 'effort' || effortLeaving) && (
@@ -2110,18 +2141,18 @@ export default function NewChat({
                 else if (picker?.kind === 'permission') leavePermission()
                 else if (picker?.kind === 'effort') leaveEffort()
                 else setPicker(null)
-                setOptionsOpen((open) => !open)
+                showPhoneOptions(!optionsOpen)
               }}
               title="Model, effort, permissions and saved setups"
             >
-              <SlidersHorizontal size={20} />
+              <SlidersHorizontal size={20} aria-hidden="true" />
             </button>
           )}
           {phone && optionsOpen && <div className="nc-mobile-presets">{presetsRow}</div>}
           {compact && <ComposerOptions items={[
-            { label: `App: ${currentHarness?.name ?? 'Choose App'}`, onSelect: togglePicker('harness') },
+            { label: `Model: ${model ? shownModelName : defaultLabel ?? 'App default'}`, disabled: modelItems.length === 0, onSelect: openModelPicker },
             ...(effortTiers.length ? [{ label: `Effort: ${chosenEffort ? effortLabel(chosenEffort) : 'App default'}`, onSelect: toggleEffort }] : []),
-            ...(permissionItems.length ? [{ label: `Permission: ${chosenPermissionLabel}`, onSelect: openPermissionPicker }] : []),
+            ...(permissionItems.length ? [{ label: `${permissionTitle}: ${chosenPermissionLabel}`, onSelect: openPermissionPicker }] : []),
             ...(currentHarness?.custom_endpoint_supported && endpoints.length ? [{ label: 'Model provider', onSelect: openPicker('endpoint') }] : []),
           ]} />}
           <div className="nc-send-group">
@@ -2142,7 +2173,7 @@ export default function NewChat({
                 the last thing to check before a message goes. */}
             {!phone && permissionPicker}
             <button className="nc-send" onClick={start} disabled={!canSend} aria-label="Start chat" title={sendWhy ?? (phone ? 'Start chat' : 'Start chat (Enter)')}>
-              <ArrowUp size={16} weight="bold" />
+              <ArrowUp size={18} weight="bold" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -2217,7 +2248,7 @@ export default function NewChat({
               <span className={chosenProject ? 'nc-context-label pv' : 'nc-context-label'} aria-live="polite">
                 {chosenProject ? projectName(chosenProject) : projectLabel}
               </span>
-              <CaretDown className="nc-context-caret" size={11} aria-hidden="true" />
+              <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />
             </button>
             {picker?.kind === 'project' && (
               <ProjectPicker
@@ -2259,7 +2290,7 @@ export default function NewChat({
                 <span className={targetItem && !targetItem.here ? 'nc-context-label pv' : 'nc-context-label'}>
                   {targetItem?.name ?? (target ? 'Computer unavailable' : 'Choose a computer')}{targetOffline ? ' (offline)' : ''}
                 </span>
-                <CaretDown className="nc-context-caret" size={11} aria-hidden="true" />
+                <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />
               </button>
               {picker?.kind === 'machine' && (
                 <PickerMenu

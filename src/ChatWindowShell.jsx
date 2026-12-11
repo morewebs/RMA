@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AppWindow,
   Archive,
+  ArrowClockwise,
   ArrowCounterClockwise,
   ArrowSquareIn,
   ChatCircleText,
@@ -298,6 +299,12 @@ export default function ChatWindowShell({ initialChatId }) {
         ? [
             { divider: true },
             {
+              label: 'Refresh chat',
+              icon: <ArrowClockwise size={14} aria-hidden="true" />,
+              disabled: !bridge?.refresh,
+              onSelect: bridge?.refresh,
+            },
+            {
               label: 'Rename',
               icon: <PencilSimple size={14} aria-hidden="true" />,
               onSelect: openRename,
@@ -533,9 +540,6 @@ export default function ChatWindowShell({ initialChatId }) {
                   popoutActionsRef={popoutActionsRef}
                   onRename={openRename}
                   onOpenPlugins={() => forwardChatWindowAction('view', { id: 'plugins' }).catch(() => {})}
-                  onChooseApp={(selection) =>
-                    forwardChatWindowAction('new-chat', { chatId: chat.id, seed: selection?.seed ?? null }).catch(() => {})
-                  }
                 />
               </ComponentBoundary>
             </ViewBoundary>

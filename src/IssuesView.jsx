@@ -285,7 +285,7 @@ export default function IssuesView({
               onClick={() => setFeedback(null)}
               aria-label="Dismiss notice"
             >
-              <X size={12} weight="bold" />
+              <X size={14} weight="bold" aria-hidden="true" />
             </button>
           </div>
         )}
@@ -299,7 +299,7 @@ export default function IssuesView({
         {activeItems.length > 0 && (
           <div className="op-toolbar">
             <label className="op-search">
-              <MagnifyingGlass size={14} aria-hidden="true" />
+              <MagnifyingGlass size={16} aria-hidden="true" />
               <input
                 type="text"
                 value={query}
@@ -322,7 +322,7 @@ export default function IssuesView({
                   onClick={() => setQuery('')}
                   aria-label="Clear search"
                 >
-                  <X size={12} weight="bold" />
+                  <X size={14} weight="bold" aria-hidden="true" />
                 </button>
               )}
             </label>
@@ -368,7 +368,7 @@ export default function IssuesView({
                   data-picker="issue-label"
                   onClick={() => setLabelMenuOpen((open) => !open)}
                 >
-                  <Tag size={12} aria-hidden="true" />
+                  <Tag size={16} aria-hidden="true" />
                   <span>{labelFilter === 'all' ? 'Label' : labelFilter}</span>
                   <CaretDown size={11} aria-hidden="true" />
                 </button>
@@ -468,7 +468,7 @@ export default function IssuesView({
                         aria-label={`Start chat from issue ${issue.key}`}
                         onClick={() => handleStartFromIssue(issue)}
                       >
-                        <PaperPlaneTilt size={12} aria-hidden="true" />
+                        <PaperPlaneTilt size={16} aria-hidden="true" />
                         Start chat
                       </button>
                     </div>

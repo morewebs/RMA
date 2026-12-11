@@ -602,6 +602,18 @@ export class DaemonApi {
     )
   }
 
+  async switchChatApp(id, expectedHarness, harness) {
+    const receipt = await this.call('POST', `/sessions/${seg(id)}/app`, {
+      request_id: newRequestId(),
+      expected_harness: expectedHarness,
+      harness,
+    }, { timeoutMs: BOOT_TIMEOUT_MS })
+    if (receipt?.result?.id !== id || receipt?.result?.harness !== harness) {
+      throw new Error('Could not confirm the App switch. Refresh the chat before trying again.')
+    }
+    return receipt.result
+  }
+
   // Rename a chat (the composer's /rename).
   rename(id, title) {
     return this.call('POST', `/sessions/${seg(id)}/title`, { request_id: newRequestId(), title })
@@ -1176,15 +1188,16 @@ export class DaemonApi {
     })
   }
 
-  // The live event stream for one session. `onEvent` receives each parsed
-  // event; the reader keeps going until the connection drops, then reports
+  // The live event stream for one session. `onOpen` confirms the response
+  // was accepted; `onEvent` receives each parsed event. The reader keeps
+  // going until the connection drops, then reports
   // the last cursor through `onClose(cursor, err)` so the caller can resume
   // with `after` - or stop retrying when `err` carries the daemon's own
   // "no such session" (see sessionGone). The cursor names the last frame
   // that completed: a stream that dies between a frame's `id:` line and its
   // data must not claim that seq, or the resume steps over an event the
   // console never folded and it is lost for good. Returns a stop function.
-  events(id, { after = null, onEvent, onClose, idleMs = STREAM_IDLE_MS }) {
+  events(id, { after = null, onEvent, onOpen, onClose, idleMs = STREAM_IDLE_MS }) {
     const controller = new AbortController()
     const run = async () => {
       // A garbage cursor is deliberately absent: one clean full replay
@@ -1230,6 +1243,7 @@ export class DaemonApi {
           throw error
         }
         reader = response.body.getReader()
+        onOpen?.()
         const decoder = new TextDecoder()
         let buffer = ''
         // The frame being read, its lines joined. SSE ends a frame with a

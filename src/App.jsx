@@ -36,7 +36,7 @@ import { ConsoleProvider, useConsole } from './state/console.jsx'
 import { defaultMachine, machinePickerItems, needsSignIn, sessionsForMode, signedIn } from './cloud.js'
 import CloudNotices from './CloudNotices.jsx'
 import { hasTauri, isMobile } from './platform.js'
-import { PhoneLayoutContext } from './phone-layout.js'
+import { PHONE_WEB_QUERY, PhoneLayoutContext } from './phone-layout.js'
 import MobileMachineScope, { MobileMachineBar, MobilePluginSettings } from './MobileMachineScope.jsx'
 import { connectionNotice } from './connection-notice.js'
 import { keepNav, pruneNav } from './nav.js'
@@ -67,7 +67,6 @@ import { pickable } from './harness-manager.js'
 import { carryAppDraft } from './app-selection.js'
 import { composerDrafts } from './composer-drafts.js'
 import { scopedComposerKey } from './composer-scope.js'
-import { moveAttachments } from './attachments.js'
 import { chatTitle } from './shape.js'
 import ViewPopup from './ViewPopup.jsx'
 import { POPUP_VIEWS, onPopup } from './popups.js'
@@ -241,19 +240,37 @@ function Shell() {
   const teamsRequest = useCallback((method, path, body, signal) =>
     api.call(method, '/cloud/teams' + path, body, { signal }), [api])
   const directory = useTeams(api?.ready ? teamsRequest : null, teamsAccount)
-  // The sidebar's docked-vs-overlay shape is the viewport's, not a mount-time
-  // guess: crossing 640px live swaps the layout (the alternative - reading
-  // innerWidth once at mount - left the sidebar overlaid after narrowing).
   const [cloudNoticeTarget, setCloudNoticeTarget] = useState(null)
-  const [sidebarOpen, setSidebarOpen] = useState(() =>
-    typeof window === 'undefined' ? true : window.matchMedia('(min-width: 640px)').matches,
-  )
+  const [{ narrow, sidebarOpen }, setSidebar] = useState(() => {
+    const narrow = typeof window !== 'undefined' && window.matchMedia(PHONE_WEB_QUERY).matches
+    return { narrow, sidebarOpen: !narrow }
+  })
+  const setSidebarOpen = useCallback((value) => {
+    setSidebar((current) => {
+      const next = typeof value === 'function' ? value(current.sidebarOpen) : value
+      return next === current.sidebarOpen ? current : { ...current, sidebarOpen: next }
+    })
+  }, [])
+  const closeSidebarOverlay = () => {
+    setSidebar((current) => current.narrow && current.sidebarOpen ? { ...current, sidebarOpen: false } : current)
+  }
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const mq = window.matchMedia('(min-width: 640px)')
-    const onChange = (e) => setSidebarOpen(e.matches)
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
+    const mq = window.matchMedia(PHONE_WEB_QUERY)
+    const syncViewport = () => {
+      // A minimized webview can briefly report an empty client area. Keep
+      // both the layout and the user's sidebar choice until it has a viewport.
+      if (document.hidden || window.innerWidth <= 1 || window.innerHeight <= 1) return
+      const next = mq.matches
+      setSidebar((current) => next === current.narrow ? current : { narrow: next, sidebarOpen: !next })
+    }
+    window.addEventListener('resize', syncViewport)
+    document.addEventListener('visibilitychange', syncViewport)
+    syncViewport()
+    return () => {
+      window.removeEventListener('resize', syncViewport)
+      document.removeEventListener('visibilitychange', syncViewport)
+    }
   }, [])
   // The startup preference plants the last view in the hash before first
   // paint (restoreBootPrefs in settings.js). A static seed validates
@@ -587,8 +604,7 @@ function Shell() {
     const session = (sessions ?? []).find((s) => s.id === id)
     if (session) ensureChat(session)
     navigate(id)
-    if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 640px)').matches)
-      setSidebarOpen(false)
+    closeSidebarOverlay()
   }
 
   // The sidebar's click goes where the user is looking: the focused pane
@@ -605,7 +621,7 @@ function Shell() {
     const holder = isChatView(id) ? paneForView(layout, view, id) : null
     if (holder) {
       setLayout(l => focusLeaf(l, holder.id))
-      if (narrow) setSidebarOpen(false)
+      closeSidebarOverlay()
       return
     }
     // The same rule for the focused pane's own route: an ordinary New chat
@@ -888,8 +904,7 @@ function Shell() {
   const addProject = () => {
     setAddProjectOpen(true)
     navigate('new')
-    if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 640px)').matches)
-      setSidebarOpen(false)
+    closeSidebarOverlay()
   }
 
   const finishOnboarding = () => {
@@ -911,16 +926,6 @@ function Shell() {
   }
 
   // On a phone the sidebar is a drawer over the page; back closes it.
-  const [narrow, setNarrow] = useState(
-    () => typeof window !== 'undefined' && !window.matchMedia('(min-width: 640px)').matches,
-  )
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const mq = window.matchMedia('(min-width: 640px)')
-    const onChange = (e) => setNarrow(!e.matches)
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
-  }, [])
   useBack(narrow && sidebarOpen, () => setSidebarOpen(false))
 
   // Account's devices row crosses to Machines, which is Cloud's view -
@@ -1036,8 +1041,7 @@ function Shell() {
     setPresetProject({ id, target, nonce: Date.now(), leafId: leaves(layout.root).find(p => p.view === null).id })
     focusPrimary()
     navigate('new')
-    if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 640px)').matches)
-      setSidebarOpen(false)
+    closeSidebarOverlay()
   }
   // Launch a Pending backlog card from BoardView into New chat with its saved
   // prompt merged non-destructively and its project/App seeded when available.
@@ -1069,8 +1073,7 @@ function Shell() {
     }
     focusPrimary()
     navigate('new')
-    if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 640px)').matches)
-      setSidebarOpen(false)
+    closeSidebarOverlay()
   }
   // Seed a new chat draft from BotsView or IssuesView without losing unsaved text.
   const launchPromptInNewChat = (prompt, { harnessId = null, model = null, botId = null, botName = null } = {}) => {
@@ -1102,8 +1105,7 @@ function Shell() {
     }
     focusPrimary()
     navigate('new')
-    if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 640px)').matches)
-      setSidebarOpen(false)
+    closeSidebarOverlay()
   }
   // "New chat with this setup": the focused chat's own fields, read by the same
   // rule the palette offers the row on, and handed to New chat as a seed it
@@ -1141,8 +1143,7 @@ function Shell() {
       setSetupSeed({ nonce: Date.now(), ...setup, leafId: leaves(layout.root).find(p => p.view === null).id, ...extra })
       focusPrimary()
       navigate('new')
-      if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 640px)').matches)
-        setSidebarOpen(false)
+      closeSidebarOverlay()
     }
     if (record?.executor && record.executor !== thisDevice) {
       void capabilitiesFor(record.executor).then((caps) => {
@@ -1165,8 +1166,7 @@ function Shell() {
     setSetupSeed({ nonce: Date.now(), ...setup, leafId: leaves(layout.root).find(p => p.view === null).id })
     focusPrimary()
     navigate('new')
-    if (typeof window !== 'undefined' && !window.matchMedia('(min-width: 640px)').matches)
-      setSidebarOpen(false)
+    closeSidebarOverlay()
   }
   const focusPrimary = () =>
     setLayout((l) => focusLeaf(l, leaves(l.root).find((p) => p.view === null).id))
@@ -1366,7 +1366,6 @@ function Shell() {
   // The palette's recent chats: the navigation history, newest first.
   const recentChatIds = [...new Set([...history].reverse().filter(isChatView))]
   const primaryFocused = focused?.view === null
-  const primaryLeafId = leaves(layout.root).find(leaf => leaf.view === null)?.id ?? layout.focus
 
   // What the primary pane shows: the view the app's navigation points at.
   // Until this device is in an account, home is the sign-in door. Every
@@ -1566,8 +1565,7 @@ function Shell() {
               onRename={() => openRename(chat.id)}
               onPopOut={desktopPopout ? () => popOutChat(chat.id) : null}
               searchMessage={searchMessage?.chat === chat.id ? searchMessage : null}
-              onSearchMessageRevealed={clearSearchMessage}
-              onChooseApp={selection => choosePaneApp(primaryLeafId, chat.id, selection)} />
+              onSearchMessageRevealed={clearSearchMessage} />
           ) : (
             <div className="cv-none">That chat is no longer in this workspace.</div>
           ))}
@@ -1596,19 +1594,6 @@ function Shell() {
       if (compatibleMode !== current.mode) keepMode(compatibleMode)
       openSession(id)
     } else setLayout(l => paneCompletion(l, leafId, id).layout)
-  }
-  const choosePaneApp = (leafId, chatId, { seed, composerKey }) => {
-    const current = workspaceRef.current
-    const leaf = leafById(current.layout, leafId)
-    if (!leaf || (leaf.view ?? current.view) !== chatId) return
-    const scope = Object.hasOwn(leaf, 'scope') ? leaf.scope : leaf.view === null ? null : leaf.id
-    const destination = scopedComposerKey('new', scope)
-    composerDrafts.write(destination, carryAppDraft(composerDrafts.read(destination), composerDrafts.read(composerKey)))
-    moveAttachments(composerKey, destination)
-    setPresetProject(current => current?.leafId === leafId ? null : current)
-    setSetupSeed({ ...seed, leafId, nonce: Date.now() })
-    setLayout(l => focusLeaf(setLeafView(l, leafId, 'new'), leafId))
-    if (leaf.view === null) navigate('new')
   }
   const paneContent = (leaf) => {
     const primary = leaf.view === null
@@ -1648,8 +1633,7 @@ function Shell() {
         onRename={() => openRename(paneChat.id)}
         onPopOut={desktopPopout ? () => popOutChat(paneChat.id) : null}
         searchMessage={searchMessage?.chat === paneChat.id ? searchMessage : null}
-        onSearchMessageRevealed={clearSearchMessage}
-        onChooseApp={selection => choosePaneApp(leaf.id, paneChat.id, selection)} />
+        onSearchMessageRevealed={clearSearchMessage} />
     ) : (
       <div className="cv-none">That chat is no longer in this workspace.</div>
     )
@@ -1777,7 +1761,7 @@ function Shell() {
 
   const body = () => (
     <div
-      className={`app-frame${isMobile ? ' is-mobile' : ''}${isMobile && workspaceReady && sidebarOpen ? ' drawer-open' : ''}`}
+      className={`app-frame${isMobile ? ' is-mobile' : narrow ? ' is-narrow' : ''}${isMobile && workspaceReady && sidebarOpen ? ' drawer-open' : ''}`}
       {...drawerSwipe}
     >
       {/* On a phone the sidebar stays put. The sheet - bar and page
@@ -1837,7 +1821,7 @@ function Shell() {
         </div>
       ) : (
         <div className="app-body">
-          {!isMobile && sidebarOpen && <div className="sb-backdrop" onClick={() => setSidebarOpen(false)} />}
+          {!isMobile && narrow && sidebarOpen && <div className="sb-backdrop" onClick={() => setSidebarOpen(false)} />}
           {!isMobile && sidebar}
           <main className="main" onContextMenu={onMainContextMenu}>
             {/* The daemon row comes first: while it is up, every list under

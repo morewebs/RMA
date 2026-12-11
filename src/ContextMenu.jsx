@@ -247,7 +247,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
           {item.hint && !item.inline && <span className="ctx-hint">{item.hint}</span>}
           {item.submenu && (
             <span className="ctx-caret" aria-hidden="true">
-              <CaretRight size={11} weight="bold" />
+              <CaretRight size={14} weight="bold" />
             </span>
           )}
         </span>

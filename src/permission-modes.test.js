@@ -9,6 +9,15 @@ import {
   resolvePermissionWord,
 } from './permission-modes.js'
 
+test('Kilo modes keep their native order and do not become approval policies', () => {
+  const modes = ['Code', 'Ask', 'Debug', 'Orchestrator', 'Plan']
+    .map(l => ({ w: l.toLowerCase(), l, native: true }))
+  assert.deepEqual(permissionModeItems(modes).map(row => row.name), ['Code', 'Ask', 'Debug', 'Orchestrator', 'Plan'])
+  assert.equal(resolvePermissionWord(modes, 'ask'), 'ask')
+  assert.equal(resolvePermissionWord(modes, 'manual'), null)
+  assert.equal(permissionModeLabel(modes, 'ask'), 'Ask')
+})
+
 test('canonical modes expose the four standard labels and descriptions plus Auto', () => {
   assert.deepEqual(
     CANONICAL_PERMISSION_MODES.map((m) => [m.id, m.label, m.description]),

@@ -35,7 +35,7 @@ export default function BotTemplateGallery({
               placeholder="Find a template" aria-label="Filter starter templates" spellCheck={false} />
             {query && (
               <button type="button" className="bt-search-clear" onClick={() => setQuery('')}
-                aria-label="Clear template filter"><X size={13} /></button>
+                aria-label="Clear template filter"><X size={14} aria-hidden="true" /></button>
             )}
           </label>
           <div className="bt-cat-strip" role="group" aria-label="Template categories">

@@ -1,8 +1,8 @@
-import { ChartLineUp, DeviceMobile, Gear, SquaresFour, User } from '@phosphor-icons/react'
+import { ChartLineUp, DeviceMobile, Gear, Layout, User } from '@phosphor-icons/react'
 import { isPhone } from './cloud.js'
 import { isMobile } from './platform.js'
 
-function Shortcut({ icon: Icon, iconWeight, label, showLabel = false, indicator, ...props }) {
+function Shortcut({ icon: Icon, label, showLabel = false, indicator, ...props }) {
   return (
     <button
       type="button"
@@ -13,7 +13,7 @@ function Shortcut({ icon: Icon, iconWeight, label, showLabel = false, indicator,
       {...props}
     >
       <span className="sb-foot-icon" aria-hidden="true">
-        <Icon size={18} weight={iconWeight} />
+        <Icon size={20} />
         {indicator}
       </span>
       {showLabel && <span>{label}</span>}
@@ -50,7 +50,6 @@ export default function SidebarFooter({
       <div className="sb-foot-row" role="group" aria-label="Sidebar shortcuts">
         <Shortcut
           icon={User}
-          iconWeight="light"
           label="Account"
           showLabel
           aria-current={active === 'account' ? 'page' : undefined}
@@ -71,7 +70,7 @@ export default function SidebarFooter({
           )}
           {!teamsActive && !paired && !isMobile && onWorkspaceLayout && (
             <Shortcut
-              icon={SquaresFour}
+              icon={Layout}
               label="Workspace layout"
               data-picker="workspace-layout"
               aria-haspopup="menu"
