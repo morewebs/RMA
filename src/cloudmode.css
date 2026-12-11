@@ -12,25 +12,11 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background:
-    /* the breath: azure rising behind the hero, off-center so the light
-       feels like it comes from somewhere */
-    radial-gradient(
-      1100px 700px at 50% 88%,
-      rgba(255, 255, 255, 0.035),
-      transparent 72%
-    ),
-    radial-gradient(
-      520px 360px at 50% 76%,
-      rgba(255, 255, 255, 0.02),
-      transparent 70%
-    ),
-    radial-gradient(
-      900px 480px at 50% -12%,
-      rgba(255, 255, 255, 0.02),
-      transparent 70%
-    ),
-    var(--bg-app);
+  background: radial-gradient(
+    ellipse at 50% 92%,
+    color-mix(in srgb, var(--accent) 12%, var(--surface-canvas)),
+    var(--surface-canvas) 68%
+  );
 }
 
 /* the horizon: a single hairline of light under the hero, the way a
@@ -60,7 +46,7 @@
   inset: -20%;
   background: radial-gradient(
     60% 46% at 50% 82%,
-    rgba(255, 255, 255, 0.03),
+    color-mix(in srgb, var(--accent) 9%, transparent),
     transparent 70%
   );
   animation: cm-drift 52s ease-in-out infinite alternate;

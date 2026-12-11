@@ -1,3 +1,4 @@
+import SearchResetButton from './SearchResetButton.jsx'
 import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
@@ -244,14 +245,15 @@ export default function Sidebar({
     storeProjectPreferences(next)
     return next
   })
-  const [searchOn, setSearchOn] = useState(false)
+  const [searchFocused, setSearchFocused] = useState(false)
+  const navigationHighlight = searchFocused ? null : active
   // The project menu can still filter its own chats without changing the
   // global preference. An inline query never silently filters palette mode.
   const inlineSearch = searchMode === 'inline' || !onOpenSearch || Boolean(projectFilter)
   useEffect(() => {
     if (inlineSearch) return
     setQuery('')
-    setSearchOn(false)
+    setSearchFocused(false)
   }, [inlineSearch])
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   const [chatsCollapsed, setChatsCollapsed] = useState(() => {
@@ -1368,7 +1370,7 @@ export default function Sidebar({
       }}
     >
       <button
-        className={`chat-row${row.id === active && !searchOn ? ' active' : ''}`}
+        className={`chat-row${row.id === navigationHighlight ? ' active' : ''}`}
         // A lead's status speaks for its team too, folded or not.
         data-status={attention ? 'waiting' : workerCount > 0 ? rolled(row) : row.status}
         // The quiet mark: one white-alpha tint step,
@@ -1501,11 +1503,18 @@ export default function Sidebar({
   ]
   const selectedMode = teamsActive ? 'teams' : mode
   const modeSwitch = modes.length > 1 && (
-    <div className="mode-switch" data-mode={selectedMode} role="group" aria-label="Connection mode"
-      style={{ '--mode-count': modes.length, '--mode-index': modes.findIndex(([id]) => id === selectedMode) }}>
-      <span className="mode-switch-thumb" aria-hidden="true" />
-      {modes.map(([id, label, Icon]) => (
-        <button type="button" key={id} className={selectedMode === id ? 'on' : ''} aria-pressed={selectedMode === id} onClick={() => onMode(id)}>
+    <div
+      className="mode-switch"
+      role="group"
+      aria-label="Connection mode"
+      style={{
+        gridTemplateColumns: `repeat(${modes.length}, minmax(0, 1fr))`,
+        '--selected-column': modes.findIndex(([id]) => id === selectedMode),
+      }}
+    >
+      {modes.map(([id, label, Icon], column) => (
+        <button type="button" key={id} className={selectedMode === id ? 'on' : ''} aria-pressed={selectedMode === id}
+          style={{ gridColumn: column + 1 }} onClick={() => onMode(id)}>
           <Icon size={17} aria-hidden="true" />{label}
         </button>
       ))}
@@ -1534,14 +1543,18 @@ export default function Sidebar({
             Search
             {paletteKey && <kbd className="kb-keys" aria-hidden="true">{paletteKey}</kbd>}
           </button>
-        ) : <label className="side-tile search">
+        ) : <label
+          className="side-tile search"
+          onFocusCapture={() => setSearchFocused(true)}
+          onBlurCapture={({ currentTarget, relatedTarget }) => {
+            if (!currentTarget.contains(relatedTarget)) setSearchFocused(false)
+          }}
+        >
           <MagnifyingGlass size={16} weight="bold" className="search-icon" />
           <input
             ref={searchRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onFocus={() => setSearchOn(true)}
-            onBlur={() => setSearchOn(false)}
             onKeyDown={(e) => {
               // Esc in the search clears it, then leaves it.
               if (e.key === 'Escape') {
@@ -1556,9 +1569,7 @@ export default function Sidebar({
             spellCheck={false}
           />
           {query && (
-            <button className="search-clear" onClick={() => setQuery('')} title="Clear">
-              <X size={14} weight="bold" aria-hidden="true" />
-            </button>
+            <SearchResetButton variant="rail" onClear={() => setQuery('')} inputRef={searchRef} />
           )}
         </label>}
         {filterProject && (
@@ -1569,13 +1580,13 @@ export default function Sidebar({
           </div>
         )}
         {!teamsActive && !paired && (
-          <SidebarTools active={searchOn ? null : active} onSelect={onSelect}
+          <SidebarTools active={navigationHighlight} onSelect={onSelect}
             onBrowser={onBrowser} browserOpen={browserOpen} />
         )}
         {!teamsActive && <div className={`machines-reveal sb-machines${mode === 'cloud' ? '' : ' closed'}`}>
           <div className="machines-clip">
             <button
-              className={`side-tile${active === 'machines' && !searchOn ? ' on' : ''}`}
+              className={`side-tile${navigationHighlight === 'machines' ? ' on' : ''}`}
               onClick={() => onSelect('machines')}
             >
               <Desktop size={18} weight="duotone" />

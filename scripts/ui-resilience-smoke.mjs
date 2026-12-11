@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import react from '@vitejs/plugin-react'
 import { createServer } from 'vite'
+import { workspaceBoot } from '../vite.workspace-boot.js'
 import { createMockBackend } from './mock-preview/backend.mjs'
 
 const browserBin = process.argv[2]
@@ -188,7 +189,7 @@ const server = await createServer({
       }
       return source.replace(pattern, match[0] + faults)
     },
-  }, react()],
+  }, workspaceBoot(), react()],
   optimizeDeps: { entries: ['index.html', 'web.html'], include: ['@tauri-apps/api/mocks'] },
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null, forwardConsole: false },
 })
@@ -197,6 +198,9 @@ const origin = `http://127.0.0.1:${server.httpServer.address().port}`
 const profile = await mkdtemp(join(tmpdir(), 'openremote-ui-resilience-'))
 const browser = spawn(browserBin, [
   '--headless', '--disable-gpu', '--disable-background-networking', '--disable-extensions', '--no-proxy-server',
+  // Linux headless Chromium may have no pointer. Start with a mouse (hover=2, fine pointer=4);
+  // the sidebar check explicitly switches to touch to cover the other layout.
+  '--blink-settings=availableHoverTypes=2,primaryHoverType=2,availablePointerTypes=4,primaryPointerType=4',
   '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
   `--user-data-dir=${profile}`, 'about:blank',
 ], { stdio: 'ignore' })
@@ -260,7 +264,8 @@ try {
     assert.ok(!errorText, errorText)
     await wait(`location.search === ${JSON.stringify(search)} && document.getElementById('root') !== null`)
   }
-  const recovery = visible('#ui-recovery a[href]')
+  const recoveryLink = '#ui-recovery [data-startup-reload]'
+  const recovery = visible(recoveryLink)
   const workspace = `${visible('.titlebar')} && ${visible('.sidebar')} && ${visible('main.main')}`
   const check = async (label, run) => {
     if (process.env.OPENREMOTE_UI_SMOKE_FILTER && !label.includes(process.env.OPENREMOTE_UI_SMOKE_FILTER)) return
@@ -319,7 +324,15 @@ try {
     try {
       await resize(1280, 800)
       await navigate('/', '#new')
-      await wait(visible('.sb-tool-tile'))
+      try {
+        await wait(visible('.sb-tool-tile'), 'Desktop toolbar did not render')
+      } catch (error) {
+        const detail = await evalPage(`({
+          screen: document.body.innerText.trim().slice(0, 500),
+          overlay: document.querySelector('vite-error-overlay')?.shadowRoot?.textContent?.slice(-1000),
+        })`)
+        throw new Error(`${error.message}: ${JSON.stringify(detail)}`)
+      }
       assert.deepEqual(await evalPage(`[
         ...document.querySelectorAll('.sb-tool-tile > svg, .sb-foot-tools .sb-foot-icon > svg'),
       ].map(icon => parseFloat(getComputedStyle(icon).width))`), [18, 18, 20, 20, 20, 20])
@@ -356,27 +369,23 @@ try {
   for (const path of ['/', '/web.html']) {
     await check(`${path}: missing entry bundle leaves a working reload link`, async () => {
       bundleUnavailable = true
-      await navigate(path)
-      assert.equal(await evalPage(recovery), true)
-      await wait(`
-        (() => {
-          const ring = document.querySelector('#ui-recovery .boot-ring')
-          return ring?.getAttribute('aria-label') === 'Starting RMA' &&
-            ring.offsetWidth === 32
-        })()
-      `, 'the startup fallback retains the regular loading indicator')
-      bundleUnavailable = false
-      await evalPage("void document.querySelector('#ui-recovery a').click()")
+      try {
+        await navigate(path)
+        await wait(visible('#ui-recovery .startup-workspace'), 'the startup workspace shows without the entry bundle')
+        await wait(recovery, 'the startup workspace offers reload when the entry bundle is missing')
+      } finally {
+        bundleUnavailable = false
+      }
+      await evalPage(`void document.querySelector(${JSON.stringify(recoveryLink)}).click()`)
       await wait("document.getElementById('root')?.childElementCount > 0")
       assert.equal(await evalPage(recovery), false)
     })
   }
-  bundleUnavailable = false
   for (const path of ['/', '/web.html']) {
     await check(`${path}: an uncaught shell render error leaves a visible reload link`, async () => {
       await navigate(path, '#fixture-crash')
       await wait("window.fixtureCrashed && document.getElementById('root')?.childElementCount === 0")
-      assert.equal(await evalPage(recovery), true)
+      await wait(recovery, 'the startup workspace offers reload after a shell render error')
     })
   }
   await check('a pane failure on the narrow web layout leaves the titlebar and drawer working', async () => {
@@ -436,6 +445,7 @@ try {
       }))`)
       await navigate('/', '#new')
       await wait(`${flatRow} && ${toggle}.getAttribute('aria-expanded') === 'true'`, 'Chats initially shows the unfiled fixture')
+      assert.ok(await evalPage("matchMedia('(any-hover: hover)').matches"), 'the browser emulates a mouse')
 
       for (const [width, height] of [[1100, 800], [800, 365]]) {
         await resize(width, height)
@@ -475,7 +485,7 @@ try {
       await evalPage(`${search}.focus()`)
       await send('Input.insertText', { text: 'Unfiled smoke chat' })
       await wait(`${flatRow} && ${toggle}.getAttribute('aria-expanded') === 'true'`, 'Search finds the chat while Chats is folded')
-      await evalPage(`document.querySelector('.search-clear').click()`)
+      await evalPage(`document.querySelector('[aria-label="Clear search"]').click()`)
       await wait(`!${flatRow} && ${toggle}.getAttribute('aria-expanded') === 'false'`)
       await evalPage(`${toggle}.focus()`)
       await activate(' ', 'Space', 32)
@@ -644,7 +654,10 @@ try {
       await send('Input.insertText', { text: 'an unrelated search' })
       await wait("document.querySelector('[aria-label=\"Search projects and chats\"]').value === 'an unrelated search'")
       assert.equal(await evalPage("document.querySelectorAll('.attention-item').length"), 2)
-      await evalPage("document.querySelector('.search-clear').click(); document.querySelector('.attention-item [data-chat-row]').focus()")
+      await evalPage("document.querySelector('.sidebar [aria-label=\"Clear search\"]').click()")
+      await wait("document.activeElement.matches('[aria-label=\"Search projects and chats\"]') && document.activeElement.value === ''",
+        'clearing sidebar search restores the empty field and its focus')
+      await evalPage("document.querySelector('.attention-item [data-chat-row]').focus()")
       const key = async (key, vk, text) => {
         const params = { key, code: key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }
         await send('Input.dispatchKeyEvent', { ...params, type: 'keyDown', text })

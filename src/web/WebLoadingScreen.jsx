@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { SplashMark } from '../Splash.jsx'
 import './loading.css'
 
@@ -11,6 +12,14 @@ export default function WebLoadingScreen({
   onSignOut = null,
 }) {
   const [retrying, setRetrying] = useState(false)
+  const recovery = document.getElementById('ui-recovery')
+  const slot = recovery?.querySelector('[data-startup-status]')
+  const keepWorkspaceVisible = Boolean(slot && state?.screen && state.tone !== 'error')
+  useLayoutEffect(() => {
+    if (!keepWorkspaceVisible) return undefined
+    recovery.dataset.workspacePending = ''
+    return () => { delete recovery.dataset.workspacePending }
+  }, [keepWorkspaceVisible, recovery])
   if (!state?.screen) return null
 
   const handleRetry = async () => {
@@ -28,7 +37,6 @@ export default function WebLoadingScreen({
     deviceScoped,
     machineName,
     heading,
-    slowNote,
     detail,
     slow,
     canContinue,
@@ -106,63 +114,24 @@ export default function WebLoadingScreen({
     )
   }
 
-  return (
-    <main className="web-boot" aria-busy="true">
-      <div className="web-boot-stage" role="status" aria-live="polite">
-        <div className="web-boot-mark-wrap" aria-hidden="true">
-          <SplashMark className="web-boot-mark" />
-        </div>
-        <div className="web-boot-heading">
-          <svg className="web-boot-spinner" viewBox="0 0 16 16" aria-hidden="true">
-            <circle className="web-boot-spinner-track" cx="8" cy="8" r="6" />
-            <circle className="web-boot-spinner-arc" cx="8" cy="8" r="6" />
-          </svg>
-          <h1 className="web-boot-title">
-            {deviceScoped && machineName ? (
-              <>
-                {heading} <span className="pv">{machineName}</span>
-              </>
-            ) : (
-              heading
-            )}
-          </h1>
-        </div>
-        <div
-          className="web-boot-slow"
-          data-visible={slow ? 'true' : 'false'}
-          aria-hidden={!slow || undefined}
-          inert={!slow || undefined}
-        >
-          <p className="web-boot-slow-note">{slowNote}</p>
-          <div className="web-boot-links">
-            {canContinue && onContinue && (
-              <button
-                type="button"
-                className="web-boot-link web-boot-link--strong"
-                onClick={onContinue}
-              >
-                Open workspace
-              </button>
-            )}
-            {!paired && deviceScoped && onOpenDevices && (
-              <button
-                type="button"
-                className="web-boot-link"
-                onClick={onOpenDevices}
-              >
-                Open Devices
-              </button>
-            )}
-            <button
-              type="button"
-              className="web-boot-link"
-              onClick={() => window.location.reload()}
-            >
-              Reload RMA
-            </button>
-          </div>
-        </div>
+  const progress = (
+    <>
+      <p className="startup-note" role="status">
+        <span className="startup-live-dot" aria-hidden="true" />
+        <span className="web-boot-title">
+          {deviceScoped && machineName ? <>{heading} <span className="pv">{machineName}</span></> : heading}
+        </span>
+      </p>
+      <div className="startup-action-row" data-visible={slow ? 'true' : 'false'} hidden={!slow}>
+        {canContinue && onContinue && (
+          <button type="button" className="web-boot-link web-boot-link--strong" onClick={onContinue}>Open workspace</button>
+        )}
+        {!paired && deviceScoped && onOpenDevices && (
+          <button type="button" className="web-boot-link" onClick={onOpenDevices}>Open Devices</button>
+        )}
+        <button type="button" className="web-boot-link" onClick={() => window.location.reload()}>Reload RMA</button>
       </div>
-    </main>
+    </>
   )
+  return slot ? createPortal(progress, slot) : <div className="startup-notice">{progress}</div>
 }

@@ -2,14 +2,15 @@
 // read from their cached catalogs. Opening it fetches any catalog over a
 // day old - nothing refreshes in the background.
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useAnchoredPicker } from './use-anchored-picker.js'
+import SearchResetButton from './SearchResetButton.jsx'
+import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   CaretDown,
   CaretUp,
   MagnifyingGlass,
   Warning,
-  X,
 } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
@@ -41,15 +42,10 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
   // answer. Kept apart from the record's own error so a failure that says
   // nothing still says something here.
   const [refreshError, setRefreshError] = useState(null)
-  const [picker, setPicker] = useState(null)
-  const hidePicker = useCallback(() => setPicker(null), [])
-  const openPicker = (kind) => (e) => {
-    const opener = e.currentTarget
-    setPicker((current) => current?.kind === kind ? null : { kind, opener })
-  }
+  const menus = useAnchoredPicker('plugins')
   useEffect(() => {
-    if (!active) hidePicker()
-  }, [active, hidePicker])
+    if (!active) menus.close()
+  }, [active, menus.close])
 
   const refreshOne = async (name) => {
     setFetching((curr) => (curr.includes(name) ? curr : [...curr, name]))
@@ -167,15 +163,7 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
           aria-label="Search plugins"
         />
         {query && (
-          <button
-            type="button"
-            className="pg-search-clear"
-            onClick={() => setQuery('')}
-            aria-label="Clear search"
-            title="Clear search"
-          >
-            <X size={14} weight="bold" aria-hidden="true" />
-          </button>
+          <SearchResetButton variant="catalog" onClear={() => setQuery('')} />
         )}
       </div>
 
@@ -183,18 +171,15 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
         <button
           type="button"
           className="pg-select"
-          data-picker="plugins"
+          {...menus.trigger('category')}
           data-filtered={Boolean(category) || undefined}
-          onClick={openPicker('category')}
           aria-label="Category"
           aria-description={selectedCategory}
-          aria-haspopup="listbox"
-          aria-expanded={picker?.kind === 'category'}
         >
           <span>{selectedCategory ?? 'Category'}</span>
           <CaretDown size={11} aria-hidden="true" />
         </button>
-        {picker?.kind === 'category' && (
+        {menus.isOpen('category') && (
           <PickerMenu
             label="Category"
             searchPlaceholder="Search categories"
@@ -206,30 +191,25 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
             selectedId={category}
             onChoose={(id) => {
               setCategory(id)
-              setPicker(null)
+              menus.close()
             }}
-            onClose={hidePicker}
-            opener={picker.opener}
-            align="right"
+            {...menus.menu}
           />
         )}
 
         <button
           type="button"
           className="pg-select"
-          data-picker="plugins"
+          {...menus.trigger('market')}
           data-filtered={Boolean(market) || undefined}
-          onClick={openPicker('market')}
           aria-label="Marketplace"
           aria-description={market || undefined}
-          aria-haspopup="listbox"
-          aria-expanded={picker?.kind === 'market'}
           title={market || undefined}
         >
           <span>{market || 'Marketplace'}</span>
           <CaretDown size={11} aria-hidden="true" />
         </button>
-        {picker?.kind === 'market' && (
+        {menus.isOpen('market') && (
           <PickerMenu
             label="Marketplace"
             searchPlaceholder="Search marketplaces"
@@ -241,11 +221,9 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
             selectedId={market}
             onChoose={(id) => {
               setMarket(id)
-              setPicker(null)
+              menus.close()
             }}
-            onClose={hidePicker}
-            opener={picker.opener}
-            align="right"
+            {...menus.menu}
           />
         )}
       </div>
@@ -344,7 +322,7 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
             </p>
           )}
           {all.length === 0 && fetching.length > 0 && (
-            <LoadingIndicator label="Reading marketplace catalogs" />
+            <LoadingIndicator label="Reading marketplace catalogs" skeleton />
           )}
           <PluginNewSection
             entries={featured}

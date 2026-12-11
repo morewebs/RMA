@@ -6,6 +6,7 @@
 // localStorage until daemon `/bots` routes are available, and keeps all
 // persistence side-effects strictly outside React state updater callbacks.
 
+import { PanelSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
@@ -60,6 +61,8 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
 
   const client = useMemo(() => createBotsClient({ api }), [api])
   const [workspace, setWorkspace] = useState(loadLocalBotsState)
+  const [readClient, setReadClient] = useState(null)
+  const botsPending = globalThis.window?.__OPENREMOTE_WEB__ && readClient !== client && !workspace.bots.length
   const workspaceRef = useRef(workspace)
   workspaceRef.current = workspace
 
@@ -86,6 +89,7 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
         if (cancelled) return
         workspaceRef.current = res.workspace
         setWorkspace(res.workspace)
+        setReadClient(client)
         setLoadError(null)
         setSelectedId((current) => {
           if (current && res.workspace.bots.some((b) => b.config.id === current)) return current
@@ -93,7 +97,10 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
         })
       })
       .catch((err) => {
-        if (!cancelled) setLoadError(errorCopy(err))
+        if (!cancelled) {
+          setReadClient(client)
+          setLoadError(errorCopy(err))
+        }
       })
     return () => {
       cancelled = true
@@ -346,7 +353,7 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
               ))}
             </div>
 
-            {view === 'bots' && (firstBot ? (
+            {view === 'bots' && (botsPending ? <PanelSkeleton label="Loading bots" /> : firstBot ? (
               <div className="bt-empty-state">
                 <section className="bt-signal" aria-labelledby="bt-first-title">
                   <div className="bt-signal-story">

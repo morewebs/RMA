@@ -783,10 +783,13 @@ async fn post_session_app(
         crate::receipts::MutationKind::Other,
         Some(payload_hash),
         |sid| async move {
-            let session = sup.switch_harness(&sid, &body.expected_harness, &body.harness).await?;
+            let session = sup
+                .switch_harness(&sid, &body.expected_harness, &body.harness)
+                .await?;
             Ok(serde_json::to_value(session).unwrap_or(Value::Null))
         },
-    ).await
+    )
+    .await
 }
 
 // ---- harness sign-in ----

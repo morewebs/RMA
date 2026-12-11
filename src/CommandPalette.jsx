@@ -7,8 +7,10 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowCounterClockwise,
   ArrowElbowDownLeft,
   ArrowRight,
+  ArrowsSplit,
   BookOpen,
   BookmarkSimple,
   CalendarDots,
@@ -100,22 +102,26 @@ import {
 } from './rule-run.js'
 import './keyboard.css'
 
-const VIEW_ICONS = {
-  'view-settings': <Gear size={16} weight="duotone" />,
-  'view-automations': <CalendarDots size={16} />,
-  'view-plugins': <PuzzlePiece size={16} weight="duotone" />,
-  'view-machines': <HardDrives size={16} weight="duotone" />,
-  'view-account': <UserCircle size={16} weight="duotone" />,
-  'view-mobile': <DeviceMobile size={16} weight="duotone" />,
-  'view-metrics': <ChartLineUp size={18} />,
-  'view-board': <Kanban size={16} />,
-  'view-feed': <ClockCounterClockwise size={16} />,
-  'view-issues': <GitPullRequest size={16} />,
-  'view-skills': <BookOpen size={16} />,
-  'view-bots': <Robot size={16} />,
-  'view-teams': <UsersThree size={16} />,
-  'view-team-new': <UsersThree size={16} />,
+const viewGlyph = {
+  'settings': Gear,
+  'automations': CalendarDots,
+  'plugins': PuzzlePiece,
+  'machines': HardDrives,
+  'account': UserCircle,
+  'mobile': DeviceMobile,
+  'metrics': ChartLineUp,
+  'board': Kanban,
+  'feed': ClockCounterClockwise,
+  'issues': GitPullRequest,
+  'skills': BookOpen,
+  'bots': Robot,
+  'teams': UsersThree,
+  'team-new': UsersThree,
 }
+
+const VIEW_ICONS = Object.fromEntries(
+  Object.entries(viewGlyph).map(([view, Glyph]) => [`view-${view}`, <Glyph size={16} aria-hidden="true" />]),
+)
 
 // The lists an action opens inside the palette, and what each is called.
 const PAGES = [
@@ -470,7 +476,7 @@ export default function CommandPalette({
         section: 'Actions',
         name: 'Race a prompt across apps',
         ...(raceShort ? { sub: 'No free pane' } : {}),
-        icon: <CalendarDots size={15} />,
+        icon: <ArrowsSplit size={15} />,
         run: { race: true },
       },
     ]
@@ -596,7 +602,7 @@ export default function CommandPalette({
             name: 'Reopen closed tab',
             sub: 'The last tab closed in the browser',
             keys: 'Ctrl+Shift+T',
-            icon: <CalendarDots size={15} />,
+            icon: <ArrowCounterClockwise size={15} />,
             run: { reopenClosed: true },
           },
         ]

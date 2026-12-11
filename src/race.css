@@ -109,11 +109,11 @@
    so: no fill, no shadow - the same treatment as the console's other primary
    buttons. */
 .race-start:not(:disabled) {
-  border-color: rgba(122, 92, 255, 0.45);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--accent);
 }
 
 .race-start:not(:disabled):hover {
-  background: rgba(122, 92, 255, 0.08);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
   color: var(--accent);
 }

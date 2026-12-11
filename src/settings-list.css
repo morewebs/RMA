@@ -1,0 +1,71 @@
+/* The row is the separator, not a second card inside the list. */
+:is(.stg-panel, .pg-panel) .pn-list {
+  inline-size: 100%;
+  max-inline-size: none;
+  row-gap: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+}
+
+:is(.stg-panel, .pg-panel) .pn-list > .pn-row {
+  border-width: 0;
+  border-radius: 0;
+  background: none;
+}
+
+:is(.stg-panel, .pg-panel) .pn-list > .pn-row:not(:first-child) {
+  border-block-start: 1px solid var(--line);
+}
+
+.stg-panel .pn-list {
+  margin-block-start: var(--space-3);
+  background: var(--surface-field);
+}
+
+.stg-panel .pn-list + .pn-list {
+  margin-block-start: calc(var(--space-4) + var(--space-1));
+}
+
+.stg-panel .pn-list > .pn-row,
+.stg-panel .mcp-creator > .pn-row {
+  padding: var(--space-3) var(--space-4);
+}
+
+.stg-panel :is(.pn-list, .mcp-creator) > .pn-row > div:first-child {
+  flex: 1 1 12ch;
+  min-inline-size: 0;
+}
+
+.stg-panel :is(.pn-list, .mcp-creator) > .pn-row--stack {
+  row-gap: var(--space-2);
+}
+
+.stg-panel [data-binding-set] {
+  min-block-size: var(--control-compact);
+  padding: 0;
+  border-color: transparent;
+  background: none;
+}
+
+.stg-panel [data-binding-set]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.stg-panel .mcp-creator {
+  display: grid;
+  row-gap: var(--space-2);
+  margin-block-start: var(--space-3);
+}
+
+.stg-panel .mcp-creator > [role='status'] {
+  margin-block: 0;
+}
+
+.stg-panel .ep-unconfigured {
+  margin-block: 0;
+}
+
+.stg-panel .ep-new-action {
+  margin-block-start: var(--space-3);
+}

@@ -775,8 +775,8 @@ export function WebConsoleProvider({
     setChats(current => current[id]
       ? { ...current, [id]: mergeSessionIntoChat(current[id], session) }
       : current)
-    void chatPolls.current.get(id)?.refresh().catch(() => {})
-  }, [chatAction])
+    catchUpChat(id)
+  }, [catchUpChat, chatAction])
 
   const stopTeam = useCallback(
     async (chatId) => {
@@ -1255,6 +1255,7 @@ export function WebConsoleProvider({
       api,
       connection,
       capabilities,
+      capabilitiesByDevice,
       sessions,
       machines,
       mcpServers,
@@ -1365,6 +1366,7 @@ export function WebConsoleProvider({
       api,
       connection,
       capabilities,
+      capabilitiesByDevice,
       sessions,
       machines,
       mcpServers,

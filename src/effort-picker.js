@@ -1,4 +1,7 @@
-// Pure slider-step and keyboard helpers for the composer's effort slider.
+// The App's spelling is also the display label, including short names such as xhigh.
+export function effortLabel(tier) {
+  return tier || 'Effort'
+}
 
 /**
  * Map a normalized horizontal ratio (0..1) along the slider track to a clamped

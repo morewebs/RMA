@@ -1,4 +1,8 @@
+import { useAnchoredPicker } from './use-anchored-picker.js'
+import './settings-list.css'
+import SearchResetButton from './SearchResetButton.jsx'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { selectCatalogModel } from './harness-carry.js'
 import {
   CaretLeft,
   CircleNotch,
@@ -168,7 +172,8 @@ export default function SettingsView({
   const available = (harnessList ?? []).filter(pickable)
   const [defaults, setDefaults] = useState(() => loadDefaults())
   const [models, setModels] = useState([])
-  const [picker, setPicker] = useState(null)
+  const menus = useAnchoredPicker('settings')
+  const pickerOpen = menus.anyOpen
   const [managingEndpoints, setManagingEndpoints] = useState(false)
   const [about, setAbout] = useState(false)
   const [signInFor, setSignInFor] = useState(null)
@@ -252,10 +257,9 @@ export default function SettingsView({
       const rows = list ?? []
       setModels(rows)
       const current = loadDefaults()
-      const known = rows.some((m) => m.model === current.model)
-      const first = rows.find((m) => m.is_default)?.model ?? rows[0]?.model ?? null
-      if (!known && first) {
-        saveDefaults({ model: first })
+      const selected = selectCatalogModel(rows, current.model)
+      if (selected != null && selected !== current.model) {
+        saveDefaults({ model: selected })
         setDefaults(loadDefaults())
       }
     }).catch(() => {
@@ -271,7 +275,7 @@ export default function SettingsView({
   const set = (partial) => {
     saveDefaults(partial)
     setDefaults(loadDefaults())
-    setPicker(null)
+    menus.close()
   }
 
   // The effort row offers only the default model's own tiers - the same
@@ -310,32 +314,12 @@ export default function SettingsView({
     setPrefs(loadPrefs())
     // A pref chosen from a picker closes it, the way `set` does for the New
     // tasks rows: leaving the menu open read as "the choice did not land".
-    setPicker(null)
+    menus.close()
     // The rows re-read the stored value, so a refused write leaves them showing
     // the value from before. The note is what tells the press was heard and not
     // kept; a write that landed clears it again.
     setStartupNote(landed ? null : 'The console could not save that setting, so it is unchanged.')
     return landed
-  }
-
-  // Closing never holds a lock on the next picker.
-  const hidePicker = useCallback(() => setPicker(null), [])
-
-  const openPicker = (kind) => (e) => {
-    if (picker?.kind === kind) {
-      hidePicker()
-      return
-    }
-    const btn = e.currentTarget.getBoundingClientRect()
-    if (btn.width > 0) {
-      setPicker({
-        kind,
-        x: Math.max(8, Math.round(btn.right - 264)),
-        y: Math.round(btn.bottom + 4),
-      })
-      return
-    }
-    setPicker({ kind, x: e.clientX, y: e.clientY })
   }
 
   // The document attribute follows the stored preference, never ahead of it: a
@@ -552,7 +536,7 @@ export default function SettingsView({
       focusNext.current = currentCategory.id
       setCategoryOpen(false)
       setFlash(null)
-      setPicker(null)
+      menus.close()
       return
     }
     onClose?.()
@@ -831,7 +815,7 @@ export default function SettingsView({
     setCategoryOpen(true)
     setQuery('')
     setShortcutQuery('')
-    setPicker(null)
+    menus.close()
     setArmedProject(clearRow())
     setArmedBrowser(clearRow())
     setConfirmSignOut(false)
@@ -891,7 +875,7 @@ export default function SettingsView({
   useEffect(() => {
     const onKey = (e) => {
       if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
-      if (capturing || picker || deleting || about || signInFor) return
+      if (capturing || pickerOpen || deleting || about || signInFor) return
       const target = e.target
       if (
         target instanceof HTMLElement &&
@@ -903,7 +887,7 @@ export default function SettingsView({
       if (compact && categoryOpen) {
         focusNext.current = 'search'
         setCategoryOpen(false)
-        setPicker(null)
+        menus.close()
         setFlash(null)
       } else {
         searchRef.current?.focus()
@@ -911,7 +895,7 @@ export default function SettingsView({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [capturing, picker, deleting, about, signInFor, compact, categoryOpen])
+  }, [capturing, pickerOpen, deleting, about, signInFor, compact, categoryOpen])
 
   return (
     <div ref={viewRef} className={`settings${compact ? ' settings--compact' : ''}`}>
@@ -969,18 +953,7 @@ export default function SettingsView({
             spellCheck={false}
           />
           {query ? (
-            <button
-              type="button"
-              className="stg-search-clear"
-              onClick={() => {
-                setQuery('')
-                searchRef.current?.focus()
-              }}
-              title="Clear the search"
-              aria-label="Clear the search"
-            >
-              <X size={11} weight="bold" />
-            </button>
+            <SearchResetButton label="Clear the search" onClear={() => setQuery('')} inputRef={searchRef} />
           ) : !compact ? <kbd className="stg-search-key" aria-hidden="true">/</kbd> : null}
         </div>
         <SettingsCategoryNav
@@ -1039,13 +1012,11 @@ export default function SettingsView({
                   type="button"
                   className="pn-btn"
                   data-unset={!defaultHarness || undefined}
-                  data-picker="settings" onClick={openPicker('harness')}
-                  aria-haspopup="listbox"
-                  aria-expanded={picker?.kind === 'harness'}
+                  {...menus.trigger('harness')}
                 >
                   {defaultHarness?.name ?? 'No app installed'}
                 </button>
-                {picker?.kind === 'harness' && (
+                {menus.isOpen('harness') && (
                   <PickerMenu
                     label="App"
                     searchPlaceholder="Search apps"
@@ -1053,8 +1024,7 @@ export default function SettingsView({
                     groups={null}
                     selectedId={defaultHarness?.id ?? ''}
                     onChoose={(id) => set({ harness: id, model: null })}
-                    onClose={hidePicker}
-                    anchor={{ left: picker.x, top: picker.y }}
+                    {...menus.menu}
                   />
                 )}
               </div>
@@ -1069,16 +1039,14 @@ export default function SettingsView({
                   <button
                     type="button"
                     className="pn-btn stg-model-choice"
-                    data-picker="settings" onClick={openPicker('model')}
-                    aria-haspopup="listbox"
-                    aria-expanded={picker?.kind === 'model'}
+                    {...menus.trigger('model')}
                   >
                     {defaultModelMaker && <ModelMark maker={defaultModelMaker} size={14} />}
                     {defaults.model && models.some((m) => m.model === defaults.model)
                       ? modelDisplayName(models, defaults.model, defaultHarness?.id)
                       : 'App default'}
                   </button>
-                  {picker?.kind === 'model' && (
+                  {menus.isOpen('model') && (
                     <PickerMenu
                       label="Model"
                       searchPlaceholder="Search models"
@@ -1091,8 +1059,7 @@ export default function SettingsView({
                       groups={null}
                       selectedId={defaults.model ?? ''}
                       onChoose={(id) => set({ model: id })}
-                      onClose={hidePicker}
-                      anchor={{ left: picker.x, top: picker.y }}
+                      {...menus.menu}
                       renderIcon={(m) => (
                         <ModelMark maker={modelMaker(defaultHarness?.id, m.id, m.resolved_model)} size={14} />
                       )}
@@ -1101,7 +1068,7 @@ export default function SettingsView({
                           <button
                             type="button"
                             onClick={() => {
-                              setPicker(null)
+                              menus.close()
                               setManagingEndpoints(true)
                             }}
                           >
@@ -1122,13 +1089,11 @@ export default function SettingsView({
                   <button
                     type="button"
                     className="pn-btn"
-                    data-picker="settings" onClick={openPicker('effort')}
-                    aria-haspopup="listbox"
-                    aria-expanded={picker?.kind === 'effort'}
+                    {...menus.trigger('effort')}
                   >
                     {chosenEffort ?? 'App default'}
                   </button>
-                  {picker?.kind === 'effort' && (
+                  {menus.isOpen('effort') && (
                     <PickerMenu
                       label="Effort"
                       searchPlaceholder="Search efforts"
@@ -1138,8 +1103,7 @@ export default function SettingsView({
                       onChoose={(id) =>
                         set({ efforts: { ...defaults.efforts, [defaultHarness.id]: id } })
                       }
-                      onClose={hidePicker}
-                      anchor={{ left: picker.x, top: picker.y }}
+                      {...menus.menu}
                     />
                   )}
                 </div>
@@ -1155,13 +1119,11 @@ export default function SettingsView({
                   <button
                     type="button"
                     className="pn-btn"
-                    data-picker="settings" onClick={openPicker('permission')}
-                    aria-haspopup="listbox"
-                    aria-expanded={picker?.kind === 'permission'}
+                    {...menus.trigger('permission')}
                   >
                     {chosenPermissionOption?.name ?? 'App default'}
                   </button>
-                  {picker?.kind === 'permission' && (
+                  {menus.isOpen('permission') && (
                     <PickerMenu
                       label="Permission"
                       wide
@@ -1172,8 +1134,7 @@ export default function SettingsView({
                       onChoose={(id) =>
                         set({ permissions: { ...defaults.permissions, [defaultHarness.id]: id } })
                       }
-                      onClose={hidePicker}
-                      anchor={{ left: picker.x, top: picker.y }}
+                      {...menus.menu}
                       renderSubline={(item) =>
                         item.id === defaultPermission ? (
                           <span className="nc-item-sub">
@@ -1275,13 +1236,11 @@ export default function SettingsView({
                 <button
                   type="button"
                   className="pn-btn"
-                  data-picker="settings" onClick={openPicker('startup')}
-                  aria-haspopup="listbox"
-                  aria-expanded={picker?.kind === 'startup'}
+                  {...menus.trigger('startup')}
                 >
                   {prefs.startup_view === 'last' ? 'Last view' : 'New chat'}
                 </button>
-                {picker?.kind === 'startup' && (
+                {menus.isOpen('startup') && (
                   <PickerMenu
                     label="Reopen"
                     searchPlaceholder="Search"
@@ -1292,8 +1251,7 @@ export default function SettingsView({
                     groups={null}
                     selectedId={prefs.startup_view}
                     onChoose={(id) => setPref({ startup_view: id })}
-                      onClose={hidePicker}
-                    anchor={{ left: picker.x, top: picker.y }}
+                    {...menus.menu}
                   />
                 )}
               </div>
@@ -1456,6 +1414,7 @@ export default function SettingsView({
                         <button
                           type="button"
                           className={capturing === a.id ? 'pn-btn on' : 'pn-btn'}
+                            data-binding-set={capturing !== a.id && Boolean(kb.bindings[a.id]) || undefined}
                           // Its own mousedown would cancel the capture it starts.
                           onMouseDown={(e) => e.stopPropagation()}
                           onClick={() => setCapturing(capturing === a.id ? null : a.id)}
@@ -1705,13 +1664,11 @@ export default function SettingsView({
                   <button
                     type="button"
                     className="pn-btn"
-                    data-picker="settings" onClick={openPicker('browser-search')}
-                    aria-haspopup="listbox"
-                    aria-expanded={picker?.kind === 'browser-search'}
+                    {...menus.trigger('browser-search')}
                   >
                     {SEARCH_ENGINES[searchEngine].name}
                   </button>
-                  {picker?.kind === 'browser-search' && (
+                  {menus.isOpen('browser-search') && (
                     <PickerMenu
                       label="Search engine"
                       searchPlaceholder="Search engines"
@@ -1720,10 +1677,9 @@ export default function SettingsView({
                       selectedId={searchEngine}
                       onChoose={(id) => {
                         changeBrowserSetting('search', id)
-                        setPicker(null)
+                        menus.close()
                       }}
-                      onClose={hidePicker}
-                      anchor={{ left: picker.x, top: picker.y }}
+                      {...menus.menu}
                     />
                   )}
                 </div>
@@ -1738,13 +1694,11 @@ export default function SettingsView({
                   <button
                     type="button"
                     className="pn-btn"
-                    data-picker="settings" onClick={openPicker('browser-startup')}
-                    aria-haspopup="listbox"
-                    aria-expanded={picker?.kind === 'browser-startup'}
+                    {...menus.trigger('browser-startup')}
                   >
                     {STARTUP_CHOICES.find((c) => c.id === browserStartup)?.name}
                   </button>
-                  {picker?.kind === 'browser-startup' && (
+                  {menus.isOpen('browser-startup') && (
                     <PickerMenu
                       label="On startup"
                       searchPlaceholder="Search"
@@ -1753,10 +1707,9 @@ export default function SettingsView({
                       selectedId={browserStartup}
                       onChoose={(id) => {
                         changeBrowserSetting('startup', id)
-                        setPicker(null)
+                        menus.close()
                       }}
-                      onClose={hidePicker}
-                      anchor={{ left: picker.x, top: picker.y }}
+                      {...menus.menu}
                     />
                   )}
                 </div>

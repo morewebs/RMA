@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
 // Run against `npm run dev` and an isolated Chromium DevTools port. Set
 // OPENREMOTE_WEB_PREVIEW_URL for checks against `npm run preview:web` as well.
 const cdp = process.env.OPENREMOTE_CDP_URL ?? 'http://127.0.0.1:9444'
 const ui = process.env.OPENREMOTE_UI_URL ?? 'http://127.0.0.1:5175'
 const preview = process.env.OPENREMOTE_WEB_PREVIEW_URL
+const captures = process.env.OPENREMOTE_STARTUP_CAPTURE_DIR
 const target = await (await fetch(`${cdp}/json/new?about:blank`, { method: 'PUT' })).json()
 const ws = new WebSocket(target.webSocketDebuggerUrl)
 await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
@@ -36,6 +39,13 @@ const waitFor = async (expression, description, attempts = 100) => {
     await new Promise((resolve) => setTimeout(resolve, 25))
   }
   assert.fail(`${description}; state: ${await evaluate('document.body.innerText.slice(0, 350)')}`)
+}
+
+async function capture(name) {
+  if (!captures) return
+  await mkdir(captures, { recursive: true })
+  const { data } = await send('Page.captureScreenshot', { format: 'png' })
+  await writeFile(join(captures, name + '.png'), Buffer.from(data, 'base64'))
 }
 
 try {
@@ -70,6 +80,30 @@ try {
     console.log(`PASS ${mode}: reused the first range and rendered it before continuation`)
   }
   console.log('PASS send during a read: immediate single follow-up, no polling timer needed')
+
+  // Hold the desktop JS entry so this checks the first HTML paint, not a
+  // React timer that could start after the real launch has already finished.
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    if (location.search === '?desktop-startup') {
+      new MutationObserver(records => {
+        for (const record of records) {
+          if (record.attributeName === 'data-expanded' && record.target.id === 'ui-recovery') {
+            window.expandedAt = performance.now()
+          }
+        }
+      }).observe(document, { subtree: true, attributes: true })
+    }` })
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
+  await send('Network.setBlockedURLs', { urls: [`${ui}/src/main.jsx*`] })
+  await send('Page.navigate', { url: `${ui}/?desktop-startup` })
+  await waitFor('location.search === "?desktop-startup" && document.querySelector("#ui-recovery .boot-ring")?.getBoundingClientRect().width > 0', 'desktop starts with the current loader')
+  await waitFor('window.expandedAt && document.querySelector("#ui-recovery .startup-workspace").getBoundingClientRect().width > 0', 'desktop reveals the workspace if still starting')
+  const expandedAt = await evaluate('window.expandedAt')
+  assert.ok(expandedAt >= 745 && expandedAt < 1100, `desktop skeleton appeared at ${expandedAt}ms`)
+  assert.equal(await evaluate('document.querySelector("#ui-recovery .boot-ring").getBoundingClientRect().width'), 0)
+  await capture('desktop-after-750ms')
+  await send('Network.setBlockedURLs', { urls: [] })
+  console.log(`PASS desktop startup: existing loader then full workspace at ${Math.round(expandedAt)}ms`)
 
   if (preview) {
     const url = new URL('/app/', preview)
@@ -113,14 +147,22 @@ try {
       }
     }})()` })
 
+    await send('Network.setBlockedURLs', { urls: [`${url.href}assets/web-*.js`] })
+    await send('Page.navigate', { url: `${url.href}?signed-in=first-paint` })
+    await waitFor('location.search === "?signed-in=first-paint" && document.querySelector("#ui-recovery .startup-composer")?.getBoundingClientRect().width > 0', 'full web workspace paints with JavaScript held')
+    assert.ok(await evaluate('!document.querySelector("#root").hasChildNodes() && !document.querySelector("[data-startup-draft]").readOnly'))
+    await capture('web-first-paint')
+    await send('Network.setBlockedURLs', { urls: [] })
+
     await send('Page.navigate', { url: url.href })
     await waitFor('document.querySelector(".web-signin-primary")', 'sign in should render without the workspace bundle')
     assert.ok(await evaluate('Boolean(window.__OPENREMOTE_PEER__)'), 'preview fixture was installed before entry')
     const assets = String.raw`performance.getEntriesByType('resource').filter(({ name }) => /\/WebShell-[^/]+\.(css|js)$/.test(name)).length`
     assert.equal(await evaluate(assets), 0, 'signed-out entry should not fetch workspace code or CSS')
-    console.log('PASS built signed-out entry: workspace assets not requested')
+    console.log('PASS built signed-out entry: workspace assets are off the page critical path')
 
-    await waitFor('navigator.serviceWorker.controller', 'the service worker should control the console')
+    await waitFor('navigator.serviceWorker.controller', 'the service worker should control the console', 600)
+    await waitFor(`caches.match(${JSON.stringify(url.href)}, { ignoreVary: true })`, 'the versioned startup document and its assets are precached', 350)
     const uiScript = 'document.querySelector("script[type=module][src]").src'
     const uiFile = await evaluate(uiScript)
     assert.ok(await evaluate(`fetch(${JSON.stringify(uiFile)}).then((response) => response.ok)`))
@@ -128,25 +170,49 @@ try {
     await send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
     try {
       assert.ok(await evaluate(`fetch(${JSON.stringify(uiFile)}).then((response) => response.ok)`), 'cached UI asset works with no network')
-      assert.equal(await evaluate('fetch("./?fresh=1").then(() => true, () => false)'), false, 'HTML remains network-only')
+      assert.equal(await evaluate('fetch("./?fresh=1").then(() => true, () => false)'), false, 'query routes stay on the network')
+      await send('Network.setCacheDisabled', { cacheDisabled: false })
+      const navigation = await send('Page.navigate', { url: url.href })
+      assert.ok(!navigation.errorText, navigation.errorText)
+      await waitFor('document.querySelector(".web-signin-primary") && performance.getEntriesByType("navigation")[0]?.workerStart > 0', 'clean offline navigation opens the cached public shell')
     } finally {
       await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
+      await send('Network.setCacheDisabled', { cacheDisabled: true })
     }
-    console.log('PASS built browser cache: fingerprinted UI is reused without the network; documents are not stored')
+    console.log('PASS built browser cache: offline navigation serves the public workspace shell, not query routes')
 
-    for (const [width, height] of [[1280, 800], [390, 320]]) {
+    for (const [width, height] of [[1280, 800], [390, 844], [390, 320]]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-      await send('Page.navigate', { url: `${url.href}?signed-in=${width}` })
-      await waitFor(`location.search === '?signed-in=${width}' && window.release?.['/capabilities'] && document.querySelector('.web-boot-title')`, 'workspace should open the link and preload its code', 180)
+      await send('Page.navigate', { url: `${url.href}?signed-in=${width}x${height}` })
+      await waitFor(`location.search === '?signed-in=${width}x${height}' && window.release?.['/capabilities'] && document.querySelector('.web-boot-title')`, 'workspace should open the link and preload its code', 180)
       assert.equal(await evaluate(assets), 2, 'returning account loads the workspace code and CSS')
-      const anchor = 'Array.from(document.querySelectorAll(".web-boot-mark-wrap, .web-boot-title"), (node) => node.getBoundingClientRect().toJSON())'
+      const anchor = 'Array.from(document.querySelectorAll(".startup-heading, .startup-composer, .startup-brand"), (node) => node.getBoundingClientRect().toJSON())'
       const before = await evaluate(anchor)
-      await waitFor('document.querySelector(\'.web-boot-slow[data-visible="true"]\')', 'show delayed recovery', 300)
+      assert.ok(before.every((item) => item.width > 0 && item.height > 0), 'entire workspace stays visible while React connects')
+      await waitFor('document.querySelector(\'.startup-action-row[data-visible="true"]\')', 'show delayed recovery', 300)
       assert.deepEqual(await evaluate(anchor), before, `${width}×${height}: delayed actions do not shift the mark or heading`)
 
-      await evaluate('release["/capabilities"]({ harnesses: [] })')
+      const bootComposer = await evaluate('document.querySelector(".startup-composer").getBoundingClientRect().toJSON()')
+      const headlineTop = (selector) => evaluate(`(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector(${JSON.stringify(selector)})); return range.getBoundingClientRect().top })()`)
+      const bootHeadline = await headlineTop('.startup-heading')
+      await evaluate(`(() => {
+        const field = document.querySelector('[data-startup-draft]')
+        field.focus()
+        field.value = 'A draft written while connecting'
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+        field.setSelectionRange(2, 8)
+      })()`)
+      await capture(`web-startup-${width}x${height}`)
+      await evaluate('release["/capabilities"]({ harnesses: [{ id: "claude", name: "Claude Code", available: true, enabled: true, signed_in: true }] })')
       await waitFor('document.querySelector(".web-shell--ready")', 'open before projects and history answer')
       await waitFor('document.querySelector(".newchat textarea")', 'the workspace composer is available')
+      await waitFor('document.querySelector(".newchat textarea").value === "A draft written while connecting" && document.activeElement === document.querySelector(".newchat textarea")', 'early draft and focus survive the handoff')
+      assert.deepEqual(await evaluate('[document.activeElement.selectionStart, document.activeElement.selectionEnd]'), [2, 8])
+      const liveComposer = await evaluate('document.querySelector(".newchat .nc-box").getBoundingClientRect().toJSON()')
+      await capture(`web-ready-${width}x${height}`)
+      assert.ok(['x', 'y', 'width'].every((key) => Math.abs(bootComposer[key] - liveComposer[key]) < 3), `composer anchor: ${JSON.stringify({ bootComposer, liveComposer })}`)
+      const liveHeadline = await headlineTop('.nc-greeting')
+      assert.ok(Math.abs(bootHeadline - liveHeadline) < 4, `heading anchor: ${bootHeadline} -> ${liveHeadline}`)
       assert.ok(await evaluate('Boolean(document.querySelector(\'[data-skeleton="projects"]\'))'), 'projects show a skeleton while pending')
       assert.ok(await evaluate('Boolean(document.querySelector(\'[data-skeleton="chats"]\'))'), 'history shows a skeleton while pending')
       await evaluate('document.fonts.ready.then(() => true)')

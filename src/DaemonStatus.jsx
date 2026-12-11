@@ -3,6 +3,8 @@ import LoadingIndicator from './LoadingIndicator.jsx'
 import { useConsole } from './state/console.jsx'
 import { daemonStatus } from './daemon-status.js'
 import { hasTauri, isMobile } from './platform.js'
+import workspaceMarkup from './workspace-boot.html?raw'
+import { startupDelayRemaining } from './startup-timing.js'
 import './daemon-status.css'
 
 // How long the button says "Restarting..." after a press. A restart closes
@@ -28,6 +30,12 @@ export default function DaemonStatus({ onManualConnect = null }) {
   const booting = connection?.grace === true && !daemon?.error
   const failed = status.tone === 'failed' || connection?.state === 'error'
   const [retrying, setRetrying] = useState(false)
+  const [showSkeleton, setShowSkeleton] = useState(() => startupDelayRemaining() === 0)
+  useEffect(() => {
+    if (showSkeleton || failed) return undefined
+    const timer = setTimeout(() => setShowSkeleton(true), startupDelayRemaining())
+    return () => clearTimeout(timer)
+  }, [failed, showSkeleton])
 
   // A press is the only acknowledgement a person gets: the panel keeps the
   // same words while the shell works, and without this the button would take
@@ -42,6 +50,19 @@ export default function DaemonStatus({ onManualConnect = null }) {
     if (retrying) return
     setRetrying(true)
     retryDaemon()
+  }
+
+  if (showSkeleton && !failed) {
+    return (
+      <div className="startup-native">
+        <div className="startup-native-layout" aria-hidden="true" dangerouslySetInnerHTML={{ __html: workspaceMarkup }} />
+        <div className="startup-native-status" role="status">
+          <span>{status.title}</span>
+          <button type="button" className="ds-link ds-reload" onClick={() => window.location.reload()}>Reload RMA</button>
+          {onManualConnect && !isMobile && <button type="button" className="ds-link" onClick={onManualConnect}>Connect by address instead</button>}
+        </div>
+      </div>
+    )
   }
 
   return (

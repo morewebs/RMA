@@ -15,6 +15,7 @@ import {
   X,
 } from '@phosphor-icons/react'
 import Toggle from './Toggle.jsx'
+import { PanelSkeleton } from './web/ConsoleSkeleton.jsx'
 import { errorCopy } from './error-copy.js'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import {
@@ -44,6 +45,8 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
   const client = useMemo(() => createSkillsClient({ api }), [api])
 
   const [skills, setSkills] = useState(loadLocalSkills)
+  const [readFor, setReadFor] = useState(null)
+  const skillsPending = globalThis.window?.__OPENREMOTE_WEB__ && (readFor?.client !== client || readFor?.projectPath !== projectPath) && !skills.length
   const skillsRef = useRef(skills)
   skillsRef.current = skills
 
@@ -75,10 +78,14 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
         if (cancelled) return
         skillsRef.current = res.skills
         setSkills(res.skills)
+        setReadFor({ client, projectPath })
         setError(null)
       })
       .catch((err) => {
-        if (!cancelled) setError(errorCopy(err))
+        if (!cancelled) {
+          setReadFor({ client, projectPath })
+          setError(errorCopy(err))
+        }
       })
     return () => {
       cancelled = true
@@ -342,7 +349,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
           </div>
         )}
 
-        {visible.length === 0 ? (
+        {skillsPending ? <PanelSkeleton label="Loading skills" /> : visible.length === 0 ? (
           <section className="op-empty-box">
             <p>
               {skills.length === 0

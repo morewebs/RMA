@@ -11,6 +11,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/app-icon.svg" />
     <link rel="stylesheet" href="/ui-recovery.css" />
+    <link rel="stylesheet" href="/src/workspace-boot.css" />
     <!--
       A page may point this build at another gateway before the console
       starts: the local end-to-end check runs the project's in-memory gateway
@@ -26,11 +27,35 @@
   <body>
     <div id="root"></div>
     <main id="ui-recovery">
-      <div class="boot-wait">
-        <div class="boot-ring" role="status" aria-label="Starting RMA"></div>
-        <a href="">Reload RMA</a>
-      </div>
+      <!-- workspace-first-paint -->
     </main>
+    <script>
+      // Early text lives in this tab's DOM until the same account reconnects.
+      // Never allow an OAuth callback, dashboard frame or paired guest to use it.
+      try {
+        const params = new URLSearchParams(location.search)
+        const normal = !location.hash && !['code', 'state', 'error', 'issuer', 'api'].some(key => params.has(key))
+        if (normal && window.top === window.self
+            && JSON.parse(localStorage.getItem('openremote-web-tokens'))?.access
+            && JSON.parse(localStorage.getItem('openremote-web-device'))?.id) {
+          const field = document.querySelector('#ui-recovery [data-startup-draft]')
+          field.readOnly = false
+          field.removeAttribute('tabindex')
+          field.addEventListener('input', () => { field.dataset.edited = 'true' })
+          window.addEventListener('storage', (event) => {
+            if (event.key !== null && event.key !== 'openremote-web-tokens' && event.key !== 'openremote-web-device') return
+            field.value = ''
+            field.readOnly = true
+            field.setAttribute('tabindex', '-1')
+            delete field.dataset.edited
+          })
+        }
+      } catch { /* Storage is optional; the shell can still be drawn. */ }
+      setTimeout(() => {
+        const reload = document.querySelector('#ui-recovery [data-startup-reload]')
+        reload.hidden = false
+      }, 6000)
+    </script>
     <script type="module" src="/src/web-main.jsx"></script>
   </body>
 </html>

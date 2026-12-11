@@ -222,9 +222,26 @@
   cursor: default;
 }
 
+@media (max-width: 639px) {
+  /* Keep destination controls on one line. The live context then occupies the
+     same slot as its placeholders, including in short keyboard viewports. */
+  .web-shell .newchat.is-phone .nc-below:not(:has(input)) { flex-wrap: nowrap; }
+  .web-shell .newchat.is-phone .nc-below > .nc-device { flex-shrink: 1; }
+  .web-shell .newchat.is-phone .nc-below > .nc-preset-save { flex: none; }
+}
+
+@media (max-width: 639px) and (max-height: 440px) {
+  .web-shell .newchat.is-phone { scrollbar-width: none; }
+  .web-shell .newchat.is-phone:not([data-home-state]) .nc-welcome {
+    flex: 1 1 0;
+    min-height: 52px;
+    padding-block: 8px;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .web-shell--ready {
-    --motion-from: 0.45;
+  html:not([data-reduce-motion]) .web-shell--ready :is(.sb-list, .nc-foot, .nc-under) {
+    --motion-from: 0.76;
     animation: ui-settle var(--motion-view, 180ms) var(--motion-out, cubic-bezier(0.2, 0.65, 0.3, 1));
   }
 }

@@ -18,7 +18,7 @@ const params = new URLSearchParams(location.search)
 localStorage.removeItem('openremote-presets')
 const harnesses = [{ id: 'claude', name: 'Claude Code', available: true, honors: { attachments: !params.has('noimages') }, permission_modes: [{ w: 'default', l: 'Default' }], default_permission: 'default' }]
 const models = [{ model: 'claude-sonnet', display_name: 'Claude Sonnet', is_default: true, reasoning_efforts: ['low', 'medium', 'high'] }]
-const chat = { id: 'fixture-chat', title: 'Composer verification', harness: 'claude', status: params.has('running') ? 'running' : 'idle', running: false, executor: 'desktop', workspace: '/fixture', timeline: [], queue: [], model: 'claude-sonnet', context: { used: 0, window: 200000 } }
+const chat = { id: 'fixture-chat', title: 'Composer verification', harness: 'claude', status: params.has('running') ? 'running' : 'idle', running: false, executor: 'desktop', workspace: '/fixture', timeline: [], queue: [], model: 'claude-sonnet', effort: params.has('effort-picker') ? 'medium' : undefined, context: { used: 0, window: 200000 } }
 const noop = () => {}
 const capture = (...args) => { window.delivered = args; return Promise.resolve(params.has('firstfail') ? { id: 'fixture-chat', delivery: new Promise((_, reject) => { window.failFirst = reject }) } : 'fixture-chat') }
 const projects = [{ id:'project-a', name:'Alpha', folders:['/alpha'] }, { id:'project-b', name:'Beta', folders:['/beta'] }]
@@ -51,7 +51,10 @@ const context = {
   api: { pluginFile: async () => ({type:'application/javascript',bytes:new TextEncoder().encode(pluginSource).buffer}) },
   capabilitiesFor: async () => ({ harnesses }), apiFor: () => ({
     projects: readProjects,
-    fsDirs: async () => ({ path: '/home/fixture', home: '/home/fixture', dirs: [] }),
+    fsDirs: async () => {
+      if (params.has('folder-pending')) await new Promise(resolve => { window.finishFolderRead = resolve })
+      return { path: '/home/fixture', home: '/home/fixture', dirs: [] }
+    },
   }), modelsFor: async () => models,
   commandsFor: async () => ({ commands: [{ name: 'review', description: 'Review your changes', kind: 'command', available: true }], agents: [] }), filesFor: async () => ({ entries: [{ path: 'README.md', kind: 'file' }] }),
   endpointsFor: async () => [], endpointModelsFor: async () => [], createChat: capture, sendPrompt: capture, queueMessage: capture, steerMessage: capture,
@@ -68,7 +71,7 @@ function Fixture() {
   window.closeSecondComposer = () => setSecond(false)
   return <ConsoleContext.Provider value={context}><KeyboardProvider><PluginProvider><main style={{ height: '100dvh', display: 'flex', flexDirection: 'column', background: '#121212' }}>
     <header style={{ padding: '18px 22px', color: '#ddd', fontSize: 16 }}>OpenRemote</header>
-    {mounted && (view==='chat' ? <ChatView chat={chat} onOpenPlugins={() => { window.pluginsOpened = true }} /> : <NewChat presetProject={params.has('plugin') || projectRead ? project : null} mode={params.has('mobile') || params.has('cloud-destinations') ? 'cloud' : 'local'} onOpen={id => { window.opened = id; if(params.has('firstfail'))setView('chat') }} onOpenPlugins={() => { window.pluginsOpened = true }} />)}
+    {mounted && (view==='chat' ? <ChatView chat={chat} onOpenPlugins={() => { window.pluginsOpened = true }} /> : <NewChat setupSeed={params.has('effort-picker') ? { harness: 'claude', model: 'claude-sonnet', effort: 'medium' } : null} presetProject={params.has('plugin') || projectRead ? project : null} mode={params.has('mobile') || params.has('cloud-destinations') ? 'cloud' : 'local'} onOpen={id => { window.opened = id; if(params.has('firstfail'))setView('chat') }} onOpenPlugins={() => { window.pluginsOpened = true }} />)}
     {params.has('split') && second && <NewChat composerScope="second" mode="local" onOpen={noop} focused={false} />}
   </main></PluginProvider></KeyboardProvider></ConsoleContext.Provider>
 }

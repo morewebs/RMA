@@ -895,12 +895,8 @@ export function ConsoleProvider({ children }) {
         harness, workspace, model, effort, fast, permissionMode, endpointId, appAccountId, deviceId, synced, botId,
       })
       ensureChat(session)
-      // The prompt can take a moment. The caller opens the chat from the id
-      // as soon as the session exists, so a slow or failed send does not
-      // leave the person on New chat. A send that fails is written into that
-      // chat rather than swallowed here: the person is already looking at it,
-      // and an agent that never answered without a word about why is the one
-      // failure this console must not ship.
+      // Return a live chat ID before waiting on prompt delivery. The error
+      // callback leaves a retryable failure in that chat if sending fails.
       const delivery = firstMessageDelivery(api, session.id, text, mentionedChats, attachments, (err) => {
         queueEvent(session.id, {
           type: 'daemon.error',

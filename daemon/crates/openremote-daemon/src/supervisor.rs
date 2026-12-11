@@ -38,6 +38,7 @@ mod carry;
 mod switch_harness;
 mod composer;
 mod guards;
+mod switch_harness;
 pub use composer::{AgentEntry, CommandEntry, CommandsView, McpServerName};
 use guards::*;
 pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settings};
@@ -2567,7 +2568,11 @@ impl Supervisor {
         self.stop_driver(id, false).await
     }
 
-    async fn stop_driver(&self, id: &SessionId, for_app_switch: bool) -> Result<Session, SupervisorError> {
+    async fn stop_driver(
+        &self,
+        id: &SessionId,
+        for_app_switch: bool,
+    ) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
         let entry = self.entry(id).await?;
         {
@@ -2576,7 +2581,9 @@ impl Supervisor {
                 self.ensure_app_switch_is_quiet(id, true)?;
             }
             if entry.stopping.load(AtomicOrdering::SeqCst) {
-                return Err(SupervisorError::Conflict("The chat is already stopping.".into()));
+                return Err(SupervisorError::Conflict(
+                    "The chat is already stopping.".into(),
+                ));
             }
             self.hold_queue(id)?;
             entry.stopping.store(true, AtomicOrdering::SeqCst);

@@ -62,6 +62,25 @@ export function NewChatSkeleton({ phone = false, children }) {
   )
 }
 
+export function PanelSkeleton({ label, className = '' }) {
+  return (
+    <div className={`console-panel-skeleton ${className}`.trim()} data-skeleton="panel">
+      <Status>{label}</Status>
+      <div className="console-panel-skeleton-rows" aria-hidden="true">
+        {[42, 57, 36].map((width) => (
+          <div className="console-panel-skeleton-row" key={width}>
+            <Line width="27px" className="console-panel-skeleton-mark" />
+            <div className="console-panel-skeleton-label">
+              <Line width={`${width}%`} /><Line width="27%" />
+            </div>
+            <Line width="44px" />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function SidebarSkeleton({ area, nested = false, children }) {
   return (
     <div className={`sb-empty console-skeleton-row${nested ? ' sb-project-empty' : ''}`} data-skeleton={area}>

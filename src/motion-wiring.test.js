@@ -18,7 +18,8 @@ test('menus, dialogs and sidebar feedback opt into motion only if both settings 
     ['devices.css', ['.dv-modal-backdrop']],
     ['view-popup.css', ['.vp-backdrop::before', '.vp-window']],
     ['settings.css', ['.stg-section:not([hidden]) .stg-title']],
-    ['sidebar.css', ['.pane-switch', '.sb-mode-fade', '.chat-undo', '.project-caret', '.project-chat-list[data-project-reveal]', '.sb-foot-shortcut:active .sb-foot-icon > svg']],
+    ['workspace-pane.css', ['.workspace-pane-view']],
+    ['sidebar.css', ['.sb-mode-fade', '.chat-undo', '.project-caret', '.project-chat-list[data-project-reveal]', '.sb-foot-shortcut:active .sb-foot-icon > svg']],
   ]) {
     const css = read(file)
     const gate = css.indexOf('@media (prefers-reduced-motion: no-preference)')
@@ -31,8 +32,16 @@ test('menus, dialogs and sidebar feedback opt into motion only if both settings 
 
 test('closing a Settings picker does not delay the next interaction', () => {
   const settings = read('./SettingsView.jsx')
-  assert.match(settings, /const hidePicker = useCallback\(\(\) => setPicker\(null\), \[\]\)/)
+  assert.match(settings, /useAnchoredPicker\('settings'\)/)
+  assert.match(read('./use-anchored-picker.js'), /const close = useCallback\(\(\) => setRequest\(null\), \[\]\)/)
   assert.doesNotMatch(settings, /pickerLeaving|leaving=\{/)
+})
+
+test('the compact Settings back shortcut defers to an open anchored picker', () => {
+  const settings = read('./SettingsView.jsx')
+  assert.match(settings, /const pickerOpen = menus\.anyOpen/)
+  assert.match(settings, /if \(capturing \|\| pickerOpen \|\| deleting \|\| about \|\| signInFor\) return/)
+  assert.doesNotMatch(settings, /\bcapturing \|\| picker \|\|/)
 })
 
 test('opening a project reveals its chat list, not the layout or project header', () => {

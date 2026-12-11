@@ -96,13 +96,11 @@ test('the ready screen can step back to the page before it', () => {
   assert.match(css, /\.ob-progress \{[^}]*grid-column: 2/)
 })
 
-test('the step body swaps in place, and both motion switches stop the progress-dot transition', () => {
+test('the keyed stage and centered progress keep a usable motion-off path', () => {
   const view = source('Onboarding.jsx')
-  assert.match(view, /className=\{`ob-stage/, 'the stage is the frame for the current step')
-  assert.match(view, /key=\{step\}/, 'each step has its own form state')
+  assert.match(view, /className="ob-stage" data-step=\{step\} key=\{step\}/)
+  assert.match(view, /role="progressbar" aria-label="Setup progress"/)
+  assert.match(view, /aria-valuemax=\{steps.length\} aria-valuenow=\{dotOn \+ 1\}/)
   const css = source('onboarding.css')
-  // The contract asks for both switches, not one: the media query for the OS
-  // setting and the in-app toggle, which cannot be expressed as a media query.
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.ob-dot[^{]*\{\s*transition: none;/)
-  assert.match(css, /html\[data-reduce-motion\] \.ob-dot/)
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*html:not\(\[data-reduce-motion\]\) \.ob-progress > span \{\s*transition: background-color/)
 })

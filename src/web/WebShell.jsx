@@ -76,9 +76,11 @@ import { useConsole } from '../state/console.jsx'
 import { WebConsoleProvider } from './console.jsx'
 import LoadingStatus from './LoadingStatus.jsx'
 import { ChatSkeleton, NewChatSkeleton } from './ConsoleSkeleton.jsx'
+import { readStartupDraft } from './startup-draft.js'
 import WebLoadingScreen from './WebLoadingScreen.jsx'
 import { resolveWebBootState, SLOW_BOOT_MS } from './boot-state.js'
 import ViewBoundary from '../ViewBoundary.jsx'
+import WorkspacePane from '../WorkspacePane.jsx'
 import WebTitleBar from './WebTitleBar.jsx'
 import WebMachinesView from './WebMachinesView.jsx'
 import WebAccountView from './WebAccountView.jsx'
@@ -128,6 +130,7 @@ function loadWebLayout(singlePane) {
 function Shell({
   onSignOut,
   target,
+  bootDraftEnabled,
   pairedMachine,
   pinnedMachine = false,
   initialMachineName = null,
@@ -1038,6 +1041,7 @@ function Shell({
           mode="cloud"
           web
           paired={paired}
+          bootDraft={primary && bootDraftEnabled ? readStartupDraft() : null}
           machinesOnly
           composerScope={scope}
           compact={paneCount(layout) > 1}
@@ -1075,7 +1079,7 @@ function Shell({
   }
 
   const renderPane = (leaf) => (
-    <ViewBoundary
+    <WorkspacePane
       key={leaf.view ?? view}
       onNewChat={() => {
         if (leaf.view === null) {
@@ -1085,10 +1089,8 @@ function Shell({
         setLayout((l) => focusLeaf(setLeafView(l, leaf.id, 'new'), leaf.id))
       }}
     >
-      <div key={leaf.view ?? view} className="pane-switch">
-        {paneContent(leaf)}
-      </div>
-    </ViewBoundary>
+      {paneContent(leaf)}
+    </WorkspacePane>
   )
 
   const sidebar = (phone || sidebarOpen) && (
@@ -1389,6 +1391,7 @@ function Shell({
 
 export default function WebShell({
   machine,
+  bootDraftEnabled = false,
   pinnedMachine = false,
   peer,
   tokens,
@@ -1413,6 +1416,7 @@ export default function WebShell({
             onSignOut={onSignOut}
             target={target}
             pinnedMachine={pinnedMachine}
+            bootDraftEnabled={bootDraftEnabled}
             initialMachineName={machine?.name ?? null}
             composerScope={composerScope}
             pairedMachine={paired ? machine : null}

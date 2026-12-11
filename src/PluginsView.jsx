@@ -4,8 +4,10 @@
 // was given. Marketplaces: where Discover's plugins come from. MCP servers
 // set up by hand live in Settings, under MCP servers.
 
+import './settings-list.css'
+import SearchResetButton from './SearchResetButton.jsx'
 import { useId, useRef, useState } from 'react'
-import { MagnifyingGlass, Plus, X } from '@phosphor-icons/react'
+import { MagnifyingGlass, Plus } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { HarnessMark } from './brand-marks.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
@@ -168,7 +170,7 @@ export default function PluginsView() {
           state the user typed, and going to Installed to check something
           and coming back used to empty all of it. */}
       <div className="pg-stage" hidden={tab !== 'discover'} role="tabpanel" id={panelId('discover')} aria-labelledby={tabId('discover')}>
-        {pluginCatalogPending ? <LoadingIndicator label="Loading plugins and marketplaces" /> : (
+        {pluginCatalogPending ? <LoadingIndicator label="Loading plugins and marketplaces" skeleton /> : (
           <PluginDiscover
             onInstall={(entry) => setInstalling({ entry })}
             toolbarHost={toolbarHost}
@@ -179,7 +181,7 @@ export default function PluginsView() {
         )}
       </div>
       <div className="pg-stage" hidden={tab !== 'installed'} role="tabpanel" id={panelId('installed')} aria-labelledby={tabId('installed')}>
-        {tab === 'installed' && (pluginCatalogPending ? <LoadingIndicator label="Loading installed plugins" /> : (
+        {tab === 'installed' && (pluginCatalogPending ? <LoadingIndicator label="Loading installed plugins" skeleton /> : (
           <InstalledPlugins
             onUpdate={(entry) => setInstalling({ entry })}
             onReview={(source) => setInstalling({ source })}
@@ -188,7 +190,7 @@ export default function PluginsView() {
         ))}
       </div>
       <div className="pg-stage" hidden={tab !== 'marketplaces'} role="tabpanel" id={panelId('marketplaces')} aria-labelledby={tabId('marketplaces')}>
-        {tab === 'marketplaces' && (pluginCatalogPending ? <LoadingIndicator label="Loading marketplaces" /> : <PluginMarketplaces />)}
+        {tab === 'marketplaces' && (pluginCatalogPending ? <LoadingIndicator label="Loading marketplaces" skeleton /> : <PluginMarketplaces />)}
       </div>
 
       {installing && (
@@ -366,15 +368,7 @@ function InstalledPlugins({ onUpdate, onReview, enablement }) {
               aria-label="Search installed plugins"
             />
             {query && (
-              <button
-                type="button"
-                className="pg-search-clear"
-                onClick={() => setQuery('')}
-                aria-label="Clear search"
-                title="Clear search"
-              >
-                <X size={14} weight="bold" aria-hidden="true" />
-              </button>
+              <SearchResetButton variant="catalog" onClear={() => setQuery('')} />
             )}
           </div>
           {/* The count only while a query is on: at rest the section has no

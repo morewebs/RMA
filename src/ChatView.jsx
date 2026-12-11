@@ -41,8 +41,9 @@ import { activeQuestions, chatQuestion } from './chat-question.js'
 import { chatSendActions, composerDelivery } from './chat-send.js'
 import PickerMenu from './PickerMenu.jsx'
 import ComposerOptions from './ComposerOptions.jsx'
-import { EffortSlider, EffortLabel, effortLabel } from './NewChat.jsx'
-import { composerPickerTrigger } from './picker-anchor.js'
+import { EffortSlider, EffortLabel, effortLabel } from './EffortPicker.jsx'
+import { composerOpener } from './composer-controls.js'
+import { usePickerDismissal } from './use-picker-dismissal.js'
 import { EndpointManagerModal } from './EndpointManager.jsx'
 import { hasTauri, isMobile } from './platform.js'
 import { useCompactComposer, usePhoneLayout } from './phone-layout.js'
@@ -391,7 +392,7 @@ function WorkStepRow({ item, live, chat }) {
         <button type="button" className="cv-step-line" aria-expanded={open} aria-controls={open ? id : undefined}
           onClick={() => setOpen(!open)} disabled={!item.text}>
           <span className="cv-step-words">{reasoningLabel({ live: thinking, durationMs: item.durationMs })}</span>
-          {item.text && (open ? <CaretDown size={13} aria-hidden="true" /> : <CaretRight size={11} aria-hidden="true" />)}
+          {item.text && (open ? <CaretDown size={13} aria-hidden="true" /> : <CaretRight size={13} aria-hidden="true" />)}
         </button>
         {open && <div id={id} className="cv-step-body"><MarkdownBody text={item.text} live={thinking} className="cv-reasoning-body pv" /></div>}
       </li>
@@ -489,7 +490,7 @@ function OutRow({ raw, fold }) {
       <div className="cv-io-row">
         <span className="cv-io-label">Out</span>
         <button type="button" className="cv-fold" onClick={() => setOpen(true)} aria-expanded={false}>
-          <CaretRight size={11} />
+          <CaretRight size={13} aria-hidden="true" />
           Show the page text
         </button>
       </div>
@@ -500,7 +501,7 @@ function OutRow({ raw, fold }) {
       <ToolIo label="Out" raw={raw} />
       {fold && (
         <button type="button" className="cv-fold cv-fold--under" onClick={() => setOpen(false)} aria-expanded>
-          <CaretDown size={13} />
+          <CaretDown size={13} aria-hidden="true" />
           Fold the page text
         </button>
       )}
@@ -759,10 +760,9 @@ export default function ChatView({
   const [error, setError] = useState(null)
   const [runError, setRunError] = useState(null)
   const [picker, setPicker] = useState(null)
-  const [pickerLeaving, setPickerLeaving] = useState(false)
-  const pickerLeavingRef = useRef(false)
-  const [effortLeaving, setEffortLeaving] = useState(false)
-  const effortLeavingRef = useRef(false)
+  const { exiting, cancelExit, dismiss } = usePickerDismissal(setPicker)
+  const pickerLeaving = exiting != null && exiting !== 'effort'
+  const effortLeaving = exiting === 'effort'
   const [models, setModels] = useState([])
   const [modelsPending, setModelsPending] = useState(true)
   // Custom endpoints on the machine running this chat: the records and
@@ -1182,84 +1182,49 @@ export default function ChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chat.harness, connection.state, customEndpoints, elsewhere ? chat.executor : null])
 
-  const hidePicker = () => {
-    if (!picker || pickerLeavingRef.current) return
-    pickerLeavingRef.current = true
-    setPickerLeaving(true)
-    setTimeout(() => {
-      pickerLeavingRef.current = false
-      setPickerLeaving(false)
-      setPicker(null)
-    }, 160)
+  const hidePicker = () => dismiss(picker?.kind)
+  const leaveEffort = () => dismiss('effort')
+  const composerMenu = {
+    onClose: hidePicker,
+    opener: picker?.opener,
+    place: 'above',
+    leaving: pickerLeaving,
   }
-
-  const togglePicker = (kind) => (e) => {
+  const openModelSettings = () => {
+    cancelExit()
+    setPicker(null)
+    setManageModels(true)
+  }
+  const togglePicker = (kind) => (event) => {
     if (picker?.kind === kind) {
-      hidePicker()
+      dismiss(kind)
       return true
     }
-    if (pickerLeavingRef.current) return false
-    const opener = e?.currentTarget ?? composerPickerTrigger(composerBoxRef.current, kind)
+    const opener = composerOpener(composerBoxRef.current, kind, event?.currentTarget)
     if (!opener) return false
-    setPickerLeaving(false)
+    cancelExit()
     setPicker({ kind, opener })
     return true
   }
+  const toggleEffort = togglePicker('effort')
 
-  const leaveEffort = () => {
-    if (effortLeavingRef.current) return
-    effortLeavingRef.current = true
-    setEffortLeaving(true)
-    setTimeout(() => {
-      effortLeavingRef.current = false
-      setEffortLeaving(false)
-      setPicker((current) => (current?.kind === 'effort' ? null : current))
-    }, 160)
-  }
-
-  const toggleEffort = (e) => {
-    if (picker?.kind === 'effort') {
-      leaveEffort()
-      return true
+  async function saveChatOptions(settings, { finish = false } = {}) {
+    if (finish) {
+      cancelExit()
+      setPicker(null)
+      setBusy(true)
     }
-    if (effortLeavingRef.current) return false
-    const opener = e?.currentTarget ?? composerPickerTrigger(composerBoxRef.current, 'effort')
-    if (!opener) return false
-    setPicker({ kind: 'effort', opener })
-    return true
-  }
-
-  const applySettings = async (settings) => {
     setError(null)
     try {
       await updateChatSettings(chat.id, settings)
-    } catch (err) {
-      setError(err.message ?? String(err))
-    }
-  }
-
-  useEffect(() => {
-    if (picker?.kind !== 'effort') return
-    const close = (e) => {
-      if (e.target.closest?.('.nc-effort-wrap, .nc-effort')) return
-      leaveEffort()
-    }
-    window.addEventListener('mousedown', close)
-    return () => window.removeEventListener('mousedown', close)
-  }, [picker?.kind])
-
-  const changeSettings = async (settings) => {
-    setPicker(null)
-    setBusy(true)
-    setError(null)
-    try {
-      await updateChatSettings(chat.id, settings)
-    } catch (err) {
-      setError(err.message ?? String(err))
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
-      setBusy(false)
+      if (finish) setBusy(false)
     }
   }
+
+  const changeSettings = (settings) => saveChatOptions(settings, { finish: true })
 
   // A stopped chat's endpoint switch lands on resume; a live chat
   // refuses with 409 - the chip only opens where a switch can land.
@@ -1487,20 +1452,14 @@ export default function ChatView({
   )
   useShortcut('pick-model', () => canChange.model && modelItems.length ? togglePicker('model')() : false, focused)
   useShortcut('pick-harness', () => togglePicker('harness')(), focused)
-  useShortcut(
-    'pick-effort',
-    () => {
-      if (!canChange.effort || efforts.length === 0) return false
-      return toggleEffort()
-    },
-    focused,
-  )
+  useShortcut('pick-effort', () =>
+    canChange.effort && efforts.length > 0 ? toggleEffort() : false, focused)
   useShortcut('pick-permission', () => canPickPermission ? togglePicker('permission')() : false, focused)
   useShortcut(
     'toggle-fast',
     () => {
       if (!canChange.fast || !harness?.fast_supported) return false
-      applySettings({ fast: !chat.fast })
+      saveChatOptions({ fast: !chat.fast })
     },
     focused,
   )
@@ -1990,9 +1949,10 @@ export default function ChatView({
                 note={appError ?? (appsOnExecutor ? appSwitch.note : null)}
                 renderIcon={app => <HarnessMark harness={app.id} size={16} />}
                 onChoose={id => {
-                  if (pickerLeavingRef.current) return
+                  if (pickerLeaving) return
                   if (id === chat.harness) { hidePicker(); return }
                   if (!appSwitch.allowed || !availableApps.some(app => app.id === id)) return
+                  cancelExit()
                   setPicker(null)
                   void control(() => switchChatApp(chat.id, chat.harness, id))
                 }}
@@ -2034,10 +1994,7 @@ export default function ChatView({
                   groups={customItems.length > 0}
                   selectedId={chat.model ?? ''}
                   onChoose={chooseModelId}
-                  leaving={pickerLeaving}
-                  place="above"
-                  onClose={hidePicker}
-                  opener={picker.opener}
+                  {...composerMenu}
                   renderSubline={(m) =>
                     m.group ? <span className="nc-item-sub">via {m.group}</span> : null
                   }
@@ -2045,10 +2002,7 @@ export default function ChatView({
                     customEndpoints ? (
                       <button
                         type="button"
-                        onClick={() => {
-                          setPicker(null)
-                          setManageModels(true)
-                        }}
+                        onClick={openModelSettings}
                       >
                         Manage models…
                       </button>
@@ -2084,8 +2038,8 @@ export default function ChatView({
                       opener={picker?.opener}
                       fast={Boolean(chat.fast)}
                       fastSupported={canChange.fast && harness?.fast_supported === true}
-                      onEffort={(tier) => applySettings({ effort: tier })}
-                      onFast={() => applySettings({ fast: !chat.fast })}
+                      onEffort={(tier) => saveChatOptions({ effort: tier })}
+                      onFast={() => saveChatOptions({ fast: !chat.fast })}
                       onPickModel={canChange.model ? () => togglePicker('model')() : null}
                       onClose={leaveEffort}
                     />
@@ -2128,10 +2082,7 @@ export default function ChatView({
                   groups={null}
                   selectedId={chat.endpoint_id ?? ''}
                   onChoose={(id) => changeEndpoint(id)}
-                  leaving={pickerLeaving}
-                  place="above"
-                  onClose={hidePicker}
-                  opener={picker.opener}
+                  {...composerMenu}
                   footer={
                     <button
                       type="button"
@@ -2200,10 +2151,7 @@ export default function ChatView({
                   selectedId={resolvedPermission ?? defaultPermission ?? ''}
                   onChoose={changePermission}
                   note="Applies to the next prompt. A reply already in progress keeps its current permission."
-                  leaving={pickerLeaving}
-                  place="above"
-                  onClose={hidePicker}
-                  opener={picker.opener}
+                  {...composerMenu}
                   renderSubline={(item) =>
                     item.id === defaultPermission ? (
                       <span className="nc-item-sub">

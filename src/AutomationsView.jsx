@@ -167,7 +167,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
         )}
 
         <section className="am-panel" id={`${workspaceId}-panel-rules`} role="tabpanel" aria-labelledby={`${workspaceId}-tab-rules`} hidden={view !== 'rules'}>
-          {loading ? <LoadingIndicator className="am-loading" label="Loading rules" /> : automationsAnswered && (
+          {loading ? <LoadingIndicator className="am-loading" label="Loading rules" skeleton /> : automationsAnswered && (
             <>
               {rules.length > 0 && (
                 <div className="am-overview">
@@ -266,7 +266,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
         </section>
 
         <section className="am-panel" id={`${workspaceId}-panel-activity`} role="tabpanel" aria-labelledby={`${workspaceId}-tab-activity`} hidden={view !== 'activity'}>
-          {view === 'activity' && (loading ? <LoadingIndicator className="am-loading" label="Loading run activity" />
+          {view === 'activity' && (loading ? <LoadingIndicator className="am-loading" label="Loading run activity" skeleton />
             : automationsAnswered && <AutomationReview {...{ rules, review, sessionIds, onOpenChat, showAll: showAllRuns, setShowAll: setShowAllRuns }} />)}
         </section>
       </div>

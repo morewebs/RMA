@@ -1,6 +1,6 @@
 // Account: the moreweb account this browser is a device of, and its machines.
 
-import LoadingStatus from './LoadingStatus.jsx'
+import { PanelSkeleton } from './ConsoleSkeleton.jsx'
 import { useConsole } from '../state/console.jsx'
 import { kindLabel, platformLabel } from '../cloud.js'
 import '../devices.css'
@@ -20,7 +20,7 @@ export default function WebAccountView({ onSignOut, onOpenTeams, pairedMachine }
           <p className="dv-meta">{pairedMachine?.name ?? cloud?.account?.email ?? 'Signed in'}</p>
         </div>
       </header>
-      {!devicesAnswered && <LoadingStatus>Loading your account...</LoadingStatus>}
+      {!devicesAnswered && <PanelSkeleton label="Loading your account" />}
       <h2 className="pn-section">This browser</h2>
       <p className="pn-lead">
         {pairedMachine

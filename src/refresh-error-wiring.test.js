@@ -39,7 +39,7 @@ test('a failed endpoint read is the error state, not the empty state, with a ret
   assert.match(pane, /onClick=\{load\}[\s\S]{0,120}Try again/)
   // The empty state cannot appear while the error does: it lives in the branch
   // after the error row.
-  const emptyAt = pane.indexOf('No custom endpoints yet')
+  const emptyAt = pane.indexOf('No endpoints configured')
   const errorAt = pane.indexOf('The endpoint list could not be read')
   assert.ok(errorAt > 0 && emptyAt > errorAt, 'the empty line comes after the error branch')
 })

@@ -111,7 +111,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
   return (
     <div className="ob">
       <div className="ob-panel">
-        <div className={`ob-stage${step === 'welcome' ? ' is-welcome' : ''}`} key={step}>
+        <div className="ob-stage" data-step={step} key={step}>
         {step === 'welcome' && (
           <>
             <h1 className="ob-title">One window for all your coding agents</h1>
@@ -227,9 +227,10 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
         </div>
 
         <div className="ob-footer">
-          <div className="ob-progress">
-            {Array.from({ length: steps.length }, (_, i) => (
-              <span key={i} className={`ob-dot${i <= dotOn ? ' on' : ''}`} />
+          <div className="ob-progress" role="progressbar" aria-label="Setup progress"
+            aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={dotOn + 1}>
+            {steps.map((id, index) => (
+              <span key={id} aria-hidden="true" data-reached={index <= dotOn || undefined} />
             ))}
           </div>
         </div>

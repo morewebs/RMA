@@ -70,7 +70,7 @@ export default function MetricsView({ web = false }) {
           only made once the record has answered: a cold start would otherwise
           say the user has never run a chat. */}
       {!sessionsAnswered ? (
-        <LoadingIndicator label="Loading metrics" />
+        <LoadingIndicator label="Loading metrics" skeleton />
       ) : list.length === 0 ? (
         <p className="pn-empty">No chats on record yet. Start one - it shows up here.</p>
       ) : (
