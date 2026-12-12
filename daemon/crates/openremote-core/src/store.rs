@@ -1147,6 +1147,79 @@ impl Store {
         Ok(updated)
     }
 
+    /// Rebind a conversation to another Bot (`Some(bot_id)`) or clear its Bot
+    /// binding (`None`), persisting atomically.
+    pub fn set_session_bot(
+        &mut self,
+        id: &SessionId,
+        bot_id: Option<String>,
+    ) -> Result<Session, StoreError> {
+        let session = self
+            .state
+            .sessions
+            .get_mut(id)
+            .ok_or_else(|| StoreError::NotFound(format!("session {id}")))?;
+        session.bot_id = bot_id;
+        session.updated_at = crate::now_ms();
+        let updated = session.clone();
+        self.persist()?;
+        Ok(updated)
+    }
+
+    /// Update the participating Bot ids of a multi-Bot Group Conversation.
+    pub fn set_session_participants(
+        &mut self,
+        id: &SessionId,
+        participant_bot_ids: Vec<String>,
+    ) -> Result<Session, StoreError> {
+        let session = self
+            .state
+            .sessions
+            .get_mut(id)
+            .ok_or_else(|| StoreError::NotFound(format!("session {id}")))?;
+        session.participant_bot_ids = participant_bot_ids;
+        session.updated_at = crate::now_ms();
+        let updated = session.clone();
+        self.persist()?;
+        Ok(updated)
+    }
+
+    /// Pin or unpin a conversation in the sidebar.
+    pub fn set_session_pinned(
+        &mut self,
+        id: &SessionId,
+        pinned: bool,
+    ) -> Result<Session, StoreError> {
+        let session = self
+            .state
+            .sessions
+            .get_mut(id)
+            .ok_or_else(|| StoreError::NotFound(format!("session {id}")))?;
+        session.pinned = pinned;
+        session.updated_at = crate::now_ms();
+        let updated = session.clone();
+        self.persist()?;
+        Ok(updated)
+    }
+
+    /// Update the Bot brief execution mode (`"interactive" | "look_around" | "memory_upkeep"`).
+    pub fn set_session_brief_mode(
+        &mut self,
+        id: &SessionId,
+        brief_mode: Option<String>,
+    ) -> Result<Session, StoreError> {
+        let session = self
+            .state
+            .sessions
+            .get_mut(id)
+            .ok_or_else(|| StoreError::NotFound(format!("session {id}")))?;
+        session.brief_mode = brief_mode;
+        session.updated_at = crate::now_ms();
+        let updated = session.clone();
+        self.persist()?;
+        Ok(updated)
+    }
+
     // ---- automations ----
 
     pub fn rules(&self) -> Vec<&AutomationRule> {
@@ -1794,6 +1867,10 @@ impl Store {
             parent: None,
             carry_transcript: Some(carry_seq),
             bot_id: source.bot_id.clone(),
+            participant_bot_ids: source.participant_bot_ids.clone(),
+            brief_mode: source.brief_mode.clone(),
+            imported_from: source.imported_from.clone(),
+            pinned: false,
         };
 
         let mut payloads = Vec::with_capacity(1 + copied_messages);
@@ -2296,6 +2373,9 @@ impl Store {
                     if session.parent.is_none() {
                         session.parent = existing.parent.clone();
                     }
+                    if session.imported_from.is_none() {
+                        session.imported_from = existing.imported_from.clone();
+                    }
                 }
                 self.state.sessions.insert(session.id, session);
             }
@@ -2435,3 +2515,67 @@ fn find_turn_cut_seq(events: &[Event], turn: u64, snapshot_seq: Option<u64>) -> 
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod session_parity_tests {
+    use super::*;
+
+    #[test]
+    fn session_parity_helpers_and_backward_compat_serde_work() {
+        let dir =
+            std::env::temp_dir().join(format!("or-store-session-parity-{}", uuid::Uuid::new_v4()));
+        let mut store = Store::open(dir.clone()).expect("store opens");
+        let id = SessionId::new();
+        // Verify legacy JSON missing the 4 new fields deserializes cleanly.
+        let legacy_json = serde_json::json!({
+            "id": id,
+            "harness": "claude",
+            "status": "idle",
+            "created_at": 100,
+            "updated_at": 100
+        });
+        let session: Session = serde_json::from_value(legacy_json).expect("legacy session decodes");
+        assert!(session.participant_bot_ids.is_empty());
+        assert_eq!(session.brief_mode, None);
+        assert_eq!(session.imported_from, None);
+        assert!(!session.pinned);
+        let serialized = serde_json::to_value(&session).unwrap();
+        assert!(serialized.get("participant_bot_ids").is_none());
+        assert!(serialized.get("brief_mode").is_none());
+        assert!(serialized.get("imported_from").is_none());
+        assert!(serialized.get("pinned").is_none());
+
+        store
+            .append(id, EventPayload::SessionCreated { session })
+            .expect("session created");
+        let s1 = store
+            .set_session_bot(&id, Some("bot-a".into()))
+            .expect("set_session_bot");
+        assert_eq!(s1.bot_id.as_deref(), Some("bot-a"));
+
+        let s2 = store
+            .set_session_participants(&id, vec!["bot-b".into(), "bot-c".into()])
+            .expect("set_session_participants");
+        assert_eq!(s2.participant_bot_ids, vec!["bot-b", "bot-c"]);
+
+        let s3 = store
+            .set_session_pinned(&id, true)
+            .expect("set_session_pinned");
+        assert!(s3.pinned);
+
+        let s4 = store
+            .set_session_brief_mode(&id, Some("look_around".into()))
+            .expect("set_session_brief_mode");
+        assert_eq!(s4.brief_mode.as_deref(), Some("look_around"));
+
+        // Reopen from disk to confirm durable persistence.
+        drop(store);
+        let reopened = Store::open(dir.clone()).expect("reopen");
+        let loaded = reopened.session(&id).expect("session persisted");
+        assert_eq!(loaded.bot_id.as_deref(), Some("bot-a"));
+        assert_eq!(loaded.participant_bot_ids, vec!["bot-b", "bot-c"]);
+        assert!(loaded.pinned);
+        assert_eq!(loaded.brief_mode.as_deref(), Some("look_around"));
+        let _ = fs::remove_dir_all(dir);
+    }
+}

@@ -12,14 +12,18 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use openremote_bots::{
-    AccessRequest, BotAcl, BotConfig, BotError, ConnectorConfig, ConnectorKind, ConnectorsConfig,
-    GuardAction, GuardRequest, GuardRule, ImportOptions, MemoryMode, PermissionMode, SafetyGuard,
-    import_bot_folder, normalize_handle, scan_import_folder, starter_templates,
+    AccessRequest, ArtifactError, BotAcl, BotBackend, BotConfig, BotError, BotVisibility,
+    ConnectorConfig, ConnectorKind, ConnectorsConfig, GuardAction, GuardRequest, GuardRule,
+    ImportOptions, MemoryMode, PermissionMode, PolicyError, RoutineError, SafetyGuard,
+    TargetGuardError, import_bot_folder, normalize_handle, scan_import_folder, starter_templates,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::agui::AgUiError;
+use super::parity_routes;
+use super::secrets::SecretError;
 use super::webhook::{
     QueuedWebhook, WebhookError, WebhookVerifyConfig, verify_raw_body, verify_timestamped,
 };
@@ -59,19 +63,41 @@ pub fn router(state: BotsState) -> Router {
         .route("/bots/{id}/webhooks/{webhook_id}", post(ingest_webhook))
         .route("/bots/{id}/webhooks/queue", get(list_webhook_queue))
         .route("/bots/{id}/webhooks/queue/drain", post(drain_webhook_queue))
+        .merge(parity_routes::routes())
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state)
 }
 
-struct ApiError {
-    status: StatusCode,
-    message: String,
+pub(super) struct ApiError {
+    pub(super) status: StatusCode,
+    pub(super) message: String,
 }
 
 impl ApiError {
-    fn bad_request(message: impl Into<String>) -> Self {
+    pub(super) fn bad_request(message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::BAD_REQUEST,
+            message: message.into(),
+        }
+    }
+
+    pub(super) fn unauthorized(message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::UNAUTHORIZED,
+            message: message.into(),
+        }
+    }
+
+    pub(super) fn not_found(message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::NOT_FOUND,
+            message: message.into(),
+        }
+    }
+
+    pub(super) fn internal(message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
             message: message.into(),
         }
     }
@@ -100,13 +126,109 @@ impl From<BotError> for ApiError {
     }
 }
 
+impl From<SecretError> for ApiError {
+    fn from(err: SecretError) -> Self {
+        let status = match &err {
+            SecretError::InvalidRef(_)
+            | SecretError::EmptySecret
+            | SecretError::InvalidInput(_)
+            | SecretError::Json(_) => StatusCode::BAD_REQUEST,
+            SecretError::LockPoisoned
+            | SecretError::MasterKey(_)
+            | SecretError::Crypto(_)
+            | SecretError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        Self {
+            status,
+            message: err.to_string(),
+        }
+    }
+}
+
+impl From<RoutineError> for ApiError {
+    fn from(err: RoutineError) -> Self {
+        match err {
+            RoutineError::Bot(b) => b.into(),
+            other => {
+                let status = match &other {
+                    RoutineError::InvalidCron(_, _)
+                    | RoutineError::BelowMinInterval(_, _)
+                    | RoutineError::ConflictingGoalMode
+                    | RoutineError::InvalidInput(_)
+                    | RoutineError::Json(_) => StatusCode::BAD_REQUEST,
+                    RoutineError::NotFound(_) => StatusCode::NOT_FOUND,
+                    RoutineError::EnabledCapReached(_) => StatusCode::CONFLICT,
+                    RoutineError::Io(_) | RoutineError::Bot(_) => StatusCode::INTERNAL_SERVER_ERROR,
+                };
+                Self {
+                    status,
+                    message: other.to_string(),
+                }
+            }
+        }
+    }
+}
+
+impl From<PolicyError> for ApiError {
+    fn from(err: PolicyError) -> Self {
+        match err {
+            PolicyError::Bot(b) => b.into(),
+            other => {
+                let status = match &other {
+                    PolicyError::InvalidBoundary(_, _) | PolicyError::Json(_) => {
+                        StatusCode::BAD_REQUEST
+                    }
+                    PolicyError::NotFound(_) => StatusCode::NOT_FOUND,
+                    PolicyError::Io(_) | PolicyError::Bot(_) => StatusCode::INTERNAL_SERVER_ERROR,
+                };
+                Self {
+                    status,
+                    message: other.to_string(),
+                }
+            }
+        }
+    }
+}
+
+impl From<ArtifactError> for ApiError {
+    fn from(err: ArtifactError) -> Self {
+        let status = match &err {
+            ArtifactError::Validation(_)
+            | ArtifactError::EditMatchError { .. }
+            | ArtifactError::PatchError { .. }
+            | ArtifactError::Json(_) => StatusCode::BAD_REQUEST,
+            ArtifactError::NotFound(_) => StatusCode::NOT_FOUND,
+            ArtifactError::VersionConflict { .. } => StatusCode::CONFLICT,
+            ArtifactError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        Self {
+            status,
+            message: err.to_string(),
+        }
+    }
+}
+
+impl From<AgUiError> for ApiError {
+    fn from(err: AgUiError) -> Self {
+        let status = match &err {
+            AgUiError::TargetGuard(TargetGuardError::BlockedHost(_)) => StatusCode::FORBIDDEN,
+            AgUiError::TargetGuard(_) | AgUiError::InvalidSseJson(_) => StatusCode::BAD_REQUEST,
+            AgUiError::DnsResolution { .. } => StatusCode::BAD_GATEWAY,
+        };
+        Self {
+            status,
+            message: err.to_string(),
+        }
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         (self.status, Json(json!({ "error": self.message }))).into_response()
     }
 }
 
-type ApiResult<T> = Result<T, ApiError>;
+pub(super) type ApiResult<T> = Result<T, ApiError>;
 
 #[derive(Deserialize)]
 struct CreateBotRequest {
@@ -116,6 +238,8 @@ struct CreateBotRequest {
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
     handle: Option<String>,
     #[serde(default)]
     avatar: Option<String>,
@@ -123,17 +247,31 @@ struct CreateBotRequest {
     machine_id: Option<String>,
     harness_id: String,
     #[serde(default)]
+    backend: Option<BotBackend>,
+    #[serde(default)]
     model: Option<String>,
     #[serde(default)]
     effort: Option<String>,
+    #[serde(default)]
+    visibility: Option<BotVisibility>,
+    #[serde(default)]
+    isolated_computer: Option<bool>,
     #[serde(default)]
     permission_mode: Option<PermissionMode>,
     #[serde(default)]
     memory_mode: Option<MemoryMode>,
     #[serde(default)]
+    delegation_bot_ids: Option<Vec<String>>,
+    #[serde(default)]
+    skill_slugs: Option<Vec<String>>,
+    #[serde(default)]
+    default_model_connection_id: Option<String>,
+    #[serde(default)]
     look_around_cron: Option<String>,
     #[serde(default)]
     memory_upkeep_cron: Option<String>,
+    #[serde(default)]
+    owner_id: Option<String>,
     #[serde(default)]
     owner_name: Option<String>,
     #[serde(default)]
@@ -154,6 +292,8 @@ where
 struct UpdateBotRequest {
     #[serde(default)]
     name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_explicit_option")]
+    title: Option<Option<String>>,
     #[serde(default)]
     handle: Option<String>,
     #[serde(default, deserialize_with = "deserialize_explicit_option")]
@@ -163,13 +303,25 @@ struct UpdateBotRequest {
     #[serde(default)]
     harness_id: Option<String>,
     #[serde(default, deserialize_with = "deserialize_explicit_option")]
+    backend: Option<Option<BotBackend>>,
+    #[serde(default, deserialize_with = "deserialize_explicit_option")]
     model: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_explicit_option")]
     effort: Option<Option<String>>,
     #[serde(default)]
+    visibility: Option<BotVisibility>,
+    #[serde(default)]
+    isolated_computer: Option<bool>,
+    #[serde(default)]
     permission_mode: Option<PermissionMode>,
     #[serde(default)]
     memory_mode: Option<MemoryMode>,
+    #[serde(default)]
+    delegation_bot_ids: Option<Vec<String>>,
+    #[serde(default)]
+    skill_slugs: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "deserialize_explicit_option")]
+    default_model_connection_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_explicit_option")]
     look_around_cron: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_explicit_option")]
@@ -178,6 +330,8 @@ struct UpdateBotRequest {
     enabled: Option<bool>,
     #[serde(default)]
     paused: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_explicit_option")]
+    owner_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_explicit_option")]
     owner_name: Option<Option<String>>,
 }
@@ -249,6 +403,24 @@ struct ActivityQuery {
 struct ListBotsQuery {
     #[serde(default)]
     include: Option<String>,
+    #[serde(default)]
+    actor_id: Option<String>,
+    #[serde(default)]
+    include_deleted: bool,
+}
+
+#[derive(Deserialize)]
+struct GetBotQuery {
+    #[serde(default)]
+    actor_id: Option<String>,
+    #[serde(default)]
+    include_deleted: bool,
+}
+
+#[derive(Deserialize)]
+struct DeleteBotQuery {
+    #[serde(default)]
+    permanent: bool,
 }
 
 fn default_app_id() -> String {
@@ -274,13 +446,23 @@ async fn list_bots(
     State(state): State<BotsState>,
     Query(query): Query<ListBotsQuery>,
 ) -> ApiResult<Json<Value>> {
-    let bots = state.store.list_bots()?;
+    let bots = if query.include_deleted {
+        state.store.list_bots_including_deleted()?
+    } else {
+        state.store.list_bots()?
+    };
     if query.include.as_deref() == Some("full") {
+        let actor = query.actor_id.as_deref().unwrap_or("local");
+        let prefs_map = state.preferences.list_for_actor(actor).unwrap_or_default();
+        let groups = state.store.list_groups()?;
         let mut bundles = Vec::with_capacity(bots.len());
         for cfg in bots {
             let record = state.store.load_bot(&cfg.id)?;
             let automations = state.store.read_automations(&cfg.id)?;
             let memory_history = state.store.list_memory_history(&cfg.id)?;
+            let guard_rules = state.read_guard_rules(&cfg.id)?;
+            let questions = state.list_questions(&cfg.id)?;
+            let preferences = prefs_map.get(&cfg.id).cloned().unwrap_or_default();
             let warning = external_exposure_warning(&record.config, &record.connectors);
             bundles.push(json!({
                 "config": &record.config,
@@ -291,11 +473,15 @@ async fn list_bots(
                 "connectors": record.connectors,
                 "acl": record.acl,
                 "automations": automations,
+                "guard_rules": guard_rules,
+                "questions": questions,
+                "preferences": preferences,
+                "delegation_bot_ids": &record.config.delegation_bot_ids,
                 "workspace_dir": record.workspace_dir,
                 "external_exposure_warning": warning,
             }));
         }
-        return Ok(Json(json!({ "bots": bundles })));
+        return Ok(Json(json!({ "bots": bundles, "groups": groups })));
     }
     Ok(Json(json!({ "bots": bots })))
 }
@@ -327,6 +513,10 @@ async fn create_bot(
                 updated = true;
             }
         }
+        if let Some(title) = req.title {
+            rec.config.title = Some(title);
+            updated = true;
+        }
         if let Some(handle) = req.handle {
             rec.config.handle = normalize_handle(&handle)?;
             updated = true;
@@ -339,12 +529,24 @@ async fn create_bot(
             rec.config.machine_id = Some(machine_id);
             updated = true;
         }
+        if let Some(backend) = req.backend {
+            rec.config.backend = Some(backend);
+            updated = true;
+        }
         if let Some(model) = req.model {
             rec.config.model = Some(model);
             updated = true;
         }
         if let Some(effort) = req.effort {
             rec.config.effort = Some(effort);
+            updated = true;
+        }
+        if let Some(visibility) = req.visibility {
+            rec.config.visibility = visibility;
+            updated = true;
+        }
+        if let Some(isolated) = req.isolated_computer {
+            rec.config.isolated_computer = isolated;
             updated = true;
         }
         if let Some(permission_mode) = req.permission_mode {
@@ -355,12 +557,28 @@ async fn create_bot(
             rec.config.memory_mode = memory_mode;
             updated = true;
         }
+        if let Some(delegation_bot_ids) = req.delegation_bot_ids {
+            rec.config.delegation_bot_ids = delegation_bot_ids;
+            updated = true;
+        }
+        if let Some(skill_slugs) = req.skill_slugs {
+            rec.config.skill_slugs = skill_slugs;
+            updated = true;
+        }
+        if let Some(conn_id) = req.default_model_connection_id {
+            rec.config.default_model_connection_id = Some(conn_id);
+            updated = true;
+        }
         if let Some(cron) = req.look_around_cron {
             rec.config.look_around_cron = Some(cron);
             updated = true;
         }
         if let Some(cron) = req.memory_upkeep_cron {
             rec.config.memory_upkeep_cron = Some(cron);
+            updated = true;
+        }
+        if let Some(owner_id) = req.owner_id {
+            rec.config.owner_id = Some(owner_id);
             updated = true;
         }
         if updated {
@@ -379,18 +597,34 @@ async fn create_bot(
         let name = req.name.unwrap_or_else(|| req.id.clone());
         let handle = req.handle.unwrap_or_else(|| req.id.clone());
         let mut config = BotConfig::new(req.id, name, handle, req.harness_id)?;
+        config.title = req.title;
         config.avatar = req.avatar;
         config.machine_id = req.machine_id;
+        config.backend = req.backend;
         config.model = req.model;
         config.effort = req.effort;
+        if let Some(vis) = req.visibility {
+            config.visibility = vis;
+        }
+        if let Some(isolated) = req.isolated_computer {
+            config.isolated_computer = isolated;
+        }
         if let Some(pm) = req.permission_mode {
             config.permission_mode = pm;
         }
         if let Some(mm) = req.memory_mode {
             config.memory_mode = mm;
         }
+        if let Some(del) = req.delegation_bot_ids {
+            config.delegation_bot_ids = del;
+        }
+        if let Some(skills) = req.skill_slugs {
+            config.skill_slugs = skills;
+        }
+        config.default_model_connection_id = req.default_model_connection_id;
         config.look_around_cron = req.look_around_cron;
         config.memory_upkeep_cron = req.memory_upkeep_cron;
+        config.owner_id = req.owner_id;
         config.owner_name = req.owner_name;
         let soul = req.soul_md.unwrap_or_default();
         let mem = req.memory_md.unwrap_or_default();
@@ -472,10 +706,18 @@ async fn import_bot(
 async fn get_bot(
     State(state): State<BotsState>,
     AxumPath(id): AxumPath<String>,
+    Query(query): Query<GetBotQuery>,
 ) -> ApiResult<Json<Value>> {
     let record = state.store.load_bot(&id)?;
+    if record.config.is_deleted() && !query.include_deleted {
+        return Err(BotError::NotFound(id).into());
+    }
+    let actor = query.actor_id.as_deref().unwrap_or("local");
     let automations = state.store.read_automations(&id)?;
     let memory_history = state.store.list_memory_history(&id)?;
+    let guard_rules = state.read_guard_rules(&id)?;
+    let questions = state.list_questions(&id)?;
+    let preferences = state.preferences.get(actor, &id).unwrap_or_default();
     let warning = external_exposure_warning(&record.config, &record.connectors);
     Ok(Json(json!({
         "config": &record.config,
@@ -486,6 +728,10 @@ async fn get_bot(
         "connectors": record.connectors,
         "acl": record.acl,
         "automations": automations,
+        "guard_rules": guard_rules,
+        "questions": questions,
+        "preferences": preferences,
+        "delegation_bot_ids": &record.config.delegation_bot_ids,
         "workspace_dir": record.workspace_dir,
         "external_exposure_warning": warning,
     })))
@@ -504,6 +750,9 @@ async fn update_bot(
         }
         cfg.name = trimmed.to_string();
     }
+    if let Some(title) = req.title {
+        cfg.title = title;
+    }
     if let Some(handle) = req.handle {
         cfg.handle = normalize_handle(&handle)?;
     }
@@ -520,17 +769,35 @@ async fn update_bot(
         }
         cfg.harness_id = trimmed.to_string();
     }
+    if let Some(backend) = req.backend {
+        cfg.backend = backend;
+    }
     if let Some(model) = req.model {
         cfg.model = model;
     }
     if let Some(effort) = req.effort {
         cfg.effort = effort;
     }
+    if let Some(visibility) = req.visibility {
+        cfg.visibility = visibility;
+    }
+    if let Some(isolated) = req.isolated_computer {
+        cfg.isolated_computer = isolated;
+    }
     if let Some(pm) = req.permission_mode {
         cfg.permission_mode = pm;
     }
     if let Some(mm) = req.memory_mode {
         cfg.memory_mode = mm;
+    }
+    if let Some(del) = req.delegation_bot_ids {
+        cfg.delegation_bot_ids = del;
+    }
+    if let Some(skills) = req.skill_slugs {
+        cfg.skill_slugs = skills;
+    }
+    if let Some(conn_id) = req.default_model_connection_id {
+        cfg.default_model_connection_id = conn_id;
     }
     if let Some(cron) = req.look_around_cron {
         cfg.look_around_cron = cron;
@@ -543,6 +810,9 @@ async fn update_bot(
     }
     if let Some(paused) = req.paused {
         cfg.paused = paused;
+    }
+    if let Some(owner_id) = req.owner_id {
+        cfg.owner_id = owner_id;
     }
     if let Some(owner_name) = req.owner_name {
         cfg.owner_name = owner_name;
@@ -565,9 +835,28 @@ async fn update_bot(
 async fn delete_bot(
     State(state): State<BotsState>,
     AxumPath(id): AxumPath<String>,
+    Query(query): Query<DeleteBotQuery>,
 ) -> ApiResult<Json<Value>> {
-    state.store.delete_bot(&id)?;
-    Ok(Json(json!({ "deleted": true, "id": id })))
+    if query.permanent {
+        state.store.delete_bot(&id)?;
+        return Ok(Json(json!({
+            "deleted": true,
+            "permanent": true,
+            "id": id,
+        })));
+    }
+    let cfg = state.store.soft_delete_bot(&id)?;
+    let _ = state.record_activity(&BotActivityEntry::new(
+        &id,
+        "bot.soft_deleted",
+        format!("Soft-deleted bot '{}'", cfg.name),
+    ));
+    Ok(Json(json!({
+        "deleted": true,
+        "soft_deleted": true,
+        "id": id,
+        "deleted_at": cfg.deleted_at,
+    })))
 }
 
 async fn get_soul(

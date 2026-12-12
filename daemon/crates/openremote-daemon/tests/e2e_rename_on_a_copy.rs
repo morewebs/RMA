@@ -47,6 +47,10 @@ fn chat(executor: Option<DeviceId>) -> Session {
         mentioned_chats: Vec::new(),
         carry_transcript: None,
         bot_id: None,
+        participant_bot_ids: Vec::new(),
+        brief_mode: None,
+        imported_from: None,
+        pinned: false,
         parent: None,
     }
 }

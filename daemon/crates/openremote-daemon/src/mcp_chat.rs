@@ -510,6 +510,25 @@ enum Route {
     Unknown,
 }
 
+fn is_bot_tool(name: &str) -> bool {
+    name.starts_with("bot_")
+        || matches!(
+            name,
+            "message_bot"
+                | "ask_person"
+                | "manage_memory"
+                | "create_routine"
+                | "list_routines"
+                | "complete_goal"
+                | "artifact_create"
+                | "artifact_read"
+                | "artifact_edit"
+                | "artifact_patch"
+                | "artifact_list"
+                | "search_tools"
+        )
+}
+
 /// Plugin tools use `<plugin>__<tool>`; their built-in metadata reader
 /// takes the same route. A plugin named `agents`, `browser` or `bot` can't
 /// reach built-in families.
@@ -520,7 +539,7 @@ fn route(name: &str) -> Route {
         Route::Browser
     } else if name.starts_with("agents_") {
         Route::Agents
-    } else if name.starts_with("bot_") {
+    } else if is_bot_tool(name) {
         Route::Bots
     } else if name == "read_chat" {
         Route::ReadChat
@@ -764,6 +783,22 @@ mod tests {
         assert_eq!(route("agents_spawn"), Route::Agents);
         assert_eq!(route("browser_click"), Route::Browser);
         assert_eq!(route("bot_memory_search"), Route::Bots);
+        for bot_tool in [
+            "message_bot",
+            "ask_person",
+            "manage_memory",
+            "create_routine",
+            "list_routines",
+            "complete_goal",
+            "artifact_create",
+            "artifact_read",
+            "artifact_edit",
+            "artifact_patch",
+            "artifact_list",
+            "search_tools",
+        ] {
+            assert_eq!(route(bot_tool), Route::Bots, "{bot_tool}");
+        }
         assert_eq!(route("read_chat"), Route::ReadChat);
         assert_eq!(route("rm_rf"), Route::Unknown);
         // No built-in tool name carries `__`, so none is routed to plugins,

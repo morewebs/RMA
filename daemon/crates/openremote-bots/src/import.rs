@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use crate::model::{
     BotAutomationSpec, BotConfig, BotError, MemoryMode, PermissionMode, looks_like_raw_secret,
-    normalize_handle, now_ms, slugify_bot_id, validate_bot_id,
+    normalize_handle, slugify_bot_id, validate_bot_id,
 };
 use crate::store::BotStore;
 
@@ -484,25 +484,19 @@ pub fn import_bot_folder(
         );
     }
 
-    let config = BotConfig {
-        id: bot_id,
-        name,
-        handle,
-        avatar: scan.avatar,
-        machine_id: options.machine_id.clone(),
-        harness_id: options.harness_id.trim().to_string(),
-        model: scan.model,
-        effort: scan.effort,
-        // Always force ask-for-approval on import.
-        permission_mode: PermissionMode::AskForApproval,
-        memory_mode: scan.memory_mode,
-        look_around_cron: scan.look_around_cron,
-        memory_upkeep_cron: scan.memory_upkeep_cron,
-        enabled: true,
-        paused: has_schedules,
-        owner_name: options.owner_name.clone(),
-        created_at: now_ms(),
-    };
+    let mut config = BotConfig::new(bot_id, name, handle, options.harness_id.trim())?;
+    config.avatar = scan.avatar;
+    config.machine_id = options.machine_id.clone();
+    config.model = scan.model;
+    config.effort = scan.effort;
+    // Always force ask-for-approval on import.
+    config.permission_mode = PermissionMode::AskForApproval;
+    config.memory_mode = scan.memory_mode;
+    config.look_around_cron = scan.look_around_cron;
+    config.memory_upkeep_cron = scan.memory_upkeep_cron;
+    config.enabled = true;
+    config.paused = has_schedules;
+    config.owner_name = options.owner_name.clone();
 
     store.create_bot(&config, &scan.soul_md, &scan.memory_md)?;
     if !scan.automations.is_empty() {

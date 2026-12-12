@@ -22,7 +22,8 @@ use uuid::Uuid;
 
 use crate::acl::BotAcl;
 use crate::model::{
-    BotAutomationSpec, BotConfig, BotError, ConnectorsConfig, MemorySnapshot, validate_bot_id,
+    BotAutomationSpec, BotConfig, BotError, BotGroup, ConnectorsConfig, MemorySnapshot,
+    normalize_handle, now_ms, validate_bot_id,
 };
 use crate::templates::find_template;
 
@@ -33,6 +34,7 @@ const MEMORY_HISTORY_DIR: &str = "MEMORY.history";
 const CONNECTORS_JSON: &str = "connectors.json";
 const ACL_JSON: &str = "acl.json";
 const AUTOMATIONS_JSON: &str = "automations.json";
+const GROUPS_JSON: &str = "groups.json";
 const WORKSPACE_DIR: &str = "workspace";
 
 /// Full in-memory snapshot of one bot directory.
@@ -179,8 +181,17 @@ impl BotStore {
         })
     }
 
-    /// Lists all valid bots sorted by `id`.
+    /// Lists all active (non-soft-deleted) bots sorted by `id`.
     pub fn list_bots(&self) -> Result<Vec<BotConfig>, BotError> {
+        Ok(self
+            .list_bots_including_deleted()?
+            .into_iter()
+            .filter(|b| !b.is_deleted())
+            .collect())
+    }
+
+    /// Lists all valid bots sorted by `id`, including soft-deleted tombstones.
+    pub fn list_bots_including_deleted(&self) -> Result<Vec<BotConfig>, BotError> {
         if !self.bots_dir.exists() {
             return Ok(Vec::new());
         }
@@ -213,11 +224,105 @@ impl BotStore {
         write_json_atomic(&dir.join(BOT_JSON), config)
     }
 
+    /// Soft-deletes a bot by recording `deleted_at`, disabling and pausing it,
+    /// while retaining its directory as a tombstone for existing chats.
+    pub fn soft_delete_bot(&self, bot_id: &str) -> Result<BotConfig, BotError> {
+        let mut cfg = self.get_bot(bot_id)?;
+        cfg.deleted_at = Some(now_ms());
+        cfg.enabled = false;
+        cfg.paused = true;
+        self.save_bot(&cfg)?;
+        Ok(cfg)
+    }
+
     /// Permanently deletes a bot directory and all of its files.
     pub fn delete_bot(&self, bot_id: &str) -> Result<(), BotError> {
         let dir = self.existing_bot_dir(bot_id)?;
         fs::remove_dir_all(dir)?;
         Ok(())
+    }
+
+    /// Duplicates a bot's config, `SOUL.md`, delegation list, skills, and paused
+    /// automations into a new bot slug with a fresh empty `MEMORY.md`.
+    pub fn duplicate_bot(
+        &self,
+        source_id: &str,
+        new_id: &str,
+        new_name: Option<&str>,
+        new_handle: Option<&str>,
+    ) -> Result<BotRecord, BotError> {
+        validate_bot_id(new_id)?;
+        let src = self.load_bot(source_id)?;
+        let mut cfg = src.config.clone();
+        cfg.id = new_id.to_string();
+        cfg.name = new_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{} (Copy)", src.config.name));
+        cfg.handle = match new_handle {
+            Some(h) if !h.trim().is_empty() => normalize_handle(h)?,
+            _ => normalize_handle(new_id)?,
+        };
+        cfg.created_at = now_ms();
+        cfg.deleted_at = None;
+        cfg.enabled = true;
+        cfg.paused = false;
+
+        let record = self.create_bot(&cfg, &src.soul_md, "")?;
+        let mut automations = self.read_automations(source_id)?;
+        for item in &mut automations {
+            item.paused = true;
+        }
+        if !automations.is_empty() {
+            self.write_automations(new_id, &automations)?;
+        }
+        Ok(record)
+    }
+
+    /// Snapshots `MEMORY.md` to `MEMORY.history/` and clears it ("reset what
+    /// this Bot knows about me").
+    pub fn reset_bot_memory(&self, bot_id: &str) -> Result<MemorySnapshot, BotError> {
+        self.write_memory(bot_id, "")
+    }
+
+    /// Lists persisted Bot Groups from `<bots_dir>/groups.json`.
+    pub fn list_groups(&self) -> Result<Vec<BotGroup>, BotError> {
+        let path = self.bots_dir.join(GROUPS_JSON);
+        if !path.exists() {
+            return Ok(Vec::new());
+        }
+        read_json(&path)
+    }
+
+    /// Inserts or replaces a persisted Bot Group in `<bots_dir>/groups.json`.
+    pub fn save_group(&self, mut group: BotGroup) -> Result<BotGroup, BotError> {
+        validate_bot_id(&group.id)?;
+        if group.created_at <= 0 {
+            group.created_at = now_ms();
+        }
+        let mut groups = self.list_groups()?;
+        if let Some(slot) = groups.iter_mut().find(|g| g.id == group.id) {
+            *slot = group.clone();
+        } else {
+            groups.push(group.clone());
+        }
+        create_private_dir(&self.bots_dir)?;
+        write_json_atomic(&self.bots_dir.join(GROUPS_JSON), &groups)?;
+        Ok(group)
+    }
+
+    /// Deletes a persisted Bot Group by id, returning `true` if removed.
+    pub fn delete_group(&self, group_id: &str) -> Result<bool, BotError> {
+        let mut groups = self.list_groups()?;
+        let before = groups.len();
+        groups.retain(|g| g.id != group_id);
+        let removed = groups.len() != before;
+        if removed {
+            create_private_dir(&self.bots_dir)?;
+            write_json_atomic(&self.bots_dir.join(GROUPS_JSON), &groups)?;
+        }
+        Ok(removed)
     }
 
     /// Reads `SOUL.md` for `bot_id`.

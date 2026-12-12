@@ -287,6 +287,15 @@ pub(super) async fn put_acp_harnesses(
 
 // ---- Per-session Bot MCP tools (local only, empty for non-bot chats) ----
 
+fn bot_tool_gates_for(cfg: &openremote_bots::BotConfig) -> crate::bots::mcp::BotToolGates {
+    crate::bots::mcp::BotToolGates {
+        has_delegation: !cfg.delegation_bot_ids.is_empty(),
+        enable_artifacts: true,
+        enable_routines: true,
+        enable_memory_v2: cfg.memory_mode == openremote_bots::MemoryMode::Openremote,
+    }
+}
+
 pub(super) async fn get_session_bot_tools(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
@@ -294,21 +303,29 @@ pub(super) async fn get_session_bot_tools(
     let Some(chat) = SessionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad session id");
     };
-    let bot_id = {
+    let session_meta = {
         let store = crate::supervisor::lock_recovering(&app.store);
-        store.session(&chat).ok().and_then(|s| s.bot_id.clone())
+        store
+            .session(&chat)
+            .ok()
+            .and_then(|s| s.bot_id.clone().map(|bid| (bid, s.brief_mode.clone())))
     };
-    let Some(bot_id) = bot_id else {
+    let Some((bot_id, brief_mode)) = session_meta else {
         return Json(json!({"tools": []})).into_response();
     };
     let Ok(cfg) = app.bots.store.get_bot(&bot_id) else {
         return Json(json!({"tools": []})).into_response();
     };
-    let constraints = openremote_bots::BriefConstraints::for_mode(
-        openremote_bots::BriefMode::Interactive,
-        cfg.memory_mode,
-    );
-    Json(json!({"tools": crate::bots::mcp::tool_schemas(constraints)})).into_response()
+    if cfg.is_deleted() {
+        return Json(json!({"tools": []})).into_response();
+    }
+    let mode = crate::app::parse_brief_mode(brief_mode.as_deref());
+    let constraints = openremote_bots::BriefConstraints::for_mode(mode, cfg.memory_mode);
+    let gates = bot_tool_gates_for(&cfg);
+    Json(json!({
+        "tools": crate::bots::mcp::tool_schemas_for_bot(constraints, gates)
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -316,6 +333,162 @@ pub(super) struct BotToolCallBody {
     name: String,
     #[serde(default)]
     arguments: Value,
+}
+
+fn is_read_only_bot_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "bot_memory_search"
+            | "bot_schedule_list"
+            | "list_routines"
+            | "artifact_read"
+            | "artifact_list"
+            | "search_tools"
+    )
+}
+
+fn extract_host_from_url(url: &str) -> Option<String> {
+    let after = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    let authority = after.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = host_port
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    (!host.is_empty()).then_some(host)
+}
+
+fn build_bot_tool_policy_context(
+    chat: &SessionId,
+    bot_id: &str,
+    owner_id: &str,
+    mode: openremote_bots::BriefMode,
+    tool_name: &str,
+    arguments: &Value,
+) -> openremote_bots::PolicyEvalContext {
+    let read_only_hint = is_read_only_bot_tool(tool_name);
+    let action = if read_only_hint {
+        "mcp_read"
+    } else {
+        "mcp_write"
+    };
+    let url = arguments
+        .get("url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let host = url.as_deref().and_then(extract_host_from_url);
+    let file_path = arguments
+        .get("path")
+        .or_else(|| arguments.get("file_path"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let resource_id = arguments
+        .get("artifact_id")
+        .or_else(|| arguments.get("resource_id"))
+        .or_else(|| arguments.get("goal_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let app_id = if tool_name.starts_with("artifact_") {
+        Some("artifacts".to_string())
+    } else {
+        arguments
+            .get("app_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let command_or_target = arguments
+        .get("command")
+        .or_else(|| arguments.get("target_bot_id"))
+        .or_else(|| arguments.get("target_bot_handle"))
+        .or_else(|| arguments.get("artifact_id"))
+        .or_else(|| arguments.get("goal_id"))
+        .or_else(|| arguments.get("url"))
+        .or_else(|| arguments.get("path"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| tool_name.to_string());
+    let initiator_kind = match mode {
+        openremote_bots::BriefMode::Interactive => openremote_bots::InitiatorKind::Person,
+        openremote_bots::BriefMode::LookAround => openremote_bots::InitiatorKind::Responsibility,
+        openremote_bots::BriefMode::MemoryUpkeep => openremote_bots::InitiatorKind::Memory,
+    };
+    let destructive_hint = arguments
+        .get("destructive")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    openremote_bots::PolicyEvalContext {
+        session_id: chat.to_string(),
+        bot_id: bot_id.to_string(),
+        actor_id: owner_id.to_string(),
+        action: action.to_string(),
+        tool_name: tool_name.to_string(),
+        command_or_target,
+        args: vec![arguments.to_string()],
+        app_id,
+        resource_id,
+        host,
+        file_path,
+        url,
+        element_role: arguments
+            .get("element_role")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        element_name: arguments
+            .get("element_name")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        input_type: arguments
+            .get("input_type")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        destructive_hint,
+        read_only_hint,
+        lasting_only: false,
+        initiator_kind,
+        proactive_origin: mode == openremote_bots::BriefMode::LookAround,
+        host_folder_write: false,
+        connector: None,
+    }
+}
+
+fn record_tool_audit(
+    app: &App,
+    outcome: &str,
+    dry_run: bool,
+    ctx: &openremote_bots::PolicyEvalContext,
+    surface: &str,
+    target_summary: String,
+    matched_rule_id: Option<String>,
+) {
+    let _ = app.bots.policy.record_audit(&openremote_bots::AuditEvent {
+        id: format!("aud-{}", uuid::Uuid::new_v4().simple()),
+        timestamp_ms: openremote_bots::now_ms(),
+        outcome: outcome.to_string(),
+        dry_run,
+        actor_id: ctx.actor_id.clone(),
+        bot_id: Some(ctx.bot_id.clone()),
+        session_id: Some(ctx.session_id.clone()),
+        run_id: None,
+        initiator_kind: ctx.initiator_kind,
+        initiator_id: Some(ctx.bot_id.clone()),
+        credential_kind: openremote_bots::CredentialKind::Session,
+        surface: surface.to_string(),
+        action: format!("mcp.{}", ctx.tool_name),
+        target_summary,
+        matched_rule_id,
+    });
 }
 
 pub(super) async fn call_session_bot_tool(
@@ -326,55 +499,673 @@ pub(super) async fn call_session_bot_tool(
     let Some(chat) = SessionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad session id");
     };
-    let bot_id = {
+    let session_meta = {
         let store = crate::supervisor::lock_recovering(&app.store);
-        store.session(&chat).ok().and_then(|s| s.bot_id.clone())
+        store
+            .session(&chat)
+            .ok()
+            .and_then(|s| s.bot_id.clone().map(|bid| (bid, s.brief_mode.clone())))
     };
-    let Some(bot_id) = bot_id else {
+    let Some((bot_id, brief_mode)) = session_meta else {
         return Json(json!({
             "content": [{"type": "text", "text": "this chat is not bound to a bot"}],
             "isError": true
         }))
         .into_response();
     };
-    // Evaluate bot SafetyGuard rules before executing any bot MCP tool.
-    if let Ok(rules) = app.bots.read_guard_rules(&bot_id) {
-        let guard = openremote_bots::SafetyGuard::new(rules);
-        let guard_req = openremote_bots::GuardRequest {
-            bot_id: bot_id.clone(),
-            tool: body.name.clone(),
-            command_or_target: body.name.clone(),
-            args: vec![body.arguments.to_string()],
-            lasting_only: false,
-            actor: Some(format!("session:{chat}")),
-            connector: None,
-        };
-        let (decision, _audit) = guard.evaluate_with_audit(&guard_req);
-        if decision.action.is_denied() {
-            let mut entry = crate::bots::BotActivityEntry::new(
-                &bot_id,
-                "guard.denied",
-                format!("Denied tool {}: {}", body.name, decision.reason),
-            );
-            entry.approval_decision = Some("deny".into());
-            let _ = app.bots.record_activity(&entry);
+    let cfg = match app.bots.store.get_bot(&bot_id) {
+        Ok(c) if !c.is_deleted() => c,
+        _ => {
             return Json(json!({
-                "content": [{"type": "text", "text": format!("Blocked by Safety Guard: {}", decision.reason)}],
+                "content": [{"type": "text", "text": format!("bot '{bot_id}' is unavailable or deleted")}],
                 "isError": true
             }))
             .into_response();
         }
+    };
+    let mode = crate::app::parse_brief_mode(brief_mode.as_deref());
+    let owner_id = cfg.owner_id.as_deref().unwrap_or("local").to_string();
+    let policy_ctx =
+        build_bot_tool_policy_context(&chat, &bot_id, &owner_id, mode, &body.name, &body.arguments);
+    let rules = app.bots.read_guard_rules(&bot_id).unwrap_or_default();
+    let eval = match app.bots.policy.evaluate_what_if(&policy_ctx, &rules) {
+        Ok(res) => res,
+        Err(err) => {
+            record_tool_audit(
+                &app,
+                "refused",
+                false,
+                &policy_ctx,
+                "governance",
+                format!("policy evaluation error: {err}"),
+                None,
+            );
+            return Json(json!({
+                "content": [{"type": "text", "text": format!("Policy evaluation failed (fail-closed): {err}")}],
+                "isError": true
+            }))
+            .into_response();
+        }
+    };
+
+    match eval.final_verdict {
+        openremote_bots::PolicyVerdict::Deny {
+            reason,
+            matched_rule_id,
+        } => {
+            record_tool_audit(
+                &app,
+                "refused",
+                false,
+                &policy_ctx,
+                "governance",
+                reason.clone(),
+                matched_rule_id,
+            );
+            let mut entry = crate::bots::BotActivityEntry::new(
+                &bot_id,
+                "policy.denied",
+                format!("Denied tool {}: {reason}", body.name),
+            );
+            entry.approval_decision = Some("deny".into());
+            let _ = app.bots.record_activity(&entry);
+            Json(json!({
+                "content": [{"type": "text", "text": format!("Blocked by policy: {reason}")}],
+                "isError": true
+            }))
+            .into_response()
+        }
+        openremote_bots::PolicyVerdict::Ask {
+            reason,
+            action_kind,
+        } => {
+            let approval = match app.bots.policy.create_pending_approval(
+                chat.to_string(),
+                bot_id.clone(),
+                body.name.clone(),
+                reason.clone(),
+                action_kind,
+                false,
+            ) {
+                Ok(a) => a,
+                Err(err) => {
+                    return Json(json!({
+                        "content": [{"type": "text", "text": format!("Failed to create approval request: {err}")}],
+                        "isError": true
+                    }))
+                    .into_response();
+                }
+            };
+            record_tool_audit(
+                &app,
+                "asked",
+                false,
+                &policy_ctx,
+                "governance",
+                format!("Waiting on approval {}: {reason}", approval.id),
+                None,
+            );
+            let mut entry = crate::bots::BotActivityEntry::new(
+                &bot_id,
+                "policy.asked",
+                format!(
+                    "Approval {} required for {}: {reason}",
+                    approval.id, body.name
+                ),
+            );
+            entry.approval_decision = Some("ask".into());
+            let _ = app.bots.record_activity(&entry);
+            app.notify_data_changed("approvals", Some(bot_id.clone()));
+            let payload = json!({
+                "status": "approval_required",
+                "approval_id": approval.id,
+                "handoff_only": false,
+                "action_kind": approval.action_kind,
+                "reason": reason,
+                "message": format!(
+                    "Approval {} is waiting before '{}' can execute: {}",
+                    approval.id, body.name, reason
+                ),
+            });
+            Json(json!({
+                "content": [{"type": "text", "text": payload.to_string()}],
+                "approval": approval,
+                "isError": false
+            }))
+            .into_response()
+        }
+        openremote_bots::PolicyVerdict::Handoff {
+            reason,
+            action_kind,
+        } => {
+            let approval = match app.bots.policy.create_pending_approval(
+                chat.to_string(),
+                bot_id.clone(),
+                body.name.clone(),
+                reason.clone(),
+                Some(action_kind),
+                true,
+            ) {
+                Ok(a) => a,
+                Err(err) => {
+                    return Json(json!({
+                        "content": [{"type": "text", "text": format!("Failed to create human handoff request: {err}")}],
+                        "isError": true
+                    }))
+                    .into_response();
+                }
+            };
+            record_tool_audit(
+                &app,
+                "asked",
+                false,
+                &policy_ctx,
+                "governance",
+                format!("Human handoff {} required: {reason}", approval.id),
+                None,
+            );
+            let mut entry = crate::bots::BotActivityEntry::new(
+                &bot_id,
+                "policy.handoff",
+                format!(
+                    "Human handoff {} required for {}: {reason}",
+                    approval.id, body.name
+                ),
+            );
+            entry.approval_decision = Some("handoff".into());
+            let _ = app.bots.record_activity(&entry);
+            app.notify_data_changed("approvals", Some(bot_id.clone()));
+            let payload = json!({
+                "status": "human_handoff_required",
+                "approval_id": approval.id,
+                "handoff_only": true,
+                "action_kind": approval.action_kind,
+                "reason": reason,
+                "message": format!(
+                    "Human handoff {} is required for '{}': {}",
+                    approval.id, body.name, reason
+                ),
+            });
+            Json(json!({
+                "content": [{"type": "text", "text": payload.to_string()}],
+                "approval": approval,
+                "isError": false
+            }))
+            .into_response()
+        }
+        openremote_bots::PolicyVerdict::Allow {
+            dry_run_forbid_rule,
+            ..
+        } => {
+            if body.name == "search_tools" {
+                let constraints =
+                    openremote_bots::BriefConstraints::for_mode(mode, cfg.memory_mode);
+                if !constraints.allow_tools {
+                    return Json(json!({
+                        "content": [{"type": "text", "text": "tools are disabled in memory_upkeep mode"}],
+                        "isError": true
+                    }))
+                    .into_response();
+                }
+                let query = body
+                    .arguments
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let limit = body
+                    .arguments
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .map(|n| (n as usize).clamp(1, 50))
+                    .unwrap_or(15);
+                let schemas =
+                    crate::bots::mcp::tool_schemas_for_bot(constraints, bot_tool_gates_for(&cfg));
+                let mut catalog = Vec::with_capacity(schemas.len());
+                let mut all_names = std::collections::BTreeSet::new();
+                for schema in &schemas {
+                    if let Some(name) = schema.get("name").and_then(Value::as_str) {
+                        let summary = schema
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        all_names.insert(name.to_string());
+                        catalog.push(openremote_bots::ToolDescriptor {
+                            name: name.to_string(),
+                            app: "bot".to_string(),
+                            summary,
+                            read_only: is_read_only_bot_tool(name),
+                            core: false,
+                        });
+                    }
+                }
+                let matches =
+                    openremote_bots::search_deferred_tools(&catalog, &all_names, query, limit);
+                record_tool_audit(
+                    &app,
+                    "allowed",
+                    dry_run_forbid_rule.is_some(),
+                    &policy_ctx,
+                    "app",
+                    format!("search_tools query='{query}' ({} match(es))", matches.len()),
+                    dry_run_forbid_rule,
+                );
+                let out = json!({ "query": query, "tools": matches });
+                return Json(json!({
+                    "content": [{"type": "text", "text": out.to_string()}]
+                }))
+                .into_response();
+            }
+
+            let mut args = body.arguments;
+            if let Some(obj) = args.as_object_mut() {
+                if matches!(body.name.as_str(), "message_bot" | "bot_handoff")
+                    && !obj.contains_key("parent_session_id")
+                {
+                    obj.insert("parent_session_id".to_string(), json!(chat.to_string()));
+                }
+                if body.name == "artifact_create" && !obj.contains_key("session_id") {
+                    obj.insert("session_id".to_string(), json!(chat.to_string()));
+                }
+            }
+
+            let mut mcp_ctx = crate::bots::mcp::BotMcpContext::with_mode(&bot_id, mode);
+            mcp_ctx.actor = Some(owner_id);
+
+            match crate::bots::mcp::dispatch_tool_async(&app.bots, &mcp_ctx, &body.name, args).await
+            {
+                Ok(result) => {
+                    record_tool_audit(
+                        &app,
+                        "allowed",
+                        dry_run_forbid_rule.is_some(),
+                        &policy_ctx,
+                        "app",
+                        policy_ctx.command_or_target.clone(),
+                        dry_run_forbid_rule,
+                    );
+                    if body.name == "artifact_create" {
+                        if let Some(artifact_id) =
+                            result.pointer("/artifact/meta/id").and_then(Value::as_str)
+                        {
+                            let _ = app.bots.policy.record_session_creation(
+                                chat.to_string(),
+                                "artifacts",
+                                artifact_id,
+                            );
+                        }
+                    }
+                    match body.name.as_str() {
+                        "manage_memory" | "bot_memory_append" | "bot_memory_update" => {
+                            app.notify_data_changed("memories", Some(bot_id.clone()));
+                        }
+                        "create_routine" | "complete_goal" => {
+                            app.notify_data_changed("routines", Some(bot_id.clone()));
+                        }
+                        "artifact_create" | "artifact_edit" | "artifact_patch" => {
+                            app.notify_data_changed("artifacts", Some(bot_id.clone()));
+                        }
+                        "ask_person" | "bot_ask_user" => {
+                            app.notify_data_changed("attention", Some(bot_id.clone()));
+                        }
+                        _ => {}
+                    }
+                    Json(json!({
+                        "content": [{"type": "text", "text": result.to_string()}]
+                    }))
+                    .into_response()
+                }
+                Err(err) => {
+                    record_tool_audit(
+                        &app,
+                        "failed",
+                        dry_run_forbid_rule.is_some(),
+                        &policy_ctx,
+                        "app",
+                        err.to_string(),
+                        dry_run_forbid_rule,
+                    );
+                    Json(json!({
+                        "content": [{"type": "text", "text": err.to_string()}],
+                        "isError": true
+                    }))
+                    .into_response()
+                }
+            }
+        }
     }
-    let ctx = crate::bots::mcp::BotMcpContext::interactive(&bot_id);
-    match crate::bots::mcp::dispatch_tool(&app.bots, &ctx, &body.name, body.arguments) {
-        Ok(result) => Json(json!({
-            "content": [{"type": "text", "text": result.to_string()}]
-        }))
-        .into_response(),
-        Err(err) => Json(json!({
-            "content": [{"type": "text", "text": err.to_string()}],
-            "isError": true
-        }))
-        .into_response(),
+}
+
+#[cfg(test)]
+mod bot_mcp_policy_tests {
+    use super::*;
+    use axum::body::to_bytes;
+    use tower::ServiceExt;
+
+    fn test_app(dir: &std::path::Path) -> Arc<App> {
+        let store = Arc::new(std::sync::Mutex::new(
+            openremote_core::Store::open(dir.to_path_buf()).expect("store"),
+        ));
+        let supervisor = crate::supervisor::Supervisor::new(
+            Arc::clone(&store),
+            crate::registry::HarnessRegistry::none(),
+        );
+        App::assemble(
+            crate::app::AppOptions {
+                data_dir: dir.to_path_buf(),
+                token: "local-test-token".into(),
+                cloud: openremote_cloud::CloudConfig::from_env(),
+            },
+            store,
+            supervisor,
+        )
+    }
+
+    fn insert_bot_session(app: &App, bot_id: &str, brief_mode: Option<&str>) -> SessionId {
+        let sid = SessionId::new();
+        let mut store = crate::supervisor::lock_recovering(&app.store);
+        let session = openremote_core::Session {
+            id: sid,
+            harness: "claude".into(),
+            app_account_id: None,
+            workspace: None,
+            status: openremote_core::SessionStatus::Idle,
+            model: None,
+            endpoint_id: None,
+            effort: None,
+            permission_mode: None,
+            harness_session_ref: None,
+            created_at: 1,
+            updated_at: 1,
+            last_error: None,
+            next_turn: 0,
+            fast: false,
+            approved_tools: Vec::new(),
+            executor: None,
+            title: Some("Bot chat".into()),
+            queue: Vec::new(),
+            queue_paused: false,
+            mentioned_chats: Vec::new(),
+            parent: None,
+            carry_transcript: None,
+            bot_id: Some(bot_id.to_string()),
+            participant_bot_ids: Vec::new(),
+            brief_mode: brief_mode.map(str::to_string),
+            imported_from: None,
+            pinned: false,
+        };
+        store
+            .append(
+                sid,
+                openremote_core::EventPayload::SessionCreated { session },
+            )
+            .unwrap();
+        sid
+    }
+
+    #[tokio::test]
+    async fn bot_tools_and_policy_enforce_modes_boundaries_approvals_and_session_creations() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let app = test_app(dir.path());
+        let mut cfg = openremote_bots::BotConfig::new("ops-bot", "Ops", "ops", "claude").unwrap();
+        cfg.delegation_bot_ids = vec!["peer-bot".into()];
+        app.bots.store.create_bot(&cfg, "# Ops", "").unwrap();
+
+        let interactive_sid = insert_bot_session(&app, "ops-bot", Some("interactive"));
+        let look_around_sid = insert_bot_session(&app, "ops-bot", Some("look_around"));
+        let upkeep_sid = insert_bot_session(&app, "ops-bot", Some("memory_upkeep"));
+
+        let console = crate::http::router(Arc::clone(&app));
+        let auth = "Bearer local-test-token";
+
+        // 1. Interactive session exposes extended gated tools (including message_bot).
+        let resp = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/sessions/{interactive_sid}/bots/tools"))
+                    .header(header::AUTHORIZATION, auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let tools_json: Value =
+            serde_json::from_slice(&to_bytes(resp.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        let names: Vec<&str> = tools_json["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(names.contains(&"message_bot"), "{names:?}");
+        assert!(names.contains(&"artifact_create"), "{names:?}");
+        assert!(names.contains(&"manage_memory"), "{names:?}");
+
+        // 2. LookAround omits write/send tools; MemoryUpkeep exposes zero tools.
+        let la_resp = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/sessions/{look_around_sid}/bots/tools"))
+                    .header(header::AUTHORIZATION, auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let la_json: Value =
+            serde_json::from_slice(&to_bytes(la_resp.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        let la_names: Vec<&str> = la_json["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert!(!la_names.contains(&"artifact_create"), "{la_names:?}");
+        assert!(!la_names.contains(&"message_bot"), "{la_names:?}");
+        assert!(la_names.contains(&"artifact_list"), "{la_names:?}");
+
+        let mu_resp = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/sessions/{upkeep_sid}/bots/tools"))
+                    .header(header::AUTHORIZATION, auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let mu_json: Value =
+            serde_json::from_slice(&to_bytes(mu_resp.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert!(mu_json["tools"].as_array().unwrap().is_empty());
+
+        // 3. Allowed `artifact_create` executes, audits, and records session creation.
+        let art_body = json!({
+            "name": "artifact_create",
+            "arguments": {
+                "kind": "document",
+                "title": "Status Report",
+                "content": { "markdown": "# All green" }
+            }
+        });
+        let art_resp = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/sessions/{interactive_sid}/bots/call"))
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(art_body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let art_json: Value =
+            serde_json::from_slice(&to_bytes(art_resp.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert!(
+            art_json.get("isError").and_then(Value::as_bool) != Some(true),
+            "{art_json}"
+        );
+        let inner: Value =
+            serde_json::from_str(art_json["content"][0]["text"].as_str().unwrap()).unwrap();
+        let artifact_id = inner["artifact"]["meta"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Confirm session-created exemption works for DeleteOrArchive on this artifact.
+        let del_eval = app
+            .bots
+            .policy
+            .evaluate_what_if(
+                &openremote_bots::PolicyEvalContext {
+                    session_id: interactive_sid.to_string(),
+                    bot_id: "ops-bot".into(),
+                    actor_id: "local".into(),
+                    action: "mcp_write".into(),
+                    tool_name: "delete_artifact".into(),
+                    command_or_target: artifact_id.clone(),
+                    app_id: Some("artifacts".into()),
+                    resource_id: Some(artifact_id),
+                    ..Default::default()
+                },
+                &[],
+            )
+            .unwrap();
+        assert!(matches!(
+            del_eval.final_verdict,
+            openremote_bots::PolicyVerdict::Allow { .. }
+        ));
+
+        // 4. Cedar Boundary `Forbid` blocks `bot_memory_append` and audits `refused`.
+        app.bots
+            .policy
+            .save_boundaries(vec![openremote_bots::BoundaryRule {
+                id: "forbid-mem".into(),
+                name: "Block bot_memory_append".into(),
+                effect: openremote_bots::BoundaryEffect::Forbid,
+                action: "mcp_write".into(),
+                bot_id: Some("ops-bot".into()),
+                tool_pattern: Some("bot_memory_*".into()),
+                host_pattern: None,
+                path_pattern: None,
+                initiator_not_person: None,
+                dry_run: false,
+                enabled: true,
+                cedar_text: None,
+            }])
+            .unwrap();
+        let deny_resp = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/sessions/{interactive_sid}/bots/call"))
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "bot_memory_append",
+                            "arguments": { "entry": "- should fail" }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let deny_json: Value =
+            serde_json::from_slice(&to_bytes(deny_resp.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(deny_json["isError"], true, "{deny_json}");
+
+        // 5. ExtraVigilant triggers real PendingApproval on write calls + audit `asked`.
+        app.bots.policy.save_boundaries(vec![]).unwrap();
+        app.bots
+            .policy
+            .update_preferences(openremote_bots::ApprovalPreferences {
+                extra_vigilant: true,
+                reviewer_guidance: None,
+            })
+            .unwrap();
+        let ask_resp = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/sessions/{interactive_sid}/bots/call"))
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "bot_memory_append",
+                            "arguments": { "entry": "- needs approval" }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let ask_json: Value =
+            serde_json::from_slice(&to_bytes(ask_resp.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert!(ask_json["approval"]["id"].as_str().is_some(), "{ask_json}");
+        assert_eq!(
+            app.bots
+                .policy
+                .list_pending_approvals(Some("ops-bot"))
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // 6. `search_tools` (read-only) still succeeds under ExtraVigilant.
+        let search_resp = console
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/sessions/{interactive_sid}/bots/call"))
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "search_tools",
+                            "arguments": { "query": "artifact" }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let search_json: Value = serde_json::from_slice(
+            &to_bytes(search_resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let search_inner: Value =
+            serde_json::from_str(search_json["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(
+            !search_inner["tools"].as_array().unwrap().is_empty(),
+            "{search_inner}"
+        );
+
+        let audits = app
+            .bots
+            .policy
+            .query_audit(&openremote_bots::AuditQuery::default())
+            .unwrap();
+        assert!(audits.iter().any(|a| a.outcome == "allowed"));
+        assert!(audits.iter().any(|a| a.outcome == "refused"));
+        assert!(audits.iter().any(|a| a.outcome == "asked"));
     }
 }

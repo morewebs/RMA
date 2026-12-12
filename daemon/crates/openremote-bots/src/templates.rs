@@ -2,10 +2,7 @@
 
 use serde::Serialize;
 
-use crate::model::{
-    BotConfig, BotError, ConnectorKind, MemoryMode, PermissionMode, now_ms, validate_bot_id,
-    validate_handle,
-};
+use crate::model::{BotConfig, BotError, ConnectorKind, MemoryMode, PermissionMode};
 
 /// Immutable starter template describing a bot's initial persona, schedule
 /// hints, and recommended connectors.
@@ -34,26 +31,14 @@ impl BotTemplate {
         harness_id: &str,
         owner_name: Option<String>,
     ) -> Result<BotConfig, BotError> {
-        validate_bot_id(bot_id)?;
-        validate_handle(self.default_handle)?;
-        Ok(BotConfig {
-            id: bot_id.to_string(),
-            name: self.name.to_string(),
-            handle: self.default_handle.to_string(),
-            avatar: Some(self.avatar.to_string()),
-            machine_id: None,
-            harness_id: harness_id.trim().to_string(),
-            model: None,
-            effort: None,
-            permission_mode: self.default_permission_mode,
-            memory_mode: MemoryMode::Openremote,
-            look_around_cron: self.default_look_around_cron.map(str::to_string),
-            memory_upkeep_cron: self.default_memory_upkeep_cron.map(str::to_string),
-            enabled: true,
-            paused: false,
-            owner_name,
-            created_at: now_ms(),
-        })
+        let mut cfg = BotConfig::new(bot_id, self.name, self.default_handle, harness_id.trim())?;
+        cfg.avatar = Some(self.avatar.to_string());
+        cfg.permission_mode = self.default_permission_mode;
+        cfg.memory_mode = MemoryMode::Openremote;
+        cfg.look_around_cron = self.default_look_around_cron.map(str::to_string);
+        cfg.memory_upkeep_cron = self.default_memory_upkeep_cron.map(str::to_string);
+        cfg.owner_name = owner_name;
+        Ok(cfg)
     }
 }
 

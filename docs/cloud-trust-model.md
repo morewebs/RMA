@@ -35,7 +35,7 @@ from a peer's client. That is a property of the design, not an oversight to patc
 
 ## The rows
 
-129 rows: 5 Sync, 99 Machine, 24 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
+230 rows: 5 Sync, 196 Machine, 28 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -48,7 +48,7 @@ sessions.
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (99)
+### Machine tier (196)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
@@ -135,6 +135,103 @@ sessions.
 | `PUT /bots/{id}/connectors` | Machine | update a bot's connector configuration on this machine | store raw secret strings |
 | `POST /bots/{id}/guard/check` | Machine | evaluate a bot Safety Guard test request | - |
 | `GET /bots/{id}/activity` | Machine | read a bot's activity audit log on this machine | - |
+| `GET /bots/{id}/automations` | Machine | list a bot's saved automations on this machine | - |
+| `PUT /bots/{id}/automations` | Machine | update a bot's saved automations on this machine | store raw secret strings |
+| `GET /bots/{id}/guard` | Machine | list a bot's Safety Guard rules on this machine | - |
+| `PUT /bots/{id}/guard` | Machine | update a bot's Safety Guard rules on this machine | override hardcoded high-risk guards |
+| `GET /bots/{id}/questions` | Machine | list open and resolved Needs You questions for a bot | - |
+| `POST /bots/{id}/questions/{qid}/respond` | Machine | answer an open Needs You question for a bot | answer a question that does not exist |
+| `POST /bots/{id}/questions/{qid}/dismiss` | Machine | dismiss an open Needs You question for a bot | - |
+| `GET /bots/attention` | Machine | read the combined Needs You inbox (questions, approvals, check-in items, routine warnings) | read private chats or secrets |
+| `GET /bots/groups` | Machine | list multi-bot collaboration groups on this machine | - |
+| `POST /bots/groups` | Machine | create or update a multi-bot collaboration group | reference invalid bot IDs |
+| `DELETE /bots/groups/{group_id}` | Machine | delete a multi-bot collaboration group | delete the member bots |
+| `POST /bots/{id}/duplicate` | Machine | clone a bot's configuration and soul into a new bot | copy secret values or private chats |
+| `GET /bots/{id}/preferences` | Machine | read per-actor roster preferences for a bot | - |
+| `POST /bots/{id}/preferences` | Machine | update per-actor roster preferences (pin, hide, mute) for a bot | alter bot permissions or secrets |
+| `POST /bots/{id}/reset` | Machine | snapshot and reset a bot's memory on this machine | delete the bot or erase memory undo snapshots |
+| `GET /bots/{id}/delegation` | Machine | read a bot's allowed peer-bot delegation list | - |
+| `PUT /bots/{id}/delegation` | Machine | update a bot's peer-bot delegation allowlist | delegate to itself or bypass 3-hop handoff limits |
+| `POST /bots/test-connection` | Machine | run an SSRF-checked connection test against a remote AG-UI endpoint | reach blocked loopback/private hosts or read back secrets |
+| `POST /bots/{id}/stop-handoff` | Machine | cancel an active scratch handoff session for a bot | stop unrelated chats |
+| `GET /routines` | Machine | list scheduled routines, goals, and merged status bands | - |
+| `POST /routines` | Machine | create a repeating routine on this machine | schedule below the 15-minute cadence floor or exceed the per-user cap |
+| `POST /routines/read` | Machine | parse a natural-language schedule sentence into a draft routine | execute a routine directly |
+| `DELETE /routines/{id}` | Machine | delete a scheduled routine | delete past chats created by the routine |
+| `POST /routines/{id}/pause` | Machine | pause a scheduled routine | - |
+| `POST /routines/{id}/resume` | Machine | resume a paused routine and clear failure counters | exceed the per-user enabled routine cap |
+| `POST /routines/{id}/run` | Machine | trigger a routine run immediately on this machine | bypass bot active checks |
+| `GET /routines/{id}/runs` | Machine | list execution history records for a routine | - |
+| `GET /goals` | Machine | list outcome goals across bots on this machine | - |
+| `POST /goals` | Machine | create a goal for a bot on this machine | mix conflicting ends_when_met and recurring flags |
+| `POST /goals/{id}/pause` | Machine | pause an active goal | - |
+| `POST /goals/{id}/resume` | Machine | resume a paused goal | - |
+| `POST /goals/{id}/complete` | Machine | mark a goal completed and pause single-goal linked routines | disable routines linked to other active goals |
+| `POST /goals/{id}/progress` | Machine | append a progress note to a goal | - |
+| `POST /goals/{id}/triggers` | Machine | attach an event trigger specification to a goal | bypass webhook ACLs |
+| `GET /check-ins` | Machine | list proactive check-in schedules on this machine | - |
+| `POST /check-ins` | Machine | create a proactive check-in schedule for a bot | bypass read-only Look Around constraints |
+| `GET /check-in-items` | Machine | list surfaced proactive check-in findings | - |
+| `POST /check-in-items/{id}/dismiss` | Machine | dismiss a proactive check-in finding | - |
+| `POST /check-in-items/{id}/feedback` | Machine | record usefulness feedback on a proactive check-in finding | - |
+| `GET /bots/{id}/check-in-note` | Machine | read a bot's learned check-in note (`CHECKIN_LEARNED.md`) | - |
+| `PUT /bots/{id}/check-in-note` | Machine | update a bot's learned check-in note | modify `SOUL.md` or secrets |
+| `GET /chief-of-staff` | Machine | read Personal Chief of Staff configuration and active status | - |
+| `POST /chief-of-staff/set-up` | Machine | initialize Personal Chief of Staff coverage and cadence | exceed the per-sweep bot cap |
+| `PUT /chief-of-staff/instructions` | Machine | update versioned Chief of Staff instructions | - |
+| `POST /chief-of-staff/instructions/reset` | Machine | restore default Chief of Staff instructions | - |
+| `GET /chief-of-staff/closed-items` | Machine | list archived Chief of Staff closed items | - |
+| `POST /chief-of-staff/sweep` | Machine | run a bounded Chief of Staff coordination sweep | sweep more than the configured max bots per pass |
+| `GET /memories` | Machine | list structured personal and bot-scoped memory records | read memories belonging to another actor |
+| `POST /memories` | Machine | add a structured memory fact on this machine | bypass deduplication |
+| `POST /memories/batch-decide` | Machine | confirm, pause, or decline pending memory review items | bypass review states on unreferenced records |
+| `PATCH /memories/{id}` | Machine | edit a memory fact's content or review state | - |
+| `DELETE /memories/{id}` | Machine | delete a structured memory record | - |
+| `GET /memory-sources` | Machine | list configured connected-app memory sources | read connector credentials |
+| `POST /memory-sources` | Machine | register a connected-app memory source | read raw secrets |
+| `DELETE /memory-sources/{id}` | Machine | remove a connected-app memory source | delete already-confirmed memories |
+| `GET /memory-imports/prompt` | Machine | fetch the standardized cross-assistant memory extraction prompt | mutate state |
+| `POST /memory-imports` | Machine | preview or import bullet-point facts into structured memory | duplicate existing normalized facts |
+| `GET /approvals` | Machine | list pending policy approval cards on this machine | - |
+| `POST /approvals` | Machine | create a pending approval card for a bot action | auto-approve the action |
+| `POST /approvals/{id}/decide` | Machine | approve, deny, or mark a pending approval card did-it-myself | decide an approval ID that does not exist |
+| `GET /approval-preferences` | Machine | read approval preferences (such as Extra Vigilant mode) | - |
+| `PATCH /approval-preferences` | Machine | update approval preferences on this machine | disable hardcoded Safety Guard protections |
+| `PUT /approval-preferences` | Machine | replace approval preferences on this machine | disable hardcoded Safety Guard protections |
+| `GET /conversation-grants` | Machine | list active conversation-scoped tool grants | - |
+| `DELETE /conversation-grants/{id}` | Machine | revoke a conversation-scoped tool grant | - |
+| `GET /boundaries` | Machine | list Cedar-style action boundary rules on this machine | - |
+| `PUT /boundaries` | Machine | validate and save Cedar-style action boundary rules | save invalid boundary actions (fail-closed) |
+| `POST /boundaries/translate` | Machine | translate a plain-English boundary description into a draft rule | activate the rule without saving |
+| `POST /boundaries/replay` | Machine | replay a candidate boundary rule against historical audit events | mutate audit logs or active boundaries |
+| `POST /what-if/check` | Machine | simulate layered policy evaluation for a hypothetical action | execute the simulated tool |
+| `GET /what-if/explanations/{id}` | Machine | read a plain-language explanation of one recorded audit event | modify audit history |
+| `GET /audit-events` | Machine | query immutable policy and bot audit events | delete or alter audit events |
+| `GET /audit-events/export` | Machine | export filtered audit events as formula-safe CSV (self-audited) | export more than 5,000 rows or inject spreadsheet formulas |
+| `GET /artifacts` | Machine | list typed versioned artifacts on this machine | - |
+| `POST /artifacts` | Machine | create a strict typed artifact (document, slides, dashboard, sheet, diagram, page) | bypass schema validation |
+| `GET /artifacts/{id}` | Machine | fetch a typed artifact and its current content | - |
+| `PATCH /artifacts/{id}` | Machine | update artifact metadata (such as title) | bypass version history on content |
+| `DELETE /artifacts/{id}` | Machine | delete an artifact on this machine | delete unrelated files on disk |
+| `PUT /artifacts/{id}/content` | Machine | replace an artifact's content with `if_version` optimistic locking | overwrite a newer version (409) or invalid schema |
+| `POST /artifacts/{id}/edits` | Machine | apply atomic exact text edits to an artifact with `if_version` locking | apply ambiguous edits or stale versions |
+| `POST /artifacts/{id}/patches` | Machine | apply atomic RFC 6902 JSON Patch operations with `if_version` locking | apply stale versions or invalid schemas |
+| `GET /artifacts/{id}/versions` | Machine | list version metadata snapshots for an artifact | - |
+| `POST /artifacts/{id}/versions/{v}/restore` | Machine | restore an artifact to a prior version snapshot | erase version history |
+| `POST /artifacts/{id}/comment-threads` | Machine | add a comment thread to an artifact | - |
+| `PUT /artifacts/{id}/sharing` | Machine | update an artifact's visibility and sharing state | read secrets |
+| `GET /artifacts/{id}/export` | Machine | export a typed artifact (including OOXML ZIP archives) | read arbitrary files outside the artifact store |
+| `GET /recordings` | Machine | list sanitized Teach-a-Bot demonstration recordings | read redacted passwords or tokens |
+| `POST /recordings` | Machine | store a Teach-a-Bot recording after sensitive-field sanitization | persist raw secrets or passwords |
+| `GET /learning/settings` | Machine | read local Automatic Learning settings | - |
+| `PATCH /learning/settings` | Machine | update local Automatic Learning settings | bypass cadence clamping |
+| `GET /learning/proposals` | Machine | list Automatic Learning improvement proposals | - |
+| `POST /learning/proposals` | Machine | create a pending Automatic Learning improvement proposal | auto-apply changes without approval |
+| `POST /learning/proposals/{id}/approve` | Machine | approve a pending Automatic Learning proposal | - |
+| `POST /learning/proposals/{id}/reject` | Machine | reject a pending Automatic Learning proposal | - |
+| `POST /learning/runs` | Machine | record or trigger a local Automatic Learning run | - |
+| `POST /sessions/route` | Machine | deterministically route a prompt by `@handle` or unique connected-App holder across active visible bots | enumerate hidden or deleted bots |
+| `GET /search` | Machine | search active visible bots and synced conversations executing here by title or message content | see private chats (filtered out for peers) or match sessions solely by bot name |
 | `GET /skills` | Machine | list discovered `SKILL.md` skills across Apps on this machine | - |
 | `POST /skills/toggle` | Machine | enable or disable a skill on this machine | - |
 | `GET /github/issues` | Machine | list GitHub issues via `gh` CLI for a repository on this machine | mutate issues |
@@ -158,9 +255,9 @@ chat on it through `POST /sessions`. Installing a harness plugin is therefore
 also a choice about what this computer will run for every device of the
 account.
 
-### Chat tier (24)
+### Chat tier (28)
 
-All 23 require a machine, and a chat that is synced and executing here. What they share: none of them
+All 28 require a machine, and a chat that is synced and executing here. What they share: none of them
 can touch a private chat or point a chat at a folder this machine has not registered as a project.
 
 | route | tier | what a peer can do | what it cannot |
@@ -188,6 +285,10 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `POST /sessions/{id}/wake` | Chat | wake an idle-sleeping synced chat on this machine | wake a private chat (404) |
 | `GET /sessions/{id}/recovery` | Chat | run recovery preflight on a synced chat's native session file | inspect a private chat (404) |
 | `GET /sessions/{id}/history` | Chat | read bounded transcript history and pending decisions for a synced chat running here | read a private chat (404) |
+| `PATCH /sessions/{id}/bot` | Chat | move an idle 1:1 synced chat to another active bot, migrating only chat-bound routines and auditing `conversation.bot_changed` | move a private chat (404), a streaming chat (409), a multi-bot group chat (409), or migrate goals/check-ins off the original bot |
+| `POST /sessions/{id}/carry-on` | Chat | resume or continue a synced chat after an approval or app connection finishes | touch a private chat (404) |
+| `POST /sessions/{id}/members` | Chat | add an active non-deleted participant bot to a synced group conversation | touch a private chat (404) or add a deleted bot (409) |
+| `DELETE /sessions/{id}/members/{bot_id}` | Chat | remove a participant bot from a synced group conversation | touch a private chat (404) |
 | `POST /decisions/{id}/answer` | Chat | answer any pending approval or question in the chat: allow, deny, or an "always allow" that stores a tool grant for the chat | answer a decision belonging to a private chat (404), or forge a decision id that is not pending here |
 
 ### Read tier (1)
@@ -285,7 +386,7 @@ So a prompt that appears to be the user's approval may be an approval by any dev
 and a chat may run with approvals off before the user ever sees it. A future contributor deciding
 what is safe to forward should assume a peer can do all of the above; the allowlist keeps them from
 the rest of the daemon's API (`api_routes` plus the Global plugin sync routes,
-of which these 128 method and path pairs are peer rows), not from driving a
+of which these 230 method and path pairs are peer rows), not from driving a
 chat.
 
 ## What actually protects the user in Cloud mode
@@ -332,7 +433,7 @@ refused on every path, route and note alike, is touching a private chat.
 
 - Reading private chats or listing all chats (`GET /sessions`, `GET /sessions/{id}`,
   `GET /sessions/{id}/events`), and `POST /sessions/{id}/sync`.
-- Browser routes (`/browser/*`), daemon lifecycle routes (`/daemon/*`), `/openapi.json`, internal MCP tool routes (`/sessions/{id}/plugins/{tools,call}`, `/sessions/{id}/agents/{tools,call}`, `/sessions/{id}/bots/{tools,call}`), deleting a machine (`DELETE /machines/{id}`), and every Cloud route (`/cloud/...`, including `/cloud/trust`).
+- Browser routes (`/browser/*`), daemon lifecycle routes (`/daemon/*`), `/openapi.json`, internal MCP tool routes (`/sessions/{id}/plugins/{tools,call}`, `/sessions/{id}/agents/{tools,call}`, `/sessions/{id}/bots/{tools,call}`), local secret/vault/callback/webhook/import routes (`/bots/secrets*`, `/vault/*`, `/bots/{id}/callback-token`, `/bots/callbacks/{id}`, `/bots/{id}/webhooks/*`, `/assistant-imports`), deleting a machine (`DELETE /machines/{id}`), and every Cloud route (`/cloud/...`, including `/cloud/trust`).
 
 ## Unverified on this page
 

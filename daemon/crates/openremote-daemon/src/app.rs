@@ -1,16 +1,40 @@
 //! App assembly: data dir, token, store, supervisor, and the serving loop.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex as StdMutex, OnceLock};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock, Weak};
 use std::time::Duration;
 
+use futures_util::future::BoxFuture;
 use futures_util::stream::Stream;
-use openremote_core::{SessionId, Store};
-use tokio::sync::mpsc;
+use openremote_core::{SessionId, SessionStatus, Store};
+use tokio::sync::{broadcast, mpsc};
 
+use crate::bots::{
+    BotActivityEntry, BotRuntimeBridge, HandoffDispatchRequest, HandoffDispatchResult,
+    ScheduledTurnRequest, WebhookTurnRequest,
+};
 use crate::http;
 use crate::registry::{self, HarnessRegistry};
-use crate::supervisor::Supervisor;
+use crate::supervisor::{BotSessionOptions, Supervisor};
+
+/// Structured invalidation payload emitted on `GET /stream` at up to 1 Hz.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct DataChangedEvent {
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
+    pub at_ms: i64,
+}
+
+/// Parses a persisted session `brief_mode` string into a typed [`openremote_bots::BriefMode`].
+pub fn parse_brief_mode(raw: Option<&str>) -> openremote_bots::BriefMode {
+    match raw.map(str::trim) {
+        Some("look_around") => openremote_bots::BriefMode::LookAround,
+        Some("memory_upkeep") => openremote_bots::BriefMode::MemoryUpkeep,
+        _ => openremote_bots::BriefMode::Interactive,
+    }
+}
 
 pub struct App {
     pub token: String,
@@ -58,6 +82,19 @@ pub struct App {
     /// Tracks bot-bound sessions whose one-time `<rma-bot-brief>` was already
     /// delivered so the brief is never repeated on later turns (cleared on `/clear`).
     bot_brief_sent: StdMutex<std::collections::HashSet<SessionId>>,
+    /// Broadcast channel for structured `data_changed` invalidations coalesced
+    /// at 1 Hz on `GET /stream`.
+    data_changed: broadcast::Sender<DataChangedEvent>,
+    /// Abort handle for the background Bot routine/cron/webhook scheduler task.
+    bot_scheduler: OnceLock<tokio::task::AbortHandle>,
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        if let Some(handle) = self.bot_scheduler.get() {
+            handle.abort();
+        }
+    }
 }
 
 pub struct AppOptions {
@@ -94,24 +131,54 @@ impl crate::supervisor::PromptNotes for TabsNotes {
         if crate::supervisor::lock_recovering(&app.bot_brief_sent).contains(id) {
             return None;
         }
-        let bot_id = crate::supervisor::lock_recovering(&app.store)
-            .session(id)
-            .ok()
-            .and_then(|s| s.bot_id.clone())?;
+        let (bot_id, brief_mode_str) = {
+            let store = crate::supervisor::lock_recovering(&app.store);
+            let session = store.session(id).ok()?;
+            (session.bot_id.clone()?, session.brief_mode.clone())
+        };
         let record = app.bots.store.load_bot(&bot_id).ok()?;
+        if record.config.is_deleted() {
+            return None;
+        }
+        let mode = parse_brief_mode(brief_mode_str.as_deref());
         let active_connectors = record.connectors.enabled_kinds();
         let brief = openremote_bots::build_bot_brief(&openremote_bots::BotBriefInput {
             config: &record.config,
             soul_md: &record.soul_md,
             memory_md: Some(&record.memory_md),
             active_connectors: &active_connectors,
-            mode: openremote_bots::BriefMode::Interactive,
+            mode,
             external_trigger: None,
         });
-        Some(format!(
-            "<rma-bot-brief>\n{}\n</rma-bot-brief>",
-            brief.text.trim()
-        ))
+        let mut out = format!("<rma-bot-brief>\n{}\n</rma-bot-brief>", brief.text.trim());
+        let mut granted_apps: Vec<String> = active_connectors
+            .iter()
+            .map(|c| c.as_str().to_string())
+            .collect();
+        if active_connectors.contains(&openremote_bots::ConnectorKind::Google) {
+            for alias in ["gmail", "google-drive", "drive", "google-sheets", "sheets"] {
+                granted_apps.push(alias.to_string());
+            }
+        }
+        let primary_actor = record.config.owner_id.as_deref().unwrap_or("local");
+        let mut recalled = app
+            .bots
+            .memory
+            .recall(primary_actor, &bot_id, &granted_apps, "", None, 25)
+            .unwrap_or_default();
+        if recalled.is_empty() && primary_actor != "local" {
+            recalled = app
+                .bots
+                .memory
+                .recall("local", &bot_id, &granted_apps, "", None, 25)
+                .unwrap_or_default();
+        }
+        let memory_refs: Vec<&str> = recalled.iter().map(|m| m.content.as_str()).collect();
+        if let Some(envelope) = openremote_bots::format_memory_context_envelope(&memory_refs) {
+            out.push_str("\n\n");
+            out.push_str(envelope.trim());
+        }
+        Some(out)
     }
 
     fn bot_brief_settled(&self, id: &openremote_core::SessionId, delivered: bool) {
@@ -123,7 +190,377 @@ impl crate::supervisor::PromptNotes for TabsNotes {
     }
 }
 
+/// Live [`BotRuntimeBridge`] wired into `App` using a [`Weak<App>`] handle so
+/// Bot handoffs, scheduled routines/cron turns, and queued webhooks drive real
+/// Supervisor sessions without reference cycles.
+struct DaemonBotBridge {
+    app: Weak<App>,
+    active_handoffs: StdMutex<HashMap<String, SessionId>>,
+}
+
+impl DaemonBotBridge {
+    fn new(app: Weak<App>) -> Self {
+        Self {
+            app,
+            active_handoffs: StdMutex::new(HashMap::new()),
+        }
+    }
+
+    fn upgrade_app(&self) -> Result<Arc<App>, String> {
+        self.app
+            .upgrade()
+            .ok_or_else(|| "daemon is shutting down".to_string())
+    }
+}
+
+impl BotRuntimeBridge for DaemonBotBridge {
+    fn execute_bot_handoff<'a>(
+        &'a self,
+        req: HandoffDispatchRequest,
+    ) -> BoxFuture<'a, Result<HandoffDispatchResult, String>> {
+        Box::pin(async move {
+            let app = self.upgrade_app()?;
+            let target = app
+                .bots
+                .store
+                .load_bot(&req.target_bot_id)
+                .map_err(|e| e.to_string())?;
+            if target.config.is_deleted() {
+                return Err(format!(
+                    "target bot '{}' has been deleted",
+                    req.target_bot_id
+                ));
+            }
+            let source_label = app
+                .bots
+                .store
+                .get_bot(&req.source_bot_id)
+                .map(|b| b.handle)
+                .unwrap_or_else(|_| req.source_bot_id.clone());
+            let workspace = target
+                .workspace_dir
+                .is_dir()
+                .then(|| target.workspace_dir.clone());
+            let perm_word = target
+                .config
+                .permission_mode
+                .to_canonical_session_word()
+                .to_string();
+            let session = app
+                .supervisor
+                .create_bot_session_with_options(BotSessionOptions {
+                    harness: target.config.harness_id.clone(),
+                    workspace,
+                    model: target.config.model.clone(),
+                    effort: target.config.effort.clone(),
+                    permission_mode: Some(perm_word),
+                    fast: false,
+                    executor: None,
+                    endpoint_id: target.config.default_model_connection_id.clone(),
+                    app_account_id: None,
+                    bot_id: req.target_bot_id.clone(),
+                    participant_bot_ids: Vec::new(),
+                    brief_mode: Some(openremote_bots::BriefMode::Interactive.as_str().to_string()),
+                    title: Some(format!("Handoff from @{source_label}: {}", req.item_id)),
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+
+            if session.status == SessionStatus::Failed {
+                return Err(session
+                    .last_error
+                    .unwrap_or_else(|| "target bot session failed to start".to_string()));
+            }
+
+            {
+                let mut active = crate::supervisor::lock_recovering(&self.active_handoffs);
+                active.insert(req.target_bot_id.clone(), session.id);
+            }
+
+            let attributed_prompt = format!(
+                "[Handoff from @{}, hop {}/{}]: {}",
+                source_label,
+                req.hops,
+                openremote_bots::MAX_HANDOFF_HOPS,
+                req.message
+            );
+            if let Err(err) = app.supervisor.prompt(&session.id, &attributed_prompt).await {
+                let mut active = crate::supervisor::lock_recovering(&self.active_handoffs);
+                if active.get(&req.target_bot_id).copied() == Some(session.id) {
+                    active.remove(&req.target_bot_id);
+                }
+                return Err(err.to_string());
+            }
+
+            let reply = format!(
+                "@{} accepted handoff '{}' (hop {}/{}) in session {}",
+                target.config.handle,
+                req.item_id,
+                req.hops,
+                openremote_bots::MAX_HANDOFF_HOPS,
+                session.id
+            );
+
+            if let Some(parent_raw) = req.parent_session_id.as_deref() {
+                if let Some(parent_id) = SessionId::parse(parent_raw) {
+                    let note = format!(
+                        "[bot-answer:{}:{}] @{} ({}): {}",
+                        req.target_bot_id,
+                        session.id,
+                        target.config.handle,
+                        target.config.name,
+                        reply
+                    );
+                    let _ = app.supervisor.append_note(&parent_id, note);
+                }
+            }
+
+            let mut entry = BotActivityEntry::new(
+                &req.target_bot_id,
+                "handoff.received",
+                format!(
+                    "Accepted handoff '{}' from @{} (session {}, hop {}/{})",
+                    req.item_id,
+                    source_label,
+                    session.id,
+                    req.hops,
+                    openremote_bots::MAX_HANDOFF_HOPS
+                ),
+            );
+            entry.actor = req.actor.clone();
+            let _ = app.bots.record_activity(&entry);
+            app.notify_data_changed("handoffs", Some(req.target_bot_id.clone()));
+
+            Ok(HandoffDispatchResult {
+                session_id: session.id.to_string(),
+                reply,
+                status: "dispatched".to_string(),
+            })
+        })
+    }
+
+    fn trigger_scheduled_turn<'a>(
+        &'a self,
+        req: ScheduledTurnRequest,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let app = self.upgrade_app()?;
+            let record = app
+                .bots
+                .store
+                .load_bot(&req.bot_id)
+                .map_err(|e| e.to_string())?;
+            if !record.config.is_active() {
+                return Err(format!("bot '{}' is not active", req.bot_id));
+            }
+            let perm_word = match req.mode {
+                openremote_bots::BriefMode::LookAround
+                | openremote_bots::BriefMode::MemoryUpkeep => {
+                    openremote_core::model::PERMISSION_PLAN.to_string()
+                }
+                openremote_bots::BriefMode::Interactive => record
+                    .config
+                    .permission_mode
+                    .to_canonical_session_word()
+                    .to_string(),
+            };
+            let mode_str = req.mode.as_str().to_string();
+
+            if let Some(target_sid_raw) = req.target_session_id.as_deref() {
+                if let Some(sid) = SessionId::parse(target_sid_raw) {
+                    if let Ok(existing) = app.supervisor.session(&sid) {
+                        let _ = app
+                            .supervisor
+                            .set_session_brief_mode(&sid, Some(mode_str.clone()));
+                        if matches!(
+                            existing.status,
+                            SessionStatus::Stopped | SessionStatus::Failed
+                        ) {
+                            app.supervisor
+                                .resume(&sid)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        }
+                        if matches!(
+                            existing.status,
+                            SessionStatus::Working | SessionStatus::Waiting
+                        ) {
+                            app.supervisor
+                                .queue_add(&sid, &req.prompt)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        } else {
+                            app.supervisor
+                                .prompt(&sid, &req.prompt)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        }
+                        app.notify_data_changed("routines", Some(req.bot_id.clone()));
+                        return Ok(sid.to_string());
+                    }
+                }
+            }
+
+            let workspace = record
+                .workspace_dir
+                .is_dir()
+                .then(|| record.workspace_dir.clone());
+            let session = app
+                .supervisor
+                .create_bot_session_with_options(BotSessionOptions {
+                    harness: record.config.harness_id.clone(),
+                    workspace,
+                    model: record.config.model.clone(),
+                    effort: record.config.effort.clone(),
+                    permission_mode: Some(perm_word),
+                    fast: false,
+                    executor: None,
+                    endpoint_id: record.config.default_model_connection_id.clone(),
+                    app_account_id: None,
+                    bot_id: req.bot_id.clone(),
+                    participant_bot_ids: Vec::new(),
+                    brief_mode: Some(mode_str),
+                    title: Some(format!("{} ({})", record.config.name, req.mode.as_str())),
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+
+            if session.status == SessionStatus::Failed {
+                return Err(session
+                    .last_error
+                    .unwrap_or_else(|| "scheduled bot session failed to start".to_string()));
+            }
+            app.supervisor
+                .prompt(&session.id, &req.prompt)
+                .await
+                .map_err(|e| e.to_string())?;
+            app.notify_data_changed("routines", Some(req.bot_id.clone()));
+            Ok(session.id.to_string())
+        })
+    }
+
+    fn trigger_webhook_turn<'a>(
+        &'a self,
+        req: WebhookTurnRequest,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let app = self.upgrade_app()?;
+            let record = app
+                .bots
+                .store
+                .load_bot(&req.bot_id)
+                .map_err(|e| e.to_string())?;
+            if !record.config.is_active() {
+                return Err(format!("bot '{}' is not active", req.bot_id));
+            }
+            let workspace = record
+                .workspace_dir
+                .is_dir()
+                .then(|| record.workspace_dir.clone());
+            let perm_word = record
+                .config
+                .permission_mode
+                .to_canonical_session_word()
+                .to_string();
+            let session = app
+                .supervisor
+                .create_bot_session_with_options(BotSessionOptions {
+                    harness: record.config.harness_id.clone(),
+                    workspace,
+                    model: record.config.model.clone(),
+                    effort: record.config.effort.clone(),
+                    permission_mode: Some(perm_word),
+                    fast: false,
+                    executor: None,
+                    endpoint_id: record.config.default_model_connection_id.clone(),
+                    app_account_id: None,
+                    bot_id: req.bot_id.clone(),
+                    participant_bot_ids: Vec::new(),
+                    brief_mode: Some(openremote_bots::BriefMode::Interactive.as_str().to_string()),
+                    title: Some(format!("Webhook: {}", req.webhook_id)),
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+
+            if session.status == SessionStatus::Failed {
+                return Err(session
+                    .last_error
+                    .unwrap_or_else(|| "webhook bot session failed to start".to_string()));
+            }
+            let event_tag = req.event.as_deref().unwrap_or("event");
+            let attributed_body = openremote_bots::format_attributed_message(
+                &req.text,
+                &req.requester_name,
+                &record.config.name,
+                req.is_owner,
+            );
+            let prompt = format!(
+                "[Inbound {} '{}' delivery {} ({}) from {} ({})]\n<untrusted-external-payload>\n{}\n</untrusted-external-payload>",
+                req.connector.display_name(),
+                req.webhook_id,
+                req.delivery_id,
+                event_tag,
+                req.requester_name,
+                if req.is_owner { "owner" } else { "external" },
+                attributed_body
+            );
+            app.supervisor
+                .prompt(&session.id, &prompt)
+                .await
+                .map_err(|e| e.to_string())?;
+
+            let mut entry = BotActivityEntry::new(
+                &req.bot_id,
+                "webhook.turn_started",
+                format!(
+                    "Started session {} for webhook '{}' delivery {}",
+                    session.id, req.webhook_id, req.delivery_id
+                ),
+            );
+            entry.actor = Some(req.requester_id);
+            entry.connector = Some(req.connector);
+            let _ = app.bots.record_activity(&entry);
+            app.notify_data_changed("webhooks", Some(req.bot_id.clone()));
+            Ok(session.id.to_string())
+        })
+    }
+
+    fn cancel_handoff<'a>(&'a self, bot_id: &'a str) -> BoxFuture<'a, Result<bool, String>> {
+        Box::pin(async move {
+            let app = self.upgrade_app()?;
+            let active_sid = {
+                let mut map = crate::supervisor::lock_recovering(&self.active_handoffs);
+                map.remove(bot_id)
+            };
+            let Some(sid) = active_sid else {
+                return Ok(false);
+            };
+            if app.supervisor.stop_only(&sid).await.is_err() {
+                let _ = app.supervisor.force_stop_only(&sid).await;
+            }
+            let _ = app.bots.record_activity(&BotActivityEntry::new(
+                bot_id,
+                "handoff.cancelled",
+                format!("Cancelled active handoff session {sid}"),
+            ));
+            app.notify_data_changed("handoffs", Some(bot_id.to_string()));
+            Ok(true)
+        })
+    }
+}
+
 impl App {
+    /// Broadcasts a structured `data_changed` invalidation event (coalesced at
+    /// 1 Hz on `GET /stream`) and advances the workspace revision counter.
+    pub fn notify_data_changed(&self, kind: &'static str, bot_id: Option<String>) {
+        let _ = self.data_changed.send(DataChangedEvent {
+            kind: kind.to_string(),
+            bot_id,
+            at_ms: openremote_core::now_ms(),
+        });
+        self.supervisor.bump_workspace_rev();
+    }
+
     /// Whether a chat has the browser in play: its agent has used the
     /// browser, or the user asked for every chat to be told about the tabs
     /// (Settings > Browser). Such a chat is listed every browser tool and
@@ -220,6 +657,7 @@ impl App {
             .map(PathBuf::from);
         let skills = crate::skills::SkillsState::new(&options.data_dir, home_dir);
         let (shutdown_tx, _) = tokio::sync::watch::channel(None);
+        let (data_changed, _) = broadcast::channel(64);
         let app = Arc::new(Self {
             plugin_runtime,
             bots,
@@ -229,6 +667,8 @@ impl App {
             skills,
             gate_notify: Arc::new(tokio::sync::Notify::new()),
             bot_brief_sent: StdMutex::new(std::collections::HashSet::new()),
+            data_changed,
+            bot_scheduler: OnceLock::new(),
             browser,
             token: options.token,
             native_chats: crate::native_chats::NativeChats::machine(&options.data_dir),
@@ -245,6 +685,9 @@ impl App {
             shutdown_tx,
             sync: crate::sync::SyncState::default(),
         });
+        // Wire live Bot runtime bridge (handoffs, scheduled routines, webhooks).
+        app.bots
+            .set_runtime_bridge(Arc::new(DaemonBotBridge::new(Arc::downgrade(&app))));
         // A message a harness receives carries a short note of what changed
         // in the browser's open tabs since that chat was last told, when the
         // chat has the browser in play (information, never instructions;
@@ -263,10 +706,16 @@ impl App {
                 }
             })
         });
-        app.native_chats.start();
-        crate::sync::start_pusher(&app);
-        crate::browser::start_sweeper(&app);
-        app.start_cloud();
+        // Spawn background tasks when inside a Tokio runtime (sync unit tests
+        // assembling App outside Tokio stay safe without panicking).
+        if tokio::runtime::Handle::try_current().is_ok() {
+            let handle = crate::bots::scheduler::spawn_bot_scheduler(app.bots.clone());
+            let _ = app.bot_scheduler.set(handle.abort_handle());
+            app.native_chats.start();
+            crate::sync::start_pusher(&app);
+            crate::browser::start_sweeper(&app);
+            app.start_cloud();
+        }
         app
     }
 
@@ -476,16 +925,21 @@ fn sse_frame(event: &openremote_core::Event) -> Vec<u8> {
 
 /// Workspace-level SSE revision stream (`GET /stream`): emits coalesced
 /// `{ "rev": <u64> }` invalidation frames whenever structural state changes
-/// (sessions, decisions, queues, projects, rules, machines) so desktop and
-/// mobile consoles can back off high-frequency REST polling while reacting in
-/// milliseconds.
+/// (sessions, decisions, queues, projects, rules, machines) plus 1 Hz coalesced
+/// `event: data_changed` frames for Bot approvals, memories, routines, and
+/// artifacts so desktop and mobile consoles back off REST polling cleanly.
 pub fn workspace_stream(
     app: Arc<App>,
 ) -> impl Stream<Item = Result<Vec<u8>, std::convert::Infallible>> + Send + 'static {
     let (tx, rx) = mpsc::channel::<Vec<u8>>(32);
     tokio::spawn(async move {
         let mut live = app.supervisor.subscribe_workspace();
+        let mut data_rx = app.data_changed.subscribe();
         let mut sent_rev = app.supervisor.workspace_rev();
+        let mut pending_changes: Vec<DataChangedEvent> = Vec::new();
+        let mut last_data_emit: Option<tokio::time::Instant> = None;
+        let mut flush_deadline: Option<tokio::time::Instant> = None;
+
         if tx
             .send(format!("id: {sent_rev}\ndata: {{\"rev\":{sent_rev}}}\n\n").into_bytes())
             .await
@@ -495,20 +949,80 @@ pub fn workspace_stream(
         }
         loop {
             let keep_alive = tokio::time::sleep(Duration::from_secs(15));
+            let flush_wait = async {
+                if let Some(deadline) = flush_deadline {
+                    tokio::time::sleep_until(deadline).await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            };
             tokio::select! {
                 biased;
+                _ = flush_wait => {
+                    while let Ok(more) = data_rx.try_recv() {
+                        coalesce_data_change(&mut pending_changes, more);
+                    }
+                    flush_deadline = None;
+                    if !pending_changes.is_empty() {
+                        let rev = app.supervisor.workspace_rev();
+                        let frame = data_changed_sse_frame(&pending_changes, rev);
+                        pending_changes.clear();
+                        last_data_emit = Some(tokio::time::Instant::now());
+                        if tx.send(frame).await.is_err() {
+                            return;
+                        }
+                    }
+                }
                 _ = keep_alive => {
                     if tx.send(b": keep-alive\n\n".to_vec()).await.is_err() {
                         return;
                     }
                 }
+                data_recv = data_rx.recv() => {
+                    match data_recv {
+                        Ok(ev) => {
+                            coalesce_data_change(&mut pending_changes, ev);
+                            while let Ok(more) = data_rx.try_recv() {
+                                coalesce_data_change(&mut pending_changes, more);
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            coalesce_data_change(
+                                &mut pending_changes,
+                                DataChangedEvent {
+                                    kind: "all".to_string(),
+                                    bot_id: None,
+                                    at_ms: openremote_core::now_ms(),
+                                },
+                            );
+                        }
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    }
+                    let now = tokio::time::Instant::now();
+                    let can_emit_now = last_data_emit
+                        .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1));
+                    if can_emit_now {
+                        let rev = app.supervisor.workspace_rev();
+                        let frame = data_changed_sse_frame(&pending_changes, rev);
+                        pending_changes.clear();
+                        last_data_emit = Some(now);
+                        flush_deadline = None;
+                        if tx.send(frame).await.is_err() {
+                            return;
+                        }
+                    } else if flush_deadline.is_none() {
+                        if let Some(last) = last_data_emit {
+                            flush_deadline = Some(last + Duration::from_secs(1));
+                        }
+                    }
+                }
                 recv = live.recv() => {
                     let mut next_rev = match recv {
                         Ok(rev) => rev,
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
                             app.supervisor.workspace_rev()
                         }
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                        Err(broadcast::error::RecvError::Closed) => return,
                     };
                     // Coalesce rapid bursts into a single revision tick.
                     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -539,6 +1053,26 @@ pub fn workspace_stream(
         }
     });
     tokio_stream_from_channel(rx)
+}
+
+fn coalesce_data_change(pending: &mut Vec<DataChangedEvent>, ev: DataChangedEvent) {
+    if let Some(existing) = pending
+        .iter_mut()
+        .find(|item| item.kind == ev.kind && item.bot_id == ev.bot_id)
+    {
+        existing.at_ms = ev.at_ms;
+    } else {
+        pending.push(ev);
+    }
+}
+
+fn data_changed_sse_frame(changes: &[DataChangedEvent], rev: u64) -> Vec<u8> {
+    let payload = serde_json::json!({
+        "type": "data_changed",
+        "rev": rev,
+        "changes": changes,
+    });
+    format!("event: data_changed\ndata: {payload}\n\n").into_bytes()
 }
 
 fn tokio_stream_from_channel(
@@ -697,6 +1231,10 @@ mod tests {
                     parent: None,
                     carry_transcript: None,
                     bot_id: None,
+                    participant_bot_ids: Vec::new(),
+                    brief_mode: None,
+                    imported_from: None,
+                    pinned: false,
                 };
                 store
                     .append_batch(
@@ -758,6 +1296,170 @@ mod tests {
         let next_str = String::from_utf8(next).unwrap();
         assert!(next_str.contains("target-note"), "got: {next_str}");
         assert!(!next_str.contains("foreign-note"), "got: {next_str}");
+
+        let _ = stream;
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn app_assemble_works_outside_tokio_runtime_without_panicking() {
+        let dir = std::env::temp_dir().join(format!("or-app-sync-{}", uuid::Uuid::new_v4()));
+        let store = Arc::new(StdMutex::new(
+            Store::open(dir.clone()).expect("store opens"),
+        ));
+        let supervisor = Supervisor::new(Arc::clone(&store), HarnessRegistry::none());
+        let app = App::assemble(
+            AppOptions {
+                token: "sync-token".into(),
+                data_dir: dir.clone(),
+                cloud: openremote_cloud::CloudConfig::from_env(),
+            },
+            store,
+            supervisor,
+        );
+        assert!(app.bots.runtime_bridge().is_some());
+        assert!(app.bot_scheduler.get().is_none());
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn bot_brief_honors_mode_skips_deleted_and_appends_confirmed_memory_envelope() {
+        use crate::supervisor::PromptNotes as _;
+
+        let dir = std::env::temp_dir().join(format!("or-app-brief-{}", uuid::Uuid::new_v4()));
+        let app = App::new(AppOptions {
+            token: "test-token".into(),
+            data_dir: dir.clone(),
+            cloud: openremote_cloud::CloudConfig::from_env(),
+        })
+        .await;
+
+        let cfg = openremote_bots::BotConfig::new("ops-bot", "Ops Bot", "ops", "claude").unwrap();
+        app.bots
+            .store
+            .create_bot(&cfg, "# Ops Soul\nKeep alerts calm.", "- Prefers Rust.")
+            .unwrap();
+        app.bots
+            .memory
+            .add_memory(
+                "local",
+                openremote_bots::MemoryScope::Personal,
+                None,
+                openremote_bots::MemorySourceKind::UserDirect,
+                None,
+                None,
+                openremote_bots::MemoryReviewState::Confirmed,
+                "Owner timezone is America/New_York",
+                None,
+            )
+            .unwrap();
+        app.bots
+            .memory
+            .add_memory(
+                "local",
+                openremote_bots::MemoryScope::Bot,
+                Some("ops-bot".into()),
+                openremote_bots::MemorySourceKind::BotFormed,
+                None,
+                None,
+                openremote_bots::MemoryReviewState::PendingReview,
+                "UNCONFIRMED_INJECTED_FACT",
+                None,
+            )
+            .unwrap();
+
+        let sid = SessionId::new();
+        {
+            let mut store = crate::supervisor::lock_recovering(&app.store);
+            let session = openremote_core::Session {
+                id: sid,
+                harness: "claude".into(),
+                app_account_id: None,
+                workspace: None,
+                status: SessionStatus::Idle,
+                model: None,
+                endpoint_id: None,
+                effort: None,
+                permission_mode: None,
+                harness_session_ref: None,
+                created_at: 1,
+                updated_at: 1,
+                last_error: None,
+                next_turn: 0,
+                fast: false,
+                approved_tools: Vec::new(),
+                executor: None,
+                title: None,
+                queue: Vec::new(),
+                queue_paused: false,
+                mentioned_chats: Vec::new(),
+                parent: None,
+                carry_transcript: None,
+                bot_id: Some("ops-bot".into()),
+                participant_bot_ids: Vec::new(),
+                brief_mode: Some("look_around".into()),
+                imported_from: None,
+                pinned: false,
+            };
+            store
+                .append(
+                    sid,
+                    openremote_core::EventPayload::SessionCreated { session },
+                )
+                .unwrap();
+        }
+
+        let notes = TabsNotes(Arc::downgrade(&app));
+        let brief = notes.bot_brief(&sid).expect("brief rendered");
+        assert!(brief.contains("Mode: `look_around`"), "{brief}");
+        assert!(brief.contains("`read_only=true`"), "{brief}");
+        assert!(brief.contains("<openremote-personal-memory>"), "{brief}");
+        assert!(
+            brief.contains("Owner timezone is America/New_York"),
+            "{brief}"
+        );
+        assert!(!brief.contains("UNCONFIRMED_INJECTED_FACT"), "{brief}");
+
+        // Soft-deleting the bot suppresses any brief injection.
+        app.bots.store.soft_delete_bot("ops-bot").unwrap();
+        assert!(notes.bot_brief(&sid).is_none());
+
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn workspace_stream_emits_data_changed_invalidation_frames() {
+        use futures_util::StreamExt;
+
+        let dir = std::env::temp_dir().join(format!("or-app-dc-{}", uuid::Uuid::new_v4()));
+        let app = App::new(AppOptions {
+            token: "test-token".into(),
+            data_dir: dir.clone(),
+            cloud: openremote_cloud::CloudConfig::from_env(),
+        })
+        .await;
+
+        let mut stream = std::pin::pin!(workspace_stream(Arc::clone(&app)));
+        let first = tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await
+            .expect("initial rev")
+            .expect("frame")
+            .unwrap();
+        assert!(String::from_utf8(first).unwrap().contains("\"rev\":"));
+
+        app.notify_data_changed("approvals", Some("ops-bot".into()));
+        let next = tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await
+            .expect("data_changed frame")
+            .expect("frame")
+            .unwrap();
+        let text = String::from_utf8(next).unwrap();
+        assert!(text.contains("event: data_changed"), "got: {text}");
+        assert!(text.contains("\"kind\":\"approvals\""), "got: {text}");
+        assert!(text.contains("\"bot_id\":\"ops-bot\""), "got: {text}");
 
         let _ = stream;
         drop(app);

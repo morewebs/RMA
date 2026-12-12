@@ -5,6 +5,7 @@ import AutomationReview, { useRunReview } from './AutomationReview.jsx'
 import AutomationRule from './AutomationRule.jsx'
 import AutomationStarter from './AutomationStarter.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
+import RoutineBox from './RoutineBox.jsx'
 import { useConsole } from './state/console.jsx'
 import { RULE_EMPTY_NONE, machineNotice, ruleCountLine, ruleEmptyLine, searchRules } from './automation.js'
 import { onJobRequest, takeJobRequest } from './chat-to-job.js'
@@ -16,7 +17,11 @@ import { RULE_GONE, registerRuleRun, ruleCannotRun, ruleControl } from './rule-r
 import './devices.css'
 import './automations.css'
 
-const VIEWS = [{ id: 'rules', label: 'Rules' }, { id: 'activity', label: 'Run activity' }]
+const VIEWS = [
+  { id: 'rules', label: 'Rules' },
+  { id: 'routines', label: 'Bot Routines' },
+  { id: 'activity', label: 'Run activity' },
+]
 
 export default function AutomationsView({ onOpenChat, searchTarget = null }) {
   const {
@@ -263,6 +268,10 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
               )}
             </>
           )}
+        </section>
+
+        <section className="am-panel" id={`${workspaceId}-panel-routines`} role="tabpanel" aria-labelledby={`${workspaceId}-tab-routines`} hidden={view !== 'routines'}>
+          {view === 'routines' && <RoutineBox onOpenChat={onOpenChat} />}
         </section>
 
         <section className="am-panel" id={`${workspaceId}-panel-activity`} role="tabpanel" aria-labelledby={`${workspaceId}-tab-activity`} hidden={view !== 'activity'}>

@@ -9,12 +9,18 @@
 //!   `pull_request_review_comment`, `issues`, `check_run`, `workflow_run`)
 //! - Linear App webhook event payloads (`Issue`, `Comment`)
 
+use std::time::Duration;
+
 use openremote_bots::{
     AccessDecision, AccessRequest, BotAcl, ConnectorKind, DenyReason, format_attributed_message,
 };
+use openremote_cloud::https::Http;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
+
+use super::agui::{allowed_hosts_from_env, resolve_and_vet_target};
+use super::webhook::sign_timestamped;
 
 /// Errors raised while parsing or framing connector payloads.
 #[derive(Debug, Error, Eq, PartialEq)]
@@ -29,6 +35,8 @@ pub enum ConnectorError {
         connector: &'static str,
         reason: String,
     },
+    #[error("outbound connector delivery failed: {0}")]
+    Transport(String),
 }
 
 /// Platform-neutral inbound message extracted from a connector event.
@@ -83,6 +91,166 @@ pub trait ConnectorTransport: Send + Sync {
 
     /// Delivers a normalized outbound message (already attributed).
     fn send(&self, outbound: &NormalizedOutbound) -> Result<(), ConnectorError>;
+}
+
+const DEFAULT_WEBHOOK_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Concrete SSRF-checked outbound HTTP [`ConnectorTransport`] that delivers
+/// attributed connector payloads (with optional timestamped HMAC-SHA256 signing
+/// and Authorization header) to a configured HTTP/HTTPS webhook endpoint.
+#[derive(Clone)]
+pub struct WebhookHttpTransport {
+    kind: ConnectorKind,
+    endpoint_url: String,
+    signing_secret: Option<String>,
+    auth_header: Option<String>,
+    allowed_hosts: Option<Vec<String>>,
+    timeout: Duration,
+}
+
+impl std::fmt::Debug for WebhookHttpTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebhookHttpTransport")
+            .field("kind", &self.kind)
+            .field("endpoint_url", &self.endpoint_url)
+            .field("has_signing_secret", &self.signing_secret.is_some())
+            .field("has_auth_header", &self.auth_header.is_some())
+            .field("timeout", &self.timeout)
+            .finish()
+    }
+}
+
+impl WebhookHttpTransport {
+    /// Creates an outbound HTTP transport for `kind` posting to `endpoint_url`.
+    pub fn new(kind: ConnectorKind, endpoint_url: impl Into<String>) -> Self {
+        Self {
+            kind,
+            endpoint_url: endpoint_url.into(),
+            signing_secret: None,
+            auth_header: None,
+            allowed_hosts: None,
+            timeout: DEFAULT_WEBHOOK_TIMEOUT,
+        }
+    }
+
+    /// Attaches a timestamped HMAC-SHA256 signing secret (`x-openremote-signature`).
+    pub fn with_signing_secret(mut self, secret: impl Into<String>) -> Self {
+        self.signing_secret = Some(secret.into());
+        self
+    }
+
+    /// Attaches an `Authorization` header value (for example `"Bearer ..."`).
+    pub fn with_auth_header(mut self, header: impl Into<String>) -> Self {
+        self.auth_header = Some(header.into());
+        self
+    }
+
+    /// Overrides the SSRF allowed-hosts list (defaults to `OPENREMOTE_AGENT_ALLOWED_HOSTS`).
+    pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
+        self.allowed_hosts = Some(hosts);
+        self
+    }
+
+    /// Overrides the HTTP request timeout.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// Formats the attributed outbound JSON body appropriate for `outbound.connector`.
+    pub fn outbound_payload_json(outbound: &NormalizedOutbound) -> Value {
+        match outbound.connector {
+            ConnectorKind::Telegram => telegram_send_message_body(outbound),
+            ConnectorKind::Slack => slack_post_message_body(outbound),
+            ConnectorKind::Discord => discord_create_message_body(outbound),
+            _ => json!({
+                "connector": outbound.connector.as_str(),
+                "channel_id": outbound.external_channel_id,
+                "thread_id": outbound.external_thread_id,
+                "body": outbound.body,
+                "attributed": outbound.attributed,
+            }),
+        }
+    }
+
+    /// Delivers `outbound` asynchronously with SSRF/DNS-pinning verification.
+    pub async fn send_async(&self, outbound: &NormalizedOutbound) -> Result<u16, ConnectorError> {
+        let allowed = self
+            .allowed_hosts
+            .clone()
+            .unwrap_or_else(allowed_hosts_from_env);
+        let (_, _, vetted_addr) = resolve_and_vet_target(&self.endpoint_url, &allowed)
+            .await
+            .map_err(|err| ConnectorError::Transport(err.to_string()))?;
+
+        let payload = Self::outbound_payload_json(outbound);
+        let body_bytes = payload.to_string().into_bytes();
+
+        let mut owned_headers: Vec<(String, String)> =
+            vec![("accept".to_string(), "application/json".to_string())];
+        if let Some(ref auth) = self.auth_header {
+            let trimmed = auth.trim();
+            if !trimmed.is_empty() {
+                owned_headers.push(("authorization".to_string(), trimmed.to_string()));
+            }
+        }
+        if let Some(ref secret) = self.signing_secret {
+            let ts = openremote_core::now_ms() / 1000;
+            let sig = sign_timestamped(secret.as_bytes(), ts, &body_bytes);
+            owned_headers.push(("x-openremote-timestamp".to_string(), ts.to_string()));
+            owned_headers.push(("x-openremote-signature".to_string(), sig));
+        }
+        let header_refs: Vec<(&str, &str)> = owned_headers
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+
+        let http = Http::new();
+        let resp = http
+            .request_to(
+                self.timeout,
+                vetted_addr,
+                "POST",
+                &self.endpoint_url,
+                &header_refs,
+                Some(("application/json", body_bytes)),
+            )
+            .await
+            .map_err(|err| ConnectorError::Transport(err.to_string()))?;
+
+        if (200..300).contains(&resp.status) {
+            Ok(resp.status)
+        } else {
+            Err(ConnectorError::Transport(format!(
+                "endpoint returned HTTP {}",
+                resp.status
+            )))
+        }
+    }
+}
+
+impl ConnectorTransport for WebhookHttpTransport {
+    fn kind(&self) -> ConnectorKind {
+        self.kind
+    }
+
+    fn send(&self, outbound: &NormalizedOutbound) -> Result<(), ConnectorError> {
+        let transport = self.clone();
+        let message = outbound.clone();
+        // Run inside an isolated single-thread Tokio runtime on a helper thread so
+        // synchronous `ConnectorTransport::send` works safely whether invoked from
+        // sync code, a current-thread test runtime, or a multi-thread runtime.
+        let handle = std::thread::spawn(move || -> Result<(), ConnectorError> {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|err| ConnectorError::Transport(err.to_string()))?;
+            rt.block_on(transport.send_async(&message)).map(|_| ())
+        });
+        handle
+            .join()
+            .map_err(|_| ConnectorError::Transport("outbound transport thread panicked".into()))?
+    }
 }
 
 /// Enforces `BotAcl` ("Who can ask" + channel + per-event filters) on an
@@ -954,5 +1122,92 @@ mod tests {
         assert_eq!(out_owner.body, "All green.");
         let tg_body = telegram_send_message_body(&out_owner);
         assert_eq!(tg_body["message_thread_id"], 7);
+    }
+
+    #[tokio::test]
+    async fn webhook_http_transport_delivers_attributed_signed_payload_and_respects_ssrf() {
+        use axum::Router;
+        use axum::body::Bytes;
+        use axum::http::HeaderMap;
+        use axum::routing::post;
+        use std::sync::{Arc, Mutex};
+
+        let captured: Arc<Mutex<Option<(String, String, Value)>>> = Arc::new(Mutex::new(None));
+        let cap_clone = Arc::clone(&captured);
+
+        let app = Router::new().route(
+            "/deliver",
+            post(move |headers: HeaderMap, body: Bytes| {
+                let cap = Arc::clone(&cap_clone);
+                async move {
+                    let sig = headers
+                        .get("x-openremote-signature")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_string();
+                    let ts = headers
+                        .get("x-openremote-timestamp")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_string();
+                    let json: Value = serde_json::from_slice(&body).unwrap();
+                    *cap.lock().unwrap() = Some((ts, sig, json));
+                    "ok"
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let endpoint = format!("http://127.0.0.1:{}/deliver", addr.port());
+        let outbound = prepare_outbound(
+            ConnectorKind::Webhook,
+            "alerts",
+            Some("inc-9".to_string()),
+            "Deploy succeeded.",
+            "Bob",
+            "Release Bot",
+            false,
+        );
+
+        // Without allowlist, loopback is blocked by SSRF target guard.
+        let blocked = WebhookHttpTransport::new(ConnectorKind::Webhook, &endpoint)
+            .with_allowed_hosts(Vec::new());
+        assert!(matches!(
+            blocked.send_async(&outbound).await,
+            Err(ConnectorError::Transport(_))
+        ));
+
+        // With explicit allowlist + signing secret, synchronous ConnectorTransport::send delivers cleanly
+        // (run via spawn_blocking here so the single-threaded tokio test server can accept the request).
+        let transport = WebhookHttpTransport::new(ConnectorKind::Webhook, &endpoint)
+            .with_signing_secret("whsec-outbound-key")
+            .with_allowed_hosts(vec![format!("127.0.0.1:{}", addr.port())]);
+        assert!(!format!("{transport:?}").contains("whsec-outbound-key"));
+        assert_eq!(transport.kind(), ConnectorKind::Webhook);
+        let t_sync = transport.clone();
+        let o_sync = outbound.clone();
+        tokio::task::spawn_blocking(move || t_sync.send(&o_sync))
+            .await
+            .unwrap()
+            .unwrap();
+
+        let (ts, sig, body) = captured.lock().unwrap().take().unwrap();
+        assert!(!ts.is_empty());
+        assert!(sig.starts_with("sha256="));
+        assert_eq!(body["attributed"], true);
+        assert_eq!(
+            body["body"],
+            "Deploy succeeded.\n\n-- requested by Bob via Release Bot"
+        );
+
+        // Async delivery path works directly without blocking.
+        let status = transport.send_async(&outbound).await.unwrap();
+        assert_eq!(status, 200);
+
+        server.abort();
     }
 }

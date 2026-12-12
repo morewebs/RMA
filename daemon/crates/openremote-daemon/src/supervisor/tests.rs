@@ -98,6 +98,10 @@ fn a_chat_spawning_is_refused_and_one_waiting_for_its_first_message_is_not() {
         mentioned_chats: Vec::new(),
         carry_transcript: None,
         bot_id: None,
+        participant_bot_ids: Vec::new(),
+        brief_mode: None,
+        imported_from: None,
+        pinned: false,
         parent: None,
     };
     // A spawn still under way is refused, and the word says why.
@@ -326,6 +330,10 @@ async fn lifecycle_supervisor() -> (Arc<Supervisor>, SessionId) {
         mentioned_chats: Vec::new(),
         carry_transcript: None,
         bot_id: None,
+        participant_bot_ids: Vec::new(),
+        brief_mode: None,
+        imported_from: None,
+        pinned: false,
         parent: None,
     };
     let id = session.id;
@@ -367,6 +375,10 @@ async fn a_resume_or_steer_mid_move_is_refused_and_the_slot_freed_lets_it_throug
         mentioned_chats: Vec::new(),
         carry_transcript: None,
         bot_id: None,
+        participant_bot_ids: Vec::new(),
+        brief_mode: None,
+        imported_from: None,
+        pinned: false,
         parent: None,
     };
     let id = session.id;

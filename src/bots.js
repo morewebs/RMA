@@ -58,6 +58,218 @@ export const GUARD_ACTIONS = {
 
 export const BOT_THREAD_STATUSES = ['needs_you', 'in_progress', 'waiting', 'closed']
 
+export const BOT_VISIBILITIES = ['private', 'public']
+export const NOTIFY_LEVELS = ['all', 'needs_you_only', 'muted']
+export const GUARD_RULE_KINDS = [
+  { id: 'deny', label: 'Deny' },
+  { id: 'allow', label: 'Allow' },
+]
+export const GUARD_MATCH_MODES = ['auto', 'exact', 'prefix', 'contains', 'glob']
+export const BOUNDARY_ACTIONS = [
+  '*',
+  'navigate',
+  'activate',
+  'type',
+  'read',
+  'read_file',
+  'write_file',
+  'list_files',
+  'download_file',
+  'run_command',
+  'mcp_read',
+  'mcp_write',
+  'other',
+]
+
+/** Supported external AG-UI / Mastra framework presets matching `openremote-bots::reliability::agui_framework_presets`. */
+export const AGUI_FRAMEWORK_PRESETS = [
+  { id: 'langgraph', label: 'LangGraph (Python)' },
+  { id: 'langgraph-ts', label: 'LangGraph (TypeScript)' },
+  { id: 'mastra', label: 'Mastra' },
+  { id: 'crewai', label: 'CrewAI' },
+  { id: 'pydantic-ai', label: 'PydanticAI' },
+  { id: 'claude-agent-sdk', label: 'Claude Agent SDK' },
+  { id: 'openai-agents-sdk', label: 'OpenAI Agents SDK' },
+  { id: 'llamaindex', label: 'LlamaIndex' },
+  { id: 'agno', label: 'Agno' },
+  { id: 'google-adk', label: 'Google ADK' },
+  { id: 'antigravity', label: 'Antigravity' },
+  { id: 'microsoft-agent-framework', label: 'Microsoft Agent Framework' },
+  { id: 'strands', label: 'AWS Strands' },
+  { id: 'strands-harness', label: 'Strands Agent Runner' },
+  { id: 'ag2', label: 'AG2 (AutoGen)' },
+  { id: 'langroid', label: 'Langroid' },
+  { id: 'byo-url', label: 'Custom AG-UI Endpoint' },
+]
+
+const AGUI_FRAMEWORK_MAP = new Map(AGUI_FRAMEWORK_PRESETS.map((p) => [p.id, p.label]))
+
+export function aguiFrameworkLabel(id) {
+  return AGUI_FRAMEWORK_MAP.get(id) ?? (id ? String(id) : 'Custom AG-UI Endpoint')
+}
+
+export function defaultBotPreferences() {
+  return {
+    pinned: false,
+    hidden: false,
+    paused_for_user: false,
+    notify_level: 'all',
+  }
+}
+
+export function normalizePreferences(raw) {
+  const base = defaultBotPreferences()
+  if (!raw || typeof raw !== 'object') return base
+  return {
+    pinned: Boolean(raw.pinned),
+    hidden: Boolean(raw.hidden),
+    paused_for_user: Boolean(raw.paused_for_user),
+    notify_level: NOTIFY_LEVELS.includes(raw.notify_level) ? raw.notify_level : 'all',
+  }
+}
+
+export function normalizeBackend(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  if (raw.kind === 'local_app') {
+    const harness_id = String(raw.harness_id ?? '').trim()
+    return harness_id ? { kind: 'local_app', harness_id } : null
+  }
+  if (raw.kind === 'remote_ag_ui') {
+    const endpoint = String(raw.endpoint ?? '').trim()
+    const out = { kind: 'remote_ag_ui', endpoint }
+    if (typeof raw.framework === 'string' && raw.framework.trim()) out.framework = raw.framework.trim()
+    if (typeof raw.auth_header_secret_ref === 'string' && raw.auth_header_secret_ref.trim()) {
+      out.auth_header_secret_ref = raw.auth_header_secret_ref.trim()
+    }
+    if (typeof raw.callback_token_sha256 === 'string' && raw.callback_token_sha256.trim()) {
+      out.callback_token_sha256 = raw.callback_token_sha256.trim()
+    }
+    return out
+  }
+  if (raw.kind === 'remote_mastra') {
+    const base_url = String(raw.base_url ?? '').trim()
+    const agent_id = String(raw.agent_id ?? '').trim()
+    const out = { kind: 'remote_mastra', base_url, agent_id }
+    if (typeof raw.auth_header_secret_ref === 'string' && raw.auth_header_secret_ref.trim()) {
+      out.auth_header_secret_ref = raw.auth_header_secret_ref.trim()
+    }
+    return out
+  }
+  return null
+}
+
+function validateHttpUrl(label, value) {
+  const trimmed = String(value ?? '').trim()
+  if (!trimmed) return `${label} is required.`
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return `${label} must use http:// or https://.`
+    }
+    if (!parsed.hostname) return `${label} must include a hostname.`
+    return null
+  } catch {
+    return `${label} must be a valid http:// or https:// URL.`
+  }
+}
+
+export function validateBackend(backend) {
+  if (!backend) return null
+  if (typeof backend !== 'object') return 'Backend configuration must be an object.'
+  if (backend.kind === 'local_app') return null
+  if (backend.kind === 'remote_ag_ui') {
+    const urlErr = validateHttpUrl('Endpoint URL', backend.endpoint)
+    if (urlErr) return urlErr
+    if (typeof backend.auth_header_secret_ref === 'string' && backend.auth_header_secret_ref.trim()) {
+      return validateKeychainRef('backend.auth_header_secret_ref', backend.auth_header_secret_ref)
+    }
+    return null
+  }
+  if (backend.kind === 'remote_mastra') {
+    const urlErr = validateHttpUrl('Mastra base URL', backend.base_url)
+    if (urlErr) return urlErr
+    if (!String(backend.agent_id ?? '').trim()) return 'Mastra agent id is required.'
+    if (typeof backend.auth_header_secret_ref === 'string' && backend.auth_header_secret_ref.trim()) {
+      return validateKeychainRef('backend.auth_header_secret_ref', backend.auth_header_secret_ref)
+    }
+    return null
+  }
+  return `Unsupported backend kind '${backend.kind ?? ''}'.`
+}
+
+export function backendDisplayLabel(config, appLabel = '') {
+  const backend = config?.backend
+  if (backend?.kind === 'remote_ag_ui') {
+    const fw = backend.framework ? aguiFrameworkLabel(backend.framework) : 'AG-UI'
+    return fw === 'Custom AG-UI Endpoint' ? 'Remote AG-UI' : `AG-UI - ${fw}`
+  }
+  if (backend?.kind === 'remote_mastra') {
+    return backend.agent_id ? `Mastra - ${backend.agent_id}` : 'Remote Mastra'
+  }
+  return appLabel || config?.harness_id || 'Local App'
+}
+
+export function normalizeGuardRule(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const id = String(raw.id ?? '').trim()
+  const pattern = String(raw.pattern ?? '').trim()
+  const kind = raw.kind === 'allow' || raw.kind === 'deny' ? raw.kind : null
+  if (!id || !pattern || !kind) return null
+  const out = {
+    id,
+    kind,
+    pattern,
+    match_mode: GUARD_MATCH_MODES.includes(raw.match_mode) ? raw.match_mode : 'auto',
+  }
+  if (typeof raw.tool === 'string' && raw.tool.trim()) out.tool = raw.tool.trim()
+  if (typeof raw.note === 'string' && raw.note.trim()) out.note = raw.note.trim()
+  return out
+}
+
+export function normalizeQuestion(raw, fallbackBotId = '') {
+  if (!raw || typeof raw !== 'object') return null
+  const id = String(raw.id ?? '').trim()
+  const question = String(raw.question ?? raw.prompt ?? '').trim()
+  if (!id || !question) return null
+  const out = {
+    id,
+    bot_id: String(raw.bot_id ?? fallbackBotId ?? '').trim(),
+    question,
+    suggested_replies: Array.isArray(raw.suggested_replies)
+      ? raw.suggested_replies.map((r) => String(r ?? '').trim()).filter(Boolean)
+      : [],
+    created_at: typeof raw.created_at === 'number' && Number.isFinite(raw.created_at) ? raw.created_at : 0,
+    status: typeof raw.status === 'string' && raw.status.trim() ? raw.status.trim() : 'open',
+  }
+  const replyText =
+    typeof raw.reply === 'string' && raw.reply.trim()
+      ? raw.reply.trim()
+      : typeof raw.answer === 'string' && raw.answer.trim()
+        ? raw.answer.trim()
+        : ''
+  if (replyText) out.reply = replyText
+  return out
+}
+
+export function openBotQuestions(bundle) {
+  return (Array.isArray(bundle?.questions) ? bundle.questions : []).filter(
+    (q) => q && q.id && q.status !== 'answered' && q.status !== 'resolved' && q.status !== 'dismissed',
+  )
+}
+
+export function sanitizeDelegationIds(ids, selfBotId = '') {
+  const self = String(selfBotId ?? '').trim()
+  const seen = new Set()
+  const out = []
+  for (const item of Array.isArray(ids) ? ids : []) {
+    const clean = String(item ?? '').trim()
+    if (!clean || clean === self || validateBotId(clean) || seen.has(clean)) continue
+    seen.add(clean)
+    out.push(clean)
+  }
+  return out
+}
+
 export const CONNECTOR_SPECS = [
   {
     kind: 'telegram',
@@ -1181,20 +1393,27 @@ export function createBotFromTemplate(
     config: {
       id: botId,
       name: displayName,
+      title: null,
       handle: safeHandle,
       avatar: tpl?.avatar ?? displayName.slice(0, 2).toUpperCase(),
       machine_id: null,
       harness_id: String(harnessId || 'claude').trim(),
+      backend: null,
       model: null,
       effort: null,
+      visibility: 'private',
+      isolated_computer: false,
       permission_mode: tpl?.default_permission_mode ?? 'ask_for_approval',
       memory_mode: 'openremote',
+      delegation_bot_ids: [],
+      skill_slugs: [],
       look_around_cron: AUTO_SCHEDULE,
       memory_upkeep_cron: AUTO_SCHEDULE,
       enabled: true,
       paused: false,
       owner_name: owner,
       created_at: now,
+      deleted_at: null,
     },
     soul_md: tpl?.soul_md ?? `# ${displayName}\n\n## Role\nDescribe what this bot owns and when it should ask before acting.\n`,
     memory_md: tpl?.initial_memory_md ?? '# Memory\n\n- (Durable notes learned over time.)\n',
@@ -1213,6 +1432,9 @@ export function createBotFromTemplate(
           },
         ]
       : [],
+    preferences: defaultBotPreferences(),
+    guard_rules: [],
+    questions: [],
   }
 }
 
@@ -1604,20 +1826,27 @@ export function previewBotImport(
     config: {
       id: botId,
       name,
+      title: null,
       handle,
       avatar: avatar ?? name.slice(0, 2).toUpperCase(),
       machine_id: null,
       harness_id: String(harnessId || 'claude').trim(),
+      backend: null,
       model,
       effort,
+      visibility: 'private',
+      isolated_computer: false,
       permission_mode: 'ask_for_approval',
       memory_mode,
+      delegation_bot_ids: [],
+      skill_slugs: [],
       look_around_cron,
       memory_upkeep_cron,
       enabled: true,
       paused: hasSchedules,
       owner_name: owner,
       created_at: now,
+      deleted_at: null,
     },
     soul_md,
     memory_md,
@@ -1627,6 +1856,9 @@ export function previewBotImport(
     automations,
     threads: [],
     suggestions: [],
+    preferences: defaultBotPreferences(),
+    guard_rules: [],
+    questions: [],
   }
 
   return {
@@ -1646,17 +1878,23 @@ export function previewBotImport(
 // ---- Bot home threads, suggestions, sidebar grouping & local fallback store ----
 
 export function countNeedsYou(bundle) {
-  return (bundle?.threads ?? []).filter((thread) => thread?.status === 'needs_you').length
+  const threadNeeds = (bundle?.threads ?? []).filter((thread) => thread?.status === 'needs_you').length
+  return threadNeeds + openBotQuestions(bundle).length
 }
 
-export function groupBotsForSidebar(bots = [], pinnedIds = [], query = '') {
+export function groupBotsForSidebar(bots = [], pinnedIds = [], query = '', { showHidden = false } = {}) {
   const needle = String(query ?? '').trim().toLowerCase()
   const pinSet = pinnedIds instanceof Set ? pinnedIds : new Set(pinnedIds ?? [])
-  const filtered = (Array.isArray(bots) ? bots : []).filter((bundle) => {
-    if (!bundle?.config?.id) return false
+  const liveBots = (Array.isArray(bots) ? bots : []).filter(
+    (bundle) => Boolean(bundle?.config?.id) && bundle.config.deleted_at == null,
+  )
+  const hiddenCount = liveBots.filter((bundle) => bundle.preferences?.hidden === true).length
+  const visible = showHidden ? liveBots : liveBots.filter((bundle) => bundle.preferences?.hidden !== true)
+
+  const filtered = visible.filter((bundle) => {
     if (!needle) return true
     const cfg = bundle.config
-    return [cfg.name, cfg.handle, cfg.id, cfg.harness_id].some(
+    return [cfg.name, cfg.title, cfg.handle, cfg.id, cfg.harness_id, cfg.backend?.framework].some(
       (value) => typeof value === 'string' && value.toLowerCase().includes(needle),
     )
   })
@@ -1669,8 +1907,9 @@ export function groupBotsForSidebar(bots = [], pinnedIds = [], query = '') {
   for (const bundle of filtered) {
     const count = countNeedsYou(bundle)
     totalNeedsYou += count
+    const isPinned = pinSet.has(bundle.config.id) || bundle.preferences?.pinned === true
     if (count > 0) needsYou.push(bundle)
-    else if (pinSet.has(bundle.config.id)) pinned.push(bundle)
+    else if (isPinned) pinned.push(bundle)
     else regular.push(bundle)
   }
 
@@ -1683,7 +1922,7 @@ export function groupBotsForSidebar(bots = [], pinnedIds = [], query = '') {
     return aActive - bActive || byName(a, b)
   })
 
-  return { needsYou, pinned, bots: regular, totalNeedsYou }
+  return { needsYou, pinned, bots: regular, totalNeedsYou, hiddenCount }
 }
 
 export function partitionBotThreads(threads = []) {
@@ -1788,7 +2027,7 @@ export function emptyBotsWorkspace() {
   }
 }
 
-function normalizeBotBundle(raw) {
+export function normalizeBotBundle(raw) {
   if (!raw || typeof raw !== 'object') return null
   const cfg =
     raw.config && typeof raw.config === 'object'
@@ -1813,25 +2052,42 @@ function normalizeBotBundle(raw) {
   const connectors = rawConnectors
     .map(cleanConnector)
     .filter((entry) => entry && !validateConnector(entry))
+  const skillSlugs = [...new Set(
+    (Array.isArray(cfg.skill_slugs) ? cfg.skill_slugs : [])
+      .map((s) => String(s ?? '').trim())
+      .filter(Boolean),
+  )]
+  const rawGuardRules = Array.isArray(raw.guard_rules)
+    ? raw.guard_rules
+    : Array.isArray(raw.guard?.rules)
+      ? raw.guard.rules
+      : []
 
   return {
     config: {
       id,
       name: String(cfg.name || id).trim() || id,
+      title: typeof cfg.title === 'string' && cfg.title.trim() ? cfg.title.trim() : null,
       handle,
       avatar: typeof cfg.avatar === 'string' && cfg.avatar.trim() ? cfg.avatar.trim() : null,
       machine_id: typeof cfg.machine_id === 'string' && cfg.machine_id.trim() ? cfg.machine_id.trim() : null,
       harness_id: String(cfg.harness_id || 'claude').trim(),
+      backend: normalizeBackend(cfg.backend),
       model: typeof cfg.model === 'string' && cfg.model.trim() ? cfg.model.trim() : null,
       effort: typeof cfg.effort === 'string' && cfg.effort.trim() ? cfg.effort.trim() : null,
+      visibility: BOT_VISIBILITIES.includes(cfg.visibility) ? cfg.visibility : 'private',
+      isolated_computer: Boolean(cfg.isolated_computer),
       permission_mode: permValid ? cfg.permission_mode : 'ask_for_approval',
       memory_mode: memValid ? cfg.memory_mode : 'openremote',
+      delegation_bot_ids: sanitizeDelegationIds(cfg.delegation_bot_ids, id),
+      skill_slugs: skillSlugs,
       look_around_cron: typeof cfg.look_around_cron === 'string' && cfg.look_around_cron.trim() ? cfg.look_around_cron.trim() : null,
       memory_upkeep_cron: typeof cfg.memory_upkeep_cron === 'string' && cfg.memory_upkeep_cron.trim() ? cfg.memory_upkeep_cron.trim() : null,
       enabled: cfg.enabled !== false,
       paused: Boolean(cfg.paused),
       owner_name: typeof cfg.owner_name === 'string' && cfg.owner_name.trim() ? cfg.owner_name.trim() : null,
       created_at: typeof cfg.created_at === 'number' && Number.isFinite(cfg.created_at) ? cfg.created_at : 0,
+      deleted_at: typeof cfg.deleted_at === 'number' && Number.isFinite(cfg.deleted_at) ? cfg.deleted_at : null,
     },
     soul_md: typeof raw.soul_md === 'string' ? raw.soul_md : '',
     memory_md: typeof raw.memory_md === 'string' ? raw.memory_md : '',
@@ -1876,6 +2132,11 @@ function normalizeBotBundle(raw) {
     suggestions: Array.isArray(raw.suggestions)
       ? raw.suggestions.filter((s) => s && typeof s.id === 'string' && typeof s.title === 'string')
       : [],
+    preferences: normalizePreferences(raw.preferences),
+    guard_rules: rawGuardRules.map(normalizeGuardRule).filter(Boolean),
+    questions: (Array.isArray(raw.questions) ? raw.questions : [])
+      .map((q) => normalizeQuestion(q, id))
+      .filter(Boolean),
   }
 }
 
@@ -1896,6 +2157,7 @@ export function normalizeBotsWorkspace(raw) {
       name: g.name.trim(),
       bot_ids: (Array.isArray(g.bot_ids) ? g.bot_ids : []).filter((id) => seen.has(id)),
       note: typeof g.note === 'string' ? g.note.trim() : '',
+      created_at: typeof g.created_at === 'number' && Number.isFinite(g.created_at) ? g.created_at : 0,
     }))
   const pinned = (Array.isArray(raw.pinned) ? raw.pinned : []).filter(
     (id) => typeof id === 'string' && seen.has(id),
@@ -1931,6 +2193,69 @@ function isRouteUnavailable(err) {
   return msg.includes('404') || msg.includes('not found') || msg.includes('not implemented')
 }
 
+export function respondToBotQuestion(bundle, qid, replyText) {
+  const reply = String(replyText ?? '').trim()
+  if (!bundle || !qid || !reply) return bundle
+  return {
+    ...bundle,
+    questions: (bundle.questions ?? []).map((q) =>
+      q.id === qid ? { ...q, status: 'answered', reply } : q,
+    ),
+  }
+}
+
+export function dismissBotQuestion(bundle, qid) {
+  if (!bundle || !qid) return bundle
+  return {
+    ...bundle,
+    questions: (bundle.questions ?? []).map((q) =>
+      q.id === qid ? { ...q, status: 'dismissed' } : q,
+    ),
+  }
+}
+
+export function applyBotPreferencePatch(workspace, botId, patch = {}) {
+  const base = workspace ?? emptyBotsWorkspace()
+  const bots = (base.bots ?? []).map((bundle) => {
+    if (bundle.config.id !== botId) return bundle
+    const nextPrefs = normalizePreferences({ ...(bundle.preferences ?? defaultBotPreferences()), ...patch })
+    return { ...bundle, preferences: nextPrefs }
+  })
+  let pinned = (base.pinned ?? []).slice()
+  if (typeof patch.pinned === 'boolean') {
+    pinned = patch.pinned
+      ? [...new Set([...pinned, botId])]
+      : pinned.filter((id) => id !== botId)
+  }
+  return { ...base, bots, pinned }
+}
+
+function upsertWorkspaceGroup(workspace, group) {
+  const base = workspace ?? emptyBotsWorkspace()
+  const list = (base.groups ?? []).slice()
+  const idx = list.findIndex((g) => g.id === group.id)
+  if (idx >= 0) list[idx] = group
+  else list.push(group)
+  return { ...base, groups: list }
+}
+
+function removeWorkspaceGroup(workspace, groupId) {
+  const base = workspace ?? emptyBotsWorkspace()
+  return {
+    ...base,
+    groups: (base.groups ?? []).filter((g) => g.id !== groupId),
+  }
+}
+
+async function callOptionalSubroute(api, method, path, body) {
+  try {
+    return await api.call(method, path, body)
+  } catch (err) {
+    if (isRouteUnavailable(err)) return null
+    throw err
+  }
+}
+
 /**
  * Contract adapter talking to daemon `/bots` endpoints when mounted, with a
  * clean localStorage fallback while backend routes are offline or unmounted.
@@ -1946,6 +2271,8 @@ export function createBotsClient({ api = null, storage = defaultStorage() } = {}
         const res = await api.call('GET', '/bots?include=full')
         const rawList = Array.isArray(res?.bots) ? res.bots : Array.isArray(res) ? res : []
         const localById = new Map((local.bots ?? []).map((b) => [b.config.id, b]))
+        const localPinnedSet = new Set(local.pinned ?? [])
+        const serverPinnedIds = []
         const hydrated = await Promise.all(
           rawList.map(async (entry) => {
             if (!entry || typeof entry !== 'object') return null
@@ -1959,12 +2286,36 @@ export function createBotsClient({ api = null, storage = defaultStorage() } = {}
                 full = entry
               }
             }
-            const normalized = normalizeBotBundle(full)
+            const rawServerPrefs =
+              full?.preferences && typeof full.preferences === 'object'
+                ? full.preferences
+                : res?.preferences && typeof res.preferences === 'object' && full?.config?.id && res.preferences[full.config.id]
+                  ? res.preferences[full.config.id]
+                  : res?.preferences && typeof res.preferences === 'object' && full?.id && res.preferences[full.id]
+                    ? res.preferences[full.id]
+                    : null
+            const hasServerPrefs = Boolean(rawServerPrefs)
+            const normalized = normalizeBotBundle(
+              hasServerPrefs ? { ...full, preferences: rawServerPrefs } : full,
+            )
             if (!normalized) return null
-            const cached = localById.get(normalized.config.id)
-            if (!cached) return normalized
+            const botId = normalized.config.id
+            if (hasServerPrefs) {
+              if (normalized.preferences.pinned) serverPinnedIds.push(botId)
+            } else if (localPinnedSet.has(botId)) {
+              serverPinnedIds.push(botId)
+            }
+            const cached = localById.get(botId)
+            if (!cached) {
+              return hasServerPrefs
+                ? normalized
+                : { ...normalized, preferences: { ...normalized.preferences, pinned: localPinnedSet.has(botId) } }
+            }
             return {
               ...normalized,
+              preferences: hasServerPrefs
+                ? normalized.preferences
+                : normalizePreferences({ ...cached.preferences, pinned: localPinnedSet.has(botId) }),
               threads: normalized.threads.length ? normalized.threads : cached.threads,
               suggestions: normalized.suggestions.length ? normalized.suggestions : cached.suggestions,
             }
@@ -1973,7 +2324,7 @@ export function createBotsClient({ api = null, storage = defaultStorage() } = {}
         const workspace = normalizeBotsWorkspace({
           bots: hydrated.filter(Boolean),
           groups: Array.isArray(res?.groups) ? res.groups : local.groups,
-          pinned: local.pinned,
+          pinned: serverPinnedIds,
         })
         return { source: 'daemon', workspace, saved: true }
       } catch (err) {
@@ -1989,85 +2340,142 @@ export function createBotsClient({ api = null, storage = defaultStorage() } = {}
       if (idErr) throw consoleError(idErr)
       const handleErr = validateHandle(bundle?.config?.handle)
       if (handleErr) throw consoleError(handleErr)
+      const backendErr = validateBackend(bundle?.config?.backend ?? null)
+      if (backendErr) throw consoleError(backendErr)
+
+      const cleanDelegation = sanitizeDelegationIds(bundle?.config?.delegation_bot_ids, bundle.config.id)
+      const cleanSkills = [...new Set((bundle?.config?.skill_slugs ?? []).map((s) => String(s ?? '').trim()).filter(Boolean))]
+      const cleanGuardRules = (Array.isArray(bundle?.guard_rules) ? bundle.guard_rules : [])
+        .map(normalizeGuardRule)
+        .filter(Boolean)
+      const preparedBundle = {
+        ...bundle,
+        config: {
+          ...bundle.config,
+          title: typeof bundle.config.title === 'string' && bundle.config.title.trim() ? bundle.config.title.trim() : null,
+          backend: normalizeBackend(bundle.config.backend),
+          visibility: BOT_VISIBILITIES.includes(bundle.config.visibility) ? bundle.config.visibility : 'private',
+          isolated_computer: Boolean(bundle.config.isolated_computer),
+          delegation_bot_ids: cleanDelegation,
+          skill_slugs: cleanSkills,
+        },
+        guard_rules: cleanGuardRules,
+      }
 
       if (canCallDaemon()) {
         try {
-          const prev = (currentWorkspace?.bots ?? []).find((b) => b.config.id === bundle.config.id) ?? null
+          const prev = (currentWorkspace?.bots ?? []).find((b) => b.config.id === preparedBundle.config.id) ?? null
           const exists = Boolean(prev)
-          const encodedId = encodeURIComponent(bundle.config.id)
-          const cfg = bundle.config
+          const encodedId = encodeURIComponent(preparedBundle.config.id)
+          const cfg = preparedBundle.config
           let res
           if (!exists) {
             res = await api.call('POST', '/bots', {
               id: cfg.id,
               name: cfg.name,
+              title: cfg.title ?? null,
               handle: cfg.handle,
               avatar: cfg.avatar ?? null,
               machine_id: cfg.machine_id ?? null,
               harness_id: cfg.harness_id,
+              backend: cfg.backend ?? null,
               model: cfg.model ?? null,
               effort: cfg.effort ?? null,
+              visibility: cfg.visibility ?? 'private',
+              isolated_computer: Boolean(cfg.isolated_computer),
               permission_mode: cfg.permission_mode,
               memory_mode: cfg.memory_mode,
+              delegation_bot_ids: cfg.delegation_bot_ids,
+              skill_slugs: cfg.skill_slugs,
               look_around_cron: cfg.look_around_cron ?? null,
               memory_upkeep_cron: cfg.memory_upkeep_cron ?? null,
               owner_name: cfg.owner_name ?? null,
-              soul_md: bundle.soul_md ?? '',
-              memory_md: bundle.memory_md ?? '',
+              soul_md: preparedBundle.soul_md ?? '',
+              memory_md: preparedBundle.memory_md ?? '',
             })
-            if ((bundle.connectors?.connectors ?? []).length > 0) {
-              await api.call('PUT', `/bots/${encodedId}/connectors`, bundle.connectors)
+            if ((preparedBundle.connectors?.connectors ?? []).length > 0) {
+              await api.call('PUT', `/bots/${encodedId}/connectors`, preparedBundle.connectors)
             }
             if (
-              bundle.acl &&
-              (bundle.acl.owner ||
-                (bundle.acl.owner_identities?.length ?? 0) > 0 ||
-                (bundle.acl.rules?.length ?? 0) > 0)
+              preparedBundle.acl &&
+              (preparedBundle.acl.owner ||
+                (preparedBundle.acl.owner_identities?.length ?? 0) > 0 ||
+                (preparedBundle.acl.rules?.length ?? 0) > 0)
             ) {
-              await api.call('PUT', `/bots/${encodedId}/acl`, bundle.acl)
+              await api.call('PUT', `/bots/${encodedId}/acl`, preparedBundle.acl)
+            }
+            if ((preparedBundle.automations ?? []).length > 0) {
+              await callOptionalSubroute(api, 'PUT', `/bots/${encodedId}/automations`, {
+                automations: preparedBundle.automations,
+              })
+            }
+            if (cleanGuardRules.length > 0) {
+              await callOptionalSubroute(api, 'PUT', `/bots/${encodedId}/guard`, {
+                rules: cleanGuardRules,
+              })
             }
           } else {
             res = await api.call('PUT', `/bots/${encodedId}`, {
               name: cfg.name,
+              title: cfg.title ?? null,
               handle: cfg.handle,
               avatar: cfg.avatar ?? null,
               machine_id: cfg.machine_id ?? null,
               harness_id: cfg.harness_id,
+              backend: cfg.backend ?? null,
               model: cfg.model ?? null,
               effort: cfg.effort ?? null,
+              visibility: cfg.visibility ?? 'private',
+              isolated_computer: Boolean(cfg.isolated_computer),
               permission_mode: cfg.permission_mode,
               memory_mode: cfg.memory_mode,
+              delegation_bot_ids: cfg.delegation_bot_ids,
+              skill_slugs: cfg.skill_slugs,
               look_around_cron: cfg.look_around_cron ?? null,
               memory_upkeep_cron: cfg.memory_upkeep_cron ?? null,
               enabled: cfg.enabled !== false,
               paused: Boolean(cfg.paused),
               owner_name: cfg.owner_name ?? null,
             })
-            if (prev.soul_md !== bundle.soul_md) {
-              await api.call('PUT', `/bots/${encodedId}/soul`, { content: bundle.soul_md ?? '' })
+            if (prev.soul_md !== preparedBundle.soul_md) {
+              await api.call('PUT', `/bots/${encodedId}/soul`, { content: preparedBundle.soul_md ?? '' })
             }
-            if (prev.memory_md !== bundle.memory_md) {
-              await api.call('PUT', `/bots/${encodedId}/memory`, { content: bundle.memory_md ?? '' })
+            if (prev.memory_md !== preparedBundle.memory_md) {
+              await api.call('PUT', `/bots/${encodedId}/memory`, { content: preparedBundle.memory_md ?? '' })
             }
-            if (JSON.stringify(prev.connectors) !== JSON.stringify(bundle.connectors)) {
-              await api.call('PUT', `/bots/${encodedId}/connectors`, bundle.connectors)
+            if (JSON.stringify(prev.connectors) !== JSON.stringify(preparedBundle.connectors)) {
+              await api.call('PUT', `/bots/${encodedId}/connectors`, preparedBundle.connectors)
             }
-            if (JSON.stringify(prev.acl) !== JSON.stringify(bundle.acl)) {
-              await api.call('PUT', `/bots/${encodedId}/acl`, bundle.acl)
+            if (JSON.stringify(prev.acl) !== JSON.stringify(preparedBundle.acl)) {
+              await api.call('PUT', `/bots/${encodedId}/acl`, preparedBundle.acl)
+            }
+            if (JSON.stringify(prev.automations ?? []) !== JSON.stringify(preparedBundle.automations ?? [])) {
+              await callOptionalSubroute(api, 'PUT', `/bots/${encodedId}/automations`, {
+                automations: preparedBundle.automations ?? [],
+              })
+            }
+            if (JSON.stringify(prev.guard_rules ?? []) !== JSON.stringify(cleanGuardRules)) {
+              await callOptionalSubroute(api, 'PUT', `/bots/${encodedId}/guard`, {
+                rules: cleanGuardRules,
+              })
             }
           }
-          const returnedCfg = normalizeBotBundle(res)?.config ?? cfg
+          const rawReturnedCfg = res?.config ?? res?.bot ?? null
+          const mergedCfg =
+            rawReturnedCfg && typeof rawReturnedCfg === 'object'
+              ? { ...cfg, ...rawReturnedCfg, created_at: rawReturnedCfg.created_at || cfg.created_at }
+              : cfg
           const stored = normalizeBotBundle({
-            ...bundle,
-            config: returnedCfg,
-          }) ?? bundle
+            ...preparedBundle,
+            config: mergedCfg,
+          }) ?? preparedBundle
           const next = upsertWorkspaceBot(currentWorkspace, stored)
           return { source: 'daemon', workspace: next, saved: true }
         } catch (err) {
           if (!isRouteUnavailable(err)) throw err
         }
       }
-      const next = upsertWorkspaceBot(currentWorkspace, bundle)
+      const next = upsertWorkspaceBot(currentWorkspace, preparedBundle)
       const saved = saveLocalBotsState(next, storage)
       return { source: 'local-fallback', workspace: next, saved }
     },
@@ -2085,6 +2493,557 @@ export function createBotsClient({ api = null, storage = defaultStorage() } = {}
       const next = removeWorkspaceBot(currentWorkspace, botId)
       const saved = saveLocalBotsState(next, storage)
       return { source: 'local-fallback', workspace: next, saved }
+    },
+
+    async undoMemory(botId, currentWorkspace, { snapshotId = null } = {}) {
+      const existing = (currentWorkspace?.bots ?? []).find((b) => b.config.id === botId) ?? null
+      if (canCallDaemon()) {
+        try {
+          const encodedId = encodeURIComponent(botId)
+          const body = snapshotId ? { snapshot_id: snapshotId } : undefined
+          const res = await api.call('POST', `/bots/${encodedId}/memory/undo`, body)
+          const restoredContent =
+            typeof res?.content === 'string'
+              ? res.content
+              : typeof res?.restored_content === 'string'
+                ? res.restored_content
+                : existing?.memory_md ?? ''
+          const restoredSnap = res?.restored_snapshot ?? (snapshotId ? { id: snapshotId } : null)
+          let nextHistory = existing?.memory_history ?? []
+          if (Array.isArray(res?.memory_history)) {
+            nextHistory = listMemorySnapshots(res.memory_history)
+          } else if (Array.isArray(res?.snapshots)) {
+            nextHistory = listMemorySnapshots(res.snapshots)
+          } else if (snapshotId && res?.backup_snapshot?.id) {
+            nextHistory = listMemorySnapshots([
+              { ...res.backup_snapshot, content: existing?.memory_md ?? '' },
+              ...nextHistory,
+            ])
+          } else if (!snapshotId && restoredSnap?.id) {
+            nextHistory = nextHistory.filter((s) => s.id !== restoredSnap.id)
+          }
+          const updatedBot = existing
+            ? { ...existing, memory_md: restoredContent, memory_history: nextHistory }
+            : null
+          const next = updatedBot ? upsertWorkspaceBot(currentWorkspace, updatedBot) : currentWorkspace
+          return {
+            source: 'daemon',
+            workspace: next,
+            saved: true,
+            restored_snapshot: restoredSnap,
+            backup_snapshot: res?.backup_snapshot ?? null,
+            content: restoredContent,
+          }
+        } catch (err) {
+          if (!isRouteUnavailable(err)) throw err
+        }
+      }
+      if (!existing) {
+        return { source: 'local-fallback', workspace: currentWorkspace, saved: true, restored_snapshot: null, content: '' }
+      }
+      const res = snapshotId ? restoreMemorySnapshot(existing, snapshotId) : undoMemory(existing)
+      if (!res) {
+        return {
+          source: 'local-fallback',
+          workspace: currentWorkspace,
+          saved: true,
+          restored_snapshot: null,
+          content: existing.memory_md,
+        }
+      }
+      const next = upsertWorkspaceBot(currentWorkspace, res.bundle)
+      const saved = saveLocalBotsState(next, storage)
+      return {
+        source: 'local-fallback',
+        workspace: next,
+        saved,
+        restored_snapshot: res.restored_snapshot,
+        content: res.restored_content,
+      }
+    },
+
+    async duplicateBot(botId, opts = {}, currentWorkspace) {
+      const existing = (currentWorkspace?.bots ?? []).find((b) => b.config.id === botId) ?? null
+      const existingIds = (currentWorkspace?.bots ?? []).map((b) => b.config.id)
+      const targetId = opts?.id ? slugifyBotId(opts.id) : uniqueBotId(`${botId}-copy`, existingIds)
+      const targetName =
+        typeof opts?.name === 'string' && opts.name.trim()
+          ? opts.name.trim()
+          : existing
+            ? `${existing.config.name} (Copy)`
+            : `${botId} (Copy)`
+      const targetHandle =
+        typeof opts?.handle === 'string' && opts.handle.trim()
+          ? opts.handle.trim()
+          : targetId
+
+      if (canCallDaemon()) {
+        try {
+          const encodedId = encodeURIComponent(botId)
+          const res = await api.call('POST', `/bots/${encodedId}/duplicate`, {
+            id: targetId,
+            name: targetName,
+            handle: targetHandle,
+          })
+          const normalized = normalizeBotBundle(res)
+          const fallbackCopy = existing
+            ? normalizeBotBundle({
+                ...existing,
+                config: {
+                  ...existing.config,
+                  ...(normalized?.config ?? {}),
+                  id: normalized?.config?.id ?? targetId,
+                  name: normalized?.config?.name ?? targetName,
+                  handle: normalized?.config?.handle ?? targetHandle,
+                  enabled: true,
+                  paused: false,
+                  deleted_at: null,
+                  created_at: normalized?.config?.created_at || Date.now(),
+                },
+                soul_md: typeof res?.soul_md === 'string' ? res.soul_md : existing.soul_md,
+                memory_md: typeof res?.memory_md === 'string' ? res.memory_md : '',
+                memory_history: [],
+                automations: (existing.automations ?? []).map((a) => ({ ...a, paused: true })),
+                threads: [],
+                questions: [],
+                preferences: defaultBotPreferences(),
+              })
+            : normalized
+          const created = fallbackCopy ?? normalized
+          const next = created ? upsertWorkspaceBot(currentWorkspace, created) : currentWorkspace
+          return { source: 'daemon', workspace: next, bot: created, saved: true }
+        } catch (err) {
+          if (!isRouteUnavailable(err)) throw err
+        }
+      }
+      if (!existing) {
+        return { source: 'local-fallback', workspace: currentWorkspace, bot: null, saved: false }
+      }
+      const copy = normalizeBotBundle({
+        ...existing,
+        config: {
+          ...existing.config,
+          id: targetId,
+          name: targetName,
+          handle: targetHandle,
+          enabled: true,
+          paused: false,
+          deleted_at: null,
+          created_at: Date.now(),
+        },
+        memory_md: '',
+        memory_history: [],
+        automations: (existing.automations ?? []).map((a) => ({ ...a, paused: true })),
+        threads: [],
+        questions: [],
+        preferences: defaultBotPreferences(),
+      })
+      const next = upsertWorkspaceBot(currentWorkspace, copy)
+      const saved = saveLocalBotsState(next, storage)
+      return { source: 'local-fallback', workspace: next, bot: copy, saved }
+    },
+
+    async updatePreferences(botId, patch, currentWorkspace) {
+      const cleanPatch = {}
+      if (typeof patch?.pinned === 'boolean') cleanPatch.pinned = patch.pinned
+      if (typeof patch?.hidden === 'boolean') cleanPatch.hidden = patch.hidden
+      if (typeof patch?.paused_for_user === 'boolean') cleanPatch.paused_for_user = patch.paused_for_user
+      if (NOTIFY_LEVELS.includes(patch?.notify_level)) cleanPatch.notify_level = patch.notify_level
+
+      if (canCallDaemon()) {
+        try {
+          const res = await api.call('POST', `/bots/${encodeURIComponent(botId)}/preferences`, cleanPatch)
+          const serverPrefs = normalizePreferences(res?.preferences ?? res ?? cleanPatch)
+          const next = applyBotPreferencePatch(currentWorkspace, botId, serverPrefs)
+          return { source: 'daemon', workspace: next, preferences: serverPrefs, saved: true }
+        } catch (err) {
+          if (!isRouteUnavailable(err)) throw err
+        }
+      }
+      const next = applyBotPreferencePatch(currentWorkspace, botId, cleanPatch)
+      const saved = saveLocalBotsState(next, storage)
+      const updated = next.bots.find((b) => b.config.id === botId)?.preferences ?? normalizePreferences(cleanPatch)
+      return { source: 'local-fallback', workspace: next, preferences: updated, saved }
+    },
+
+    async resetMemory(botId, currentWorkspace) {
+      const existing = (currentWorkspace?.bots ?? []).find((b) => b.config.id === botId) ?? null
+      if (canCallDaemon()) {
+        try {
+          const res = await api.call('POST', `/bots/${encodeURIComponent(botId)}/reset`)
+          const snapshot = res?.snapshot ?? null
+          const updatedBot = existing
+            ? {
+                ...existing,
+                memory_md: '',
+                memory_history: snapshot?.id
+                  ? listMemorySnapshots([{ ...snapshot, content: existing.memory_md }, ...(existing.memory_history ?? [])])
+                  : existing.memory_history ?? [],
+              }
+            : null
+          const next = updatedBot ? upsertWorkspaceBot(currentWorkspace, updatedBot) : currentWorkspace
+          return { source: 'daemon', workspace: next, snapshot, saved: true }
+        } catch (err) {
+          if (!isRouteUnavailable(err)) throw err
+        }
+      }
+      if (!existing) {
+        return { source: 'local-fallback', workspace: currentWorkspace, snapshot: null, saved: true }
+      }
+      const updated = recordMemoryWrite(existing, '')
+      const next = upsertWorkspaceBot(currentWorkspace, updated)
+      const saved = saveLocalBotsState(next, storage)
+      return {
+        source: 'local-fallback',
+        workspace: next,
+        snapshot: updated.memory_history[0] ?? null,
+        saved,
+      }
+    },
+
+    async saveDelegation(botId, delegation_bot_ids, currentWorkspace) {
+      const cleanIds = sanitizeDelegationIds(delegation_bot_ids, botId)
+      const existing = (currentWorkspace?.bots ?? []).find((b) => b.config.id === botId) ?? null
+      if (canCallDaemon()) {
+        try {
+          const res = await api.call('PUT', `/bots/${encodeURIComponent(botId)}/delegation`, {
+            delegation_bot_ids: cleanIds,
+          })
+          const confirmed = sanitizeDelegationIds(res?.delegation_bot_ids ?? cleanIds, botId)
+          const next = existing
+            ? upsertWorkspaceBot(currentWorkspace, {
+                ...existing,
+                config: { ...existing.config, delegation_bot_ids: confirmed },
+              })
+            : currentWorkspace
+          return { source: 'daemon', workspace: next, delegation_bot_ids: confirmed, saved: true }
+        } catch (err) {
+          if (!isRouteUnavailable(err)) throw err
+        }
+      }
+      const next = existing
+        ? upsertWorkspaceBot(currentWorkspace, {
+            ...existing,
+            config: { ...existing.config, delegation_bot_ids: cleanIds },
+          })
+        : currentWorkspace
+      const saved = saveLocalBotsState(next, storage)
+      return { source: 'local-fallback', workspace: next, delegation_bot_ids: cleanIds, saved }
+    },
+
+    async saveGuardRules(botId, rules, currentWorkspace) {
+      const cleanRules = (Array.isArray(rules) ? rules : []).map(normalizeGuardRule).filter(Boolean)
+      const existing = (currentWorkspace?.bots ?? []).find((b) => b.config.id === botId) ?? null
+      if (canCallDaemon()) {
+        try {
+          const res = await api.call('PUT', `/bots/${encodeURIComponent(botId)}/guard`, {
+            rules: cleanRules,
+          })
+          const confirmed = (Array.isArray(res?.rules) ? res.rules : cleanRules)
+            .map(normalizeGuardRule)
+            .filter(Boolean)
+          const next = existing
+            ? upsertWorkspaceBot(currentWorkspace, { ...existing, guard_rules: confirmed })
+            : currentWorkspace
+          return { source: 'daemon', workspace: next, rules: confirmed, saved: true }
+        } catch (err) {
+          if (!isRouteUnavailable(err)) throw err
+        }
+      }
+      const next = existing
+        ? upsertWorkspaceBot(currentWorkspace, { ...existing, guard_rules: cleanRules })
+        : currentWorkspace
+      const saved = saveLocalBotsState(next, storage)
+      return { source: 'local-fallback', workspace: next, rules: cleanRules, saved }
+    },
+
+    async testConnection({ endpoint, framework, auth_header, auth_header_secret_ref, base_url, agent_id } = {}) {
+      const target = String(endpoint || base_url || '').trim()
+      const urlErr = validateHttpUrl('Endpoint URL', target)
+      if (urlErr) return { ok: false, error: urlErr }
+      if (!canCallDaemon()) {
+        return { ok: false, offline: true, error: 'Daemon is offline; cannot test remote connection.' }
+      }
+      const payload = {}
+      if (endpoint) payload.endpoint = String(endpoint).trim()
+      if (base_url) payload.base_url = String(base_url).trim()
+      if (agent_id) payload.agent_id = String(agent_id).trim()
+      if (framework) payload.framework = String(framework).trim()
+      if (auth_header) payload.auth_header = String(auth_header)
+      if (auth_header_secret_ref) payload.auth_header_secret_ref = String(auth_header_secret_ref).trim()
+      try {
+        const res = await api.call('POST', '/bots/test-connection', payload)
+        const ok =
+          typeof res?.ok === 'boolean'
+            ? res.ok
+            : typeof res?.reachable === 'boolean'
+              ? res.reachable
+              : !res?.error
+        const status = res?.status ?? res?.status_code ?? null
+        const message =
+          res?.message ??
+          res?.detail ??
+          (ok && res?.framework_label ? `${res.framework_label} reachable` : '')
+        return {
+          ...res,
+          ok,
+          status,
+          latency_ms: res?.latency_ms ?? null,
+          message,
+          ...(res?.error ? { error: res.error } : {}),
+        }
+      } catch (err) {
+        if (isRouteUnavailable(err)) {
+          return { ok: false, offline: true, error: 'Connection testing endpoint is unavailable on this daemon.' }
+        }
+        return { ok: false, error: err?.message ?? 'Connection check failed.' }
+      }
+    },
+
+    async respondQuestion(botId, qid, reply, currentWorkspace = null) {
+      const cleanReply = String(reply ?? '').trim()
+      if (!cleanReply) throw consoleError('Reply cannot be empty.')
+      const existing = (currentWorkspace?.bots ?? []).find((b) => b.config.id === botId) ?? null
+      if (canCallDaemon()) {
+        try {
+          const res = await api.call(
+            'POST',
+            `/bots/${encodeURIComponent(botId)}/questions/${encodeURIComponent(qid)}/respond`,
+            { reply: cleanReply },
+          )
+          const next = existing
+            ? upsertWorkspaceBot(currentWorkspace, respondToBotQuestion(existing, qid, cleanReply))
+            : currentWorkspace
+          return { source: 'daemon', workspace: next, saved: true, response: res }
+        } catch (err) {
+          if (!isRouteUnavailable(err)) throw err
+        }
+      }
+      const next = existing
+        ? upsertWorkspaceBot(currentWorkspace, respondToBotQuestion(existing, qid, cleanReply))
+        : currentWorkspace
+      const saved = next ? saveLocalBotsState(next, storage) : true
+      return { source: 'local-fallback', workspace: next, saved, response: null }
+    },
+
+    async dismissQuestion(botId, qid, currentWorkspace = null) {
+      const existing = (currentWorkspace?.bots ?? []).find((b) => b.config.id === botId) ?? null
+      if (canCallDaemon()) {
+        try {
+          const res = await api.call(
+            'POST',
+            `/bots/${encodeURIComponent(botId)}/questions/${encodeURIComponent(qid)}/dismiss`,
+          )
+          const next = existing
+            ? upsertWorkspaceBot(currentWorkspace, dismissBotQuestion(existing, qid))
+            : currentWorkspace
+          return { source: 'daemon', workspace: next, saved: true, response: res }
+        } catch (err) {
+          if (!isRouteUnavailable(err)) throw err
+        }
+      }
+      const next = existing
+        ? upsertWorkspaceBot(currentWorkspace, dismissBotQuestion(existing, qid))
+        : currentWorkspace
+      const saved = next ? saveLocalBotsState(next, storage) : true
+      return { source: 'local-fallback', workspace: next, saved, response: null }
+    },
+
+    async decideApproval(approvalId, decision) {
+      if (!approvalId || !decision) throw consoleError('Approval id and decision are required.')
+      if (!canCallDaemon()) {
+        return { source: 'local-fallback', ok: false, offline: true, approval: null }
+      }
+      const res = await api.call('POST', `/approvals/${encodeURIComponent(approvalId)}/decide`, { decision })
+      return { source: 'daemon', ok: true, approval: res?.approval ?? res }
+    },
+
+    async saveGroup(group, currentWorkspace) {
+      const name = String(group?.name ?? '').trim()
+      if (!name) throw consoleError('Group name cannot be empty.')
+      const id = group?.id ? slugifyBotId(group.id) : slugifyBotId(`${name}-${(currentWorkspace?.groups?.length ?? 0) + 1}`)
+      const payload = {
+        id,
+        name,
+        bot_ids: [...new Set((Array.isArray(group?.bot_ids) ? group.bot_ids : []).map((x) => String(x ?? '').trim()).filter(Boolean))],
+        note: String(group?.note ?? `Shared bot channel (max ${MAX_HANDOFF_HOPS} handoff hops)`).trim(),
+        created_at: typeof group?.created_at === 'number' && group.created_at > 0 ? group.created_at : Date.now(),
+      }
+      if (canCallDaemon()) {
+        try {
+          const res = await api.call('POST', '/bots/groups', payload)
+          const savedGroup = res?.group ?? (res?.id ? res : payload)
+          const next = upsertWorkspaceGroup(currentWorkspace, {
+            id: savedGroup.id ?? payload.id,
+            name: savedGroup.name ?? payload.name,
+            bot_ids: Array.isArray(savedGroup.bot_ids) ? savedGroup.bot_ids : payload.bot_ids,
+            note: typeof savedGroup.note === 'string' ? savedGroup.note : payload.note,
+            created_at: savedGroup.created_at ?? payload.created_at,
+          })
+          return { source: 'daemon', workspace: next, group: savedGroup, saved: true }
+        } catch (err) {
+          if (!isRouteUnavailable(err)) throw err
+        }
+      }
+      const next = upsertWorkspaceGroup(currentWorkspace, payload)
+      const saved = saveLocalBotsState(next, storage)
+      return { source: 'local-fallback', workspace: next, group: payload, saved }
+    },
+
+    async deleteGroup(groupId, currentWorkspace) {
+      if (canCallDaemon()) {
+        try {
+          await api.call('DELETE', `/bots/groups/${encodeURIComponent(groupId)}`)
+          const next = removeWorkspaceGroup(currentWorkspace, groupId)
+          return { source: 'daemon', workspace: next, saved: true }
+        } catch (err) {
+          if (!isRouteUnavailable(err)) throw err
+        }
+      }
+      const next = removeWorkspaceGroup(currentWorkspace, groupId)
+      const saved = saveLocalBotsState(next, storage)
+      return { source: 'local-fallback', workspace: next, saved }
+    },
+
+    async listSecretRefs() {
+      if (!canCallDaemon()) return { source: 'local-fallback', refs: [] }
+      try {
+        const res = await api.call('GET', '/bots/secrets')
+        const refs = Array.isArray(res?.refs)
+          ? res.refs
+          : Array.isArray(res?.secret_refs)
+            ? res.secret_refs
+            : Array.isArray(res)
+              ? res
+              : []
+        return { source: 'daemon', refs: refs.map((r) => String(r)).filter(Boolean) }
+      } catch (err) {
+        if (isRouteUnavailable(err)) return { source: 'local-fallback', refs: [] }
+        throw err
+      }
+    },
+
+    async setSecret(key_ref, value) {
+      const cleanRef = String(key_ref ?? '').trim()
+      const refErr = validateKeychainRef('key_ref', cleanRef)
+      if (refErr) throw consoleError(refErr)
+      if (typeof value !== 'string' || value.length === 0) {
+        throw consoleError('Secret value cannot be empty.')
+      }
+      if (!canCallDaemon()) {
+        throw consoleError('Connect to the local daemon to store secrets in the encrypted Vault.')
+      }
+      await api.call('POST', '/bots/secrets', { key_ref: cleanRef, value })
+      return { source: 'daemon', key_ref: cleanRef, saved: true }
+    },
+
+    async deleteSecret(key_ref) {
+      const cleanRef = String(key_ref ?? '').trim()
+      const refErr = validateKeychainRef('key_ref', cleanRef)
+      if (refErr) throw consoleError(refErr)
+      if (!canCallDaemon()) {
+        throw consoleError('Connect to the local daemon to manage Vault secrets.')
+      }
+      const res = await api.call('POST', '/bots/secrets/delete', { key_ref: cleanRef })
+      return { source: 'daemon', key_ref: cleanRef, deleted: res?.deleted !== false }
+    },
+
+    async listBoundaries() {
+      if (!canCallDaemon()) return { source: 'local-fallback', boundaries: [] }
+      try {
+        const res = await api.call('GET', '/boundaries')
+        const boundaries = Array.isArray(res?.boundaries)
+          ? res.boundaries
+          : Array.isArray(res?.rules)
+            ? res.rules
+            : Array.isArray(res)
+              ? res
+              : []
+        return { source: 'daemon', boundaries }
+      } catch (err) {
+        if (isRouteUnavailable(err)) return { source: 'local-fallback', boundaries: [] }
+        throw err
+      }
+    },
+
+    async saveBoundaries(rules) {
+      const list = Array.isArray(rules) ? rules : []
+      if (!canCallDaemon()) {
+        return { source: 'local-fallback', boundaries: list, saved: false }
+      }
+      const res = await api.call('PUT', '/boundaries', { rules: list })
+      const boundaries = Array.isArray(res?.boundaries)
+        ? res.boundaries
+        : Array.isArray(res?.rules)
+          ? res.rules
+          : list
+      return { source: 'daemon', boundaries, saved: true }
+    },
+
+    async translateBoundary(text) {
+      const clean = String(text ?? '').trim()
+      if (!clean) throw consoleError('Describe the boundary rule in plain English.')
+      if (!canCallDaemon()) {
+        throw consoleError('Connect to the local daemon to translate boundary rules.')
+      }
+      const res = await api.call('POST', '/boundaries/translate', { text: clean })
+      return { source: 'daemon', rule: res?.rule ?? res?.boundary ?? res }
+    },
+
+    async checkWhatIf(ctx) {
+      if (!canCallDaemon()) {
+        return { source: 'local-fallback', offline: true, result: null, error: 'Daemon is offline; What-If requires a connected daemon.' }
+      }
+      const res = await api.call('POST', '/what-if/check', ctx ?? {})
+      return { source: 'daemon', result: res?.result ?? res }
+    },
+
+    async exportAuditCsv(query = {}) {
+      if (!canCallDaemon()) {
+        throw consoleError('Connect to the local daemon to export audit CSV.')
+      }
+      const params = new URLSearchParams()
+      for (const key of ['bot_id', 'actor_id', 'outcome', 'search', 'limit']) {
+        if (query[key] != null && String(query[key]).trim() !== '') {
+          params.set(key, String(query[key]).trim())
+        }
+      }
+      if (typeof query.nobody_watching === 'boolean') {
+        params.set('nobody_watching', String(query.nobody_watching))
+      }
+      const qs = params.toString() ? `?${params.toString()}` : ''
+      const res = await api.call('GET', `/audit-events/export${qs}`, null, { as: 'text' })
+      const csv = typeof res === 'string' ? res : String(res?.csv ?? '')
+      return { source: 'daemon', csv }
+    },
+
+    async getChiefOfStaff() {
+      if (!canCallDaemon()) return { source: 'local-fallback', config: null }
+      try {
+        const res = await api.call('GET', '/chief-of-staff')
+        return { source: 'daemon', config: res?.chief_of_staff ?? res?.config ?? res }
+      } catch (err) {
+        if (isRouteUnavailable(err)) return { source: 'local-fallback', config: null }
+        throw err
+      }
+    },
+
+    async setupChiefOfStaff(payload) {
+      if (!canCallDaemon()) {
+        throw consoleError('Connect to the local daemon to configure Chief of Staff.')
+      }
+      const res = await api.call('POST', '/chief-of-staff/setup', payload ?? {})
+      return { source: 'daemon', config: res?.chief_of_staff ?? res?.config ?? res }
+    },
+
+    async updateChiefInstructions(instructions) {
+      const clean = String(instructions ?? '').trim()
+      if (!clean) throw consoleError('Instructions cannot be empty.')
+      if (!canCallDaemon()) {
+        throw consoleError('Connect to the local daemon to update Chief of Staff instructions.')
+      }
+      const res = await api.call('PUT', '/chief-of-staff/instructions', { instructions: clean })
+      return { source: 'daemon', config: res?.chief_of_staff ?? res?.config ?? res }
     },
   }
 }

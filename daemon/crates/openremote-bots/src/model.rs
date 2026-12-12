@@ -312,6 +312,64 @@ impl PermissionMode {
             Self::FullAccess => "Full access",
         }
     }
+
+    /// Canonical OpenRemote session permission word enforced when spawning
+    /// a Bot session so a Bot's policy is honored by the runtime App.
+    pub fn to_canonical_session_word(&self) -> &'static str {
+        match self {
+            Self::ReadOnly => "plan",
+            Self::AskForApproval => "manual",
+            Self::WorkspaceWrite => "accept_edits",
+            Self::FullAccess => "bypass_permissions",
+        }
+    }
+}
+
+/// Execution backend bound to a Bot: a local/peer RMA App, a remote AG-UI
+/// HTTP/SSE endpoint, or a remote Mastra server.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BotBackend {
+    LocalApp {
+        harness_id: String,
+    },
+    RemoteAgUi {
+        endpoint: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        framework: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auth_header_secret_ref: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        callback_token_sha256: Option<String>,
+    },
+    RemoteMastra {
+        base_url: String,
+        agent_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auth_header_secret_ref: Option<String>,
+    },
+}
+
+/// Visibility of a Bot within the workspace or organization.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BotVisibility {
+    #[default]
+    Private,
+    Public,
+}
+
+/// Persisted multi-Bot handoff and collaboration group.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct BotGroup {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub bot_ids: Vec<String>,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub created_at: i64,
 }
 
 /// Controls whether OpenRemote injects `MEMORY.md` or lets the App manage its
@@ -328,8 +386,12 @@ pub enum MemoryMode {
 /// Persistent bot manifest stored at `<data_dir>/bots/<bot-id>/bot.json`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BotConfig {
+    #[serde(default = "default_schema_version")]
+    pub version: u32,
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub handle: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
@@ -337,13 +399,25 @@ pub struct BotConfig {
     pub machine_id: Option<String>,
     pub harness_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<BotBackend>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     #[serde(default)]
+    pub visibility: BotVisibility,
+    #[serde(default)]
+    pub isolated_computer: bool,
+    #[serde(default)]
     pub permission_mode: PermissionMode,
     #[serde(default)]
     pub memory_mode: MemoryMode,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delegation_bot_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skill_slugs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model_connection_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_around_cron: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -353,8 +427,12 @@ pub struct BotConfig {
     #[serde(default)]
     pub paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_name: Option<String>,
     pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<i64>,
 }
 
 impl BotConfig {
@@ -370,35 +448,85 @@ impl BotConfig {
         let handle = normalize_handle(&handle.into())?;
         validate_bot_id(&id)?;
         Ok(Self {
+            version: SCHEMA_VERSION,
             id,
             name: name.into().trim().to_string(),
+            title: None,
             handle,
             avatar: None,
             machine_id: None,
             harness_id: harness_id.into().trim().to_string(),
+            backend: None,
             model: None,
             effort: None,
+            visibility: BotVisibility::Private,
+            isolated_computer: false,
             permission_mode: PermissionMode::AskForApproval,
             memory_mode: MemoryMode::Openremote,
+            delegation_bot_ids: Vec::new(),
+            skill_slugs: Vec::new(),
+            default_model_connection_id: None,
             look_around_cron: None,
             memory_upkeep_cron: None,
             enabled: true,
             paused: false,
+            owner_id: None,
             owner_name: None,
             created_at: now_ms(),
+            deleted_at: None,
         })
     }
 
-    /// Validates identifiers stored inside this config.
+    /// Validates identifiers and backend secret references stored inside this config.
     pub fn validate(&self) -> Result<(), BotError> {
         validate_bot_id(&self.id)?;
         validate_handle(&self.handle)?;
+        if let Some(ref backend) = self.backend {
+            match backend {
+                BotBackend::LocalApp { .. } => {}
+                BotBackend::RemoteAgUi {
+                    auth_header_secret_ref,
+                    ..
+                } => {
+                    if let Some(secret_ref) = auth_header_secret_ref {
+                        validate_keychain_ref("backend.auth_header_secret_ref", secret_ref)?;
+                    }
+                }
+                BotBackend::RemoteMastra {
+                    auth_header_secret_ref,
+                    ..
+                } => {
+                    if let Some(secret_ref) = auth_header_secret_ref {
+                        validate_keychain_ref("backend.auth_header_secret_ref", secret_ref)?;
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
-    /// Returns true when the bot is both enabled and not paused.
+    /// Returns true when the bot is enabled, not paused, and not soft-deleted.
     pub fn is_active(&self) -> bool {
-        self.enabled && !self.paused
+        self.enabled && !self.paused && self.deleted_at.is_none()
+    }
+
+    /// Returns true when this bot has been soft-deleted (retained as tombstone).
+    pub fn is_deleted(&self) -> bool {
+        self.deleted_at.is_some()
+    }
+
+    /// Resolves the effective backend, defaulting to `LocalApp { harness_id }`.
+    pub fn effective_backend(&self) -> BotBackend {
+        self.backend
+            .clone()
+            .unwrap_or_else(|| BotBackend::LocalApp {
+                harness_id: self.harness_id.clone(),
+            })
+    }
+
+    /// Returns true when `target_bot_id` is explicitly granted in `delegation_bot_ids`.
+    pub fn can_delegate_to(&self, target_bot_id: &str) -> bool {
+        self.delegation_bot_ids.iter().any(|id| id == target_bot_id)
     }
 }
 

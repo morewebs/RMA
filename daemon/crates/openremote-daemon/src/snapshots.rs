@@ -1646,6 +1646,10 @@ mod tests {
             parent: None,
             carry_transcript: None,
             bot_id: None,
+            participant_bot_ids: Vec::new(),
+            brief_mode: None,
+            imported_from: None,
+            pinned: false,
         };
         store
             .append_batch(

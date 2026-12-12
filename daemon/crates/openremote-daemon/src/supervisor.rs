@@ -35,7 +35,6 @@ use crate::slash;
 mod accounts;
 mod attention;
 mod carry;
-mod switch_harness;
 mod composer;
 mod guards;
 mod switch_harness;
@@ -217,6 +216,23 @@ fn origin_line(origin: &Origin) -> String {
     format!("[Message from agent \"{title}\", not from the user]")
 }
 
+/// Configuration options for creating a Bot-bound session (local or synced).
+pub struct BotSessionOptions {
+    pub harness: String,
+    pub workspace: Option<std::path::PathBuf>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub permission_mode: Option<String>,
+    pub fast: bool,
+    pub executor: Option<openremote_core::DeviceId>,
+    pub endpoint_id: Option<String>,
+    pub app_account_id: Option<String>,
+    pub bot_id: String,
+    pub participant_bot_ids: Vec<String>,
+    pub brief_mode: Option<String>,
+    pub title: Option<String>,
+}
+
 impl Supervisor {
     /// Build the supervisor over an opened store and a probed registry.
     /// The registry is injected so tests can point harnesses at fixture
@@ -266,9 +282,11 @@ impl Supervisor {
             workspace_events: broadcast::channel(256).0,
             blobs,
         });
-        supervisor.spawn_presence_ticker(this_machine);
-        supervisor.spawn_schedule_engine();
-        supervisor.spawn_snapshot_pruner();
+        if tokio::runtime::Handle::try_current().is_ok() {
+            supervisor.spawn_presence_ticker(this_machine);
+            supervisor.spawn_schedule_engine();
+            supervisor.spawn_snapshot_pruner();
+        }
         supervisor
     }
 
@@ -1692,8 +1710,8 @@ impl Supervisor {
         .await
     }
 
-    /// Create a local session bound to an RMA Bot (`bot_id`), so the bot's
-    /// capped brief and self-scoped MCP tools attach automatically.
+    /// Create a local or synced session bound to an RMA Bot (`bot_id`), so the
+    /// bot's capped brief and self-scoped MCP tools attach automatically.
     #[allow(clippy::too_many_arguments)]
     pub async fn create_bot_session(
         self: &Arc<Self>,
@@ -1703,23 +1721,50 @@ impl Supervisor {
         effort: Option<String>,
         permission_mode: Option<String>,
         fast: bool,
+        executor: Option<openremote_core::DeviceId>,
         endpoint_id: Option<String>,
         app_account_id: Option<String>,
         bot_id: String,
     ) -> Result<Session, SupervisorError> {
-        self.create_session_in(
-            harness,
+        self.create_bot_session_with_options(BotSessionOptions {
+            harness: harness.to_string(),
             workspace,
             model,
             effort,
             permission_mode,
             fast,
-            None,
+            executor,
             endpoint_id,
             app_account_id,
+            bot_id,
+            participant_bot_ids: Vec::new(),
+            brief_mode: None,
+            title: None,
+        })
+        .await
+    }
+
+    /// Create a local or synced Bot session with optional group participants,
+    /// brief mode (`interactive` | `look_around` | `memory_upkeep`), and title.
+    pub async fn create_bot_session_with_options(
+        self: &Arc<Self>,
+        opts: BotSessionOptions,
+    ) -> Result<Session, SupervisorError> {
+        self.create_session_full(
+            &opts.harness,
+            opts.workspace,
+            opts.model,
+            opts.effort,
+            opts.permission_mode,
+            opts.fast,
+            opts.executor,
+            opts.endpoint_id,
+            opts.app_account_id,
             None,
-            None,
-            Some(bot_id),
+            opts.title,
+            Some(opts.bot_id),
+            opts.participant_bot_ids,
+            opts.brief_mode,
         )
         .await
     }
@@ -1742,6 +1787,43 @@ impl Supervisor {
         parent: Option<ParentLink>,
         title: Option<String>,
         bot_id: Option<String>,
+    ) -> Result<Session, SupervisorError> {
+        self.create_session_full(
+            harness,
+            workspace,
+            model,
+            effort,
+            permission_mode,
+            fast,
+            executor,
+            endpoint_id,
+            app_account_id,
+            parent,
+            title,
+            bot_id,
+            Vec::new(),
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn create_session_full(
+        self: &Arc<Self>,
+        harness: &str,
+        workspace: Option<std::path::PathBuf>,
+        model: Option<String>,
+        effort: Option<String>,
+        permission_mode: Option<String>,
+        fast: bool,
+        executor: Option<openremote_core::DeviceId>,
+        endpoint_id: Option<String>,
+        app_account_id: Option<String>,
+        parent: Option<ParentLink>,
+        title: Option<String>,
+        bot_id: Option<String>,
+        participant_bot_ids: Vec<String>,
+        brief_mode: Option<String>,
     ) -> Result<Session, SupervisorError> {
         // A custom model id is free text in the harness's own spelling -
         // the only bar is shape, never the catalog. An empty pick means
@@ -1810,6 +1892,10 @@ impl Supervisor {
             mentioned_chats: Vec::new(),
             carry_transcript: None,
             bot_id,
+            participant_bot_ids,
+            brief_mode,
+            imported_from: None,
+            pinned: false,
             parent,
         };
         let id = session.id;
@@ -1873,6 +1959,91 @@ impl Supervisor {
     /// Send a prompt: turn + user message events, then the envelope.
     pub async fn prompt(&self, id: &SessionId, text: &str) -> Result<(), SupervisorError> {
         self.prompt_as(id, text, None, &[]).await
+    }
+
+    /// Rebind a conversation to another Bot, clearing its cached Bot Brief flag
+    /// so the new Bot's brief is injected on the next turn and broadcasting
+    /// `session.updated` to live listeners.
+    pub fn set_session_bot(
+        &self,
+        id: &SessionId,
+        bot_id: Option<String>,
+    ) -> Result<Session, SupervisorError> {
+        let updated = self
+            .with_store(|s| s.set_session_bot(id, bot_id))
+            .map_err(store_error)?;
+        self.forget_prompt_note(id);
+        self.emit_all(
+            id,
+            vec![EventPayload::SessionUpdated {
+                session: updated.clone(),
+            }],
+        )?;
+        Ok(updated)
+    }
+
+    /// Update the participant Bot list on a multi-Bot Group Conversation and
+    /// broadcast `session.updated`.
+    pub fn set_session_participants(
+        &self,
+        id: &SessionId,
+        participant_bot_ids: Vec<String>,
+    ) -> Result<Session, SupervisorError> {
+        let updated = self
+            .with_store(|s| s.set_session_participants(id, participant_bot_ids))
+            .map_err(store_error)?;
+        self.emit_all(
+            id,
+            vec![EventPayload::SessionUpdated {
+                session: updated.clone(),
+            }],
+        )?;
+        Ok(updated)
+    }
+
+    /// Update a Bot session's brief execution mode (`interactive`, `look_around`,
+    /// or `memory_upkeep`) and reset the one-time brief cache so the new mode's
+    /// brief lands cleanly on the next turn.
+    pub fn set_session_brief_mode(
+        &self,
+        id: &SessionId,
+        brief_mode: Option<String>,
+    ) -> Result<Session, SupervisorError> {
+        let updated = self
+            .with_store(|s| s.set_session_brief_mode(id, brief_mode))
+            .map_err(store_error)?;
+        self.forget_prompt_note(id);
+        self.emit_all(
+            id,
+            vec![EventPayload::SessionUpdated {
+                session: updated.clone(),
+            }],
+        )?;
+        Ok(updated)
+    }
+
+    /// Append an attributed informational note directly to a session's event
+    /// stream without re-running the asking model.
+    pub fn append_note(&self, id: &SessionId, text: String) -> Result<(), SupervisorError> {
+        self.emit_all(id, vec![EventPayload::NoteAdded { text }])?;
+        Ok(())
+    }
+
+    /// Atomically persist an imported historical conversation (`SessionCreated`
+    /// plus its `MessageAdded` transcript) into the store and notify listeners.
+    pub fn import_session(
+        &self,
+        session: Session,
+        messages: Vec<openremote_core::ChatMessage>,
+    ) -> Result<Session, SupervisorError> {
+        let id = session.id;
+        let mut payloads = Vec::with_capacity(1 + messages.len());
+        payloads.push(EventPayload::SessionCreated { session });
+        for message in messages {
+            payloads.push(EventPayload::MessageAdded { message });
+        }
+        self.emit_all(&id, payloads)?;
+        self.session(&id)
     }
 
     /// A message with pictures (the composer's attachments): kept for the

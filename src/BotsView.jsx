@@ -10,6 +10,10 @@ import { PanelSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
+  ChatCircleDots,
+  Eye,
+  EyeSlash,
+  Globe,
   MagnifyingGlass,
   Plus,
   PushPin,
@@ -25,6 +29,7 @@ import { HarnessMark } from './brand-marks.jsx'
 import {
   MAX_HANDOFF_HOPS,
   STARTER_TEMPLATES,
+  backendDisplayLabel,
   closeBotThread,
   countNeedsYou,
   createBotFromTemplate,
@@ -37,8 +42,6 @@ import {
   saveLocalBotsState,
   slugifyBotId,
   toggleBotAutomation,
-  togglePinnedBot,
-  undoMemory,
 } from './bots.js'
 import { pickable } from './harness-manager.js'
 import { harnessLabel } from './harness-names.js'
@@ -52,7 +55,7 @@ const VIEWS = [
   { id: 'groups', label: 'Groups' },
 ]
 
-export default function BotsView({ onStartChat = null, searchTarget = null }) {
+export default function BotsView({ onStartChat = null, onStartGroupChat = null, searchTarget = null }) {
   const consoleState = useConsole()
   const api = consoleState?.api ?? null
   const allHarnesses = consoleState?.capabilities?.harnesses ?? []
@@ -71,6 +74,7 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
   const [selectedId, setSelectedId] = useState(null)
   const [view, setView] = useState('bots')
   const [query, setQuery] = useState('')
+  const [showHidden, setShowHidden] = useState(false)
   const [modal, setModal] = useState(null)
   const [groupDraft, setGroupDraft] = useState(null)
   const searchTargetId = searchTarget?.record
@@ -107,37 +111,43 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
     }
   }, [client])
 
-  // Apply and persist a local workspace change outside any setState updater.
-  const applyWorkspace = useCallback((next) => {
+  // Apply a daemon or local workspace result strictly outside React setState updaters.
+  const commitWorkspace = useCallback((next, { saved = true, persistLocal = false } = {}) => {
     workspaceRef.current = next
     setWorkspace(next)
-    const ok = saveLocalBotsState(next)
-    setStorageWarning(!ok)
+    if (persistLocal) {
+      const ok = saveLocalBotsState(next)
+      setStorageWarning(!ok)
+    } else {
+      setStorageWarning(!saved)
+    }
   }, [])
 
   const saveBundle = useCallback(
     async (bundle) => {
       const current = workspaceRef.current
       const res = await client.saveBot(bundle, current)
-      workspaceRef.current = res.workspace
-      setWorkspace(res.workspace)
-      setStorageWarning(!res.saved)
+      commitWorkspace(res.workspace, { saved: res.saved })
+      setLoadError(null)
       setSelectedId(bundle.config.id)
       setView('bots')
     },
-    [client],
+    [client, commitWorkspace],
   )
 
   const deleteBot = useCallback(
     async (botId) => {
-      const current = workspaceRef.current
-      const res = await client.deleteBot(botId, current)
-      workspaceRef.current = res.workspace
-      setWorkspace(res.workspace)
-      setStorageWarning(!res.saved)
-      setSelectedId((prev) => (prev === botId ? null : prev))
+      try {
+        const current = workspaceRef.current
+        const res = await client.deleteBot(botId, current)
+        commitWorkspace(res.workspace, { saved: res.saved })
+        setLoadError(null)
+        setSelectedId((prev) => (prev === botId ? null : prev))
+      } catch (err) {
+        setLoadError(errorCopy(err))
+      }
     },
-    [client],
+    [client, commitWorkspace],
   )
 
   const mutateBot = useCallback(
@@ -156,11 +166,123 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
     [saveBundle],
   )
 
+  const handleUndoMemory = useCallback(
+    async (botId) => {
+      try {
+        const res = await client.undoMemory(botId, workspaceRef.current)
+        commitWorkspace(res.workspace, { saved: res.saved })
+        setLoadError(null)
+      } catch (err) {
+        setLoadError(errorCopy(err))
+      }
+    },
+    [client, commitWorkspace],
+  )
+
+  const handleDuplicate = useCallback(
+    async (botId) => {
+      try {
+        const res = await client.duplicateBot(botId, {}, workspaceRef.current)
+        commitWorkspace(res.workspace, { saved: res.saved })
+        setLoadError(null)
+        if (res.bot?.config?.id) setSelectedId(res.bot.config.id)
+      } catch (err) {
+        setLoadError(errorCopy(err))
+      }
+    },
+    [client, commitWorkspace],
+  )
+
+  const handleResetMemory = useCallback(
+    async (botId) => {
+      try {
+        const res = await client.resetMemory(botId, workspaceRef.current)
+        commitWorkspace(res.workspace, { saved: res.saved })
+        setLoadError(null)
+      } catch (err) {
+        setLoadError(errorCopy(err))
+      }
+    },
+    [client, commitWorkspace],
+  )
+
+  const handleTogglePin = useCallback(
+    async (botId) => {
+      const current = workspaceRef.current
+      const bot = current.bots.find((b) => b.config.id === botId)
+      const currentlyPinned = current.pinned.includes(botId) || Boolean(bot?.preferences?.pinned)
+      try {
+        const res = await client.updatePreferences(botId, { pinned: !currentlyPinned }, current)
+        commitWorkspace(res.workspace, { saved: res.saved })
+        setLoadError(null)
+      } catch (err) {
+        setLoadError(errorCopy(err))
+      }
+    },
+    [client, commitWorkspace],
+  )
+
+  const handleToggleHide = useCallback(
+    async (botId) => {
+      const current = workspaceRef.current
+      const bot = current.bots.find((b) => b.config.id === botId)
+      const currentlyHidden = Boolean(bot?.preferences?.hidden)
+      try {
+        const res = await client.updatePreferences(botId, { hidden: !currentlyHidden }, current)
+        commitWorkspace(res.workspace, { saved: res.saved })
+        setLoadError(null)
+      } catch (err) {
+        setLoadError(errorCopy(err))
+      }
+    },
+    [client, commitWorkspace],
+  )
+
+  const handleRespondQuestion = useCallback(
+    async (botId, qid, reply) => {
+      try {
+        const res = await client.respondQuestion(botId, qid, reply, workspaceRef.current)
+        commitWorkspace(res.workspace, { saved: res.saved })
+        setLoadError(null)
+      } catch (err) {
+        setLoadError(errorCopy(err))
+      }
+    },
+    [client, commitWorkspace],
+  )
+
+  const handleDismissQuestion = useCallback(
+    async (botId, qid) => {
+      try {
+        const res = await client.dismissQuestion(botId, qid, workspaceRef.current)
+        commitWorkspace(res.workspace, { saved: res.saved })
+        setLoadError(null)
+      } catch (err) {
+        setLoadError(errorCopy(err))
+      }
+    },
+    [client, commitWorkspace],
+  )
+
+  const handleSaveGuardRules = useCallback(
+    async (botId, rules) => {
+      const res = await client.saveGuardRules(botId, rules, workspaceRef.current)
+      commitWorkspace(res.workspace, { saved: res.saved })
+      setLoadError(null)
+      return res
+    },
+    [client, commitWorkspace],
+  )
+
   const grouped = useMemo(
-    () => groupBotsForSidebar(workspace.bots, workspace.pinned, query),
-    [workspace.bots, workspace.pinned, query],
+    () => groupBotsForSidebar(workspace.bots, workspace.pinned, query, { showHidden }),
+    [workspace.bots, workspace.pinned, query, showHidden],
   )
   const existingIds = useMemo(() => workspace.bots.map((b) => b.config.id), [workspace.bots])
+  const botsById = useMemo(
+    () => new Map(workspace.bots.map((b) => [b.config.id, b])),
+    [workspace.bots],
+  )
   const selectedBot = useMemo(
     () => (selectedId ? workspace.bots.find((b) => b.config.id === selectedId) ?? null : null),
     [workspace.bots, selectedId],
@@ -196,7 +318,7 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
     setModal({ bot: draft, tab: 'import', isNew: true })
   }
 
-  const handleCreateGroup = (e) => {
+  const handleCreateGroup = async (e) => {
     e.preventDefault()
     if (!groupDraft?.name?.trim()) return
     const current = workspaceRef.current
@@ -208,26 +330,59 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
       bot_ids: groupDraft.bot_ids ?? [],
       note: `Shared bot channel (max ${MAX_HANDOFF_HOPS} handoff hops)`,
     }
-    applyWorkspace({ ...current, groups: [...current.groups, nextGroup] })
-    setGroupDraft(null)
+    try {
+      const res = await client.saveGroup(nextGroup, current)
+      commitWorkspace(res.workspace, { saved: res.saved })
+      setLoadError(null)
+      setGroupDraft(null)
+    } catch (err) {
+      setLoadError(errorCopy(err))
+    }
+  }
+
+  const handleDeleteGroup = async (groupId) => {
+    try {
+      const res = await client.deleteGroup(groupId, workspaceRef.current)
+      commitWorkspace(res.workspace, { saved: res.saved })
+      setLoadError(null)
+    } catch (err) {
+      setLoadError(errorCopy(err))
+    }
+  }
+
+  const launchGroupChat = (group, groupBots) => {
+    if (onStartGroupChat) {
+      onStartGroupChat(group, groupBots)
+      return
+    }
+    if (onStartChat && groupBots.length > 0) {
+      onStartChat({
+        ...groupBots[0],
+        group,
+        group_bots: groupBots,
+      })
+    }
   }
 
   const renderBotRow = (bundle) => {
     const cfg = bundle.config
     const needs = countNeedsYou(bundle)
-    const isPinned = workspace.pinned.includes(cfg.id)
+    const isPinned = workspace.pinned.includes(cfg.id) || Boolean(bundle.preferences?.pinned)
+    const isHidden = Boolean(bundle.preferences?.hidden)
     const active = cfg.enabled && !cfg.paused
+    const isRemote = cfg.backend?.kind === 'remote_ag_ui' || cfg.backend?.kind === 'remote_mastra'
     const appName = harnessLabel(cfg.harness_id, allHarnesses) || cfg.harness_id
+    const runtimeLabel = backendDisplayLabel(cfg, appName)
     const connectorsCount = (bundle.connectors?.connectors ?? []).filter((c) => c.enabled).length
 
     return (
-      <div key={cfg.id} className="bt-list-row">
+      <div key={cfg.id} className={`bt-list-row${isHidden ? ' is-hidden-bot' : ''}`}>
         <button
           type="button"
           className="bt-list-main"
           onClick={() => setSelectedId(cfg.id)}
         >
-          <BotFace botId={cfg.id} avatar={cfg.avatar} dim={!active} />
+          <BotFace botId={cfg.id} avatar={cfg.avatar} dim={!active || isHidden} />
           <span className="bt-list-copy">
             <span className="bt-list-title-row">
               <span className="bt-list-name pv">{cfg.name}</span>
@@ -235,14 +390,27 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
               {isPinned && (
                 <PushPin size={11} weight="fill" className="bt-pin-mark" aria-hidden="true" />
               )}
+              {isHidden && (
+                <EyeSlash size={11} className="bt-pin-mark" aria-hidden="true" />
+              )}
             </span>
             <span className="bt-list-meta">
-              {cfg.harness_id && <span aria-hidden="true"><HarnessMark harness={cfg.harness_id} size={12} /></span>}
-              <span>{appName}</span>
+              {isRemote ? (
+                <Globe size={12} aria-hidden="true" />
+              ) : (
+                cfg.harness_id && <span aria-hidden="true"><HarnessMark harness={cfg.harness_id} size={12} /></span>
+              )}
+              <span>{runtimeLabel}</span>
               <span className="bt-sep" aria-hidden="true">·</span>
               <span className={active ? 'bt-state-active' : 'bt-state-muted'}>
                 {!cfg.enabled ? 'Disabled' : cfg.paused ? 'Paused' : 'Active'}
               </span>
+              {isHidden && (
+                <>
+                  <span className="bt-sep" aria-hidden="true">·</span>
+                  <span className="bt-state-muted">Hidden</span>
+                </>
+              )}
               {connectorsCount > 0 && (
                 <>
                   <span className="bt-sep" aria-hidden="true">·</span>
@@ -270,7 +438,6 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
               Chat
             </button>
           )}
-
         </div>
       </div>
     )
@@ -293,10 +460,13 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
         {selectedBot ? (
           <BotHome
             bot={selectedBot}
-            pinned={workspace.pinned.includes(selectedBot.config.id)}
+            pinned={workspace.pinned.includes(selectedBot.config.id) || Boolean(selectedBot.preferences?.pinned)}
+            allBots={workspace.bots}
             harnesses={allHarnesses}
             onBack={() => setSelectedId(null)}
-            onTogglePin={(id) => applyWorkspace(togglePinnedBot(workspaceRef.current, id))}
+            onTogglePin={handleTogglePin}
+            onToggleHide={handleToggleHide}
+            onDuplicate={handleDuplicate}
             onTogglePause={(id) =>
               mutateBot(id, (bundle) => ({
                 ...bundle,
@@ -305,12 +475,15 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
             }
             onEdit={(tab) => setModal({ bot: selectedBot, tab, isNew: false })}
             onDelete={deleteBot}
+            onResetMemory={handleResetMemory}
             onReplyThread={(botId, threadId, text) =>
               mutateBot(botId, (bundle) => replyToBotThread(bundle, threadId, text))
             }
             onCloseThread={(botId, threadId) =>
               mutateBot(botId, (bundle) => closeBotThread(bundle, threadId))
             }
+            onRespondQuestion={handleRespondQuestion}
+            onDismissQuestion={handleDismissQuestion}
             onToggleAutomation={(botId, automationId) =>
               mutateBot(botId, (bundle) => toggleBotAutomation(bundle, automationId))
             }
@@ -320,9 +493,13 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
             onDismissSuggestion={(botId, suggestionId) =>
               mutateBot(botId, (bundle) => dismissBotSuggestion(bundle, suggestionId))
             }
-            onUndoMemory={(botId) =>
-              mutateBot(botId, (bundle) => undoMemory(bundle)?.bundle ?? bundle)
-            }
+            onUndoMemory={handleUndoMemory}
+            onSaveGuardRules={handleSaveGuardRules}
+            onListBoundaries={client.listBoundaries}
+            onSaveBoundaries={client.saveBoundaries}
+            onTranslateBoundary={client.translateBoundary}
+            onCheckWhatIf={client.checkWhatIf}
+            onExportAuditCsv={client.exportAuditCsv}
             onStartChat={onStartChat}
           />
         ) : (
@@ -383,16 +560,31 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
               </div>
             ) : (
               <div className="bt-list-wrap">
-                {workspace.bots.length > 3 && (
-                  <label className="bt-search">
-                    <MagnifyingGlass size={16} aria-hidden="true" />
-                    <input type="search" value={query} onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Find a bot" aria-label="Find a bot" spellCheck={false} />
-                    {query && (
-                      <button type="button" className="bt-search-clear" onClick={() => setQuery('')}
-                        aria-label="Clear bot filter"><X size={14} aria-hidden="true" /></button>
+                {(workspace.bots.length > 3 || grouped.hiddenCount > 0) && (
+                  <div className="bt-roster-bar">
+                    {workspace.bots.length > 3 && (
+                      <label className="bt-search">
+                        <MagnifyingGlass size={16} aria-hidden="true" />
+                        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)}
+                          placeholder="Find a bot" aria-label="Find a bot" spellCheck={false} />
+                        {query && (
+                          <button type="button" className="bt-search-clear" onClick={() => setQuery('')}
+                            aria-label="Clear bot filter"><X size={14} aria-hidden="true" /></button>
+                        )}
+                      </label>
                     )}
-                  </label>
+                    {grouped.hiddenCount > 0 && (
+                      <button
+                        type="button"
+                        className={`bt-cat-pill bt-hidden-toggle${showHidden ? ' is-on' : ''}`}
+                        aria-pressed={showHidden}
+                        onClick={() => setShowHidden((current) => !current)}
+                      >
+                        {showHidden ? <Eye size={13} aria-hidden="true" /> : <EyeSlash size={13} aria-hidden="true" />}
+                        {showHidden ? `Showing hidden (${grouped.hiddenCount})` : `Show hidden (${grouped.hiddenCount})`}
+                      </button>
+                    )}
+                  </div>
                 )}
                 {[
                   { title: 'Needs you', rows: grouped.needsYou, count: grouped.totalNeedsYou },
@@ -408,10 +600,19 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
                   </section>
                 ))}
                 {grouped.needsYou.length === 0 && grouped.pinned.length === 0 && grouped.bots.length === 0 && (
-                  <div className="bt-empty-line-row">
-                    <p className="bt-empty-line">No bots match “{query}”.</p>
-                    <button type="button" className="bt-btn bt-btn--sm" onClick={() => setQuery('')}>Clear filter</button>
-                  </div>
+                  query ? (
+                    <div className="bt-empty-line-row">
+                      <p className="bt-empty-line">No bots match “{query}”.</p>
+                      <button type="button" className="bt-btn bt-btn--sm" onClick={() => setQuery('')}>Clear filter</button>
+                    </div>
+                  ) : grouped.hiddenCount > 0 && !showHidden ? (
+                    <div className="bt-empty-line-row">
+                      <p className="bt-empty-line">All {grouped.hiddenCount} bots are hidden.</p>
+                      <button type="button" className="bt-btn bt-btn--sm" onClick={() => setShowHidden(true)}>
+                        Show hidden
+                      </button>
+                    </div>
+                  ) : null
                 )}
               </div>
             ))}
@@ -524,31 +725,53 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
                   </div>
                 ) : (
                   <div className="bt-list">
-                    {workspace.groups.map((group) => (
-                      <div key={group.id} className="bt-list-row">
-                        <div className="bt-list-copy">
-                          <span className="bt-list-name pv">{group.name}</span>
-                          <span className="bt-list-meta">
-                            {group.bot_ids.length} {group.bot_ids.length === 1 ? 'bot' : 'bots'} ·
-                            max {MAX_HANDOFF_HOPS} hops
-                          </span>
+                    {workspace.groups.map((group) => {
+                      const groupBots = (group.bot_ids ?? [])
+                        .map((id) => botsById.get(id))
+                        .filter(Boolean)
+                      const handles = groupBots.map((b) => `@${b.config.handle}`).join(', ')
+                      return (
+                        <div key={group.id} className="bt-list-row">
+                          <div className="bt-list-copy">
+                            <span className="bt-list-name pv">{group.name}</span>
+                            <span className="bt-list-meta">
+                              <span>
+                                {group.bot_ids.length} {group.bot_ids.length === 1 ? 'bot' : 'bots'}
+                              </span>
+                              {handles && (
+                                <>
+                                  <span className="bt-sep" aria-hidden="true">·</span>
+                                  <span className="bt-mono">{handles}</span>
+                                </>
+                              )}
+                              <span className="bt-sep" aria-hidden="true">·</span>
+                              <span>max {MAX_HANDOFF_HOPS} hops</span>
+                            </span>
+                          </div>
+                          <div className="bt-list-trailing">
+                            {(onStartGroupChat || onStartChat) && groupBots.length > 0 && (
+                              <button
+                                type="button"
+                                className="bt-btn bt-btn--sm"
+                                onClick={() => launchGroupChat(group, groupBots)}
+                              >
+                                <ChatCircleDots size={13} aria-hidden="true" />
+                                Open group chat
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="bt-icon-btn bt-icon-btn--danger"
+                              aria-label={`Remove group ${group.name}`}
+                              title="Remove group"
+                              onClick={() => handleDeleteGroup(group.id)}
+                            >
+                              <X size={14} aria-hidden="true" />
+                            </button>
+                          </div>
                         </div>
-                        <button
-                          type="button"
-                          className="bt-icon-btn bt-icon-btn--danger"
-                          aria-label={`Remove group ${group.name}`}
-                          title="Remove group"
-                          onClick={() =>
-                            applyWorkspace({
-                              ...workspaceRef.current,
-                              groups: workspaceRef.current.groups.filter((g) => g.id !== group.id),
-                            })
-                          }
-                        >
-                          <X size={14} aria-hidden="true" />
-                        </button>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
               </section>
@@ -566,10 +789,15 @@ export default function BotsView({ onStartChat = null, searchTarget = null }) {
           onBrowseTemplates={() => { setModal(null); setView('templates') }}
           isNew={modal.isNew}
           existingIds={existingIds}
+          allBots={workspace.bots}
           harnesses={allHarnesses}
           availableApps={availableApps}
           modelsFor={consoleState?.modelsFor}
           connectionState={consoleState?.connection?.state}
+          onTestConnection={client.testConnection}
+          onListSecretRefs={client.listSecretRefs}
+          onSetSecret={client.setSecret}
+          onDeleteSecret={client.deleteSecret}
           onSave={saveBundle}
           onImportComplete={saveBundle}
           onClose={() => setModal(null)}

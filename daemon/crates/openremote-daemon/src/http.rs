@@ -188,7 +188,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (99)
+    // Machine tier (196)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
     ("GET", "/harnesses/{id}/models", Tier::Machine),
@@ -294,6 +294,114 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("PUT", "/bots/{id}/connectors", Tier::Machine),
     ("POST", "/bots/{id}/guard/check", Tier::Machine),
     ("GET", "/bots/{id}/activity", Tier::Machine),
+    // Bot parity sub-resources (secrets, vault, callback tokens/callbacks, and webhooks stay local-only)
+    ("GET", "/bots/{id}/automations", Tier::Machine),
+    ("PUT", "/bots/{id}/automations", Tier::Machine),
+    ("GET", "/bots/{id}/guard", Tier::Machine),
+    ("PUT", "/bots/{id}/guard", Tier::Machine),
+    ("GET", "/bots/{id}/questions", Tier::Machine),
+    ("POST", "/bots/{id}/questions/{qid}/respond", Tier::Machine),
+    ("POST", "/bots/{id}/questions/{qid}/dismiss", Tier::Machine),
+    ("GET", "/bots/attention", Tier::Machine),
+    ("GET", "/bots/groups", Tier::Machine),
+    ("POST", "/bots/groups", Tier::Machine),
+    ("DELETE", "/bots/groups/{group_id}", Tier::Machine),
+    ("POST", "/bots/{id}/duplicate", Tier::Machine),
+    ("GET", "/bots/{id}/preferences", Tier::Machine),
+    ("POST", "/bots/{id}/preferences", Tier::Machine),
+    ("POST", "/bots/{id}/reset", Tier::Machine),
+    ("GET", "/bots/{id}/delegation", Tier::Machine),
+    ("PUT", "/bots/{id}/delegation", Tier::Machine),
+    ("POST", "/bots/test-connection", Tier::Machine),
+    ("POST", "/bots/{id}/stop-handoff", Tier::Machine),
+    // Routines, Goals, Check-ins, and Chief of Staff
+    ("GET", "/routines", Tier::Machine),
+    ("POST", "/routines", Tier::Machine),
+    ("POST", "/routines/read", Tier::Machine),
+    ("DELETE", "/routines/{id}", Tier::Machine),
+    ("POST", "/routines/{id}/pause", Tier::Machine),
+    ("POST", "/routines/{id}/resume", Tier::Machine),
+    ("POST", "/routines/{id}/run", Tier::Machine),
+    ("GET", "/routines/{id}/runs", Tier::Machine),
+    ("GET", "/goals", Tier::Machine),
+    ("POST", "/goals", Tier::Machine),
+    ("POST", "/goals/{id}/pause", Tier::Machine),
+    ("POST", "/goals/{id}/resume", Tier::Machine),
+    ("POST", "/goals/{id}/complete", Tier::Machine),
+    ("POST", "/goals/{id}/progress", Tier::Machine),
+    ("POST", "/goals/{id}/triggers", Tier::Machine),
+    ("GET", "/check-ins", Tier::Machine),
+    ("POST", "/check-ins", Tier::Machine),
+    ("GET", "/check-in-items", Tier::Machine),
+    ("POST", "/check-in-items/{id}/dismiss", Tier::Machine),
+    ("POST", "/check-in-items/{id}/feedback", Tier::Machine),
+    ("GET", "/bots/{id}/check-in-note", Tier::Machine),
+    ("PUT", "/bots/{id}/check-in-note", Tier::Machine),
+    ("GET", "/chief-of-staff", Tier::Machine),
+    ("POST", "/chief-of-staff/set-up", Tier::Machine),
+    ("PUT", "/chief-of-staff/instructions", Tier::Machine),
+    ("POST", "/chief-of-staff/instructions/reset", Tier::Machine),
+    ("GET", "/chief-of-staff/closed-items", Tier::Machine),
+    ("POST", "/chief-of-staff/sweep", Tier::Machine),
+    // Reviewed Memories, Sources, and Cross-Assistant Memory Import
+    ("GET", "/memories", Tier::Machine),
+    ("POST", "/memories", Tier::Machine),
+    ("POST", "/memories/batch-decide", Tier::Machine),
+    ("PATCH", "/memories/{id}", Tier::Machine),
+    ("DELETE", "/memories/{id}", Tier::Machine),
+    ("GET", "/memory-sources", Tier::Machine),
+    ("POST", "/memory-sources", Tier::Machine),
+    ("DELETE", "/memory-sources/{id}", Tier::Machine),
+    ("GET", "/memory-imports/prompt", Tier::Machine),
+    ("POST", "/memory-imports", Tier::Machine),
+    // Approvals, Boundaries, What-If, and Audit Trail
+    ("GET", "/approvals", Tier::Machine),
+    ("POST", "/approvals", Tier::Machine),
+    ("POST", "/approvals/{id}/decide", Tier::Machine),
+    ("GET", "/approval-preferences", Tier::Machine),
+    ("PATCH", "/approval-preferences", Tier::Machine),
+    ("PUT", "/approval-preferences", Tier::Machine),
+    ("GET", "/conversation-grants", Tier::Machine),
+    ("DELETE", "/conversation-grants/{id}", Tier::Machine),
+    ("GET", "/boundaries", Tier::Machine),
+    ("PUT", "/boundaries", Tier::Machine),
+    ("POST", "/boundaries/translate", Tier::Machine),
+    ("POST", "/boundaries/replay", Tier::Machine),
+    ("POST", "/what-if/check", Tier::Machine),
+    ("GET", "/what-if/explanations/{id}", Tier::Machine),
+    ("GET", "/audit-events", Tier::Machine),
+    ("GET", "/audit-events/export", Tier::Machine),
+    // Typed Versioned Artifacts
+    ("GET", "/artifacts", Tier::Machine),
+    ("POST", "/artifacts", Tier::Machine),
+    ("GET", "/artifacts/{id}", Tier::Machine),
+    ("PATCH", "/artifacts/{id}", Tier::Machine),
+    ("DELETE", "/artifacts/{id}", Tier::Machine),
+    ("PUT", "/artifacts/{id}/content", Tier::Machine),
+    ("POST", "/artifacts/{id}/edits", Tier::Machine),
+    ("POST", "/artifacts/{id}/patches", Tier::Machine),
+    ("GET", "/artifacts/{id}/versions", Tier::Machine),
+    (
+        "POST",
+        "/artifacts/{id}/versions/{v}/restore",
+        Tier::Machine,
+    ),
+    ("POST", "/artifacts/{id}/comment-threads", Tier::Machine),
+    ("PUT", "/artifacts/{id}/sharing", Tier::Machine),
+    ("GET", "/artifacts/{id}/export", Tier::Machine),
+    // Teach-a-Bot Recordings and Automatic Learning
+    ("GET", "/recordings", Tier::Machine),
+    ("POST", "/recordings", Tier::Machine),
+    ("GET", "/learning/settings", Tier::Machine),
+    ("PATCH", "/learning/settings", Tier::Machine),
+    ("GET", "/learning/proposals", Tier::Machine),
+    ("POST", "/learning/proposals", Tier::Machine),
+    ("POST", "/learning/proposals/{id}/approve", Tier::Machine),
+    ("POST", "/learning/proposals/{id}/reject", Tier::Machine),
+    ("POST", "/learning/runs", Tier::Machine),
+    // Intent Routing and Unified Search
+    ("POST", "/sessions/route", Tier::Machine),
+    ("GET", "/search", Tier::Machine),
     // Skills
     ("GET", "/skills", Tier::Machine),
     ("POST", "/skills/toggle", Tier::Machine),
@@ -314,7 +422,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/receipts/{request_id}", Tier::Machine),
     ("GET", "/diagnostics", Tier::Machine),
     ("POST", "/state/backup", Tier::Machine),
-    // Chat tier (23)
+    // Chat tier (28)
     ("DELETE", "/sessions/{id}", Tier::Chat),
     ("GET", "/sessions/{id}/decisions", Tier::Chat),
     ("POST", "/sessions/{id}/prompts", Tier::Chat),
@@ -343,6 +451,10 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/sessions/{id}/wake", Tier::Chat),
     ("GET", "/sessions/{id}/recovery", Tier::Chat),
     ("GET", "/sessions/{id}/history", Tier::Chat),
+    ("PATCH", "/sessions/{id}/bot", Tier::Chat),
+    ("POST", "/sessions/{id}/carry-on", Tier::Chat),
+    ("POST", "/sessions/{id}/members", Tier::Chat),
+    ("DELETE", "/sessions/{id}/members/{bot_id}", Tier::Chat),
     ("POST", "/decisions/{id}/answer", Tier::Chat),
     // Read tier (1)
     // A synced chat's pictures, for the devices that show it.
@@ -519,7 +631,24 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/projects/{id}", axum::routing::delete(remove_project))
         .route("/sessions", get(list_sessions).post(create_session))
         .route("/sessions/with-app-account", post(create_account_session))
+        .route("/sessions/route", post(route_session_bot))
+        .route("/search", get(unified_search))
+        .route(
+            "/assistant-imports",
+            post(post_assistant_imports)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
         .route("/sessions/{id}", get(get_session).delete(delete_session))
+        .route(
+            "/sessions/{id}/bot",
+            axum::routing::patch(patch_session_bot),
+        )
+        .route("/sessions/{id}/carry-on", post(post_session_carry_on))
+        .route("/sessions/{id}/members", post(post_session_member))
+        .route(
+            "/sessions/{id}/members/{bot_id}",
+            axum::routing::delete(delete_session_member),
+        )
         .route("/sessions/{id}/events", get(session_events))
         .route("/sessions/{id}/decisions", get(list_decisions))
         // A message can carry pictures: past axum's 2 MB default.
@@ -2164,9 +2293,12 @@ struct CreateSessionBody {
     /// Cloud: sync the chat to the user's other devices.
     #[serde(default)]
     synced: bool,
-    /// Local RMA Bot id to bind this chat to (never accepted over Cloud peer routes).
+    /// RMA Bot id to bind this chat to (supported on both local and consented synced machines).
     #[serde(default)]
     bot_id: Option<String>,
+    /// Additional participating Bot ids for multi-Bot Group Conversations.
+    #[serde(default)]
+    participant_bot_ids: Vec<String>,
 }
 
 /// Older daemons cannot understand a selected App account, so an account-bearing
@@ -2251,36 +2383,93 @@ async fn create_session(
             );
         }
     }
+    let mut participant_bot_ids = Vec::new();
+    let mut seen_participants = std::collections::BTreeSet::new();
+    for raw_pid in &body.participant_bot_ids {
+        let trimmed = raw_pid.trim();
+        if !trimmed.is_empty() && seen_participants.insert(trimmed.to_string()) {
+            participant_bot_ids.push(trimmed.to_string());
+        }
+    }
     let bot_id = body
         .bot_id
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    if let Some(ref bid) = bot_id {
-        if peer.is_some() || body.synced || target.is_some() {
+        .map(str::to_string)
+        .or_else(|| participant_bot_ids.first().cloned());
+
+    let bot_cfg = if let Some(ref bid) = bot_id {
+        let cfg = match app.bots.store.get_bot(bid) {
+            Ok(c) => c,
+            Err(err) => return error(StatusCode::NOT_FOUND, &format!("bot not found: {err}")),
+        };
+        if cfg.is_deleted() {
             return error(
-                StatusCode::BAD_REQUEST,
-                "bot chats are local-only on this machine",
+                StatusCode::CONFLICT,
+                &format!("bot '{bid}' has been deleted"),
             );
         }
-        if let Err(err) = app.bots.store.get_bot(bid) {
-            return error(StatusCode::NOT_FOUND, &format!("bot not found: {err}"));
+        Some(cfg)
+    } else {
+        None
+    };
+
+    for pid in &participant_bot_ids {
+        let p_cfg = match app.bots.store.get_bot(pid) {
+            Ok(c) => c,
+            Err(err) => {
+                return error(
+                    StatusCode::NOT_FOUND,
+                    &format!("participant bot not found: {err}"),
+                );
+            }
+        };
+        if p_cfg.is_deleted() {
+            return error(
+                StatusCode::CONFLICT,
+                &format!("participant bot '{pid}' has been deleted"),
+            );
         }
     }
-    let created = if let Some(bid) = bot_id.clone() {
+
+    let created = if let (Some(bid), Some(cfg)) = (bot_id.clone(), bot_cfg) {
+        let caller_perm = body
+            .permission_mode
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if cfg.permission_mode == openremote_bots::PermissionMode::ReadOnly {
+            if let Some(ref pm) = caller_perm {
+                if openremote_core::model::normalize_canonical_permission(pm)
+                    == Some(openremote_core::model::PERMISSION_BYPASS)
+                {
+                    return error(
+                        StatusCode::BAD_REQUEST,
+                        "read-only bot cannot run with bypass_permissions",
+                    );
+                }
+            }
+        }
+        let effective_perm = caller_perm
+            .or_else(|| Some(cfg.permission_mode.to_canonical_session_word().to_string()));
         app.supervisor
-            .create_bot_session(
-                &body.harness,
+            .create_bot_session_with_options(crate::supervisor::BotSessionOptions {
+                harness: body.harness.clone(),
                 workspace,
-                body.model.clone(),
-                body.effort.clone(),
-                body.permission_mode.clone(),
-                body.fast,
-                body.endpoint_id.clone(),
-                body.app_account_id.clone(),
-                bid,
-            )
+                model: body.model.clone().or(cfg.model),
+                effort: body.effort.clone().or(cfg.effort),
+                permission_mode: effective_perm,
+                fast: body.fast,
+                executor,
+                endpoint_id: body.endpoint_id.clone(),
+                app_account_id: body.app_account_id.clone(),
+                bot_id: bid,
+                participant_bot_ids,
+                brief_mode: Some(openremote_bots::BriefMode::Interactive.as_str().to_string()),
+                title: None,
+            })
             .await
     } else {
         app.supervisor
@@ -2353,8 +2542,1430 @@ impl CreateSessionBody {
         if let Some(workspace) = &self.workspace {
             body["workspace"] = json!(workspace);
         }
+        if let Some(bot_id) = &self.bot_id {
+            body["bot_id"] = json!(bot_id);
+        }
+        if !self.participant_bot_ids.is_empty() {
+            body["participant_bot_ids"] = json!(self.participant_bot_ids);
+        }
         body
     }
+}
+
+// ---- Bot conversation parity routes (route, search, move bot, carry-on, members, imports) ----
+
+#[derive(Deserialize)]
+struct RouteSessionBody {
+    #[serde(default)]
+    prompt: String,
+    #[serde(default)]
+    bot_handle: Option<String>,
+    #[serde(default)]
+    actor_id: Option<String>,
+}
+
+fn active_visible_bots(app: &App, actor: &str) -> Vec<openremote_bots::BotConfig> {
+    let prefs = app
+        .bots
+        .preferences
+        .list_for_actor(actor)
+        .unwrap_or_default();
+    app.bots
+        .store
+        .list_bots()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|b| b.is_active())
+        .filter(|b| !prefs.get(&b.id).is_some_and(|p| p.hidden))
+        .collect()
+}
+
+fn bot_route_candidate_json(b: &openremote_bots::BotConfig) -> Value {
+    json!({
+        "bot_id": b.id,
+        "handle": b.handle,
+        "name": b.name,
+    })
+}
+
+fn detect_prompt_connector_intents(prompt_lower: &str) -> Vec<openremote_bots::ConnectorKind> {
+    use openremote_bots::ConnectorKind;
+    let mut kinds = Vec::new();
+    let checks: &[(ConnectorKind, &[&str])] = &[
+        (
+            ConnectorKind::Github,
+            &["github", "pull request", "pr #", "git repo", "github issue"],
+        ),
+        (ConnectorKind::Linear, &["linear", "linear issue", "sprint"]),
+        (ConnectorKind::Slack, &["slack", "slack channel"]),
+        (
+            ConnectorKind::Google,
+            &[
+                "gmail",
+                "google calendar",
+                "google drive",
+                "google docs",
+                "google sheets",
+                "inbox",
+                "email",
+            ],
+        ),
+        (ConnectorKind::Telegram, &["telegram"]),
+        (ConnectorKind::Discord, &["discord"]),
+        (ConnectorKind::Webhook, &["webhook"]),
+    ];
+    for (kind, phrases) in checks {
+        if phrases.iter().any(|p| prompt_lower.contains(p)) {
+            kinds.push(*kind);
+        }
+    }
+    kinds
+}
+
+/// `POST /sessions/route` - deterministic `@handle` or unique connected-App
+/// holder intent router over active non-hidden Bots.
+async fn route_session_bot(
+    State(app): State<Arc<App>>,
+    Json(body): Json<RouteSessionBody>,
+) -> Response {
+    let actor = body.actor_id.as_deref().unwrap_or("local");
+    let candidates = active_visible_bots(&app, actor);
+
+    // 1. Explicit `bot_handle` override.
+    if let Some(raw_handle) = body
+        .bot_handle
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let norm = raw_handle.trim_start_matches('@').to_ascii_lowercase();
+        if let Some(bot) = candidates
+            .iter()
+            .find(|b| b.handle == norm || b.id == norm || b.id == raw_handle)
+        {
+            return Json(json!({
+                "bot_id": bot.id,
+                "handle": bot.handle,
+                "name": bot.name,
+                "reason": "explicit_handle",
+            }))
+            .into_response();
+        }
+        return error(
+            StatusCode::NOT_FOUND,
+            &format!("no active visible bot matches '@{norm}'"),
+        );
+    }
+
+    // 2. `@handle` mentions embedded in the prompt.
+    let mut mentioned_ids = Vec::new();
+    let mut mentioned_bots: Vec<&openremote_bots::BotConfig> = Vec::new();
+    for token in body.prompt.split_whitespace() {
+        if let Some(after_at) = token.strip_prefix('@') {
+            let clean = after_at
+                .trim_end_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+                .to_ascii_lowercase();
+            if clean.is_empty() {
+                continue;
+            }
+            if let Some(bot) = candidates
+                .iter()
+                .find(|b| b.handle == clean || b.id == clean)
+            {
+                if !mentioned_ids.contains(&bot.id) {
+                    mentioned_ids.push(bot.id.clone());
+                    mentioned_bots.push(bot);
+                }
+            }
+        }
+    }
+    if mentioned_bots.len() == 1 {
+        let bot = mentioned_bots[0];
+        return Json(json!({
+            "bot_id": bot.id,
+            "handle": bot.handle,
+            "name": bot.name,
+            "reason": "at_mention",
+        }))
+        .into_response();
+    }
+    if mentioned_bots.len() > 1 {
+        let ambiguous: Vec<Value> = mentioned_bots
+            .iter()
+            .map(|b| bot_route_candidate_json(b))
+            .collect();
+        return Json(json!({
+            "bot_id": Value::Null,
+            "handle": Value::Null,
+            "name": Value::Null,
+            "reason": "ambiguous_mentions",
+            "ambiguous": ambiguous,
+        }))
+        .into_response();
+    }
+
+    // 3. Unique connected-App holder intent matching.
+    let prompt_lower = body.prompt.to_ascii_lowercase();
+    let detected_apps = detect_prompt_connector_intents(&prompt_lower);
+    for kind in detected_apps {
+        let holders: Vec<&openremote_bots::BotConfig> = candidates
+            .iter()
+            .filter(|b| {
+                app.bots
+                    .store
+                    .read_connectors(&b.id)
+                    .map(|c| c.enabled_kinds().contains(&kind))
+                    .unwrap_or(false)
+            })
+            .collect();
+        if holders.len() == 1 {
+            let bot = holders[0];
+            return Json(json!({
+                "bot_id": bot.id,
+                "handle": bot.handle,
+                "name": bot.name,
+                "reason": format!("unique_app_holder:{}", kind.as_str()),
+            }))
+            .into_response();
+        }
+        if holders.len() > 1 {
+            let ambiguous: Vec<Value> = holders
+                .iter()
+                .map(|b| bot_route_candidate_json(b))
+                .collect();
+            return Json(json!({
+                "bot_id": Value::Null,
+                "handle": Value::Null,
+                "name": Value::Null,
+                "reason": format!("ambiguous_app_holder:{}", kind.as_str()),
+                "ambiguous": ambiguous,
+            }))
+            .into_response();
+        }
+    }
+
+    // 4. Single active visible bot fallback, otherwise return candidates as ambiguous.
+    if candidates.len() == 1 {
+        let bot = &candidates[0];
+        return Json(json!({
+            "bot_id": bot.id,
+            "handle": bot.handle,
+            "name": bot.name,
+            "reason": "single_active_bot",
+        }))
+        .into_response();
+    }
+    let ambiguous: Vec<Value> = candidates.iter().map(bot_route_candidate_json).collect();
+    Json(json!({
+        "bot_id": Value::Null,
+        "handle": Value::Null,
+        "name": Value::Null,
+        "reason": if ambiguous.is_empty() { "no_active_bots" } else { "no_unique_match" },
+        "ambiguous": ambiguous,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct UnifiedSearchQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    actor_id: Option<String>,
+}
+
+/// `GET /search?q=...&limit=...` - unified search over active non-hidden Bots
+/// and conversations. Conversations match strictly on session title or message
+/// content (never merely because the bound Bot's name matched `q`).
+async fn unified_search(
+    State(app): State<Arc<App>>,
+    peer: Option<axum::Extension<crate::host::PeerOrigin>>,
+    axum::extract::Query(query): axum::extract::Query<UnifiedSearchQuery>,
+) -> Response {
+    let needle = query.q.trim().to_ascii_lowercase();
+    let limit = query.limit.unwrap_or(20).clamp(1, 100);
+    let actor = query.actor_id.as_deref().unwrap_or("local");
+
+    let mut bots: Vec<openremote_bots::BotConfig> = active_visible_bots(&app, actor)
+        .into_iter()
+        .filter(|b| {
+            needle.is_empty()
+                || b.id.to_ascii_lowercase().contains(&needle)
+                || b.name.to_ascii_lowercase().contains(&needle)
+                || b.handle.to_ascii_lowercase().contains(&needle)
+                || b.title
+                    .as_deref()
+                    .is_some_and(|t| t.to_ascii_lowercase().contains(&needle))
+        })
+        .collect();
+    bots.truncate(limit);
+
+    let is_peer = peer.is_some();
+    let conversations: Vec<Value> = {
+        let store = crate::supervisor::lock_recovering(&app.store);
+        let mut sessions: Vec<&openremote_core::Session> = store
+            .sessions()
+            .into_iter()
+            .filter(|s| !is_peer || (s.executor.is_some() && store.executes_here(s)))
+            .collect();
+        sessions.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+        let mut out = Vec::new();
+        for s in sessions {
+            if out.len() >= limit {
+                break;
+            }
+            if needle.is_empty() {
+                out.push(json!({
+                    "id": s.id,
+                    "title": s.title,
+                    "harness": s.harness,
+                    "status": s.status,
+                    "bot_id": s.bot_id,
+                    "participant_bot_ids": s.participant_bot_ids,
+                    "pinned": s.pinned,
+                    "updated_at": s.updated_at,
+                    "matched_in": "recent",
+                }));
+                continue;
+            }
+            let title_match = s
+                .title
+                .as_deref()
+                .is_some_and(|t| t.to_ascii_lowercase().contains(&needle));
+            if title_match {
+                out.push(json!({
+                    "id": s.id,
+                    "title": s.title,
+                    "harness": s.harness,
+                    "status": s.status,
+                    "bot_id": s.bot_id,
+                    "participant_bot_ids": s.participant_bot_ids,
+                    "pinned": s.pinned,
+                    "updated_at": s.updated_at,
+                    "matched_in": "title",
+                    "snippet": s.title,
+                }));
+                continue;
+            }
+            if let Ok(events) = store.events_after(&s.id, None) {
+                let matched_msg = events.iter().rev().find_map(|ev| match &ev.payload {
+                    openremote_core::EventPayload::MessageAdded { message }
+                        if message.text.to_ascii_lowercase().contains(&needle) =>
+                    {
+                        let snippet: String = message.text.chars().take(160).collect();
+                        Some(snippet)
+                    }
+                    _ => None,
+                });
+                if let Some(snippet) = matched_msg {
+                    out.push(json!({
+                        "id": s.id,
+                        "title": s.title,
+                        "harness": s.harness,
+                        "status": s.status,
+                        "bot_id": s.bot_id,
+                        "participant_bot_ids": s.participant_bot_ids,
+                        "pinned": s.pinned,
+                        "updated_at": s.updated_at,
+                        "matched_in": "message",
+                        "snippet": snippet,
+                    }));
+                }
+            }
+        }
+        out
+    };
+
+    Json(json!({
+        "query": query.q,
+        "bots": bots,
+        "conversations": conversations,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct PatchSessionBotBody {
+    bot_id: String,
+    #[serde(default)]
+    actor_id: Option<String>,
+}
+
+/// `PATCH /sessions/{id}/bot` - Move Chat to Another Bot: refuses streaming
+/// turns and multi-Bot Group chats, rebinds `session.bot_id`, migrates ONLY
+/// chat-bound Routines (leaving Goals and Proactive Checks on the original Bot),
+/// and records a `conversation.bot_changed` audit event.
+async fn patch_session_bot(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<PatchSessionBotBody>,
+) -> Response {
+    let Some(session_id) = SessionId::parse(&id) else {
+        return error(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    let session = match app.supervisor.session(&session_id) {
+        Ok(s) => s,
+        Err(err) => return supervisor_error(err),
+    };
+    if matches!(
+        session.status,
+        openremote_core::SessionStatus::Starting
+            | openremote_core::SessionStatus::Working
+            | openremote_core::SessionStatus::Waiting
+    ) {
+        return error(
+            StatusCode::CONFLICT,
+            "cannot move a chat to another bot while a turn is streaming",
+        );
+    }
+    if !session.participant_bot_ids.is_empty() {
+        return error(
+            StatusCode::CONFLICT,
+            "cannot move a multi-bot group conversation to a single bot",
+        );
+    }
+    let new_bot_id = body.bot_id.trim().to_string();
+    if new_bot_id.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "bot_id cannot be empty");
+    }
+    let target_cfg = match app.bots.store.get_bot(&new_bot_id) {
+        Ok(cfg) => cfg,
+        Err(err) => return error(StatusCode::NOT_FOUND, &format!("bot not found: {err}")),
+    };
+    if target_cfg.is_deleted() {
+        return error(
+            StatusCode::CONFLICT,
+            &format!("bot '{new_bot_id}' has been deleted"),
+        );
+    }
+    let previous_bot_id = session.bot_id.clone();
+    let updated = match app
+        .supervisor
+        .set_session_bot(&session_id, Some(new_bot_id.clone()))
+    {
+        Ok(s) => s,
+        Err(err) => return supervisor_error(err),
+    };
+    let migrated_routine_ids = match app
+        .bots
+        .routines
+        .migrate_session_routines(&session_id.to_string(), &new_bot_id)
+    {
+        Ok(ids) => ids,
+        Err(err) => return error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    };
+
+    let actor_id = body
+        .actor_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("local")
+        .to_string();
+    let summary = format!(
+        "Moved conversation {} from {} to '{}' (migrated {} routine(s))",
+        session_id,
+        previous_bot_id.as_deref().unwrap_or("none"),
+        new_bot_id,
+        migrated_routine_ids.len()
+    );
+    let _ = app.bots.policy.record_audit(&openremote_bots::AuditEvent {
+        id: format!("aud-{}", uuid::Uuid::new_v4().simple()),
+        timestamp_ms: openremote_bots::now_ms(),
+        outcome: "allowed".to_string(),
+        dry_run: false,
+        actor_id,
+        bot_id: Some(new_bot_id.clone()),
+        session_id: Some(session_id.to_string()),
+        run_id: None,
+        initiator_kind: openremote_bots::InitiatorKind::Person,
+        initiator_id: None,
+        credential_kind: openremote_bots::CredentialKind::Session,
+        surface: "governance".to_string(),
+        action: "conversation.bot_changed".to_string(),
+        target_summary: summary.clone(),
+        matched_rule_id: None,
+    });
+    let _ = app
+        .bots
+        .record_activity(&crate::bots::BotActivityEntry::new(
+            &new_bot_id,
+            "conversation.bot_changed",
+            summary,
+        ));
+    app.notify_data_changed("sessions", Some(new_bot_id.clone()));
+    if !migrated_routine_ids.is_empty() {
+        app.notify_data_changed("routines", Some(new_bot_id));
+    }
+
+    Json(json!({
+        "session": updated,
+        "migrated_routine_ids": migrated_routine_ids,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct CarryOnBody {
+    #[serde(default)]
+    prompt: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+/// `POST /sessions/{id}/carry-on` - resumes a waiting, idle, or stopped session
+/// cleanly after an approval decision or app connection finishes.
+async fn post_session_carry_on(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    let Some(session_id) = SessionId::parse(&id) else {
+        return error(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    let parsed: CarryOnBody = if body.trim_ascii().is_empty() {
+        CarryOnBody::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(v) => v,
+            Err(err) => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    &format!("invalid JSON body: {err}"),
+                );
+            }
+        }
+    };
+    let session = match app.supervisor.session(&session_id) {
+        Ok(s) => s,
+        Err(err) => return supervisor_error(err),
+    };
+    let text = parsed
+        .prompt
+        .or(parsed.note)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Carry on with the approved action.".to_string());
+
+    let mut resumed = false;
+    if matches!(
+        session.status,
+        openremote_core::SessionStatus::Stopped | openremote_core::SessionStatus::Failed
+    ) {
+        if let Err(err) = app.supervisor.resume(&session_id).await {
+            return supervisor_error(err);
+        }
+        resumed = true;
+    }
+
+    let action = if matches!(
+        session.status,
+        openremote_core::SessionStatus::Working | openremote_core::SessionStatus::Waiting
+    ) {
+        if session.queue_paused {
+            let _ = app.supervisor.queue_resume(&session_id).await;
+        }
+        if let Err(err) = app.supervisor.queue_add(&session_id, &text).await {
+            return supervisor_error(err);
+        }
+        "queued"
+    } else {
+        if let Err(err) = app.supervisor.prompt(&session_id, &text).await {
+            return supervisor_error(err);
+        }
+        if resumed {
+            "resumed_and_prompted"
+        } else {
+            "prompted"
+        }
+    };
+
+    let current = app.supervisor.session(&session_id).unwrap_or(session);
+    app.notify_data_changed("sessions", current.bot_id.clone());
+    Json(json!({
+        "ok": true,
+        "action": action,
+        "session": current,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct AddSessionMemberBody {
+    bot_id: String,
+}
+
+/// `POST /sessions/{id}/members` - add a participant Bot to a Group Conversation.
+async fn post_session_member(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<AddSessionMemberBody>,
+) -> Response {
+    let Some(session_id) = SessionId::parse(&id) else {
+        return error(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    let session = match app.supervisor.session(&session_id) {
+        Ok(s) => s,
+        Err(err) => return supervisor_error(err),
+    };
+    let member_id = body.bot_id.trim().to_string();
+    if member_id.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "bot_id cannot be empty");
+    }
+    let member_cfg = match app.bots.store.get_bot(&member_id) {
+        Ok(cfg) => cfg,
+        Err(err) => return error(StatusCode::NOT_FOUND, &format!("bot not found: {err}")),
+    };
+    if member_cfg.is_deleted() {
+        return error(
+            StatusCode::CONFLICT,
+            &format!("bot '{member_id}' has been deleted"),
+        );
+    }
+
+    let mut members = session.participant_bot_ids.clone();
+    if !members.iter().any(|m| m == &member_id) {
+        members.push(member_id.clone());
+    }
+    let updated = match app
+        .supervisor
+        .set_session_participants(&session_id, members)
+    {
+        Ok(s) => s,
+        Err(err) => return supervisor_error(err),
+    };
+    let _ = app
+        .bots
+        .record_activity(&crate::bots::BotActivityEntry::new(
+            &member_id,
+            "conversation.member_added",
+            format!("Added to group conversation {session_id}"),
+        ));
+    app.notify_data_changed("sessions", Some(member_id));
+    Json(json!({
+        "session": updated,
+        "participant_bot_ids": updated.participant_bot_ids,
+    }))
+    .into_response()
+}
+
+/// `DELETE /sessions/{id}/members/{bot_id}` - remove a participant Bot from a
+/// Group Conversation.
+async fn delete_session_member(
+    State(app): State<Arc<App>>,
+    AxumPath((id, bot_id)): AxumPath<(String, String)>,
+) -> Response {
+    let Some(session_id) = SessionId::parse(&id) else {
+        return error(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    let session = match app.supervisor.session(&session_id) {
+        Ok(s) => s,
+        Err(err) => return supervisor_error(err),
+    };
+    let mut members = session.participant_bot_ids.clone();
+    let before = members.len();
+    members.retain(|m| m != &bot_id);
+    if members.len() == before {
+        return error(
+            StatusCode::NOT_FOUND,
+            &format!("bot '{bot_id}' is not a participant in session {session_id}"),
+        );
+    }
+    let updated = match app
+        .supervisor
+        .set_session_participants(&session_id, members)
+    {
+        Ok(s) => s,
+        Err(err) => return supervisor_error(err),
+    };
+    let _ = app
+        .bots
+        .record_activity(&crate::bots::BotActivityEntry::new(
+            &bot_id,
+            "conversation.member_removed",
+            format!("Removed from group conversation {session_id}"),
+        ));
+    app.notify_data_changed("sessions", Some(bot_id));
+    Json(json!({
+        "session": updated,
+        "participant_bot_ids": updated.participant_bot_ids,
+    }))
+    .into_response()
+}
+
+// ---- Assistant History & Project Imports (`POST /assistant-imports`) ----
+
+const MAX_IMPORT_ZIP_ENTRIES: usize = 512;
+const MAX_IMPORT_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_IMPORT_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
+
+#[derive(Deserialize, Default)]
+struct AssistantImportBody {
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    zip_base64: Option<String>,
+    #[serde(default)]
+    conversations: Option<Value>,
+    #[serde(default)]
+    projects: Option<Value>,
+    #[serde(default)]
+    harness_id: Option<String>,
+}
+
+struct ParsedImportConversation {
+    external_id: String,
+    title: Option<String>,
+    created_at_ms: i64,
+    updated_at_ms: i64,
+    messages: Vec<(openremote_core::MessageRole, String)>,
+}
+
+struct ParsedImportProject {
+    external_id: String,
+    name: String,
+    description: Option<String>,
+    instructions: String,
+}
+
+fn deterministic_import_session_id(source: &str, external_id: &str) -> SessionId {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"openremote:assistant-import:v1:");
+    hasher.update(source.as_bytes());
+    hasher.update(b":");
+    hasher.update(external_id.as_bytes());
+    let digest = hasher.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x50;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let id = uuid::Uuid::from_bytes(bytes);
+    SessionId::parse(&id.to_string()).expect("canonical uuid parses as SessionId")
+}
+
+fn deterministic_import_bot_id(source: &str, external_id: &str, name: &str) -> String {
+    let hash = openremote_bots::sha256_hex(
+        format!("openremote:assistant-import-bot:v1:{source}:{external_id}").as_bytes(),
+    );
+    let short_hash = &hash[..8];
+    let slug = openremote_bots::slugify_bot_id(name);
+    let prefix: String = slug.chars().take(24).collect();
+    let candidate = format!("imp-{source}-{prefix}-{short_hash}");
+    let out = openremote_bots::slugify_bot_id(&candidate);
+    out.chars().take(openremote_bots::MAX_HANDLE_LEN).collect()
+}
+
+fn parse_timestamp_ms(val: Option<&Value>, fallback: i64) -> i64 {
+    let Some(v) = val else {
+        return fallback;
+    };
+    if let Some(n) = v.as_f64() {
+        if !n.is_finite() || n <= 0.0 {
+            return fallback;
+        }
+        return if n < 10_000_000_000.0 {
+            (n * 1000.0) as i64
+        } else {
+            n as i64
+        };
+    }
+    if let Some(s) = v.as_str() {
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s.trim()) {
+            return dt.timestamp_millis();
+        }
+        if let Ok(n) = s.trim().parse::<f64>() {
+            if n.is_finite() && n > 0.0 {
+                return if n < 10_000_000_000.0 {
+                    (n * 1000.0) as i64
+                } else {
+                    n as i64
+                };
+            }
+        }
+    }
+    fallback
+}
+
+fn extract_zip_import_json(bytes: &[u8]) -> Result<(Option<Value>, Option<Value>), String> {
+    use std::io::Read as _;
+    let cursor = std::io::Cursor::new(bytes);
+    let mut archive =
+        zip::ZipArchive::new(cursor).map_err(|e| format!("invalid ZIP archive: {e}"))?;
+    if archive.len() > MAX_IMPORT_ZIP_ENTRIES {
+        return Err(format!(
+            "ZIP archive has {} entries (limit {MAX_IMPORT_ZIP_ENTRIES})",
+            archive.len()
+        ));
+    }
+    let mut total_read: u64 = 0;
+    let mut conversations_json: Option<Value> = None;
+    let mut projects_json: Option<Value> = None;
+
+    for idx in 0..archive.len() {
+        let entry = archive
+            .by_index(idx)
+            .map_err(|e| format!("failed reading ZIP entry {idx}: {e}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().replace('\\', "/");
+        if name.starts_with('/') || name.split('/').any(|seg| seg == "..") {
+            return Err(format!("unsafe path '{name}' inside ZIP archive"));
+        }
+        let base = name.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+        let is_conv = matches!(
+            base.as_str(),
+            "conversations.json" | "prod-grok-backend.json" | "chats.json"
+        );
+        let is_proj = matches!(base.as_str(), "projects.json" | "gpts.json");
+        if !is_conv && !is_proj {
+            continue;
+        }
+        if entry.size() > MAX_IMPORT_ENTRY_BYTES {
+            return Err(format!(
+                "ZIP entry '{name}' exceeds {MAX_IMPORT_ENTRY_BYTES}-byte limit"
+            ));
+        }
+        let mut buf = Vec::new();
+        entry
+            .take(MAX_IMPORT_ENTRY_BYTES + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("failed decompressing '{name}': {e}"))?;
+        if buf.len() as u64 > MAX_IMPORT_ENTRY_BYTES {
+            return Err(format!(
+                "ZIP entry '{name}' decompressed past {MAX_IMPORT_ENTRY_BYTES}-byte limit"
+            ));
+        }
+        total_read = total_read.saturating_add(buf.len() as u64);
+        if total_read > MAX_IMPORT_TOTAL_BYTES {
+            return Err(format!(
+                "ZIP archive decompressed total exceeds {MAX_IMPORT_TOTAL_BYTES}-byte limit"
+            ));
+        }
+        let parsed: Value =
+            serde_json::from_slice(&buf).map_err(|e| format!("invalid JSON in '{name}': {e}"))?;
+        if is_conv && conversations_json.is_none() {
+            conversations_json = Some(parsed);
+        } else if is_proj && projects_json.is_none() {
+            projects_json = Some(parsed);
+        }
+    }
+    Ok((conversations_json, projects_json))
+}
+
+fn detect_import_source(
+    hint: Option<&str>,
+    conversations: Option<&Value>,
+    projects: Option<&Value>,
+) -> String {
+    if let Some(h) = hint.map(str::trim).filter(|s| !s.is_empty()) {
+        let lower = h.to_ascii_lowercase();
+        if matches!(lower.as_str(), "chatgpt" | "claude" | "grok") {
+            return lower;
+        }
+    }
+    if let Some(conv) = conversations {
+        if conv
+            .get("conversations")
+            .and_then(Value::as_array)
+            .is_some()
+        {
+            return "grok".to_string();
+        }
+        if let Some(first) = conv.as_array().and_then(|a| a.first()) {
+            if first.get("mapping").is_some() {
+                return "chatgpt".to_string();
+            }
+            if first.get("chat_messages").is_some() {
+                return "claude".to_string();
+            }
+            if first.get("responses").is_some() || first.get("conversation").is_some() {
+                return "grok".to_string();
+            }
+        }
+    }
+    if projects.is_some() {
+        return "claude".to_string();
+    }
+    "chatgpt".to_string()
+}
+
+fn parse_chatgpt_conversations(raw: &Value, now: i64) -> Vec<ParsedImportConversation> {
+    let Some(items) = raw.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        let ext_id = item
+            .get("id")
+            .or_else(|| item.get("conversation_id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("chatgpt-conv-{idx}"));
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let created_at_ms = parse_timestamp_ms(item.get("create_time"), now);
+        let updated_at_ms = parse_timestamp_ms(item.get("update_time"), created_at_ms);
+
+        let mut messages = Vec::new();
+        if let Some(mapping) = item.get("mapping").and_then(Value::as_object) {
+            let mut chain: Vec<&Value> = Vec::new();
+            let mut visited = std::collections::HashSet::new();
+            if let Some(current_node) = item.get("current_node").and_then(Value::as_str) {
+                let mut cur = Some(current_node);
+                while let Some(nid) = cur {
+                    if !visited.insert(nid.to_string()) {
+                        break;
+                    }
+                    let Some(node) = mapping.get(nid) else {
+                        break;
+                    };
+                    chain.push(node);
+                    cur = node.get("parent").and_then(Value::as_str);
+                }
+                chain.reverse();
+            } else if let Some((root_id, _)) = mapping
+                .iter()
+                .find(|(_, v)| v.get("parent").is_none_or(Value::is_null))
+            {
+                let mut cur = Some(root_id.as_str());
+                while let Some(nid) = cur {
+                    if !visited.insert(nid.to_string()) {
+                        break;
+                    }
+                    let Some(node) = mapping.get(nid) else {
+                        break;
+                    };
+                    chain.push(node);
+                    cur = node
+                        .get("children")
+                        .and_then(Value::as_array)
+                        .and_then(|c| c.first())
+                        .and_then(Value::as_str);
+                }
+            }
+            for node in chain {
+                let Some(msg) = node.get("message").filter(|v| !v.is_null()) else {
+                    continue;
+                };
+                let role_str = msg
+                    .pointer("/author/role")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let role = match role_str {
+                    "user" => openremote_core::MessageRole::User,
+                    "assistant" => openremote_core::MessageRole::Assistant,
+                    _ => continue,
+                };
+                let text = extract_chatgpt_message_text(msg);
+                if !text.is_empty() {
+                    messages.push((role, text));
+                }
+            }
+        }
+        out.push(ParsedImportConversation {
+            external_id: ext_id,
+            title,
+            created_at_ms,
+            updated_at_ms,
+            messages,
+        });
+    }
+    out
+}
+
+fn extract_chatgpt_message_text(msg: &Value) -> String {
+    if let Some(parts) = msg.pointer("/content/parts").and_then(Value::as_array) {
+        let mut chunks = Vec::new();
+        for p in parts {
+            if let Some(s) = p.as_str() {
+                if !s.trim().is_empty() {
+                    chunks.push(s.to_string());
+                }
+            } else if let Some(s) = p.get("text").and_then(Value::as_str) {
+                if !s.trim().is_empty() {
+                    chunks.push(s.to_string());
+                }
+            }
+        }
+        if !chunks.is_empty() {
+            return chunks.join("\n");
+        }
+    }
+    msg.pointer("/content/text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string()
+}
+
+fn parse_claude_conversations(raw: &Value, now: i64) -> Vec<ParsedImportConversation> {
+    let Some(items) = raw.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        let ext_id = item
+            .get("uuid")
+            .or_else(|| item.get("id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("claude-conv-{idx}"));
+        let title = item
+            .get("name")
+            .or_else(|| item.get("title"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let created_at_ms = parse_timestamp_ms(item.get("created_at"), now);
+        let updated_at_ms = parse_timestamp_ms(item.get("updated_at"), created_at_ms);
+
+        let mut messages = Vec::new();
+        let raw_msgs = item
+            .get("chat_messages")
+            .or_else(|| item.get("messages"))
+            .and_then(Value::as_array);
+        if let Some(arr) = raw_msgs {
+            for m in arr {
+                let sender = m
+                    .get("sender")
+                    .or_else(|| m.get("role"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let role = match sender.as_str() {
+                    "human" | "user" => openremote_core::MessageRole::User,
+                    "assistant" => openremote_core::MessageRole::Assistant,
+                    _ => continue,
+                };
+                let text = m
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        m.get("content").and_then(|c| {
+                            if let Some(s) = c.as_str() {
+                                let t = s.trim();
+                                (!t.is_empty()).then(|| t.to_string())
+                            } else if let Some(blocks) = c.as_array() {
+                                let joined: Vec<&str> = blocks
+                                    .iter()
+                                    .filter_map(|b| b.get("text").and_then(Value::as_str))
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .collect();
+                                (!joined.is_empty()).then(|| joined.join("\n"))
+                            } else {
+                                None
+                            }
+                        })
+                    })
+                    .unwrap_or_default();
+                if !text.is_empty() {
+                    messages.push((role, text));
+                }
+            }
+        }
+        out.push(ParsedImportConversation {
+            external_id: ext_id,
+            title,
+            created_at_ms,
+            updated_at_ms,
+            messages,
+        });
+    }
+    out
+}
+
+fn parse_grok_conversations(raw: &Value, now: i64) -> Vec<ParsedImportConversation> {
+    let items = raw
+        .get("conversations")
+        .and_then(Value::as_array)
+        .or_else(|| raw.as_array());
+    let Some(items) = items else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        let meta = item.get("conversation").unwrap_or(item);
+        let ext_id = meta
+            .get("id")
+            .or_else(|| meta.get("uuid"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("grok-conv-{idx}"));
+        let title = meta
+            .get("title")
+            .or_else(|| meta.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let created_at_ms = parse_timestamp_ms(
+            meta.get("create_time").or_else(|| meta.get("created_at")),
+            now,
+        );
+        let updated_at_ms = parse_timestamp_ms(
+            meta.get("modify_time").or_else(|| meta.get("updated_at")),
+            created_at_ms,
+        );
+
+        let mut messages = Vec::new();
+        let arr = item
+            .get("responses")
+            .or_else(|| item.get("messages"))
+            .and_then(Value::as_array);
+        if let Some(arr) = arr {
+            for entry in arr {
+                let msg = entry.get("response").unwrap_or(entry);
+                let sender = msg
+                    .get("sender")
+                    .or_else(|| msg.get("role"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let role = match sender.as_str() {
+                    "human" | "user" => openremote_core::MessageRole::User,
+                    "assistant" | "grok" => openremote_core::MessageRole::Assistant,
+                    _ => continue,
+                };
+                let text = msg
+                    .get("message")
+                    .or_else(|| msg.get("text"))
+                    .or_else(|| msg.get("content"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_string();
+                if !text.is_empty() {
+                    messages.push((role, text));
+                }
+            }
+        }
+        out.push(ParsedImportConversation {
+            external_id: ext_id,
+            title,
+            created_at_ms,
+            updated_at_ms,
+            messages,
+        });
+    }
+    out
+}
+
+fn parse_import_projects(raw: &Value) -> Vec<ParsedImportProject> {
+    let Some(items) = raw.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        let ext_id = item
+            .get("uuid")
+            .or_else(|| item.get("id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("proj-{idx}"));
+        let name = item
+            .get("name")
+            .or_else(|| item.get("title"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Imported Project")
+            .to_string();
+        let description = item
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let mut soul = format!("# {name}\n");
+        if let Some(ref desc) = description {
+            soul.push('\n');
+            soul.push_str(desc);
+            soul.push('\n');
+        }
+        if let Some(prompt) = item
+            .get("prompt_template")
+            .or_else(|| item.get("custom_instructions"))
+            .or_else(|| item.get("instructions"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            soul.push_str("\n## Instructions\n\n");
+            soul.push_str(prompt);
+            soul.push('\n');
+        }
+        if let Some(docs) = item.get("docs").and_then(Value::as_array) {
+            for doc in docs.iter().take(10) {
+                if let Some(content) = doc
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let fname = doc
+                        .get("filename")
+                        .and_then(Value::as_str)
+                        .unwrap_or("note");
+                    let excerpt: String = content.chars().take(1000).collect();
+                    soul.push_str(&format!("\n### {fname}\n\n{excerpt}\n"));
+                }
+            }
+        }
+        out.push(ParsedImportProject {
+            external_id: ext_id,
+            name,
+            description,
+            instructions: soul,
+        });
+    }
+    out
+}
+
+/// `POST /assistant-imports` - idempotently imports ChatGPT, Claude, or Grok
+/// history JSON or ZIP archives into RMA sessions and private Bots.
+async fn post_assistant_imports(
+    State(app): State<Arc<App>>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    use base64::Engine as _;
+
+    if body.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "empty import payload");
+    }
+
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let looks_like_zip =
+        content_type.contains("application/zip") || body.starts_with(b"PK\x03\x04");
+
+    let (source_hint, harness_id, conversations_val, projects_val) = if looks_like_zip {
+        match extract_zip_import_json(&body) {
+            Ok((convs, projs)) => (None, "claude".to_string(), convs, projs),
+            Err(msg) => return error(StatusCode::BAD_REQUEST, &msg),
+        }
+    } else {
+        let parsed: AssistantImportBody = match serde_json::from_slice(&body) {
+            Ok(v) => v,
+            Err(err) => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    &format!("invalid import JSON payload: {err}"),
+                );
+            }
+        };
+        let harness = parsed
+            .harness_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("claude")
+            .to_string();
+        if let Some(ref b64) = parsed.zip_base64 {
+            let decoded = base64::engine::general_purpose::STANDARD
+                .decode(b64.trim())
+                .or_else(|_| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b64.trim()));
+            let zip_bytes = match decoded {
+                Ok(b) => b,
+                Err(err) => {
+                    return error(
+                        StatusCode::BAD_REQUEST,
+                        &format!("invalid zip_base64 payload: {err}"),
+                    );
+                }
+            };
+            match extract_zip_import_json(&zip_bytes) {
+                Ok((z_convs, z_projs)) => (
+                    parsed.source,
+                    harness,
+                    parsed.conversations.or(z_convs),
+                    parsed.projects.or(z_projs),
+                ),
+                Err(msg) => return error(StatusCode::BAD_REQUEST, &msg),
+            }
+        } else {
+            (
+                parsed.source,
+                harness,
+                parsed.conversations,
+                parsed.projects,
+            )
+        }
+    };
+
+    if conversations_val.is_none() && projects_val.is_none() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "import payload contains neither conversations nor projects",
+        );
+    }
+
+    let source = detect_import_source(
+        source_hint.as_deref(),
+        conversations_val.as_ref(),
+        projects_val.as_ref(),
+    );
+    let now = openremote_core::now_ms();
+
+    let parsed_convs = match conversations_val.as_ref() {
+        Some(raw) => match source.as_str() {
+            "claude" => parse_claude_conversations(raw, now),
+            "grok" => parse_grok_conversations(raw, now),
+            _ => parse_chatgpt_conversations(raw, now),
+        },
+        None => Vec::new(),
+    };
+    let parsed_projects = projects_val
+        .as_ref()
+        .map(parse_import_projects)
+        .unwrap_or_default();
+
+    let mut imported_conversations = 0usize;
+    let mut skipped_conversations = 0usize;
+    let mut session_ids = Vec::new();
+
+    for conv in parsed_convs {
+        let sid = deterministic_import_session_id(&source, &conv.external_id);
+        let already_present = {
+            let store = crate::supervisor::lock_recovering(&app.store);
+            store.session(&sid).is_ok() || store.tombstoned(&sid)
+        };
+        if already_present {
+            skipped_conversations += 1;
+            continue;
+        }
+        let mut messages = Vec::with_capacity(conv.messages.len());
+        let mut turn: u64 = 0;
+        for (idx, (role, text)) in conv.messages.into_iter().enumerate() {
+            if idx > 0 && role == openremote_core::MessageRole::User {
+                turn = turn.saturating_add(1);
+            }
+            messages.push(openremote_core::ChatMessage {
+                id: format!("imp-{idx}"),
+                turn,
+                role,
+                text,
+                origin: None,
+                images: Vec::new(),
+            });
+        }
+        let msg_count = messages.len();
+        let next_turn = messages
+            .last()
+            .map(|m| m.turn.saturating_add(1))
+            .unwrap_or(0);
+        let carry_seq = (msg_count > 0).then_some(1_u64.saturating_add(msg_count as u64));
+        let session = openremote_core::Session {
+            id: sid,
+            harness: harness_id.clone(),
+            app_account_id: None,
+            workspace: None,
+            status: openremote_core::SessionStatus::Stopped,
+            model: None,
+            endpoint_id: None,
+            effort: None,
+            permission_mode: None,
+            harness_session_ref: None,
+            created_at: conv.created_at_ms,
+            updated_at: conv.updated_at_ms,
+            last_error: None,
+            next_turn,
+            fast: false,
+            approved_tools: Vec::new(),
+            executor: None,
+            title: conv.title,
+            queue: Vec::new(),
+            queue_paused: false,
+            mentioned_chats: Vec::new(),
+            parent: None,
+            carry_transcript: carry_seq,
+            bot_id: None,
+            participant_bot_ids: Vec::new(),
+            brief_mode: None,
+            imported_from: Some(source.clone()),
+            pinned: false,
+        };
+        if app.supervisor.import_session(session, messages).is_ok() {
+            imported_conversations += 1;
+            session_ids.push(sid.to_string());
+        }
+    }
+
+    let mut imported_bots = 0usize;
+    let mut skipped_bots = 0usize;
+    let mut bot_ids = Vec::new();
+    for proj in parsed_projects {
+        let bot_id = deterministic_import_bot_id(&source, &proj.external_id, &proj.name);
+        if app.bots.store.get_bot(&bot_id).is_ok() {
+            skipped_bots += 1;
+            continue;
+        }
+        let Ok(mut cfg) = openremote_bots::BotConfig::new(
+            bot_id.clone(),
+            proj.name.clone(),
+            bot_id.clone(),
+            harness_id.clone(),
+        ) else {
+            continue;
+        };
+        cfg.visibility = openremote_bots::BotVisibility::Private;
+        cfg.title = proj.description;
+        if app
+            .bots
+            .store
+            .create_bot(&cfg, &proj.instructions, "")
+            .is_ok()
+        {
+            let _ = app
+                .bots
+                .record_activity(&crate::bots::BotActivityEntry::new(
+                    &bot_id,
+                    "bot.imported_project",
+                    format!("Imported private bot '{}' from {source}", proj.name),
+                ));
+            imported_bots += 1;
+            bot_ids.push(bot_id);
+        }
+    }
+
+    if imported_conversations > 0 || imported_bots > 0 {
+        app.notify_data_changed("imports", None);
+    }
+
+    Json(json!({
+        "source": source,
+        "imported_conversations": imported_conversations,
+        "skipped_conversations": skipped_conversations,
+        "imported_bots": imported_bots,
+        "skipped_bots": skipped_bots,
+        "session_ids": session_ids,
+        "bot_ids": bot_ids,
+    }))
+    .into_response()
 }
 
 /// The `device_id` a create names: absent (a local chat, the default),
@@ -3394,3 +5005,748 @@ fn after_cursor(query: &str) -> Cursor {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod bot_parity_http_tests {
+    use std::io::Write as _;
+
+    use axum::body::to_bytes;
+    use tower::ServiceExt;
+
+    use super::*;
+
+    fn test_app(dir: &std::path::Path) -> Arc<App> {
+        let store = Arc::new(std::sync::Mutex::new(
+            openremote_core::Store::open(dir.to_path_buf()).expect("store"),
+        ));
+        let supervisor = crate::supervisor::Supervisor::new(
+            Arc::clone(&store),
+            crate::registry::HarnessRegistry::none(),
+        );
+        App::assemble(
+            crate::app::AppOptions {
+                data_dir: dir.to_path_buf(),
+                token: "parity-token".into(),
+                cloud: openremote_cloud::CloudConfig::from_env(),
+            },
+            store,
+            supervisor,
+        )
+    }
+
+    fn insert_session(
+        app: &App,
+        status: openremote_core::SessionStatus,
+        bot_id: Option<&str>,
+        participants: Vec<String>,
+        title: Option<&str>,
+        messages: &[&str],
+    ) -> SessionId {
+        let sid = SessionId::new();
+        let session = openremote_core::Session {
+            id: sid,
+            harness: "claude".into(),
+            app_account_id: None,
+            workspace: None,
+            status,
+            model: None,
+            endpoint_id: None,
+            effort: None,
+            permission_mode: None,
+            harness_session_ref: None,
+            created_at: 100,
+            updated_at: 100,
+            last_error: None,
+            next_turn: 1,
+            fast: false,
+            approved_tools: Vec::new(),
+            executor: None,
+            title: title.map(str::to_string),
+            queue: Vec::new(),
+            queue_paused: false,
+            mentioned_chats: Vec::new(),
+            parent: None,
+            carry_transcript: None,
+            bot_id: bot_id.map(str::to_string),
+            participant_bot_ids: participants,
+            brief_mode: None,
+            imported_from: None,
+            pinned: false,
+        };
+        let mut payloads = vec![openremote_core::EventPayload::SessionCreated { session }];
+        for (idx, text) in messages.iter().enumerate() {
+            payloads.push(openremote_core::EventPayload::MessageAdded {
+                message: openremote_core::ChatMessage {
+                    id: format!("m-{idx}"),
+                    turn: idx as u64,
+                    role: openremote_core::MessageRole::User,
+                    text: (*text).to_string(),
+                    origin: None,
+                    images: Vec::new(),
+                },
+            });
+        }
+        let mut store = crate::supervisor::lock_recovering(&app.store);
+        store.append_batch(sid, payloads).unwrap();
+        sid
+    }
+
+    #[test]
+    fn secret_vault_callback_and_import_routes_never_appear_in_peer_routes() {
+        for (method, path, _) in PEER_ROUTES {
+            assert!(
+                !path.starts_with("/bots/secrets")
+                    && !path.starts_with("/vault/")
+                    && !path.contains("/callback-token")
+                    && !path.starts_with("/bots/callbacks/")
+                    && !path.contains("/webhooks/")
+                    && *path != "/assistant-imports",
+                "{method} {path} must stay strictly local-only"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn post_sessions_enforces_deleted_readonly_bypass_and_group_validation() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let app = test_app(dir.path());
+        let auth = "Bearer parity-token";
+        let console = router(Arc::clone(&app));
+
+        let mut ro_bot =
+            openremote_bots::BotConfig::new("ro-bot", "Read Only", "ro", "claude").unwrap();
+        ro_bot.permission_mode = openremote_bots::PermissionMode::ReadOnly;
+        app.bots.store.create_bot(&ro_bot, "# RO", "").unwrap();
+
+        let del_bot =
+            openremote_bots::BotConfig::new("del-bot", "Deleted", "del", "claude").unwrap();
+        app.bots.store.create_bot(&del_bot, "# Del", "").unwrap();
+        app.bots.store.soft_delete_bot("del-bot").unwrap();
+
+        // 1. Deleted bot -> 409 Conflict.
+        let r1 = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/sessions")
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "request_id": "req-del-1",
+                            "harness": "claude",
+                            "bot_id": "del-bot"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r1.status(), StatusCode::CONFLICT);
+
+        // 2. ReadOnly bot with bypass_permissions -> 400 Bad Request.
+        let r2 = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/sessions")
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "request_id": "req-ro-bypass",
+                            "harness": "claude",
+                            "bot_id": "ro-bot",
+                            "permission_mode": "bypass_permissions"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r2.status(), StatusCode::BAD_REQUEST);
+
+        // 3. Deleted participant bot -> 409 Conflict.
+        let r3 = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/sessions")
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "request_id": "req-group-del",
+                            "harness": "claude",
+                            "bot_id": "ro-bot",
+                            "participant_bot_ids": ["del-bot"]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r3.status(), StatusCode::CONFLICT);
+
+        // 4. Synced bot chat is no longer rejected with "bot chats are local-only".
+        let r4 = console
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/sessions")
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "request_id": "req-synced-bot",
+                            "harness": "claude",
+                            "bot_id": "ro-bot",
+                            "synced": true
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body4 = String::from_utf8(
+            to_bytes(r4.into_body(), 1024 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(!body4.contains("local-only"), "got: {body4}");
+    }
+
+    #[tokio::test]
+    async fn route_search_move_bot_and_members_enforce_parity_invariants() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let app = test_app(dir.path());
+        let auth = "Bearer parity-token";
+        let console = router(Arc::clone(&app));
+
+        let bot_a =
+            openremote_bots::BotConfig::new("bot-a", "Zephyr Ops", "zephyr", "claude").unwrap();
+        let bot_b = openremote_bots::BotConfig::new("bot-b", "Finance Helper", "finance", "claude")
+            .unwrap();
+        app.bots.store.create_bot(&bot_a, "# A", "").unwrap();
+        app.bots.store.create_bot(&bot_b, "# B", "").unwrap();
+        app.bots
+            .store
+            .write_connectors(
+                "bot-a",
+                &openremote_bots::ConnectorsConfig {
+                    version: 1,
+                    connectors: vec![openremote_bots::ConnectorConfig::Github(
+                        openremote_bots::GithubConnector {
+                            enabled: true,
+                            app_credential_ref: "keychain/gh-token".into(),
+                            webhook_secret_ref: None,
+                            installation_id: None,
+                            repositories: vec!["org/repo".into()],
+                            mention_handle: None,
+                            events: Vec::new(),
+                        },
+                    )],
+                },
+            )
+            .unwrap();
+
+        // 1. POST /sessions/route: @mention and unique GitHub app holder.
+        let r_at = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/sessions/route")
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "prompt": "Hey @finance summarize invoices" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let j_at: Value =
+            serde_json::from_slice(&to_bytes(r_at.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(j_at["bot_id"], "bot-b");
+        assert_eq!(j_at["reason"], "at_mention");
+
+        let r_gh = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/sessions/route")
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "prompt": "Check my open GitHub pull request" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let j_gh: Value =
+            serde_json::from_slice(&to_bytes(r_gh.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(j_gh["bot_id"], "bot-a");
+        assert_eq!(j_gh["reason"], "unique_app_holder:github");
+
+        // 2. GET /search: never matches conversation merely because bound Bot's name matched!
+        let idle_sid = insert_session(
+            &app,
+            openremote_core::SessionStatus::Idle,
+            Some("bot-a"),
+            Vec::new(),
+            Some("Quarterly Budget"),
+            &["Review Q4 revenue numbers"],
+        );
+        let s_bot = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/search?q=zephyr")
+                    .header(header::AUTHORIZATION, auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let j_s_bot: Value =
+            serde_json::from_slice(&to_bytes(s_bot.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(j_s_bot["bots"].as_array().unwrap().len(), 1);
+        assert!(
+            j_s_bot["conversations"].as_array().unwrap().is_empty(),
+            "conversation must not match solely on bot name: {j_s_bot}"
+        );
+
+        let s_msg = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/search?q=revenue")
+                    .header(header::AUTHORIZATION, auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let j_s_msg: Value =
+            serde_json::from_slice(&to_bytes(s_msg.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(j_s_msg["conversations"].as_array().unwrap().len(), 1);
+        assert_eq!(j_s_msg["conversations"][0]["matched_in"], "message");
+
+        // 3. PATCH /sessions/{id}/bot rejects streaming sessions and group chats,
+        //    and on idle 1:1 chats migrates ONLY chat-bound routines.
+        let streaming_sid = insert_session(
+            &app,
+            openremote_core::SessionStatus::Working,
+            Some("bot-a"),
+            Vec::new(),
+            Some("Busy"),
+            &[],
+        );
+        let r_busy = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PATCH)
+                    .uri(format!("/sessions/{streaming_sid}/bot"))
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({ "bot_id": "bot-b" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_busy.status(), StatusCode::CONFLICT);
+
+        let group_sid = insert_session(
+            &app,
+            openremote_core::SessionStatus::Idle,
+            Some("bot-a"),
+            vec!["bot-b".into()],
+            Some("Group"),
+            &[],
+        );
+        let r_grp = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PATCH)
+                    .uri(format!("/sessions/{group_sid}/bot"))
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({ "bot_id": "bot-b" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_grp.status(), StatusCode::CONFLICT);
+
+        // Attach a chat-bound Routine, an unrelated Routine, a Goal, and a CheckIn on bot-a.
+        let bound_rt = app
+            .bots
+            .routines
+            .create_routine(
+                "bot-a",
+                "local",
+                "Bound routine",
+                "Check budget",
+                "0 9 * * *",
+                "UTC",
+                Some(idle_sid.to_string()),
+                None,
+                true,
+            )
+            .unwrap();
+        let other_rt = app
+            .bots
+            .routines
+            .create_routine(
+                "bot-a",
+                "local",
+                "Other routine",
+                "Check alerts",
+                "0 10 * * *",
+                "UTC",
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+        let goal = app
+            .bots
+            .routines
+            .create_goal(
+                "bot-a",
+                "local",
+                "Close Q4",
+                "Track close",
+                None,
+                true,
+                false,
+                Some(idle_sid.to_string()),
+            )
+            .unwrap();
+
+        let r_move = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PATCH)
+                    .uri(format!("/sessions/{idle_sid}/bot"))
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({ "bot_id": "bot-b" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_move.status(), StatusCode::OK);
+        let j_move: Value =
+            serde_json::from_slice(&to_bytes(r_move.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(j_move["session"]["bot_id"], "bot-b");
+        assert_eq!(j_move["migrated_routine_ids"], json!([bound_rt.id]));
+
+        // Verify unbound routine & goal stayed on bot-a!
+        let all_routines = app.bots.routines.list_routines().unwrap();
+        assert_eq!(
+            all_routines
+                .iter()
+                .find(|r| r.id == bound_rt.id)
+                .unwrap()
+                .bot_id,
+            "bot-b"
+        );
+        assert_eq!(
+            all_routines
+                .iter()
+                .find(|r| r.id == other_rt.id)
+                .unwrap()
+                .bot_id,
+            "bot-a"
+        );
+        assert_eq!(
+            app.bots
+                .routines
+                .list_goals()
+                .unwrap()
+                .iter()
+                .find(|g| g.id == goal.id)
+                .unwrap()
+                .bot_id,
+            "bot-a"
+        );
+        let audits = app
+            .bots
+            .policy
+            .query_audit(&openremote_bots::AuditQuery::default())
+            .unwrap();
+        assert!(
+            audits
+                .iter()
+                .any(|a| a.action == "conversation.bot_changed")
+        );
+
+        // 4. POST /sessions/{id}/members & DELETE /sessions/{id}/members/{bot_id}.
+        let r_add = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/sessions/{idle_sid}/members"))
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({ "bot_id": "bot-a" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_add.status(), StatusCode::OK);
+        let j_add: Value =
+            serde_json::from_slice(&to_bytes(r_add.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(j_add["participant_bot_ids"], json!(["bot-a"]));
+
+        let r_rem = console
+            .oneshot(
+                Request::builder()
+                    .method(Method::DELETE)
+                    .uri(format!("/sessions/{idle_sid}/members/bot-a"))
+                    .header(header::AUTHORIZATION, auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_rem.status(), StatusCode::OK);
+        let j_rem: Value =
+            serde_json::from_slice(&to_bytes(r_rem.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(j_rem["participant_bot_ids"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn assistant_imports_handle_chatgpt_dag_claude_zip_and_grok_idempotently() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let app = test_app(dir.path());
+        let auth = "Bearer parity-token";
+        let console = router(Arc::clone(&app));
+
+        // 1. ChatGPT mapping DAG (with an abandoned sibling branch that must be ignored).
+        let chatgpt_payload = json!({
+            "source": "chatgpt",
+            "conversations": [{
+                "id": "gpt-conv-1",
+                "title": "Rust lifetimes",
+                "create_time": 1700000000.0,
+                "current_node": "n3",
+                "mapping": {
+                    "root": { "id": "root", "parent": null, "children": ["n1"], "message": null },
+                    "n1": {
+                        "id": "n1",
+                        "parent": "root",
+                        "children": ["n2", "n3"],
+                        "message": { "author": { "role": "user" }, "content": { "parts": ["Explain borrows"] } }
+                    },
+                    "n2": {
+                        "id": "n2",
+                        "parent": "n1",
+                        "children": [],
+                        "message": { "author": { "role": "assistant" }, "content": { "parts": ["ABANDONED_BRANCH"] } }
+                    },
+                    "n3": {
+                        "id": "n3",
+                        "parent": "n1",
+                        "children": [],
+                        "message": { "author": { "role": "assistant" }, "content": { "parts": ["Active answer"] } }
+                    }
+                }
+            }]
+        });
+        let r1 = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/assistant-imports")
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(chatgpt_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r1.status(), StatusCode::OK);
+        let j1: Value =
+            serde_json::from_slice(&to_bytes(r1.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+        assert_eq!(j1["imported_conversations"], 1);
+        assert_eq!(j1["skipped_conversations"], 0);
+        let sid = SessionId::parse(j1["session_ids"][0].as_str().unwrap()).unwrap();
+        {
+            let store = crate::supervisor::lock_recovering(&app.store);
+            let s = store.session(&sid).unwrap();
+            assert_eq!(s.imported_from.as_deref(), Some("chatgpt"));
+            let evs = store.events_after(&sid, None).unwrap();
+            let texts: Vec<String> = evs
+                .into_iter()
+                .filter_map(|e| match e.payload {
+                    openremote_core::EventPayload::MessageAdded { message } => Some(message.text),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(texts, vec!["Explain borrows", "Active answer"]);
+        }
+
+        // Re-importing same ChatGPT payload is strictly idempotent.
+        let r1_dup = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/assistant-imports")
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(chatgpt_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let j1_dup: Value =
+            serde_json::from_slice(&to_bytes(r1_dup.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(j1_dup["imported_conversations"], 0);
+        assert_eq!(j1_dup["skipped_conversations"], 1);
+
+        // 2. Claude ZIP export containing conversations.json + projects.json -> private Bot.
+        let mut zip_buf = Vec::new();
+        {
+            let cursor = std::io::Cursor::new(&mut zip_buf);
+            let mut writer = zip::ZipWriter::new(cursor);
+            let opts = zip::write::SimpleFileOptions::default();
+            writer.start_file("conversations.json", opts).unwrap();
+            writer
+                .write_all(
+                    json!([{
+                        "uuid": "claude-c-1",
+                        "name": "Design review",
+                        "created_at": "2026-01-02T03:04:05Z",
+                        "chat_messages": [
+                            { "sender": "human", "text": "Critique this API" },
+                            { "sender": "assistant", "text": "Looks solid" }
+                        ]
+                    }])
+                    .to_string()
+                    .as_bytes(),
+                )
+                .unwrap();
+            writer.start_file("projects.json", opts).unwrap();
+            writer
+                .write_all(
+                    json!([{
+                        "uuid": "claude-p-1",
+                        "name": "Launch Writer",
+                        "description": "Writes crisp release notes",
+                        "prompt_template": "Always be concise and factual."
+                    }])
+                    .to_string()
+                    .as_bytes(),
+                )
+                .unwrap();
+            writer.finish().unwrap();
+        }
+        let r2 = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/assistant-imports")
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/zip")
+                    .body(Body::from(zip_buf.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r2.status(), StatusCode::OK);
+        let j2: Value =
+            serde_json::from_slice(&to_bytes(r2.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+        assert_eq!(j2["source"], "claude");
+        assert_eq!(j2["imported_conversations"], 1);
+        assert_eq!(j2["imported_bots"], 1);
+        let imported_bot_id = j2["bot_ids"][0].as_str().unwrap();
+        let imported_bot = app.bots.store.load_bot(imported_bot_id).unwrap();
+        assert_eq!(
+            imported_bot.config.visibility,
+            openremote_bots::BotVisibility::Private
+        );
+        assert!(imported_bot.soul_md.contains("Always be concise"));
+
+        // Re-importing same ZIP produces zero duplicates.
+        let r2_dup = console
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/assistant-imports")
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/zip")
+                    .body(Body::from(zip_buf))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let j2_dup: Value =
+            serde_json::from_slice(&to_bytes(r2_dup.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(j2_dup["imported_conversations"], 0);
+        assert_eq!(j2_dup["skipped_conversations"], 1);
+        assert_eq!(j2_dup["imported_bots"], 0);
+        assert_eq!(j2_dup["skipped_bots"], 1);
+
+        // 3. Grok nested export.
+        let grok_payload = json!({
+            "source": "grok",
+            "conversations": {
+                "conversations": [{
+                    "conversation": { "id": "grok-1", "title": "SpaceX telemetry" },
+                    "responses": [
+                        { "response": { "sender": "human", "message": "Max-Q altitude?" } },
+                        { "response": { "sender": "assistant", "message": "About 12 km." } }
+                    ]
+                }]
+            }
+        });
+        let r3 = console
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/assistant-imports")
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(grok_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r3.status(), StatusCode::OK);
+        let j3: Value =
+            serde_json::from_slice(&to_bytes(r3.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+        assert_eq!(j3["source"], "grok");
+        assert_eq!(j3["imported_conversations"], 1);
+    }
+}

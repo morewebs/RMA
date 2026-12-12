@@ -18,6 +18,8 @@ import BoardView from './BoardView.jsx'
 import { boardStartSeed } from './board.js'
 import { loadBoardState } from './board.js'
 import BotsView from './BotsView.jsx'
+import MemoryView from './MemoryView.jsx'
+import ArtifactPanel from './ArtifactPanel.jsx'
 import SkillsView from './SkillsView.jsx'
 import IssuesView from './IssuesView.jsx'
 import FeedView from './FeedView.jsx'
@@ -109,7 +111,8 @@ const OB_KEY = 'openremote-onboarded'
 const STORE_KEY = 'openremote-view-state'
 const MODE_KEY = 'openremote-mode'
 const SPLIT_KEY = 'openremote-split-layout'
-const STATIC_VIEWS = ['new', 'board', 'feed', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams', 'team-new']
+const BOT_SURFACE_VIEWS = ['memory', 'artifacts']
+const STATIC_VIEWS = ['new', 'board', 'feed', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams', 'team-new', ...BOT_SURFACE_VIEWS]
 
 // The mode the user left the app in. Local unless they chose Cloud, so a
 // first launch never asks anyone to sign in. A phone runs no chats of its
@@ -1076,7 +1079,10 @@ function Shell() {
     closeSidebarOverlay()
   }
   // Seed a new chat draft from BotsView or IssuesView without losing unsaved text.
-  const launchPromptInNewChat = (prompt, { harnessId = null, model = null, botId = null, botName = null } = {}) => {
+  const launchPromptInNewChat = (
+    prompt,
+    { harnessId = null, model = null, botId = null, botName = null, participantBotIds = null, groupName = null } = {},
+  ) => {
     const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
     const leafId = primaryLeaf?.id ?? layout.focus
     const scope = primaryLeaf && Object.hasOwn(primaryLeaf, 'scope') ? primaryLeaf.scope : null
@@ -1098,6 +1104,8 @@ function Shell() {
         ...(allowedApp ? { harness: allowedApp } : {}),
         ...(model ? { model } : {}),
         ...(botId ? { botId, botName: botName ?? botId } : {}),
+        ...(Array.isArray(participantBotIds) && participantBotIds.length ? { participantBotIds } : {}),
+        ...(groupName ? { groupName } : {}),
       })
     } else {
       setSetupSeed(null)
@@ -1493,6 +1501,23 @@ function Shell() {
                 },
               )
             }
+            onStartGroupChat={(group, groupBots) => {
+              const primary = Array.isArray(groupBots) ? groupBots[0] : null
+              const participantBotIds = Array.isArray(group?.bot_ids) && group.bot_ids.length
+                ? group.bot_ids
+                : (Array.isArray(groupBots) ? groupBots.map((b) => b?.config?.id).filter(Boolean) : [])
+              launchPromptInNewChat(
+                '',
+                {
+                  harnessId: primary?.config?.harness_id ?? null,
+                  model: primary?.config?.model ?? null,
+                  botId: primary?.config?.id ?? null,
+                  botName: primary?.config?.name ?? primary?.config?.handle ?? null,
+                  participantBotIds,
+                  groupName: group?.name ?? null,
+                },
+              )
+            }}
           />
         )
         return isMobile ? (
@@ -1501,6 +1526,22 @@ function Shell() {
           </MobileMachineScope>
         ) : botsView
       })()
+    ) : view === 'memory' ? (
+      isMobile ? (
+        <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine}>
+          <MemoryView />
+        </MobileMachineScope>
+      ) : (
+        <MemoryView />
+      )
+    ) : view === 'artifacts' ? (
+      isMobile ? (
+        <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine}>
+          <ArtifactPanel standalone />
+        </MobileMachineScope>
+      ) : (
+        <ArtifactPanel standalone />
+      )
     ) : view === 'skills' ? (
       isMobile ? (
         <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine}>

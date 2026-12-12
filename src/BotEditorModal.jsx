@@ -8,8 +8,11 @@ import {
   ArrowCounterClockwise,
   Brain,
   CaretDown,
+  Check,
   FileText,
   FolderOpen,
+  Globe,
+  Key,
   Lock,
   SquaresFour,
   Plugs,
@@ -29,6 +32,7 @@ import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
 import { HarnessMark } from './brand-marks.jsx'
 import {
+  AGUI_FRAMEWORK_PRESETS,
   CONNECTOR_SPECS,
   IMPORT_LAYOUT_LABELS,
   MEMORY_MODES,
@@ -36,6 +40,7 @@ import {
   SCHEMA_VERSION,
   aclOwnerHint,
   addOwnerIdentity,
+  aguiFrameworkLabel,
   checkBotAccess,
   cleanConnector,
   connectorLabel,
@@ -43,6 +48,7 @@ import {
   createConnectorAcl,
   formatBytes,
   listMemorySnapshots,
+  normalizeBackend,
   normalizeHandle,
   parseTokenList,
   permissionModeLabel,
@@ -52,10 +58,12 @@ import {
   removeOwnerIdentity,
   requiresExternalExposureWarning,
   restoreMemorySnapshot,
+  sanitizeDelegationIds,
   slugifyBotId,
   undoMemory,
   uniqueBotId,
   upsertConnectorAcl,
+  validateBackend,
   validateBotId,
   validateConnector,
   validateConnectorsConfig,
@@ -97,10 +105,15 @@ export default function BotEditorModal({
   templateName = null,
   onBrowseTemplates = null,
   existingIds = [],
+  allBots = [],
   harnesses = [],
   availableApps = [],
   modelsFor = null,
   connectionState = null,
+  onTestConnection = null,
+  onListSecretRefs = null,
+  onSetSecret = null,
+  onDeleteSecret = null,
   onSave,
   onImportComplete = null,
   onClose,
@@ -109,6 +122,7 @@ export default function BotEditorModal({
   const appBtnRef = useRef(null)
   const modelBtnRef = useRef(null)
   const permBtnRef = useRef(null)
+  const frameworkBtnRef = useRef(null)
   const addConnBtnRef = useRef(null)
   const ownerConnBtnRef = useRef(null)
   const addAclBtnRef = useRef(null)
@@ -128,6 +142,18 @@ export default function BotEditorModal({
   const [schedulesOpen, setSchedulesOpen] = useState(false)
   const [expandedSnap, setExpandedSnap] = useState(null)
   const [catalog, setCatalog] = useState(null)
+
+  // Remote AG-UI / Mastra write-only auth header & live test state.
+  const [remoteAuthValue, setRemoteAuthValue] = useState('')
+  const [remoteAuthStatus, setRemoteAuthStatus] = useState(null)
+  const [connTestState, setConnTestState] = useState(null)
+
+  // Write-only Vault secret state (never stores or displays secret values back).
+  const [storedRefs, setStoredRefs] = useState([])
+  const [openVaultKey, setOpenVaultKey] = useState(null)
+  const [vaultInput, setVaultInput] = useState('')
+  const [vaultBusy, setVaultBusy] = useState(false)
+  const [vaultFeedback, setVaultFeedback] = useState({})
 
   // ACL quick inputs and live access checker state.
   const [ownerConn, setOwnerConn] = useState('github')
@@ -153,7 +179,27 @@ export default function BotEditorModal({
     setSchedulesOpen(false)
     setExpandedSnap(null)
     setImportPreview(null)
+    setRemoteAuthValue('')
+    setRemoteAuthStatus(null)
+    setConnTestState(null)
+    setOpenVaultKey(null)
+    setVaultInput('')
+    setVaultBusy(false)
+    setVaultFeedback({})
   }, [open, initialBot, initialTab])
+
+  useEffect(() => {
+    if (!open || !onListSecretRefs) return
+    let cancelled = false
+    onListSecretRefs()
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.refs)) setStoredRefs(res.refs)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [open, onListSecretRefs])
 
   useBack(open, onClose)
   useDialog(panelRef, onClose, { open, esc: !picker })
@@ -196,6 +242,19 @@ export default function BotEditorModal({
     })
   }, [draft, testReq])
 
+  const delegatableBots = useMemo(() => {
+    const selfId = draft?.config?.id ?? ''
+    return (Array.isArray(allBots) ? allBots : []).filter(
+      (item) =>
+        item?.config?.id &&
+        item.config.id !== selfId &&
+        item.config.deleted_at == null &&
+        item.config.enabled !== false,
+    )
+  }, [allBots, draft?.config?.id])
+
+  const storedRefSet = useMemo(() => new Set(storedRefs), [storedRefs])
+
   if (!open || !draft) return null
 
   const creating = isNew && initialTab !== 'import'
@@ -212,9 +271,178 @@ export default function BotEditorModal({
     : scheduleValues.every((value) => value == null) ? 'Both off' : 'Custom settings'
   const dialogTitle = creating ? 'Create a bot' : isNew ? 'Import bot' : `Configure ${draft.config.name}`
 
+  const backend = draft.config.backend ?? null
+  const isRemoteBackend = backend?.kind === 'remote_ag_ui' || backend?.kind === 'remote_mastra'
+  const remoteEndpoint =
+    backend?.kind === 'remote_mastra' ? backend.base_url ?? '' : backend?.endpoint ?? ''
+  const remoteFramework =
+    backend?.kind === 'remote_mastra' ? 'mastra' : backend?.framework || 'langgraph'
+  const remoteAgentId = backend?.kind === 'remote_mastra' ? backend.agent_id ?? '' : ''
+  const remoteAuthRef = backend?.auth_header_secret_ref ?? ''
+  const delegationIds = sanitizeDelegationIds(draft.config.delegation_bot_ids, draft.config.id)
+
   const updateConfig = (patch) => {
     setError(null)
     setDraft({ ...draft, config: { ...draft.config, ...patch } })
+  }
+
+  const switchBackendMode = (mode) => {
+    setConnTestState(null)
+    setRemoteAuthStatus(null)
+    if (mode === 'local') {
+      updateConfig({ backend: null })
+      return
+    }
+    const existing = isRemoteBackend ? backend : null
+    updateConfig({
+      backend: existing ?? {
+        kind: 'remote_ag_ui',
+        endpoint: '',
+        framework: 'langgraph',
+      },
+    })
+  }
+
+  const updateRemoteBackend = ({ endpoint, framework, agent_id, auth_header_secret_ref }) => {
+    setConnTestState(null)
+    const nextEndpoint = endpoint !== undefined ? endpoint : remoteEndpoint
+    const nextFramework = framework !== undefined ? framework : remoteFramework
+    const nextAgentId = agent_id !== undefined ? agent_id : remoteAgentId
+    const nextAuthRef = auth_header_secret_ref !== undefined ? auth_header_secret_ref : remoteAuthRef
+    const cleanAuthRef = String(nextAuthRef ?? '').trim()
+    if (nextFramework === 'mastra' && String(nextAgentId ?? '').trim()) {
+      updateConfig({
+        backend: {
+          kind: 'remote_mastra',
+          base_url: nextEndpoint,
+          agent_id: nextAgentId,
+          ...(cleanAuthRef ? { auth_header_secret_ref: cleanAuthRef } : {}),
+        },
+      })
+      return
+    }
+    updateConfig({
+      backend: {
+        kind: 'remote_ag_ui',
+        endpoint: nextEndpoint,
+        framework: nextFramework,
+        ...(cleanAuthRef ? { auth_header_secret_ref: cleanAuthRef } : {}),
+      },
+    })
+  }
+
+  const handleSaveRemoteAuthToVault = async () => {
+    if (!onSetSecret || !remoteAuthValue) return
+    const targetRef =
+      remoteAuthRef.trim() || `openremote/bots/${slugifyBotId(draft.config.id || 'remote-bot')}/agui-auth`
+    const refErr = validateKeychainRef('backend.auth_header_secret_ref', targetRef)
+    if (refErr) {
+      setRemoteAuthStatus({ ok: false, text: refErr })
+      return
+    }
+    setVaultBusy(true)
+    setRemoteAuthStatus(null)
+    try {
+      await onSetSecret(targetRef, remoteAuthValue)
+      setRemoteAuthValue('')
+      setStoredRefs((prev) => (prev.includes(targetRef) ? prev : [...prev, targetRef]))
+      updateRemoteBackend({ auth_header_secret_ref: targetRef })
+      setRemoteAuthStatus({ ok: true, text: 'Saved to encrypted Vault (value hidden).' })
+    } catch (err) {
+      setRemoteAuthStatus({ ok: false, text: errorCopy(err) })
+    } finally {
+      setVaultBusy(false)
+    }
+  }
+
+  const handleTestRemoteConnection = async () => {
+    if (!onTestConnection) return
+    setConnTestState({ pending: true, text: 'Testing connection...' })
+    try {
+      const payload =
+        backend?.kind === 'remote_mastra'
+          ? {
+              endpoint: remoteEndpoint,
+              base_url: remoteEndpoint,
+              agent_id: remoteAgentId,
+              framework: 'mastra',
+              auth_header: remoteAuthValue || undefined,
+              auth_header_secret_ref: remoteAuthRef.trim() || undefined,
+            }
+          : {
+              endpoint: remoteEndpoint,
+              framework: remoteFramework,
+              auth_header: remoteAuthValue || undefined,
+              auth_header_secret_ref: remoteAuthRef.trim() || undefined,
+            }
+      const res = await onTestConnection(payload)
+      if (res?.ok) {
+        const latency = typeof res.latency_ms === 'number' ? ` (${res.latency_ms} ms)` : ''
+        setConnTestState({
+          ok: true,
+          text: res.message ? `${res.message}${latency}` : `Connected${latency}.`,
+        })
+      } else {
+        setConnTestState({
+          ok: false,
+          text: res?.error || res?.message || 'Connection test failed.',
+        })
+      }
+    } catch (err) {
+      setConnTestState({ ok: false, text: errorCopy(err) })
+    }
+  }
+
+  const toggleDelegationTarget = (targetId) => {
+    if (targetId === draft.config.id) return
+    const next = delegationIds.includes(targetId)
+      ? delegationIds.filter((x) => x !== targetId)
+      : [...delegationIds, targetId]
+    updateConfig({ delegation_bot_ids: sanitizeDelegationIds(next, draft.config.id) })
+  }
+
+  const handleSaveConnectorSecret = async (fieldKey, currentRef, defaultRef, onApplyRef) => {
+    if (!onSetSecret || !vaultInput) return
+    const targetRef = currentRef.trim() || defaultRef
+    const refErr = validateKeychainRef('key_ref', targetRef)
+    if (refErr) {
+      setVaultFeedback((prev) => ({ ...prev, [fieldKey]: { ok: false, text: refErr } }))
+      return
+    }
+    setVaultBusy(true)
+    setVaultFeedback((prev) => ({ ...prev, [fieldKey]: null }))
+    try {
+      await onSetSecret(targetRef, vaultInput)
+      setVaultInput('')
+      setOpenVaultKey(null)
+      setStoredRefs((prev) => (prev.includes(targetRef) ? prev : [...prev, targetRef]))
+      if (targetRef !== currentRef.trim()) onApplyRef(targetRef)
+      setVaultFeedback((prev) => ({
+        ...prev,
+        [fieldKey]: { ok: true, text: 'Saved to encrypted Vault (value hidden).' },
+      }))
+    } catch (err) {
+      setVaultFeedback((prev) => ({ ...prev, [fieldKey]: { ok: false, text: errorCopy(err) } }))
+    } finally {
+      setVaultBusy(false)
+    }
+  }
+
+  const handleDeleteConnectorSecret = async (fieldKey, refId) => {
+    if (!onDeleteSecret || !refId.trim()) return
+    setVaultBusy(true)
+    try {
+      await onDeleteSecret(refId.trim())
+      setStoredRefs((prev) => prev.filter((item) => item !== refId.trim()))
+      setVaultFeedback((prev) => ({
+        ...prev,
+        [fieldKey]: { ok: true, text: 'Removed secret from Vault.' },
+      }))
+    } catch (err) {
+      setVaultFeedback((prev) => ({ ...prev, [fieldKey]: { ok: false, text: errorCopy(err) } }))
+    } finally {
+      setVaultBusy(false)
+    }
   }
 
   const handleNameChange = (nextName) => {
@@ -285,11 +513,50 @@ export default function BotEditorModal({
       return
     }
 
+    let nextBackend = isRemoteBackend ? normalizeBackend(draft.config.backend) : null
+    if (isRemoteBackend && remoteAuthValue) {
+      if (!onSetSecret) {
+        setTab('soul')
+        setError('Connect to the local daemon before saving a remote Authorization header into Vault.')
+        return
+      }
+      const targetRef =
+        remoteAuthRef.trim() || `openremote/bots/${slugifyBotId(id)}/agui-auth`
+      const refErr = validateKeychainRef('backend.auth_header_secret_ref', targetRef)
+      if (refErr) {
+        setTab('soul')
+        setError(refErr)
+        return
+      }
+      setSaving(true)
+      setError(null)
+      try {
+        await onSetSecret(targetRef, remoteAuthValue)
+        setRemoteAuthValue('')
+        setStoredRefs((prev) => (prev.includes(targetRef) ? prev : [...prev, targetRef]))
+        nextBackend = normalizeBackend({ ...nextBackend, auth_header_secret_ref: targetRef })
+        setDraft((prev) => (prev ? { ...prev, config: { ...prev.config, backend: nextBackend } } : prev))
+      } catch (err) {
+        setError(errorCopy(err))
+        setSaving(false)
+        return
+      }
+    }
+
+    const backendErr = validateBackend(nextBackend)
+    if (backendErr) {
+      setTab('soul')
+      setError(backendErr)
+      setSaving(false)
+      return
+    }
+
     const cleanedConnectors = (draft.connectors?.connectors ?? []).map(cleanConnector).filter(Boolean)
     const connErr = validateConnectorsConfig({ version: SCHEMA_VERSION, connectors: cleanedConnectors })
     if (connErr) {
       setTab('connectors')
       setError(connErr)
+      setSaving(false)
       return
     }
 
@@ -301,6 +568,9 @@ export default function BotEditorModal({
         name,
         handle: handleRes.value,
         avatar: draft.config.avatar?.trim() || name.slice(0, 2).toUpperCase(),
+        backend: nextBackend,
+        isolated_computer: Boolean(draft.config.isolated_computer),
+        delegation_bot_ids: sanitizeDelegationIds(draft.config.delegation_bot_ids, id),
         owner_name: draft.config.owner_name?.trim() || null,
         look_around_cron: draft.config.look_around_cron?.trim() || null,
         memory_upkeep_cron: draft.config.memory_upkeep_cron?.trim() || null,
@@ -487,61 +757,235 @@ export default function BotEditorModal({
                 {fromTemplate && <small className="bt-field-note">Starts with the “{templateName}” brief. Edit it however you like.</small>}
               </label>
 
-              <div className="bt-form-grid">
-                <div className="bt-field">
-                  <span>App</span>
+              <div className="bt-field">
+                <span>Backend / Engine</span>
+                <div className="bt-seg" role="radiogroup" aria-label="Backend engine">
                   <button
-                    ref={appBtnRef}
                     type="button"
-                    className="dv-select"
-                    data-picker="bot-app"
-                    aria-label={`Choose App, ${draftAppName}`}
-                    aria-haspopup="listbox"
-                    aria-expanded={picker === 'app'}
-                    onClick={() => setPicker(picker === 'app' ? null : 'app')}
+                    role="radio"
+                    aria-checked={!isRemoteBackend}
+                    className={`bt-seg-btn${!isRemoteBackend ? ' is-selected' : ''}`}
+                    onClick={() => switchBackendMode('local')}
                   >
-                    <span className="bt-select-val">
-                      <HarnessMark harness={draft.config.harness_id} size={14} />
-                      <span>{draftAppName}</span>
-                    </span>
-                    <CaretDown size={12} aria-hidden="true" />
+                    Installed App
                   </button>
-                </div>
-
-                <div className="bt-field">
-                  <span>Model</span>
                   <button
-                    ref={modelBtnRef}
                     type="button"
-                    className="dv-select"
-                    data-picker="bot-model"
-                    aria-label={`Choose model, ${draftModelName}`}
-                    aria-haspopup="listbox"
-                    aria-expanded={picker === 'model'}
-                    onClick={() => setPicker(picker === 'model' ? null : 'model')}
+                    role="radio"
+                    aria-checked={isRemoteBackend}
+                    className={`bt-seg-btn${isRemoteBackend ? ' is-selected' : ''}`}
+                    onClick={() => switchBackendMode('remote')}
                   >
-                    <span className="bt-select-val"><span>{draftModelName}</span></span>
-                    <CaretDown size={12} aria-hidden="true" />
-                  </button>
-                </div>
-
-                <div className="bt-field">
-                  <span>Approval policy</span>
-                  <button
-                    ref={permBtnRef}
-                    type="button"
-                    className="dv-select"
-                    data-picker="bot-perm"
-                    aria-label={`Choose approval policy, ${permissionModeLabel(draft.config.permission_mode)}`}
-                    aria-haspopup="listbox"
-                    aria-expanded={picker === 'perm'}
-                    onClick={() => setPicker(picker === 'perm' ? null : 'perm')}
-                  >
-                    <span>{permissionModeLabel(draft.config.permission_mode)}</span>
-                    <CaretDown size={12} aria-hidden="true" />
+                    Remote AG-UI / Mastra
                   </button>
                 </div>
               </div>
+
+              {!isRemoteBackend ? (
+                <div className="bt-form-grid">
+                  <div className="bt-field">
+                    <span>App</span>
+                    <button
+                      ref={appBtnRef}
+                      type="button"
+                      className="dv-select"
+                      data-picker="bot-app"
+                      aria-label={`Choose App, ${draftAppName}`}
+                      aria-haspopup="listbox"
+                      aria-expanded={picker === 'app'}
+                      onClick={() => setPicker(picker === 'app' ? null : 'app')}
+                    >
+                      <span className="bt-select-val">
+                        <HarnessMark harness={draft.config.harness_id} size={14} />
+                        <span>{draftAppName}</span>
+                      </span>
+                      <CaretDown size={12} aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <div className="bt-field">
+                    <span>Model</span>
+                    <button
+                      ref={modelBtnRef}
+                      type="button"
+                      className="dv-select"
+                      data-picker="bot-model"
+                      aria-label={`Choose model, ${draftModelName}`}
+                      aria-haspopup="listbox"
+                      aria-expanded={picker === 'model'}
+                      onClick={() => setPicker(picker === 'model' ? null : 'model')}
+                    >
+                      <span className="bt-select-val"><span>{draftModelName}</span></span>
+                      <CaretDown size={12} aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <div className="bt-field">
+                    <span>Approval policy</span>
+                    <button
+                      ref={permBtnRef}
+                      type="button"
+                      className="dv-select"
+                      data-picker="bot-perm"
+                      aria-label={`Choose approval policy, ${permissionModeLabel(draft.config.permission_mode)}`}
+                      aria-haspopup="listbox"
+                      aria-expanded={picker === 'perm'}
+                      onClick={() => setPicker(picker === 'perm' ? null : 'perm')}
+                    >
+                      <span>{permissionModeLabel(draft.config.permission_mode)}</span>
+                      <CaretDown size={12} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="bt-remote-panel">
+                  <div className="bt-form-grid">
+                    <div className="bt-field">
+                      <span>Framework</span>
+                      <button
+                        ref={frameworkBtnRef}
+                        type="button"
+                        className="dv-select"
+                        data-picker="bot-framework"
+                        aria-label={`Choose framework, ${aguiFrameworkLabel(remoteFramework)}`}
+                        aria-haspopup="listbox"
+                        aria-expanded={picker === 'framework'}
+                        onClick={() => setPicker(picker === 'framework' ? null : 'framework')}
+                      >
+                        <span className="bt-select-val">
+                          <Globe size={14} aria-hidden="true" />
+                          <span>{aguiFrameworkLabel(remoteFramework)}</span>
+                        </span>
+                        <CaretDown size={12} aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <div className="bt-field">
+                      <span>Approval policy</span>
+                      <button
+                        ref={permBtnRef}
+                        type="button"
+                        className="dv-select"
+                        data-picker="bot-perm"
+                        aria-label={`Choose approval policy, ${permissionModeLabel(draft.config.permission_mode)}`}
+                        aria-haspopup="listbox"
+                        aria-expanded={picker === 'perm'}
+                        onClick={() => setPicker(picker === 'perm' ? null : 'perm')}
+                      >
+                        <span>{permissionModeLabel(draft.config.permission_mode)}</span>
+                        <CaretDown size={12} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <label className="bt-field">
+                    <span>{remoteFramework === 'mastra' ? 'Mastra base or AG-UI endpoint URL' : 'Endpoint URL'}</span>
+                    <input
+                      type="url"
+                      className="bt-mono-input"
+                      value={remoteEndpoint}
+                      onChange={(e) => updateRemoteBackend({ endpoint: e.target.value })}
+                      placeholder="https://agent.example.com/agui"
+                      spellCheck={false}
+                    />
+                  </label>
+
+                  {remoteFramework === 'mastra' && (
+                    <label className="bt-field">
+                      <span>Mastra agent id (optional for AG-UI, required for Mastra API)</span>
+                      <input
+                        type="text"
+                        className="bt-mono-input"
+                        value={remoteAgentId}
+                        onChange={(e) => updateRemoteBackend({ agent_id: e.target.value })}
+                        placeholder="research-agent"
+                        spellCheck={false}
+                      />
+                    </label>
+                  )}
+
+                  <div className="bt-form-grid">
+                    <label className="bt-field">
+                      <span className="bt-field-title-row">
+                        <span>Auth header Vault ref (optional)</span>
+                        {remoteAuthRef.trim() && storedRefSet.has(remoteAuthRef.trim()) && (
+                          <span className="bt-vault-badge">
+                            <Check size={10} weight="bold" aria-hidden="true" />
+                            In Vault
+                          </span>
+                        )}
+                      </span>
+                      <input
+                        type="text"
+                        className="bt-mono-input"
+                        value={remoteAuthRef}
+                        onChange={(e) => updateRemoteBackend({ auth_header_secret_ref: e.target.value })}
+                        placeholder={`openremote/bots/${draft.config.id || 'remote'}/agui-auth`}
+                        spellCheck={false}
+                      />
+                    </label>
+
+                    <label className="bt-field">
+                      <span>Authorization header (write-only)</span>
+                      <div className="bt-vault-inline">
+                        <input
+                          type="password"
+                          className="bt-mono-input"
+                          value={remoteAuthValue}
+                          onChange={(e) => {
+                            setRemoteAuthValue(e.target.value)
+                            setRemoteAuthStatus(null)
+                          }}
+                          placeholder="Bearer ..."
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                        {onSetSecret && (
+                          <button
+                            type="button"
+                            className="bt-btn bt-btn--sm"
+                            disabled={!remoteAuthValue || vaultBusy}
+                            onClick={handleSaveRemoteAuthToVault}
+                            title="Store Authorization header in encrypted daemon Vault"
+                          >
+                            <Key size={12} aria-hidden="true" />
+                            Save
+                          </button>
+                        )}
+                      </div>
+                    </label>
+                  </div>
+
+                  {remoteAuthStatus && (
+                    <p
+                      className={`bt-status-line ${remoteAuthStatus.ok ? 'bt-status-ok' : 'bt-status-err'}`}
+                      role="status"
+                    >
+                      {remoteAuthStatus.text}
+                    </p>
+                  )}
+
+                  <div className="bt-remote-actions">
+                    <button
+                      type="button"
+                      className="bt-btn bt-btn--sm"
+                      disabled={!remoteEndpoint.trim() || connTestState?.pending || !onTestConnection}
+                      onClick={handleTestRemoteConnection}
+                    >
+                      <Globe size={13} aria-hidden="true" />
+                      {connTestState?.pending ? 'Testing...' : 'Test connection'}
+                    </button>
+                    {connTestState && !connTestState.pending && (
+                      <span
+                        className={`bt-status-line ${connTestState.ok ? 'bt-status-ok' : 'bt-status-err'}`}
+                        role="status"
+                      >
+                        {connTestState.text}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {requiresExternalExposureWarning(draft.config.permission_mode) && (
                 <div className="bt-alert" role="alert">
@@ -552,6 +996,49 @@ export default function BotEditorModal({
                   </span>
                 </div>
               )}
+
+              <section className="bt-subcard bt-delegation-card" aria-label="Delegation and isolation">
+                <div className="bt-field">
+                  <span>Who this Bot can ask (Delegation)</span>
+                  {delegatableBots.length === 0 ? (
+                    <span className="bt-field-note">
+                      Create another active bot to let this bot delegate tasks with @mentions.
+                    </span>
+                  ) : (
+                    <div className="bt-group-checks" role="group" aria-label="Delegation targets">
+                      {delegatableBots.map((candidate) => {
+                        const targetId = candidate.config.id
+                        const selected = delegationIds.includes(targetId)
+                        return (
+                          <button
+                            key={targetId}
+                            type="button"
+                            className={`bt-cat-pill${selected ? ' is-on' : ''}`}
+                            aria-pressed={selected}
+                            onClick={() => toggleDelegationTarget(targetId)}
+                          >
+                            @{candidate.config.handle}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <label className="bt-inline-toggle bt-isolated-toggle">
+                  <Toggle
+                    checked={Boolean(draft.config.isolated_computer)}
+                    onChange={() =>
+                      updateConfig({ isolated_computer: !draft.config.isolated_computer })
+                    }
+                    label="Isolated computer"
+                  />
+                  <span>
+                    <strong>Isolated computer</strong> - run commands and files inside this bot&apos;s
+                    isolated workspace.
+                  </span>
+                </label>
+              </section>
 
               <details className="bt-advanced bt-schedules" open={schedulesOpen}
                 onToggle={(event) => setSchedulesOpen(event.currentTarget.open)}>
@@ -810,21 +1297,96 @@ export default function BotEditorModal({
                             raw.trim().length > 0 || ref.required
                               ? validateKeychainRef(`${spec.kind}.${ref.key}`, raw)
                               : null
+                          const fieldKey = `${conn.kind}-${index}-${ref.key}`
+                          const defaultRef = `openremote/bots/${slugifyBotId(draft.config.id || 'bot')}/${spec.kind}-${ref.key.replace(/_ref$/, '')}`
+                          const inVault = raw.trim().length > 0 && storedRefSet.has(raw.trim())
+                          const vaultOpen = openVaultKey === fieldKey
+                          const feedback = vaultFeedback[fieldKey]
                           return (
-                            <label key={ref.key} className="bt-field">
-                              <span>{ref.label}</span>
-                              <input
-                                type="text"
-                                className={`bt-mono-input${raw.trim() && fieldErr ? ' is-invalid' : ''}`}
-                                value={raw}
-                                onChange={(e) => patchConn({ [ref.key]: e.target.value })}
-                                placeholder={ref.placeholder}
-                                spellCheck={false}
-                              />
+                            <div key={ref.key} className="bt-field">
+                              <span className="bt-field-title-row">
+                                <span>{ref.label}</span>
+                                {inVault && (
+                                  <span className="bt-vault-badge">
+                                    <Check size={10} weight="bold" aria-hidden="true" />
+                                    In Vault
+                                  </span>
+                                )}
+                              </span>
+                              <div className="bt-vault-inline">
+                                <input
+                                  type="text"
+                                  className={`bt-mono-input${raw.trim() && fieldErr ? ' is-invalid' : ''}`}
+                                  value={raw}
+                                  aria-label={ref.label}
+                                  onChange={(e) => patchConn({ [ref.key]: e.target.value })}
+                                  placeholder={ref.placeholder}
+                                  spellCheck={false}
+                                />
+                                {onSetSecret && (
+                                  <button
+                                    type="button"
+                                    className={`bt-btn bt-btn--sm${vaultOpen ? ' is-on' : ''}`}
+                                    aria-expanded={vaultOpen}
+                                    onClick={() => {
+                                      setVaultInput('')
+                                      setOpenVaultKey(vaultOpen ? null : fieldKey)
+                                    }}
+                                    title="Store secret value in encrypted Vault (write-only)"
+                                  >
+                                    <Key size={12} aria-hidden="true" />
+                                    Vault
+                                  </button>
+                                )}
+                              </div>
+                              {vaultOpen && (
+                                <div className="bt-vault-row">
+                                  <input
+                                    type="password"
+                                    className="bt-mono-input"
+                                    value={vaultInput}
+                                    aria-label={`Write-only secret value for ${ref.label}`}
+                                    onChange={(e) => setVaultInput(e.target.value)}
+                                    placeholder="Paste secret (write-only, never stored in JSON)..."
+                                    autoComplete="off"
+                                    spellCheck={false}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="bt-btn bt-btn--primary bt-btn--sm"
+                                    disabled={!vaultInput || vaultBusy}
+                                    onClick={() =>
+                                      handleSaveConnectorSecret(fieldKey, raw, defaultRef, (nextRef) =>
+                                        patchConn({ [ref.key]: nextRef }),
+                                      )
+                                    }
+                                  >
+                                    Store in Vault
+                                  </button>
+                                  {inVault && onDeleteSecret && (
+                                    <button
+                                      type="button"
+                                      className="bt-btn bt-btn--danger bt-btn--sm"
+                                      disabled={vaultBusy}
+                                      onClick={() => handleDeleteConnectorSecret(fieldKey, raw)}
+                                    >
+                                      Clear
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                              {feedback && (
+                                <span
+                                  className={`bt-status-line ${feedback.ok ? 'bt-status-ok' : 'bt-status-err'}`}
+                                  role="status"
+                                >
+                                  {feedback.text}
+                                </span>
+                              )}
                               {raw.trim() && fieldErr && (
                                 <span className="bt-field-err">{fieldErr}</span>
                               )}
-                            </label>
+                            </div>
                           )
                         })}
                         {conn.kind === 'telegram' && (
@@ -1440,6 +2002,26 @@ export default function BotEditorModal({
             opener={modelBtnRef.current}
             onChoose={(id) => {
               if (id !== selectedModel) updateConfig({ model: id || null, effort: null })
+              setPicker(null)
+            }}
+            onClose={() => setPicker(null)}
+          />
+        )}
+
+        {picker === 'framework' && (
+          <PickerMenu
+            label="Choose framework"
+            searchPlaceholder="Filter frameworks..."
+            compact
+            items={AGUI_FRAMEWORK_PRESETS.map((preset) => ({
+              id: preset.id,
+              name: preset.label,
+            }))}
+            selectedId={remoteFramework}
+            anchor={anchorFor(frameworkBtnRef)}
+            opener={frameworkBtnRef.current}
+            onChoose={(id) => {
+              updateRemoteBackend({ framework: id })
               setPicker(null)
             }}
             onClose={() => setPicker(null)}

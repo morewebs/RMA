@@ -1,15 +1,19 @@
 import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowUUpLeft,
   ArrowUpRight,
+  ArrowsLeftRight,
   Globe,
   ChatCircleText,
   ChatDots,
   CaretDown,
   CaretRight,
   PencilSimple,
+  Play,
+  Robot,
+  SidebarSimple,
   X,
   ArrowBendUpLeft,
   ImageSquare,
@@ -76,6 +80,9 @@ import TeamBar from './TeamBar.jsx'
 import PluginComposerButtons from './PluginComposerButtons.jsx'
 import TurnRevertModal from './TurnRevertModal.jsx'
 import SideChatDrawer from './SideChatDrawer.jsx'
+import ApprovalCard, { ConversationAllowancesBar } from './ApprovalCard.jsx'
+import ArtifactPanel from './ArtifactPanel.jsx'
+import { createBotsClient } from './bots.js'
 import { buildRewindSeed, canRewindMessage, forkBeforeMessage } from './turn-revert.js'
 import { mergeTakeawayIntoDraft, parseBtwCommand } from './side-chat.js'
 import { placeWords, useGitPlaces } from './git-places.js'
@@ -784,6 +791,140 @@ export default function ChatView({
   const [sideAnchor, setSideAnchor] = useState(null)
   const [sideQuestion, setSideQuestion] = useState('')
   const [rewindingId, setRewindingId] = useState(null)
+
+  // Bot surface state: Artifact canvas toggle, Move to Bot, live semantic
+  // approvals, conversation allowances, and Carry on resume trigger.
+  const chatExecutor = elsewhere ? chat.executor : null
+  const chatApi = useMemo(
+    () => (!paired && reachable ? apiFor(chatExecutor) : null),
+    [paired, reachable, apiFor, chatExecutor],
+  )
+  const sessionRecord = (sessions ?? []).find((s) => s.id === chat.id) ?? null
+  const initialBotId = chat.botId ?? chat.bot_id ?? sessionRecord?.bot_id ?? null
+  const [activeBotId, setActiveBotId] = useState(initialBotId)
+  useEffect(() => {
+    setActiveBotId(initialBotId)
+  }, [chat.id, initialBotId])
+  const [canvasOpen, setCanvasOpen] = useState(false)
+  const [botsList, setBotsList] = useState([])
+  const [botBarNote, setBotBarNote] = useState(null)
+  const [movingBot, setMovingBot] = useState(false)
+  const [sessionApprovals, setSessionApprovals] = useState([])
+  const [conversationGrants, setConversationGrants] = useState([])
+  const [carryOnReady, setCarryOnReady] = useState(false)
+  const [carryOnBusy, setCarryOnBusy] = useState(false)
+
+  useEffect(() => {
+    if (paired || !chatApi?.ready) return undefined
+    let cancelled = false
+    const botsClient = createBotsClient({ api: chatApi })
+    botsClient
+      .list()
+      .then((res) => {
+        if (!cancelled) setBotsList(res?.workspace?.bots ?? [])
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [paired, chatApi, chat.id])
+
+  const loadSessionGovernance = async () => {
+    if (paired || !chatApi?.ready || typeof chatApi.call !== 'function') return
+    try {
+      const [appRes, grantRes] = await Promise.allSettled([
+        chatApi.call('GET', '/approvals'),
+        chatApi.call('GET', `/conversation-grants?session_id=${encodeURIComponent(chat.id)}`),
+      ])
+      if (appRes.status === 'fulfilled') {
+        const list = Array.isArray(appRes.value?.approvals) ? appRes.value.approvals : []
+        setSessionApprovals(
+          list.filter((a) => a && a.session_id === chat.id && (!a.status || a.status === 'pending')),
+        )
+      }
+      if (grantRes.status === 'fulfilled') {
+        const grants = Array.isArray(grantRes.value?.grants) ? grantRes.value.grants : []
+        setConversationGrants(grants)
+      }
+    } catch {
+      /* daemon without extended governance routes keeps chat unaffected */
+    }
+  }
+
+  useEffect(() => {
+    setSessionApprovals([])
+    setConversationGrants([])
+    setCarryOnReady(false)
+    setBotBarNote(null)
+    if (paired || !chatApi?.ready || !activeBotId) return
+    void loadSessionGovernance()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paired, chatApi, chat.id, activeBotId])
+
+  const activeBotBundle = botsList.find((b) => b.config.id === activeBotId) ?? null
+  const activeBotLabel = activeBotBundle
+    ? `${activeBotBundle.config.name} (@${activeBotBundle.config.handle})`
+    : activeBotId
+
+  const handleMoveToBot = async (nextBotId) => {
+    setPicker(null)
+    if (!nextBotId || nextBotId === activeBotId) return
+    if (turnOpen || chat.running) {
+      setBotBarNote('Wait for the current reply to finish before moving this chat to another Bot.')
+      return
+    }
+    if (!chatApi?.ready || typeof chatApi.call !== 'function' || movingBot) return
+    setMovingBot(true)
+    setBotBarNote(null)
+    try {
+      const res = await chatApi.call('PATCH', `/sessions/${encodeURIComponent(chat.id)}/bot`, {
+        bot_id: nextBotId,
+      })
+      const targetBot = botsList.find((b) => b.config.id === nextBotId)
+      const migratedCount = Array.isArray(res?.migrated_routines)
+        ? res.migrated_routines.length
+        : Number(res?.migrated_routine_count ?? 0)
+      setActiveBotId(nextBotId)
+      const label = targetBot ? `@${targetBot.config.handle}` : nextBotId
+      setBotBarNote(
+        migratedCount > 0
+          ? `Moved chat to ${label} (${migratedCount} ${migratedCount === 1 ? 'routine' : 'routines'} migrated).`
+          : `Moved chat to ${label}.`,
+      )
+    } catch (err) {
+      setBotBarNote(errorCopy(err))
+    } finally {
+      setMovingBot(false)
+    }
+  }
+
+  const handleCarryOn = async () => {
+    if (!chatApi?.ready || typeof chatApi.call !== 'function' || carryOnBusy) return
+    setCarryOnBusy(true)
+    setBotBarNote(null)
+    try {
+      await chatApi.call('POST', `/sessions/${encodeURIComponent(chat.id)}/carry-on`, {})
+      setCarryOnReady(false)
+      setBotBarNote('Resumed Bot turn.')
+    } catch (err) {
+      setBotBarNote(errorCopy(err))
+    } finally {
+      setCarryOnBusy(false)
+    }
+  }
+
+  const handleSemanticApprovalDecided = (resolved, decisionId) => {
+    setSessionApprovals((current) => {
+      const remaining = current.filter((a) => a.id !== resolved?.id)
+      if (remaining.length === 0 && decisionId !== 'deny') {
+        setCarryOnReady(true)
+      }
+      return remaining
+    })
+    if (decisionId === 'allow_conversation') {
+      void loadSessionGovernance()
+    }
+  }
   const openSideChat = ({ anchor = null, question = '' } = {}) => {
     if (anchor) setSideAnchor(anchor)
     if (question) setSideQuestion(question)
@@ -1661,6 +1802,30 @@ export default function ChatView({
         )
       }
       if (item.role === 'note') return <p key={item.id} className="cv-node cv-note pv">{item.text}</p>
+      // Peer-Bot handoff messages (`bot-answer:` prefix or speaker metadata)
+      // carry an explicit Bot attribution badge so group handoffs stay readable.
+      const rawText = typeof item.text === 'string' ? item.text : ''
+      const peerMatch = rawText.match(/^bot-answer:\s*(?:\[([^\]]+)\]|@([a-z0-9_-]+))?:?\s*([\s\S]*)$/i)
+      const speakerId = item.speakerBot ?? item.speaker_bot_id ?? item.handoff_bot_id ?? item.botName ?? null
+      if (peerMatch || speakerId) {
+        const rawSpeaker = speakerId || peerMatch?.[1] || peerMatch?.[2] || 'Peer Bot'
+        const matchedBot = botsList.find(
+          (b) => b.config.id === rawSpeaker || b.config.handle === rawSpeaker,
+        )
+        const speakerLabel = matchedBot
+          ? `${matchedBot.config.name} (@${matchedBot.config.handle})`
+          : String(rawSpeaker)
+        const handoffBody = peerMatch ? peerMatch[3].trim() || rawText : rawText
+        return (
+          <div key={item.id} className="cv-node bs-peer-handoff" data-search-message={item.id} tabIndex={-1}>
+            <div className="bs-peer-handoff-head">
+              <Robot size={13} aria-hidden="true" />
+              <span className="pv">{speakerLabel}</span>
+            </div>
+            <MarkdownBody text={handoffBody} className="cv-agent pv" />
+          </div>
+        )
+      }
       // Agent messages are markdown - the harness's own output
       // shape - rendered through the escape-first mini renderer,
       // parsed once per message (MarkdownBody's cache). A dev
@@ -1767,6 +1932,87 @@ export default function ChatView({
       <ComponentBoundary key={chat.id + ":team"} label="Team status">
         <TeamBar chat={chat} canAct={reachable} />
       </ComponentBoundary>
+      {!paired && (activeBotId || canvasOpen || sessionApprovals.length > 0 || carryOnReady) && (
+        <div className="bs-chat-bot-bar" role="region" aria-label="Bot chat controls">
+          <div className="bs-chat-bot-ident">
+            {activeBotId && (
+              <span className="bs-badge bs-badge--accent">
+                <Robot size={12} aria-hidden="true" />
+                <span className="pv">{activeBotLabel}</span>
+              </span>
+            )}
+            {botBarNote && (
+              <span className="bs-muted pv" role="status">
+                {botBarNote}
+              </span>
+            )}
+          </div>
+          <div className="bs-chat-bot-controls">
+            {carryOnReady && (
+              <button
+                type="button"
+                className="bs-btn bs-btn--primary bs-btn--sm"
+                disabled={carryOnBusy || !reachable}
+                onClick={handleCarryOn}
+              >
+                <Play size={12} aria-hidden="true" />
+                {carryOnBusy ? 'Resuming...' : 'Carry on'}
+              </button>
+            )}
+            {activeBotId && botsList.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="bs-btn bs-btn--sm"
+                  data-picker="move-to-bot"
+                  aria-haspopup="listbox"
+                  aria-expanded={picker?.kind === 'move-to-bot'}
+                  disabled={movingBot || !reachable || turnOpen || chat.running}
+                  title={turnOpen || chat.running ? 'Cannot move while streaming' : 'Move this chat to another Bot'}
+                  onClick={(e) =>
+                    setPicker(
+                      picker?.kind === 'move-to-bot'
+                        ? null
+                        : { kind: 'move-to-bot', opener: e.currentTarget },
+                    )
+                  }
+                >
+                  <ArrowsLeftRight size={12} aria-hidden="true" />
+                  Move to Bot
+                  <CaretDown size={11} aria-hidden="true" />
+                </button>
+                {picker?.kind === 'move-to-bot' && (
+                  <PickerMenu
+                    label="Move to Bot"
+                    portal
+                    hideSearch={botsList.length < 6}
+                    items={botsList.map((b) => ({
+                      id: b.config.id,
+                      name: `${b.config.name} (@${b.config.handle})`,
+                      disabled: b.config.id === activeBotId,
+                    }))}
+                    groups={null}
+                    selectedId={activeBotId}
+                    opener={picker.opener}
+                    note="Chat-bound routines move with this conversation; proactive checks stay on the original Bot."
+                    onChoose={handleMoveToBot}
+                    onClose={() => setPicker(null)}
+                  />
+                )}
+              </>
+            )}
+            <button
+              type="button"
+              className={`bs-btn bs-btn--sm${canvasOpen ? ' is-on' : ''}`}
+              aria-pressed={canvasOpen}
+              onClick={() => setCanvasOpen((open) => !open)}
+            >
+              <SidebarSimple size={12} aria-hidden="true" />
+              Canvas
+            </button>
+          </div>
+        </div>
+      )}
       <div className="cv-body">
         <div className="cv-main">
           <div className="cv-scroll" ref={scrollRef} onScroll={(event) => {
@@ -1792,6 +2038,31 @@ export default function ChatView({
             {harnessLabel(chat.harness)} is browsing
             <Globe size={13} />
           </button>
+        )}
+        {!paired && sessionApprovals.length > 0 && (
+          <div className="bs-chat-approvals">
+            {sessionApprovals.map((approval) => (
+              <ApprovalCard
+                key={approval.id}
+                approval={approval}
+                api={chatApi}
+                botName={activeBotLabel || ''}
+                disabled={!reachable}
+                onDecided={handleSemanticApprovalDecided}
+              />
+            ))}
+          </div>
+        )}
+        {!paired && conversationGrants.length > 0 && (
+          <ConversationAllowancesBar
+            grants={conversationGrants}
+            api={chatApi}
+            sessionId={chat.id}
+            disabled={!reachable}
+            onRevoked={(grantId) =>
+              setConversationGrants((current) => current.filter((g) => g.id !== grantId))
+            }
+          />
         )}
         <div className="cv-box" ref={composerBoxRef} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
           {menus.element}
@@ -2242,6 +2513,18 @@ export default function ChatView({
           </div>
           </ComponentBoundary>
         </div>
+        {!paired && canvasOpen && (
+          <ArtifactPanel
+            open={canvasOpen}
+            sessionId={chat.id}
+            botId={activeBotId}
+            onClose={() => setCanvasOpen(false)}
+            onSendToBot={(note) => {
+              setText((draft) => (draft.trim() ? `${draft}\n\n${note}` : note))
+              requestAnimationFrame(() => inputRef.current?.focus())
+            }}
+          />
+        )}
         {!paired && (
           <SideChatDrawer
             open={sideChatOpen}

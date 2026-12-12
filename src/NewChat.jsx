@@ -140,16 +140,28 @@ export default function NewChat({
   })
   const [botTarget, setBotTarget] = useState(() =>
     !paired && setupSeed?.botId
-      ? { id: setupSeed.botId, name: setupSeed.botName ?? setupSeed.botId, deviceId: setupSeed.target ?? null }
+      ? {
+          id: setupSeed.botId,
+          name: setupSeed.botName ?? setupSeed.botId,
+          deviceId: setupSeed.target ?? null,
+          participantBotIds: Array.isArray(setupSeed.participantBotIds) ? setupSeed.participantBotIds : null,
+          groupName: setupSeed.groupName ?? null,
+        }
       : null,
   )
   useEffect(() => {
     if (!paired && setupSeed?.botId) {
-      setBotTarget({ id: setupSeed.botId, name: setupSeed.botName ?? setupSeed.botId, deviceId: setupSeed.target ?? null })
+      setBotTarget({
+        id: setupSeed.botId,
+        name: setupSeed.botName ?? setupSeed.botId,
+        deviceId: setupSeed.target ?? null,
+        participantBotIds: Array.isArray(setupSeed.participantBotIds) ? setupSeed.participantBotIds : null,
+        groupName: setupSeed.groupName ?? null,
+      })
     } else if (setupSeed?.nonce || paired) {
       setBotTarget(null)
     }
-  }, [paired, setupSeed?.nonce, setupSeed?.botId, setupSeed?.botName, setupSeed?.target])
+  }, [paired, setupSeed?.nonce, setupSeed?.botId, setupSeed?.botName, setupSeed?.target, setupSeed?.participantBotIds, setupSeed?.groupName])
   useEffect(() => {
     if (paired) { setBotTarget(null); return }
     setBotTarget((current) => {
@@ -1267,6 +1279,38 @@ export default function NewChat({
         clearSentDraft()
         return
       }
+      // Optional Home @Bot routing: when sending without an explicit Bot target
+      // on a prompt mentioning `@handle` or untargeted Bot intent, resolve
+      // gracefully via POST /sessions/route while preserving the App-direct flow.
+      let resolvedBotId = !paired ? botTarget?.id ?? null : null
+      let resolvedParticipants = !paired && Array.isArray(botTarget?.participantBotIds) && botTarget.participantBotIds.length
+        ? botTarget.participantBotIds
+        : null
+      if (!paired && !resolvedBotId && payload.text) {
+        const hasBotMention = /(?:^|\s)@[a-z0-9][a-z0-9_-]{0,47}\b/i.test(payload.text)
+        const hasBotIntent = /\b(?:ask|tell|have)\s+(?:my\s+)?bot\b/i.test(payload.text)
+        if (hasBotMention || hasBotIntent) {
+          try {
+            const targetApi = apiFor(target)
+            if (targetApi?.ready && typeof targetApi.call === 'function') {
+              const routed = await targetApi.call(
+                'POST',
+                '/sessions/route',
+                { prompt: payload.text },
+                { timeoutMs: 2500 },
+              )
+              if (routed?.bot_id) {
+                resolvedBotId = routed.bot_id
+                if (Array.isArray(routed.participant_bot_ids) && routed.participant_bot_ids.length) {
+                  resolvedParticipants = routed.participant_bot_ids
+                }
+              }
+            }
+          } catch {
+            /* graceful fallback to App-direct chat when route is unavailable */
+          }
+        }
+      }
       const created = await createChat(
         payload.text,
         workspace,
@@ -1282,7 +1326,8 @@ export default function NewChat({
           endpointId: endpointId ?? undefined,
           appAccountId: managedAccountId,
           attachments: payload.attachments,
-          botId: !paired ? botTarget?.id ?? null : null,
+          botId: resolvedBotId,
+          ...(resolvedParticipants ? { participantBotIds: resolvedParticipants } : {}),
           returnDelivery: true,
         },
       )
@@ -2058,7 +2103,11 @@ export default function NewChat({
               onClick={() => setBotTarget(null)}
               title="Click to start a normal chat instead of a bot session"
             >
-              <span className="nc-context-label">Bot: {botTarget.name} ×</span>
+              <span className="nc-context-label">
+                {botTarget.groupName || (botTarget.participantBotIds?.length ?? 0) > 1
+                  ? `Group: ${botTarget.groupName ?? botTarget.name}${botTarget.participantBotIds?.length ? ` (${botTarget.participantBotIds.length} Bots)` : ''} ×`
+                  : `Bot: ${botTarget.name} ×`}
+              </span>
             </button>
           )}
           {savePreset}

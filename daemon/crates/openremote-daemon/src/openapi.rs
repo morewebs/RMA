@@ -141,7 +141,18 @@ fn core_schemas() -> Value {
                 "model": { "type": ["string", "null"] },
                 "effort": { "type": ["string", "null"] },
                 "permission_mode": { "type": ["string", "null"] },
-                "harness_session_ref": { "type": ["string", "null"] }
+                "harness_session_ref": { "type": ["string", "null"] },
+                "bot_id": { "type": ["string", "null"] },
+                "participant_bot_ids": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                },
+                "brief_mode": {
+                    "type": ["string", "null"],
+                    "enum": ["interactive", "look_around", "memory_upkeep", null]
+                },
+                "imported_from": { "type": ["string", "null"] },
+                "pinned": { "type": "boolean" }
             }
         },
         "CreateSessionRequest": {
@@ -154,7 +165,12 @@ fn core_schemas() -> Value {
                 "model": { "type": ["string", "null"] },
                 "effort": { "type": ["string", "null"] },
                 "permission_mode": { "type": ["string", "null"] },
-                "fast": { "type": "boolean", "default": false }
+                "fast": { "type": "boolean", "default": false },
+                "bot_id": { "type": ["string", "null"] },
+                "participant_bot_ids": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                }
             }
         },
         "PromptRequest": {
@@ -481,7 +497,209 @@ fn paths() -> Value {
         session_paths(),
         extension_paths(),
         automation_and_bot_paths(),
+        bot_parity_paths(),
     ])
+}
+
+fn bot_parity_paths() -> Value {
+    json!({
+        "/sessions/route": {
+            "post": {
+                "operationId": "routeSessionBot",
+                "summary": "Deterministically route a prompt to an active visible Bot by @handle or unique connected App",
+                "responses": {
+                    "200": json_response("Routing decision or ambiguous candidate list", json!({ "type": "object" })),
+                    "404": json_response("Explicit handle did not match an active Bot", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/search": {
+            "get": {
+                "operationId": "unifiedSearch",
+                "summary": "Search active visible Bots and conversations (strictly by title or message content)",
+                "parameters": [
+                    { "name": "q", "in": "query", "required": false, "schema": { "type": "string" } },
+                    { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 100 } }
+                ],
+                "responses": {
+                    "200": json_response("Matching Bots and conversations", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/assistant-imports": {
+            "post": {
+                "operationId": "importAssistantHistory",
+                "summary": "Idempotently import ChatGPT, Claude, or Grok history JSON/ZIP archives into sessions and private Bots",
+                "responses": {
+                    "200": json_response("Import summary counts and created IDs", json!({ "type": "object" })),
+                    "400": json_response("Invalid or oversized archive payload", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/sessions/{id}/bot": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "patch": {
+                "operationId": "moveSessionBot",
+                "summary": "Move an idle 1:1 conversation to another Bot and migrate chat-bound routines",
+                "responses": {
+                    "200": json_response("Updated session and migrated routine IDs", json!({ "type": "object" })),
+                    "404": json_response("Session or target Bot not found", ref_schema("ErrorResponse")),
+                    "409": json_response("Session is streaming, is a Group chat, or target Bot is deleted", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/sessions/{id}/carry-on": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "post": {
+                "operationId": "carryOnSession",
+                "summary": "Resume or continue a waiting/idle session after an approval or app connection completes",
+                "responses": {
+                    "200": json_response("Continuation status and session", json!({ "type": "object" })),
+                    "404": json_response("Session not found", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/sessions/{id}/members": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "post": {
+                "operationId": "addSessionMember",
+                "summary": "Add a participant Bot to a Group Conversation",
+                "responses": {
+                    "200": json_response("Updated session and participant Bot IDs", json!({ "type": "object" })),
+                    "404": json_response("Session or Bot not found", ref_schema("ErrorResponse")),
+                    "409": json_response("Bot has been deleted", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/sessions/{id}/members/{bot_id}": {
+            "parameters": [
+                path_id_param("id", "Session UUID"),
+                path_id_param("bot_id", "Participant Bot id")
+            ],
+            "delete": {
+                "operationId": "removeSessionMember",
+                "summary": "Remove a participant Bot from a Group Conversation",
+                "responses": {
+                    "200": json_response("Updated session and participant Bot IDs", json!({ "type": "object" })),
+                    "404": json_response("Session or participant Bot not found", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/routines": {
+            "get": {
+                "operationId": "listRoutines",
+                "summary": "List repeating routines and unified schedule bands",
+                "responses": {
+                    "200": json_response("Routines list", json!({ "type": "object" }))
+                }
+            },
+            "post": {
+                "operationId": "createRoutine",
+                "summary": "Create a repeating routine (15-minute minimum cadence)",
+                "responses": {
+                    "201": json_response("Created routine", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/goals": {
+            "get": {
+                "operationId": "listGoals",
+                "summary": "List Bot outcome goals",
+                "responses": {
+                    "200": json_response("Goals list", json!({ "type": "object" }))
+                }
+            },
+            "post": {
+                "operationId": "createGoal",
+                "summary": "Create an outcome goal for a Bot",
+                "responses": {
+                    "201": json_response("Created goal", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/memories": {
+            "get": {
+                "operationId": "listMemories",
+                "summary": "List structured personal and Bot-scoped memory records",
+                "responses": {
+                    "200": json_response("Memory records", json!({ "type": "object" }))
+                }
+            },
+            "post": {
+                "operationId": "createMemory",
+                "summary": "Create a structured memory record",
+                "responses": {
+                    "201": json_response("Created memory record", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/approvals": {
+            "get": {
+                "operationId": "listApprovals",
+                "summary": "List pending policy approval cards",
+                "responses": {
+                    "200": json_response("Pending approvals", json!({ "type": "object" }))
+                }
+            },
+            "post": {
+                "operationId": "createApproval",
+                "summary": "Create a pending policy approval card",
+                "responses": {
+                    "201": json_response("Created approval card", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/boundaries": {
+            "get": {
+                "operationId": "listBoundaries",
+                "summary": "List Cedar-style action boundary rules",
+                "responses": {
+                    "200": json_response("Boundary rules", json!({ "type": "object" }))
+                }
+            },
+            "put": {
+                "operationId": "saveBoundaries",
+                "summary": "Validate and replace Cedar-style action boundary rules",
+                "responses": {
+                    "200": json_response("Saved boundary rules", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/what-if/check": {
+            "post": {
+                "operationId": "checkWhatIfPolicy",
+                "summary": "Simulate layered policy evaluation for a hypothetical Bot action",
+                "responses": {
+                    "200": json_response("Layered What-If evaluation result", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/audit-events": {
+            "get": {
+                "operationId": "listAuditEvents",
+                "summary": "Query immutable policy and Bot audit events",
+                "responses": {
+                    "200": json_response("Matching audit events", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/artifacts": {
+            "get": {
+                "operationId": "listArtifacts",
+                "summary": "List typed versioned Artifacts",
+                "responses": {
+                    "200": json_response("Artifacts list", json!({ "type": "object" }))
+                }
+            },
+            "post": {
+                "operationId": "createArtifact",
+                "summary": "Create a strict typed Artifact",
+                "responses": {
+                    "201": json_response("Created Artifact", json!({ "type": "object" }))
+                }
+            }
+        }
+    })
 }
 
 fn session_paths() -> Value {
@@ -594,7 +812,7 @@ fn session_paths() -> Value {
             },
             "post": {
                 "operationId": "createSession",
-                "summary": "Create a new chat on an App",
+                "summary": "Create a new chat on an App (optionally bound to a Bot or multi-Bot Group)",
                 "requestBody": json_body("#/components/schemas/CreateSessionRequest"),
                 "responses": {
                     "200": json_response("Created chat", ref_schema("Session")),

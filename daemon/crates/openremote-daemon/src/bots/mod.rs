@@ -1,30 +1,47 @@
 //! Local-only daemon backend for OpenRemote Bots: Axum HTTP router,
 //! self-scoped Bot MCP tools, HMAC-SHA256 webhook verification with offline
-//! queuing, outbound-only connector normalization, isolated secret storage,
-//! and an immutable per-bot JSONL activity log.
+//! queuing, outbound-only connector normalization, AES-256-GCM secret storage,
+//! background routine/cron/webhook scheduler, SSRF-checked AG-UI client,
+//! Teach-a-Bot learning store, and immutable per-bot activity logs.
 
+pub mod agui;
 pub mod connectors;
 pub mod mcp;
+pub mod parity_routes;
 pub mod routes;
+pub mod scheduler;
 pub mod secrets;
 pub mod webhook;
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
-use openremote_bots::{BotError, BotStore, ConnectorKind, GuardRule, now_ms};
+use futures_util::future::BoxFuture;
+use openremote_bots::{
+    ArtifactStore, BotBackend, BotError, BotStore, BriefMode, ConnectorKind, DemonstrationStep,
+    GuardRule, InitiatorKind, MemoryStore, PolicyStore, PreferencesStore, RoutinesStore, now_ms,
+    redact_pii_and_tokens, sanitize_demonstration_step,
+};
 use openremote_core::fsx;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
 
 pub use routes::router;
-use secrets::{FileSecretStore, SecretStore};
+use secrets::{
+    FileSecretStore, SavedLoginStore, SecretRedactor, SecretStore, VaultCredentialStore,
+};
 use webhook::{OfflineWebhookQueue, ReplayGuard};
 
 const ACTIVITY_JSONL: &str = "activity.jsonl";
 const QUESTIONS_JSON: &str = "questions.json";
 const GUARD_RULES_JSON: &str = "guard.json";
+const CALLBACK_TOKEN_HASH_FILE: &str = "callback-token.sha256";
+const LEARNING_DIR: &str = "learning";
+const RECORDINGS_JSON: &str = "recordings.json";
+const LEARNING_STATE_JSON: &str = "state.json";
 
 /// Immutable audit record written to `<data_dir>/bots/<bot-id>/activity.jsonl`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -60,7 +77,12 @@ impl BotActivityEntry {
     }
 }
 
-/// Pending question surfaced by `bot_ask_user` into the bot's Needs You inbox.
+fn default_open() -> String {
+    "open".to_string()
+}
+
+/// Pending or resolved question surfaced by `bot_ask_user` / `ask_person` into
+/// the bot's Needs You inbox.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BotQuestion {
     pub id: String,
@@ -69,21 +91,437 @@ pub struct BotQuestion {
     #[serde(default)]
     pub suggested_replies: Vec<String>,
     pub created_at: i64,
+    #[serde(default = "default_open")]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
 }
 
-/// Shared state backing the `/bots` router and self-scoped Bot MCP tools.
+// ---- Runtime Bridge Contract (decoupled from Supervisor) ----
+
+/// Request dispatched through [`BotRuntimeBridge::execute_bot_handoff`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct HandoffDispatchRequest {
+    pub source_bot_id: String,
+    pub target_bot_id: String,
+    pub item_id: String,
+    pub message: String,
+    pub hops: u8,
+    pub chain: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+}
+
+/// Outcome returned by [`BotRuntimeBridge::execute_bot_handoff`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct HandoffDispatchResult {
+    pub session_id: String,
+    pub reply: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+/// Request dispatched through [`BotRuntimeBridge::trigger_scheduled_turn`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ScheduledTurnRequest {
+    pub bot_id: String,
+    pub prompt: String,
+    pub mode: BriefMode,
+    pub initiator_kind: InitiatorKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initiator_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_session_id: Option<String>,
+    pub max_steps: u32,
+}
+
+/// Request dispatched through [`BotRuntimeBridge::trigger_webhook_turn`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WebhookTurnRequest {
+    pub bot_id: String,
+    pub webhook_id: String,
+    pub delivery_id: String,
+    pub connector: ConnectorKind,
+    pub requester_id: String,
+    pub requester_name: String,
+    pub is_owner: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
+    pub text: String,
+}
+
+/// Live runtime execution bridge plugged in by `App` so Bot MCP handoffs,
+/// scheduled routines/cron turns, and queued webhooks spawn real Supervisor
+/// sessions without introducing circular dependencies.
+pub trait BotRuntimeBridge: Send + Sync {
+    /// Spawns or runs a scratch handoff turn on `req.target_bot_id`.
+    fn execute_bot_handoff<'a>(
+        &'a self,
+        req: HandoffDispatchRequest,
+    ) -> BoxFuture<'a, Result<HandoffDispatchResult, String>>;
+
+    /// Triggers a scheduled routine, Look Around, Memory Upkeep, or automation
+    /// turn, returning the spawned session id.
+    fn trigger_scheduled_turn<'a>(
+        &'a self,
+        req: ScheduledTurnRequest,
+    ) -> BoxFuture<'a, Result<String, String>>;
+
+    /// Triggers a turn from an ACL-accepted webhook delivery, returning the
+    /// spawned session id.
+    fn trigger_webhook_turn<'a>(
+        &'a self,
+        req: WebhookTurnRequest,
+    ) -> BoxFuture<'a, Result<String, String>>;
+
+    /// Cancels an active handoff run on `bot_id`, returning `true` if a live
+    /// run was cancelled.
+    fn cancel_handoff<'a>(&'a self, bot_id: &'a str) -> BoxFuture<'a, Result<bool, String>>;
+}
+
+// ---- Teach-a-Bot Recordings & Local Automatic Learning Store ----
+
+/// Sanitized Teach-a-Bot browser demonstration recording persisted under
+/// `<data_dir>/learning/recordings.json`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DemonstrationRecording {
+    pub id: String,
+    pub bot_id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub steps: Vec<DemonstrationStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated_skill_slug: Option<String>,
+    pub created_at_ms: i64,
+}
+
+/// Local Automatic Learning preferences stored in `<data_dir>/learning/state.json`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct LearningSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_true_bool")]
+    pub auto_propose_skills: bool,
+    #[serde(default = "default_true_bool")]
+    pub auto_propose_memory: bool,
+    #[serde(default = "default_cadence_hours")]
+    pub cadence_hours: u32,
+    #[serde(default)]
+    pub excluded_bot_ids: Vec<String>,
+}
+
+fn default_true_bool() -> bool {
+    true
+}
+
+fn default_cadence_hours() -> u32 {
+    24
+}
+
+impl Default for LearningSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            auto_propose_skills: true,
+            auto_propose_memory: true,
+            cadence_hours: default_cadence_hours(),
+            excluded_bot_ids: Vec::new(),
+        }
+    }
+}
+
+/// Partial update payload for [`LearningSettings`].
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct LearningSettingsPatch {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub auto_propose_skills: Option<bool>,
+    #[serde(default)]
+    pub auto_propose_memory: Option<bool>,
+    #[serde(default)]
+    pub cadence_hours: Option<u32>,
+    #[serde(default)]
+    pub excluded_bot_ids: Option<Vec<String>>,
+}
+
+/// Pending or decided Automatic Learning improvement proposal.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct LearningProposal {
+    pub id: String,
+    pub bot_id: String,
+    pub kind: String,
+    pub title: String,
+    pub summary: String,
+    #[serde(default)]
+    pub payload: Value,
+    #[serde(default = "default_pending")]
+    pub status: String,
+    pub created_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_at_ms: Option<i64>,
+}
+
+fn default_pending() -> String {
+    "pending".to_string()
+}
+
+/// Execution history record for a local Automatic Learning run.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct LearningRunRecord {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
+    pub proposals_created: usize,
+    pub started_at_ms: i64,
+    pub finished_at_ms: i64,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct LearningStateFile {
+    #[serde(default)]
+    settings: LearningSettings,
+    #[serde(default)]
+    proposals: Vec<LearningProposal>,
+    #[serde(default)]
+    runs: Vec<LearningRunRecord>,
+}
+
+/// File-backed store for Teach-a-Bot sanitized recordings and local Automatic
+/// Learning proposals/settings under `<data_dir>/learning/`.
+#[derive(Clone, Debug)]
+pub struct LearningStore {
+    dir: PathBuf,
+    recordings_path: PathBuf,
+    state_path: PathBuf,
+}
+
+impl LearningStore {
+    /// Creates a learning store rooted under `<data_dir>/learning`.
+    pub fn in_data_dir(data_dir: impl AsRef<Path>) -> Self {
+        let dir = data_dir.as_ref().join(LEARNING_DIR);
+        Self {
+            recordings_path: dir.join(RECORDINGS_JSON),
+            state_path: dir.join(LEARNING_STATE_JSON),
+            dir,
+        }
+    }
+
+    fn load_recordings(&self) -> Result<Vec<DemonstrationRecording>, BotError> {
+        read_json_vec(&self.recordings_path)
+    }
+
+    fn save_recordings(&self, items: &[DemonstrationRecording]) -> Result<(), BotError> {
+        fsx::create_private_dir(&self.dir)?;
+        write_json_private(&self.recordings_path, items)
+    }
+
+    fn load_state(&self) -> Result<LearningStateFile, BotError> {
+        match fs::read_to_string(&self.state_path) {
+            Ok(raw) => Ok(serde_json::from_str(&raw)?),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Ok(LearningStateFile::default())
+            }
+            Err(err) => Err(BotError::Io(err)),
+        }
+    }
+
+    fn save_state(&self, state: &LearningStateFile) -> Result<(), BotError> {
+        fsx::create_private_dir(&self.dir)?;
+        write_json_private(&self.state_path, state)
+    }
+
+    /// Lists Teach-a-Bot recordings, optionally filtered by `bot_id`.
+    pub fn list_recordings(
+        &self,
+        bot_id: Option<&str>,
+    ) -> Result<Vec<DemonstrationRecording>, BotError> {
+        let mut items = self.load_recordings()?;
+        if let Some(bid) = bot_id {
+            items.retain(|r| r.bot_id == bid);
+        }
+        items.sort_by_key(|r| std::cmp::Reverse(r.created_at_ms));
+        Ok(items)
+    }
+
+    /// Saves a Teach-a-Bot recording after passing every step through
+    /// `sanitize_demonstration_step` and scrubbing PII/tokens from text fields.
+    pub fn create_recording(
+        &self,
+        bot_id: &str,
+        title: &str,
+        description: Option<String>,
+        steps: Vec<DemonstrationStep>,
+        generated_skill_slug: Option<String>,
+    ) -> Result<DemonstrationRecording, BotError> {
+        let sanitized_steps: Vec<DemonstrationStep> =
+            steps.into_iter().map(sanitize_demonstration_step).collect();
+        let rec = DemonstrationRecording {
+            id: format!("rec-{}", Uuid::new_v4().simple()),
+            bot_id: bot_id.to_string(),
+            title: redact_pii_and_tokens(title.trim()),
+            description: description.map(|d| redact_pii_and_tokens(d.trim())),
+            steps: sanitized_steps,
+            generated_skill_slug,
+            created_at_ms: now_ms(),
+        };
+        let mut items = self.load_recordings()?;
+        items.push(rec.clone());
+        self.save_recordings(&items)?;
+        Ok(rec)
+    }
+
+    pub fn get_settings(&self) -> Result<LearningSettings, BotError> {
+        Ok(self.load_state()?.settings)
+    }
+
+    pub fn update_settings(
+        &self,
+        patch: &LearningSettingsPatch,
+    ) -> Result<LearningSettings, BotError> {
+        let mut state = self.load_state()?;
+        if let Some(enabled) = patch.enabled {
+            state.settings.enabled = enabled;
+        }
+        if let Some(v) = patch.auto_propose_skills {
+            state.settings.auto_propose_skills = v;
+        }
+        if let Some(v) = patch.auto_propose_memory {
+            state.settings.auto_propose_memory = v;
+        }
+        if let Some(hours) = patch.cadence_hours {
+            state.settings.cadence_hours = hours.clamp(1, 168);
+        }
+        if let Some(ref excluded) = patch.excluded_bot_ids {
+            state.settings.excluded_bot_ids = excluded.clone();
+        }
+        let out = state.settings.clone();
+        self.save_state(&state)?;
+        Ok(out)
+    }
+
+    pub fn list_proposals(
+        &self,
+        bot_id: Option<&str>,
+        status: Option<&str>,
+    ) -> Result<Vec<LearningProposal>, BotError> {
+        let state = self.load_state()?;
+        let mut items: Vec<LearningProposal> = state
+            .proposals
+            .into_iter()
+            .filter(|p| bot_id.is_none_or(|b| p.bot_id == b))
+            .filter(|p| status.is_none_or(|s| p.status.eq_ignore_ascii_case(s)))
+            .collect();
+        items.sort_by_key(|p| std::cmp::Reverse(p.created_at_ms));
+        Ok(items)
+    }
+
+    pub fn create_proposal(
+        &self,
+        bot_id: impl Into<String>,
+        kind: impl Into<String>,
+        title: impl Into<String>,
+        summary: impl Into<String>,
+        payload: Value,
+    ) -> Result<LearningProposal, BotError> {
+        let mut state = self.load_state()?;
+        let proposal = LearningProposal {
+            id: format!("lp-{}", Uuid::new_v4().simple()),
+            bot_id: bot_id.into(),
+            kind: kind.into(),
+            title: title.into().trim().to_string(),
+            summary: summary.into().trim().to_string(),
+            payload,
+            status: "pending".to_string(),
+            created_at_ms: now_ms(),
+            decided_at_ms: None,
+        };
+        state.proposals.push(proposal.clone());
+        self.save_state(&state)?;
+        Ok(proposal)
+    }
+
+    pub fn decide_proposal(
+        &self,
+        proposal_id: &str,
+        approve: bool,
+    ) -> Result<LearningProposal, BotError> {
+        let mut state = self.load_state()?;
+        let item = state
+            .proposals
+            .iter_mut()
+            .find(|p| p.id == proposal_id)
+            .ok_or_else(|| BotError::NotFound(format!("learning proposal '{proposal_id}'")))?;
+        item.status = if approve {
+            "approved".to_string()
+        } else {
+            "rejected".to_string()
+        };
+        item.decided_at_ms = Some(now_ms());
+        let out = item.clone();
+        self.save_state(&state)?;
+        Ok(out)
+    }
+
+    pub fn record_run(
+        &self,
+        bot_id: Option<String>,
+        proposals_created: usize,
+        status: impl Into<String>,
+    ) -> Result<LearningRunRecord, BotError> {
+        let mut state = self.load_state()?;
+        let now = now_ms();
+        let run = LearningRunRecord {
+            id: format!("lrun-{}", Uuid::new_v4().simple()),
+            bot_id,
+            proposals_created,
+            started_at_ms: now,
+            finished_at_ms: now,
+            status: status.into(),
+        };
+        state.runs.push(run.clone());
+        if state.runs.len() > 200 {
+            let drain = state.runs.len() - 200;
+            state.runs.drain(0..drain);
+        }
+        self.save_state(&state)?;
+        Ok(run)
+    }
+}
+
+/// Shared state backing the `/bots` + parity HTTP router, self-scoped Bot MCP
+/// tools, and background scheduler.
 #[derive(Clone)]
 pub struct BotsState {
     pub store: BotStore,
     pub secrets: Arc<dyn SecretStore>,
     pub webhook_queue: OfflineWebhookQueue,
     pub replay_guard: Arc<ReplayGuard>,
+    pub preferences: PreferencesStore,
+    pub routines: RoutinesStore,
+    pub memory: MemoryStore,
+    pub policy: PolicyStore,
+    pub artifacts: ArtifactStore,
+    pub saved_logins: SavedLoginStore,
+    pub vault_credentials: VaultCredentialStore,
+    pub learning: LearningStore,
+    pub redactor: Arc<SecretRedactor>,
+    pub runtime_bridge: Arc<RwLock<Option<Arc<dyn BotRuntimeBridge>>>>,
     io_lock: Arc<Mutex<()>>,
 }
 
 impl BotsState {
     /// Creates bot backend state rooted under `data_dir` using the default
-    /// owner-only file-backed secret store (`<data_dir>/bots-secrets.json`).
+    /// AES-256-GCM encrypted owner-only file secret store (`<data_dir>/bots-secrets.json`).
     pub fn new(data_dir: impl Into<PathBuf>) -> Self {
         let dir = data_dir.into();
         let secrets = Arc::new(FileSecretStore::in_data_dir(&dir));
@@ -94,20 +532,58 @@ impl BotsState {
     /// backend (such as an OS keychain adapter or an in-memory store in tests).
     pub fn with_secrets(data_dir: impl Into<PathBuf>, secrets: Arc<dyn SecretStore>) -> Self {
         let dir = data_dir.into();
+        let redactor = Arc::new(SecretRedactor::new());
+        let _ = redactor.register_from_store(secrets.as_ref());
         Self {
             store: BotStore::new(&dir),
             secrets,
             webhook_queue: OfflineWebhookQueue::in_data_dir(&dir),
             replay_guard: Arc::new(ReplayGuard::default()),
+            preferences: PreferencesStore::in_data_dir(&dir),
+            routines: RoutinesStore::in_data_dir(&dir),
+            memory: MemoryStore::in_data_dir(&dir),
+            policy: PolicyStore::in_data_dir(&dir),
+            artifacts: ArtifactStore::in_data_dir(&dir),
+            saved_logins: SavedLoginStore::in_data_dir(&dir),
+            vault_credentials: VaultCredentialStore::in_data_dir(&dir),
+            learning: LearningStore::in_data_dir(&dir),
+            redactor,
+            runtime_bridge: Arc::new(RwLock::new(None)),
             io_lock: Arc::new(Mutex::new(())),
         }
+    }
+
+    /// Installs the live [`BotRuntimeBridge`] (called by `App` after assembling
+    /// the Supervisor).
+    pub fn set_runtime_bridge(&self, bridge: Arc<dyn BotRuntimeBridge>) {
+        if let Ok(mut guard) = self.runtime_bridge.write() {
+            *guard = Some(bridge);
+        }
+    }
+
+    /// Clears the installed [`BotRuntimeBridge`].
+    pub fn clear_runtime_bridge(&self) {
+        if let Ok(mut guard) = self.runtime_bridge.write() {
+            *guard = None;
+        }
+    }
+
+    /// Returns a cloned handle to the currently installed [`BotRuntimeBridge`],
+    /// releasing the lock immediately so callers never hold locks across `.await`.
+    pub fn runtime_bridge(&self) -> Option<Arc<dyn BotRuntimeBridge>> {
+        self.runtime_bridge
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
     }
 
     /// Appends one immutable audit entry to `<bot-id>/activity.jsonl`.
     pub fn record_activity(&self, entry: &BotActivityEntry) -> Result<(), BotError> {
         let dir = self.existing_bot_dir(&entry.bot_id)?;
         let path = dir.join(ACTIVITY_JSONL);
-        let mut line = serde_json::to_string(entry)?;
+        let mut sanitized = entry.clone();
+        sanitized.summary = self.redactor.redact(&sanitized.summary);
+        let mut line = serde_json::to_string(&sanitized)?;
         line.push('\n');
 
         let _guard = self.lock_io()?;
@@ -161,7 +637,7 @@ impl BotsState {
         Ok(entries)
     }
 
-    /// Persists a question posted by `bot_ask_user` into `<bot-id>/questions.json`.
+    /// Persists a question posted by `bot_ask_user` / `ask_person` into `<bot-id>/questions.json`.
     pub fn record_question(&self, question: &BotQuestion) -> Result<(), BotError> {
         let dir = self.existing_bot_dir(&question.bot_id)?;
         let path = dir.join(QUESTIONS_JSON);
@@ -171,11 +647,58 @@ impl BotsState {
         write_json_private(&path, &items)
     }
 
-    /// Lists recorded questions for `bot_id` in chronological order.
+    /// Lists all recorded questions for `bot_id` in chronological order.
     pub fn list_questions(&self, bot_id: &str) -> Result<Vec<BotQuestion>, BotError> {
         let dir = self.existing_bot_dir(bot_id)?;
         let _guard = self.lock_io()?;
         read_json_vec(&dir.join(QUESTIONS_JSON))
+    }
+
+    /// Lists only open (unanswered, undismissed) questions for `bot_id`.
+    pub fn list_open_questions(&self, bot_id: &str) -> Result<Vec<BotQuestion>, BotError> {
+        Ok(self
+            .list_questions(bot_id)?
+            .into_iter()
+            .filter(|q| q.status == "open")
+            .collect())
+    }
+
+    /// Marks question `qid` on `bot_id` as `"answered"` with `reply`.
+    pub fn respond_question(
+        &self,
+        bot_id: &str,
+        qid: &str,
+        reply: &str,
+    ) -> Result<BotQuestion, BotError> {
+        let dir = self.existing_bot_dir(bot_id)?;
+        let path = dir.join(QUESTIONS_JSON);
+        let _guard = self.lock_io()?;
+        let mut items = read_json_vec::<BotQuestion>(&path)?;
+        let target = items
+            .iter_mut()
+            .find(|q| q.id == qid)
+            .ok_or_else(|| BotError::NotFound(format!("question '{qid}'")))?;
+        target.status = "answered".to_string();
+        target.reply = Some(reply.trim().to_string());
+        let updated = target.clone();
+        write_json_private(&path, &items)?;
+        Ok(updated)
+    }
+
+    /// Marks question `qid` on `bot_id` as `"dismissed"`.
+    pub fn dismiss_question(&self, bot_id: &str, qid: &str) -> Result<BotQuestion, BotError> {
+        let dir = self.existing_bot_dir(bot_id)?;
+        let path = dir.join(QUESTIONS_JSON);
+        let _guard = self.lock_io()?;
+        let mut items = read_json_vec::<BotQuestion>(&path)?;
+        let target = items
+            .iter_mut()
+            .find(|q| q.id == qid)
+            .ok_or_else(|| BotError::NotFound(format!("question '{qid}'")))?;
+        target.status = "dismissed".to_string();
+        let updated = target.clone();
+        write_json_private(&path, &items)?;
+        Ok(updated)
     }
 
     /// Reads per-bot Safety Guard allow/deny rules from `<bot-id>/guard.json`.
@@ -190,6 +713,81 @@ impl BotsState {
         let dir = self.existing_bot_dir(bot_id)?;
         let _guard = self.lock_io()?;
         write_json_private(&dir.join(GUARD_RULES_JSON), rules)
+    }
+
+    /// Reads the stored SHA-256 hex digest of a bot's callback bearer token
+    /// (checking `BotBackend::RemoteAgUi.callback_token_sha256` first, then the
+    /// per-bot private hash file).
+    pub fn read_callback_token_hash(&self, bot_id: &str) -> Result<Option<String>, BotError> {
+        let cfg = self.store.get_bot(bot_id)?;
+        if let Some(BotBackend::RemoteAgUi {
+            callback_token_sha256: Some(hash),
+            ..
+        }) = cfg.backend
+        {
+            return Ok(Some(hash));
+        }
+        let dir = self.existing_bot_dir(bot_id)?;
+        let _guard = self.lock_io()?;
+        match fs::read_to_string(dir.join(CALLBACK_TOKEN_HASH_FILE)) {
+            Ok(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(trimmed.to_string()))
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(BotError::Io(err)),
+        }
+    }
+
+    /// Persists only the SHA-256 hex digest of a newly rotated callback token.
+    pub fn write_callback_token_hash(
+        &self,
+        bot_id: &str,
+        sha256_hex: &str,
+    ) -> Result<(), BotError> {
+        let mut cfg = self.store.get_bot(bot_id)?;
+        if let Some(BotBackend::RemoteAgUi {
+            ref mut callback_token_sha256,
+            ..
+        }) = cfg.backend
+        {
+            *callback_token_sha256 = Some(sha256_hex.to_string());
+            self.store.save_bot(&cfg)?;
+        }
+        let dir = self.existing_bot_dir(bot_id)?;
+        let _guard = self.lock_io()?;
+        let mut line = sha256_hex.to_string();
+        line.push('\n');
+        fsx::write_private(&dir.join(CALLBACK_TOKEN_HASH_FILE), line.as_bytes())?;
+        Ok(())
+    }
+
+    /// Revokes any stored callback token hash for `bot_id`.
+    pub fn delete_callback_token_hash(&self, bot_id: &str) -> Result<bool, BotError> {
+        let mut cfg = self.store.get_bot(bot_id)?;
+        let mut had = false;
+        if let Some(BotBackend::RemoteAgUi {
+            ref mut callback_token_sha256,
+            ..
+        }) = cfg.backend
+        {
+            if callback_token_sha256.take().is_some() {
+                had = true;
+                self.store.save_bot(&cfg)?;
+            }
+        }
+        let dir = self.existing_bot_dir(bot_id)?;
+        let _guard = self.lock_io()?;
+        let path = dir.join(CALLBACK_TOKEN_HASH_FILE);
+        if path.exists() {
+            fs::remove_file(&path)?;
+            had = true;
+        }
+        Ok(had)
     }
 
     fn existing_bot_dir(&self, bot_id: &str) -> Result<PathBuf, BotError> {

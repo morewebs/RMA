@@ -554,6 +554,19 @@ pub struct Session {
     /// chats (which never receive a bot brief or bot MCP tools).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_id: Option<String>,
+    /// Additional participating Bot ids for multi-Bot Group Conversations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub participant_bot_ids: Vec<String>,
+    /// Bot brief execution mode (`"interactive" | "look_around" | "memory_upkeep"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_mode: Option<String>,
+    /// Source assistant when imported from an external history export
+    /// (`"chatgpt" | "claude" | "grok"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_from: Option<String>,
+    /// Whether the conversation is pinned in the sidebar.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 /// Where a team member stands: the chat that started it, how many steps
