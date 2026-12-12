@@ -5,7 +5,9 @@
 // hand. Pending backlog cards hold saved prompts with an optional project and
 // App so a task can wait here until the person clicks Start chat.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { rowPositions, settleRows } from './surface-motion.js'
+import MotionFold from './MotionFold.jsx'
 import {
   Archive,
   ArrowCounterClockwise,
@@ -126,6 +128,12 @@ export default function BoardView({
   const formAppRef = useRef(null)
   const titleInputRef = useRef(null)
   const searchedCard = useRef(null)
+  const columnsRef = useRef(null)
+  const previousCards = useRef(null)
+  useLayoutEffect(() => {
+    settleRows(columnsRef.current, previousCards.current)
+    previousCards.current = null
+  }, [boardState])
   useEffect(() => {
     if (!searchTarget?.record) return
     setQuery('')
@@ -148,6 +156,7 @@ export default function BoardView({
     const current = boardStateRef.current
     const next = typeof updater === 'function' ? updater(current) : updater
     if (next === current) return
+    previousCards.current = rowPositions(columnsRef.current, 'board')
     boardStateRef.current = next
     setBoardState(next)
     const saved = saveBoardState(next)
@@ -404,7 +413,7 @@ export default function BoardView({
           )}
         </div>
 
-        {editor && (
+        <MotionFold open={!!editor}>{editor && (
           <form
             className="bd-editor"
             onSubmit={saveEditor}
@@ -505,9 +514,9 @@ export default function BoardView({
               </div>
             </div>
           </form>
-        )}
+        )}</MotionFold>
 
-        <div className="bd-columns" role="region" aria-label="Task board columns">
+        <div className="bd-columns" ref={columnsRef} role="region" aria-label="Task board columns">
           {BOARD_STAGES.map((stage) => {
             const list = columns[stage.id] ?? []
             const isDrop = dropStage === stage.id
@@ -564,6 +573,7 @@ export default function BoardView({
                       return (
                         <article
                           key={`${card.kind}:${card.id}`}
+                          data-board-card={`${card.kind}:${card.id}`}
                           className={`bd-card bd-card--${card.kind}${isBeingDragged ? ' is-dragging' : ''}${
                             card.unread ? ' is-unread' : ''
                           }`}

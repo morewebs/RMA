@@ -30,6 +30,7 @@ import {
 } from './skills.js'
 import { useConsole } from './state/console.jsx'
 import './overhaul-panels.css'
+import MotionFold from './MotionFold.jsx'
 
 const EMPTY_INSTALL = {
   sourceType: 'folder',
@@ -394,7 +395,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
                     </div>
                   </div>
 
-                  {expanded && (
+                  <MotionFold open={expanded}>{expanded && (
                     <div className="op-row-detail">
                       <div className="op-meta-row">
                         <span>{skill.scope === 'project' ? 'Project' : 'Global'}</span>
@@ -432,7 +433,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
                           </button>
                         ))}
                     </div>
-                  )}
+                  )}</MotionFold>
                 </li>
               )
             })}

@@ -4,6 +4,7 @@ import { CaretLeft, X } from '@phosphor-icons/react'
 import { isMobile } from './platform.js'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
+import { dismissSurface, followSelection } from './surface-motion.js'
 import './view-popup.css'
 
 // One of the app's views (Settings, Metrics, Mobile) in a window of its
@@ -18,25 +19,26 @@ export default function ViewPopup({ label, onClose, children, bare = false }) {
   // its own Esc and leaves the window behind it open. A view's own use of
   // Esc, a shortcut being recorded, comes first.
   useDialog(panelRef, onClose)
+  const dismiss = event => dismissSurface(event, onClose)
   // The phone's page moves aside to reveal the drawer. A fixed dialog
   // inside that transformed page would move and clip with it too.
   const popup = (
     <div
       className={`vp-backdrop${isMobile ? ' is-phone' : ''}`}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
+        if (e.target === e.currentTarget) dismiss(e)
       }}
     >
-      <div className="vp-window" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label}>
+      <div className="vp-window" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} onClickCapture={followSelection}>
         {!bare && (isMobile ? (
           <header className="vp-phone-head">
-            <button type="button" className="vp-close vp-phone-back" onClick={onClose} title="Close" aria-label="Close">
+            <button type="button" className="vp-close vp-phone-back" onClick={dismiss} title="Close" aria-label="Close">
               <CaretLeft size={20} weight="bold" aria-hidden="true" />
             </button>
             <span className="vp-phone-title">{label}</span>
           </header>
         ) : (
-          <button type="button" className="vp-close" onClick={onClose} title="Close" aria-label="Close">
+          <button type="button" className="vp-close" onClick={dismiss} title="Close" aria-label="Close">
             <X size={14} weight="bold" />
           </button>
         ))}

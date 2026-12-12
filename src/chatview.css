@@ -4,6 +4,10 @@
   --cv-paper: #1d1d1d;
   --cv-raised: #252525;
   --cv-attention: #e7b579;
+  --trace-expand: 245ms;
+  --trace-fold: 185ms;
+  --trace-step: 190ms;
+  --trace-ease: cubic-bezier(.22, .72, .18, 1);
   position: relative;
   flex: 1;
   display: flex;
@@ -74,6 +78,16 @@
   margin: 0;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .chatview[data-docking] .cv-thread > :is(.cv-activity-note, .cv-note) {
+    animation: cv-status-arrive 110ms var(--trace-ease) 205ms backwards;
+  }
+}
+
+@keyframes cv-status-arrive {
+  from { opacity: 0; }
+}
+
 .cv-activity-note {
   display: flex;
   align-items: center;
@@ -89,13 +103,13 @@
   overflow-wrap: anywhere;
 }
 
-/* The agent is working: eight dots round a ring, each swelling and
-   brightening in turn. Still (all dots half lit) under either reduced
-   motion setting. */
+/* The eight points of the live signal regroup into three lines of history.
+   It records a run, including partial or failed work, not a success tick. */
 .cv-ring {
   flex: none;
   width: 22px;
   height: 22px;
+  color: var(--text-3);
 }
 
 .cv-ring circle {
@@ -104,19 +118,29 @@
   r: 1.9;
 }
 
+.cv-ring path { stroke-dasharray: 18; stroke-dashoffset: 18; opacity: 0; }
+.cv-ring[data-record] path { stroke-dashoffset: 0; opacity: 1; }
+.cv-ring[data-record] circle { animation: none; fill: currentColor; opacity: 1; r: 1.5; }
+.cv-ring[data-record] circle:nth-child(1) { translate: 0 4px; }
+.cv-ring[data-record] circle:nth-child(2) { translate: .5px .5px; }
+.cv-ring[data-record] circle:nth-child(3) { translate: -3px 0; }
+.cv-ring[data-record] circle:nth-child(4) { translate: -5.5px -.5px; }
+.cv-ring[data-record] circle:nth-child(5) { translate: -3px -4px; }
+.cv-ring[data-record] circle:nth-child(6) { translate: -.5px -.5px; }
+.cv-ring[data-record] circle:nth-child(7) { translate: 3px 0; }
+.cv-ring[data-record] circle:nth-child(8) { translate: -.5px .5px; }
+
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   html:not([data-reduce-motion]) .cv-ring circle {
-    animation: cv-ring 1.5s ease-in-out infinite;
+    animation: cv-ring 1.5s ease-in-out var(--phase) infinite;
+    transition: translate var(--trace-expand) var(--trace-ease), fill var(--trace-step);
   }
+  html:not([data-reduce-motion]) .cv-ring[data-record] circle { animation: none; }
+  html:not([data-reduce-motion]) .cv-ring path {
+    transition: stroke-dashoffset var(--trace-step) var(--trace-ease), opacity var(--trace-fold);
+  }
+  html:not([data-reduce-motion]) .cv-ring[data-record] path { transition-delay: 90ms; }
 }
-
-.cv-ring circle:nth-child(2) { animation-delay: -1.3125s; }
-.cv-ring circle:nth-child(3) { animation-delay: -1.125s; }
-.cv-ring circle:nth-child(4) { animation-delay: -0.9375s; }
-.cv-ring circle:nth-child(5) { animation-delay: -0.75s; }
-.cv-ring circle:nth-child(6) { animation-delay: -0.5625s; }
-.cv-ring circle:nth-child(7) { animation-delay: -0.375s; }
-.cv-ring circle:nth-child(8) { animation-delay: -0.1875s; }
 
 @keyframes cv-ring {
   0%, 100% { opacity: 0.15; r: 1.5; }
@@ -549,6 +573,13 @@
   border-top: 1px solid var(--line);
 }
 
+/* Counter-scaling a moving frame keeps each control on its own edge. */
+:is(.cv-box, .nc-box) > textarea,
+:is(.cv-foot, .nc-foot) > :is(.nc-pickers, .nc-compact-app, .ca-attach) {
+  transform-origin: left center;
+}
+:is(.cv-foot, .nc-foot) > .nc-send-group { transform-origin: right center; }
+
 .cv-foot .nc-pickers {
   flex: 1;
   min-width: 0;
@@ -602,9 +633,13 @@
   gap: 6px;
 }
 
-/* Let a newly appearing action settle in smoothly. */
-.cv-send-actions > .nc-send {
-  animation: cv-send-appear 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .cv-send-actions > .nc-send path {
+    transition: d var(--trace-step) var(--trace-ease);
+  }
+  html:not([data-reduce-motion]) .cv-send-actions > .is-secondary {
+    animation: cv-send-appear var(--trace-step) var(--trace-ease);
+  }
 }
 
 .cv-foot .cv-stop-button {
@@ -629,8 +664,7 @@
 }
 
 @keyframes cv-send-appear {
-  from { opacity: 0.5; transform: translateY(2px) scale(0.96); }
-  to { opacity: 1; transform: none; }
+  from { opacity: 0; translate: 12px 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -709,7 +743,8 @@ html[data-reduce-motion] .cv-foot .cv-stop-button {
 }
 
 .cv-input-panel.is-pending {
-  border-inline-start: 2px solid var(--cv-attention);
+  border-inline-start-color: var(--cv-attention);
+  box-shadow: inset 1px 0 var(--cv-attention);
   background: var(--cv-paper);
 }
 
@@ -1507,6 +1542,7 @@ html[data-reduce-motion] .cv-user-action {
 
 .cv-work-head {
   display: inline-flex;
+  width: 100%;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -1529,24 +1565,25 @@ html[data-reduce-motion] .cv-user-action {
 .cv-work-head[aria-expanded="true"] { color: var(--text-1); }
 
 
-/* The words' box is what the swap shrinks and wipes; the words inside
-   shrink toward their left edge. Long words end in an ellipsis. */
+/* Keep the timer and disclosure pinned as the active step changes. */
 .cv-swap {
-  display: inline-block;
-  flex: 0 1 auto;
+  position: relative;
+  flex: 1;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
   vertical-align: top;
 }
 
-.cv-swap-text {
+.cv-swap-text,
+.cv-swap-old {
   display: block;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  transform-origin: 0 50%;
 }
+
+.cv-swap-old { display: none; position: absolute; inset: 0; pointer-events: none; }
 
 .cv-work-time {
   flex: none;
@@ -1557,17 +1594,54 @@ html[data-reduce-motion] .cv-user-action {
 }
 
 .cv-work-caret { flex: none; color: var(--text-3); }
+.cv-work-head[aria-expanded="true"] .cv-work-caret { rotate: 90deg; }
 
-.cv-steps {
-  margin: 6px 0 2px;
-  padding: 0;
-  list-style: none;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  overflow: hidden;
+@keyframes cv-step-in {
+  from { opacity: 0; translate: 0 65%; }
 }
 
-.cv-step + .cv-step { border-top: 1px solid var(--line); }
+@keyframes cv-step-out {
+  to { opacity: 0; translate: 0 -65%; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .cv-swap-old {
+    display: block;
+    animation: cv-step-out var(--trace-step) var(--trace-ease) both;
+  }
+  html:not([data-reduce-motion]) .cv-swap-old + .cv-swap-text {
+    animation: cv-step-in var(--trace-step) var(--trace-ease);
+  }
+  html:not([data-reduce-motion]) .cv-work-caret {
+    transition: rotate var(--trace-step) var(--trace-ease);
+  }
+  html:not([data-reduce-motion]) button:focus-visible .cv-work-caret { transition: none; }
+  html:not([data-reduce-motion]) .cv-input-panel {
+    transition: border-color var(--trace-step), box-shadow var(--trace-step), background-color var(--trace-step);
+  }
+}
+
+.cv-steps {
+  margin: 4px 0 2px 10px;
+  padding: 0;
+  list-style: none;
+  border-inline-start: 1px solid var(--line-control);
+}
+
+.cv-step { position: relative; }
+.cv-step::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 0;
+  width: 10px;
+  height: 19px;
+  border-inline-start: 1px solid var(--line-control);
+  border-bottom: 1px solid var(--line-control);
+  border-bottom-left-radius: 6px;
+  pointer-events: none;
+}
+.cv-step:last-child { box-shadow: -1px 0 var(--bg-app); }
 
 .cv-step-line {
   display: flex;
@@ -1575,7 +1649,7 @@ html[data-reduce-motion] .cv-user-action {
   gap: 8px;
   width: 100%;
   min-height: 38px;
-  padding: 8px 14px;
+  padding: 8px 16px;
   border: 0;
   background: transparent;
   color: var(--text-2);

@@ -119,17 +119,22 @@
   }
 }
 
-/* Animate the paint, not the window's geometry. The controls and any
-   anchored pickers are in their final positions from the first frame. */
+/* Resolve the frame and scrim together, always around the viewport center.
+   Starting styles only run on insertion, never when motion is re-enabled. */
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .vp-backdrop::before {
-    --motion-from: 0;
-    animation: ui-settle var(--motion-menu) var(--motion-out);
+    transition: opacity var(--motion-dialog) var(--motion-land);
+    @starting-style { opacity: 0; }
   }
 
   html:not([data-reduce-motion]) .vp-window {
-    --motion-from: 0.72;
-    animation: ui-settle var(--motion-menu) var(--motion-out);
+    transform-origin: center;
+    transition: scale var(--motion-unfold) var(--motion-land),
+      opacity var(--motion-dialog) var(--motion-land);
+    @starting-style {
+      opacity: 0;
+      scale: .975;
+    }
   }
 }
 

@@ -25,7 +25,7 @@
   }
 
   html:not([data-reduce-motion]) .chat-undo {
-    animation: ui-settle var(--motion-view) var(--motion-out);
+    animation: notice-arrive var(--motion-dialog) var(--motion-land);
   }
 
   html:not([data-reduce-motion]) .project-caret {
@@ -950,8 +950,9 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
 /* Account is a destination; the icons beside it are utility controls. */
 .sb-foot-shortcut[data-labeled] {
   justify-content: flex-start;
-  gap: 8px;
-  padding-inline: var(--space-1) var(--space-2);
+  gap: 6px;
+  padding-inline: 2px var(--space-3);
+  border-radius: 999px;
   color: var(--text-1);
   font-size: 13px;
   font-weight: 500;
@@ -1232,7 +1233,7 @@ of the list rather than as a banner that arrived from somewhere else. */
 
 /* The shell keeps this layout in sync with the sidebar state. A transient
    viewport during minimize must not switch the rail to an overlay. */
-:where(.app-frame.is-narrow) .sidebar {
+.app-frame.is-narrow .sidebar {
   position: fixed;
   top: 36px;
   bottom: 0;
@@ -1241,15 +1242,28 @@ of the list rather than as a banner that arrived from somewhere else. */
   width: 264px;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
   transition:
-    transform 0.34s cubic-bezier(0.25, 0.46, 0.45, 0.94),
-    visibility 0.34s;
+    transform var(--motion-travel) var(--motion-land),
+    visibility 0s;
 }
 
-:where(.app-frame.is-narrow) .sidebar.collapsed {
+.app-frame.is-narrow .sidebar.collapsed,
+.app-frame.is-narrow .sidebar.collapsed:has(.search:focus-within) {
   transform: translateX(-100%);
   margin-left: 0;
   margin-right: 0;
   width: 264px;
+  pointer-events: none;
+  transition:
+    transform var(--motion-unfold) var(--motion-land),
+    visibility 0s var(--motion-unfold);
+}
+
+/* Override the delayed visibility on the closed and focused variants too. */
+@media (prefers-reduced-motion: reduce) {
+  .app-frame .sidebar { transition: none !important; }
+}
+html[data-reduce-motion] .app-frame .sidebar {
+  transition: none !important;
 }
 
 :where(.app-frame.is-narrow) .sb-backdrop {
@@ -1628,8 +1642,7 @@ html[data-density='compact'] .app-frame.is-mobile .chat-row {
 }
 
 .app-frame.is-mobile .sb-foot-shortcut[data-labeled] {
-  gap: 6px;
-  padding-inline-end: 4px;
+  padding-inline: var(--space-1);
 }
 
 /* A list holding something unread lifts one text tier - the quietest way to

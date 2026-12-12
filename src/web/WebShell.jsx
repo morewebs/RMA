@@ -818,7 +818,7 @@ function Shell({
     restoreNow(plan)
   }
 
-  const openSearch = () => setPalette(true)
+  const openSearch = (_catalog, fromRail = false) => setPalette({ fromRail })
   const full = !paired && shellReady
   useShortcut('palette', openSearch, shellReady)
   useShortcut('new-chat', () => openInFocus(teamsActive ? 'team-new' : 'new'), full)
@@ -1333,6 +1333,7 @@ function Shell({
           )}
           {palette && (
             <CommandPalette
+              fromRail={palette.fromRail}
               recentChatIds={recentChatIds}
               onClose={() => setPalette(false)}
               onOpenChat={(id, message) => {

@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { ArrowUpRight, CalendarDots, CaretRight, LinkSimple, PencilSimple, Play, Stop, TrashSimple, WarningCircle } from '@phosphor-icons/react'
 import AutomationRunHistory from './AutomationRunHistory.jsx'
+import MotionFold from './MotionFold.jsx'
 import { PRIORITY_LABELS, whenSentence } from './automation.js'
 import { harnessLabel } from './harness-names.js'
 import { pickable } from './harness-manager.js'
@@ -90,9 +91,9 @@ export default function AutomationRule({
         <p className="am-rule-note"><WarningCircle size={14} aria-hidden="true" />Paused after three consecutive failures.</p>
       )}
 
-      <div id={detailId} className="am-rule-detail" hidden={!expanded}>
+      <MotionFold id={detailId} open={expanded}>
         {expanded && (
-          <>
+          <div className="am-rule-detail">
             <div className="am-detail-grid">
               <div>
                 <h3>Task</h3>
@@ -141,9 +142,9 @@ export default function AutomationRule({
                 </button>
               )}
             </div>
-          </>
+          </div>
         )}
-      </div>
+      </MotionFold>
     </li>
   )
 }

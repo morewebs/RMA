@@ -7,6 +7,7 @@ import { isMobile } from './platform.js'
 import { fitPicker, fitTriggerPicker } from './picker-anchor.js'
 import { SUBMENU_LINGER_MS, menuActions, stepCursor, submenuPlace } from './context-menu.js'
 import './pickermenu.css'
+import { menuEdge } from './surface-motion.js'
 import './contextmenu.css'
 
 /**
@@ -109,6 +110,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
       if (attached) el.style.maxHeight = `${attached.maxHeight}px`
       el.style.left = `${at.left}px`
       el.style.top = `${attached?.visualTop ?? at.top}px`
+      menuEdge(el, trigger, y)
       const row = rows.current[open]
       if (!list || !row) return
       list.style.maxHeight = `${Math.max(0, height - 16)}px`
@@ -122,6 +124,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
       })
       list.style.left = `${subAt.left}px`
       list.style.top = `${subAt.top}px`
+      list.dataset.edge = subAt.left < at.left ? 'right' : 'left'
     }
     fit()
     const observer = new ResizeObserver(fit)

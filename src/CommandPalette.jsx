@@ -46,6 +46,7 @@ import {
 } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { useDialog } from './dialog-focus.js'
+import { dismissSurface, followSelection } from './surface-motion.js'
 import { useKeyboard, isMac } from './keyboard.jsx'
 import { ACTIONS, comboFromEvent, comboLabel, rankMatches } from './shortcuts.js'
 import { rankSearchRows, scopeSearchRows, searchMessageRows, SEARCH_SCOPES } from './app-search.js'
@@ -142,7 +143,7 @@ export default function CommandPalette({
   panes = 1, paneCapacity = 4, onSaveLayout, onRestoreLayout, onRenameChat = null,
   onNewWithSetup = null, focusedChatId = null, onWorkspaceLayout = null, canRestoreLayout = null,
   destinations = NO_ROWS, onOpenDestination, projectCatalog = null, workspaceActions = true,
-  includeChats = true, cloudChatsOnly = false, nativeSessions = NO_ROWS,
+  includeChats = true, cloudChatsOnly = false, nativeSessions = NO_ROWS, fromRail = false,
 }) {
   // One line on purpose: the stop-everything wiring test reads this call to
   // prove the palette stops chats through the action a single chat already
@@ -1243,11 +1244,13 @@ export default function CommandPalette({
     <div
       className="kb-backdrop"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
+        if (e.target === e.currentTarget) dismissSurface(e, onClose)
       }}
     >
       <div
         className="kb-palette"
+        data-from-rail={fromRail || undefined}
+        onClickCapture={followSelection}
         ref={panelRef}
         tabIndex={-1}
         role="dialog"
@@ -1272,7 +1275,7 @@ export default function CommandPalette({
             aria-expanded="true"
             aria-controls="kb-list"
           />
-          <button type="button" className="kb-close" onClick={onClose} aria-label="Close search"><X size={18} aria-hidden="true" /></button>
+          <button type="button" className="kb-close" onClick={e => dismissSurface(e, onClose)} aria-label="Close search"><X size={18} aria-hidden="true" /></button>
         </div>
         {!page && scopes.length > 1 && (
           <div className="kb-scopes" role="group" aria-label="Search scope">

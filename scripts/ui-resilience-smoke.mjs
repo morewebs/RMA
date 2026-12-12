@@ -317,6 +317,72 @@ try {
     }
   })
 
+  await check('narrow sidebar travels both ways unless motion is reduced', async () => {
+    try {
+      await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 730, deviceScaleFactor: 1, mobile: false })
+      await navigate('/', '#new')
+      await wait("Boolean(document.querySelector('.is-narrow .sidebar.collapsed'))")
+      const slide = () => evalPage(`(async () => {
+        const rail = document.querySelector('.sidebar')
+        const start = rail.getBoundingClientRect().left
+        document.querySelector('.tb-toggle[title*="sidebar"]').click()
+        await new Promise(requestAnimationFrame)
+        const moves = rail.getAnimations()
+        const slide = moves.find(a => a.transitionProperty === 'transform')
+        if (slide) slide.currentTime = slide.effect.getTiming().duration / 2
+        const mid = rail.getBoundingClientRect().left
+        for (const move of moves) move.finish()
+        return { start, mid, end: rail.getBoundingClientRect().left }
+      })()`)
+      const opened = await slide()
+      const closed = await slide()
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+      const reduced = await slide()
+      assert.ok(opened.start < opened.mid && opened.mid < opened.end, JSON.stringify(opened))
+      assert.ok(closed.start > closed.mid && closed.mid > closed.end, JSON.stringify(closed))
+      assert.equal(reduced.mid, reduced.end, 'the drawer should open immediately with reduced motion')
+    } finally {
+      await send('Emulation.setEmulatedMedia', { features: [] })
+      await send('Emulation.clearDeviceMetricsOverride')
+    }
+  })
+  await check('Settings and Mobile stay centered from the first frame when opened from the sidebar', async () => {
+    try {
+      await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 760, deviceScaleFactor: 1, mobile: false })
+      await navigate('/', '#new')
+      for (const label of ['Settings', 'Mobile']) {
+        const trigger = `.sb-foot [aria-label="${label}"]`
+        await wait(visible(trigger))
+        const { x, y } = await evalPage(`(() => {
+          const b = document.querySelector('${trigger}').getBoundingClientRect()
+          return { x: b.left + b.width / 2, y: b.top + b.height / 2 }
+        })()`)
+        for (const type of ['mousePressed', 'mouseReleased']) {
+          await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+        }
+        await wait(visible('.vp-window'))
+        const centers = await evalPage(`(() => {
+          const panel = document.querySelector('.vp-window')
+          const effects = panel.getAnimations()
+          return [0, 0.25, 0.5, 1].map(fraction => {
+            for (const a of effects) {
+              a.pause()
+              a.currentTime = fraction * a.effect.getTiming().duration
+            }
+            const box = panel.getBoundingClientRect()
+            return [box.left + box.width / 2, box.top + box.height / 2]
+          })
+        })()`)
+        for (const [cx, cy] of centers) {
+          assert.ok(Math.abs(cx - 640) < 1 && Math.abs(cy - 380) < 1, `${label}: ${JSON.stringify(centers)}`)
+        }
+        await evalPage("document.querySelector('.vp-close').click()")
+        await wait("!document.querySelector('.vp-window')")
+      }
+    } finally {
+      await send('Emulation.clearDeviceMetricsOverride')
+    }
+  })
   await check('navigation icons stay legible and the phone composer has one options control', async () => {
     const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', {
       width, height, deviceScaleFactor: 1, mobile: false,
@@ -840,6 +906,60 @@ try {
       refuseAnswerOnce = false
       refuseDismissOnce = false
       refuseQueueEditOnce = false
+    }
+  })
+  await check('new chat hands off the composer without scrolling the transcript, respecting both motion settings', async () => {
+    try {
+      for (const mode of ['full', 'system', 'app', 'phone']) {
+        const phone = mode === 'phone'
+        await send('Emulation.setDeviceMetricsOverride', {
+          width: phone ? 390 : 1280, height: 800, deviceScaleFactor: 1, mobile: phone,
+        })
+        await send('Emulation.setEmulatedMedia', { features: [
+          { name: 'prefers-reduced-motion', value: mode === 'system' ? 'reduce' : 'no-preference' },
+        ] })
+        await navigate('/', '#new')
+        await wait(visible('.nc-box textarea'))
+        await evalPage("document.querySelector('.nc-box textarea').focus()")
+        await send('Input.insertText', { text: 'Review the build and check the navigation changes' })
+        await wait(visible('.nc-box .nc-send:enabled'))
+        const result = await evalPage(`(async () => {
+          document.documentElement.toggleAttribute('data-reduce-motion', ${mode === 'app'})
+          const source = document.querySelector('.nc-box').getBoundingClientRect()
+          const first = new Promise(resolve => {
+            const observer = new MutationObserver(() => {
+              const box = document.querySelector('.cv-box')
+              if (!box) return
+              observer.disconnect()
+              resolve(box.getBoundingClientRect())
+            })
+            observer.observe(document.querySelector('main'), { childList: true, subtree: true })
+          })
+          document.querySelector('.nc-box .nc-send').click()
+          const start = await first
+          const scroller = document.querySelector('.cv-scroll')
+          const firstTop = scroller.getBoundingClientRect().top
+          let drift = 0
+          let maxScroll = 0
+          const box = document.querySelector('.cv-box')
+          do {
+            await new Promise(requestAnimationFrame)
+            maxScroll = Math.max(maxScroll, scroller.scrollTop)
+            drift = Math.max(drift, Math.abs(scroller.getBoundingClientRect().top - firstTop))
+          } while (box.getAnimations().length || scroller.getAnimations().length)
+          return { origin: source.top, start: start.top, end: box.getBoundingClientRect().top, maxScroll, drift }
+        })()`)
+        await wait(visible('.cv-user'))
+        assert.equal(result.maxScroll, 0, `${mode}: the first message must not create scroll overflow`)
+        assert.ok(result.drift < 1, `${mode}: the transcript moved ${result.drift}px during the handoff`)
+        const expected = mode === 'full' || phone ? result.origin : result.end
+        assert.ok(Math.abs(result.start - expected) < 1, `${mode}: wrong first frame ${JSON.stringify(result)}`)
+        if (!phone) assert.ok(result.end > result.origin, 'the composer docks below the conversation')
+      }
+    } finally {
+      await send('Emulation.setEmulatedMedia', { features: [] })
+      await send('Emulation.clearDeviceMetricsOverride')
+      await resetPreview('default')
     }
   })
   await check('a broken sidebar row leaves navigation and the other chats intact', async () => {

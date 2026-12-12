@@ -5,6 +5,7 @@ import { usePhoneLayout } from './phone-layout.js'
 import { useBack } from './use-back.js'
 import { fitPicker, fitTriggerPicker, isRealPoint, resolvePickerSpot } from './picker-anchor.js'
 import { filterPickerItems } from './picker-filter.js'
+import { menuEdge } from './surface-motion.js'
 import './pickermenu.css'
 import { useDialog } from './dialog-focus.js'
 
@@ -144,7 +145,8 @@ export default function PickerMenu({
       }
       el.style.maxWidth = `${Math.max(0, viewport.width - 16)}px`
       const size = el.getBoundingClientRect()
-      const anchored = fitTriggerPicker(openerRef.current?.getBoundingClientRect(), size, viewport, { prefer: place, align })
+      const rect = openerRef.current?.getBoundingClientRect()
+      const anchored = fitTriggerPicker(rect, size, viewport, { prefer: place, align })
       const position = anchored ?? fitPicker(spot, size, viewport, place)
       if (anchored) el.style.maxHeight = `${Math.min(heightLimit, anchored.maxHeight)}px`
       el.style.left = `${position.left}px`
@@ -152,6 +154,7 @@ export default function PickerMenu({
         ? position.top - Math.min(size.height, position.maxHeight) - 8
         : position.top
       el.style.top = `${anchored?.visualTop ?? unanchoredTop}px`
+      menuEdge(el, rect, spot.top)
     }
     keepInView()
     // Fonts and async rows can change the height after the first layout.

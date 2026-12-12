@@ -176,7 +176,7 @@ export default function BotSetup({ appId, appName, onAdvanced, onSave, ...roster
   }
 
   function toggleSettings() {
-    const visible = root.current.querySelector('.bs-settings').getClientRects().length > 0
+    const visible = panel ? panel === 'settings' : root.current.querySelector('.bs-settings').getClientRects().length > 0
     setPanel(visible ? 'closed' : 'settings')
   }
 
@@ -223,7 +223,7 @@ export default function BotSetup({ appId, appName, onAdvanced, onSave, ...roster
               onAnswer={index => answer(roles[index].title, roles[index])}
               onDismiss={() => setDismissed(true)} onCustom={answer} />
           ) : (
-            <Question title={role.question} choices={role.choices.map(title => ({ title }))}
+            <Question key={role.question} title={role.question} choices={role.choices.map(title => ({ title }))}
               onAnswer={index => answer(role.choices[index])}
               onDismiss={() => setDismissed(true)} onCustom={answer} />
           ))}
@@ -244,7 +244,7 @@ export default function BotSetup({ appId, appName, onAdvanced, onSave, ...roster
           <button type="submit" aria-label="Send answer" disabled={saving || !input.trim()}><ArrowUp weight="bold" /></button>
         </form>
       </main>
-      <aside className="bs-settings" aria-label="Bot settings">
+      <aside className="bs-settings" aria-label="Bot settings" inert={panel === 'closed'}>
         <header>
           <button type="button" aria-label="Back to setup" onClick={() => setPanel('closed')}><CaretLeft /></button>
           Settings

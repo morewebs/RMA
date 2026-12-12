@@ -1,5 +1,7 @@
 import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import MotionFold from './MotionFold.jsx'
+import { dockComposer, liftPrompt } from './workspace-motion.js'
 import { createPortal } from 'react-dom'
 import {
   ArrowUUpLeft,
@@ -229,10 +231,12 @@ function MarkdownBody({ text, live = false, className, tail = '', messageId }) {
 const RING = [[16, 4], [24.5, 7.5], [28, 16], [24.5, 24.5], [16, 28], [7.5, 24.5], [4, 16], [7.5, 7.5]]
 
 /// The agent is working: a ring of dots that light up in turn.
-function WorkingRing() {
+function WorkingRing({ live = true }) {
   return (
-    <svg className="cv-ring" viewBox="0 0 32 32" aria-hidden="true">
-      {RING.map(([cx, cy]) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="2" />)}
+    <svg className="cv-ring" data-record={live ? undefined : ''} viewBox="0 0 32 32" aria-hidden="true">
+      {RING.map(([cx, cy], i) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="2"
+        style={{ '--phase': `${(i - RING.length) * 0.1875}s` }} />)}
+      <path d="M7 8H25M7 16H25M7 24H19" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
     </svg>
   )
 }
@@ -258,64 +262,23 @@ function TraceToggle({ icon: Icon, open, onToggle, controls, children }) {
   )
 }
 
-// The live line's words change with a quick shrink to the left and a wipe
-// back in: the old step leaves in 100ms, the new one is uncovered in 140ms,
-// and the timer rides along with the words. Reduced motion swaps at once.
-const SWAP_OUT = 'cubic-bezier(0.55, 0, 0.9, 0.4)'
-const SWAP_IN = 'cubic-bezier(0.16, 1, 0.3, 1)'
-const reducedMotion = () => typeof window !== 'undefined' && (
-  window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  || document.documentElement.hasAttribute('data-reduce-motion')
-)
-
+// The current step always owns layout and the accessible name. Only one
+// outgoing line can exist, even when several results arrive in one frame.
 function SwapText({ text }) {
-  const [shown, setShown] = useState(text)
-  const boxRef = useRef(null)
-  const innerRef = useRef(null)
-  const latest = useRef(text)
-  const wipeIn = useRef(false)
-  latest.current = text
-  useEffect(() => {
-    if (text === shown) return undefined
-    const box = boxRef.current
-    const inner = innerRef.current
-    if (!box || !inner || typeof box.animate !== 'function' || reducedMotion()) {
-      setShown(text)
-      return undefined
-    }
-    let live = true
-    const width = box.getBoundingClientRect().width
-    const out = [
-      box.animate([{ width: `${width}px` }, { width: '0px' }], { duration: 100, easing: SWAP_OUT, fill: 'forwards' }),
-      inner.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(0.7)', opacity: 0.5 }],
-        { duration: 100, easing: SWAP_OUT, fill: 'forwards' }),
-    ]
-    Promise.all(out.map((anim) => anim.finished)).then(() => {
-      if (!live) return
-      box.style.width = '0px'
-      out.forEach((anim) => anim.cancel())
-      wipeIn.current = true
-      setShown(latest.current)
-    }, () => {})
-    return () => {
-      live = false
-      out.forEach((anim) => anim.cancel())
-      box.style.width = ''
-    }
-  }, [text]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [line, setLine] = useState({ text })
+  const outgoing = useRef(null)
+  if (line.text !== text) setLine({ text, previous: line.text })
   useLayoutEffect(() => {
-    if (!wipeIn.current) return
-    wipeIn.current = false
-    const box = boxRef.current
-    const inner = innerRef.current
-    if (!box || !inner) return
-    const width = inner.scrollWidth
-    box.style.width = ''
-    box.animate([{ width: '0px' }, { width: `${width}px` }], { duration: 140, easing: SWAP_IN })
-  }, [shown])
+    if (!line.previous) return
+    const [exit] = outgoing.current.getAnimations?.() ?? []
+    const clear = () => setLine(current => current === line ? { text: line.text } : current)
+    if (exit) exit.finished.then(clear, clear)
+    else clear()
+  }, [line])
   return (
-    <span className="cv-swap" ref={boxRef}>
-      <span className="cv-swap-text" ref={innerRef}>{shown}</span>
+    <span className="cv-swap">
+      {line.previous && <span ref={outgoing} key={`old-${line.previous}`} className="cv-swap-old" aria-hidden="true">{line.previous}</span>}
+      <span key={`current-${text}`} className="cv-swap-text">{text}</span>
     </span>
   )
 }
@@ -366,21 +329,20 @@ function WorkCluster({ items, active, chat }) {
   const tools = items.filter((item) => item.kind === 'tool')
   const words = useSteadyWords(active ? liveWords(items, { sessions, chatId: chat.id }) : groupSentence(tools), active)
   const since = items.find((item) => Number.isFinite(item.startedAt))?.startedAt ?? mounted.current
-  const Caret = open ? CaretDown : CaretRight
   return (
     <div className={`cv-node cv-work${active ? ' is-live' : ''}`}>
       <button type="button" className="cv-work-head" aria-expanded={open} aria-controls={open ? id : undefined}
         onClick={() => setOpen(!open)}>
-        {active && <WorkingRing />}
+        <WorkingRing live={active} />
         <SwapText text={words} />
         {active && <Elapsed since={Math.min(since, Date.now())} />}
-        <Caret className="cv-work-caret" size={12} aria-hidden="true" />
+        <CaretRight className="cv-work-caret" size={12} aria-hidden="true" />
       </button>
-      {open && (
-        <ol className="cv-steps" id={id}>
+      <MotionFold open={open}>
+        {open && <ol className="cv-steps" id={id}>
           {items.map((item) => <WorkStepRow key={item.id} item={item} live={active} chat={chat} />)}
-        </ol>
-      )}
+        </ol>}
+      </MotionFold>
     </div>
   )
 }
@@ -401,7 +363,7 @@ function WorkStepRow({ item, live, chat }) {
           <span className="cv-step-words">{reasoningLabel({ live: thinking, durationMs: item.durationMs })}</span>
           {item.text && (open ? <CaretDown size={13} aria-hidden="true" /> : <CaretRight size={13} aria-hidden="true" />)}
         </button>
-        {open && <div id={id} className="cv-step-body"><MarkdownBody text={item.text} live={thinking} className="cv-reasoning-body pv" /></div>}
+        <MotionFold open={open}><div id={id} className="cv-step-body"><MarkdownBody text={item.text} live={thinking} className="cv-reasoning-body pv" /></div></MotionFold>
       </li>
     )
   }
@@ -424,7 +386,7 @@ function WorkStepRow({ item, live, chat }) {
         {state && <span className={`cv-step-state${state === 'Failed' ? ' is-failed' : ''}`}>{state}</span>}
         <Caret size={11} aria-hidden="true" />
       </button>
-      {open && (
+      <MotionFold open={open}>{open && (
         <div className="cv-step-body cv-work-body" id={id}>
           {command && <pre className="cv-step-cmd pv"><span aria-hidden="true">$ </span>{shellInner(command)}</pre>}
           {!command && step.hint && !team && !step.browser && <code className="cv-step-hint pv">{step.hint}</code>}
@@ -440,7 +402,7 @@ function WorkStepRow({ item, live, chat }) {
               screenshot of a page - large on a click. */}
           <ChatImages images={item.images} chat={chat} label="Screenshot" />
         </div>
-      )}
+      )}</MotionFold>
     </li>
   )
 }
@@ -454,9 +416,9 @@ function ReasoningBlock({ item, live, tokens }) {
       <TraceToggle icon={ChatDots} open={open} onToggle={() => setOpen(!open)} controls={id}>
         {label}
       </TraceToggle>
-      {open && (
+      <MotionFold open={open}>
         <div id={id}><MarkdownBody text={item.text} live={live} className={`cv-reasoning-body pv${live ? ' live' : ''}`} /></div>
-      )}
+      </MotionFold>
     </div>
   )
 }
@@ -979,9 +941,8 @@ export default function ChatView({
   const quiet = workRail(rail)
   const activity = railActivity(quiet, chat.status, { reachable })
   // A worker's first message is the brief its lead gave it.
-  const firstBrief = chat.parent
-    ? (rail.find((item) => item.kind === 'message' && item.role === 'user')?.id ?? null)
-    : null
+  const firstPrompt = rail.find((item) => item.kind === 'message' && item.role === 'user')
+  const firstBrief = chat.parent ? firstPrompt?.id ?? null : null
   const pendingDecision = rail.find((item) => item.kind === 'decision' && item.pending)
   const questions = activeQuestions(rail)
   const blockingQuestion = questions.find(({ model }) => model.blocking)
@@ -1413,6 +1374,16 @@ export default function ChatView({
     if (threadRef.current) ro.observe(threadRef.current)
     return () => ro.disconnect()
   }, [chat.id])
+
+  const launch = useRef(null)
+  useLayoutEffect(() => {
+    if (launch.current?.id !== chat.id) launch.current = dockComposer(composerBoxRef.current, chat.id)
+  }, [chat.id])
+  useLayoutEffect(() => {
+    if (!firstPrompt || !launch.current) return
+    liftPrompt(threadRef.current, launch.current)
+    launch.current = null
+  }, [firstPrompt?.id])
 
   const scrollToQuestion = () => {
     const question = Array.from(threadRef.current?.querySelectorAll('[data-live-question]') ?? [])
@@ -1856,7 +1827,9 @@ export default function ChatView({
           </span>
           {!item.pending && <span className="cv-tool-state">{item.state === 'retired' ? 'Unanswered' : `Answered: ${decisionAnswer(item)}`}</span>}
         </div>
-        <DecisionCard item={item} onAnswer={answer} chatId={chat.id} busy={busy} reachable={reachable} />
+        <MotionFold open={item.pending}>
+          <DecisionCard item={item} onAnswer={answer} chatId={chat.id} busy={busy} reachable={reachable} />
+        </MotionFold>
       </section>
     )
   }

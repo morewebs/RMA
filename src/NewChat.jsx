@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { ArrowRight, ArrowUp, CaretDown, CaretRight, Lightning, Plus, SlidersHorizontal, Star, TrashSimple, UserCircle } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
+import { rememberComposer } from './workspace-motion.js'
 import { usePrivacyMode } from './privacy.js'
 import { useHint, useModelSwitches, usePaletteSource, useShortcut } from './keyboard.jsx'
 import FolderPickerModal from './FolderPickerModal.jsx'
@@ -1343,6 +1344,7 @@ export default function NewChat({
       for (const item of sent) removeAttachment(composerKey, item.id)
       moveAttachments(composerKey, scopedComposerKey(id, composerScope))
       if (picked.rename) await renameChat(id, picked.rename)
+      rememberComposer(boxRef.current, id)
       clearSentDraft()
       onOpen(id)
     } catch (err) {

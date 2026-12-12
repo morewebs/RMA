@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowSquareOut, ArrowUp, ArrowsIn, ArrowsOut, DotsSixVertical, X } from '@phosphor-icons/react'
 import ContextMenu from './ContextMenu.jsx'
 import WorkspaceLayouts from './WorkspaceLayouts.jsx'
+import { movePanes, paneSnapshot } from './workspace-motion.js'
 import { HarnessMark } from './brand-marks.jsx'
 import { useKeyboard } from './keyboard.jsx'
 import { useEscLayer } from './esc-layer.js'
@@ -100,6 +101,28 @@ function Pane({ node, rect, focused, hidden, zoomed, showHeader, labelFor, rende
     <div className="split-body" onDragOver={over} onDragLeave={leave} onDrop={drop}>{renderPane(node)}</div>
     {menu && <ContextMenu x={menu.x} y={menu.y} items={items} compact label="Pane actions" onClose={() => setMenu(null)} />}
   </section>
+}
+
+// Read the live rectangles just before React moves the keyed panes. Divider
+// drags already paint at pointer speed and have nothing left to animate.
+class PaneMotion extends Component {
+  getSnapshotBeforeUpdate(previous) {
+    const { area, panes, zoom } = this.props
+    if (previous.resizing) return null
+    if (previous.zoom === zoom && previous.panes.length === panes.length && panes.every((pane, i) => {
+      const prev = previous.panes[i]
+      return pane.id === prev.id && pane.x === prev.x && pane.y === prev.y && pane.w === prev.w && pane.h === prev.h
+    })) return null
+    return paneSnapshot(area.current)
+  }
+
+  componentDidUpdate(previous, state, snapshot) {
+    if (snapshot) movePanes(this.props.area.current, snapshot)
+  }
+
+  render() {
+    return this.props.children
+  }
 }
 
 /** Flat keyed panes stay mounted when the layout tree changes around them. */
@@ -269,12 +292,14 @@ export default function SplitArea({ layout, setLayout, renderPane, labelFor, onD
   }
   const closePanel = useCallback(() => onCloseLayoutControl?.(), [onCloseLayoutControl])
   return <div ref={areaRef} className={`split-area${count > 1 ? ' is-split' : ''}${dragging ? ' is-dragging' : ''}`}>
+    <PaneMotion area={areaRef} panes={geometry.panes} zoom={zoomId} resizing={resizing}>
     {ordered.map(node => <Pane key={node.id} node={node} rect={zoomId === node.id ? { x: 0, y: 0, w: 1, h: 1 } : geometry.panes.find(p => p.id === node.id)}
       focused={layout.focus === node.id} hidden={Boolean(zoomId && zoomId !== node.id)} zoomed={zoomId === node.id} showHeader={count > 1}
       labelFor={labelFor} renderPane={renderPane} currentChat={currentChat} layout={layout} room={room} canSplit={canSplit && count < MAX_PANES}
       onFocus={() => setLayout(l => focusLeaf(l, node.id))} onStartDrag={startPaneDrag}
       onZoom={() => { setLayout(l => focusLeaf(l, node.id)); setZoom(z => z === node.id ? null : node.id) }}
       onClose={() => { setZoom(null); onClosePane?.(node.id) }} onSplit={split} onPopOut={onPopOut} onDropInPane={onDropInPane} onPreview={setPreview} onClearPreview={clearPreview} />)}
+    </PaneMotion>
     {!zoomId && geometry.dividers.map(d => <div key={d.id} data-divider-id={d.id} className={`split-divider split-divider--${d.dir}`}
       style={{ left: `${d.x * 100}%`, top: `${d.y * 100}%`, width: d.dir === 'row' ? 9 : `${d.w * 100}%`, height: d.dir === 'col' ? 9 : `${d.h * 100}%` }}
       role="separator" tabIndex={0} aria-label="Resize the panes" aria-orientation={d.dir === 'row' ? 'vertical' : 'horizontal'}

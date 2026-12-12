@@ -15,11 +15,19 @@
     0 16px 44px rgba(0, 0, 0, 0.44);
 }
 
-/* Fit and focus the menu immediately. A fade never moves its hit targets. */
+/* Unroll from the fitted edge. The menu's measured bounds stay fixed. */
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .nc-menu:not(.is-out) {
-    animation: ui-settle var(--motion-menu) var(--motion-out);
+    animation: menu-unroll var(--motion-view) var(--motion-land);
   }
+}
+
+.nc-menu[data-edge="bottom"] { --menu-crop: 78% 0 0 0; }
+.nc-menu[data-edge="left"] { --menu-crop: 0 80% 0 0; }
+.nc-menu[data-edge="right"] { --menu-crop: 0 0 0 80%; }
+@keyframes menu-unroll {
+  from { opacity: .3; clip-path: inset(var(--menu-crop, 0 0 78% 0) round var(--radius-panel)); }
+  to { clip-path: inset(-60px round var(--radius-panel)); }
 }
 
 .nc-menu.is-phone {

@@ -1,0 +1,172 @@
+/* Disclosure contents keep their intrinsic size while the available space
+   changes. The closing tree is inert until MotionFold releases it. */
+.motion-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+}
+.motion-fold[inert] { grid-template-rows: 0fr; pointer-events: none; }
+.motion-fold > div { min-height: 0; min-width: 0; overflow: clip; }
+
+/* Selection has a permanent resting place even when motion is disabled. */
+:is(.stg-nav-btn, .teams-choice, .sb-tool-tile, .chat-row, .sb-plugin-row, .stg-subnav-btn,
+    .op-tab, .op-pill, .tf-pill, .bt-nav-tab, .bs-tab, .bs-seg-btn, .pg-tab,
+    .am-tabs > button, .teams-sections > button, .bt-seg-btn, .skills-plugins-head button) { position: relative; }
+
+:is(.stg-nav-btn[aria-current], .teams-choice[aria-current], .sb-tool-tile[aria-current],
+    .chat-row.active, .sb-plugin-row.active)::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: calc(50% - 8px) auto auto 1px;
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--focus-ring);
+}
+
+:is(.stg-subnav-btn, .op-tab, .op-pill, .tf-pill, .bt-seg-btn, .bs-seg-btn,
+    .pg-tab, .teams-sections > button):is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"], [aria-current])::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  bottom: 0;
+  left: calc(50% - 10px);
+  width: 20px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--focus-ring);
+}
+
+/* Move the existing full-width tab rule instead of drawing a second one. */
+html :is(.am-tabs button[aria-selected="true"], .bt-nav-tab.is-on, .bs-tab.is-on, .skills-plugins-head button[aria-current]) {
+  border-bottom-color: transparent;
+}
+html :is(.am-tabs button[aria-selected="true"], .bt-nav-tab.is-on, .bs-tab.is-on, .skills-plugins-head button[aria-current])::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: auto 0 -2px;
+  height: 2px;
+  background: var(--text-accent);
+}
+
+@keyframes surface-close {
+  to { opacity: 0; scale: .982; }
+}
+@keyframes scrim-clear {
+  to { opacity: 0; }
+}
+::view-transition { pointer-events: none; }
+::view-transition-old(surface-panel), ::view-transition-old(surface-scrim) { animation: none; }
+
+@keyframes route-enter {
+  from { opacity: .4; }
+}
+@keyframes route-section {
+  from { opacity: .2; translate: var(--entry-x, 0) var(--entry-y, 12px); }
+}
+@keyframes route-column {
+  from { opacity: 0; translate: 22px 0; clip-path: inset(0 0 60% 0 round var(--radius-panel)); }
+  to { clip-path: inset(-4px round var(--radius-panel)); }
+}
+@keyframes route-thread {
+  from { opacity: .2; translate: 0 14px; }
+}
+@keyframes route-home {
+  from { opacity: .15; translate: 0 -16px; }
+}
+@keyframes drawer-unfold {
+  from { opacity: .15; clip-path: inset(0 0 88% 0 round 10px); }
+  to { clip-path: inset(-20px round 10px); }
+}
+@keyframes drawer-side {
+  from { opacity: .2; translate: 36px 0; clip-path: inset(0 0 0 45%); }
+  to { clip-path: inset(-12px); }
+}
+@keyframes drawer-sheet {
+  from { opacity: 0; translate: 0 54px; }
+}
+@keyframes chart-rise {
+  from { scale: 1 .08; }
+}
+@keyframes chart-scan {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(-6px); }
+}
+@keyframes notice-arrive {
+  from { opacity: 0; translate: 0 10px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion])::view-transition-old(surface-panel) {
+    animation: surface-close var(--motion-retract) var(--motion-land) both;
+  }
+  html:not([data-reduce-motion])::view-transition-old(surface-scrim) {
+    animation: scrim-clear var(--motion-retract) var(--motion-land) both;
+  }
+  html:not([data-reduce-motion]) {
+    .motion-fold {
+      transition: grid-template-rows var(--motion-unfold) var(--motion-land);
+    }
+    .motion-fold[inert] { transition-duration: var(--motion-retract); }
+    button:focus-visible + .motion-fold,
+    .project:has(.project-head:focus-visible) > .motion-fold,
+    .sb-chats-title:has(:focus-visible) + .motion-fold { transition: none; }
+
+    /* Keep the composer stationary between conversations. The first send
+       already has its own trajectory and owns the thread until it lands. */
+    .workspace-pane-view > .chatview .cv-scroll {
+      animation: route-thread var(--motion-unfold) var(--motion-land);
+    }
+    .workspace-pane-view > .newchat:not(.is-phone) .nc-greeting {
+      animation: route-home var(--motion-unfold) var(--motion-land);
+    }
+    .workspace-pane-view > .newchat:not(.is-phone) .nc-under {
+      animation: route-section var(--motion-unfold) var(--motion-land);
+    }
+
+    /* The board builds across stages. A card can cross columns without
+       being trapped in a column's stacking context once the entrance ends. */
+    .bd-col { animation: route-column var(--motion-travel) var(--motion-land) backwards; }
+    .bd-col:nth-child(2) { animation-delay: var(--motion-step); }
+    .bd-col:nth-child(3) { animation-delay: calc(2 * var(--motion-step)); }
+    .bd-col:nth-child(4) { animation-delay: calc(3 * var(--motion-step)); }
+
+    /* Collections open around their own axis: the day spine on Feed,
+       the directory on Machines, the tab rail in the catalog. */
+    :is(.tf-day, .tf-empty, .machines-directory, .account-cloud, .account-link, .account-devices,
+        .teams-layout, .teams-empty, .teams-action, .teams-apps-empty, .teams-invitations, .bt-home,
+        .bt-list-wrap, .bt-gallery, .bt-groups-panel, .bs-section, .bs-question, .am-panel:not([hidden]),
+        .pg-stage:not([hidden]), .op-list, .op-empty-box, .skill-empty, .teams-detail,
+        .stg-results-view, .ob-stage:not([data-step="welcome"])) {
+      animation: route-section var(--motion-unfold) var(--motion-land) backwards;
+    }
+    :is(.tf-day, .machines-directory, .teams-detail, .bt-home, .pg-stage, .ob-stage) {
+      --entry-x: 18px;
+      --entry-y: 0px;
+    }
+    :is(.tf-day, .account-link):nth-of-type(2) { animation-delay: var(--motion-step); }
+    :is(.tf-day, .account-devices):nth-of-type(n+3) { animation-delay: calc(2 * var(--motion-step)); }
+    .mx-bar:not(.mx-bar--zero) {
+      transform-origin: center bottom;
+      animation: chart-rise var(--motion-travel) var(--motion-land) backwards;
+    }
+    .mx-band { animation: chart-scan var(--motion-travel) var(--motion-land) var(--motion-step) backwards; }
+    :is(.am-review, .bs-palette, .op-card, .bt-group-form, .bt-guard-drawer, .bt-history-drawer,
+        .bs-chief-drawer, .chg-editor, .chg-diff, .pg-detail-technical[open] > :not(summary),
+        .teams-confirm, .mobile-row-confirm, .kb-stop, .bw-strip) {
+      animation: drawer-unfold var(--motion-unfold) var(--motion-land);
+    }
+    :is(.sc-drawer, .bs-art-drawer, .bw-pane, .bt-guard-panel) {
+      animation: drawer-side var(--motion-travel) var(--motion-land);
+    }
+    :is(.bp-sheet, .nc-menu.ca-add-menu.is-phone:not(.is-out)) {
+      animation: drawer-sheet var(--motion-unfold) var(--motion-land);
+    }
+    :is(.workspace-notice, .bs-toast, .plg-toast, .kb-copied, .bt-notice, .am-alert,
+        .mobile-inline-status, .bt-alert, .pg-warn-block, .tf-notice, .op-notice) {
+      animation: notice-arrive var(--motion-dialog) var(--motion-land);
+    }
+  }
+}

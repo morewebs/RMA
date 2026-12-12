@@ -442,7 +442,7 @@
   color: var(--text-2);
 }
 
-.dv-host input {
+.dv-host > input {
   height: 34px;
   padding: 0 10px;
   border: 1px solid var(--line);
@@ -454,7 +454,7 @@
   font-weight: 500;
 }
 
-.dv-host input:focus {
+.dv-host > input:focus {
   outline: none;
   border-color: rgba(255, 255, 255, 0.2);
 }

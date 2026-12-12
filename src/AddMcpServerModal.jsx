@@ -23,7 +23,7 @@ function Choice({ label, options, value, change }) {
     <button type="button" className="dv-select" aria-label={`${label}: ${options[value]}`} {...menus.trigger(label)}>
       {options[value]} <CaretDown size={14} />
     </button>
-    {menus.isOpen(label) && <PickerMenu label={label} groups={null} selectedId={value}
+    {menus.isOpen(label) && <PickerMenu label={label} searchPlaceholder="Search options" groups={null} selectedId={value}
       items={Object.entries(options).map(([id, name]) => ({ id, name }))}
       onChoose={change} {...menus.menu} />}
   </div>

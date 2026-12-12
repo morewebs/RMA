@@ -122,8 +122,36 @@
 .bs-notify i { background: #545454; border-radius: 12px; padding: 2px; flex: 0 0 32px; }
 .bs-notify i::before { display: block; content: ''; width: 15px; height: 15px; border-radius: 100%; background: white; }
 .bs-notify[aria-checked=true] i { background: #1685fc; }
-.bs-notify[aria-checked=true] i::before { margin-left: auto; }
-.bot-setup[data-panel="closed"] .bs-settings { display: none; }
+.bs-notify[aria-checked=true] i::before { translate: 13px 0; }
+
+/* The inspector travels at full width. Its track yields space to the
+   conversation without squeezing the form or moving the input vertically. */
+@container bots (width > 640px) {
+  .bt-setup-page > .bot-setup {
+    --inspector: clamp(232px, 23cqi, 288px);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--inspector);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .bt-setup-page > .bot-setup[data-panel="closed"] { grid-template-columns: minmax(0, 1fr) 0px; }
+  .bs-settings { width: var(--inspector); }
+}
+@keyframes bot-answer {
+  from { opacity: .4; translate: -20px 12px; border-bottom-right-radius: 16px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) {
+    .bt-setup-page > .bot-setup { transition: grid-template-columns var(--motion-travel) var(--motion-land); }
+    .bs-notify i::before { transition: translate var(--motion-menu) var(--motion-land); }
+    .bs-answer { animation: bot-answer var(--motion-unfold) var(--motion-land); }
+    .bs-confirm { animation: drawer-unfold var(--motion-unfold) var(--motion-land); }
+    .bs-answer + .bs-question { animation-delay: var(--motion-step); }
+    @container bots (max-width: 640px) {
+      .bot-setup[data-panel="settings"] .bs-settings { animation: drawer-side var(--motion-unfold) var(--motion-land); }
+      .bot-setup[data-panel="closed"] .bs-chat { --entry-x: -24px; --entry-y: 0px; animation: route-section var(--motion-unfold) var(--motion-land); }
+    }
+  }
+}
 @container bots (max-width: 640px) {
   .bs-settings { display: none; }
   .bot-setup[data-panel="settings"] .bs-settings { display: flex; flex: 1; }

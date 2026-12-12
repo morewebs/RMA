@@ -126,7 +126,7 @@ html[data-reduce-motion] .kb-sheet {
   color: var(--text-accent);
 }
 
-.kb-scope[aria-pressed='true']::after {
+.kb-scope[aria-pressed='true']::before {
   position: absolute;
   inset: auto 10px 0;
   height: 2px;

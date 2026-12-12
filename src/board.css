@@ -19,8 +19,13 @@
   padding-block: 36px 48px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  --board-gap: 22px;
+  gap: var(--board-gap);
 }
+
+/* Include the gap below the editor in the fold, even on reversal. */
+.bd-workspace > .motion-fold { margin-bottom: calc(-1 * var(--board-gap)); }
+.bd-editor { margin-bottom: var(--board-gap); }
 
 .bd-head {
   display: flex;
@@ -369,6 +374,7 @@
 }
 
 .bd-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   border-radius: 8px;
@@ -643,9 +649,6 @@
       color var(--motion-menu) var(--motion-out);
   }
 
-  html:not([data-reduce-motion]) .bd-editor {
-    animation: ui-settle var(--motion-view) var(--motion-out);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

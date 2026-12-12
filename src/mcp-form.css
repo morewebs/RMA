@@ -27,7 +27,7 @@
 .mcp-form .dv-host { min-width: 0; margin: 0; }
 .mcp-form .dv-host + .mcp-fields, .mcp-form details .mcp-fields { margin-top: 14px; }
 .mcp-form .dv-select { width: 100%; font-weight: 500; }
-.mcp-form input:not([type=checkbox],[type=radio]), .mcp-form .dv-select {
+.mcp-form :is(.dv-host, .mcp-pair) > input, .mcp-form .dv-select {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
@@ -37,7 +37,9 @@
   color: var(--text-1);
   font-size: 13px;
 }
-.mcp-form :is(input, button, summary):focus-visible { outline: 2px solid var(--text-2); outline-offset: 1px; }
+.mcp-form :is(input, button, summary):not(.nc-search input):focus-visible { outline: 2px solid var(--text-2); outline-offset: 1px; }
+.mcp-form .nc-search:focus-within { border-color: var(--line-control); }
+.mcp-fields .nc-menu .nc-items { scrollbar-gutter: auto; padding-inline-end: 0; }
 .mcp-types {
   display: grid;
   grid-template-columns: 1.5fr 1fr 1fr;

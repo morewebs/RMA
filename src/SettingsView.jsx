@@ -971,7 +971,7 @@ export default function SettingsView({
         />
       </aside>
       <div className="panel stg-panel" ref={panelRef} tabIndex={-1} role="region" aria-label="Settings content" hidden={directoryOpen}>
-        <div className="stg-content">
+        <div className="stg-content" data-browsing={categoryOpen || undefined}>
           {!query && (
             <SettingsCategoryHeader
               compact={compact}

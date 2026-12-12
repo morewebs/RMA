@@ -1,6 +1,8 @@
 import SearchResetButton from './SearchResetButton.jsx'
+import MotionFold from './MotionFold.jsx'
+import { followSelection, rowPositions, settleRows } from './surface-motion.js'
 import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Archive,
   DotsThree,
@@ -242,11 +244,22 @@ export default function Sidebar({
   const [query, setQuery] = useState('')
   const [projectFilter, setProjectFilter] = useState(null)
   const [projectPreferences, setProjectPreferences] = useState(loadProjectPreferences)
-  const arrangeProjects = (change) => setProjectPreferences(current => {
-    const next = typeof change === 'function' ? change(current) : change
-    storeProjectPreferences(next)
-    return next
+  const listRef = useRef(null)
+  const priorRows = useRef(null)
+  const rememberRows = (kind) => { priorRows.current = rowPositions(listRef.current, kind) }
+  useLayoutEffect(() => {
+    if (!priorRows.current) return
+    settleRows(listRef.current, priorRows.current)
+    priorRows.current = null
   })
+  const arrangeProjects = (change) => {
+    rememberRows('project')
+    setProjectPreferences(current => {
+      const next = typeof change === 'function' ? change(current) : change
+      storeProjectPreferences(next)
+      return next
+    })
+  }
   const [searchFocused, setSearchFocused] = useState(false)
   const navigationHighlight = searchFocused ? null : active
   // The project menu can still filter its own chats without changing the
@@ -934,6 +947,7 @@ export default function Sidebar({
   const pinChat = (row) => {
     const unpin = pins.includes(row.id)
     const project = folders.get(projectWorkspace(row))
+    rememberRows('chat')
     setPins((current) => togglePin(current, row.id))
     setRevealedChat(unpin ? row.id : null)
     if (unpin && !waitingIds.has(row.id)) {
@@ -951,6 +965,7 @@ export default function Sidebar({
     const list = view.lists.get(target.group)
     if (!intent || !list || (target.id && view.groupsByChat.get(target.id) !== target.group)) return
     if (intent === 'pin') {
+      rememberRows('chat')
       setPins((current) => placePin(current, id, target.id, target.side))
       setRevealedChat(null)
       if (source.group !== PINNED) setCopyNote('Chat pinned.')
@@ -959,6 +974,7 @@ export default function Sidebar({
       const previous = view.chatOrders[key] ?? []
       const next = reorderChatRows(previous, list.items, id, target.id, target.side)
       if (next === previous) return
+      rememberRows('chat')
       setChatOrders((current) => ({ ...current, [key]: next }))
       setRevealedChat(id)
     }
@@ -977,6 +993,7 @@ export default function Sidebar({
   const restoreChatOrder = (group, id) => {
     const view = arrangement.current
     if (view.searching || view.groupsByChat.get(id) !== group) return
+    rememberRows('chat')
     setChatOrders((current) => {
       const next = { ...current }
       delete next[`${view.mode}:${group}`]
@@ -1544,7 +1561,7 @@ export default function Sidebar({
           </button>
         )}
         {!inlineSearch ? (
-          <button type="button" className="side-tile sb-search-launch" onClick={() => onOpenSearch(projects)}
+          <button type="button" className="side-tile sb-search-launch" onClick={e => onOpenSearch(projects, e.detail > 0)}
             aria-label="Search everything" aria-haspopup="dialog"
             title={paletteKey ? `Search everything (${paletteKey})` : 'Search everything'}>
             <MagnifyingGlass size={16} weight="bold" aria-hidden="true" />
@@ -1619,7 +1636,7 @@ export default function Sidebar({
       <div className="attention-a11y" role="status">
         {needs.count > 0 ? `${needs.count} ${needs.count === 1 ? 'chat needs' : 'chats need'} your attention` : ''}
       </div>
-      <nav className="sb-list" aria-label="Workspace, projects and chats">
+      <nav className="sb-list" aria-label="Workspace, projects and chats" ref={listRef} onClickCapture={followSelection}>
         {!teamsActive && (
           <SidebarTools active={navigationHighlight} onSelect={onSelect}
             tools={tools} onBrowser={onBrowser} browserOpen={browserOpen} paired={paired}>
@@ -1649,6 +1666,7 @@ export default function Sidebar({
                 key={item.key}
                 type="button"
                 className={`sb-plugin-row${item.key === active ? ' active' : ''}`}
+                aria-current={item.key === active ? 'page' : undefined}
                 title={`${item.title} (${item.pluginName} plugin)`}
                 onClick={() => {
                   pluginHost.noteOpened(item.key, contextProject)
@@ -1884,7 +1902,7 @@ export default function Sidebar({
                   </button>
                 </>
               )}
-              {!isCollapsed && (
+              <MotionFold open={!isCollapsed}>{!isCollapsed && (
                 <div className="project-chat-list" data-project-reveal={!searching && revealedProject === project.id ? '' : undefined}>
                   {items.length === 0 && (
                     canShowChatSkeleton && !folderIsGone && !query.trim() && !waitingCount && !pinnedCount ? (
@@ -1903,7 +1921,7 @@ export default function Sidebar({
                   {plan.shown.map((row) => chatRow(row, projectGroup(project.id)))}
                   {plan.next > 0 && moreLine(project.id, plan)}
                 </div>
-              )}
+              )}</MotionFold>
             </section>
             </Fragment>
           )
@@ -1937,7 +1955,7 @@ export default function Sidebar({
             <Plus size={20} weight="bold" />
           </button>
         </div>
-        <div id={chatsListId} hidden={!chatsExpanded}>
+        <MotionFold id={chatsListId} open={chatsExpanded}>
           {chatsExpanded && <>
             {/* Only while there are chats to be outside a project: with every
                 project at zero, the projects say it and this line would be a
@@ -1985,7 +2003,7 @@ export default function Sidebar({
               )
             )}
           </>}
-        </div>
+        </MotionFold>
         {searching && grouped.projects.length === 0 && visible.length === 0 && (teamsActive || sessionsAnswered) && (
           <p className="sb-empty">{query.trim() ? `No projects or chats match “${query.trim()}”.` : 'No chats in this project yet.'}</p>
         )}

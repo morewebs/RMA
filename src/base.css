@@ -7,6 +7,8 @@
   of them needs before any view draws, so it lives here rather than in the
   sidebar's own sheet, which the web entry never renders.
 */
+@import './surface-motion.css';
+
 :root {
   color-scheme: dark;
   --surface-canvas: #17181b;
@@ -62,6 +64,11 @@
   --motion-view: 180ms;
   --motion-dialog: 200ms;
   --motion-out: cubic-bezier(0.2, 0.65, 0.3, 1);
+  --motion-unfold: 245ms;
+  --motion-retract: 185ms;
+  --motion-travel: 290ms;
+  --motion-step: 40ms;
+  --motion-land: cubic-bezier(.22, .72, .18, 1);
   --font-sans: 'Inter', -apple-system, 'Segoe UI', system-ui, sans-serif;
   /* The sheets already read var(--font-mono, 'Geist Mono', ...) and fell back
      to the stack below; naming it here makes the fallback unreachable and the

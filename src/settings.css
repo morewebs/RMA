@@ -208,10 +208,18 @@
   margin-bottom: 20px;
 }
 
-/* Give a category change a cue without moving or fading its controls. */
+/* Let the window open as a single surface. Only subsequent category
+   changes reveal a new sheet under the stationary navigation. */
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .stg-section:not([hidden]) .stg-title {
-    animation: stg-title-in 120ms var(--motion-out);
+    animation: var(--category-title, none) var(--motion-view) var(--motion-land);
+  }
+  html:not([data-reduce-motion]) .stg-content[data-browsing] {
+    --category-title: stg-title-in;
+  }
+  html:not([data-reduce-motion]) .stg-content[data-browsing] .stg-section:not([hidden]) > :not(.stg-head, [hidden]) {
+    --entry-y: 7px;
+    animation: route-section var(--motion-unfold) var(--motion-land);
   }
 }
 

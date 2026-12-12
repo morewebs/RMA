@@ -38,6 +38,7 @@ import {
 } from './issues.js'
 import { useConsole } from './state/console.jsx'
 import './overhaul-panels.css'
+import MotionFold from './MotionFold.jsx'
 
 async function deliverPrompt(prompt, handler, meta) {
   if (typeof handler === 'function') {
@@ -545,7 +546,7 @@ export default function IssuesView({
                     </div>
                   </div>
 
-                  {expanded && (
+                  <MotionFold open={expanded}>{expanded && (
                     <div className="op-row-detail">
                       {prLoadingId === pr.id ? (
                         <p className="op-hint">Loading checks and review comments...</p>
@@ -611,7 +612,7 @@ export default function IssuesView({
                         </div>
                       )}
                     </div>
-                  )}
+                  )}</MotionFold>
                 </li>
               )
             })}

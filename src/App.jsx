@@ -958,7 +958,7 @@ function Shell() {
   useEffect(() => {
     if (searchTarget && searchTarget.view !== view) setSearchTarget(null)
   }, [searchTarget, view])
-  const openSearch = (catalog = null) => setPalette({ catalog })
+  const openSearch = (catalog = null, fromRail = false) => setPalette({ catalog, fromRail })
   const mobileSearchApi = useMemo(
     () => (isMobile && activeMobileMachine ? apiFor(activeMobileMachine) : api),
     [api, apiFor, activeMobileMachine],
@@ -1767,6 +1767,7 @@ function Shell() {
 
   const searchDialog = palette && workspaceReady && (
     <CommandPalette
+      fromRail={palette.fromRail}
       recentChatIds={recentChatIds}
       onClose={() => setPalette(null)}
       onOpenChat={openSearchChat}

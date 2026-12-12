@@ -12,7 +12,8 @@
 // well, because an older WebView without the attribute must not leave a
 // keyboard user able to walk out of a dialog.
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { openSurface } from './surface-motion.js'
 import { useEscLayer } from './esc-layer.js'
 
 // What a dialog can focus, in tab order. Spelled out rather than pulled from
@@ -154,6 +155,12 @@ export function useDialog(panelRef, onClose, { esc = true, open = true } = {}) {
     opener.current = captureOpener(typeof document === 'undefined' ? null : document.activeElement)
   }
   wasOpen.current = open
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const entrance = openSurface(panelRef.current, opener.current?.node)
+    return () => entrance?.cancel()
+  }, [open, panelRef])
 
   useEffect(() => {
     if (!open) return undefined

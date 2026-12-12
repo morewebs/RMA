@@ -40,6 +40,7 @@ import { usePlugins } from './plugins-host.jsx'
 import './devices.css'
 import './panels.css'
 import './plugins.css'
+import MotionFold from './MotionFold.jsx'
 
 const TABS = [
   { id: 'discover', label: 'Discover' },
@@ -487,7 +488,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                   its next use, after a short pause.
                 </div>
               )}
-              {open && (
+              <MotionFold open={open}>{open && (
                 <div className="pg-installed-detail">
                   <div className="pg-facts">
                     <span className="pg-chip">{RUNTIME_LABEL[p.runtime] ?? p.runtime}</span>
@@ -548,7 +549,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                     </div>
                   )}
                 </div>
-              )}
+              )}</MotionFold>
             </div>
           )
         })}
