@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { X } from '@phosphor-icons/react'
+import { CaretLeft, X } from '@phosphor-icons/react'
 import { isMobile } from './platform.js'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
@@ -28,11 +28,18 @@ export default function ViewPopup({ label, onClose, children, bare = false }) {
       }}
     >
       <div className="vp-window" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label}>
-        {!bare && (
+        {!bare && (isMobile ? (
+          <header className="vp-phone-head">
+            <button type="button" className="vp-close vp-phone-back" onClick={onClose} title="Close" aria-label="Close">
+              <CaretLeft size={20} weight="bold" aria-hidden="true" />
+            </button>
+            <span className="vp-phone-title">{label}</span>
+          </header>
+        ) : (
           <button type="button" className="vp-close" onClick={onClose} title="Close" aria-label="Close">
             <X size={14} weight="bold" />
           </button>
-        )}
+        ))}
         <div className="vp-body">{children}</div>
       </div>
     </div>

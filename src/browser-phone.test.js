@@ -223,6 +223,8 @@ test('BrowserPhone uses the store, bookmarks, history, prefs and permission rule
   // 546c420: each step of showing a page goes only while it is still the page wanted.
   assert.match(view, /const latest = \(\) => shownNative\.current === wanted/)
   assert.match(view, /if \(latest\(\)\) await call\('browser_show'/)
+  // Always offers a direct exit back to RMA in the top toolbar when hosted inside the app.
+  assert.match(view, /aria-label="Close browser"[^>]*onClick=\{onClose\}/)
 })
 
 test('the store runs on the phone and hears what only the phone says', () => {

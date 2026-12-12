@@ -217,33 +217,17 @@
     visibility 0s 0.22s;
 }
 
-/* Keep the roster and tool finder on one row so chats stay near the top. */
-.sb-tools-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px;
-  margin-top: 6px;
+.sb-tools {
+  margin-bottom: var(--space-2);
 }
 
 .sb-tool-tile {
-  height: var(--control-standard);
-  padding: 0 var(--space-2);
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--text-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sb-tool-tile:hover,
-.sb-tool-tile.on {
   color: var(--text-1);
+  height: var(--sb-list-row-height, var(--sb-row-height));
 }
 
-/* Keep the gap inside the reveal so it closes with the Machines row. */
-.sb-machines .side-tile {
-  margin-block-end: 6px;
+.sb-tools:has(> .machines-reveal.closed:only-child) {
+  margin-bottom: 0;
 }
 
 .side-tile:hover {
@@ -1143,6 +1127,7 @@ of the list rather than as a banner that arrived from somewhere else. */
    menu slides the bar and the page right together, which is what uncovers
    it. A tap on the shifted page closes it. */
 .app-frame.is-mobile {
+  --mobile-drawer-width: min(320px, 84vw);
   display: block;
   position: relative;
   flex: 1;
@@ -1175,8 +1160,8 @@ of the list rather than as a banner that arrived from somewhere else. */
 }
 
 .app-frame.is-mobile.drawer-open .app-sheet {
-  transform: var(--drawer-transform, translate3d(264px, 0, 0));
-  box-shadow: -16px 0 32px rgba(0, 0, 0, 0.4);
+  transform: var(--drawer-transform, translate3d(var(--mobile-drawer-width), 0, 0));
+  box-shadow: -16px 0 36px rgba(0, 0, 0, 0.52);
 }
 
 /* The sheet slides across a sidebar that stays put: while it moves, it is
@@ -1196,7 +1181,7 @@ of the list rather than as a banner that arrived from somewhere else. */
   bottom: 0;
   left: 0;
   z-index: 1;
-  width: 264px;
+  width: var(--mobile-drawer-width);
   margin: 0;
   border-right: 0;
   box-shadow: none;
@@ -1242,7 +1227,7 @@ of the list rather than as a banner that arrived from somewhere else. */
   position: absolute;
   inset: 0;
   z-index: 40;
-  background: rgba(0, 0, 0, 0.22);
+  background: rgba(5, 7, 12, 0.56);
 }
 
 /* The shell keeps this layout in sync with the sidebar state. A transient
@@ -1558,8 +1543,19 @@ of the list rather than as a banner that arrived from somewhere else. */
 
 /* Phone touch sizes are independent of desktop list spacing. */
 .app-frame.is-mobile .sidebar {
-  --sb-row-height: 48px;
+  --sb-row-height: 46px;
   --sb-row-radius: 12px;
+  --sb-action-size: 40px;
+  --sb-action-icon-size: 20px;
+}
+
+.app-frame.is-mobile .sb-list {
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+
+.app-frame.is-mobile .sb-list::-webkit-scrollbar {
+  display: none;
 }
 
 .app-frame.is-mobile .mode-switch button {
@@ -1574,21 +1570,36 @@ of the list rather than as a banner that arrived from somewhere else. */
 
 .app-frame.is-mobile .side-tile {
   padding-inline: 12px;
-  font-size: 16px;
+  font-size: 15.5px;
 }
 
-.app-frame.is-mobile .side-tile svg,
+.app-frame.is-mobile .sb-tool-tile {
+  height: 44px;
+  padding-inline: 12px;
+  font-size: 14.5px;
+}
+
+.app-frame.is-mobile .sb-tool-tile svg {
+  width: 20px;
+  height: 20px;
+}
+
+.app-frame.is-mobile .sb-search-launch kbd {
+  display: none;
+}
+
+.app-frame.is-mobile .side-tile:not(.sb-tool-tile) svg,
 .app-frame.is-mobile .search-icon {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
 }
 
 .app-frame.is-mobile .section-title {
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .app-frame.is-mobile .project-head {
-  font-size: 16px;
+  font-size: 15px;
 }
 
 .app-frame.is-mobile .chat-row {
@@ -1601,7 +1612,14 @@ html[data-density='compact'] .app-frame.is-mobile .chat-row {
 }
 
 .app-frame.is-mobile .chat-title {
-  font-size: 16px;
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.app-frame.is-mobile .chat-device {
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .app-frame.is-mobile .sb-foot {
@@ -1643,5 +1661,3 @@ html[data-density='compact'] .app-frame.is-mobile .chat-row {
   line-height: 1.45;
   color: var(--text-3);
 }
-
-.sb-tool-tile[aria-haspopup='menu']:not(.on):not(:hover) { color: var(--text-3); }

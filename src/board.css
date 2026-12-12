@@ -701,8 +701,17 @@ html[data-reduce-motion] .bd-editor {
   }
 
   .bd-btn,
-  .bd-icon-btn,
   .bd-mini-btn {
-    min-height: 36px;
+    min-height: 40px;
+  }
+
+  .bd-icon-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .bd-search input {
+    min-height: 40px;
+    font-size: 16px;
   }
 }

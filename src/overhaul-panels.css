@@ -939,9 +939,19 @@ html[data-reduce-motion] .op-quota-fill {
     min-height: 40px;
   }
 
+  .op-disclosure {
+    min-height: 44px;
+  }
+
   .op-icon-btn {
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
+  }
+
+  .op-search input,
+  .op-field :is(input, textarea) {
+    min-height: 40px;
+    font-size: 16px;
   }
 }
 

@@ -1,7 +1,4 @@
-// Bot configuration modal in the shared `dv-modal` family with progressive
-// disclosure: essential fields upfront (Name, App, Model, Approval policy,
-// Instructions), with advanced metadata, schedules, memory history, connectors,
-// fail-closed access rules, and secret-stripping import cleanly tucked away.
+// New bots start with a name and instructions. Existing bots open the full editor.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -103,6 +100,7 @@ export default function BotEditorModal({
   initialTab = 'soul',
   isNew = false,
   templateName = null,
+  startAdvanced = false,
   onBrowseTemplates = null,
   existingIds = [],
   allBots = [],
@@ -134,6 +132,11 @@ export default function BotEditorModal({
   const [draft, setDraft] = useState(() => (initialBot ? cloneBundle(initialBot) : null))
   const [originalMemory, setOriginalMemory] = useState(() => initialBot?.memory_md ?? '')
   const [facePickerOpen, setFacePickerOpen] = useState(false)
+  const [optionsOpen, setOptionsOpen] = useState(false)
+  const optionsRef = useRef(null)
+  useEffect(() => {
+    if (optionsOpen) optionsRef.current?.scrollIntoView({ block: 'start' })
+  }, [optionsOpen])
   const [customIdentity, setCustomIdentity] = useState(false)
   const [picker, setPicker] = useState(null)
   const [error, setError] = useState(null)
@@ -170,6 +173,7 @@ export default function BotEditorModal({
     setDraft(cloneBundle(initialBot))
     setOriginalMemory(initialBot.memory_md ?? '')
     setCustomIdentity(false)
+    setOptionsOpen(startAdvanced)
     setFacePickerOpen(false)
     setTab(initialTab || 'soul')
     setPicker(null)
@@ -186,7 +190,7 @@ export default function BotEditorModal({
     setVaultInput('')
     setVaultBusy(false)
     setVaultFeedback({})
-  }, [open, initialBot, initialTab])
+  }, [open, initialBot, initialTab, startAdvanced])
 
   useEffect(() => {
     if (!open || !onListSecretRefs) return
@@ -259,7 +263,7 @@ export default function BotEditorModal({
 
   const creating = isNew && initialTab !== 'import'
   const fromTemplate = creating && Boolean(templateName)
-  const mayBrowseTemplates = creating && !fromTemplate && onBrowseTemplates &&
+  const mayBrowseTemplates = creating && !fromTemplate && !initialBot.config.name && onBrowseTemplates &&
     JSON.stringify(draft) === JSON.stringify(initialBot)
   const chosenFace = botFace(draft.config.id, draft.config.avatar)
   const draftAppName = harnessLabel(draft.config.harness_id, harnesses) || draft.config.harness_id
@@ -734,7 +738,7 @@ export default function BotEditorModal({
                   <span>Bot name</span>
                   <input type="text" value={draft.config.name}
                     onChange={(e) => handleNameChange(e.target.value)}
-                    placeholder="e.g. Release notes" data-dialog-initial={creating ? true : undefined} />
+                    placeholder="e.g. Writing helper" data-dialog-initial={creating ? true : undefined} />
                 </label>
               </div>
               {facePickerOpen && (
@@ -752,13 +756,22 @@ export default function BotEditorModal({
                 <span>{creating ? 'What should it do?' : 'Instructions (SOUL.md)'}</span>
                 <textarea className="bt-md-editor" rows={creating ? 4 : 8} value={draft.soul_md}
                   onChange={(e) => setDraft({ ...draft, soul_md: e.target.value })}
-                  placeholder="Draft release notes from merged PRs. Ask me before publishing."
-                  spellCheck={false} />
-                {fromTemplate && <small className="bt-field-note">Starts with the “{templateName}” brief. Edit it however you like.</small>}
+                  placeholder="Help me write short, friendly replies to messages I paste here."
+                  spellCheck={creating} />
+                {fromTemplate && <small className="bt-field-note">You can edit these instructions from {templateName}.</small>}
               </label>
 
+              {creating && (
+                <button type="button" className="bt-options-toggle" ref={optionsRef}
+                  aria-expanded={optionsOpen} onClick={() => setOptionsOpen(!optionsOpen)}>
+                  <span>More options</span>
+                  <small>{isRemoteBackend ? 'Remote bot' : draftAppName} · {permissionModeLabel(draft.config.permission_mode)}</small>
+                  <CaretDown size={14} aria-hidden="true" />
+                </button>
+              )}
+              <div className="bt-form-stack" hidden={creating && !optionsOpen}>
               <div className="bt-field">
-                <span>Backend / Engine</span>
+                <span>How this bot runs</span>
                 <div className="bt-seg" role="radiogroup" aria-label="Backend engine">
                   <button
                     type="button"
@@ -998,13 +1011,9 @@ export default function BotEditorModal({
               )}
 
               <section className="bt-subcard bt-delegation-card" aria-label="Delegation and isolation">
-                <div className="bt-field">
-                  <span>Who this Bot can ask (Delegation)</span>
-                  {delegatableBots.length === 0 ? (
-                    <span className="bt-field-note">
-                      Create another active bot to let this bot delegate tasks with @mentions.
-                    </span>
-                  ) : (
+                {delegatableBots.length > 0 && (
+                  <div className="bt-field">
+                    <span>Who this Bot can ask for help</span>
                     <div className="bt-group-checks" role="group" aria-label="Delegation targets">
                       {delegatableBots.map((candidate) => {
                         const targetId = candidate.config.id
@@ -1022,8 +1031,8 @@ export default function BotEditorModal({
                         )
                       })}
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
 
                 <label className="bt-inline-toggle bt-isolated-toggle">
                   <Toggle
@@ -1058,7 +1067,7 @@ export default function BotEditorModal({
               </details>
 
               <details className="bt-advanced">
-                <summary><CaretDown size={14} aria-hidden="true" /> Advanced settings</summary>
+                <summary><CaretDown size={14} aria-hidden="true" /> Handle, folder and initials</summary>
                 <div className="bt-form-stack">
                   <div className="bt-form-grid">
                     <label className="bt-field">
@@ -1104,6 +1113,7 @@ export default function BotEditorModal({
                   </div>
                 </div>
               </details>
+              </div>
             </div>
           )}
 

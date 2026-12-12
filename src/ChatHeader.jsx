@@ -119,11 +119,13 @@ export default function ChatHeader({
         ))}
       </div>
       <div className="ch-actions">
-        <button type="button" className="ch-action ch-more" aria-label="Refresh chat"
-          title={refreshing ? 'Refreshing chat…' : 'Refresh chat'}
-          aria-busy={refreshing} aria-disabled={!canRefresh || refreshing} onClick={onRefresh}>
-          <ArrowClockwise size={16} aria-hidden="true" />
-        </button>
+        {!isMobile && (
+          <button type="button" className="ch-action ch-more" aria-label="Refresh chat"
+            title={refreshing ? 'Refreshing chat…' : 'Refresh chat'}
+            aria-busy={refreshing} aria-disabled={!canRefresh || refreshing} onClick={onRefresh}>
+            <ArrowClockwise size={16} aria-hidden="true" />
+          </button>
+        )}
         {onPopOut && (
           <button
             type="button"
@@ -147,7 +149,7 @@ export default function ChatHeader({
             <ChatCircleText size={16} aria-hidden="true" />
           </button>
         )}
-        {onRevert && (
+        {!isMobile && onRevert && (
           <button
             type="button"
             className="ch-action ch-more"
@@ -167,15 +169,31 @@ export default function ChatHeader({
       {noticeRows}
       {anchor && (
         <ContextMenu anchor={anchor} label="Chat actions" compact={!isMobile} onClose={() => setAnchor(null)}
-          items={menuItems(rights, {
-            copyable: canCopyChat(chat),
-            cleanCopyable: canCopyChat(chat, { conversationOnly: true }),
-            accountDisconnected,
-          }).map((item) => {
-            if (item.divider) return item
-            const Icon = MENU_ICONS[item.id]
-            return { ...item, icon: <Icon size={14} aria-hidden="true" />, onSelect: actions[item.id] }
-          })}
+          items={[
+            ...(isMobile ? [
+              ...(onRefresh ? [{
+                label: refreshing ? 'Refreshing chat…' : 'Refresh chat',
+                icon: <ArrowClockwise size={16} aria-hidden="true" />,
+                disabled: !canRefresh || refreshing,
+                onSelect: onRefresh,
+              }] : []),
+              ...(onRevert ? [{
+                label: 'Revert turn',
+                icon: <ArrowUUpLeft size={16} aria-hidden="true" />,
+                onSelect: onRevert,
+              }] : []),
+              ...(onRefresh || onRevert ? [{ divider: true }] : []),
+            ] : []),
+            ...menuItems(rights, {
+              copyable: canCopyChat(chat),
+              cleanCopyable: canCopyChat(chat, { conversationOnly: true }),
+              accountDisconnected,
+            }).map((item) => {
+              if (item.divider) return item
+              const Icon = MENU_ICONS[item.id]
+              return { ...item, icon: <Icon size={14} aria-hidden="true" />, onSelect: actions[item.id] }
+            }),
+          ]}
         />
       )}
     </header>

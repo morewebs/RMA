@@ -9,16 +9,9 @@ import {
   filterTemplates,
 } from './bots.js'
 
-const STARTER_BRIEFS = {
-  'pr-reviewer': 'Find regressions and missing tests before you merge.',
-  'ci-flake-investigator': 'Tell a flaky check from a real failure.',
-  'morning-repo-digest': 'Catch up on merges, blockers, and broken checks.',
-}
-
 export default function BotTemplateGallery({
   templates = STARTER_TEMPLATES,
   onUseTemplate,
-  compact = false,
 }) {
   const [category, setCategory] = useState('all')
   const [query, setQuery] = useState('')
@@ -27,7 +20,6 @@ export default function BotTemplateGallery({
 
   return (
     <section className="bt-gallery" aria-label="Bot starter templates">
-      {!compact && (
         <div className="bt-gallery-bar">
           <label className="bt-search">
             <MagnifyingGlass size={16} aria-hidden="true" />
@@ -47,14 +39,13 @@ export default function BotTemplateGallery({
             ))}
           </div>
         </div>
-      )}
       {visible.length === 0 ? (
         <div className="bt-empty-line-row">
           <p className="bt-empty-line">No templates match that filter.</p>
           <button type="button" className="bt-btn bt-btn--sm" onClick={clear}>Clear filter</button>
         </div>
       ) : (
-        <ul className={`bt-template-list${compact ? ' is-compact' : ''}`}>
+        <ul className="bt-template-list">
           {visible.map((template) => {
             const connectors = (template.recommended_connectors ?? []).map(connectorLabel)
             return (
@@ -63,8 +54,8 @@ export default function BotTemplateGallery({
                   <BotFace botId={template.id} />
                   <span className="bt-template-copy">
                     <strong>{template.name}</strong>
-                    <span>{compact ? STARTER_BRIEFS[template.id] ?? template.summary : template.summary}</span>
-                    {!compact && connectors.length > 0 && <small>Works with {connectors.join(', ')}</small>}
+                    <span>{template.summary}</span>
+                    {connectors.length > 0 && <small>Works with {connectors.join(', ')}</small>}
                   </span>
                   <CaretRight size={16} className="bt-template-arrow" aria-hidden="true" />
                 </button>

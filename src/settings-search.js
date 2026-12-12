@@ -78,6 +78,7 @@ const ROWS = [
   row('appearance-motion', 'appearance', 'Reduce motion', 'Turns off decorative motion and picker transitions.', ['animation', 'accessibility', 'transition']),
   row('appearance-privacy', 'appearance', 'Privacy mode', 'Blurs titles, paths, and the transcript for recordings.', ['blur', 'recording', 'stream', 'hide', 'screen']),
   row('appearance-sidebar-search', 'appearance', 'Use inline sidebar search', 'Filter chats and projects in the sidebar instead of opening app-wide search.', ['search mode', 'global search', 'command palette', 'ctrl k', 'cmd k']),
+  row('appearance-sidebar-tools', 'appearance', 'Sidebar shortcuts', 'Choose and reorder the tools above Projects.', ['customize sidebar', 'navigation', 'hide tools', 'board', 'bots', 'skills', 'plugins', 'activity feed', 'automations', 'issues', 'machines']),
 
   // Project folders and the confirmation for moving chats between them.
   row('new-tasks-projects', 'confirmations', 'Project folders', 'The folders whose chats group under their project.', ['folder', 'workspace', 'group', 'remove project', 'unregister', 'delete']),
@@ -99,7 +100,7 @@ const ROWS = [
   // and the view hides this row with it (`absent`, SettingsView).
   row('keyboard-reset', 'keyboard', 'Reset every shortcut', 'Puts every key back to its default and touches nothing else.', ['reset', 'default', 'restore', 'shortcut', 'key', 'binding']),
 
-  row('mcp-add', 'mcp-servers', 'Add an MCP server', 'Its launch command, as the machine would start it.', ['tool', 'add', 'command', 'server']),
+  row('mcp-add', 'mcp-servers', 'Add an MCP server', 'Run a local command or connect over HTTP or SSE.', ['tool', 'add', 'command', 'server', 'stdio', 'headers', 'environment variables']),
   row('models-endpoint-add', 'models', 'Add a model endpoint', 'A base URL on this machine or network that lists models.', ['endpoint', 'gateway', 'custom', 'model', 'base url', 'relay', 'self-hosted']),
 
   row('install-version', 'this-install', 'RMA version', 'The build you are running.', ['about', 'build', 'release', 'update']),

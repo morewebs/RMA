@@ -15,6 +15,8 @@ import {
 } from '@phosphor-icons/react'
 import { errorCopy } from './error-copy.js'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
+import { usePhoneLayout } from './phone-layout.js'
+import { useBack } from './use-back.js'
 import {
   appendSideMessage,
   buildSideChatBrief,
@@ -54,7 +56,9 @@ export default function SideChatDrawer({
   const inputRef = useRef(null)
   const threadEndRef = useRef(null)
 
+  const phone = usePhoneLayout()
   const chatId = chat?.id ?? null
+  useBack(open && Boolean(chatId), () => onClose?.())
 
   const commitSessions = useCallback((next) => {
     sessionsRef.current = next
@@ -80,8 +84,8 @@ export default function SideChatDrawer({
     }
     setSentNote(null)
     setError(null)
-    requestAnimationFrame(() => inputRef.current?.focus())
-  }, [open, initialQuestion, chatId])
+    if (!phone) requestAnimationFrame(() => inputRef.current?.focus())
+  }, [open, initialQuestion, chatId, phone])
 
   useEffect(() => {
     if (!sentNote) return undefined
@@ -312,7 +316,7 @@ export default function SideChatDrawer({
               else onClose?.()
               return
             }
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter' && !e.shiftKey && !phone) {
               e.preventDefault()
               handleSubmit()
             }

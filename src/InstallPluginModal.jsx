@@ -27,6 +27,7 @@ import {
 } from './plugins.js'
 import { checkSource } from './form-checks.js'
 import { errorCopy } from './error-copy.js'
+import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import './devices.css'
 import './plugins.css'
@@ -53,7 +54,11 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
   // Who it is for, chosen in the review: a scope, and a project for the
   // two project scopes.
   const [scope, setScope] = useState('machine')
-  const [project, setProject] = useState(null)
+  const [selectedProject, setProject] = useState(null)
+  const project = projects?.find(p => p.id === selectedProject)?.id
+  // Keep the header and footer anchored when replacing the review with a shorter list.
+  const [projectStepHeight, setProjectStepHeight] = useState(null)
+  const choosingProject = projectStepHeight != null
   const [needsCommand, setNeedsCommand] = useState(null)
   const [error, setError] = useState(null)
   const stagedRef = useRef(null)
@@ -73,9 +78,12 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
     onClose()
   }
 
-  // Esc is the same close: a staged copy is cancelled on the way out. The rest
-  // of the dialog behaviour (focus in, Tab kept inside, the app inert behind,
-  // focus back on the opener) comes from the family's shared plumbing.
+  const back = () => {
+    if (busy) return
+    if (choosingProject) setProjectStepHeight(null)
+    else close()
+  }
+  useBack(!busy, back)
   useDialog(panelRef, close)
 
   const read = async (source) => {
@@ -98,7 +106,7 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
         setNeedsCommand(null)
         setStaged(reply.result)
         setScope(defaultScope(reply.result))
-        setProject(reply.result?.for_project ?? reply.result?.installed_project ?? projects?.[0]?.id ?? null)
+        setProject(reply.result?.for_project ?? reply.result?.installed_project ?? null)
       }
     } catch (err) {
       setError(errorCopy(err))
@@ -118,7 +126,7 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
   const forProject = scope === 'project' || scope === 'project_local'
 
   const install = async () => {
-    if (inFlight.current) return
+    if (inFlight.current || (forProject && (!choosingProject || !project))) return
     inFlight.current = true
     setBusy(true)
     setError(null)
@@ -132,6 +140,7 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
       // review closes and the screen behind it reads the source once
       // more. Its value is still in state, so that is one press.
       setStaged(null)
+      setProjectStepHeight(null)
       setError(installFailedNote(errorCopy(err)))
     } finally {
       inFlight.current = false
@@ -180,6 +189,7 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
     >
       <div
         className={manifest ? 'dv-modal dv-modal--form pg-install-review' : 'dv-modal dv-modal--form'}
+        style={choosingProject ? { height: projectStepHeight } : undefined}
         ref={panelRef}
         tabIndex={-1}
         role="dialog"
@@ -223,6 +233,7 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
           <>
             <PluginInstallReview
               staged={staged}
+              choosingProject={choosingProject}
               scope={scope}
               project={project}
               projects={projects}
@@ -232,12 +243,19 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
               error={error}
             />
             <footer className="pg-detail-footer pg-install-footer">
-              <button type="button" className="dv-act" onClick={close} disabled={busy}>
-                Cancel
+              <button type="button" className="dv-act" onClick={back} disabled={busy}>
+                {choosingProject ? 'Back' : 'Cancel'}
               </button>
-              <button type="button" className="dv-act primary pg-detail-primary" onClick={install} disabled={busy || (forProject && !project)}>
-                {busy ? (updating ? 'Updating…' : 'Installing…') : updating ? 'Update plugin' : 'Install plugin'}
-              </button>
+              {forProject && !choosingProject ? (
+                <button type="button" className="dv-act primary pg-detail-primary" disabled={busy}
+                  onClick={() => setProjectStepHeight(panelRef.current.getBoundingClientRect().height)}>
+                  Choose project
+                </button>
+              ) : (
+                <button type="button" className="dv-act primary pg-detail-primary" onClick={install} disabled={busy || (forProject && !project)}>
+                  {busy ? (updating ? 'Updating…' : 'Installing…') : updating ? 'Update plugin' : 'Install plugin'}
+                </button>
+              )}
             </footer>
           </>
         ) : needsCommand ? (

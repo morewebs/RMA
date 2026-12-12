@@ -1,0 +1,235 @@
+.skills-plugins {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--bg-app);
+}
+
+.skills-plugins-head {
+  width: calc(100% - 2 * clamp(16px, 3vw, 32px) - 16px);
+  max-width: var(--workspace-reading-width);
+  margin: 0 auto;
+  padding-top: clamp(12px, 4vh, 36px);
+  border-bottom: 1px solid var(--line);
+}
+
+.skills-plugins-head h1 {
+  margin: 0 0 10px;
+  font: 600 24px/30px var(--font-sans);
+  letter-spacing: -.02em;
+}
+
+.skills-plugins-head nav {
+  display: flex;
+  gap: 22px;
+}
+
+.skills-plugins-head button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 2px;
+  height: 42px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  font: 500 var(--type-ui) var(--font-sans);
+  color: var(--text-2);
+}
+
+.skills-plugins-head button:hover {
+  color: var(--text-1);
+}
+
+.skills-plugins-head button[aria-current] {
+  border-color: var(--text-accent);
+  color: var(--text-accent);
+}
+
+.skills-plugins .panel.pg-panel {
+  padding-top: 0;
+}
+
+.skills-plugins .pg-head {
+  padding-top: 22px;
+}
+
+.skills-plugins .op-wrap {
+  max-width: var(--workspace-reading-width);
+  padding: 22px 0 40px;
+  gap: 14px;
+}
+
+.skills-plugins .op-page {
+  padding-inline: clamp(16px, 3vw, 32px);
+  container-type: inline-size;
+}
+
+.skills-plugins .op-page::-webkit-scrollbar {
+  width: 8px;
+}
+
+.skills-plugins .op-page::-webkit-scrollbar-thumb {
+  background: var(--surface-pressed);
+  border-radius: 4px;
+}
+
+.skill-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: clamp(20px, 12vh, 136px) auto 0;
+  max-width: 350px;
+  text-align: center;
+}
+
+.skill-empty-mark {
+  display: grid;
+  place-items: center;
+  position: relative;
+  isolation: isolate;
+  width: 50px;
+  height: 58px;
+  margin: 0 0 22px;
+  color: var(--text-accent);
+}
+
+.skill-empty-mark::before,
+.skill-empty-mark::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+
+.skill-empty-mark::before {
+  transform: translate(-9px, -3px) rotate(-12deg);
+  background: var(--surface-field);
+}
+
+.skill-empty h2 {
+  margin: 0;
+  font: 600 18px/24px var(--font-sans);
+}
+
+.skill-empty p {
+  margin: 8px 0 20px;
+  font: 400 14px/21px var(--font-sans);
+  color: var(--text-2);
+  text-wrap: pretty;
+}
+
+.skills-plugins .op-toolbar {
+  margin: 0;
+  gap: 12px;
+}
+
+.skills-plugins .op-search {
+  max-width: none;
+  height: 36px;
+}
+
+.skills-plugins .op-pill {
+  height: 32px;
+}
+
+.skills-plugins .op-list {
+  gap: 0;
+  background: var(--surface-field);
+}
+
+.skills-plugins .op-list-item + .op-list-item {
+  border-top: 1px solid var(--line);
+}
+
+.skills-plugins .op-row-main {
+  flex-direction: row;
+  align-items: center;
+  padding: 15px 16px;
+}
+
+.skills-plugins .op-disclosure {
+  align-items: center;
+  gap: 12px;
+}
+
+.skills-plugins .op-disclosure > svg {
+  margin-top: 0;
+}
+
+.skills-plugins .op-row-title {
+  font-size: 14px;
+}
+
+.skills-plugins .op-row-desc {
+  color: var(--text-2);
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.skills-plugins .op-disclosure[aria-expanded='true'] .op-row-desc {
+  display: block;
+}
+
+.skills-plugins .op-row-detail {
+  background: var(--surface-canvas);
+  margin: 0 12px 12px;
+  overflow-wrap: anywhere;
+}
+
+.skills-plugins .op-row-detail .op-btn {
+  align-self: flex-start;
+}
+
+.skill-list-summary {
+  margin: 8px 0 -4px;
+  color: var(--text-2);
+  font: 500 var(--type-caption) var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.skills-plugins .op-form {
+  padding: 20px;
+  gap: 18px;
+}
+
+.skills-plugins .op-inline-controls {
+  justify-content: flex-start;
+  gap: 16px;
+}
+
+@container (max-width: 600px) {
+  .skills-plugins .op-search {
+    flex-basis: 100%;
+  }
+
+  .skills-plugins .op-toolbar {
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .skills-plugins .op-pill {
+    padding-inline: 7px;
+  }
+
+  .skills-plugins .op-row-main {
+    padding: 12px;
+  }
+
+  .skills-plugins .op-scope-label {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .skills-plugins-head button {
+    height: 44px;
+  }
+}

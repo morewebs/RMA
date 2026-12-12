@@ -37,7 +37,7 @@ pub struct CachedCommands {
 /// API's loopback port it calls back on.
 #[derive(Clone)]
 pub struct Controls {
-    exe: PathBuf,
+    pub(super) exe: PathBuf,
     port: u16,
 }
 
@@ -168,8 +168,9 @@ impl Supervisor {
         &self,
         id: &SessionId,
         harness: &str,
+        workspace: Option<&std::path::Path>,
     ) -> Vec<openremote_harness::McpServer> {
-        let mut servers = self.mcp_servers();
+        let mut servers = self.mcp_servers(workspace);
         if let Some(controls) = self.controls.get() {
             let data_dir = self.with_store(|s| s.dir().to_path_buf());
             let mut args = vec![
@@ -236,6 +237,11 @@ impl Supervisor {
                 "'{harness}' is not installed on this machine"
             )));
         };
+        let settings_servers: Vec<String> = self
+            .mcp_servers(workspace.as_deref())
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
         let cwd = workspace.unwrap_or_else(Self::home_dir);
         self.command_watch().note_workspace(&cwd);
         let (plugins, data_dir) = self.with_store(|s| {
@@ -312,7 +318,6 @@ impl Supervisor {
         // last stand in, without descriptions, so / offers what the harness
         // said it runs instead of nothing.
         let catalog = catalog.or_else(|| listed.map(|names| listed_catalog(&names)));
-        let settings_servers: Vec<String> = self.mcp_servers().into_iter().map(|s| s.id).collect();
         let mut view = build_view(
             harness,
             runs_plugins,

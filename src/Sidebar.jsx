@@ -145,6 +145,7 @@ function nestTeams(list, groupOf = () => null) {
 const NO_NATIVE_ROWS = []
 
 export default function Sidebar({
+  botSlot,
   cloudNoticeSlot,
   open,
   active,
@@ -161,6 +162,7 @@ export default function Sidebar({
   onNewChatIn,
   onReveal,
   searchMode = 'palette',
+  tools,
   onOpenSearch,
   // The browser's pane: the tile in this column asks for it, and the shell owns
   // whether it is open (the pane sits beside the chat, not inside it).
@@ -1445,8 +1447,11 @@ export default function Sidebar({
                 </span>
               ) : null
             })()}
+            {phone && mode === 'cloud' && row.device && (
+              <span className="chat-device pv">{row.device}</span>
+            )}
           </div>
-          {mode === 'cloud' && row.device && (
+          {!phone && mode === 'cloud' && row.device && (
             <span className="chat-device pv">{row.device}</span>
           )}
         </>}
@@ -1520,6 +1525,9 @@ export default function Sidebar({
       ))}
     </div>
   )
+  if (botSlot) {
+    return <aside className={`sidebar${open ? '' : ' collapsed'}`} aria-label="Bots" inert={!open} ref={botSlot} />
+  }
   return (
     <aside className={`sidebar${open ? '' : ' collapsed'}`} inert={phone && !open}>
       <div className="sb-actions">
@@ -1579,21 +1587,6 @@ export default function Sidebar({
             <button type="button" aria-label="Clear project filter" title="Clear project filter" onClick={() => setProjectFilter(null)}><X size={14} aria-hidden="true" /></button>
           </div>
         )}
-        {!teamsActive && !paired && (
-          <SidebarTools active={navigationHighlight} onSelect={onSelect}
-            onBrowser={onBrowser} browserOpen={browserOpen} />
-        )}
-        {!teamsActive && <div className={`machines-reveal sb-machines${mode === 'cloud' ? '' : ' closed'}`}>
-          <div className="machines-clip">
-            <button
-              className={`side-tile${navigationHighlight === 'machines' ? ' on' : ''}`}
-              onClick={() => onSelect('machines')}
-            >
-              <Desktop size={18} weight="duotone" />
-              {machinesLabel}
-            </button>
-          </div>
-        </div>}
       </div>
 
       {/* Pinned between the actions and the scrolled list, not inside it: the
@@ -1626,7 +1619,24 @@ export default function Sidebar({
       <div className="attention-a11y" role="status">
         {needs.count > 0 ? `${needs.count} ${needs.count === 1 ? 'chat needs' : 'chats need'} your attention` : ''}
       </div>
-      <nav className="sb-list" aria-label={pluginViews.length > 0 ? 'Plugins, projects and chats' : 'Projects and chats'}>
+      <nav className="sb-list" aria-label="Workspace, projects and chats">
+        {!teamsActive && (
+          <SidebarTools active={navigationHighlight} onSelect={onSelect}
+            tools={tools} onBrowser={onBrowser} browserOpen={browserOpen} paired={paired}>
+            <div className={`machines-reveal${mode === 'cloud' ? '' : ' closed'}`}>
+              <div className="machines-clip">
+                <button type="button"
+                  className={`side-tile sb-tool-tile${navigationHighlight === 'machines' ? ' on' : ''}`}
+                  aria-current={navigationHighlight === 'machines' ? 'page' : undefined}
+                  onClick={() => onSelect('machines')}
+                >
+                  <Desktop size={18} />
+                  {machinesLabel}
+                </button>
+              </div>
+            </div>
+          </SidebarTools>
+        )}
         <div key={selectedMode} className="sb-mode-fade">
         {/* The views plugins add, each a tile that opens in a pane. A plugin
             runs in this console, so the group shows in Local and Cloud alike;

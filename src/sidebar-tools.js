@@ -20,3 +20,21 @@ export const SIDEBAR_TOOL_GROUPS = [
 export function isSidebarTool(view) {
   return SIDEBAR_TOOL_GROUPS.some(({ items }) => items.some(({ id }) => id === view))
 }
+
+// Search keeps the two deep links. The sidebar has a single library shortcut.
+export const SHORTCUTS = {
+  board: 'Board',
+  bots: 'Bots',
+  skills: 'Skills & Plugins',
+  machines: 'Machines',
+  feed: 'Activity feed',
+  automations: 'Automations',
+  issues: 'Issues & pull requests',
+  browser: 'Browser',
+}
+export const DEFAULT_SHORTCUTS = ['board', 'bots', 'skills', 'machines']
+
+export function sidebarShortcuts(value) {
+  if (!Array.isArray(value)) return DEFAULT_SHORTCUTS
+  return [...new Set(value.filter(id => typeof id === 'string' && Object.hasOwn(SHORTCUTS, id)))]
+}

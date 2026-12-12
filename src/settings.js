@@ -3,6 +3,8 @@
 // without a DOM. The reducer-shaped key set is open: a new pref is a
 // field here plus an apply line in restoreBootPrefs.
 
+import { sidebarShortcuts } from './sidebar-tools.js'
+
 const PREFS_KEY = 'openremote-prefs'
 const RECENTS_KEY = 'openremote-recent-workspaces'
 // New chat presets: a list the person edits (saves, renames, deletes),
@@ -46,6 +48,7 @@ export function loadPrefs() {
     startup_view: raw.startup_view === 'last' ? 'last' : 'new',
     privacy_mode: raw.privacy_mode === true,
     sidebar_search: raw.sidebar_search === 'inline' ? 'inline' : 'palette',
+    sidebar_tools: sidebarShortcuts(raw.sidebar_tools),
     // Moving a chat to another project is asked first until the dialog's
     // "Don't show this again" turns it off; Settings turns it back on.
     ask_move_chat: raw.ask_move_chat !== false,

@@ -33,6 +33,82 @@ fn install_body(machine: &str, over: serde_json::Value) -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn remote_connections_keep_values_private() {
+    let daemon = start_daemon(&[]).await;
+    let machine = this_machine_id(&daemon).await;
+    for (url, status) in [("file:///bad", 422), ("https://example.org/mcp", 201)] {
+        let body = install_body(
+            &machine,
+            json!({"name":"Docs","detail":"","command":url,
+            "connection":{"transport":"http","timeout_ms":5000,"values":{"Authorization":"Bearer private-example"}}}),
+        );
+        let result = call(&daemon, "POST", "/mcp-servers", Some(body)).await;
+        assert_eq!(result.status, status);
+        if status == 201 {
+            assert_eq!(result.body["connection"]["transport"], "http");
+            assert!(!result.raw.contains("private-example"));
+            assert!(
+                !call(&daemon, "GET", "/mcp-servers", None)
+                    .await
+                    .raw
+                    .contains("private-example")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn project_template_omits_credentials_and_limits_the_server_to_its_project() {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    let folder = tempfile::tempdir().unwrap();
+    let saved = call(
+        &daemon,
+        "POST",
+        "/projects",
+        Some(json!({"request_id":uuid::Uuid::new_v4().to_string(),"folders":[folder.path()]})),
+    )
+    .await;
+    assert_eq!(saved.status, 201, "{}", saved.raw);
+    let machine = this_machine_id(&daemon).await;
+    let body = install_body(
+        &machine,
+        json!({"name":"ProjectNotes","command":"npx","detail":"Notes",
+        "connection":{"transport":"stdio","args":["-y","notes"],"timeout_ms":30000,
+        "project":saved.body["id"],"publish":true,"values":{"TOKEN":"private-value"}}}),
+    );
+    let added = call(&daemon, "POST", "/mcp-servers", Some(body)).await;
+    assert_eq!(added.status, 201, "{}", added.raw);
+    let path = std::fs::read_dir(folder.path().join(".openremote/mcp"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let template = std::fs::read_to_string(path).unwrap();
+    assert!(template.contains("TOKEN") && !template.contains("private-value"));
+    let other = tempfile::tempdir().unwrap();
+    for (root, expected) in [(folder.path(), true), (other.path(), false)] {
+        let encoded = reqwest::Url::parse("http://localhost")
+            .unwrap()
+            .query_pairs_mut()
+            .append_pair("workspace", &root.to_string_lossy())
+            .finish()
+            .query()
+            .unwrap()
+            .to_owned();
+        let view = call(
+            &daemon,
+            "GET",
+            &format!("/commands?harness=claude&{encoded}"),
+            None,
+        )
+        .await;
+        assert_eq!(view.status, 200, "{}", view.raw);
+        assert_eq!(view.raw.contains("projectnotes"), expected);
+    }
+}
+
+#[tokio::test]
 async fn a_hand_written_plugin_lives_its_lifecycle() {
     let daemon = start_daemon(&[]).await;
     let machine = this_machine_id(&daemon).await;

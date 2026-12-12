@@ -21,6 +21,7 @@ import BotsView from './BotsView.jsx'
 import MemoryView from './MemoryView.jsx'
 import ArtifactPanel from './ArtifactPanel.jsx'
 import SkillsView from './SkillsView.jsx'
+import SkillsPluginsPage from './SkillsPluginsPage.jsx'
 import IssuesView from './IssuesView.jsx'
 import FeedView from './FeedView.jsx'
 import MachinesView from './MachinesView.jsx'
@@ -245,9 +246,10 @@ function Shell() {
     api.call(method, '/cloud/teams' + path, body, { signal }), [api])
   const directory = useTeams(api?.ready ? teamsRequest : null, teamsAccount)
   const [cloudNoticeTarget, setCloudNoticeTarget] = useState(null)
+  const [botSidebar, setBotSidebar] = useState(null)
   const [{ narrow, sidebarOpen }, setSidebar] = useState(() => {
     const narrow = typeof window !== 'undefined' && window.matchMedia(PHONE_WEB_QUERY).matches
-    return { narrow, sidebarOpen: !narrow }
+    return { narrow, sidebarOpen: !(isMobile || narrow) }
   })
   const setSidebarOpen = useCallback((value) => {
     setSidebar((current) => {
@@ -256,7 +258,9 @@ function Shell() {
     })
   }, [])
   const closeSidebarOverlay = () => {
-    setSidebar((current) => current.narrow && current.sidebarOpen ? { ...current, sidebarOpen: false } : current)
+    setSidebar((current) =>
+      (isMobile || current.narrow) && current.sidebarOpen ? { ...current, sidebarOpen: false } : current,
+    )
   }
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -266,7 +270,9 @@ function Shell() {
       // both the layout and the user's sidebar choice until it has a viewport.
       if (document.hidden || window.innerWidth <= 1 || window.innerHeight <= 1) return
       const next = mq.matches
-      setSidebar((current) => next === current.narrow ? current : { narrow: next, sidebarOpen: !next })
+      setSidebar((current) =>
+        next === current.narrow ? current : { narrow: next, sidebarOpen: isMobile ? false : !next },
+      )
     }
     window.addEventListener('resize', syncViewport)
     document.addEventListener('visibilitychange', syncViewport)
@@ -928,8 +934,8 @@ function Shell() {
     setOnboarded(false)
   }
 
-  // On a phone the sidebar is a drawer over the page; back closes it.
-  useBack(narrow && sidebarOpen, () => setSidebarOpen(false))
+  // On a phone (portrait or landscape) the sidebar is a drawer over the page; back closes it.
+  useBack((isMobile || narrow) && sidebarOpen, () => setSidebarOpen(false))
 
   // Account's devices row crosses to Machines, which is Cloud's view -
   // the crossover switches the mode too, so the button never lands dead.
@@ -947,14 +953,19 @@ function Shell() {
   const desk = onboarded && !isMobile
   const [palette, setPalette] = useState(null)
   const [sidebarSearchMode, setSidebarSearchMode] = useState(() => loadPrefs().sidebar_search)
+  const [sidebarTools, setSidebarTools] = useState(() => loadPrefs().sidebar_tools)
   const [searchTarget, setSearchTarget] = useState(null)
   useEffect(() => {
     if (searchTarget && searchTarget.view !== view) setSearchTarget(null)
   }, [searchTarget, view])
   const openSearch = (catalog = null) => setPalette({ catalog })
+  const mobileSearchApi = useMemo(
+    () => (isMobile && activeMobileMachine ? apiFor(activeMobileMachine) : api),
+    [api, apiFor, activeMobileMachine],
+  )
   const searchWorkspace = useSearchWorkspace(
     Boolean(palette) && (!isMobile || Boolean(activeMobileMachine)),
-    isMobile && activeMobileMachine ? apiFor(activeMobileMachine) : api,
+    mobileSearchApi,
   )
   // The race modal: the palette's row opens it, and it hands back the chats it
   // created so the shell can lay them out in the panes it already owns.
@@ -1425,6 +1436,7 @@ function Shell() {
           onAddProject={addProject}
           onBrowsePlugins={() => goView('plugins')}
           onSidebarSearchChange={setSidebarSearchMode}
+          onSidebarToolsChange={setSidebarTools}
           machineControl={mobileMachineControl}
           pluginsControl={mobilePluginsControl}
         />,
@@ -1448,19 +1460,25 @@ function Shell() {
       ) : (
         <MetricsView />
       )
-    ) : view === 'plugins' ? (
-      isMobile ? (
-        <MobileMachineScope
-          machineId={mobilePluginTarget ?? activeMobileMachine ?? 'local'}
-          onSelectMachine={setMobilePluginTarget}
-          allowLocal
-          withPlugins
-        >
-          <PluginsView />
-        </MobileMachineScope>
-      ) : (
-        <PluginsView />
-      )
+    ) : view === 'plugins' || view === 'skills' ? (
+      <SkillsPluginsPage view={view} onSelect={goView}>
+        {view === 'plugins' ? (
+          isMobile ? (
+            <MobileMachineScope
+              machineId={mobilePluginTarget ?? activeMobileMachine ?? 'local'}
+              onSelectMachine={setMobilePluginTarget}
+              allowLocal
+              withPlugins
+            >
+              <PluginsView />
+            </MobileMachineScope>
+          ) : <PluginsView />
+        ) : isMobile ? (
+          <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine}>
+            <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />
+          </MobileMachineScope>
+        ) : <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />}
+      </SkillsPluginsPage>
     ) : view === 'board' ? (
       <BoardView
         mode={mode}
@@ -1489,6 +1507,12 @@ function Shell() {
       (() => {
         const botsView = (
           <BotsView
+            sidebarTarget={botSidebar}
+            closeDrawer={closeSidebarOverlay}
+            onBack={() => {
+              if (hIndex > 0 && history[hIndex - 1] !== 'bots') goBack()
+              else navigate('new')
+            }}
             searchTarget={searchTarget?.view === 'bots' ? searchTarget : null}
             onStartChat={(bundle) =>
               launchPromptInNewChat(
@@ -1541,14 +1565,6 @@ function Shell() {
         </MobileMachineScope>
       ) : (
         <ArtifactPanel standalone />
-      )
-    ) : view === 'skills' ? (
-      isMobile ? (
-        <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine}>
-          <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />
-        </MobileMachineScope>
-      ) : (
-        <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />
       )
     ) : view === 'issues' ? (
       (() => {
@@ -1714,6 +1730,7 @@ function Shell() {
     <ComponentBoundary label="Sidebar">
     <Sidebar
       open={sidebarOpen}
+      botSlot={view === 'bots' ? setBotSidebar : null}
       active={sidebarActive}
       nativeHistory={nativeCatalog}
       nativeSessions={nativeIndex.sessions}
@@ -1730,6 +1747,7 @@ function Shell() {
       onNewChatIn={newChatIn}
       onReveal={() => setSidebarOpen(true)}
       searchMode={sidebarSearchMode}
+      tools={sidebarTools}
       onOpenSearch={openSearch}
       onBrowser={canBrowse ? toggleBrowser : null}
       browserOpen={browserOpen}
@@ -2039,6 +2057,7 @@ function Shell() {
                     onClose={() => setPopup(null)}
                     target={settingsTarget}
                     onSidebarSearchChange={setSidebarSearchMode}
+                    onSidebarToolsChange={setSidebarTools}
                     machineControl={mobileMachineControl}
                     pluginsControl={mobilePluginsControl}
                     onManualConnect={() => {

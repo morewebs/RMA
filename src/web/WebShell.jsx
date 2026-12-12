@@ -16,6 +16,7 @@ import BoardView from '../BoardView.jsx'
 import { boardStartSeed, loadBoardState } from '../board.js'
 import BotsView from '../BotsView.jsx'
 import SkillsView from '../SkillsView.jsx'
+import SkillsPluginsPage from '../SkillsPluginsPage.jsx'
 import IssuesView from '../IssuesView.jsx'
 import FeedView from '../FeedView.jsx'
 import MachinesView from '../MachinesView.jsx'
@@ -221,6 +222,7 @@ function Shell({
     [phone],
   )
   const [cloudNoticeTarget, setCloudNoticeTarget] = useState(null)
+  const [botSidebar, setBotSidebar] = useState(null)
 
   const [view, setView] = useState('new')
   const [history, setHistory] = useState(['new'])
@@ -238,6 +240,7 @@ function Shell({
 
   const [palette, setPalette] = useState(false)
   const [sidebarSearchMode, setSidebarSearchMode] = useState(() => loadPrefs().sidebar_search)
+  const [sidebarTools, setSidebarTools] = useState(() => loadPrefs().sidebar_tools)
   const [searchTarget, setSearchTarget] = useState(null)
   const [searchMessage, setSearchMessage] = useState(null)
   const clearSearchMessage = useCallback(() => setSearchMessage(null), [])
@@ -895,7 +898,14 @@ function Shell({
   }
 
   const primaryStaticView = () => {
-    if (view === 'plugins') return <PluginsView />
+    if (view === 'skills' || view === 'plugins') {
+      return (
+        <SkillsPluginsPage view={view} onSelect={goView}>
+          {view === 'plugins' ? <PluginsView /> :
+            <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />}
+        </SkillsPluginsPage>
+      )
+    }
     if (view === 'automations') {
       return (
         <AutomationsView
@@ -933,6 +943,9 @@ function Shell({
     if (view === 'bots') {
       return (
         <BotsView
+          sidebarTarget={botSidebar}
+          closeDrawer={phone ? closeDrawer : undefined}
+          onBack={() => index > 0 && history[index - 1] !== 'bots' ? back() : go('new')}
           searchTarget={searchTarget?.view === 'bots' ? searchTarget : null}
           onStartChat={(bundle) =>
             launchPromptInNewChat('', {
@@ -944,9 +957,6 @@ function Shell({
           }
         />
       )
-    }
-    if (view === 'skills') {
-      return <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />
     }
     if (view === 'issues') {
       return (
@@ -993,6 +1003,7 @@ function Shell({
           onAddProject={addProject}
           onBrowsePlugins={() => go('plugins')}
           onSidebarSearchChange={setSidebarSearchMode}
+          onSidebarToolsChange={setSidebarTools}
           target={settingsTarget}
         />
       )
@@ -1097,6 +1108,7 @@ function Shell({
     <ComponentBoundary label="Sidebar">
       <Sidebar
         open={sidebarOpen}
+        botSlot={view === 'bots' ? setBotSidebar : null}
         active={sidebarActive}
         mode="cloud"
         web
@@ -1116,6 +1128,7 @@ function Shell({
         onNewChatIn={openProject}
         onReveal={() => setSidebarOpen(true)}
         searchMode={sidebarSearchMode}
+        tools={sidebarTools}
         onOpenSearch={openSearch}
         onBrowser={null}
         onWorkspaceLayout={singlePane ? null : openWorkspaceLayout}
@@ -1299,6 +1312,7 @@ function Shell({
                   onClose={() => setPopup(null)}
                   target={settingsTarget}
                   onSidebarSearchChange={setSidebarSearchMode}
+                  onSidebarToolsChange={setSidebarTools}
                   onAddProject={() => {
                     setPopup(null)
                     addProject()

@@ -65,15 +65,36 @@ export function MobileMachineBar({
   )
 }
 
+export function scopeRemoteApi(base, targetId, apiFor) {
+  if (!base || typeof base !== 'object') return base
+  const scoped = Object.create(Object.getPrototypeOf(base))
+  Object.assign(scoped, base)
+  scoped.device = (id) => (id && id !== targetId ? apiFor(id) : scoped)
+  return scoped
+}
+
 function RemoteMachineProvider({ targetId, withPlugins, children }) {
   const parent = useConsole()
-  const remoteApi = useMemo(() => {
-    const base = parent.apiFor(targetId)
-    return {
-      ...base,
-      device: (id) => (id && id !== targetId ? parent.apiFor(id) : base),
-    }
-  }, [parent, targetId])
+  const {
+    apiFor: parentApiFor,
+    addProject: parentAddProject,
+    removeProject: parentRemoveProject,
+    modelsFor: parentModelsFor,
+    refreshModels: parentRefreshModels,
+    endpointsFor: parentEndpointsFor,
+    refreshEndpoints: parentRefreshEndpoints,
+    endpointModelsFor: parentEndpointModelsFor,
+    installHarness: parentInstallHarness,
+    signIn: parentSignIn,
+    feedSignIn: parentFeedSignIn,
+    stopSignIn: parentStopSignIn,
+    capabilitiesFor: parentCapabilitiesFor,
+  } = parent
+
+  const remoteApi = useMemo(
+    () => scopeRemoteApi(parentApiFor(targetId), targetId, parentApiFor),
+    [parentApiFor, targetId],
+  )
 
   const [capabilities, setCapabilities] = useState(null)
   const [projects, setProjects] = useState([])
@@ -348,43 +369,94 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
 
   const addProject = useCallback(
     async (folders, { deviceId = null } = {}) => {
-      const project = await parent.addProject(folders, { deviceId: deviceId ?? targetId })
+      const project = await parentAddProject(folders, { deviceId: deviceId ?? targetId })
       await refreshProjects()
       return project
     },
-    [parent, targetId, refreshProjects],
+    [parentAddProject, targetId, refreshProjects],
   )
   const removeProject = useCallback(
     async (projectId, deviceId = null) => {
-      await parent.removeProject(projectId, deviceId ?? targetId)
+      await parentRemoveProject(projectId, deviceId ?? targetId)
       await refreshProjects()
     },
-    [parent, targetId, refreshProjects],
+    [parentRemoveProject, targetId, refreshProjects],
   )
 
   const modelsFor = useCallback(
-    (harnessId, deviceId = null) => parent.modelsFor(harnessId, deviceId ?? targetId),
-    [parent, targetId],
+    (harnessId, deviceId = null) => parentModelsFor(harnessId, deviceId ?? targetId),
+    [parentModelsFor, targetId],
   )
   const refreshModels = useCallback(
-    (harnessId, deviceId = null) => parent.refreshModels(harnessId, deviceId ?? targetId),
-    [parent, targetId],
+    (harnessId, deviceId = null) => parentRefreshModels(harnessId, deviceId ?? targetId),
+    [parentRefreshModels, targetId],
   )
   const endpointsFor = useCallback(
-    (harnessId, deviceId = null) => parent.endpointsFor(harnessId, deviceId ?? targetId),
-    [parent, targetId],
+    (harnessId, deviceId = null) => parentEndpointsFor(harnessId, deviceId ?? targetId),
+    [parentEndpointsFor, targetId],
   )
   const refreshEndpoints = useCallback(
-    (harnessId, deviceId = null) => parent.refreshEndpoints(harnessId, deviceId ?? targetId),
-    [parent, targetId],
+    (harnessId, deviceId = null) => parentRefreshEndpoints(harnessId, deviceId ?? targetId),
+    [parentRefreshEndpoints, targetId],
   )
   const endpointModelsFor = useCallback(
-    (endpointId, deviceId = null) => parent.endpointModelsFor(endpointId, deviceId ?? targetId),
-    [parent, targetId],
+    (endpointId, deviceId = null) => parentEndpointModelsFor(endpointId, deviceId ?? targetId),
+    [parentEndpointModelsFor, targetId],
+  )
+  const createMachine = useCallback(
+    async (name, platform) => {
+      const machine = await remoteApi.createMachine({ name, platform })
+      await refreshMachines()
+      return machine
+    },
+    [remoteApi, refreshMachines],
+  )
+  const removeMachine = useCallback(
+    async (machineId) => {
+      await remoteApi.removeMachine(machineId)
+      await refreshMachines()
+    },
+    [remoteApi, refreshMachines],
+  )
+  const installHarness = useCallback(
+    async (machineId, harnessId, { deviceId = null, ...options } = {}) => {
+      await parentInstallHarness(machineId, harnessId, { ...options, deviceId: deviceId ?? targetId })
+      await Promise.all([refreshMachines(), refreshCapabilities()])
+    },
+    [parentInstallHarness, targetId, refreshMachines, refreshCapabilities],
+  )
+  const signIn = useCallback(
+    (harnessId, { onBeat, deviceId = null } = {}) => {
+      const target = deviceId ?? targetId
+      const task = parentSignIn(harnessId, { onBeat, deviceId: target })
+      if (task?.done?.then) {
+        task.done.then(
+          () => refreshCapabilities(),
+          () => refreshCapabilities(),
+        )
+      }
+      return task
+    },
+    [parentSignIn, targetId, refreshCapabilities],
+  )
+  const feedSignIn = useCallback(
+    (harnessId, text, deviceId = null) => parentFeedSignIn(harnessId, text, deviceId ?? targetId),
+    [parentFeedSignIn, targetId],
+  )
+  const stopSignIn = useCallback(
+    (harnessId, deviceId = null) => parentStopSignIn(harnessId, deviceId ?? targetId),
+    [parentStopSignIn, targetId],
+  )
+  const capabilitiesFor = useCallback(
+    async (deviceId = null) => {
+      if (!deviceId || deviceId === targetId) return capabilities ?? parentCapabilitiesFor(targetId)
+      return parentCapabilitiesFor(deviceId)
+    },
+    [capabilities, parentCapabilitiesFor, targetId],
   )
   const apiFor = useCallback(
-    (deviceId = null) => parent.apiFor(deviceId ?? targetId),
-    [parent, targetId],
+    (deviceId = null) => (!deviceId || deviceId === targetId ? remoteApi : parentApiFor(deviceId)),
+    [parentApiFor, remoteApi, targetId],
   )
 
   const value = useMemo(
@@ -394,6 +466,7 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
       apiFor,
       machineId: targetId,
       capabilities,
+      capabilitiesFor,
       projects,
       projectsAnswered,
       plugins,
@@ -428,6 +501,12 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
       runAutomation,
       machines,
       machinesAnswered,
+      createMachine,
+      removeMachine,
+      installHarness,
+      signIn,
+      feedSignIn,
+      stopSignIn,
       addProject,
       removeProject,
       modelsFor,
@@ -442,6 +521,7 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
       apiFor,
       targetId,
       capabilities,
+      capabilitiesFor,
       projects,
       projectsAnswered,
       plugins,
@@ -476,6 +556,12 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
       runAutomation,
       machines,
       machinesAnswered,
+      createMachine,
+      removeMachine,
+      installHarness,
+      signIn,
+      feedSignIn,
+      stopSignIn,
       addProject,
       removeProject,
       modelsFor,

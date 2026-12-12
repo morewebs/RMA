@@ -77,7 +77,7 @@ pub(crate) fn is_link(path: &Path) -> bool {
 /// A path under a project's folder, checked before OpenRemote writes,
 /// deletes or reads through it: none of `parts` from the project folder
 /// down is a link, and what exists of it resolves inside the project.
-fn repo_path(project_folder: &Path, parts: &[&str]) -> Result<PathBuf, String> {
+pub(crate) fn repo_path(project_folder: &Path, parts: &[&str]) -> Result<PathBuf, String> {
     let root = std::fs::canonicalize(project_folder)
         .map_err(|e| format!("the project's folder can't be read: {e}"))?;
     let mut path = project_folder.to_path_buf();

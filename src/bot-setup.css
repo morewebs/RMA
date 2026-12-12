@@ -1,0 +1,134 @@
+.bots-view:has(> .bt-setup-page) { scrollbar-gutter: auto; }
+.bt-setup-page { display: flex; flex-direction: column; height: 100%; }
+.bot-setup {
+  --bs-muted: #aaa;
+  --bs-card: #202121;
+  --bs-canvas: #060606;
+  --bs-field: #282828;
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  color-scheme: dark;
+  color: #f4f4f4;
+  background: var(--bs-canvas);
+  font: 400 13px/1.4 var(--font-sans);
+}
+.bot-setup :is(button, input, textarea) {
+  min-width: 0;
+  border: 0;
+  border-radius: 7px;
+  color: inherit;
+  background: none;
+  font: inherit;
+}
+.bot-setup button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 6px 8px;
+  text-align: start;
+  cursor: pointer;
+}
+.bot-setup button:hover:not(:disabled) { background: #ffffff12; }
+.bot-setup button:disabled { cursor: default; }
+.bot-setup :focus-visible { outline: 2px solid #508ce7; outline-offset: -2px; }
+.bot-setup svg { flex: none; }
+.bot-setup :is(button,label) > svg { width: 16px; height: 16px; color: var(--bs-muted); }
+.bot-setup .bt-face { --face-size: 18px; }
+.bs-roster .bt-face { --face-size: 28px; }
+.bs-settings .bt-face { --face-size: 54px; }
+.bot-setup :is(input,textarea)::placeholder { color: #969696; }
+.bot-setup small { display: block; font-size: 12px; line-height: 1.4; color: var(--bs-muted); }
+.bot-setup header { display: flex; justify-content: space-between; align-items: center; min-height: 38px; flex: none; }
+.bs-roster, .bs-settings, .bs-chat { display: flex; flex-direction: column; min-width: 0; }
+.bs-roster { background: #111; padding: 4px 10px max(10px, env(safe-area-inset-bottom)); }
+.bs-roster header { margin-bottom: 6px; }
+.bs-roster label { display: flex; align-items: center; gap: 6px; background: #222; border-radius: 7px; padding: 0 8px; }
+.bs-roster input { flex: 1; height: 32px; }
+.bs-roster-list { flex: 1; min-height: 0; overflow: auto; margin-block: 8px; }
+.bs-roster-list button { width: 100%; min-height: 50px; }
+.bs-roster-list button[aria-current] { background: #2b2b2b; }
+.bs-roster-list :is(span,small):not(.bt-face), .bs-name span:not(.bt-face), .bs-confirm button:first-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bs-chat { position: relative; flex: 1; padding: 0 14px 12px; }
+.bs-chat header { margin-inline: -6px; }
+.bs-settings .bs-done { display: none; }
+.bs-name { font-weight: 500; margin-right: auto; }
+.bs-thread { flex: 1; min-height: 0; overflow: auto; padding-bottom: 16px; overflow-wrap: anywhere; }
+.bs-thread time { display: block; margin: 12px auto 16px; font-size: 12px; color: #919191; text-align: center; }
+.bs-bubble, .bs-answer, .bs-question {
+  background: var(--bs-card);
+  width: fit-content;
+  max-width: min(100%, 560px);
+  margin-top: 5px;
+  padding: 10px 12px;
+  border-radius: 14px 14px 14px 4px;
+}
+.bs-answer { background: #535353; margin: 14px 0 12px auto; border-radius: 16px 16px 4px 16px; }
+.bs-question { width: 100%; position: relative; padding: 12px; }
+.bs-question strong { display: block; padding-right: 28px; font-weight: 500; }
+.bs-question p { margin: 1px 0 10px; color: var(--bs-muted); }
+.bot-setup .bs-close { position: absolute; top: 4px; right: 4px; }
+.bs-choices { border-radius: 9px; overflow: hidden; background: var(--bs-field); }
+.bs-choices button { width: 100%; padding: 10px; border-radius: 0; }
+.bs-choices button + button { border-top: 1px solid #323232; }
+.bs-choices kbd {
+  flex: none;
+  background: #373737;
+  color: #bfbfbf;
+  text-align: center;
+  border-radius: 4px;
+  font: 500 11px/20px var(--font-sans);
+  width: 20px;
+}
+.bs-custom { display: flex; background: var(--bs-canvas); border-radius: 6px; margin-top: 8px; }
+.bs-custom input { flex: 1; padding: 6px 8px; min-height: 32px; }
+.bs-confirm { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.bs-confirm .bs-create, .bs-confirm .bs-create:hover:not(:disabled) {
+  background: #eee;
+  color: #111;
+  padding-inline: 16px;
+  border-radius: 20px;
+  flex: none;
+  font-weight: 550;
+}
+.bs-confirm .bs-create:disabled { opacity: .6; }
+.bs-composer { display: flex; gap: 4px; padding: 5px; background: var(--bs-field); border-radius: 28px; }
+.bs-composer:focus-within { box-shadow: inset 0 0 0 1px #686868; }
+.bs-composer button { border-radius: 50%; background: #333; }
+.bs-composer button[type=submit] { background: #eee; }
+.bs-composer button[type=submit]:hover:not(:disabled) { background: white; }
+.bs-composer button[type=submit] svg { color: #111; }
+.bs-composer button:disabled { opacity: .45; }
+.bs-composer input { flex: 1; padding: 0 6px; outline: none; }
+.bs-palette { position: absolute; inset: 0 0 68px; padding: 4px 12px; background: var(--bs-canvas); z-index: 1; }
+.bs-palette label { display: flex; gap: 4px; align-items: center; color: var(--bs-muted); margin-right: 30px; }
+.bs-palette input { flex: 1; padding: 6px; }
+.bs-palette > div { background: var(--bs-field); border-radius: 12px; padding: 6px; width: min(100%, 460px); max-height: 80%; overflow: auto; }
+.bs-palette button:not(.bs-close) { width: 100%; }
+.bs-settings { flex: 0 0 clamp(232px, 23cqi, 288px); overflow: auto; padding: 0 12px 16px; gap: 10px; background: var(--bs-canvas); border-left: 1px solid #151515; }
+.bs-settings header { margin-inline: -6px; }
+.bs-settings .bs-face { margin: 4px auto 12px; align-self: center; }
+.bs-settings label { display: grid; gap: 4px; color: var(--bs-muted); font-size: 12px; }
+.bs-settings :is(input, textarea) { width: 100%; border: 1px solid #2a2a2a; padding: 7px 9px; color: #eee; font-size: 13px; resize: vertical; }
+.bs-settings :is(.bs-notify, .bs-advanced) { flex: none; padding: 10px 12px; justify-content: space-between; }
+.bs-settings .bs-notify { background: var(--bs-card); border-radius: 10px; }
+.bs-notify i { background: #545454; border-radius: 12px; padding: 2px; flex: 0 0 32px; }
+.bs-notify i::before { display: block; content: ''; width: 15px; height: 15px; border-radius: 100%; background: white; }
+.bs-notify[aria-checked=true] i { background: #1685fc; }
+.bs-notify[aria-checked=true] i::before { margin-left: auto; }
+.bot-setup[data-panel="closed"] .bs-settings { display: none; }
+@container bots (max-width: 640px) {
+  .bs-settings { display: none; }
+  .bot-setup[data-panel="settings"] .bs-settings { display: flex; flex: 1; }
+  .bot-setup[data-panel="settings"] .bs-chat { display: none; }
+  .bs-settings .bs-done { display: flex; justify-content: center; background: var(--bs-field); }
+  .bs-chat { padding-inline: 8px; }
+  .bs-thread time { margin-block: 4px 8px; }
+}

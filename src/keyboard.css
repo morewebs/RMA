@@ -143,6 +143,7 @@ html[data-reduce-motion] .kb-sheet {
 @media (max-width: 639px) {
   .kb-backdrop:has(.kb-palette) {
     padding-top: max(12px, env(safe-area-inset-top));
+    background: rgba(5, 7, 12, 0.72);
   }
 
   .kb-palette {
@@ -154,12 +155,27 @@ html[data-reduce-motion] .kb-sheet {
     font-size: 16px;
   }
 
+  .kb-palette .kb-list {
+    scrollbar-gutter: auto;
+    scrollbar-width: none;
+  }
+
+  .kb-palette .kb-list::-webkit-scrollbar {
+    display: none;
+  }
+
   .kb-palette .kb-item,
   .kb-scope {
     min-height: 44px;
   }
 
   .kb-palette .kb-foot {
+    display: none;
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .kb-palette .kb-item .kb-keys {
     display: none;
   }
 }

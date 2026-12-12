@@ -887,9 +887,15 @@ export default function BrowserPhone({ onClose = null, askToShow = null }) {
           </div>
         ) : (
           <div className="bp-top" onTouchStart={onBarTouchStart} onTouchEnd={onBarTouchEnd}>
-            <button type="button" className="bp-icon" aria-label="Home" disabled={!live} onClick={goHome}>
-              <House size={22} />
-            </button>
+            {onClose ? (
+              <button type="button" className="bp-icon bp-close" aria-label="Close browser" title="Back to RMA" onClick={onClose}>
+                <X size={20} weight="bold" />
+              </button>
+            ) : (
+              <button type="button" className="bp-icon" aria-label="Home" disabled={!live} onClick={goHome}>
+                <House size={22} />
+              </button>
+            )}
             <button type="button" className="bp-address" onClick={() => !swiped.current && setEditing(true)}>
               {current?.private && <Detective size={17} className="bp-address-private" />}
               {live &&
@@ -1083,6 +1089,20 @@ export default function BrowserPhone({ onClose = null, askToShow = null }) {
               >
                 <ArrowRight size={20} />
               </button>
+              {onClose && (
+                <button
+                  type="button"
+                  className="bp-icon"
+                  aria-label="Home"
+                  disabled={!live}
+                  onClick={() => {
+                    setMenu(false)
+                    goHome()
+                  }}
+                >
+                  <House size={20} />
+                </button>
+              )}
               <button type="button" className="bp-icon" aria-label={bookmark ? 'Remove bookmark' : 'Bookmark this page'} disabled={!live} onClick={toggleBookmark}>
                 <Star size={20} weight={bookmark ? 'fill' : 'regular'} className={bookmark ? 'bp-starred' : ''} />
               </button>
@@ -1203,7 +1223,7 @@ function NewTabPage({ engineName, isPrivate, onGo, onSearch }) {
         <MagnifyingGlass size={18} />
         <span>Search {engineName} or type a web address</span>
       </button>
-      {!isPrivate && tiles.length > 0 && (
+      {!isPrivate && (tiles.length > 0 ? (
         <div className="bp-tiles">
           {tiles.map((t) => (
             <button key={t.url} type="button" className="bp-tile" onClick={() => onGo(t.url)}>
@@ -1212,7 +1232,9 @@ function NewTabPage({ engineName, isPrivate, onGo, onSearch }) {
             </button>
           ))}
         </div>
-      )}
+      ) : (
+        <p className="bp-ntp-hint">Sites you visit or pin appear here. Tap the X above anytime to return to RMA.</p>
+      ))}
     </div>
   )
 }

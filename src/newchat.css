@@ -793,6 +793,17 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 
 .is-phone .nc-below {
   margin: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.is-phone .nc-below::-webkit-scrollbar {
+  display: none;
+}
+
+.is-phone:not([data-options-open]) .nc-below > :is(.nc-preset-save, .nc-preset-input) {
+  display: none;
 }
 
 .is-phone .nc-below .nc-meta {
@@ -819,10 +830,11 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   flex: none;
   align-self: center;
   width: 100%;
+  max-width: 620px;
   padding: 14px 12px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 26px;
-  background: #232323;
+  border: 1px solid var(--line-control);
+  border-radius: 22px;
+  background: var(--surface-rail);
 }
 
 .is-phone .nc-box textarea {
@@ -937,6 +949,7 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   flex: none;
   width: 44px;
   height: 44px;
+  border-radius: 50%;
 }
 
 .is-phone .nc-send:disabled {
@@ -1083,22 +1096,38 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 }
 
 .is-phone .nc-auth {
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 0 8px 8px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface-rail) 88%, transparent);
   box-shadow: none;
 }
 
 .is-phone .nc-auth-note {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.4;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
 .is-phone .nc-auth-btn {
-  min-height: 44px;
+  flex: none;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid var(--line-control);
+  border-radius: 999px;
+  background: var(--surface-control);
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .is-phone .nc-error {

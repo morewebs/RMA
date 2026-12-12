@@ -4,6 +4,7 @@
 import { useRef } from 'react'
 import { X } from '@phosphor-icons/react'
 import { useKeyboard, isMac } from './keyboard.jsx'
+import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import { GROUPS, comboLabel, shownActions } from './shortcuts.js'
 import { hasTauri, isMobile } from './platform.js'
@@ -15,6 +16,7 @@ const BROWSER_KEYS = hasTauri && !isMobile
 export default function ShortcutSheet({ onClose }) {
   const kb = useKeyboard()
   const panelRef = useRef(null)
+  useBack(true, onClose)
   useDialog(panelRef, onClose)
 
   const groups = GROUPS.map((g) => ({

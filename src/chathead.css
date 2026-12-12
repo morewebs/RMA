@@ -208,12 +208,25 @@
 
 .split-area.is-split .ch-title { display: none; }
 
+.is-mobile .ch {
+  padding: 4px var(--cv-gutter) 8px;
+  row-gap: 1px;
+}
+
+.is-mobile .ch-title {
+  font-size: 15.5px;
+}
+
 .is-mobile .ch-title-button,
 .is-mobile .ch-action {
   min-height: 44px;
   min-width: 44px;
 }
 
+.is-mobile .ch-actions {
+  gap: 2px;
+}
+
 @media (max-width: 640px) {
-  .ch { padding-block: 7px 9px; }
+  .ch { padding-block: 6px 8px; }
 }

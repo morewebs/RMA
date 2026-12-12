@@ -60,6 +60,18 @@ test('sidebar search defaults to the palette and preserves an explicit inline ch
   assert.equal(loadPrefs().sidebar_search, 'palette')
 })
 
+test('sidebar keeps an explicit order, including no shortcuts, across unrelated saves', () => {
+  localStorage.clear()
+  assert.deepEqual(loadPrefs().sidebar_tools, ['board', 'bots', 'skills', 'machines'])
+  savePrefs({ sidebar_tools: ['issues', 'unknown', 'board', 'issues'] })
+  savePrefs({ density: 'compact' })
+  assert.deepEqual(loadPrefs().sidebar_tools, ['issues', 'board'])
+  savePrefs({ sidebar_tools: [] })
+  assert.deepEqual(loadPrefs().sidebar_tools, [])
+  savePrefs({ sidebar_tools: 'invalid' })
+  assert.deepEqual(loadPrefs().sidebar_tools, ['board', 'bots', 'skills', 'machines'])
+})
+
 test('the old reduce-motion key migrates when the new key is absent', () => {
   localStorage.clear()
   localStorage.setItem('openremote-reduce-motion', '1')

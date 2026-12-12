@@ -18,6 +18,7 @@ pub(super) struct CreateMcpServerBody {
     command: Option<String>,
     #[serde(default)]
     needs_key: bool,
+    connection: Option<crate::mcp_bridge::Config>,
 }
 
 pub(super) async fn create_mcp_server(
@@ -44,12 +45,18 @@ pub(super) async fn create_mcp_server(
             "an MCP server needs a name and a launch command",
         );
     }
+    if let Some(config) = &body.connection {
+        if let Err(reason) = config.validate(command.trim()) {
+            return error(StatusCode::UNPROCESSABLE_ENTITY, reason);
+        }
+    }
     match app.supervisor.add_mcp_server(
         &machine_id,
         name.trim(),
         detail.trim(),
         command.trim(),
         body.needs_key,
+        body.connection,
     ) {
         Ok(plugin) => {
             let receipt = Receipt {

@@ -9,7 +9,6 @@
 import { PanelSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowRight,
   ChatCircleDots,
   Eye,
   EyeSlash,
@@ -25,10 +24,10 @@ import BotFace from './BotFace.jsx'
 import { botFace, faceAvatar } from './bot-faces.js'
 import BotHome from './BotHome.jsx'
 import BotTemplateGallery from './BotTemplateGallery.jsx'
+import BotSetup, { BotRoster } from './BotSetup.jsx'
 import { HarnessMark } from './brand-marks.jsx'
 import {
   MAX_HANDOFF_HOPS,
-  STARTER_TEMPLATES,
   backendDisplayLabel,
   closeBotThread,
   countNeedsYou,
@@ -55,7 +54,8 @@ const VIEWS = [
   { id: 'groups', label: 'Groups' },
 ]
 
-export default function BotsView({ onStartChat = null, onStartGroupChat = null, searchTarget = null }) {
+export default function BotsView({ onStartChat = null, onStartGroupChat = null, searchTarget = null,
+  sidebarTarget, onBack, closeDrawer }) {
   const consoleState = useConsole()
   const api = consoleState?.api ?? null
   const allHarnesses = consoleState?.capabilities?.harnesses ?? []
@@ -72,7 +72,7 @@ export default function BotsView({ onStartChat = null, onStartGroupChat = null, 
   const [storageWarning, setStorageWarning] = useState(false)
   const [loadError, setLoadError] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
-  const [view, setView] = useState('bots')
+  const [view, setView] = useState('new')
   const [query, setQuery] = useState('')
   const [showHidden, setShowHidden] = useState(false)
   const [modal, setModal] = useState(null)
@@ -129,6 +129,14 @@ export default function BotsView({ onStartChat = null, onStartGroupChat = null, 
       const res = await client.saveBot(bundle, current)
       commitWorkspace(res.workspace, { saved: res.saved })
       setLoadError(null)
+      if (!current.bots.some(bot => bot.config.id === bundle.config.id) && bundle.preferences?.notify_level === 'muted') {
+        try {
+          const prefs = await client.updatePreferences(bundle.config.id, { notify_level: 'muted' }, res.workspace)
+          commitWorkspace(prefs.workspace, { saved: prefs.saved })
+        } catch (err) {
+          setLoadError(`Bot created, but notifications could not be muted. ${errorCopy(err)}`)
+        }
+      }
       setSelectedId(bundle.config.id)
       setView('bots')
     },
@@ -287,8 +295,7 @@ export default function BotsView({ onStartChat = null, onStartGroupChat = null, 
     () => (selectedId ? workspace.bots.find((b) => b.config.id === selectedId) ?? null : null),
     [workspace.bots, selectedId],
   )
-  const featuredTemplates = STARTER_TEMPLATES.slice(0, 3)
-  const firstBot = view === 'bots' && workspace.bots.length === 0
+  const settingUp = !selectedBot && (view === 'new' || (view === 'bots' && !botsPending && !workspace.bots.length))
 
   const openFromTemplate = (template) => {
     const draft = createBotFromTemplate(template, {
@@ -299,15 +306,7 @@ export default function BotsView({ onStartChat = null, onStartGroupChat = null, 
     setModal({ bot: draft, tab: 'soul', isNew: true, templateName: template.name })
   }
 
-  const openBlank = () => {
-    const draft = createBotFromTemplate(null, {
-      harnessId: defaultAppId,
-      existingIds,
-    })
-    draft.config = { ...draft.config, name: '', avatar: faceAvatar('01') }
-    draft.soul_md = ''
-    setModal({ bot: draft, tab: 'soul', isNew: true })
-  }
+  const openBlank = () => setView('new')
 
   const openImport = () => {
     const draft = createBotFromTemplate(null, {
@@ -443,9 +442,17 @@ export default function BotsView({ onStartChat = null, onStartGroupChat = null, 
     )
   }
 
+  const rosterProps = {
+    target: sidebarTarget, bots: workspace.bots, active: selectedBot?.config.id, onBack, closeDrawer,
+    onNavigate: next => { setSelectedId(null); setView(next) },
+    onSelect: id => { setView('bots'); setSelectedId(id) },
+    onImport: openImport,
+  }
+
   return (
     <div className="bots-view">
-      <div className="bt-page">
+      {!settingUp && <BotRoster {...rosterProps} />}
+      <div className={settingUp ? 'bt-setup-page' : 'bt-page'}>
         {storageWarning && (
           <p className="bt-notice" role="status">
             Could not write bots workspace to local storage. Changes stay only for this session.
@@ -457,7 +464,11 @@ export default function BotsView({ onStartChat = null, onStartGroupChat = null, 
           </p>
         )}
 
-        {selectedBot ? (
+        {settingUp ? (
+          <BotSetup {...rosterProps} appId={defaultAppId} appName={harnessLabel(defaultAppId, allHarnesses)}
+            onSave={saveBundle}
+            onAdvanced={bot => setModal({ bot, tab: 'soul', isNew: true, advanced: true })} />
+        ) : selectedBot ? (
           <BotHome
             bot={selectedBot}
             pinned={workspace.pinned.includes(selectedBot.config.id) || Boolean(selectedBot.preferences?.pinned)}
@@ -511,12 +522,10 @@ export default function BotsView({ onStartChat = null, onStartGroupChat = null, 
                   <UploadSimple size={16} aria-hidden="true" />
                   Import bot
                 </button>
-                {!firstBot && (
-                  <button type="button" className="bt-btn bt-btn--primary" onClick={openBlank}>
-                    <Plus size={16} aria-hidden="true" />
-                    New bot
-                  </button>
-                )}
+                <button type="button" className="bt-btn bt-btn--primary" onClick={openBlank}>
+                  <Plus size={16} aria-hidden="true" />
+                  New bot
+                </button>
               </div>
             </header>
 
@@ -530,35 +539,7 @@ export default function BotsView({ onStartChat = null, onStartGroupChat = null, 
               ))}
             </div>
 
-            {view === 'bots' && (botsPending ? <PanelSkeleton label="Loading bots" /> : firstBot ? (
-              <div className="bt-empty-state">
-                <section className="bt-signal" aria-labelledby="bt-first-title">
-                  <div className="bt-signal-story">
-                    <h2 id="bt-first-title">Give a bot <br />a job.</h2>
-                    <p>Decide what it should do and when it needs to ask you. Its instructions and memory stay with it.</p>
-                    <button type="button" className="bt-btn bt-btn--primary" onClick={openBlank}>
-                      <Plus size={17} aria-hidden="true" />
-                      Create a bot
-                    </button>
-                  </div>
-                  <div className="bt-signal-scene" aria-hidden="true">
-                    <BotFace avatar="@02" className="bt-signal-relay" />
-                    <BotFace avatar="@03" className="bt-signal-beacon" />
-                    <BotFace avatar="@01" className="bt-signal-scout" />
-                  </div>
-                </section>
-
-                <section className="bt-quick-starters" aria-label="Starter templates">
-                  <div className="bt-section-head">
-                    <h3>Start with a job in mind</h3>
-                    <button type="button" className="bt-text-btn" onClick={() => setView('templates')}>
-                      See all templates <ArrowRight size={15} aria-hidden="true" />
-                    </button>
-                  </div>
-                  <BotTemplateGallery templates={featuredTemplates} onUseTemplate={openFromTemplate} compact />
-                </section>
-              </div>
-            ) : (
+            {view === 'bots' && (botsPending ? <PanelSkeleton label="Loading bots" /> : (
               <div className="bt-list-wrap">
                 {(workspace.bots.length > 3 || grouped.hiddenCount > 0) && (
                   <div className="bt-roster-bar">
@@ -785,6 +766,7 @@ export default function BotsView({ onStartChat = null, onStartGroupChat = null, 
           open
           initialBot={modal.bot}
           initialTab={modal.tab}
+          startAdvanced={modal.advanced}
           templateName={modal.templateName}
           onBrowseTemplates={() => { setModal(null); setView('templates') }}
           isNew={modal.isNew}

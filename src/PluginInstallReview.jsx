@@ -1,7 +1,7 @@
 import { useId } from 'react'
-import { CaretDown, Shield, Warning } from '@phosphor-icons/react'
+import { CaretDown, Desktop, Devices, FolderSimple, GitBranch, Shield, Warning } from '@phosphor-icons/react'
 import { CLAUDE_PART_LABEL, POWER_LABEL, RUNTIME_LABEL, SCOPE_HINT, SCOPE_LABEL, contributionLines } from './plugins.js'
-import { projectName } from './projects.js'
+import { duplicatedNames, projectName } from './projects.js'
 
 function InstallPermissions({ manifest, newPowers }) {
   const AccessIcon = manifest.not_sandboxed ? Warning : Shield
@@ -29,36 +29,62 @@ function InstallPermissions({ manifest, newPowers }) {
   )
 }
 
-function InstallScope({ scopes, scope, project, projects, onScope, onProject, busy }) {
+const scopeIcons = { global: Devices, machine: Desktop, project_local: FolderSimple, project: GitBranch }
+
+function InstallScope({ scopes, scope, onScope, busy }) {
   const id = useId()
-  const hasProjectScope = scope === 'project' || scope === 'project_local'
   return (
     <div className="pg-install-scope">
-      <fieldset disabled={busy} aria-describedby={id + '-hint'}>
+      <fieldset disabled={busy}>
         <legend>Install for</legend>
-        <div className="pg-install-options">
-          {scopes.map((s) => (
-            <label className="pg-install-option" key={s}>
-              <input type="radio" name={id + '-scope'} value={s} checked={s === scope} disabled={busy} onChange={() => onScope(s)} />
-              <span>{SCOPE_LABEL[s] ?? s}</span>
-            </label>
-          ))}
-        </div>
-        <p id={id + '-hint'}>{SCOPE_HINT[scope]}</p>
-      </fieldset>
-      {hasProjectScope && (projects.length ? (
-        <fieldset disabled={busy}>
-          <legend>Choose a project</legend>
-          <div className="pg-install-options">
-            {projects.map((p) => (
-              <label className="pg-install-option" key={p.id}>
-                <input type="radio" name={id + '-project'} value={p.id} checked={p.id === project} disabled={busy} onChange={() => onProject(p.id)} />
-                <span>{projectName(p)}</span>
+        <div className="pg-scope-list">
+          {scopes.map((s) => {
+            const Icon = scopeIcons[s] ?? FolderSimple
+            return (
+              <label className="pg-scope-choice" key={s}>
+                <Icon size={19} aria-hidden="true" />
+                <span>
+                  <strong id={`${id}-${s}`}>{SCOPE_LABEL[s] ?? s}</strong>
+                  <span id={`${id}-${s}-hint`}>{SCOPE_HINT[s]}</span>
+                </span>
+                <input type="radio" name={id + '-scope'} value={s} checked={s === scope} disabled={busy} onChange={() => onScope(s)}
+                  aria-labelledby={`${id}-${s}`} aria-describedby={`${id}-${s}-hint`} />
               </label>
-            ))}
+            )
+          })}
+        </div>
+      </fieldset>
+    </div>
+  )
+}
+
+export function ProjectStep({ scope, project, projects, onProject, busy, hint = SCOPE_HINT[scope] }) {
+  const id = useId()
+  const duplicates = duplicatedNames(projects)
+  return (
+    <div className="pg-detail-body pg-install-scope pg-project-step">
+      <fieldset disabled={busy}>
+        <legend>Choose a project</legend>
+        <p>{hint}</p>
+        {projects.length ? (
+          <div className="pg-scope-list">
+            {projects.map((p, index) => {
+              const name = projectName(p)
+              return (
+                <label className="pg-scope-choice" key={p.id}>
+                  <FolderSimple size={19} aria-hidden="true" />
+                  <span>
+                    <strong>{name}</strong>
+                    {duplicates.has(name) && <span className="pv">{p.folders?.[0] ?? p.id}</span>}
+                  </span>
+                  <input type="radio" name={id} value={p.id} checked={p.id === project}
+                    autoFocus={project ? project === p.id : index === 0} onChange={() => onProject(p.id)} />
+                </label>
+              )
+            })}
           </div>
-        </fieldset>
-      ) : <p>Add a project before installing to a project.</p>)}
+        ) : <p>Add a project first, or go back and choose another install option.</p>}
+      </fieldset>
     </div>
   )
 }
@@ -100,8 +126,11 @@ function InstallFacts({ manifest }) {
   )
 }
 
-export default function PluginInstallReview({ staged, scope, project, projects, onScope, onProject, busy, error }) {
+export default function PluginInstallReview({ staged, choosingProject, scope, project, projects, onScope, onProject, busy, error }) {
   const { manifest } = staged
+  if (choosingProject) {
+    return <ProjectStep scope={scope} project={project} projects={projects ?? []} onProject={onProject} busy={busy} />
+  }
   return (
     <div className="pg-detail-body pg-install-body">
       {staged.replaces != null && (
@@ -143,8 +172,7 @@ export default function PluginInstallReview({ staged, scope, project, projects, 
         </section>
       )}
 
-      <InstallScope scopes={staged.scopes ?? ['machine']} scope={scope} project={project}
-        projects={projects ?? []} onScope={onScope} onProject={onProject} busy={busy} />
+      <InstallScope scopes={staged.scopes ?? ['machine']} scope={scope} onScope={onScope} busy={busy} />
       <InstallFacts manifest={manifest} />
       {error && <p className="pn-error" role="alert">{error}</p>}
     </div>

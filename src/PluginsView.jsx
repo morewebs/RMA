@@ -6,8 +6,8 @@
 
 import './settings-list.css'
 import SearchResetButton from './SearchResetButton.jsx'
-import { useId, useRef, useState } from 'react'
-import { MagnifyingGlass, Plus } from '@phosphor-icons/react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { CaretRight, MagnifyingGlass, Plus, PuzzlePiece } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { HarnessMark } from './brand-marks.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
@@ -20,6 +20,7 @@ import {
   INSTALLED_EMPTY_NONE,
   POWER_SHORT,
   RUNTIME_LABEL,
+  activeInstalledSection,
   clashes,
   installedCountLine,
   installedEmptyLine,
@@ -55,6 +56,7 @@ export default function PluginsView() {
   // What the Install dialog is open for: a Discover entry, or a direct
   // install (folder, git repo, archive).
   const [installing, setInstalling] = useState(null)
+  const [addingMarketplace, setAddingMarketplace] = useState(false)
   const {
     pluginCatalogPending, pluginsError, marketplacesError, refreshPlugins, refreshMarketplaces, setPluginEnabled,
   } = useConsole()
@@ -120,22 +122,6 @@ export default function PluginsView() {
   return (
     <div className="panel pg-panel">
       <header className="pg-head">
-        <div>
-          <h1 className="dv-title">Plugins</h1>
-          <p className="dv-meta">
-            Browse plugins and manage what’s installed.
-          </p>
-        </div>
-        {/* The dialog's own title, so the door and the panel agree: the dialog
-            behind this button takes a folder, a git repo or an archive, and
-            naming all three here would list what its tabs already say. */}
-        <button type="button" className="dv-act primary pg-install-action" onClick={() => setInstalling({ entry: null })}>
-          <Plus size={16} aria-hidden="true" />
-          Install a plugin
-        </button>
-      </header>
-
-      <div className="pg-navigation">
         <div className="pg-tabs" role="tablist" aria-label="Plugins" onKeyDown={onTabKey}>
           {TABS.map((t) => (
             <button
@@ -153,8 +139,20 @@ export default function PluginsView() {
             </button>
           ))}
         </div>
-        <div className="pg-toolbar-slot" ref={setToolbarHost} />
-      </div>
+        {tab === 'marketplaces' ? (
+          <button type="button" className="dv-act primary pg-install-action" disabled={pluginCatalogPending}
+            onClick={() => setAddingMarketplace(true)}>
+            <Plus size={16} aria-hidden="true" />
+            Add marketplace
+          </button>
+        ) : (
+          <button type="button" className="dv-act primary pg-install-action" onClick={() => setInstalling({ entry: null })}>
+            <Plus size={16} aria-hidden="true" />
+            Install a plugin
+          </button>
+        )}
+      </header>
+      <div className="pg-toolbar-slot" ref={setToolbarHost} />
 
       {(pluginsError || marketplacesError) && (
         <p className="pn-error pg-refresh-error" role="alert">
@@ -180,9 +178,10 @@ export default function PluginsView() {
           />
         )}
       </div>
-      <div className="pg-stage" hidden={tab !== 'installed'} role="tabpanel" id={panelId('installed')} aria-labelledby={tabId('installed')}>
+      <div className="pg-stage pg-installed-stage" hidden={tab !== 'installed'} role="tabpanel" id={panelId('installed')} aria-labelledby={tabId('installed')}>
         {tab === 'installed' && (pluginCatalogPending ? <LoadingIndicator label="Loading installed plugins" skeleton /> : (
           <InstalledPlugins
+            onDiscover={() => setTab('discover')}
             onUpdate={(entry) => setInstalling({ entry })}
             onReview={(source) => setInstalling({ source })}
             enablement={enablement}
@@ -190,7 +189,8 @@ export default function PluginsView() {
         ))}
       </div>
       <div className="pg-stage" hidden={tab !== 'marketplaces'} role="tabpanel" id={panelId('marketplaces')} aria-labelledby={tabId('marketplaces')}>
-        {tab === 'marketplaces' && (pluginCatalogPending ? <LoadingIndicator label="Loading marketplaces" skeleton /> : <PluginMarketplaces />)}
+        {pluginCatalogPending ? <LoadingIndicator label="Loading marketplaces" skeleton /> :
+          <PluginMarketplaces adding={addingMarketplace} onClose={() => setAddingMarketplace(false)} />}
       </div>
 
       {installing && (
@@ -200,7 +200,67 @@ export default function PluginsView() {
   )
 }
 
-function InstalledPlugins({ onUpdate, onReview, enablement }) {
+function sectionTop(panel, nav, target) {
+  const inset = nav.offsetWidth >= nav.parentElement.clientWidth ? nav.offsetHeight : 12
+  return target.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - inset
+}
+
+function InstalledJumps({ reviewCount, installedCount, builtinCount }) {
+  const navRef = useRef(null)
+  const [active, setActive] = useState(-1)
+  const sections = [
+    ...(reviewCount ? [['review', 'Needs review', reviewCount]] : []),
+    ['plugins', 'Installed', installedCount],
+    ...(builtinCount ? [['builtin', 'Built in', builtinCount]] : []),
+  ]
+
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    const panel = nav.closest('.pg-panel')
+    const content = nav.nextElementSibling
+    const targets = [...content.querySelectorAll('[data-installed-section]')]
+    const update = () => {
+      const starts = targets.map(el => sectionTop(panel, nav, el))
+      const max = panel.scrollHeight - panel.clientHeight
+      const compact = nav.offsetWidth >= nav.parentElement.clientWidth
+      setActive(compact && max <= nav.offsetHeight + 1 ? -1 : activeInstalledSection(starts, panel.scrollTop, max))
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(panel)
+    observer.observe(content)
+    observer.observe(nav)
+    panel.addEventListener('scroll', update)
+    update()
+    return () => {
+      observer.disconnect()
+      panel.removeEventListener('scroll', update)
+    }
+  }, [reviewCount, installedCount, builtinCount])
+
+  function jump(id, index) {
+    const nav = navRef.current
+    const panel = nav.closest('.pg-panel')
+    const target = panel.querySelector(`[data-installed-section="${id}"]`)
+    const top = sectionTop(panel, nav, target)
+    target.focus({ preventScroll: true })
+    const reduced = document.documentElement.hasAttribute('data-reduce-motion') ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    panel.scrollTo({ top: index === 0 ? 0 : Math.ceil(top), behavior: reduced ? 'instant' : 'smooth' })
+  }
+
+  return (
+    <nav ref={navRef} className="pg-installed-jumps" aria-label="Installed sections" hidden={active < 0}>
+      {sections.map(([id, label, count], index) => (
+        <button type="button" key={id} aria-current={active === index ? 'location' : undefined}
+          onClick={() => jump(id, index)}>
+          <span>{count}</span> {label}
+        </button>
+      ))}
+    </nav>
+  )
+}
+
+function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
   const { plugins, catalog, marketplaces, projects, removePlugin } = useConsole()
   // Which plugins have settings of their own, and where a JavaScript
   // plugin shows up in the app - both read from the install record.
@@ -219,6 +279,7 @@ function InstalledPlugins({ onUpdate, onReview, enablement }) {
   // The installed list's search. It narrows what the list draws and never
   // reorders it; plugins.js owns what a word may match.
   const [query, setQuery] = useState('')
+  const [expanded, setExpanded] = useState(null)
   const builtin = plugins?.builtin ?? []
   const installed = plugins?.installed ?? []
   const shown = searchInstalled(installed, query)
@@ -249,6 +310,8 @@ function InstalledPlugins({ onUpdate, onReview, enablement }) {
   )
 
   return (
+    <>
+    <InstalledJumps reviewCount={found.length + pending.length} installedCount={shown.length} builtinCount={builtin.length} />
     <div className="pg-installed-view">
       {clashing.map((c) => (
         <p key={c.name} className="pg-warn-block pg-clash">
@@ -257,37 +320,9 @@ function InstalledPlugins({ onUpdate, onReview, enablement }) {
         </p>
       ))}
 
-      <h2 className="pn-section">Built in</h2>
-      <p className="pn-lead">Off hides an app from every picker. Its chats keep working.</p>
-      <div className="pn-list pg-list-full pn-list--tight">
-        {builtin.map((p) => (
-          <div className="pn-row pg-builtin-row" key={p.id}>
-            <div className="pg-main">
-              <div className="pg-icon-tile">
-                <HarnessMark harness={p.id} size={18} />
-              </div>
-              <div>
-                <div className="pn-name">{p.name}</div>
-                <div className="pn-detail">
-                  {p.available ? `App${p.version ? ` · ${p.version}` : ''}` : 'App · not installed'}
-                </div>
-              </div>
-            </div>
-            <Toggle
-              variant="inline"
-              checked={p.enabled}
-              label={`Enable ${p.name}`}
-              pending={enablement.pending}
-              onChange={() => enablement.set(p.id, !p.enabled)}
-            />
-            {switchError(p.id)}
-          </div>
-        ))}
-      </div>
-
       {(found.length > 0 || pending.length > 0) && (
         <>
-          <h2 className="pn-section">Waiting for your review</h2>
+          <h2 className="pn-section" data-installed-section="review" tabIndex={-1}>Waiting for your review</h2>
           <p className="pn-lead">Nothing here runs on this computer until you have seen what it asks for.</p>
           <div className="pn-list pg-list-full pn-list--tight">
             {found.map((f) => (
@@ -338,10 +373,7 @@ function InstalledPlugins({ onUpdate, onReview, enablement }) {
         </>
       )}
 
-      <h2 className="pn-section">Installed</h2>
-      {installed.length > 0 && (
-        <p className="pn-lead">Off stops a plugin on this computer and keeps its settings. Remove deletes it.</p>
-      )}
+      <section data-installed-section="plugins" aria-label="Installed plugins" tabIndex={-1}>
       {/* The list's one way in. A field over an empty list would be a control
           with nothing to act on, so it appears with the first installed
           plugin; its hint appears only once the list is long enough that a
@@ -371,28 +403,43 @@ function InstalledPlugins({ onUpdate, onReview, enablement }) {
               <SearchResetButton variant="catalog" onClear={() => setQuery('')} />
             )}
           </div>
-          {/* The count only while a query is on: at rest the section has no
-              count of its own and a second one would be noise. */}
+          {!filtering && (
+            <p className="pg-installed-count">{installed.filter(p => p.enabled).length} of {installed.length} enabled</p>
+          )}
           {filtering && shown.length > 0 && (
             <p className="pg-installed-count">{installedCountLine(shown.length, installed.length)}</p>
           )}
+          {filtering && !shown.length && <p className="pg-installed-count">0 of {installed.length} shown</p>}
         </div>
       )}
-      {installed.length === 0 && <p className="pn-empty">{INSTALLED_EMPTY_NONE}</p>}
+      {installed.length === 0 && (
+        <div className="pg-installed-empty">
+          <PuzzlePiece size={26} weight="duotone" aria-hidden="true" />
+          <p className="pn-empty">{INSTALLED_EMPTY_NONE}</p>
+          <button type="button" className="pn-btn" onClick={onDiscover}>Browse plugins</button>
+        </div>
+      )}
       {/* A query that found nothing is not an empty list: it names the query
           rather than inviting an install. */}
       {filtering && installed.length > 0 && shown.length === 0 && (
-        <p className="pn-empty">{installedEmptyLine(query)}</p>
+        <div className="pg-installed-empty">
+          <MagnifyingGlass size={22} aria-hidden="true" />
+          <p className="pn-empty">{installedEmptyLine(query)}</p>
+          <button type="button" className="pn-btn" onClick={() => setQuery('')}>Clear search</button>
+        </div>
       )}
-      <div className="pn-list pg-list-full">
+      <div className="pg-installed-list">
         {shown.map((p) => {
           const entry = entries.get(p.id)
           const orphaned = p.marketplace !== 'local' && !known.has(p.marketplace)
           const author = p.author ?? entry?.author
+          const open = expanded === p.id
+          const scope = scopeLabel(p, nameOf(p.project))
           return (
-            <div className="pn-row pn-row--stack" key={p.id}>
-              <div className="pn-row-main">
-                <div className="pg-main">
+            <div className="pg-installed-item" key={p.id}>
+              <div className="pg-installed-line">
+                <button className="pg-main pg-installed-summary" type="button" aria-expanded={open}
+                  onClick={() => setExpanded(open ? null : p.id)}>
                   <PluginIcon
                     name={p.name}
                     id={p.id}
@@ -400,26 +447,22 @@ function InstalledPlugins({ onUpdate, onReview, enablement }) {
                     icon={entry?.icon_data_url}
                     size={36}
                   />
-                  <div>
-                    <div className="pn-name">
+                  <span className="pg-installed-copy">
+                    <span className="pn-name">
                       {pluginTitle(p.name)}
-                      {p.version && <span className="pg-version">{p.version}</span>}
+                      {p.version && <span className="pg-version"> {p.version}</span>}
                       {/* The daemon lists this plugin's harness among the
                           installed plugins when the plugin declares one; the
                           chip says which list's row it also fills. */}
                       {p.harness && <span className="pg-badge-harness">App</span>}
-                      {author && <span className="pg-author-badge">by {author}</span>}
-                      {p.marketplace !== 'local' && <span className="pg-badge-marketplace">@{p.marketplace}</span>}
-                    </div>
-                    <div className="pn-detail">{p.description ?? RUNTIME_LABEL[p.runtime]}</div>
-                  </div>
-                </div>
+                    </span>
+                    <span className="pn-detail">{p.description ?? RUNTIME_LABEL[p.runtime]}</span>
+                    {p.project && <span className="pg-sub">{scope}</span>}
+                    {notSandboxed(p) && <span className="pg-chip pg-warn">Runs as you, not sandboxed</span>}
+                  </span>
+                  <CaretRight size={14} aria-hidden="true" />
+                </button>
                 <div className="pn-actions">
-                  {hasSettings(p.id) && (
-                    <button type="button" className="pn-btn" onClick={() => pluginHost.openSettings(p.id)}>
-                      Settings
-                    </button>
-                  )}
                   {entry?.update && (
                     <button type="button" className="pn-btn pg-update" onClick={() => onUpdate(entry)}>
                       Update{entry.version ? ` to ${entry.version}` : ''}
@@ -432,52 +475,9 @@ function InstalledPlugins({ onUpdate, onReview, enablement }) {
                     pending={enablement.pending}
                     onChange={() => enablement.set(p.id, !p.enabled)}
                   />
-                  {confirmRemove === p.id ? (
-                    <button
-                      type="button"
-                      className="pn-btn pn-btn--danger"
-                      ref={armWatch.buttonRef}
-                      onBlur={armWatch.onBlur}
-                      disabled={removing === p.id}
-                      onClick={() => {
-                        setConfirmRemove(null)
-                        setRemoving(p.id)
-                        run(() => removePlugin(p.id)).finally(() => setRemoving(null))
-                      }}
-                    >
-                      {removing === p.id ? 'Removing…' : 'Remove it'}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="pn-btn"
-                      disabled={removing != null}
-                      onClick={() => setConfirmRemove(p.id)}
-                    >
-                      Remove
-                    </button>
-                  )}
                 </div>
               </div>
               {switchError(p.id)}
-              <div className="pg-facts">
-                <span className="pg-chip">{RUNTIME_LABEL[p.runtime] ?? p.runtime}</span>
-                <span className="pg-chip">{scopeLabel(p, nameOf(p.project))}</span>
-                {(p.powers ?? []).map((w) => (
-                  <span key={w} className="pg-chip">
-                    {POWER_SHORT[w] ?? w}
-                  </span>
-                ))}
-                {notSandboxed(p) && <span className="pg-chip pg-warn">Runs as you, not sandboxed</span>}
-                {/* Where a JavaScript plugin shows up in the app. */}
-                {pluginHost?.records.get(p.id)?.ui.inputs.length > 0 && (
-                  <span className="pg-chip">In the composer</span>
-                )}
-                {pluginHost?.records.get(p.id)?.ui.views.length > 0 && (
-                  <span className="pg-chip">In the sidebar</span>
-                )}
-              </div>
-              <div className="pg-source pv">{sourceLabel(p.source)}</div>
               {orphaned && (
                 <div className="pg-sub">Its marketplace was removed: it keeps working, with no more updates.</div>
               )}
@@ -487,24 +487,103 @@ function InstalledPlugins({ onUpdate, onReview, enablement }) {
                   its next use, after a short pause.
                 </div>
               )}
-              {confirmRemove === p.id && (
-                // What the second press takes, in the row it takes it from: a
-                // tooltip is not saying it before it happens, because a person
-                // reading the armed row is not hovering anything.
-                <div className="pg-sub">
-                  Its folder on this computer is deleted.{' '}
-                  {p.marketplace === 'local'
-                    ? 'Install it again from its folder, repo or archive to get it back.'
-                    : 'Its marketplace still lists it, so it can be installed again from there.'}
-                  {removeScopeNote(p) ? ` ${removeScopeNote(p)}` : ''}
+              {open && (
+                <div className="pg-installed-detail">
+                  <div className="pg-facts">
+                    <span className="pg-chip">{RUNTIME_LABEL[p.runtime] ?? p.runtime}</span>
+                    {scope && !p.project && <span className="pg-chip">{scope}</span>}
+                    {(p.powers ?? []).map((w) => (
+                      <span key={w} className="pg-chip">{POWER_SHORT[w] ?? w}</span>
+                    ))}
+                    {pluginHost?.records.get(p.id)?.ui.inputs.length > 0 && (
+                      <span className="pg-chip">In the composer</span>
+                    )}
+                    {pluginHost?.records.get(p.id)?.ui.views.length > 0 && (
+                      <span className="pg-chip">In the sidebar</span>
+                    )}
+                  </div>
+                  <div className="pg-source pv">{sourceLabel(p.source)}</div>
+                  {(author || p.marketplace !== 'local') && (
+                    <div className="pg-sub">
+                      {author && <span>By {author} </span>}
+                      {p.marketplace !== 'local' && <span className="pg-badge-marketplace">@{p.marketplace}</span>}
+                    </div>
+                  )}
+                  <p>Turning off a plugin keeps its settings.</p>
+                  <div className="pg-installed-controls">
+                    {hasSettings(p.id) && (
+                      <button type="button" className="pn-btn" onClick={() => pluginHost.openSettings(p.id)}>
+                        Settings
+                      </button>
+                    )}
+                    {confirmRemove === p.id || removing === p.id ? (
+                      <button
+                        type="button"
+                        className="pn-btn pn-btn--danger"
+                        ref={armWatch.buttonRef}
+                        onBlur={armWatch.onBlur}
+                        disabled={removing === p.id}
+                        onClick={() => {
+                          setConfirmRemove(null)
+                          setRemoving(p.id)
+                          run(() => removePlugin(p.id)).finally(() => setRemoving(null))
+                        }}
+                      >
+                        {removing === p.id ? 'Removing…' : 'Remove it'}
+                      </button>
+                    ) : (
+                      <button type="button" className="pn-btn" disabled={removing != null}
+                        onClick={() => setConfirmRemove(p.id)}>
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  {confirmRemove === p.id && (
+                    <div className="pg-sub" role="alert">
+                      Its folder on this computer is deleted.{' '}
+                      {p.marketplace === 'local' || orphaned
+                        ? 'Install it again from its folder, repo or archive to get it back.'
+                        : 'Its marketplace still lists it, so it can be installed again from there.'}
+                      {removeScopeNote(p) ? ` ${removeScopeNote(p)}` : ''}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
           )
         })}
       </div>
-      <p className="pn-lead pg-mcp-note">MCP servers you set up by hand are in Settings, under MCP servers.</p>
-      {error && <p className="pn-error">{error}</p>}
+      {error && <p className="pn-error" role="alert">{error}</p>}
+      </section>
+      {builtin.length > 0 && (
+        <section className="pg-builtin" data-installed-section="builtin" aria-label="Built in" tabIndex={-1}>
+          <h2 className="pn-section">Built in</h2>
+          <p className="pn-lead">Off hides an app from every picker. Its chats keep working.</p>
+          <div className="pg-builtin-grid">
+            {builtin.map((p) => (
+              <div className="pg-builtin-row" key={p.id}>
+                <div className="pg-main">
+                  <HarnessMark harness={p.id} size={22} />
+                  <div>
+                    <div className="pn-name">{p.name}</div>
+                    <div className="pn-detail">{p.available ? p.version || 'Available' : 'Not installed'}</div>
+                  </div>
+                </div>
+                <Toggle
+                  variant="inline"
+                  checked={p.enabled}
+                  label={`Enable ${p.name}`}
+                  pending={enablement.pending}
+                  onChange={() => enablement.set(p.id, !p.enabled)}
+                />
+                {switchError(p.id)}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      <p className="pn-lead pg-mcp-note">Manage manually added servers in Settings → Apps &amp; integrations → MCP servers.</p>
     </div>
+    </>
   )
 }

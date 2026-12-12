@@ -22,14 +22,37 @@
   }
 }
 
+.nc-menu.is-phone {
+  width: min(340px, calc(100vw - 20px));
+  padding: 6px;
+}
+
 .nc-menu.is-phone .nc-item,
 .nc-menu.is-phone .nc-footer button,
 .nc-menu.is-phone .nc-search {
   min-height: 44px;
 }
 
+.nc-menu.is-phone .nc-item {
+  padding: 8px 12px;
+  font-size: 14.5px;
+}
+
 .nc-menu.is-phone .nc-search {
   flex-shrink: 0;
+}
+
+.nc-menu.is-phone .nc-search input {
+  font-size: 16px;
+}
+
+.nc-menu.is-phone .nc-items {
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+
+.nc-menu.is-phone .nc-items::-webkit-scrollbar {
+  display: none;
 }
 
 .nc-menu.is-out {

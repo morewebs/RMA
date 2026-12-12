@@ -72,6 +72,7 @@ export default function WebSettingsView({
   onAddProject = null,
   onBrowsePlugins = null,
   onSidebarSearchChange,
+  onSidebarToolsChange = null,
   target = null,
 }) {
   if (!paired) {
@@ -83,6 +84,7 @@ export default function WebSettingsView({
         onAddProject={onAddProject}
         onBrowsePlugins={onBrowsePlugins}
         onSidebarSearchChange={onSidebarSearchChange}
+        onSidebarToolsChange={onSidebarToolsChange}
         target={target}
         extraAppearance={<ConnectedWebPushSection />}
       />

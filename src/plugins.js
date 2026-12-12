@@ -51,19 +51,17 @@ export const CLAUDE_PART_LABEL = {
 export const SCOPE_LABEL = {
   global: 'Every device',
   machine: 'This computer',
-  project_local: 'One project, outside its repo',
-  project: 'One project, in its repo',
+  project_local: 'One project, just for you',
+  project: 'One project, shared in Git',
 }
 
-// What each scope means, under the picker. Who a plugin is for never
+// What each scope means, beside its label. Who a plugin is for never
 // changes what it may do: the powers above are the same in every scope.
 export const SCOPE_HINT = {
-  global:
-    'For every device on your account. Each of your other devices lists it for its own review before it installs there, and any device can turn it off for itself.',
-  machine: 'Only this computer gets it.',
-  project_local: "Only chats in the project get it. Its files stay in RMA's folder.",
-  project:
-    'Only chats in the project get it. Its files go into the project at .openremote/plugins, so whoever clones it has them - and reviews it before it runs.',
+  global: 'Other devices on your account ask for review before installing.',
+  machine: 'Use in all projects on this computer only.',
+  project_local: 'RMA keeps the files outside the repository.',
+  project: 'Adds files to .openremote/plugins for you to commit. Others review the plugin before it runs.',
 }
 
 // The scope an installed row shows; a project install names its project.
@@ -406,6 +404,14 @@ export function installFailedNote(message) {
 // package). Nothing hidden is searched: the install id, the powers, the path
 // keys and the version are all printed or not, but none of them is a name a
 // person would type to find a plugin.
+
+// A short last section can never scroll all the way to the top. Account for
+// fractional scroll positions against integer clientHeight and scrollHeight.
+export function activeInstalledSection(starts, top, maxScroll) {
+  if (starts.length < 2 || maxScroll <= 1) return -1
+  if (top >= maxScroll - 1) return starts.length - 1
+  return Math.max(0, starts.findLastIndex(start => start <= top))
+}
 
 /** The line the Installed tab shows when nothing is installed yet. */
 export const INSTALLED_EMPTY_NONE =

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The console's sidebar and titlebar colour: what shows behind
+    <!-- The console's canvas colour (surface-canvas): what shows behind
          the system bars and while the webview loads. -->
-    <color name="or_surface">#FF0F1216</color>
+    <color name="or_surface">#FF17181B</color>
 </resources>

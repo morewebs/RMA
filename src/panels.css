@@ -310,6 +310,18 @@
   border-color: rgba(255, 255, 255, 0.2);
 }
 
+@media (max-width: 639px) {
+  .pn-btn,
+  .pn-pick button {
+    min-height: 44px;
+  }
+
+  .pn-search input {
+    height: 44px;
+    font-size: 16px;
+  }
+}
+
 .pn-empty {
   margin: 12px 0 0;
   color: var(--text-3);

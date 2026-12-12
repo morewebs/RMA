@@ -1,58 +1,46 @@
-import { useState } from 'react'
+import { Fragment } from 'react'
 import {
-  BookOpen, CalendarDots, ClockCounterClockwise, DotsThree, GitPullRequest, Globe, Kanban, PuzzlePiece, Robot,
+  CalendarDots, ClockCounterClockwise, GitPullRequest, Globe, Kanban, PuzzlePiece, Robot,
 } from '@phosphor-icons/react'
-import ContextMenu from './ContextMenu.jsx'
-import { isSidebarTool, SIDEBAR_TOOL_GROUPS } from './sidebar-tools.js'
+import { isMobile } from './platform.js'
+import { DEFAULT_SHORTCUTS, SHORTCUTS } from './sidebar-tools.js'
 
 const ICONS = {
+  bots: Robot,
   board: Kanban,
   feed: ClockCounterClockwise,
   issues: GitPullRequest,
   automations: CalendarDots,
-  skills: BookOpen,
-  plugins: PuzzlePiece,
+  skills: PuzzlePiece,
+  browser: Globe,
 }
 
-export default function SidebarTools({ active, onSelect, onBrowser, browserOpen }) {
-  const [anchor, setAnchor] = useState(null)
-  const toolsActive = isSidebarTool(active)
-  const items = SIDEBAR_TOOL_GROUPS.flatMap(({ label, items }) => [
-    { header: label },
-    ...items.map(({ id, label: name }) => {
-      const Icon = ICONS[id]
-      return {
-        label: name,
-        icon: <Icon size={18} aria-hidden="true" />,
-        hint: active === id ? 'Current' : undefined,
-        onSelect: () => onSelect(id),
-      }
-    }),
-  ])
-  if (onBrowser) {
-    items.push({
-      label: browserOpen ? 'Close browser pane' : 'Open browser pane',
-      icon: <Globe size={18} aria-hidden="true" />,
-      onSelect: onBrowser,
-    })
-  }
+export default function SidebarTools({
+  active, onSelect, tools = DEFAULT_SHORTCUTS, onBrowser, browserOpen, paired, children,
+}) {
+  if (paired) return children
+  const current = active === 'plugins' ? 'skills' : active
+  const browser = isMobile ? 'browser' : 'browser pane'
+  const visible = tools.filter(id => id !== 'browser' || onBrowser)
+  if (!visible.length) return null
   return (
-    <nav className="sb-tools-grid" aria-label="Workspace tools">
-      <button type="button" className={`side-tile sb-tool-tile${active === 'bots' ? ' on' : ''}`}
-        aria-current={active === 'bots' ? 'page' : undefined} onClick={() => onSelect('bots')}>
-        <Robot size={18} aria-hidden="true" />
-        Bots
-      </button>
-      <button type="button" className={`side-tile sb-tool-tile${toolsActive || anchor ? ' on' : ''}`}
-        aria-haspopup="menu" aria-expanded={Boolean(anchor)}
-        onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
-        <DotsThree size={18} weight="bold" aria-hidden="true" />
-        More tools
-      </button>
-      {anchor && (
-        <ContextMenu anchor={anchor} anchorAlign="left" label="More tools"
-          items={items} onClose={() => setAnchor(null)} />
-      )}
-    </nav>
+    <div className="sb-tools" role="group" aria-label="Workspace tools">
+      {visible.map(id => {
+        if (id === 'machines') return <Fragment key={id}>{children}</Fragment>
+        const Icon = ICONS[id]
+        const toggle = id === 'browser'
+        const selected = toggle ? browserOpen : current === id
+        return (
+          <button key={id} type="button" className={`side-tile sb-tool-tile${selected ? ' on' : ''}`}
+            aria-current={!toggle && selected ? 'page' : undefined}
+            aria-pressed={toggle ? !!browserOpen : undefined}
+            title={toggle ? `${browserOpen ? 'Close' : 'Open'} ${browser}` : undefined}
+            onClick={toggle ? onBrowser : () => onSelect(id)}>
+            <Icon size={18} aria-hidden="true" />
+            {SHORTCUTS[id]}
+          </button>
+        )
+      })}
+    </div>
   )
 }

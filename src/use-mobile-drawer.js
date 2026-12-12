@@ -40,7 +40,7 @@ export function useMobileDrawer(enabled, open, setOpen) {
       const frame = event.currentTarget
       if (active.current || !event.isPrimary || event.pointerType === 'mouse' || event.button !== 0 ||
         !frame.contains(event.target) || event.target.closest?.(
-          'input, textarea, select, [contenteditable], [role="dialog"], [role="listbox"], [role="menu"]',
+          'input, textarea, select, [contenteditable], [role="dialog"], [role="listbox"], [role="menu"], .mm-scope-bar, pre, [data-swipe-ignore]',
         )) return
       const sheet = frame.querySelector('.app-sheet')
       const sidebar = frame.querySelector('.sidebar')

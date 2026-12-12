@@ -518,6 +518,7 @@ html[data-density='compact'] .am-rule {
 }
 
 .settings--compact :is(.stg-search input, .stg-kb-filter input) {
+  min-height: 40px;
   font-size: 16px;
 }
 
@@ -591,4 +592,59 @@ html[data-density='compact'] .am-rule {
 .settings--compact .stg-result-where {
   max-width: 100%;
   text-align: left;
+}
+
+.stg-shortcuts {
+  margin-top: var(--space-6);
+}
+
+.stg-shortcuts-head,
+.stg-shortcut-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.stg-shortcuts-head {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.stg-shortcuts-head .pn-section {
+  margin: 0;
+}
+
+.stg-shortcuts > .pn-detail {
+  margin: 4px 0 12px;
+}
+
+.stg-shortcut-controls > button:not(.tg-switch) {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-compact);
+  color: var(--text-2);
+}
+
+.stg-shortcut-controls > button:not(.tg-switch):enabled:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+.stg-shortcut-controls > button:disabled {
+  opacity: .3;
+}
+
+.stg-shortcuts .pn-row {
+  min-height: 54px;
+}
+
+@media (pointer: coarse) {
+  .stg-shortcut-controls > button:not(.tg-switch) {
+    width: 40px;
+    height: 44px;
+  }
 }

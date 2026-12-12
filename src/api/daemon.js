@@ -925,7 +925,7 @@ export class DaemonApi {
     return this.call('GET', '/mcp-servers')
   }
 
-  addMcpServer(machineId, { name, detail, command, needsKey }) {
+  addMcpServer(machineId, { name, detail, command, needsKey, connection }) {
     return this.call('POST', '/mcp-servers', {
       request_id: newRequestId(),
       machine: machineId,
@@ -933,6 +933,7 @@ export class DaemonApi {
       detail,
       command,
       needs_key: needsKey,
+      connection,
     })
   }
 

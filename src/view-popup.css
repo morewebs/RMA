@@ -74,6 +74,37 @@
   border-radius: 0;
 }
 
+.vp-phone-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 52px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-app);
+}
+
+.vp-phone-back.vp-close {
+  position: static;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  color: var(--text-1);
+}
+
+.vp-phone-title {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-1);
+}
+
+.vp-backdrop.is-phone .vp-phone-head + .vp-body .pn-head h1,
+.vp-backdrop.is-phone .vp-phone-head + .vp-body .dv-head h1 {
+  display: none;
+}
+
 /* A narrow desktop window uses the same full-screen frame. */
 @media (max-width: 640px) {
   .vp-backdrop {

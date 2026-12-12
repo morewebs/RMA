@@ -1,17 +1,15 @@
-// Plugins > Marketplaces: where Discover's plugins come from. A
-// marketplace is a Claude Code catalog - or one in a similar layout, which
-// the daemon reads the same way - added from owner/repo, a git URL, a
-// folder or a link to a marketplace.json. Off hides it from Discover;
-// removing it keeps what was installed from it. RMA's own can be
-// turned off, not removed.
-
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { ArrowClockwise, CaretRight, FolderSimple, GithubLogo, GitBranch, Link } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { canPickFolder, pickFolder } from './pick-folder.js'
 import { fetchedLabel } from './plugins.js'
 import { errorCopy } from './error-copy.js'
+import { useDialog } from './dialog-focus.js'
+import { useBack } from './use-back.js'
+import Toggle from './Toggle.jsx'
 
-// Where a marketplace is fetched from, in a line.
+const sourceIcons = { github: GithubLogo, git: GitBranch, directory: FolderSimple }
+
 function sourceText(source) {
   if (!source) return ''
   if (source.kind === 'github') return `github.com/${source.repo}${source.ref ? `#${source.ref}` : ''}`
@@ -21,144 +19,145 @@ function sourceText(source) {
   return ''
 }
 
-export default function PluginMarketplaces() {
-  const { marketplaces, addMarketplace, refreshMarketplace, setMarketplaceEnabled, removeMarketplace } =
-    useConsole()
-  const [value, setValue] = useState('')
-  const [adding, setAdding] = useState(false)
-  const [busy, setBusy] = useState(null)
-  const [confirmRemove, setConfirmRemove] = useState(null)
+function MarketplaceDialog({ remove, value, setValue, onClose }) {
+  const { addMarketplace, removeMarketplace } = useConsole()
+  const panelRef = useRef(null)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const close = () => { if (!busy) onClose() }
+  useDialog(panelRef, close)
+  useBack(true, close)
+  const title = remove ? `Remove ${remove}?` : 'Add marketplace'
 
-  const add = async () => {
-    const source = value.trim()
-    if (!source) return
-    setAdding(true)
+  async function submit(event) {
+    event.preventDefault()
+    if (busy || (!remove && !value.trim())) return
+    setBusy(true)
     setError(null)
     try {
-      await addMarketplace(source)
-      setValue('')
+      if (remove) await removeMarketplace(remove)
+      else {
+        await addMarketplace(value.trim())
+        setValue('')
+      }
+      onClose()
     } catch (err) {
       setError(errorCopy(err))
-    } finally {
-      setAdding(false)
+      setBusy(false)
     }
   }
 
-  const run = async (name, action) => {
-    setBusy(name)
-    setError(null)
-    try {
-      await action()
-    } catch (err) {
-      setError(errorCopy(err))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const browse = async () => {
+  async function browse() {
     const path = await pickFolder('Choose the marketplace folder')
     if (path) setValue(path)
   }
 
   return (
-    <div className="pg-marketplaces-view">
-      <h2 className="pn-section">Add a marketplace</h2>
-      <p className="pn-lead">
-        Add a Claude Code plugin marketplace: a GitHub owner/repo, a git URL, a folder, or a link.
-        One built in a similar layout works too. Off hides its plugins from Discover.
-      </p>
-      <div className="pg-add-row">
-        <input
-          className="dv-command pg-add-input"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') add()
-          }}
-          placeholder="owner/repo"
-          spellCheck={false}
-          autoComplete="off"
-          aria-label="Where the marketplace is"
-        />
-        {canPickFolder && (
-          <button type="button" className="pn-btn" onClick={browse}>
-            Browse
-          </button>
+    <div className="dv-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
+      <form className="dv-modal dv-modal--form pg-mkt-dialog" ref={panelRef} role="dialog"
+        aria-modal="true" aria-label={title} tabIndex={-1} onSubmit={submit}>
+        <h2 className="dv-modal-title">{title}</h2>
+        {remove ? (
+          <p className="dv-modal-hint">Installed plugins will keep working, but they’ll stop receiving updates from this marketplace.</p>
+        ) : (
+          <>
+            <p className="dv-modal-hint">Use a Claude Code marketplace. One built in a similar layout works too.</p>
+            <label htmlFor="pg-market-source">GitHub repository, Git URL, folder or marketplace.json link</label>
+            <div className="pg-add-row">
+              <input id="pg-market-source" className="pg-add-input" data-dialog-initial
+                value={value} disabled={busy} onChange={e => setValue(e.target.value)}
+                placeholder="owner/repo" spellCheck={false} autoComplete="off" />
+              {canPickFolder && <button type="button" className="pn-btn" disabled={busy} onClick={browse}>Browse</button>}
+            </div>
+          </>
         )}
-        <button type="button" className="dv-act" onClick={add} disabled={!value.trim() || adding}>
-          {adding ? 'Fetching…' : 'Add'}
-        </button>
-      </div>
-      {error && <p className="pn-error">{error}</p>}
+        {error && <p className="pn-error" role="alert">{error}</p>}
+        <footer className="pg-mkt-actions">
+          <button type="button" className="pn-btn" disabled={busy} onClick={close}>Cancel</button>
+          <button type="submit" className={remove ? 'pn-btn pn-btn--danger' : 'dv-act primary'}
+            disabled={busy || (!remove && !value.trim())}>
+            {remove ? (busy ? 'Removing…' : 'Remove marketplace') : (busy ? 'Fetching…' : 'Add marketplace')}
+          </button>
+        </footer>
+      </form>
+    </div>
+  )
+}
 
-      <h2 className="pn-section">Added</h2>
-      {(marketplaces ?? []).length === 0 && (
-        <p className="pn-empty">
-          No marketplace has been added yet. Everything under Plugins works without one: a marketplace
-          only adds Discover's catalog and its updates.
-        </p>
+export default function PluginMarketplaces({ adding, onClose }) {
+  const { marketplaces, refreshMarketplace, setMarketplaceEnabled } = useConsole()
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(null)
+  const [remove, setRemove] = useState(null)
+  const [error, setError] = useState(null)
+
+  async function run(name, action) {
+    setBusy(name)
+    setError(null)
+    try {
+      await action()
+    } catch (err) {
+      setError({ name, message: errorCopy(err) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className="pg-marketplaces-view">
+      {!marketplaces?.length ? (
+        <div className="pg-mkt-empty">
+          <h2>No marketplace has been added yet.</h2>
+          <p>Everything under Plugins works without one. Add a marketplace to browse plugins in Discover and get updates.</p>
+        </div>
+      ) : (
+        <>
+          <p className="pg-mkt-hint">Choose which marketplaces appear in Discover.</p>
+          <ul className="pg-mkt-list" aria-label="Plugin marketplaces">
+            {marketplaces.map(m => {
+              const Icon = sourceIcons[m.source?.kind] ?? Link
+              const source = sourceText(m.source)
+              return (
+                <li key={m.name}>
+                  <details>
+                    <summary>
+                      <Icon size={22} aria-hidden="true" />
+                      <span className="pg-mkt-copy">
+                        <strong>{m.name}</strong>
+                        <span className="pg-mkt-meta">
+                          {m.refreshed_at && !m.error && <span>{m.plugin_count} {m.plugin_count === 1 ? 'plugin' : 'plugins'}</span>}
+                          <span role="status">{busy === m.name ? 'Updating…' : fetchedLabel(m)}</span>
+                        </span>
+                      </span>
+                      <CaretRight size={14} aria-hidden="true" />
+                    </summary>
+                    <div className="pg-mkt-detail">
+                      {m.description || (m.owner && `By ${m.owner}`)}
+                      {source && <div className="pg-source pv">{source}</div>}
+                      {m.removable && <button type="button" className="pn-btn pn-btn--danger"
+                        disabled={busy !== null} onClick={() => setRemove(m.name)}>Remove marketplace</button>}
+                    </div>
+                  </details>
+                  <div className="pg-mkt-actions">
+                    <button className="pg-mkt-refresh" type="button" title="Refresh marketplace"
+                      aria-label={`Refresh ${m.name}`} disabled={busy !== null}
+                      onClick={() => run(m.name, () => refreshMarketplace(m.name))}>
+                      <ArrowClockwise size={18} aria-hidden="true" />
+                    </button>
+                    <Toggle label={`Show ${m.name} in Discover`} checked={m.enabled}
+                      pending={busy !== null} onChange={() => run(m.name, () => setMarketplaceEnabled(m.name, !m.enabled))} />
+                  </div>
+                  {(error?.name === m.name || m.error) && (
+                    <div className="pg-failed" role="alert">{error?.name === m.name ? error.message : m.error}</div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </>
       )}
-      <div className="pn-list pg-list-full">
-        {(marketplaces ?? []).map((m) => (
-          <div className="pn-row pn-row--stack pg-mkt-card" key={m.name}>
-            <div className="pn-row-main">
-              <div>
-                <div className="pn-name">{m.name}</div>
-                <div className="pn-detail">
-                  {m.description ?? (m.owner ? `By ${m.owner}` : 'A plugin marketplace')}
-                </div>
-              </div>
-              <div className="pn-actions">
-                <button
-                  type="button"
-                  className="pn-btn"
-                  disabled={busy === m.name}
-                  onClick={() => run(m.name, () => refreshMarketplace(m.name))}
-                >
-                  {busy === m.name ? 'Fetching…' : 'Refresh'}
-                </button>
-                <button
-                  type="button"
-                  className={m.enabled ? 'pn-btn on' : 'pn-btn'}
-                  onClick={() => run(m.name, () => setMarketplaceEnabled(m.name, !m.enabled))}
-                >
-                  {m.enabled ? 'On' : 'Off'}
-                </button>
-                {m.removable &&
-                  (confirmRemove === m.name ? (
-                    <button
-                      type="button"
-                      className="pn-btn pn-btn--danger"
-                      onClick={() => {
-                        setConfirmRemove(null)
-                        run(m.name, () => removeMarketplace(m.name))
-                      }}
-                    >
-                      Remove it
-                    </button>
-                  ) : (
-                    <button type="button" className="pn-btn" onClick={() => setConfirmRemove(m.name)}>
-                      Remove
-                    </button>
-                  ))}
-              </div>
-            </div>
-            <div className="pg-source pv">{sourceText(m.source)}</div>
-            <div className="pg-sub pg-mkt-meta">
-              {m.refreshed_at && !m.error ? (
-                <span className="pg-chip">{m.plugin_count} {m.plugin_count === 1 ? 'plugin' : 'plugins'}</span>
-              ) : null}
-              <span className="pg-mkt-status">{fetchedLabel(m)}</span>
-            </div>
-            {m.error && <div className="pg-sub pg-failed">Couldn&apos;t fetch it: {m.error}</div>}
-          </div>
-        ))}
-      </div>
-      <p className="pn-lead pg-mcp-note">
-        Removing a marketplace keeps what you installed from it; those plugins just stop getting updates.
-      </p>
+      {(adding || remove) && <MarketplaceDialog remove={remove} value={value} setValue={setValue}
+        onClose={() => { setRemove(null); onClose() }} />}
     </div>
   )
 }

@@ -4,6 +4,7 @@ import { ArrowRight, ArrowSquareOut, CaretDown, Shield, Warning, X } from '@phos
 import PluginIcon from './PluginIcon.jsx'
 import { CLAUDE_PART_LABEL, POWER_LABEL, RUNTIME_LABEL, entryState, notSandboxed, pluginTitle } from './plugins.js'
 import { openExternal, webLink } from './platform.js'
+import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import './devices.css'
 import './plugins.css'
@@ -40,6 +41,7 @@ function TechnicalDetails({ entry, technicalId }) {
 export function PluginDetailModal({ entry, onClose, onInstall }) {
   const panelRef = useRef(null)
   const handleClose = () => onClose?.()
+  useBack(Boolean(entry), handleClose)
   useDialog(panelRef, handleClose, { open: Boolean(entry) })
 
   if (!entry) return null

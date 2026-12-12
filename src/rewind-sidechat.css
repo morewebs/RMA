@@ -609,16 +609,61 @@ html[data-reduce-motion] .sc-drawer {
   }
 
   .sc-drawer {
+    position: fixed;
+    inset: 52px 0 0 0;
+    z-index: 45;
     width: 100%;
     border-left: 0;
     border-top: 1px solid var(--line);
   }
+
+  .sc-composer textarea {
+    font-size: 16px;
+    resize: none;
+  }
+}
+
+.app-frame.is-mobile .sc-drawer {
+  position: fixed;
+  inset: 52px 0 0 0;
+  z-index: 45;
+  width: 100%;
+  border-left: 0;
+  border-top: 1px solid var(--line);
+}
+
+.app-frame.is-mobile .sc-head {
+  padding: 8px 10px 8px 14px;
+}
+
+.app-frame.is-mobile .sc-icon-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+}
+
+.app-frame.is-mobile .rw-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 13.5px;
+}
+
+.app-frame.is-mobile .sc-inline-send {
+  min-height: 38px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.app-frame.is-mobile .sc-composer textarea {
+  min-height: 48px;
+  font-size: 16px;
+  resize: none;
 }
 
 @media (pointer: coarse) {
   .rw-btn,
   .sc-icon-btn,
   .sc-inline-send {
-    min-height: 36px;
+    min-height: 40px;
   }
 }

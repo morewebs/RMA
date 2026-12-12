@@ -1098,6 +1098,7 @@ impl Supervisor {
         detail: &str,
         command: &str,
         needs_key: bool,
+        connection: Option<crate::mcp_bridge::Config>,
     ) -> Result<McpServerEntry, SupervisorError> {
         let machine = self
             .with_store(|s| s.machine(machine_id).cloned())
@@ -1109,6 +1110,7 @@ impl Supervisor {
             )));
         }
         let server = McpServerEntry {
+            connection: connection.as_ref().map(|c| c.settings.clone()),
             id: format!("custom-{}@{}", uuid::Uuid::new_v4(), machine.id),
             catalog_id: None,
             name: name.to_string(),
@@ -1121,9 +1123,25 @@ impl Supervisor {
             created_at: now_ms(),
             updated_at: now_ms(),
         };
-        let added = self
-            .with_store(|s| s.add_mcp_server(server))
-            .map_err(store_error)?;
+        let added = self.with_store(|s| {
+            let saved = if let Some(config) = connection {
+                if machine.id != self.this_machine {
+                    return Err(SupervisorError::Conflict(
+                        "Open Settings on the target machine to configure this server.".into(),
+                    ));
+                }
+                Some(config.save(s, &server).map_err(SupervisorError::Conflict)?)
+            } else {
+                None
+            };
+            let result = s.add_mcp_server(server).map_err(store_error);
+            if result.is_err() {
+                for path in saved.into_iter().flatten() {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+            result
+        })?;
         self.commands_changed();
         Ok(added)
     }
@@ -1212,8 +1230,12 @@ impl Supervisor {
     }
 
     pub fn remove_mcp_server(&self, id: &str) -> Result<(), SupervisorError> {
-        self.with_store(|s| s.remove_mcp_server(id))
-            .map_err(store_error)?;
+        self.with_store(|s| {
+            s.remove_mcp_server(id)?;
+            let _ = std::fs::remove_file(crate::mcp_bridge::config_path(s.dir(), id));
+            Ok(())
+        })
+        .map_err(store_error)?;
         self.commands_changed();
         Ok(())
     }
@@ -1239,13 +1261,39 @@ impl Supervisor {
     /// enabled plugin whose key (if it needs one) the machine has. A plugin
     /// still waiting on its key acknowledgment doesn't ride - starting it
     /// would just fail.
-    fn mcp_servers(&self) -> Vec<openremote_harness::McpServer> {
+    fn mcp_servers(
+        &self,
+        workspace: Option<&std::path::Path>,
+    ) -> Vec<openremote_harness::McpServer> {
         let machine = self.this_machine;
         self.with_store(|s| {
+            let project = workspace.and_then(|w| crate::plugin_runtime::scope::project_of(s, w));
             s.mcp_servers()
                 .iter()
                 .filter(|p| p.machine == machine && p.state() == "running")
                 .filter_map(|p| {
+                    if let Some(config) = &p.connection {
+                        if config.project.is_some() && config.project != project {
+                            return None;
+                        }
+                        let path = crate::mcp_bridge::config_path(s.dir(), &p.id);
+                        let exe = self
+                            .controls
+                            .get()
+                            .map(|c| c.exe.clone())
+                            .or_else(|| std::env::current_exe().ok())?;
+                        return Some(openremote_harness::McpServer {
+                            id: p.server_id(),
+                            command: exe.to_string_lossy().into_owned(),
+                            args: vec![
+                                "mcp-bridge".into(),
+                                path.to_string_lossy().into_owned(),
+                                project
+                                    .map(|id| id.to_string())
+                                    .unwrap_or_else(|| "isolated".into()),
+                            ],
+                        });
+                    }
                     let mut words = p.command.split_whitespace();
                     let command = words.next()?.to_string();
                     Some(openremote_harness::McpServer {
@@ -1921,7 +1969,7 @@ impl Supervisor {
             resume: None,
             include_deltas: true,
             fast: current.fast,
-            mcp_servers: self.mcp_servers_for(&id, &current.harness),
+            mcp_servers: self.mcp_servers_for(&id, &current.harness, current.workspace.as_deref()),
             plugin_dirs: self.plugin_dirs(current.workspace.as_deref()),
             allowed_tools: self.allowed_tools(&current.harness),
             state_dir: Some(self.harness_state_dir(&current.harness)),
@@ -3155,7 +3203,11 @@ impl Supervisor {
                 resume,
                 include_deltas: true,
                 fast: session.fast,
-                mcp_servers: self.mcp_servers_for(&session.id, &session.harness),
+                mcp_servers: self.mcp_servers_for(
+                    &session.id,
+                    &session.harness,
+                    session.workspace.as_deref(),
+                ),
                 plugin_dirs: self.plugin_dirs(session.workspace.as_deref()),
                 allowed_tools: self.allowed_tools(&session.harness),
                 state_dir: Some(self.harness_state_dir(&session.harness)),

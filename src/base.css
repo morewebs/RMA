@@ -128,3 +128,15 @@ button {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+
+/* Touch shells use overlay scroll gestures rather than reserved desktop scrollbar tracks. */
+.app-frame.is-mobile :is(.sb-list, .cv-scroll, .pn-view, .dv-page, .devices, .board, .automations, .bots, .op-page, .vp-body, .mm-scope-bar),
+.vp-backdrop.is-phone :is(.vp-body, .stg-body, .stg-side, .pn-view, .mm-scope-bar) {
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+
+.app-frame.is-mobile :is(.sb-list, .cv-scroll, .pn-view, .dv-page, .devices, .board, .automations, .bots, .op-page, .vp-body, .mm-scope-bar)::-webkit-scrollbar,
+.vp-backdrop.is-phone :is(.vp-body, .stg-body, .stg-side, .pn-view, .mm-scope-bar)::-webkit-scrollbar {
+  display: none;
+}

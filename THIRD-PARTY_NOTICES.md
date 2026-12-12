@@ -301,6 +301,7 @@ Compiled into the desktop shell and the Android shell (not the standalone daemon
 - regex 1.13.1 - MIT OR Apache-2.0
 - regex-automata 0.4.18 - MIT OR Apache-2.0
 - regex-syntax 0.8.11 - MIT OR Apache-2.0
+- reqwest 0.12.28 - MIT OR Apache-2.0
 - reqwest 0.13.5 - MIT OR Apache-2.0
 - rustc-hash 2.1.3 - Apache-2.0 OR MIT
 - same-file 1.0.6 - Unlicense/MIT

@@ -593,9 +593,14 @@
     flex: none;
   }
 
+  .dv-act,
   .dv-modal .dv-act,
   .dv-modal .pn-btn {
     min-height: 44px;
+  }
+
+  .dv-modal :is(input, textarea, select) {
+    font-size: 16px;
   }
 
   .dv-modal-hint {

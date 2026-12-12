@@ -405,7 +405,7 @@ export default function IssuesView({
                     : 'No pull requests found for this repository.'
                 : 'No items match the current filters.'}
             </p>
-            {activeItems.length > 0 && hasFilters ? (
+            {activeItems.length > 0 && hasFilters && (
               <button
                 type="button"
                 className="op-btn op-btn--sm"
@@ -417,10 +417,6 @@ export default function IssuesView({
                 }}
               >
                 Clear filters
-              </button>
-            ) : (
-              <button type="button" className="op-btn op-btn--sm" onClick={refresh} disabled={loading}>
-                Refresh
               </button>
             )}
           </section>

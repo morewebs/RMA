@@ -1,172 +1,183 @@
-// Add an MCP server by hand (Settings > MCP servers). The
-// command is what that machine would start; a key, if it needs one,
-// stays there.
-
 import { useRef, useState } from 'react'
-import { X } from '@phosphor-icons/react'
+import { CaretDown, Globe, Plus, Broadcast, TerminalWindow, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
-import './devices.css'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
-import { checkMcpCommand } from './form-checks.js'
+import { useAnchoredPicker } from './use-anchored-picker.js'
+import PickerMenu from './PickerMenu.jsx'
+import { ProjectStep } from './PluginInstallReview.jsx'
+import { connection, templateDraft } from './mcp-connection.js'
 import { errorCopy } from './error-copy.js'
+import './devices.css'
+import './plugins.css'
+import './mcp-form.css'
 
-const STATUS = { online: 'Online', offline: 'Offline', waiting: 'Has not checked in' }
+const types = [['stdio', 'Local command', TerminalWindow], ['http', 'HTTP', Globe], ['sse', 'SSE', Broadcast]]
+const scopes = { machine: 'All projects', project_local: 'One project, private', project: 'One project, shared in Git' }
+const protocols = { auto: 'Automatic', ...Object.fromEntries(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'].map(v => [v, v])) }
+
+function Choice({ label, options, value, change }) {
+  const menus = useAnchoredPicker('settings')
+  return <div className="dv-host">
+    {label}
+    <button type="button" className="dv-select" aria-label={`${label}: ${options[value]}`} {...menus.trigger(label)}>
+      {options[value]} <CaretDown size={14} />
+    </button>
+    {menus.isOpen(label) && <PickerMenu label={label} groups={null} selectedId={value}
+      items={Object.entries(options).map(([id, name]) => ({ id, name }))}
+      onChoose={change} {...menus.menu} />}
+  </div>
+}
+
+function Values({ local, rows, change }) {
+  const noun = local ? 'variable' : 'header'
+  return <div className="mcp-values">
+    {rows.map((row, i) => <div key={i} className="mcp-pair">
+      {row.map((value, j) => <input key={j} value={value} type={j ? 'password' : 'text'}
+        aria-label={`${noun} ${i + 1} ${j ? 'value' : 'name'}`} autoComplete="off" spellCheck={false}
+        placeholder={j ? 'Value' : local ? 'API_KEY' : 'Authorization'}
+        onChange={e => change(rows.map((pair, k) => k !== i ? pair : j ? [pair[0], e.target.value] : [e.target.value, pair[1]]))} />)}
+      <button type="button" className="dv-modal-close" aria-label={`Remove ${noun} ${i + 1}`}
+        onClick={() => change(rows.filter((_, k) => k !== i))}><X /></button>
+    </div>)}
+    <button type="button" className="mcp-add-value" onClick={() => change([...rows, ['', '']])}>
+      <Plus size={14} /> {rows.length ? `Add ${noun}` : local ? 'Add environment variable' : 'Add header'}
+    </button>
+    {rows.length > 0 && <small>Values are stored privately on the selected machine and sent only to this server.</small>}
+  </div>
+}
 
 export default function AddMcpServerModal({ onClose }) {
-  useBack(true, onClose)
+  const { machines, mcpServers, projects = [], addMcpServer } = useConsole()
   const panelRef = useRef(null)
-  useDialog(panelRef, onClose)
-  const { machines, mcpServers, addMcpServer } = useConsole()
-  const online = (machines ?? []).find((m) => m.machine.status === 'online')
-  const [name, setName] = useState('')
-  const [detail, setDetail] = useState('')
-  const [command, setCommand] = useState('')
-  const [machineId, setMachineId] = useState(null)
-  const [needsKey, setNeedsKey] = useState(false)
+  const fileRef = useRef(null)
+  const [d, setDraft] = useState({ transport: 'stdio', scope: 'machine', env: [], headers: [] })
+  const [choosing, setChoosing] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
-  // The modal can open before the machine list has arrived (the daemon
-  // restarting, the first seconds after launch), so a mount-time pick
-  // would stick null forever. While no machine was picked, the choice
-  // follows the first online one - the Add button wakes when the list
-  // does instead of staying dead for the modal's lifetime.
-  const effectiveMachineId = machineId ?? online?.machine.id ?? null
-  const machine = (machines ?? []).find((m) => m.machine.id === effectiveMachineId)?.machine ?? null
-  const ready = name.trim() && detail.trim() && command.trim() && machine?.status === 'online'
-  // The command's own shape, said under the field once the person has left it:
-  // an empty field on a form nobody has typed in yet is not an error, but an
-  // emptied one is, and a dead Add button with no reason is the habit this
-  // replaces.
-  const commandProblem = checkMcpCommand(command)
-  const [commandTouched, setCommandTouched] = useState(false)
-  const duplicate =
-    ready &&
-    (mcpServers ?? []).some(
-      (p) => p.machine === effectiveMachineId && p.name.toLowerCase() === name.trim().toLowerCase(),
-    )
+  const [error, setError] = useState('')
+  const [touched, setTouched] = useState(false)
+  const back = () => {
+    if (busy) return
+    if (!choosing) return onClose()
+    setChoosing(false)
+    setError('')
+  }
+  useBack(true, back)
+  useDialog(panelRef, back)
+  const set = (key, value) => {
+    setDraft(prev => ({ ...prev, [key]: value }))
+    setError('')
+  }
+  const local = d.transport === 'stdio'
+  const scoped = d.scope !== 'machine'
+  // Settings already selects the daemon. Never redirect a draft's secrets to
+  // another machine just because the selected one went offline.
+  const targets = (machines ?? []).map(m => m.machine)
+  const target = targets.find(m => m.this_machine) ?? (targets.length === 1 ? targets[0] : null)
+  const machine = target?.status === 'online' ? target : null
+  const name = d.name?.trim()
+  const command = (local ? d.command : d.url)?.trim()
+  let config, problem
+  try {
+    config = connection(d)
+  } catch (err) {
+    if (local || command) problem = errorCopy(err)
+  }
+  if (!machine) problem = 'This machine is offline. Reconnect it to add a server.'
+  else if (name && mcpServers?.some(p => p.machine === machine.id && p.name.toLowerCase() === name.toLowerCase()))
+    problem = 'A server with this name already exists on this machine.'
+  const ready = machine && name && command && !problem && config && (!choosing || projects?.some(p => p.id === d.project))
 
-  const oneMachine = (machines ?? []).filter((m) => m.machine.status === 'online').length <= 1
-  const hint = duplicate
-    ? `${name.trim()} is already on ${oneMachine ? 'this computer' : machine.name}.`
-    : oneMachine
-      ? 'The command is what this computer starts. A key, if it needs one, stays here.'
-      : 'The command is what that machine would start. A key, if it needs one, stays there.'
-
-  const add = async () => {
-    if (!ready || duplicate || busy) return
-    setBusy(true)
-    setError(null)
+  const loadTemplate = async e => {
+    const file = e.target.files[0]
+    e.target.value = ''
+    if (!file) return
     try {
-      await addMcpServer(effectiveMachineId, {
-        name: name.trim(),
-        detail: detail.trim(),
-        command: command.trim(),
-        needsKey,
-      })
+      if (file.size > 65536) throw new Error()
+      setDraft(templateDraft(JSON.parse(await file.text())))
+      setTouched(true)
+      setError('')
+      panelRef.current.querySelector('details').open = false
+      panelRef.current.querySelector('.mcp-body').scrollTop = 0
+    } catch {
+      setError('Choose a valid RMA server template from .openremote/mcp (up to 64 KB).')
+    }
+  }
+
+  const submit = async () => {
+    if (!ready || busy) return
+    if (scoped && !choosing) return setChoosing(true)
+    setBusy(true)
+    try {
+      await addMcpServer(machine.id, { name, command, detail: d.detail?.trim() || '', needsKey: local && !!d.needsKey, connection: config })
       onClose()
     } catch (err) {
       setError(errorCopy(err))
       setBusy(false)
     }
   }
-
-  return (
-    <div
-      className="dv-modal-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-    >
-      <div className="dv-modal dv-modal--form" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Add an MCP server">
-        <div className="dv-modal-head">
-          <h2 className="dv-modal-title">Add an MCP server</h2>
-          <button className="dv-modal-close" onClick={onClose} title="Close">
-            <X size={14} weight="bold" />
-          </button>
-        </div>
-        <p className="dv-modal-hint">
-          An MCP server you run yourself. Plugins can bring their own; this is for one that comes
-          with none.
-        </p>
-        <label className="dv-host">
-          Name
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Notes"
-            spellCheck={false}
-            autoComplete="off"
-          />
-        </label>
-        <label className="dv-host">
-          What it does
-          <input
-            value={detail}
-            onChange={(e) => setDetail(e.target.value)}
-            placeholder="Read the notes repo"
-            spellCheck={false}
-          />
-        </label>
-        <label className="dv-host">
-          Command
-          <input
-            className="dv-command"
-            value={command}
-            onChange={(e) => setCommand(e.target.value)}
-            onBlur={() => setCommandTouched(true)}
-            placeholder="npx -y @scope/server"
-            spellCheck={false}
-            autoComplete="off"
-            aria-invalid={commandTouched && commandProblem ? 'true' : undefined}
-            aria-describedby={commandTouched && commandProblem ? 'mcp-command-problem' : undefined}
-          />
-        </label>
-        {/* The Add button is disabled on an empty command; this is the reason,
-            under the field, once the person has been in it. */}
-        {commandTouched && commandProblem && (
-          <p className="pn-note" id="mcp-command-problem" role="alert">
-            {commandProblem}
-          </p>
-        )}
-        {!oneMachine && (
-          <div className="dv-host">
-            Machine
-            <div className="pn-pick">
-              {(machines ?? []).map((m) => (
-                <button
-                  key={m.machine.id}
-                  type="button"
-                  disabled={m.machine.status !== 'online'}
-                  className={m.machine.id === effectiveMachineId ? 'on' : ''}
-                  onClick={() => setMachineId(m.machine.id)}
-                >
-                  <span className="pn-pick-name">{m.machine.name}</span>
-                  <span>{STATUS[m.machine.status] ?? m.machine.status}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        <button
-          type="button"
-          className={`dv-check${needsKey ? ' on' : ''}`}
-          aria-pressed={needsKey}
-          onClick={() => setNeedsKey((v) => !v)}
-        >
-          {oneMachine ? 'It needs a key' : 'It needs a key on that machine'}
-        </button>
-        <p className="dv-host-hint">{hint}</p>
-        {error && <p className="pn-error">{error}</p>}
-        <button
-          type="button"
-          className="dv-act dv-connect"
-          disabled={!ready || duplicate || busy}
-          onClick={add}
-        >
-          {busy ? 'Adding…' : 'Add MCP server'}
-        </button>
+  const field = (key, label, placeholder, extra = {}) => <label className="dv-host">
+    {label}
+    <input value={d[key] ?? ''} onChange={e => set(key, e.target.value)} onBlur={() => setTouched(true)}
+      autoComplete="off" spellCheck={false} placeholder={placeholder} {...extra} />
+  </label>
+  const values = local ? 'env' : 'headers'
+  const hint = d.scope === 'project'
+    ? 'RMA writes a template in .openremote/mcp for you to commit. It includes the command or URL and arguments. Put secrets only in headers or environment variables.'
+    : 'Only chats in this project can use the server. Nothing is written to the repository.'
+  return <div className="dv-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) back() }}>
+    <div className="dv-modal mcp-form" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Add an MCP server">
+      <div className="dv-modal-head">
+        <h2 className="dv-modal-title">Add an MCP server</h2>
+        <button className="dv-modal-close" disabled={busy} onClick={onClose} aria-label="Close"><X weight="bold" /></button>
       </div>
+      <div className="mcp-body" hidden={choosing}>
+        <fieldset disabled={busy}>
+          <div className="mcp-fields">
+            {field('name', 'Name', 'Team notes', { autoFocus: true })}
+            <Choice label="Available in" options={scopes} value={d.scope} change={v => set('scope', v)} />
+          </div>
+          <div className="mcp-types" role="group" aria-label="Connection type">
+            {types.map(([id, label, Icon]) => <button key={id} type="button" aria-pressed={d.transport === id}
+              onClick={() => { set('transport', id); setTouched(false) }}><Icon size={16} />{label}</button>)}
+          </div>
+          {local ? <div className="mcp-fields mcp-command">
+            {field('command', 'Command', 'npx')}
+            {field('args', 'Arguments', '-y @scope/server')}
+          </div> : field('url', d.transport === 'http' ? 'HTTP endpoint' : 'Server-sent events endpoint',
+            `https://example.com/${d.transport === 'http' ? 'mcp' : 'sse'}`, { type: 'url' })}
+          <Values key={values} local={local} rows={d[values]} change={v => set(values, v)} />
+          <details onToggle={e => {
+            if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' })
+          }}>
+            <summary>Advanced settings <CaretDown /></summary>
+            {field('detail', 'Description (optional)', 'Search and read team notes')}
+            <div className="mcp-fields">
+              {field('timeout', 'Timeout (ms)', '30000', { type: 'number', min: 1, max: 3600000 })}
+              {d.transport !== 'sse' && <Choice label="Protocol version" options={protocols} value={d.protocol || 'auto'}
+                change={v => set('protocol', v === 'auto' ? '' : v)} />}
+            </div>
+            <label className="mcp-toggle"><input type="checkbox" checked={!!d.share} onChange={e => set('share', e.target.checked)} />
+              <span>Share {local ? 'process' : 'connection'} within each project<small>Chats in the same project may see each other’s server state.</small></span>
+            </label>
+            {local && <label className="mcp-toggle"><input type="checkbox" checked={!!d.needsKey} onChange={e => set('needsKey', e.target.checked)} />
+              Wait until I set up a key on the machine</label>}
+          </details>
+        </fieldset>
+      </div>
+      {choosing && <ProjectStep scope={d.scope} project={d.project} projects={projects ?? []} busy={busy}
+        onProject={v => set('project', v)} hint={hint} />}
+      {(error || (problem && (touched || !machine))) && <p role="alert" className="pn-error">{error || problem}</p>}
+      <footer>
+        {!choosing && !name && !command && !d.env.length && !d.headers.length && <>
+          <input hidden type="file" accept=".json" ref={fileRef} onChange={loadTemplate} />
+          <button type="button" className="mcp-import" onClick={() => fileRef.current.click()}>Import<span> template</span></button>
+        </>}
+        <button type="button" className="pn-btn" onClick={back} disabled={busy}>{choosing ? 'Back' : 'Cancel'}</button>
+        <button type="button" className="pn-btn on" disabled={busy || !ready} onClick={submit}>
+          {busy ? 'Adding…' : scoped && !choosing ? 'Choose project' : 'Add MCP server'}
+        </button>
+      </footer>
     </div>
-  )
+  </div>
 }

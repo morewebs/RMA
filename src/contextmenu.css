@@ -17,16 +17,22 @@
   position: fixed;
   inset: 0;
   z-index: 119;
-  background: rgba(0, 0, 0, 0.18);
+  background: rgba(5, 7, 12, 0.44);
   touch-action: none;
 }
 
 .ctx-menu.is-phone {
-  width: 280px;
+  width: min(304px, calc(100vw - 24px));
+  scrollbar-width: none;
+}
+
+.ctx-menu.is-phone::-webkit-scrollbar {
+  display: none;
 }
 
 .ctx-menu.is-phone .nc-item {
-  font-size: 14px;
+  min-height: 44px;
+  font-size: 14.5px;
   padding: 8px 12px;
 }
 

@@ -5,9 +5,9 @@
 
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Bell, CaretDown, CaretRight, X } from '@phosphor-icons/react'
+import { CaretDown, CaretRight, Desktop, DeviceMobile, Globe, Shield, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
-import { kindLabel, madeMachineElsewhere, newDevices, platformLabel, signedIn } from './cloud.js'
+import { isPhone, kindLabel, madeMachineElsewhere, newDevices, platformLabel, signedIn } from './cloud.js'
 import { errorCopy } from './error-copy.js'
 import './notices.css'
 
@@ -105,13 +105,13 @@ export default function CloudNotices({ reviewTarget }) {
 
   const deviceReview = fresh.length > 0 && (
     <div className="cn-card">
-      <div className="cn-card-icon" aria-hidden="true"><Bell size={16} weight="duotone" /></div>
-      <div className="cn-card-copy">
-        <div className="cn-card-title" role="status">
-          {fresh.length} new Cloud {fresh.length === 1 ? 'device' : 'devices'}
-        </div>
-        <button type="button" className="cn-review-trigger" popoverTarget={reviewId}>
-          Review devices <CaretRight size={11} aria-hidden="true" />
+      <div role="status">
+        <button type="button" className="cn-review-trigger" popoverTarget={reviewId}
+          aria-label={`Review ${fresh.length} new Cloud ${fresh.length === 1 ? 'device' : 'devices'}`}>
+          <Shield size={18} weight="duotone" aria-hidden="true" />
+          New Cloud {fresh.length === 1 ? 'device' : 'devices'}
+          <span className="cn-count">{fresh.length}</span>
+          <CaretRight size={13} aria-hidden="true" />
         </button>
       </div>
       <section
@@ -130,18 +130,22 @@ export default function CloudNotices({ reviewTarget }) {
         }}
       >
         <header className="cn-panel-header">
-          <h2 id={`${reviewId}-title`} tabIndex={-1} ref={headingRef}>New Cloud devices</h2>
+          <h2 id={`${reviewId}-title`} tabIndex={-1} ref={headingRef}>Review Cloud devices</h2>
           <button type="button" className="cn-panel-close" aria-label="Close device review" popoverTarget={reviewId} popoverTargetAction="hide">
             <X size={16} aria-hidden="true" />
           </button>
         </header>
+        <p className="cn-prompt">Do you recognize {fresh.length === 1 ? 'this device' : 'these devices'}?</p>
         <ul className="cn-device-list">
           {fresh.map((device, index) => {
             const deviceLabel = `${reviewId}-device-${index}`
             const detailId = `${deviceLabel}-details`
             const expanded = reviewing === device.id
+            const Icon = isPhone(device) ? DeviceMobile : device.kind === 'web' ? Globe : Desktop
+            const duplicate = fresh.some(other => other.id !== device.id && other.name === device.name)
             const platform = device.kind === 'web' ? null : platformLabel(device.platform)
-            const detail = [kindLabel(device), platform, `ID ${device.id.slice(-6)}`].filter(Boolean).join(' · ')
+            const shortId = `ID ${device.id.slice(-6)}`
+            const detail = [kindLabel(device), platform, !duplicate && shortId].filter(Boolean).join(' · ')
             const lastSeen = device.online ? 'Online now' : device.last_seen_at
               ? `Last active ${lastActiveFormat.format(device.last_seen_at * 1000)}`
               : 'Offline'
@@ -159,9 +163,12 @@ export default function CloudNotices({ reviewTarget }) {
                     setDeviceError(null)
                   }}
                 >
+                  <Icon size={20} aria-hidden="true" />
                   <span className="cn-device-summary">
-                    <span className="cn-device-name" id={deviceLabel}>{device.name}</span>
-                    <span className="cn-device-meta">{lastSeen}</span>
+                    <span className="cn-device-name" id={deviceLabel}>
+                      {device.name}{duplicate && <small> {shortId}</small>}
+                    </span>
+                    <span className="cn-device-meta" data-online={device.online}>{lastSeen}</span>
                   </span>
                   <CaretDown size={13} aria-hidden="true" />
                 </button>

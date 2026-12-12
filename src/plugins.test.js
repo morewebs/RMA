@@ -21,6 +21,7 @@ import {
   sourceRequest,
   INSTALLED_EMPTY_NONE,
   INSTALLED_SEARCH_HINT_FROM,
+  activeInstalledSection,
   installedCountLine,
   installedEmptyLine,
   installedFields,
@@ -28,6 +29,15 @@ import {
   matchesInstalled,
   searchInstalled,
 } from './plugins.js'
+
+test('Installed jumps track section starts and reach a short final group at the scroll limit', () => {
+  const active = activeInstalledSection
+  assert.equal(active([0, 180, 900], 0, 0), -1)
+  assert.equal(active([0], 20, 300), -1)
+  assert.equal(active([0, 180, 900], 179, 640), 0)
+  assert.equal(active([0, 180, 900], 180, 640), 1)
+  assert.equal(active([0, 180, 900], 639.7, 640), 2)
+})
 
 test('only catalog entries with a shared display title need source labels', () => {
   const first = { name: 'runway-dev', marketplace: 'official' }

@@ -143,7 +143,7 @@
 /* The Android app: a touch-height bar, the name beside the drawer's toggle. */
 .titlebar.is-mobile {
   display: flex;
-  height: 56px;
+  height: 52px;
   align-items: center;
   justify-content: flex-start;
   padding: 0 8px;

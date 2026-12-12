@@ -47,7 +47,9 @@ test('the count appears while filtering, and the two empty answers stay apart', 
   assert.match(view, /filtering && shown\.length > 0 && \(/)
   assert.match(view, /installedCountLine\(shown\.length, installed\.length\)/)
   // Nothing installed: the module's invitation, not a search result.
-  assert.match(view, /\{installed\.length === 0 && <p className="pn-empty">\{INSTALLED_EMPTY_NONE\}<\/p>\}/)
+  const empty = view.match(/\{installed\.length === 0 && \(([\s\S]*?)<\/div>/)?.[1] ?? ''
+  assert.match(empty, /\{INSTALLED_EMPTY_NONE\}/)
+  assert.match(empty, /onClick=\{onDiscover\}/)
   // A query that found nothing: its own sentence, naming the query.
   assert.match(view, /filtering && installed\.length > 0 && shown\.length === 0/)
   assert.match(view, /installedEmptyLine\(query\)/)

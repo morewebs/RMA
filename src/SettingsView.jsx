@@ -35,6 +35,7 @@ import SignInModal from './SignInModal.jsx'
 import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
 import SidebarSearchSetting from './SidebarSearchSetting.jsx'
+import SidebarShortcutsSetting from './SidebarShortcutsSetting.jsx'
 import { SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, visibleSettingGroups } from './settings-search.js'
 import { projectName } from './projects.js'
 import { focusables } from './dialog-focus.js'
@@ -122,6 +123,7 @@ export default function SettingsView({
   web = false,
   onReplay = null, onOpenChat, onClose = null, onManualConnect = null,
   onAddProject = null, onBrowsePlugins = null, target = null, onSidebarSearchChange,
+  onSidebarToolsChange = null,
   machineControl = null,
   pluginsControl = null,
   extraAppearance = null,
@@ -1158,7 +1160,7 @@ export default function SettingsView({
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-appearance">Appearance</h2>
-            <p className="stg-lead">Adjust spacing, motion and what shows up in screen recordings.</p>
+            <p className="stg-lead">Customize the sidebar, spacing, motion and privacy.</p>
           </header>
           <div className="pn-list pn-list--tight">
             <SidebarSearchSetting mode={prefs.sidebar_search} onChange={(mode) => {
@@ -1209,6 +1211,11 @@ export default function SettingsView({
               {startupNote}
             </p>
           )}
+          <SidebarShortcutsSetting tools={prefs.sidebar_tools} onChange={tools => {
+            if (!setPref({ sidebar_tools: tools })) return false
+            onSidebarToolsChange?.(tools)
+            return true
+          }} />
           {extraAppearance}
         </section>
 

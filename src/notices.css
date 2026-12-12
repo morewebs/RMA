@@ -80,25 +80,10 @@
 
 .cn-card {
   anchor-name: --cloud-device-card;
-  box-sizing: border-box;
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
   inline-size: min(100%, 320px);
-  padding: 9px 11px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-app);
+  margin-block-end: 4px;
 }
 
-.cn-card-icon {
-  display: flex;
-  flex: none;
-  padding-block-start: 1px;
-  color: var(--accent);
-}
-
-.cn-card-title,
 .cn-panel h2,
 .cn-device-name {
   color: var(--text-1);
@@ -108,41 +93,60 @@
 
 .cn-review-trigger,
 .cn-panel-close {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 0;
+  gap: 8px;
+  padding: 0 8px;
   border: 0;
+  border-radius: var(--radius-compact);
   background: transparent;
   color: var(--text-2);
-  font: inherit;
-  font-size: 12px;
+  font: 500 var(--type-ui) var(--font-sans);
   cursor: pointer;
 }
 
-.cn-review-trigger:hover,
-.cn-panel-close:hover {
+.cn-review-trigger {
+  width: 100%;
+  min-height: 34px;
+  background: var(--surface-control);
   color: var(--text-1);
 }
 
-.cn-review-trigger:hover {
-  text-decoration: underline;
+.cn-review-trigger > svg:first-child {
+  color: var(--text-accent);
+}
+
+.cn-count {
+  margin-inline-start: auto;
+  min-width: 18px;
+  padding: 1px 4px;
+  border-radius: var(--radius-compact);
+  background: var(--surface-selected);
+  color: var(--text-accent);
+  font: 600 var(--type-caption) var(--font-sans);
+}
+
+.cn-card:has(:popover-open) .cn-review-trigger,
+.cn-review-trigger:hover,
+.cn-panel-close:hover {
+  color: var(--text-1);
+  background: var(--surface-hover);
 }
 
 .cn-panel {
   box-sizing: border-box;
   inset: 96px auto auto 24px;
-  inline-size: min(320px, calc(100vw - 32px));
+  inline-size: min(360px, calc(100vw - 32px));
   max-block-size: min(440px, 65dvh);
   margin: 0;
   padding: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid rgb(255 255 255 / 24%);
+  border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: color-mix(in srgb, var(--bg-side), var(--text-1) 5%);
+  background: var(--surface-raised);
   color: var(--text-1);
-  box-shadow: 0 16px 40px rgb(0 0 0 / 50%);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 30%);
 }
 
 .cn-panel::-webkit-scrollbar {
@@ -176,9 +180,14 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--line);
+  padding: 8px 8px 0 16px;
   background: inherit;
+}
+
+.cn-prompt {
+  margin: 0 16px 10px;
+  color: var(--text-2);
+  font: 400 var(--type-caption) var(--font-sans);
 }
 
 .cn-panel h2,
@@ -189,26 +198,27 @@
 
 .cn-panel-close {
   flex: none;
-  padding: 3px;
+  height: 30px;
+  justify-content: center;
 }
 
 .cn-device-list {
   margin: 0;
-  padding: 0;
+  padding: 0 6px 6px;
   list-style: none;
 }
 
-.cn-device + .cn-device {
-  border-top: 1px solid var(--line);
+.cn-device {
+  border-radius: var(--radius-control);
+  overflow: hidden;
 }
 
 .cn-device-toggle {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
-  padding: 10px 12px;
+  padding: 10px;
   border: 0;
   background: transparent;
   color: var(--text-2);
@@ -231,24 +241,42 @@
   flex: none;
 }
 
-.cn-device-toggle[aria-expanded='true'] svg {
+.cn-device-toggle[aria-expanded='true'] svg:last-child {
   transform: rotate(180deg);
 }
 
 .cn-device-summary {
   display: grid;
+  flex: 1;
   min-width: 0;
 }
 
+.cn-device-name small {
+  color: var(--text-2);
+  font: 400 11px var(--font-mono);
+  white-space: nowrap;
+}
+
+.cn-device-meta[data-online='true']::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
 .cn-device-details {
-  padding: 0 12px 12px;
+  padding: 0 10px 10px 40px;
 }
 
 .cn-device-meta,
 .cn-confirm p {
   margin: 3px 0 0;
   color: var(--text-2);
-  font-size: 12px;
+  font: 400 var(--type-caption) var(--font-sans);
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
@@ -264,14 +292,15 @@
 }
 
 .cn-device-actions .cn-btn {
+  min-height: 32px;
   padding: 5px 8px;
   border: 0;
   border-radius: 5px;
 }
 
 .cn-device-actions .cn-recognize {
-  background: var(--bg-active);
-  color: var(--text-1);
+  background: var(--surface-selected);
+  color: var(--text-accent);
 }
 
 .cn-device-actions .cn-revoke:hover:not(:disabled) {
@@ -292,6 +321,17 @@
 }
 
 @media (max-width: 639px) {
+  .cn-panel-close,
+  .cn-review-trigger,
+  .cn-device-actions .cn-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .cn-device-details {
+    padding-inline: 10px;
+  }
+
   .cn-panel {
     position-area: none;
     position-try-fallbacks: none;

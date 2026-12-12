@@ -24,6 +24,7 @@ pub mod instance;
 mod kilo;
 pub mod lifecycle;
 pub mod marketplace;
+pub mod mcp_bridge;
 pub mod mcp_chat;
 pub mod mcp_machines;
 mod native_chats;

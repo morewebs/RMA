@@ -7,11 +7,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CaretDown,
   CaretRight,
+  BookOpen,
   FolderSimple,
   Globe,
   MagnifyingGlass,
   Plus,
-  TrashSimple,
   X,
 } from '@phosphor-icons/react'
 import Toggle from './Toggle.jsx'
@@ -130,6 +130,8 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
     setDraft(EMPTY_INSTALL)
     setDraftError(null)
     setInstallOpen(false)
+    setQuery('')
+    setScope('all')
     setExpandedId(nextSkill.id)
   }
 
@@ -144,35 +146,19 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
     [skills, scope, query, projectId],
   )
   const enabledCount = useMemo(() => skills.filter((s) => s.enabled).length, [skills])
+  const addSkill = (
+    <button type="button" className="op-btn op-btn--primary" onClick={() => {
+      setDraftError(null)
+      setInstallOpen(true)
+    }}>
+      <Plus size={16} weight="bold" aria-hidden="true" />
+      Add skill
+    </button>
+  )
 
   return (
     <div className="op-page">
       <div className="op-wrap">
-        <header className="op-head">
-          <div>
-            <div className="op-head-title">
-              <h1>Skills</h1>
-              {skills.length > 0 && (
-                <span className="op-stat">
-                  {enabledCount} / {skills.length} on
-                </span>
-              )}
-            </div>
-            <p>Discovered SKILL.md folders read natively by each App (inventory view).</p>
-          </div>
-          <button
-            type="button"
-            className="op-btn op-btn--primary"
-            onClick={() => {
-              setDraftError(null)
-              setInstallOpen((open) => !open)
-            }}
-          >
-            <Plus size={14} weight="bold" aria-hidden="true" />
-            {installOpen ? 'Close' : 'Add skill'}
-          </button>
-        </header>
-
         {storageWarning && (
           <p className="op-notice" role="status">
             Could not save skill changes to local storage. Edits remain for this session only.
@@ -186,17 +172,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
 
         {installOpen && (
           <form className="op-card op-form" onSubmit={handleInstallSubmit}>
-            <div className="op-card-head">
-              <h2>Add skill</h2>
-              <button
-                type="button"
-                className="op-icon-btn"
-                onClick={() => setInstallOpen(false)}
-                aria-label="Close install form"
-              >
-                <X size={14} weight="bold" />
-              </button>
-            </div>
+            <div className="op-card-head"><h2>Add skill</h2></div>
 
             {draftError && (
               <p className="op-error" role="alert">
@@ -249,6 +225,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
             <label className="op-field">
               <span>{draft.sourceType === 'url' ? 'Skill URL (https://)' : 'Folder path'}</span>
               <input
+                autoFocus
                 type="text"
                 className="op-mono"
                 value={draft.source}
@@ -302,7 +279,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
           </form>
         )}
 
-        {skills.length > 0 && (
+        {skills.length > 0 && !installOpen && (
           <div className="op-toolbar">
             <label className="op-search">
               <MagnifyingGlass size={16} aria-hidden="true" />
@@ -317,7 +294,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
                     else e.currentTarget.blur()
                   }
                 }}
-                placeholder="Search skills..."
+                placeholder="Search skills"
                 aria-label="Search skills"
                 spellCheck={false}
               />
@@ -342,29 +319,24 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
                   aria-pressed={scope === entry.id}
                   onClick={() => setScope(entry.id)}
                 >
-                  {entry.label}
+                  {entry.id === 'all' ? 'All' : entry.label}
                 </button>
               ))}
             </div>
+            {addSkill}
           </div>
         )}
 
-        {skillsPending ? <PanelSkeleton label="Loading skills" /> : visible.length === 0 ? (
+        {installOpen ? null : skillsPending ? <PanelSkeleton label="Loading skills" /> : !skills.length ? (
+          <section className="skill-empty">
+            <span className="skill-empty-mark" aria-hidden="true"><BookOpen size={26} weight="duotone" /></span>
+            <h2>Add your first skill</h2>
+            <p>Skills give your Apps reusable instructions for tasks like reviewing code. Add a folder with a SKILL.md file or paste an HTTPS link.</p>
+            {addSkill}
+          </section>
+        ) : visible.length === 0 ? (
           <section className="op-empty-box">
-            <p>
-              {skills.length === 0
-                ? 'No skills found yet. Add a folder or HTTPS URL to register a skill.'
-                : 'No skills match that filter.'}
-            </p>
-            {skills.length === 0 ? (
-              <button
-                type="button"
-                className="op-btn op-btn--sm"
-                onClick={() => setInstallOpen(true)}
-              >
-                Add skill
-              </button>
-            ) : (
+            <p>No skills match that filter.</p>
               <button
                 type="button"
                 className="op-btn op-btn--sm"
@@ -375,9 +347,14 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
               >
                 Clear filter
               </button>
-            )}
           </section>
         ) : (
+          <>
+          <p className="skill-list-summary">
+            {visible.length === skills.length
+              ? `${enabledCount} of ${skills.length} enabled`
+              : `${visible.length} of ${skills.length} shown`}
+          </p>
           <ul className="op-list" aria-label="Discovered skills">
             {visible.map((skill) => {
               const expanded = expandedId === skill.id
@@ -414,11 +391,23 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
                         onChange={() => handleToggle(skill)}
                         label={`${skill.enabled ? 'Disable' : 'Enable'} ${skill.name}`}
                       />
+                    </div>
+                  </div>
+
+                  {expanded && (
+                    <div className="op-row-detail">
+                      <div className="op-meta-row">
+                        <span>{skill.scope === 'project' ? 'Project' : 'Global'}</span>
+                        <span className="op-mono pv">{skill.path || skill.id}</span>
+                      </div>
+                      {skill.body && (
+                        <pre className="op-code-preview pv">{skill.body}</pre>
+                      )}
                       {skill.custom &&
                         (armed ? (
                           <button
                             type="button"
-                            className="op-btn op-btn--danger op-btn--xs"
+                            className="op-btn op-btn--danger op-btn--sm"
                             autoFocus
                             onBlur={() => setArmedRemove(clearRow())}
                             onKeyDown={(e) => {
@@ -434,36 +423,21 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
                         ) : (
                           <button
                             type="button"
-                            className="op-icon-btn op-icon-btn--danger"
+                            className="op-btn op-btn--sm op-btn--danger"
                             aria-label={`Remove ${skill.name}`}
                             title="Remove custom skill"
                             onClick={() => setArmedRemove(armRow(armedRemove, skill.id))}
                           >
-                            <TrashSimple size={13} />
+                            Remove skill
                           </button>
                         ))}
-                    </div>
-                  </div>
-
-                  {expanded && (
-                    <div className="op-row-detail">
-                      <div className="op-meta-row">
-                        <span className="op-mono">{skill.id}</span>
-                        {skill.path && <span className="op-mono pv">{skill.path}</span>}
-                      </div>
-                      {skill.body ? (
-                        <pre className="op-code-preview pv">{skill.body}</pre>
-                      ) : (
-                        <p className="op-hint">
-                          Apps without a native skill folder receive this summary when enabled.
-                        </p>
-                      )}
                     </div>
                   )}
                 </li>
               )
             })}
           </ul>
+          </>
         )}
       </div>
     </div>

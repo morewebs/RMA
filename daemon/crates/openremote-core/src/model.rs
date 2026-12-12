@@ -672,12 +672,29 @@ pub struct InstallSpec {
     pub installing: bool,
 }
 
+/// Public connection settings. Header and environment values live separately.
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct McpConnection {
+    pub transport: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    pub timeout_ms: u64,
+    pub protocol: Option<String>,
+    pub project: Option<ProjectId>,
+    #[serde(default)]
+    pub share: bool,
+    #[serde(default)]
+    pub publish: bool,
+}
+
 /// One MCP server the user set up on a machine (Settings > MCP servers) -
 /// a session on that machine can call it. The launch command is what that machine
 /// would start; a key, if the plugin needs one, never leaves the machine -
 /// `has_key` only records that the machine has one.
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct McpServerEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<McpConnection>,
     /// `catalogId@machine` from the marketplace; `custom-…@machine` when
     /// written by hand.
     pub id: String,

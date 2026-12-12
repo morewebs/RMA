@@ -1189,4 +1189,13 @@
   .af-modal .af-chip {
     min-height: 44px;
   }
+
+  .am-search-input {
+    min-height: 42px;
+    font-size: 16px;
+  }
+
+  .af-modal :is(input, textarea) {
+    font-size: 16px;
+  }
 }

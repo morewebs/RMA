@@ -4,6 +4,7 @@ import { CaretRight, Lightning } from '@phosphor-icons/react'
 import { fitTriggerPicker } from './picker-anchor.js'
 import { effortLabel, nextEffortIndex } from './effort-picker.js'
 import { usePhoneLayout } from './phone-layout.js'
+import { useBack } from './use-back.js'
 import './effort-panel.css'
 
 export { effortLabel } from './effort-picker.js'
@@ -75,6 +76,7 @@ export function EffortSlider({
   const pointerId = useRef(null)
   const showClose = useRef(onClose)
   showClose.current = onClose
+  useBack(true, () => showClose.current?.())
   useEffortAnchor(panelRef, button)
 
   useEffect(() => {

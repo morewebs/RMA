@@ -21,11 +21,11 @@ test('board is registered in STATIC_VIEWS and mounted by App.jsx', () => {
   assert.match(app, /carryAppDraft\(composerDrafts\.read\(destination\), seed\.prompt\)/)
 })
 
-test('Board is available through the workspace tools menu', () => {
+test('Board is available through workspace navigation', () => {
   const sidebar = source('Sidebar.jsx')
   const tools = source('SidebarTools.jsx')
   assert.match(sidebar, /<SidebarTools[^>]+onSelect=\{onSelect\}/)
-  assert.match(tools, /onSelect: \(\) => onSelect\(id\)/)
+  assert.match(tools, /onClick=\{[^}]*\(\) => onSelect\(id\)\}/)
   assert.match(source('sidebar-tools.js'), /id: 'board', label: 'Board'/)
 })
 

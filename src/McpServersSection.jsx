@@ -12,6 +12,7 @@ import { useArmedRow } from './use-armed-row.js'
 import './devices.css'
 import './panels.css'
 import { errorCopy } from './error-copy.js'
+import { projectName } from './projects.js'
 
 // The state word the design rules: derived, never stored.
 function serverState(p) {
@@ -29,6 +30,7 @@ function machineName(machines, id) {
 export default function McpServersSection() {
   const {
     machines,
+    projects,
     mcpServers,
     mcpServersAnswered,
     removeMcpServer,
@@ -86,15 +88,15 @@ export default function McpServersSection() {
   return (
     <>
       <p className="pn-lead">
-        {oneMachine
-          ? 'Tools a chat can call, set up by hand. Each runs on this computer, and a key never leaves it.'
-          : 'Tools a chat can call, set up by hand. Each runs on a machine, and a key never leaves that machine.'}
+        Connect chats to tools through local commands or remote MCP endpoints.
       </p>
       {installed.length > 0 && (
       <div className="pn-list pn-list--wide">
         {installed.map((p) => {
           const state = serverState(p)
           const host = machineName(machines, p.machine)
+          const config = p.connection
+          const project = projects?.find(item => item.id === config?.project)
           return (
             <div key={p.id} className="pn-row pn-row--stack" data-stg={`mcp-${p.id}`}>
               <div className="pn-row-main">
@@ -103,6 +105,7 @@ export default function McpServersSection() {
                       catalogue's: it blurs with their other content. */}
                   <div className="pn-name pv">{p.name}</div>
                   <div className="pn-detail">
+                    {config && <>{config.transport === 'stdio' ? 'Local command' : config.transport.toUpperCase()} · {config.project ? (project ? projectName(project) : 'Unavailable project') : 'All projects'}{config.publish && ' · Git template'}{config.share && ' · Shared session'}{p.detail && ' · '}</>}
                     {p.detail}
                     {oneMachine ? '' : <> · <span className="pv">{host}</span></>}
                   </div>
@@ -137,9 +140,9 @@ export default function McpServersSection() {
                       onBlur={armWatch.onBlur}
                       disabled={removing != null}
                       onClick={() => remove(p.id)}
-                      title="Its launch command and binding go with it, and there is no undo"
+                      title={config ? 'Remove this connection and its saved values from the machine' : 'Its launch command and binding go with it, and there is no undo'}
                     >
-                      {removing === p.id ? "Removing…" : "Remove it and its launch command"}
+                      {removing === p.id ? "Removing…" : config ? "Remove connection and saved values" : "Remove it and its launch command"}
                     </button>
                   ) : (
                     <button
@@ -153,7 +156,8 @@ export default function McpServersSection() {
                   )}
                 </div>
               </div>
-              <code className="pn-command pv">{p.command}</code>
+              <code className="pn-command pv">{p.command}{config?.args.map(arg => ` ${/\s/.test(arg) ? JSON.stringify(arg) : arg}`)}</code>
+              {config?.publish && <p className="pn-note">Removing this connection keeps the template in .openremote/mcp.</p>}
               {state === 'needs-key' && (
                 <p className="pn-note">
                   Put the key where the server reads it on {oneMachine ? 'this computer' : <span className="pv">{host}</span>}, then press I&apos;ve set the key.
@@ -177,7 +181,7 @@ export default function McpServersSection() {
         <div className="pn-row" data-stg="mcp-add">
           <div>
             <div className="pn-name">Add an MCP server</div>
-            <div className="pn-detail">Its launch command, as the machine would start it.</div>
+            <div className="pn-detail">Run a local command or connect over HTTP or SSE.</div>
           </div>
           <button type="button" className="pn-btn" onClick={() => setAdding(true)}>
             Add

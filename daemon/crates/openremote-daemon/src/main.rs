@@ -105,6 +105,7 @@ fn main() -> ExitCode {
         // A chat's read-a-chat MCP server (OpenRemote Controls), started by
         // the chat's harness over stdio.
         Some("mcp-chat") => runtime.block_on(openremote_daemon::mcp_chat::run(&args[1..])),
+        Some("mcp-bridge") => runtime.block_on(openremote_daemon::mcp_bridge::run(&args[1..])),
         Some("status") => match no_arguments(&args, "status") {
             Some(refused) => refused,
             None => status(),

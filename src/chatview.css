@@ -567,8 +567,33 @@
   outline-offset: -2px;
 }
 
+.is-mobile .cv-composer {
+  padding: 0 12px 10px;
+}
+
+.is-mobile .cv-box {
+  padding: 12px 12px 8px;
+  border-color: var(--line-control);
+  border-radius: 22px;
+  background: var(--surface-rail);
+}
+
+.is-mobile .cv-box textarea {
+  min-height: 24px;
+  padding: 0 4px;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.is-mobile .cv-foot {
+  border-top: 0;
+  padding-top: 2px;
+  margin-top: 6px;
+}
+
 .is-mobile .cv-foot :is(.nc-compact-app, .nc-compact-options) { min-height: 44px; }
-.is-mobile .cv-foot .nc-compact-options { width: 44px; }
+.is-mobile .cv-foot .nc-compact-options { width: 44px; border-radius: 50%; }
+.is-mobile .cv-foot .nc-send { border-radius: 50%; }
 
 .cv-send-actions {
   display: flex;
@@ -653,6 +678,21 @@ html[data-reduce-motion] .cv-foot .cv-stop-button {
 .is-mobile .cv-foot .ca-attach {
   width: 44px;
   height: 44px;
+  border-radius: 50%;
+}
+
+.is-mobile .cv-queue-icon {
+  width: 40px;
+  height: 40px;
+}
+
+.is-mobile .cv-queue-steer {
+  height: 40px;
+}
+
+.is-mobile .cv-queue-resume {
+  min-height: 36px;
+  padding: 4px 10px;
 }
 
 .cv-note {
@@ -1426,6 +1466,23 @@ html[data-reduce-motion] .ci-thumb {
   .cv-user-actions {
     opacity: 1;
   }
+}
+
+.is-mobile .cv-user {
+  margin-block: 14px 48px;
+}
+
+.is-mobile .cv-user-actions {
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.is-mobile .cv-user-action {
+  min-height: 40px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: 12px;
 }
 
 @media (prefers-reduced-motion: reduce) {

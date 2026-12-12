@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { createServer } from 'vite'
 import { SIDEBAR_TOOL_GROUPS, isSidebarTool } from './sidebar-tools.js'
 
 test('secondary tools live in Work or Setup and every destination is unique', () => {
@@ -13,9 +15,20 @@ test('secondary tools live in Work or Setup and every destination is unique', ()
   for (const id of ['new', 'bots', 'machines', null]) assert.equal(isSidebarTool(id), false)
 })
 
-test('sidebar renders secondary tool actions only when the anchored menu is open', () => {
-  const src = readFileSync(new URL('./SidebarTools.jsx', import.meta.url), 'utf8')
-  assert.match(src, /aria-haspopup="menu" aria-expanded=\{Boolean\(anchor\)\}/)
-  assert.match(src, /\{anchor && \(\s*<ContextMenu/)
-  assert.match(src, /onSelect: \(\) => onSelect\(id\)/)
+test('sidebar combines skills and plugins and respects customized shortcuts', async (t) => {
+  const vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true }, oxc: { jsx: { runtime: 'automatic' } } })
+  t.after(() => vite.close())
+  const { default: Tools } = await vite.ssrLoadModule('/src/SidebarTools.jsx')
+  const work = renderToStaticMarkup(createElement(Tools, { active: 'plugins' }))
+  assert.match(work, /aria-current="page"[^>]*>.*Skills &amp; Plugins/)
+  assert.doesNotMatch(work, /Issues|Automations|Activity|Browser/)
+  const custom = renderToStaticMarkup(createElement(Tools, {
+    tools: ['issues', 'automations', 'browser'], onBrowser() {}, browserOpen: true,
+  }))
+  assert.match(custom, /Issues &amp; pull requests.*Automations.*Browser/)
+  assert.match(custom, /aria-pressed="true"/)
+  assert.doesNotMatch(custom, /Skills|Bots|Board/)
+  assert.equal(renderToStaticMarkup(createElement(Tools, { tools: [] })), '')
+  assert.doesNotMatch(renderToStaticMarkup(createElement(Tools, { paired: true })), /Board|Plugins/)
 })
