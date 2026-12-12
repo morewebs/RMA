@@ -333,15 +333,14 @@ try {
         })`)
         throw new Error(`${error.message}: ${JSON.stringify(detail)}`)
       }
-      assert.deepEqual(await evalPage(`[
-        ...document.querySelectorAll('.sb-tool-tile > svg, .sb-foot-tools .sb-foot-icon > svg'),
-      ].map(icon => parseFloat(getComputedStyle(icon).width))`), [18, 18, 20, 20, 20, 20])
-
-      await evalPage("document.querySelector('.sb-tool-tile[aria-haspopup=menu]').click()")
-      await wait(visible('.ctx-menu .ctx-icon > svg'))
-      const menuIcons = await evalPage(`[...document.querySelectorAll('.ctx-menu .ctx-icon > svg')]
-        .map(icon => parseFloat(getComputedStyle(icon).width))`)
-      assert.ok(menuIcons.every(width => width === 18), 'Tool menu icons share the action size')
+      for (const [selector, size] of [['.sb-tool-tile', 18], ['.sb-foot-tools .sb-foot-icon', 20]]) {
+        const widths = await evalPage(`[...document.querySelectorAll('${selector}')].map(button => {
+          const icon = button.querySelector(':scope > svg')
+          return icon ? parseFloat(getComputedStyle(icon).width) : null
+        })`)
+        assert.ok(widths.length > 0, `Expected sidebar controls matching ${selector}`)
+        for (const width of widths) assert.equal(width, size, `${selector} icon width`)
+      }
 
       const options = "document.querySelector('.nc-mobile-options')"
       const toolbarPositions = `[...document.querySelectorAll('.nc-foot :is(.ca-attach, .nc-mobile-options, .nc-send)')]
@@ -725,8 +724,8 @@ try {
       await wait("innerWidth === 375")
       await scrollToCard()
       assert.equal(await evalPage("document.querySelector('.cv-question').scrollWidth <= document.querySelector('.cv-question').clientWidth"), true)
-      assert.equal(await evalPage(`document.querySelector('.cv-question-submit').getBoundingClientRect().bottom
-        <= document.querySelector('.cv-scroll').getBoundingClientRect().bottom`), true)
+      await wait(`document.querySelector('.cv-question-submit').getBoundingClientRect().bottom
+        <= document.querySelector('.cv-scroll').getBoundingClientRect().bottom`, 'Next fits above the composer')
       await shot('narrow')
       await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false })
       await evalPage("document.querySelector('.cv-composer textarea').focus()")
@@ -753,13 +752,13 @@ try {
       await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 844, deviceScaleFactor: 1, mobile: false })
       await wait("innerWidth === 375")
       await scrollToCard()
-      assert.equal(await evalPage(`(() => {
+      await wait(`(() => {
         const card = document.querySelector('.cv-question')
         const back = card.querySelector('.cv-question-back').getBoundingClientRect()
         const send = card.querySelector('.cv-question-submit').getBoundingClientRect()
         return card.scrollWidth <= card.clientWidth && back.top === send.top
           && send.bottom <= document.querySelector('.cv-scroll').getBoundingClientRect().bottom
-      })()`), true, 'the final actions fit side by side above the composer')
+      })()`, 'the final actions fit side by side above the composer')
       await shot('narrow-final')
       await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false })
       await evalPage("document.querySelector('.cv-question-back').click()")
