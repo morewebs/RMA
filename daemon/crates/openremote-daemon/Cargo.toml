@@ -71,7 +71,7 @@ libc = "0.2"
 # The processes a daemon starts end with it (a job object), its pipes to
 # the app stay its own, and the sidecar watches the app that started it.
 # The version tokio already links, so nothing new ships.
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
