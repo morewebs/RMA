@@ -594,9 +594,15 @@ async fn the_clock_fires_schedules_on_the_machines_own_wall_time() {
     let machine = this_machine_id(&daemon).await;
     let ws = workspace(Some("plain"));
 
+    // Arm away from the minute boundary: arming for a minute that is
+    // about to turn over can lose the race to it and never fire.
+    use chrono::Timelike;
+    while chrono::Local::now().second() >= 45 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
     // The machine's own HH:MM - the same clock the engine reads.
-    let now = chrono::Local::now();
-    let time = now.format("%H:%M").to_string();
+    let mut time = chrono::Local::now().format("%H:%M").to_string();
 
     let saved = call(
         &daemon,
@@ -611,6 +617,28 @@ async fn the_clock_fires_schedules_on_the_machines_own_wall_time() {
     .await;
     assert_eq!(saved.status, 201, "raw: {}", saved.raw);
     let rule_id = saved.body["id"].as_str().expect("rule id").to_string();
+
+    // If the minute rolled over while saving, re-arm for the new
+    // current minute instead of waiting on a minute that has passed.
+    loop {
+        let current = chrono::Local::now().format("%H:%M").to_string();
+        if current == time {
+            break;
+        }
+        time = current;
+        let edited = call(
+            &daemon,
+            "POST",
+            "/automations",
+            Some(rule_body(
+                &machine,
+                &ws,
+                json!({"id": rule_id, "trigger": {"kind": "schedule", "time": time}}),
+            )),
+        )
+        .await;
+        assert_eq!(edited.status, 201, "raw: {}", edited.raw);
+    }
 
     // The clock fires within a few fast ticks.
     let mut chat = None;
