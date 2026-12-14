@@ -695,7 +695,10 @@ try {
     try {
       for (const [width, height] of [[1200, 760], [390, 480]]) {
         await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 760, deviceScaleFactor: 1, mobile: false })
-        await resetPreview('questions')
+        // Leaving the phone layout can traverse its overlay history. Let that
+        // finish so Chromium does not abort the upcoming fixture navigation.
+        await wait('innerWidth === 1200 && !history.state?.backDepth', 'desktop history settled')
+        assert.equal((await resetPreview('questions')).status, 200)
         await navigate('/')
         await until(() => evalPage(`document.querySelector('[data-chat-row="design-review"]') !== null`),
           'sample chat ready', 30000)

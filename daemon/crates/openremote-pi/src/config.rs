@@ -136,14 +136,11 @@ pub fn auth_signed_in() -> Option<bool> {
             }
         }
     }
-    if ENV_API_KEYS.iter().any(|name| {
+    Some(ENV_API_KEYS.iter().any(|name| {
         std::env::var(name)
             .ok()
             .is_some_and(|val| !val.trim().is_empty())
-    }) {
-        return Some(true);
-    }
-    Some(false)
+    }))
 }
 
 /// Whether Pi's `auth.json` has an active ChatGPT (`openai` OAuth) credential.

@@ -15,8 +15,6 @@ use openremote_core::fsx::write_private;
 use openremote_harness::paths::{home_dir, under, which};
 use openremote_harness::{DriverError, ModelDescriptor, Resolution, SpawnOptions};
 use serde_json::Value;
-#[cfg(windows)]
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
@@ -68,11 +66,11 @@ impl FreehandTarget {
     }
 
     pub fn is_wsl(&self) -> bool {
-        #[cfg(any(windows, test))]
-        if matches!(self, Self::Wsl { .. }) {
-            return true;
+        match self {
+            #[cfg(any(windows, test))]
+            Self::Wsl { .. } => true,
+            _ => false,
         }
-        false
     }
 
     pub fn command(&self, args: &[String]) -> Result<Command, DriverError> {
@@ -530,6 +528,8 @@ async fn write_wsl_home_file(
     bytes: &[u8],
     private: bool,
 ) -> Result<(), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
     const SCRIPT: &str = r#"import os, sys
 from pathlib import Path
 home = Path(os.environ.get('FREEHAND_HOME') or (Path.home() / '.freehand'))
