@@ -6,13 +6,15 @@ export const harnesses = [
   ['pi', 'Pi'], ['opencode', 'OpenCode'], ['agy', 'Antigravity'],
 ].map(([id, name]) => ({
   id, name, available: true, enabled: true, signed_in: true, version: 'preview',
+  app_accounts_supported: id === 'codex',
+  custom_endpoint_supported: id === 'claude',
   honors: { attachments: true, effort: true, model: true },
   permission_modes: [{ w: 'default', l: 'Default' }, { w: 'plan', l: 'Plan' }],
   default_permission: 'default',
 }))
 
 export function createMockBackend() {
-  let scenario, sessions, projects, automations, agentSettings, pairedPhones, pairingInvite
+  let scenario, sessions, projects, automations, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite
   const streams = new Map()
   const timers = new Set()
   function reset(next = 'default') {
@@ -38,6 +40,11 @@ export function createMockBackend() {
       session('landing-page', 'Explore the landing page', 'grok', '/preview/website'),
     ]
     automations = []
+    acpApps = []
+    appSettings = {
+      opencode: { primary_path: 'opencode.json', settings: { model: 'openai/gpt-5', default_agent: 'build' } },
+      pi: { primary_path: 'settings.json', secondary_path: 'models.json', settings: {}, models_config: { providers: {} } },
+    }
     agentSettings = { harnesses: [], tools: true, max_depth: 2, max_children: 4, max_live: 8, permissions: {} }
     for (const chat of sessions) {
       addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'user', text: chat.title } })
@@ -144,7 +151,39 @@ export function createMockBackend() {
       }
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
       if (path === '/healthz') return reply(res, { ok: true, version: 'mock-preview' })
-      if (path === '/capabilities') return reply(res, { harnesses, chat_app_switch: true })
+      if (path === '/capabilities') return reply(res, { daemon: 'preview', harnesses, chat_app_switch: true })
+      if (path === '/harnesses/updates/check' && method === 'POST') return reply(res, { harnesses })
+      if (path === '/acp/harnesses' && (method === 'GET' || method === 'PUT')) {
+        if (method === 'PUT') acpApps = body.harnesses
+        return reply(res, { harnesses: acpApps })
+      }
+      const settingsId = path.match(/^\/harnesses\/(opencode|pi)\/settings$/)?.[1]
+      if (settingsId && (method === 'GET' || method === 'PUT')) {
+        const view = appSettings[settingsId]
+        if (method === 'PUT') {
+          view.settings = body.settings
+          if (settingsId === 'pi') view.models_config = body.models_config
+        }
+        return reply(res, view)
+      }
+      if (path === '/harnesses/codex/accounts' && method === 'GET') return reply(res, {
+        accounts: [{ id: 'work', label: 'Work', status: 'ready' }],
+      })
+      if (path === '/app-usage') return reply(res, { accounts: [
+        { app: 'codex', plan: 'Plus', credits: 0, windows: [
+          { label: '5-hour limit', left: 92, reset: Date.now() + 7200000 },
+          { label: 'Weekly', left: 59, reset: Date.now() + 259200000 },
+        ] },
+        { app: 'codex', id: 'work', label: 'Work', plan: 'Business', credits: 35, windows: [
+          { label: '5-hour limit', left: 82, reset: Date.now() + 3600000 },
+          { label: 'Weekly', left: 28, reset: Date.now() + 172800000 },
+        ] },
+        { app: 'claude', plan: 'Pro', windows: [
+          { label: '5-hour limit', left: 18, reset: Date.now() + 1800000 },
+          { label: 'Weekly', left: 61, reset: Date.now() + 345600000 },
+        ] },
+        { app: 'grok', windows: [{ label: 'Weekly', left: 76 }] },
+      ] })
       if (path === '/sessions' && method === 'GET') return reply(res, sessions.map(sessionIndexRow))
       if (path === '/sessions' && method === 'POST') {
         const chat = session(randomUUID(), null, body.harness, body.workspace || '/preview/openremote')

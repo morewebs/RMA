@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  CaretLeft,
   Copy,
   PencilSimple,
   Plus,
@@ -12,6 +13,9 @@ import {
   X,
 } from '@phosphor-icons/react'
 import { HarnessMark } from './brand-marks.jsx'
+import { useDialog } from './dialog-focus.js'
+import { usePhoneLayout } from './phone-layout.js'
+import { useBack } from './use-back.js'
 import { errorCopy } from './error-copy.js'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import { useConsole } from './state/console.jsx'
@@ -39,6 +43,44 @@ const EMPTY_FORM = {
   icon: '',
 }
 
+function AcpEditor({ title, onClose, onSubmit, children }) {
+  const phone = usePhoneLayout()
+  const panelRef = useRef(null)
+  useBack(true, onClose)
+  useDialog(panelRef, onClose, { open: phone })
+  const submit = (event) => {
+    const form = event.currentTarget
+    onSubmit(event)
+    // On short screens the first invalid field can be far above Add App.
+    requestAnimationFrame(() => {
+      const field = form.querySelector('.op-field-err')?.closest('label')
+      if (!field?.isConnected) return
+      const details = field.closest('details')
+      if (details) details.open = true
+      field.control?.focus({ preventScroll: true })
+      field.scrollIntoView({ block: 'center' })
+    })
+  }
+  const form = (
+    <form className="op-form" onSubmit={submit}>
+      {!phone && <div className="op-card-head"><h3>{title}</h3></div>}
+      {children}
+    </form>
+  )
+  if (!phone) return form
+  return (
+    <div className="dv-modal-backdrop dv-hm-stack">
+      <div className="dv-modal dv-apps-editor acp-editor" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}>
+        <header className="dv-modal-head">
+          <button type="button" className="dv-modal-close screen-back" aria-label="Back" onClick={onClose}><CaretLeft /></button>
+          <h2 className="dv-modal-title">{title}</h2>
+        </header>
+        {form}
+      </div>
+    </div>
+  )
+}
+
 export default function AcpManagerSection({
   deviceId = null,
   initialConfigs = null,
@@ -57,6 +99,11 @@ export default function AcpManagerSection({
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState(null)
   const [formOpen, setFormOpen] = useState(false)
+  const phone = usePhoneLayout()
+  const closeForm = () => {
+    setFormOpen(false)
+    setEditingId(null)
+  }
   const [editingId, setEditingId] = useState(null)
   const [form, setForm] = useState(EMPTY_FORM)
   const [fieldErrors, setFieldErrors] = useState({})
@@ -242,17 +289,16 @@ export default function AcpManagerSection({
     <section className="op-section" aria-label="ACP Apps">
       <header className="op-section-head">
         <div>
-          <h2>Custom ACP Apps</h2>
           <p>External Agent Client Protocol Apps stored in <code>{ACP_HARNESSES_FILE}</code>.</p>
         </div>
-        <button
+        {(!formOpen || phone) && <button
           type="button"
           className="op-btn op-btn--primary op-btn--sm"
-          onClick={() => (formOpen ? setFormOpen(false) : openNewForm())}
+          onClick={openNewForm}
         >
           <Plus size={13} weight="bold" aria-hidden="true" />
-          {formOpen ? 'Close' : 'Add custom'}
-        </button>
+          Add custom
+        </button>}
       </header>
 
       {storageWarning && (
@@ -301,22 +347,7 @@ export default function AcpManagerSection({
       )}
 
       {formOpen && (
-        <form className="op-card op-form" onSubmit={handleSubmitForm}>
-          <div className="op-card-head">
-            <h3>{editingId ? `Edit ${editingId}` : 'Add custom ACP App'}</h3>
-            <button
-              type="button"
-              className="op-icon-btn"
-              onClick={() => {
-                setFormOpen(false)
-                setEditingId(null)
-              }}
-              aria-label="Close ACP App form"
-            >
-              <X size={14} weight="bold" />
-            </button>
-          </div>
-
+        <AcpEditor title={editingId ? `Edit ${editingId}` : 'Add custom ACP App'} onClose={closeForm} onSubmit={handleSubmitForm}>
           <div className="op-grid-2">
             <label className="op-field">
               <span>App ID</span>
@@ -422,22 +453,19 @@ export default function AcpManagerSection({
 
           <div className="op-form-foot">
             <div className="op-btn-row">
-              <button
+              {!phone && <button
                 type="button"
                 className="op-btn op-btn--sm"
-                onClick={() => {
-                  setFormOpen(false)
-                  setEditingId(null)
-                }}
+                onClick={closeForm}
               >
                 Cancel
-              </button>
+              </button>}
               <button type="submit" className="op-btn op-btn--primary op-btn--sm">
                 {editingId ? 'Save' : 'Add App'}
               </button>
             </div>
           </div>
-        </form>
+        </AcpEditor>
       )}
 
       <div className="op-block">

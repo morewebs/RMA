@@ -128,6 +128,12 @@ impl Driver {
             }
         };
         let mut command = Command::new(program);
+        command.envs(
+            self.opts
+                .extra_env
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str())),
+        );
         command
             .args(&prefix)
             .args(&args)

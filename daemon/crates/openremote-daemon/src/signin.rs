@@ -1,32 +1,54 @@
-//! Harness sign-in on this machine - the harness's own login command,
-//! relayed. The CLI keeps its own flow: it opens the browser itself (or
-//! prints a device URL and code) and asks for a pasted code on stdin;
-//! the daemon runs it with piped stdio, streams its words to the console
-//! line by line, and feeds the human's answers through. When the CLI
-//! exits, the supervisor re-asks the harness's own status words.
-//!
-//! The catalog is the harnesses whose login runs without a terminal:
-//! claude (`auth login` - browser + pasted code), codex (`login` -
-//! browser), grok (`login` - printed device URL and code). OpenCode's
-//! `auth login` is an interactive TUI the console cannot relay, and Pi
-//! signs in through a provider of its own; Antigravity has no login
-//! command. No row, nothing honest to run.
+//! Harness sign-in on this machine - each App's own login command or
+//! OAuth PKCE flow, relayed. The CLI (or native OAuth flow) opens the browser
+//! or provides an authorization URL and waits for callback completion or pasted
+//! code/redirect URL; the daemon streams sanitized lines to the console and
+//! feeds the human's answers through. When sign-in finishes, the supervisor
+//! re-asks each App's own status.
 
-use std::time::Duration;
+use std::collections::HashMap;
+use std::future::Future;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
+use openremote_core::fsx::write_private;
 use openremote_harness::Resolution;
+use sha2::{Digest as _, Sha256};
 
-/// (harness id, login argv) - the harness's own words, verbatim.
+const PI_AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize";
+const PI_TOKEN_URL: &str = "https://auth.openai.com/api/accounts/oauth/token";
+const PI_DYNAMIC_CLIENT_ID: &str = "dynamic_agent_client";
+const PI_AGENT_NAME_HINT: &str = "Pi";
+const PI_RESOURCE: &str = "https://api.openai.com/v1";
+const PI_SCOPE: &str =
+    "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
+const PI_CALLBACK_ADDR: &str = "127.0.0.1:1455";
+const PI_CALLBACK_PATH: &str = "/auth/callback";
+
+/// (harness id, login argv) - each CLI's own words, verbatim.
 const LOGINS: &[(&str, &[&str])] = &[
     ("claude", &["auth", "login"]),
     ("codex", &["login"]),
     ("grok", &["login"]),
+    (
+        "opencode",
+        &[
+            "--standalone",
+            "auth",
+            "login",
+            "openai",
+            "--method",
+            "chatgpt-token-sharing",
+        ],
+    ),
+    ("freehand", &["login", "--no-browser"]),
 ];
 
-/// Whether this harness's own login command can be run at all - the
-/// console only offers sign-in where the daemon can honestly drive it.
+/// Whether this harness has a sign-in flow the daemon can drive - either via
+/// its CLI login command or a built-in OAuth PKCE flow (`pi`).
 pub fn login_supported(harness_id: &str) -> bool {
-    LOGINS.iter().any(|(id, _)| *id == harness_id)
+    harness_id == "pi" || LOGINS.iter().any(|(id, _)| *id == harness_id)
 }
 
 /// The login argv for a harness, in its own words.
@@ -227,8 +249,22 @@ pub async fn spawn_login(
     full.extend(argv.iter().map(|arg| (*arg).into()));
 
     let mut command = tokio::process::Command::new(&program);
+    command.args(&full);
+    spawn_piped_command(command)
+}
+
+/// Spawn Freehand's `login --no-browser` command (native or WSL2).
+pub fn spawn_freehand_login(
+    target: &crate::freehand::FreehandTarget,
+) -> Result<(std::sync::Arc<SignInRun>, tokio::process::Child), String> {
+    let command = crate::freehand::login_command(target)?;
+    spawn_piped_command(command)
+}
+
+fn spawn_piped_command(
+    mut command: tokio::process::Command,
+) -> Result<(std::sync::Arc<SignInRun>, tokio::process::Child), String> {
     command
-        .args(&full)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -296,6 +332,520 @@ pub async fn spawn_login(
     std::mem::forget(writer);
 
     Ok((run, child))
+}
+
+#[derive(Clone, Debug)]
+struct PiOAuthCallback {
+    code: String,
+    state: Option<String>,
+    client_id: Option<String>,
+}
+
+/// Start Pi Agent's native ChatGPT OAuth PKCE flow (`openai-chatgpt`),
+/// writing credentials cleanly into `~/.pi/agent/auth.json`.
+pub async fn spawn_pi_chatgpt_login<F, Fut>(
+    on_settled: F,
+) -> Result<std::sync::Arc<SignInRun>, String>
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let agent_dir = openremote_pi::config::agent_dir()
+        .ok_or_else(|| "could not determine Pi Agent config directory".to_string())?;
+    spawn_pi_chatgpt_login_with(
+        PI_AUTHORIZE_URL,
+        PI_TOKEN_URL,
+        PI_CALLBACK_ADDR.parse().expect("valid callback addr"),
+        agent_dir,
+        TIMEOUT,
+        on_settled,
+    )
+    .await
+}
+
+async fn spawn_pi_chatgpt_login_with<F, Fut>(
+    authorize_base: &str,
+    token_url: &str,
+    bind_addr: SocketAddr,
+    agent_dir: PathBuf,
+    timeout_dur: Duration,
+    on_settled: F,
+) -> Result<std::sync::Arc<SignInRun>, String>
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let device_id = ensure_pi_device_id(&agent_dir);
+    let verifier = random_base64url(32)?;
+    let state_token = random_base64url(16)?;
+    let nonce = random_base64url(16)?;
+    let challenge = {
+        let digest = Sha256::digest(verifier.as_bytes());
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
+    };
+
+    // Bind loopback callback server before building redirect_uri so test runs
+    // on port 0 get their actual ephemeral port. In production on port 1455,
+    // if another process holds 1455, keep going using the redirect-URL paste fallback.
+    let (listener, redirect_uri, port_busy_note) = match tokio::net::TcpListener::bind(bind_addr).await {
+        Ok(l) => {
+            let port = l
+                .local_addr()
+                .map(|a| a.port())
+                .unwrap_or_else(|_| bind_addr.port());
+            (Some(l), format!("http://127.0.0.1:{port}{PI_CALLBACK_PATH}"), None)
+        }
+        Err(_) => (
+            None,
+            format!("http://127.0.0.1:1455{PI_CALLBACK_PATH}"),
+            Some("Local callback port 1455 is busy; after signing in, paste the final redirect URL below.".to_string()),
+        ),
+    };
+
+    let auth_url = build_authorize_url(
+        authorize_base,
+        &redirect_uri,
+        &device_id,
+        &state_token,
+        &challenge,
+        &nonce,
+    );
+
+    let mut initial_lines = vec![
+        "Sign in with ChatGPT to authorize Pi Agent.".to_string(),
+        auth_url,
+    ];
+    if let Some(note) = port_busy_note {
+        initial_lines.push(note);
+    } else {
+        initial_lines.push(
+            "If the automatic return does not complete, paste the final redirect URL below."
+                .to_string(),
+        );
+    }
+
+    let (stdin_tx, mut stdin_rx) = tokio::sync::mpsc::channel::<String>(4);
+    let run = std::sync::Arc::new(SignInRun {
+        state: std::sync::Mutex::new(SignInView {
+            running: true,
+            lines: initial_lines,
+            done: None,
+        }),
+        stdin: stdin_tx,
+        stop: tokio::sync::Notify::new(),
+    });
+
+    let (cb_tx, mut cb_rx) = tokio::sync::mpsc::channel::<Result<PiOAuthCallback, String>>(2);
+    let callback_server = listener.map(|tcp| {
+        let cb_tx = cb_tx.clone();
+        let router = axum::Router::new().route(
+            PI_CALLBACK_PATH,
+            axum::routing::get(move |axum::extract::RawQuery(raw): axum::extract::RawQuery| {
+                let cb_tx = cb_tx.clone();
+                async move {
+                    let params = parse_query_pairs(raw.as_deref().unwrap_or(""));
+                    if let Some(err) = params.get("error") {
+                        let desc = params
+                            .get("error_description")
+                            .map(String::as_str)
+                            .unwrap_or("Authorization failed");
+                        let _ = cb_tx.send(Err(format!("{err}: {desc}"))).await;
+                        return axum::response::Html(
+                            "<html><body><h2>Sign-in failed</h2><p>You can close this tab and return to RMA.</p></body></html>",
+                        );
+                    }
+                    let Some(code) = params.get("code").cloned().filter(|s| !s.is_empty()) else {
+                        return axum::response::Html(
+                            "<html><body><h2>Missing code</h2><p>Close this tab and try again.</p></body></html>",
+                        );
+                    };
+                    let state = params.get("state").cloned();
+                    let client_id = params.get("client_id").cloned();
+                    let _ = cb_tx
+                        .send(Ok(PiOAuthCallback {
+                            code,
+                            state,
+                            client_id,
+                        }))
+                        .await;
+                    axum::response::Html(
+                        "<html><body><h2>Signed in to Pi Agent with ChatGPT</h2><p>You can close this tab and return to RMA.</p></body></html>",
+                    )
+                }
+            }),
+        );
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(async move {
+            let _ = axum::serve(tcp, router)
+                .with_graceful_shutdown(async move {
+                    let _ = shutdown_rx.await;
+                })
+                .await;
+        });
+        shutdown_tx
+    });
+
+    let run_task = std::sync::Arc::clone(&run);
+    let token_url = token_url.to_string();
+    tokio::spawn(async move {
+        let deadline = tokio::time::sleep(timeout_dur);
+        tokio::pin!(deadline);
+
+        let result: Result<(), String> = 'wait: loop {
+            tokio::select! {
+                _ = run_task.stopped() => {
+                    break 'wait Err("stopped".to_string());
+                }
+                _ = &mut deadline => {
+                    break 'wait Err("login timed out after ten minutes".to_string());
+                }
+                maybe_cb = cb_rx.recv() => {
+                    match maybe_cb {
+                        Some(Ok(cb)) => {
+                            if cb.state.as_deref() != Some(state_token.as_str()) {
+                                let mut s = run_task.state.lock().expect("signin state lock");
+                                if s.lines.len() < 200 {
+                                    s.lines.push("Ignored callback with mismatched state.".to_string());
+                                }
+                                continue;
+                            }
+                            let issued_client = cb.client_id.unwrap_or_else(|| PI_DYNAMIC_CLIENT_ID.to_string());
+                            match exchange_pi_token(&token_url, &cb.code, &verifier, &redirect_uri, &issued_client).await {
+                                Ok(entry) => break 'wait save_pi_openai_auth(&agent_dir, entry),
+                                Err(err) => break 'wait Err(err),
+                            }
+                        }
+                        Some(Err(err)) => break 'wait Err(err),
+                        None => {}
+                    }
+                }
+                maybe_line = stdin_rx.recv() => {
+                    let Some(line) = maybe_line else {
+                        continue;
+                    };
+                    match parse_redirect_input(&line) {
+                        Ok(cb) => {
+                            if let Some(given_state) = cb.state.as_deref() {
+                                if given_state != state_token {
+                                    let mut s = run_task.state.lock().expect("signin state lock");
+                                    if s.lines.len() < 200 {
+                                        s.lines.push("State mismatch on pasted redirect URL. Check the URL and try again.".to_string());
+                                    }
+                                    continue;
+                                }
+                            }
+                            let issued_client = cb.client_id.unwrap_or_else(|| PI_DYNAMIC_CLIENT_ID.to_string());
+                            match exchange_pi_token(&token_url, &cb.code, &verifier, &redirect_uri, &issued_client).await {
+                                Ok(entry) => break 'wait save_pi_openai_auth(&agent_dir, entry),
+                                Err(err) => break 'wait Err(err),
+                            }
+                        }
+                        Err(msg) => {
+                            let mut s = run_task.state.lock().expect("signin state lock");
+                            if s.lines.len() < 200 {
+                                s.lines.push(msg);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        if let Some(tx) = callback_server {
+            let _ = tx.send(());
+        }
+
+        let ok = result.is_ok();
+        {
+            let mut s = run_task.state.lock().expect("signin state lock");
+            s.running = false;
+            s.done = Some(match &result {
+                Ok(()) => SignInDone {
+                    ok: true,
+                    text: "Signed in to Pi Agent with ChatGPT.".to_string(),
+                },
+                Err(msg) => SignInDone {
+                    ok: false,
+                    text: msg.clone(),
+                },
+            });
+        }
+        if ok {
+            on_settled().await;
+        }
+    });
+
+    Ok(run)
+}
+
+fn random_base64url(len: usize) -> Result<String, String> {
+    use ring::rand::{SecureRandom as _, SystemRandom};
+    let rng = SystemRandom::new();
+    let mut buf = vec![0u8; len];
+    rng.fill(&mut buf)
+        .map_err(|_| "system RNG failed while generating OAuth state".to_string())?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf))
+}
+
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 16);
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "%{byte:02X}");
+            }
+        }
+    }
+    out
+}
+
+fn percent_decode(input: &str) -> String {
+    let mut bytes = Vec::with_capacity(input.len());
+    let raw = input.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%'
+            && i + 2 < raw.len()
+            && let Ok(hex) = std::str::from_utf8(&raw[i + 1..i + 3])
+            && let Ok(val) = u8::from_str_radix(hex, 16)
+        {
+            bytes.push(val);
+            i += 3;
+            continue;
+        }
+        if raw[i] == b'+' {
+            bytes.push(b' ');
+        } else {
+            bytes.push(raw[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn parse_query_pairs(query: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for part in query.trim_start_matches('?').split('&') {
+        if part.is_empty() {
+            continue;
+        }
+        if let Some((k, v)) = part.split_once('=') {
+            map.insert(percent_decode(k), percent_decode(v));
+        } else {
+            map.insert(percent_decode(part), String::new());
+        }
+    }
+    map
+}
+
+fn build_authorize_url(
+    base: &str,
+    redirect_uri: &str,
+    device_id: &str,
+    state: &str,
+    challenge: &str,
+    nonce: &str,
+) -> String {
+    let host_id = format!("urn:uuid:{device_id}");
+    let pairs = [
+        ("client_id", PI_DYNAMIC_CLIENT_ID),
+        ("agent_name_hint", PI_AGENT_NAME_HINT),
+        ("ext_agent_host_id", host_id.as_str()),
+        ("response_type", "code"),
+        ("redirect_uri", redirect_uri),
+        ("resource", PI_RESOURCE),
+        ("scope", PI_SCOPE),
+        ("state", state),
+        ("code_challenge", challenge),
+        ("code_challenge_method", "S256"),
+        ("nonce", nonce),
+    ];
+    let qs = pairs
+        .iter()
+        .map(|(k, v)| format!("{}={}", percent_encode(k), percent_encode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let sep = if base.contains('?') { '&' } else { '?' };
+    format!("{base}{sep}{qs}")
+}
+
+fn parse_redirect_input(input: &str) -> Result<PiOAuthCallback, String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err("Paste the redirect URL returned by your browser.".to_string());
+    }
+    let query = trimmed
+        .split_once('#')
+        .map(|(before, _)| before)
+        .unwrap_or(trimmed);
+    let query = query.split_once('?').map(|(_, q)| q).unwrap_or(query);
+    let params = parse_query_pairs(query);
+    if let Some(err) = params.get("error") {
+        let desc = params
+            .get("error_description")
+            .map(String::as_str)
+            .unwrap_or("Authorization failed");
+        return Err(format!("{err}: {desc}"));
+    }
+    let code = params
+        .get("code")
+        .cloned()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            "Could not find an authorization code in the pasted URL. Paste the full redirect URL."
+                .to_string()
+        })?;
+    Ok(PiOAuthCallback {
+        code,
+        state: params.get("state").cloned(),
+        client_id: params.get("client_id").cloned(),
+    })
+}
+
+fn ensure_pi_device_id(agent_dir: &Path) -> String {
+    let settings_path = agent_dir.join("settings.json");
+    if let Ok(bytes) = std::fs::read(&settings_path) {
+        if let Ok(mut doc) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            if let Some(existing) = doc
+                .get("deviceId")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return existing.to_string();
+            }
+            let generated = uuid::Uuid::new_v4().to_string();
+            if let Some(obj) = doc.as_object_mut() {
+                obj.insert(
+                    "deviceId".into(),
+                    serde_json::Value::String(generated.clone()),
+                );
+                if let Ok(serialized) = serde_json::to_vec_pretty(&doc) {
+                    let _ = write_private(&settings_path, &serialized);
+                }
+            }
+            return generated;
+        }
+        return uuid::Uuid::new_v4().to_string();
+    }
+
+    let generated = uuid::Uuid::new_v4().to_string();
+    let doc = serde_json::json!({ "deviceId": generated });
+    if let Ok(serialized) = serde_json::to_vec_pretty(&doc) {
+        let _ = write_private(&settings_path, &serialized);
+    }
+    generated
+}
+
+async fn exchange_pi_token(
+    token_url: &str,
+    code: &str,
+    verifier: &str,
+    redirect_uri: &str,
+    client_id: &str,
+) -> Result<serde_json::Value, String> {
+    let body = [
+        ("grant_type", "authorization_code"),
+        ("client_id", client_id),
+        ("code", code),
+        ("code_verifier", verifier),
+        ("redirect_uri", redirect_uri),
+        ("resource", PI_RESOURCE),
+    ]
+    .iter()
+    .map(|(k, v)| format!("{}={}", percent_encode(k), percent_encode(v)))
+    .collect::<Vec<_>>()
+    .join("&");
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("failed to build HTTP client: {e}"))?;
+    let resp = client
+        .post(token_url)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("ChatGPT token request failed: {e}"))?;
+
+    let status = resp.status();
+    let payload: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("invalid token response from ChatGPT (HTTP {status}): {e}"))?;
+    if !status.is_success() {
+        let detail = payload
+            .get("error_description")
+            .or_else(|| payload.get("error"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("token exchange failed");
+        return Err(format!(
+            "ChatGPT token exchange failed ({status}): {detail}"
+        ));
+    }
+    let access = payload
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "ChatGPT response missing access_token".to_string())?;
+    let refresh = payload
+        .get("refresh_token")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "ChatGPT response missing refresh_token".to_string())?;
+    let expires_in = payload
+        .get("expires_in")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(3600);
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let expires = now_ms + expires_in * 1000 - 180_000;
+    let scopes: Vec<String> = payload
+        .get("scope")
+        .and_then(|v| v.as_str())
+        .map(|s| s.split_whitespace().map(String::from).collect())
+        .unwrap_or_else(|| PI_SCOPE.split_whitespace().map(String::from).collect());
+
+    Ok(serde_json::json!({
+        "type": "oauth",
+        "access": access,
+        "refresh": refresh,
+        "expires": expires,
+        "clientId": client_id,
+        "scopes": scopes,
+    }))
+}
+
+fn save_pi_openai_auth(agent_dir: &Path, entry: serde_json::Value) -> Result<(), String> {
+    let auth_path = agent_dir.join("auth.json");
+    let mut doc = match std::fs::read(&auth_path) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|e| {
+            format!(
+                "existing Pi auth.json at {} is invalid JSON: {e}",
+                auth_path.display()
+            )
+        })?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(err) => return Err(format!("could not read {}: {err}", auth_path.display())),
+    };
+    let Some(obj) = doc.as_object_mut() else {
+        return Err(format!(
+            "Pi auth.json at {} must be a JSON object",
+            auth_path.display()
+        ));
+    };
+    obj.insert("openai".to_string(), entry);
+    let bytes = serde_json::to_vec_pretty(&doc)
+        .map_err(|e| format!("failed to serialize Pi auth.json: {e}"))?;
+    write_private(&auth_path, &bytes)
+        .map_err(|e| format!("could not write {}: {e}", auth_path.display()))
 }
 
 /// The exit status settles the run: the CLI's own closing words (its
@@ -400,11 +950,24 @@ mod tests {
         assert_eq!(login_argv("claude"), Some(&["auth", "login"][..]));
         assert_eq!(login_argv("codex"), Some(&["login"][..]));
         assert_eq!(login_argv("grok"), Some(&["login"][..]));
-        // OpenCode's login is a TUI the console cannot relay; Pi signs in
-        // through a provider of its own; Antigravity has no login command.
-        // No guessed rows.
-        assert!(!login_supported("opencode"));
-        assert!(!login_supported("pi"));
+        assert_eq!(
+            login_argv("opencode"),
+            Some(
+                &[
+                    "--standalone",
+                    "auth",
+                    "login",
+                    "openai",
+                    "--method",
+                    "chatgpt-token-sharing"
+                ][..]
+            )
+        );
+        assert_eq!(login_argv("freehand"), Some(&["login", "--no-browser"][..]));
+        assert!(login_supported("pi"));
+        assert!(login_supported("opencode"));
+        assert!(login_supported("freehand"));
+        // Antigravity has no login command.
         assert!(!login_supported("agy"));
     }
 
@@ -419,11 +982,210 @@ mod tests {
 
     #[tokio::test]
     async fn a_harness_without_a_login_command_says_so() {
-        let err = spawn_login("pi", &Resolution::Unavailable)
+        let err = spawn_login("agy", &Resolution::Unavailable)
             .await
             .err()
             .expect("refusal");
         assert!(err.contains("through its own setup"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn pi_chatgpt_oauth_completes_loopback_and_preserves_other_keys() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        std::fs::write(
+            dir.path().join("auth.json"),
+            r#"{"anthropic":{"type":"api_key","key":"keep-me"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"compaction":{"enabled":true}}"#,
+        )
+        .unwrap();
+
+        let (token_tx, mut token_rx) = tokio::sync::mpsc::channel::<String>(1);
+        let token_router = axum::Router::new().route(
+            "/oauth/token",
+            axum::routing::post(move |body: String| {
+                let token_tx = token_tx.clone();
+                async move {
+                    let _ = token_tx.send(body).await;
+                    axum::Json(serde_json::json!({
+                        "access_token": "acc_123",
+                        "refresh_token": "ref_456",
+                        "expires_in": 7200,
+                        "scope": "openid profile"
+                    }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, token_router).await;
+        });
+
+        let settled_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let settled_clone = std::sync::Arc::clone(&settled_flag);
+        let run = spawn_pi_chatgpt_login_with(
+            "https://auth.example.test/authorize",
+            &format!("http://{mock_addr}/oauth/token"),
+            "127.0.0.1:0".parse().unwrap(),
+            dir.path().to_path_buf(),
+            Duration::from_secs(10),
+            move || {
+                settled_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+                async {}
+            },
+        )
+        .await
+        .expect("spawn pi oauth");
+
+        let view = run.view();
+        assert!(view.running);
+        let auth_url = view
+            .lines
+            .iter()
+            .find(|l| l.starts_with("https://auth.example.test/authorize"))
+            .expect("auth url present")
+            .clone();
+        let params = parse_query_pairs(auth_url.split_once('?').unwrap().1);
+        let redirect_uri = params.get("redirect_uri").unwrap().clone();
+        let state = params.get("state").unwrap().clone();
+
+        // Hit the loopback callback with a mismatched state first (ignored),
+        // then with the real state.
+        let client = reqwest::Client::new();
+        let _ = client
+            .get(format!("{redirect_uri}?code=bad&state=wrong"))
+            .send()
+            .await
+            .unwrap();
+        assert!(run.view().running);
+
+        let cb_resp = client
+            .get(format!(
+                "{redirect_uri}?code=auth_code_99&state={state}&client_id=issued_client_7"
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(cb_resp.status(), reqwest::StatusCode::OK);
+
+        let form_body = token_rx.recv().await.expect("token post");
+        let sent = parse_query_pairs(&form_body);
+        assert_eq!(sent.get("code").map(String::as_str), Some("auth_code_99"));
+        assert_eq!(
+            sent.get("client_id").map(String::as_str),
+            Some("issued_client_7")
+        );
+
+        for _ in 0..50 {
+            if !run.view().running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let done = run.view().done.expect("done");
+        assert!(done.ok, "unexpected failure: {}", done.text);
+        assert!(settled_flag.load(std::sync::atomic::Ordering::SeqCst));
+
+        let saved_auth: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("auth.json")).unwrap()).unwrap();
+        assert_eq!(saved_auth["anthropic"]["key"], "keep-me");
+        assert_eq!(saved_auth["openai"]["type"], "oauth");
+        assert_eq!(saved_auth["openai"]["access"], "acc_123");
+        assert_eq!(saved_auth["openai"]["refresh"], "ref_456");
+        assert_eq!(saved_auth["openai"]["clientId"], "issued_client_7");
+
+        let saved_settings: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(saved_settings["compaction"]["enabled"], true);
+        assert!(saved_settings["deviceId"].as_str().is_some());
+    }
+
+    #[tokio::test]
+    async fn pi_chatgpt_oauth_accepts_pasted_redirect_url_fallback() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let token_router = axum::Router::new().route(
+            "/oauth/token",
+            axum::routing::post(|| async {
+                axum::Json(serde_json::json!({
+                    "access_token": "acc_paste",
+                    "refresh_token": "ref_paste",
+                    "expires_in": 3600
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, token_router).await;
+        });
+
+        let run = spawn_pi_chatgpt_login_with(
+            "https://auth.example.test/authorize",
+            &format!("http://{mock_addr}/oauth/token"),
+            "127.0.0.1:0".parse().unwrap(),
+            dir.path().to_path_buf(),
+            Duration::from_secs(10),
+            || async {},
+        )
+        .await
+        .expect("spawn pi oauth");
+
+        let view = run.view();
+        let auth_url = view
+            .lines
+            .iter()
+            .find(|l| l.starts_with("https://auth.example.test/authorize"))
+            .unwrap();
+        let state = parse_query_pairs(auth_url.split_once('?').unwrap().1)
+            .get("state")
+            .unwrap()
+            .clone();
+
+        run.feed(&format!(
+            "http://127.0.0.1:1455/auth/callback?code=pasted_code&state={state}&client_id=cid_paste"
+        ))
+        .expect("feed pasted redirect");
+
+        for _ in 0..50 {
+            if !run.view().running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(run.view().done.expect("done").ok);
+        let saved_auth: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("auth.json")).unwrap()).unwrap();
+        assert_eq!(saved_auth["openai"]["access"], "acc_paste");
+    }
+
+    #[tokio::test]
+    async fn pi_chatgpt_oauth_stops_when_cancelled() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let run = spawn_pi_chatgpt_login_with(
+            "https://auth.example.test/authorize",
+            "http://127.0.0.1:1/unused",
+            "127.0.0.1:0".parse().unwrap(),
+            dir.path().to_path_buf(),
+            Duration::from_secs(10),
+            || async {},
+        )
+        .await
+        .expect("spawn");
+        run.stop();
+        for _ in 0..50 {
+            if !run.view().running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let done = run.view().done.expect("done");
+        assert!(!done.ok);
+        assert_eq!(done.text, "stopped");
     }
 
     #[test]

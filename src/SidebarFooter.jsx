@@ -1,6 +1,6 @@
-import { ChartLineUp, DeviceMobile, Gear, Layout, User } from '@phosphor-icons/react'
+import { DeviceMobile, Gear, User } from '@phosphor-icons/react'
 import { isPhone } from './cloud.js'
-import { isMobile } from './platform.js'
+import AppUsage from './AppUsage.jsx'
 
 function Shortcut({ icon: Icon, label, showLabel = false, indicator, ...props }) {
   return (
@@ -43,7 +43,7 @@ function MobileShortcut({ devices, open, onClick }) {
 }
 
 export default function SidebarFooter({
-  active, web, paired = false, teamsActive, devices, onSelect, onWorkspaceLayout, workspaceLayoutOpen,
+  active, chat, web, paired = false, teamsActive, devices, onSelect,
 }) {
   return (
     <footer className="sb-foot">
@@ -56,27 +56,9 @@ export default function SidebarFooter({
           onClick={() => onSelect('account')}
         />
         <div className="sb-foot-tools">
+          {!paired && !teamsActive && <AppUsage chat={chat} onMetrics={() => onSelect('metrics')} />}
           {!web && !teamsActive && (
             <MobileShortcut devices={devices} open={active === 'mobile'} onClick={() => onSelect('mobile')} />
-          )}
-          {!paired && !teamsActive && (
-            <Shortcut
-              icon={ChartLineUp}
-              label="Metrics"
-              aria-haspopup="dialog"
-              aria-expanded={active === 'metrics'}
-              onClick={() => onSelect('metrics')}
-            />
-          )}
-          {!teamsActive && !paired && !isMobile && onWorkspaceLayout && (
-            <Shortcut
-              icon={Layout}
-              label="Workspace layout"
-              data-picker="workspace-layout"
-              aria-haspopup="menu"
-              aria-expanded={workspaceLayoutOpen}
-              onClick={onWorkspaceLayout}
-            />
           )}
           <Shortcut
             icon={Gear}

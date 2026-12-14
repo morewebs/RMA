@@ -580,6 +580,24 @@ impl DaemonClient {
         self.post(&path, json!({})).await
     }
 
+    pub async fn call_agent_tool(
+        &self,
+        chat_id: &str,
+        name: &str,
+        arguments: Value,
+    ) -> Result<Value, ClientError> {
+        self.require_local("team orchestration")?;
+        let path = format!("/sessions/{}/agents/call", encode_segment(chat_id));
+        self.post(
+            &path,
+            json!({
+                "name": name,
+                "arguments": arguments,
+            }),
+        )
+        .await
+    }
+
     // ---- Decisions / Approvals ----
 
     pub async fn list_decisions(&self, chat_id: &str) -> Result<Value, ClientError> {

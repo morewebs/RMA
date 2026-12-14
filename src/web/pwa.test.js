@@ -200,8 +200,10 @@ test('installVisualViewportKeyboardPin tracks soft keyboard height and resets cl
 test('PWA manifest, service worker, web.html, CSS, and WebPushSection satisfy conventions', () => {
   const manifest = JSON.parse(read('public/manifest.webmanifest'))
   assert.equal(manifest.name, 'RMA')
-  assert.equal(manifest.theme_color, '#17181b')
-  assert.equal(manifest.background_color, '#17181b')
+  const canvas = read('src/base.css').match(/--surface-canvas: (#[0-9a-f]{6});/i)?.[1]
+  assert.ok(canvas)
+  assert.equal(manifest.theme_color, canvas)
+  assert.equal(manifest.background_color, canvas)
   assert.equal(manifest.display, 'standalone')
   assert.ok(Array.isArray(manifest.icons) && manifest.icons.length > 0)
   for (const icon of manifest.icons) {
@@ -223,7 +225,7 @@ test('PWA manifest, service worker, web.html, CSS, and WebPushSection satisfy co
   assert.match(html, /viewport-fit=cover/)
   assert.match(html, /rel="manifest"\s+href="\/manifest\.webmanifest"/)
   assert.match(html, /name="apple-mobile-web-app-capable"\s+content="yes"/)
-  assert.match(html, /name="theme-color"\s+content="#17181b"/)
+  assert.equal(html.match(/name="theme-color"\s+content="([^"]+)"/)?.[1], canvas)
 
   const css = read('src/web/web-shell.css')
   assert.match(css, /env\(safe-area-inset-/)

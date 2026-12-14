@@ -269,8 +269,19 @@ ul.account-device-meta {
   }
 
   .account-cloud {
-    padding: 17px 16px;
+    padding: 0 0 var(--space-4);
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    background: transparent;
   }
+
+  .account-cloud-icon { width: 20px; height: 20px; background: transparent; }
+  .account-cloud-heading { gap: 10px; margin-bottom: var(--space-2); }
+  .account-cloud .pn-row { padding-left: 30px; }
+  .account-cloud .pn-name { font: 500 var(--type-label) var(--font-sans); }
+  .account-link { margin-top: 0; }
+  .account-link-copy { align-items: flex-start; }
 
   .account-cloud .pn-row {
     flex-direction: column;

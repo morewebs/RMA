@@ -385,6 +385,7 @@ pub(super) struct SessionEntry {
 pub(super) struct ProcessBinding {
     pub(super) generation: Uuid,
     pub(super) permission: Option<String>,
+    pub(super) pending_steers: Option<super::Steered>,
 }
 
 impl SessionEntry {
@@ -394,6 +395,7 @@ impl SessionEntry {
             process: Arc::new(StdMutex::new(ProcessBinding {
                 generation: Uuid::new_v4(),
                 permission,
+                pending_steers: None,
             })),
             order: Arc::new(AsyncMutex::new(())),
             stopping: Arc::new(AtomicBool::new(false)),

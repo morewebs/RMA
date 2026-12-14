@@ -32,7 +32,7 @@ export const isMac =
 
 // While one of these is open it owns the keyboard: Esc closes it, the
 // arrows move inside it, and no app shortcut fires underneath.
-const OVERLAY = '[role="dialog"], .nc-menu, .ctx-menu'
+const OVERLAY = '[role="dialog"], .vp-page, .nc-menu, .ctx-menu'
 
 /// Whether an overlay is really on screen. The selector alone is not enough: a menu
 /// left in the DOM but hidden (display: none, a hidden attribute) still matches, and

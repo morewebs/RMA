@@ -11,26 +11,50 @@
 // not be mistaken for the user's press, and must not close what is below.
 
 export function createBackStack(history, { enabled = true } = {}) {
-  // depth -> handler, for the entries pushed above the page's own.
-  const handlers = new Map()
+  // Keep opening order even on desktop. When the viewport narrows, React
+  // re-runs child effects first, which would put Settings above its editors.
+  const layers = new Set()
+  const registered = new Map()
   // Pops this module asked for and has not seen answered yet. A real
   // webview delivers popstate asynchronously, so a second press arriving
   // mid-unwind must not be read as a second unwind.
   let pendingPops = 0
-  // history.back() finishes asynchronously. A new overlay must wait for
-  // that pop before it pushes, or the old pop consumes its fresh entry.
-  let waiting = []
+  let pendingHash = null
   const depthOf = (state) => (state && typeof state.backDepth === 'number' ? state.backDepth : 0)
+
+  // A navigation can close the drawer in the same render. Write the view
+  // on the surviving history entry, not the drawer entry being discarded.
+  function replaceHash(hash) {
+    if (pendingPops) pendingHash = hash
+    else history.replaceState(history.state, '', hash)
+  }
 
   function register(entry) {
     entry.depth = depthOf(history.state) + 1
     history.pushState({ ...(history.state ?? {}), backDepth: entry.depth }, '')
-    handlers.set(entry.depth, entry.handler)
+    registered.set(entry.depth, entry)
+  }
+
+  function registerPending() {
+    if (!enabled || pendingPops) return
+    for (const entry of layers) {
+      if (entry.depth === null) register(entry)
+    }
   }
 
   function popEntry() {
     pendingPops += 1
     history.back()
+  }
+
+  function setEnabled(next) {
+    if (enabled === next) return
+    enabled = next
+    if (enabled) return registerPending()
+    const unwind = registered.has(depthOf(history.state))
+    registered.clear()
+    for (const entry of layers) entry.depth = null
+    if (unwind && !pendingPops) popEntry()
   }
 
   /**
@@ -40,18 +64,14 @@ export function createBackStack(history, { enabled = true } = {}) {
    * user was looking at rather than on a gone one.
    */
   function push(handler) {
-    if (!enabled) return () => {}
     const entry = { handler, depth: null }
-    if (pendingPops > 0) waiting.push(entry)
-    else register(entry)
+    layers.add(entry)
+    if (enabled && !pendingPops) register(entry)
     return () => {
-      if (entry.depth == null) {
-        waiting = waiting.filter((item) => item !== entry)
-        return
-      }
+      layers.delete(entry)
       const depth = entry.depth
-      if (handlers.get(depth) !== handler) return
-      handlers.delete(depth)
+      if (registered.get(depth) !== entry) return
+      registered.delete(depth)
       // Only the newest entry can be popped safely; one with something
       // still open above it is left for the pop above to take with it.
       if (depthOf(history.state) === depth) popEntry()
@@ -65,24 +85,38 @@ export function createBackStack(history, { enabled = true } = {}) {
       // One of ours: the entries above the landing point are spent by
       // definition, so they are dropped without closing anything.
       pendingPops -= 1
-      for (const depth of [...handlers.keys()]) {
-        if (depth > landed) handlers.delete(depth)
+      for (const [depth, entry] of registered) {
+        if (depth > landed) {
+          registered.delete(depth)
+          layers.delete(entry)
+        }
       }
       if (pendingPops === 0) {
-        const ready = waiting
-        waiting = []
-        for (const entry of ready) register(entry)
+        // A layout change can release a whole branch in one render.
+        // Unwind its spent parents before registering a new destination.
+        if (landed > 0 && !registered.has(landed)) {
+          popEntry()
+          return
+        }
+        if (pendingHash !== null) {
+          replaceHash(pendingHash)
+          pendingHash = null
+        }
+        registerPending()
       }
       return
     }
+    if (!enabled || !registered.size) return
     let ran = false
-    for (const depth of [...handlers.keys()].sort((a, b) => b - a)) {
+    for (const depth of [...registered.keys()].sort((a, b) => b - a)) {
       if (depth <= landed) continue
-      const handler = handlers.get(depth)
-      handlers.delete(depth)
-      if (handler && !ran) {
+      const entry = registered.get(depth)
+      if (!entry) continue
+      registered.delete(depth)
+      layers.delete(entry)
+      if (!ran) {
         ran = true
-        handler()
+        entry.handler()
       }
     }
     // Only spent entries were popped: one back press is one visible step,
@@ -90,5 +124,5 @@ export function createBackStack(history, { enabled = true } = {}) {
     if (!ran && landed > 0) popEntry()
   }
 
-  return { push, onPop }
+  return { push, onPop, setEnabled, replaceHash }
 }

@@ -292,6 +292,7 @@ async fn check_install_materializes(id: &str, name: &str, source: &str) {
         ("OPENREMOTE_PI_PATH", fixture_str.clone()),
         ("OPENREMOTE_OPENCODE_PATH", fixture_str.clone()),
         ("OPENREMOTE_AGY_PATH", fixture_str.clone()),
+        ("OPENREMOTE_FREEHAND_PATH", fixture_str.clone()),
         (
             "OPENREMOTE_INSTALL_CMD",
             format!(
@@ -382,4 +383,68 @@ async fn check_install_materializes(id: &str, name: &str, source: &str) {
     )
     .await;
     assert_eq!(again.status, 409, "raw: {}", again.raw);
+}
+
+#[tokio::test]
+async fn updates_check_and_run_with_honest_preconditions() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fixture = fixture_agent();
+    let missing = dir.path().join("missing-codex.exe");
+    let script = dir.path().join("ok.mjs");
+    std::fs::write(&script, "console.log('updated ok');").expect("write ok script");
+    let fixture_str = fixture.display().to_string();
+    let daemon = spawn_daemon_process(&[
+        ("OPENREMOTE_SKIP_APP_UPDATE_CHECKS", "1".to_string()),
+        ("OPENREMOTE_CLAUDE_PATH", fixture_str.clone()),
+        ("OPENREMOTE_CODEX_PATH", missing.display().to_string()),
+        ("OPENREMOTE_GROK_PATH", fixture_str.clone()),
+        ("OPENREMOTE_PI_PATH", fixture_str.clone()),
+        ("OPENREMOTE_OPENCODE_PATH", fixture_str.clone()),
+        ("OPENREMOTE_AGY_PATH", fixture_str.clone()),
+        ("OPENREMOTE_KILO_PATH", fixture_str.clone()),
+        ("OPENREMOTE_FREEHAND_PATH", fixture_str),
+        (
+            "OPENREMOTE_UPDATE_CMD",
+            format!("node {}", script.display()),
+        ),
+    ])
+    .await;
+
+    let this_id =
+        this_machine(&call(&daemon, "GET", "/machines", None).await.body)["machine"]["id"]
+            .as_str()
+            .expect("this machine id")
+            .to_string();
+
+    let checked = call(&daemon, "POST", "/harnesses/updates/check", None).await;
+    assert_eq!(checked.status, 200, "raw: {}", checked.raw);
+    assert!(checked.body["harnesses"].is_array(), "raw: {}", checked.raw);
+
+    let not_installed = call(
+        &daemon,
+        "POST",
+        &format!("/machines/{this_id}/harnesses/codex/update"),
+        Some(json!({"request_id": "m-upd-missing"})),
+    )
+    .await;
+    assert_eq!(not_installed.status, 409, "raw: {}", not_installed.raw);
+
+    let updated = call(
+        &daemon,
+        "POST",
+        &format!("/machines/{this_id}/harnesses/claude/update"),
+        Some(json!({"request_id": "m-upd-claude"})),
+    )
+    .await;
+    assert_eq!(updated.status, 200, "raw: {}", updated.raw);
+    assert_eq!(updated.body["status"], "completed");
+    assert!(
+        updated.body["result"]["harnesses"]
+            .as_array()
+            .is_some_and(|list| list
+                .iter()
+                .any(|h| h["id"] == "claude" && h["available"] == true)),
+        "raw: {}",
+        updated.raw
+    );
 }

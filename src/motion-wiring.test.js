@@ -40,7 +40,7 @@ test('closing a Settings picker does not delay the next interaction', () => {
 test('the compact Settings back shortcut defers to an open anchored picker', () => {
   const settings = read('./SettingsView.jsx')
   assert.match(settings, /const pickerOpen = menus\.anyOpen/)
-  assert.match(settings, /if \(capturing \|\| pickerOpen \|\| deleting \|\| about \|\| signInFor\) return/)
+  assert.match(settings, /if \(capturing \|\| pickerOpen \|\| deleting \|\| about\) return/)
   assert.doesNotMatch(settings, /\bcapturing \|\| picker \|\|/)
 })
 

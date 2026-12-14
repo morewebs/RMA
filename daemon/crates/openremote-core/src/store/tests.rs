@@ -471,6 +471,11 @@ fn a_worker_keeps_its_place_in_the_tree_through_updates_from_older_devices() {
         role: Some("worker".into()),
         brief: "fix the parser".into(),
         spawned_at: 1,
+        start_id: None,
+        workspace_mode: None,
+        worktree_branch: None,
+        worktree_base: None,
+        worktree_repo: None,
     });
     store
         .append(

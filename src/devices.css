@@ -180,7 +180,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   /* Fade the scrim and panel together, without shifting the focus target. */
-  html:not([data-reduce-motion]) .dv-modal-backdrop {
+  html:not([data-reduce-motion]) .dv-modal-backdrop:not(:has(> [data-phone-screen])) {
     --motion-from: 0.4;
     animation: ui-settle var(--motion-dialog) var(--motion-out);
   }

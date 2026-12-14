@@ -38,3 +38,15 @@ export function sidebarShortcuts(value) {
   if (!Array.isArray(value)) return DEFAULT_SHORTCUTS
   return [...new Set(value.filter(id => typeof id === 'string' && Object.hasOwn(SHORTCUTS, id)))]
 }
+
+export function moveSidebarShortcut(order, movable, id, target) {
+  const from = movable.indexOf(id)
+  const to = movable.indexOf(target)
+  if (from < 0 || to < 0 || from === to) return order
+
+  const next = [...movable]
+  next.splice(from, 1)
+  next.splice(to, 0, id)
+  let index = 0
+  return order.map(tool => movable.includes(tool) ? next[index++] : tool)
+}

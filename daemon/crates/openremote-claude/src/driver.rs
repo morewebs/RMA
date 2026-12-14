@@ -47,6 +47,7 @@ impl Driver {
         argv.extend(build_argv(&opts)?);
 
         let mut command = Command::new(&program);
+        command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         command
             .args(&argv)
             .current_dir(&opts.cwd)
@@ -1134,6 +1135,7 @@ mod tests {
             allowed_tools: Vec::new(),
             state_dir: None,
             codex_home: None,
+            extra_env: Vec::new(),
         };
         let argv = build_argv(&opts).expect("argv builds");
         let joined = argv

@@ -63,15 +63,20 @@
 }
 
 /* A phone fills the screen in either orientation. */
-.vp-backdrop.is-phone {
-  padding: 0;
+.vp-page {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: var(--bg-app);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    max(env(safe-area-inset-bottom), var(--vv-keyboard-offset, 0px)) env(safe-area-inset-left);
 }
 
-.vp-backdrop.is-phone .vp-window {
-  width: 100%;
+.vp-screen {
+  display: flex;
+  flex-direction: column;
   height: 100%;
-  border: 0;
-  border-radius: 0;
+  overflow: hidden;
 }
 
 .vp-phone-head {
@@ -100,8 +105,8 @@
   color: var(--text-1);
 }
 
-.vp-backdrop.is-phone .vp-phone-head + .vp-body .pn-head h1,
-.vp-backdrop.is-phone .vp-phone-head + .vp-body .dv-head h1 {
+.vp-page .vp-phone-head + .vp-body .pn-head h1,
+.vp-page .vp-phone-head + .vp-body .dv-head h1 {
   display: none;
 }
 
@@ -136,6 +141,14 @@
       scale: .975;
     }
   }
+}
+
+.vp-window:has(.settings--compact) > .vp-close {
+  top: 12px;
+  right: 8px;
+  z-index: 3;
+  width: var(--control-touch);
+  height: var(--control-touch);
 }
 
 @media (prefers-reduced-motion: reduce) {

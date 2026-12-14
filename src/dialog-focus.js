@@ -15,6 +15,17 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { openSurface } from './surface-motion.js'
 import { useEscLayer } from './esc-layer.js'
+import { usePhoneLayout } from './phone-layout.js'
+
+// Editors, browsers and other destinations use the whole phone. Transient
+// confirmations, menus and rename sheets keep their own presentation.
+const PHONE_SCREENS = [
+  '.dv-apps', '.dv-apps-editor:not([data-confirm])', '.dv-modal--form', '.mcp-form', '.si-modal',
+  '.pg-detail-modal', '.dv-devmodal', '.enroll-machine', '.fb-modal',
+  '.af-modal', '.am-starter-modal', '.bt-modal', '.race-modal', '.chg-modal',
+  '.rw-modal', '.ca-document-preview', '.bw-dialog', '.bw-history', '.sl-help',
+  '.kb-palette', '.kb-sheet',
+].join(',')
 
 // What a dialog can focus, in tab order. Spelled out rather than pulled from
 // a library: the set of controls in this console's dialogs is small, and one
@@ -136,6 +147,7 @@ export function inertOthers(panel, doc = document) {
  * (the picker answers its own Escape), while focus and the trap stay.
  */
 export function useDialog(panelRef, onClose, { esc = true, open = true } = {}) {
+  const phone = usePhoneLayout()
   useEscLayer(open && esc, onClose)
 
   // Read the opener while this renders, not from the effect below. By the
@@ -158,9 +170,14 @@ export function useDialog(panelRef, onClose, { esc = true, open = true } = {}) {
 
   useLayoutEffect(() => {
     if (!open) return
-    const entrance = openSurface(panelRef.current, opener.current?.node)
+    const panel = panelRef.current
+    if (phone && panel?.matches(PHONE_SCREENS)) {
+      panel.setAttribute('data-phone-screen', '')
+      return () => panel.removeAttribute('data-phone-screen')
+    }
+    const entrance = openSurface(panel, opener.current?.node)
     return () => entrance?.cancel()
-  }, [open, panelRef])
+  }, [open, panelRef, phone])
 
   useEffect(() => {
     if (!open) return undefined

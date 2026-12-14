@@ -93,8 +93,8 @@
   background: var(--dot-idle);
 }
 
-.ch-dot--starting,
-.ch-dot--waiting { background: var(--accent); }
+.ch-dot--starting { background: var(--accent); }
+.ch-dot--waiting { background: var(--attention); }
 .ch-dot--running { background: var(--green); }
 .ch-dot--failed { background: var(--red); }
 
@@ -128,6 +128,11 @@
 .ch-action:hover:not(:disabled, [aria-disabled="true"]),
 .ch-action[aria-expanded="true"] {
   background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.ch-action:not(:disabled, [aria-disabled="true"]):active {
+  background: var(--surface-pressed);
 }
 
 .ch-action:is(:disabled, [aria-disabled="true"]) {

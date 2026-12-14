@@ -20,7 +20,7 @@ const read = (name) => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8
 
 // The files that can carry a marking attribute: a key produced for one of these
 // views has to be marked somewhere among them.
-const VIEWS = ['SettingsView.jsx', 'SettingsModelsSection.jsx', 'McpServersSection.jsx', 'EndpointManager.jsx', 'PluginsView.jsx', 'PluginSettings.jsx', 'UpdatesRow.jsx']
+const VIEWS = ['SettingsView.jsx', 'SettingsModelsSection.jsx', 'McpServersSection.jsx', 'EndpointManager.jsx', 'PluginsView.jsx', 'PluginSettings.jsx', 'UpdatesRow.jsx', 'HarnessManagerModal.jsx']
 
 const shape = (key) => key.replace(/\$\{[^}]+\}/g, '*')
 
@@ -33,7 +33,7 @@ test('every key the settings search can produce has a data-stg target', () => {
   const marked = new Set()
   for (const file of VIEWS) {
     const text = read(file)
-    for (const m of text.matchAll(/data-stg=(?:"([^"]+)"|\{`([^`]+)`\}|'([^']+)')/g)) {
+    for (const m of text.matchAll(/data-stg=(?:"([^"]+)"|\{(?:app \? )?`([^`]+)`(?: : undefined)?\}|'([^']+)')/g)) {
       marked.add(m[1] ?? m[2] ?? m[3])
     }
   }

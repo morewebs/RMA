@@ -85,6 +85,8 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
     refreshEndpoints: parentRefreshEndpoints,
     endpointModelsFor: parentEndpointModelsFor,
     installHarness: parentInstallHarness,
+    updateHarness: parentUpdateHarness,
+    checkAppUpdates: parentCheckAppUpdates,
     signIn: parentSignIn,
     feedSignIn: parentFeedSignIn,
     stopSignIn: parentStopSignIn,
@@ -425,6 +427,24 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
     },
     [parentInstallHarness, targetId, refreshMachines, refreshCapabilities],
   )
+  const updateHarness = useCallback(
+    async (machineId, harnessId, { deviceId = null } = {}) => {
+      await parentUpdateHarness(machineId, harnessId, { deviceId: deviceId ?? targetId })
+      await Promise.all([refreshMachines(), refreshCapabilities()])
+    },
+    [parentUpdateHarness, targetId, refreshMachines, refreshCapabilities],
+  )
+  const checkAppUpdates = useCallback(
+    async (deviceId = null) => {
+      const target = deviceId ?? targetId
+      const reply = parentCheckAppUpdates
+        ? await parentCheckAppUpdates(target)
+        : await remoteApi.device(target === targetId ? null : target).checkAppUpdates()
+      await refreshCapabilities()
+      return reply
+    },
+    [parentCheckAppUpdates, remoteApi, targetId, refreshCapabilities],
+  )
   const signIn = useCallback(
     (harnessId, { onBeat, deviceId = null } = {}) => {
       const target = deviceId ?? targetId
@@ -504,6 +524,8 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
       createMachine,
       removeMachine,
       installHarness,
+      updateHarness,
+      checkAppUpdates,
       signIn,
       feedSignIn,
       stopSignIn,
@@ -559,6 +581,8 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
       createMachine,
       removeMachine,
       installHarness,
+      updateHarness,
+      checkAppUpdates,
       signIn,
       feedSignIn,
       stopSignIn,

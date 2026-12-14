@@ -12,13 +12,16 @@
 //! OpenRemote ANSWERS them.
 
 pub mod commands;
+pub mod config;
 pub mod driver;
+pub mod models;
 pub mod resolve;
 
 use std::path::Path;
 
 pub use commands::commands;
 pub use driver::Driver;
+pub use models::models;
 pub use openremote_harness::{DriverError, DriverEvent, Resolution, SpawnOptions};
 
 /// Find the pi CLI. `override` wins (tests point it at the fixture);

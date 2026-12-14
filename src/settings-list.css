@@ -1,25 +1,29 @@
-/* The row is the separator, not a second card inside the list. */
+/* Settings rows share the page surface; only adjacent rows need a rule. */
 :is(.stg-panel, .pg-panel) .pn-list {
   inline-size: 100%;
   max-inline-size: none;
   row-gap: 0;
+}
+
+.pg-panel .pn-list {
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
 }
 
-:is(.stg-panel, .pg-panel) .pn-list > .pn-row {
+:is(.stg-panel, .pg-panel) .pn-list > .pn-row,
+.stg-panel .mcp-creator > .pn-row {
   border-width: 0;
   border-radius: 0;
   background: none;
 }
 
-:is(.stg-panel, .pg-panel) .pn-list > .pn-row:not(:first-child) {
+.pg-panel .pn-list > .pn-row:not(:first-child),
+.stg-panel .pn-list > .pn-row + .pn-row {
   border-block-start: 1px solid var(--line);
 }
 
 .stg-panel .pn-list {
   margin-block-start: var(--space-3);
-  background: var(--surface-field);
 }
 
 .stg-panel .pn-list + .pn-list {
@@ -28,7 +32,7 @@
 
 .stg-panel .pn-list > .pn-row,
 .stg-panel .mcp-creator > .pn-row {
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) 0;
 }
 
 .stg-panel :is(.pn-list, .mcp-creator) > .pn-row > div:first-child {

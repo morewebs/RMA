@@ -1,7 +1,6 @@
 .newchat {
   position: relative;
-  z-index: 0; /* stacking context: traps ::before between the app
-     background and the content instead of letting it escape behind */
+  z-index: 0;
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -22,27 +21,6 @@
 .split-area.is-split .newchat > :is(.nc-welcome, .nc-box, .nc-under) {
   min-width: 0;
   max-width: 100%;
-}
-
-/* The welcome and composer share one stationary backdrop. Only its light animates. */
-.newchat::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background:
-    radial-gradient(ellipse at 50% 10%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 60%),
-    radial-gradient(ellipse at 85% 100%, var(--surface-control), transparent 65%);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .newchat::before {
-    animation: composer-light 7s ease-in-out infinite alternate;
-  }
-}
-
-@keyframes composer-light {
-  to { opacity: 0.45; }
 }
 
 /* The page's own top row: the saved setups on the left, and the floating shortcut
@@ -90,13 +68,6 @@
   grid-row: 2;
   inline-size: min(620px, 100%);
   padding: var(--space-3) var(--space-4) var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface-rail);
-}
-
-.nc-box:focus-within {
-  border-color: var(--line-control);
 }
 
 .nc-box textarea {
@@ -371,10 +342,6 @@
 .nc-box--auth {
   border-bottom: 0;
   border-radius: 14px 14px 0 0;
-}
-
-.nc-box--auth:focus-within {
-  border-color: var(--line-control);
 }
 
 .nc-auth {
@@ -832,9 +799,7 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   width: 100%;
   max-width: 620px;
   padding: 14px 12px 8px;
-  border: 1px solid var(--line-control);
   border-radius: 22px;
-  background: var(--surface-rail);
 }
 
 .is-phone .nc-box textarea {
@@ -1238,4 +1203,138 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 @media (max-width: 480px) {
   :is(.nc-foot, .cv-foot).is-compact-composer > .nc-pickers { display: none; }
   :is(.nc-foot, .cv-foot).is-compact-composer > .nc-compact-app { min-width: 64px; }
+}
+
+.nc-update-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-top: 0;
+}
+
+.nc-update-slot[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-top: 8px;
+}
+
+.nc-update-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.nc-update {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 10px 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.nc-update.is-error {
+  border-color: color-mix(in srgb, var(--red, #f87171) 40%, var(--line));
+  background: color-mix(in srgb, var(--red, #f87171) 6%, transparent);
+}
+
+.nc-update-copy {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.nc-update-label {
+  color: var(--text-1);
+  font-weight: 550;
+}
+
+.nc-update-ver {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.nc-update-err {
+  width: 100%;
+  color: var(--red, #f87171);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nc-update-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.nc-update-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nc-update-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.nc-update-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.nc-update-dismiss {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.nc-update-dismiss:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+@keyframes nc-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .nc-update-slot {
+    transition:
+      grid-template-rows 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      opacity 160ms ease,
+      margin-top 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  html:not([data-reduce-motion]) .nc-spin {
+    animation: nc-spin 1s linear infinite;
+  }
 }

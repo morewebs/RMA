@@ -4,6 +4,7 @@ import { getVersion } from '@tauri-apps/api/app'
 import { version as packageVersion } from '../package.json'
 import './about.css'
 import { hasTauri, isMobile } from './platform.js'
+import { usePhoneLayout } from './phone-layout.js'
 import { SplashMark } from './Splash.jsx'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
@@ -20,6 +21,7 @@ const AndroidUpdateBadge = (distribution === 'github' || distribution === 'githu
   : null
 
 export default function AboutModal({ onClose, daemonVersion, api }) {
+  const phone = usePhoneLayout()
   const [view, setView] = useState('about')
   const [version, setVersion] = useState(hasTauri ? null : packageVersion)
   useEffect(() => {
@@ -32,11 +34,7 @@ export default function AboutModal({ onClose, daemonVersion, api }) {
   useBack(true, onClose)
   useBack(view === 'licenses', () => setView('about'))
   const panelRef = useRef(null)
-  // Esc closes this window, never the Settings window it was opened over:
-  // that one holds a layer of its own underneath this. The panel ref is empty
-  // on the phone, where this renders as a full screen; the Esc layer still
-  // holds, and the screen itself owns its focus.
-  useDialog(panelRef, onClose)
+  useDialog(panelRef, phone && view === 'licenses' ? () => setView('about') : onClose)
   const [notices, setNotices] = useState(null)
   const [noticesError, setNoticesError] = useState(null)
   // The daemon serves the notices itself (GET /notices), so the text is
@@ -60,9 +58,10 @@ export default function AboutModal({ onClose, daemonVersion, api }) {
     }
   }, [view, notices, noticesError, api])
 
-  if (isMobile) {
+  if (phone) {
     return (
       <AboutScreen
+        panelRef={panelRef}
         view={view}
         version={version}
         daemonVersion={daemonVersion}
@@ -136,6 +135,7 @@ export default function AboutModal({ onClose, daemonVersion, api }) {
 }
 
 function AboutScreen({
+  panelRef,
   view,
   version,
   daemonVersion,
@@ -148,7 +148,7 @@ function AboutScreen({
   const title = view === 'licenses' ? 'Third-party licenses' : 'About'
   const back = view === 'licenses' ? onBack : onClose
   return (
-    <div className="ab-screen" role="dialog" aria-modal="true" aria-label={title}>
+    <div className="ab-screen" ref={panelRef} tabIndex={-1} role="region" aria-label={title}>
       <header className="ab-toolbar">
         <button type="button" className="ab-back" onClick={back} aria-label="Back">
           <CaretLeft size={22} />

@@ -188,11 +188,15 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (196)
+    // Machine tier (199)
     ("GET", "/capabilities", Tier::Machine),
+    ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
     ("GET", "/harnesses/{id}/models", Tier::Machine),
     ("POST", "/harnesses/{id}/catalog/refresh", Tier::Machine),
+    ("GET", "/harnesses/{id}/settings", Tier::Machine),
+    ("PUT", "/harnesses/{id}/settings", Tier::Machine),
+    ("POST", "/harnesses/{id}/provider-auth", Tier::Machine),
     ("GET", "/fs/dirs", Tier::Machine),
     // What a composer's / and @ menus offer for a chat on this machine.
     ("GET", "/commands", Tier::Machine),
@@ -222,6 +226,12 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
         Tier::Machine,
     ),
     ("POST", "/machines/{id}/harnesses", Tier::Machine),
+    (
+        "POST",
+        "/machines/{id}/harnesses/{harness}/update",
+        Tier::Machine,
+    ),
+    ("POST", "/harnesses/updates/check", Tier::Machine),
     ("POST", "/sessions", Tier::Machine),
     ("POST", "/sessions/with-app-account", Tier::Machine),
     // A project lives on the machine that owns its folder, so the phone
@@ -531,6 +541,7 @@ fn synced_here(app: &App, uri_path: &str, matched: &str) -> bool {
 fn api_routes() -> Router<Arc<App>> {
     Router::new()
         .route("/capabilities", get(capabilities))
+        .route("/app-usage", get(app_usage))
         .route("/fs/dirs", get(fs_dirs))
         .route("/commands", get(get_commands))
         .route("/files", get(get_files))
@@ -552,6 +563,14 @@ fn api_routes() -> Router<Arc<App>> {
         .route(
             "/harnesses/{id}/catalog/refresh",
             post(refresh_harness_catalog),
+        )
+        .route(
+            "/harnesses/{id}/settings",
+            get(get_harness_settings).put(put_harness_settings),
+        )
+        .route(
+            "/harnesses/{id}/provider-auth",
+            post(post_harness_provider_auth),
         )
         .route(
             "/harnesses/{id}/signin",
@@ -582,6 +601,11 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/machines", get(list_machines).post(create_machine))
         .route("/machines/{id}", get(get_machine).delete(remove_machine))
         .route("/machines/{id}/harnesses", post(install_harness))
+        .route(
+            "/machines/{id}/harnesses/{harness}/update",
+            post(update_harness),
+        )
+        .route("/harnesses/updates/check", post(check_app_updates))
         .route(
             "/mcp-servers",
             get(list_mcp_servers).post(create_mcp_server),
@@ -744,6 +768,10 @@ async fn auth(State(app): State<Arc<App>>, request: Request, next: Next) -> Resp
         return next.run(request).await;
     }
     (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
+}
+
+async fn app_usage(State(app): State<Arc<App>>) -> Response {
+    Json(app.supervisor.app_usage().await).into_response()
 }
 
 async fn capabilities(State(app): State<Arc<App>>) -> Response {
@@ -1031,6 +1059,103 @@ async fn stop_sign_in(
     receipt_response(&receipt)
 }
 
+// ---- Per-App native settings ----
+
+fn settings_error_response(err: crate::app_settings::SettingsError) -> Response {
+    use crate::app_settings::SettingsError;
+    let status = match &err {
+        SettingsError::Unsupported(_) | SettingsError::Invalid(_) => StatusCode::BAD_REQUEST,
+        SettingsError::Conflict(_) => StatusCode::CONFLICT,
+        SettingsError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    error(status, &err.to_string())
+}
+
+async fn get_harness_settings(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let freehand = app.supervisor.freehand_target();
+    let opencode = app.supervisor.opencode_resolution();
+    match crate::app_settings::read_settings(&id, freehand.as_ref(), opencode.as_ref()).await {
+        Ok(view) => Json(view).into_response(),
+        Err(err) => settings_error_response(err),
+    }
+}
+
+async fn put_harness_settings(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<crate::app_settings::SaveAppSettingsRequest>,
+) -> Response {
+    let req_id = body.request_id.clone();
+    if let Some(ref rid) = req_id {
+        if let Some(receipt) = app.supervisor.receipt(rid) {
+            return receipt_response(&receipt);
+        }
+    }
+    let freehand = app.supervisor.freehand_target();
+    let opencode = app.supervisor.opencode_resolution();
+    match crate::app_settings::write_settings(&id, freehand.as_ref(), opencode.as_ref(), body).await
+    {
+        Ok(view) => {
+            app.supervisor.refresh_registry().await;
+            if let Some(rid) = req_id {
+                let receipt = Receipt {
+                    request_id: rid,
+                    session_id: None,
+                    status: ReceiptStatus::Completed,
+                    result: Some(serde_json::to_value(&view).unwrap_or(Value::Null)),
+                    error: None,
+                    updated_at: openremote_core::now_ms(),
+                };
+                app.supervisor.record_receipt(receipt.clone());
+                receipt_response(&receipt)
+            } else {
+                Json(view).into_response()
+            }
+        }
+        Err(err) => settings_error_response(err),
+    }
+}
+
+async fn post_harness_provider_auth(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<crate::app_settings::ProviderAuthRequest>,
+) -> Response {
+    let req_id = body.request_id.clone();
+    if let Some(ref rid) = req_id {
+        if let Some(receipt) = app.supervisor.receipt(rid) {
+            return receipt_response(&receipt);
+        }
+    }
+    let freehand = app.supervisor.freehand_target();
+    let opencode = app.supervisor.opencode_resolution();
+    match crate::app_settings::mutate_provider_auth(&id, freehand.as_ref(), opencode.as_ref(), body)
+        .await
+    {
+        Ok(view) => {
+            app.supervisor.refresh_registry().await;
+            if let Some(rid) = req_id {
+                let receipt = Receipt {
+                    request_id: rid,
+                    session_id: None,
+                    status: ReceiptStatus::Completed,
+                    result: Some(serde_json::to_value(&view).unwrap_or(Value::Null)),
+                    error: None,
+                    updated_at: openremote_core::now_ms(),
+                };
+                app.supervisor.record_receipt(receipt.clone());
+                receipt_response(&receipt)
+            } else {
+                Json(view).into_response()
+            }
+        }
+        Err(err) => settings_error_response(err),
+    }
+}
+
 // ---- App accounts ----
 
 async fn list_app_accounts(
@@ -1294,6 +1419,11 @@ struct InstallHarnessBody {
     /// Node.js) - never assumed.
     #[serde(default)]
     with_runtime: bool,
+}
+
+#[derive(Deserialize)]
+struct UpdateHarnessBody {
+    request_id: String,
 }
 
 // ---- plugins (Plugins): this machine's own - never a peer's ----
@@ -2233,6 +2363,65 @@ async fn install_harness(
         .install_harness(&machine_id, &body.harness, body.with_runtime)
         .await
     {
+        Ok(view) => {
+            let receipt = Receipt {
+                request_id: body.request_id,
+                session_id: None,
+                status: ReceiptStatus::Completed,
+                result: Some(serde_json::to_value(&view).unwrap_or(Value::Null)),
+                error: None,
+                updated_at: openremote_core::now_ms(),
+            };
+            app.supervisor.record_receipt(receipt.clone());
+            receipt_response(&receipt)
+        }
+        Err(err) => {
+            let receipt = Receipt {
+                request_id: body.request_id,
+                session_id: None,
+                status: ReceiptStatus::Failed,
+                result: None,
+                error: Some(err.to_string()),
+                updated_at: openremote_core::now_ms(),
+            };
+            app.supervisor.record_receipt(receipt.clone());
+            supervisor_error(err)
+        }
+    }
+}
+
+async fn check_app_updates(State(app): State<Arc<App>>) -> Response {
+    let (checked_at_ms, harnesses) = app.supervisor.check_app_updates(true).await;
+    Json(json!({
+        "checked_at_ms": checked_at_ms,
+        "harnesses": harnesses,
+    }))
+    .into_response()
+}
+
+async fn update_harness(
+    State(app): State<Arc<App>>,
+    AxumPath((id, harness)): AxumPath<(String, String)>,
+    Json(body): Json<UpdateHarnessBody>,
+) -> Response {
+    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
+        return receipt_response(&receipt);
+    }
+    let Some(machine_id) = MachineId::parse(&id) else {
+        return error(StatusCode::BAD_REQUEST, "bad machine id");
+    };
+    let accepted = Receipt {
+        request_id: body.request_id.clone(),
+        session_id: None,
+        status: ReceiptStatus::Accepted,
+        result: None,
+        error: None,
+        updated_at: openremote_core::now_ms(),
+    };
+    if !app.supervisor.record_receipt(accepted.clone()) {
+        return receipt_response(&app.supervisor.receipt(&body.request_id).unwrap_or(accepted));
+    }
+    match app.supervisor.update_harness(&machine_id, &harness).await {
         Ok(view) => {
             let receipt = Receipt {
                 request_id: body.request_id,

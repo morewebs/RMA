@@ -61,7 +61,7 @@ test('service controls live in Diagnostics, apart from version and updates', () 
     assert.ok(entry, `${key} is indexed`)
     assert.equal(entry.section, 'diagnostics', `${key} points into Diagnostics`)
   }
-  assert.equal(settingLocation('diagnostics'), 'About & support / Diagnostics')
+  assert.equal(settingLocation('diagnostics'), 'About RMA / Diagnostics')
   assert.equal(SETTINGS_ENTRIES.find((e) => e.key === 'install-version').section, 'this-install')
 })
 
@@ -115,15 +115,29 @@ test('a phone and web console see every non-browser tab, and desktop sees them a
 test('both layouts share the same destinations without exposing empty categories', () => {
   const desktop = visibleSettingGroups(false)
   assert.deepEqual(desktop.map(({ id }) => id), ['chats', 'preferences', 'integrations', 'account', 'browser', 'support'])
+  assert.deepEqual(desktop.map(({ label }) => label), ['Chats', 'Preferences', 'Coding Apps', 'Cloud account', 'Browser', 'About RMA'])
   assert.deepEqual(desktop.flatMap(({ sections }) => sections), SECTIONS)
   const phone = visibleSettingGroups(true)
   assert.deepEqual(phone.map(({ id }) => id), ['chats', 'preferences', 'integrations', 'account', 'support'])
   assert.deepEqual(phone.flatMap(({ sections }) => sections), visibleSections(true))
   const web = visibleSettingGroups(false, { web: true })
   assert.deepEqual(web.map(({ id }) => id), ['chats', 'preferences', 'integrations', 'account', 'support'])
-  assert.equal(searchSettings('Apps & integrations')[0].section, 'harnesses')
-  assert.equal(settingLocation('models'), 'Apps & integrations / Model endpoints')
+  assert.equal(searchSettings('Coding Apps')[0].section, 'harnesses')
+  assert.equal(settingLocation('models'), 'Coding Apps / Model endpoints')
+  assert.equal(settingLocation('cloud'), 'Cloud account')
   assert.equal(settingLocation('browser'), 'Browser')
+})
+
+test('previous category names still find their settings', () => {
+  for (const [query, section] of [
+    ['Chats & projects', 'new-tasks'],
+    ['App preferences', 'appearance'],
+    ['Apps & integrations', 'harnesses'],
+    ['Account & devices', 'cloud'],
+    ['About & support', 'this-install'],
+  ]) {
+    assert.equal(searchSettings(query)[0]?.section, section, query)
+  }
 })
 
 // ---- the rows whose list is daemon data ----
@@ -310,5 +324,5 @@ test('project folders and move confirmations resolve to the same section', () =>
   assert.ok(together('confirmations'), 'the Projects rows are one run')
   assert.equal(searchSettings('remove project')[0].section, 'confirmations')
   assert.equal(searchSettings('ask before moving a chat')[0].section, 'confirmations')
-  assert.equal(settingLocation('confirmations'), 'Chats & projects / Projects')
+  assert.equal(settingLocation('confirmations'), 'Chats / Projects')
 })

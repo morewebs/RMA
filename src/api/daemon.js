@@ -674,6 +674,17 @@ export class DaemonApi {
     return this.call('POST', `/sessions/${id}/team/stop`, {})
   }
 
+  // Git status + diff for a worker under a lead chat.
+  workerDiff(leadId, workerId, { stat = false } = {}) {
+    const query = stat ? '?stat=true' : ''
+    return this.call('GET', `/sessions/${seg(leadId)}/team/diff/${seg(workerId)}${query}`)
+  }
+
+  // Remove a finished worker's isolated git worktree directory (branch preserved).
+  cleanWorkerWorktree(leadId, workerId) {
+    return this.call('POST', `/sessions/${seg(leadId)}/team/clean/${seg(workerId)}`, {})
+  }
+
   // Interrupt the running turn - the harness cancels, the session stays
   // alive for the next message. Unlike stop, nothing dies.
   interrupt(id) {
@@ -757,6 +768,19 @@ export class DaemonApi {
       },
       { timeoutMs: INSTALL_TIMEOUT_MS },
     )
+  }
+
+  updateHarness(machineId, harnessId) {
+    return this.call(
+      'POST',
+      `/machines/${seg(machineId)}/harnesses/${seg(harnessId)}/update`,
+      { request_id: newRequestId() },
+      { timeoutMs: INSTALL_TIMEOUT_MS },
+    )
+  }
+
+  checkAppUpdates() {
+    return this.call('POST', '/harnesses/updates/check', null, { timeoutMs: CLOUD_TIMEOUT_MS })
   }
 
   // ---- plugins (Plugins) ----
@@ -1051,6 +1075,26 @@ export class DaemonApi {
       { request_id: newRequestId() },
       { timeoutMs: 90_000 },
     )
+    return reply?.result ?? reply
+  }
+
+  harnessSettings(harnessId) {
+    return this.call('GET', `/harnesses/${seg(harnessId)}/settings`)
+  }
+
+  async saveHarnessSettings(harnessId, body) {
+    const reply = await this.call('PUT', `/harnesses/${seg(harnessId)}/settings`, {
+      request_id: newRequestId(),
+      ...body,
+    })
+    return reply?.result ?? reply
+  }
+
+  async harnessProviderAuth(harnessId, body) {
+    const reply = await this.call('POST', `/harnesses/${seg(harnessId)}/provider-auth`, {
+      request_id: newRequestId(),
+      ...body,
+    })
     return reply?.result ?? reply
   }
 

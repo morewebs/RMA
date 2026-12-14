@@ -721,3 +721,23 @@ test('native chat stream invalidates the snapshot on connect and reconnect, even
   assert.deepEqual(paths, ['/native-chats/stream', '/native-chats/stream'])
   assert.deepEqual(seen, [22, 0])
 })
+
+test('updateHarness and checkAppUpdates use the expected endpoints, payloads, and timeouts', async () => {
+  const api = new DaemonApi('http://daemon', 'token')
+  const calls = []
+  api.call = (...args) => {
+    calls.push(args)
+    return Promise.resolve({ harnesses: [] })
+  }
+  await api.updateHarness('m/1', 'codex')
+  await api.checkAppUpdates()
+  assert.equal(calls[0][0], 'POST')
+  assert.equal(calls[0][1], '/machines/m%2F1/harnesses/codex/update')
+  assert.ok(calls[0][2].request_id, 'receipted')
+  assert.equal(calls[0][3].timeoutMs, 601000)
+
+  assert.equal(calls[1][0], 'POST')
+  assert.equal(calls[1][1], '/harnesses/updates/check')
+  assert.equal(calls[1][2], null)
+  assert.equal(calls[1][3].timeoutMs, 60000)
+})

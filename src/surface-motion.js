@@ -47,6 +47,7 @@ export function openSurface(panel, opener) {
 // can accept the next click while the pixels of the old window recede.
 export function dismissSurface(event, close) {
   const panel = event.currentTarget.closest('.vp-backdrop, .kb-backdrop')
+  if (panel?.firstElementChild?.hasAttribute('data-phone-screen')) return close()
   if (!event.detail || !panel || !document.startViewTransition || !motionAllowed()) return close()
   panel.style.viewTransitionName = 'surface-scrim'
   panel.firstElementChild.style.viewTransitionName = 'surface-panel'

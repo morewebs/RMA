@@ -1,5 +1,11 @@
 import { CaretLeft, CaretRight } from '@phosphor-icons/react'
 
+const compactLabels = {
+  'new-tasks': 'Defaults', archived: 'Archived',
+  startup: 'Startup', keyboard: 'Shortcuts',
+  models: 'Endpoints', agents: 'Agents', 'mcp-servers': 'MCP', plugins: 'Plugins',
+}
+
 export function SettingsCategoryNav({
   directoryRef,
   categories,
@@ -53,32 +59,36 @@ export function SettingsCategoryHeader({
   backToDirectory,
   selectSection,
 }) {
+  const hasSections = currentCategory.sections.length > 1
   return (
     <>
       {compact && (
-        <button
-          type="button"
-          className="stg-back stg-directory-back"
-          onClick={backToDirectory}
-          aria-label="Back to settings categories"
-        >
-          <CaretLeft size={18} aria-hidden="true" />
-          Settings
-        </button>
+        <header className="stg-directory-head">
+          <button
+            type="button"
+            className="stg-back stg-directory-back"
+            onClick={backToDirectory}
+            aria-label={`${currentCategory.label}, back to settings categories`}
+          >
+            <CaretLeft size={18} aria-hidden="true" />
+            {hasSections ? currentCategory.label : 'Settings'}
+          </button>
+        </header>
       )}
-      {currentCategory.sections.length > 1 && (
+      {hasSections && (
         <div className="stg-category">
-          <p className="stg-category-title">{currentCategory.label}</p>
+          {!compact && <p className="stg-category-title">{currentCategory.label}</p>}
           <nav className="stg-subnav" aria-label={currentCategory.label}>
             {currentCategory.sections.map(({ id, label }) => (
               <button
                 key={id}
                 type="button"
                 className="stg-subnav-btn"
+                aria-label={compact ? label : undefined}
                 aria-current={active === id ? 'page' : undefined}
                 onClick={() => selectSection(id)}
               >
-                {label}
+                {compact ? compactLabels[id] ?? label : label}
               </button>
             ))}
           </nav>

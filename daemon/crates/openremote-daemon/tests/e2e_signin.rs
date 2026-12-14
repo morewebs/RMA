@@ -40,12 +40,12 @@ async fn sign_in_refuses_its_honest_preconditions() {
     .await;
     assert_eq!(unknown.status, 400, "raw: {}", unknown.raw);
 
-    // A harness with no relayable login of its own (opencode's is a TUI,
-    // pi's is a provider flow): the honest refusal, in its own words.
+    // A harness with no relayable login of its own (Antigravity has no
+    // login command): the honest refusal, in its own words.
     let tui = call(
         &daemon,
         "POST",
-        "/harnesses/opencode/signin",
+        "/harnesses/agy/signin",
         Some(json!({"request_id": "s-tui"})),
     )
     .await;

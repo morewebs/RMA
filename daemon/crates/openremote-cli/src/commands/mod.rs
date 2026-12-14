@@ -8,6 +8,7 @@ pub mod daemon;
 pub mod extend;
 pub mod infra;
 pub mod ops;
+pub mod team;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -345,11 +346,11 @@ pub enum Command {
         #[command(subcommand)]
         cmd: ops::BrowserCommand,
     },
-    /// Manage agent team settings and active worker teams.
-    #[command(visible_alias = "teams")]
+    /// Manage agent team settings, cross-harness workers, worktrees, and skill.
+    #[command(visible_alias = "teams", alias = "agents")]
     Team {
         #[command(subcommand)]
-        cmd: ops::TeamCommand,
+        cmd: team::TeamCommand,
     },
     /// Manage QR/link guest pairing invites and paired phones.
     Pair(ops::PairArgs),
@@ -406,14 +407,26 @@ impl Command {
     pub fn requires_token(&self) -> bool {
         !matches!(
             self,
-            Self::Health | Self::Daemon { .. } | Self::Completions(_) | Self::Mcp(_)
+            Self::Health
+                | Self::Daemon { .. }
+                | Self::Completions(_)
+                | Self::Mcp(_)
+                | Self::Team {
+                    cmd: team::TeamCommand::Skill
+                }
         )
     }
 
     pub fn allow_autostart(&self) -> bool {
         !matches!(
             self,
-            Self::Health | Self::Daemon { .. } | Self::Completions(_) | Self::Mcp(_)
+            Self::Health
+                | Self::Daemon { .. }
+                | Self::Completions(_)
+                | Self::Mcp(_)
+                | Self::Team {
+                    cmd: team::TeamCommand::Skill
+                }
         )
     }
 }
@@ -569,7 +582,7 @@ pub async fn execute_command(
         Command::Skill { cmd } => Ok(Some(Box::pin(extend::run_skill(cmd, ctx)).await?)),
         Command::Github { cmd } => Ok(Some(Box::pin(ops::run_github(cmd, ctx)).await?)),
         Command::Browser { cmd } => Ok(Some(Box::pin(ops::run_browser(cmd, ctx)).await?)),
-        Command::Team { cmd } => Ok(Some(Box::pin(ops::run_team(cmd, ctx)).await?)),
+        Command::Team { cmd } => Ok(Some(Box::pin(team::run_team(cmd, ctx)).await?)),
         Command::Pair(args) => Ok(Some(Box::pin(ops::run_pair(args, ctx)).await?)),
         Command::Push { cmd } => Ok(Some(Box::pin(ops::run_push(cmd, ctx)).await?)),
         Command::Api(args) => Ok(Some(Box::pin(ops::run_api(args, ctx)).await?)),
@@ -656,10 +669,21 @@ pub async fn run_cli(
         return Box::pin(crate::mcp::run_stdio_server(mcp_args, env)).await;
     }
 
-    // `completions` needs no daemon connection.
+    // `completions` and `team skill` need no daemon connection.
     if let Command::Completions(comp_args) = parsed.command {
         let mut cmd = cli_command();
         clap_complete::generate(comp_args.shell, &mut cmd, bin_name, stdout);
+        return 0;
+    }
+    if matches!(
+        parsed.command,
+        Command::Team {
+            cmd: team::TeamCommand::Skill
+        }
+    ) {
+        let out = CommandOutput::new(json!({ "skill": team::TEAM_SKILL_MD }))
+            .with_human(team::TEAM_SKILL_MD.to_string());
+        out.write_to(format, stdout);
         return 0;
     }
 

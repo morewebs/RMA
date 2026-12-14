@@ -1570,6 +1570,16 @@ html[data-reduce-motion] .pg-spin {
   min-height: var(--control-touch);
 }
 
+[data-phone-screen] .pg-scope-list {
+  padding: 0;
+  background: transparent;
+}
+
+[data-phone-screen] .pg-scope-choice {
+  min-height: var(--control-touch);
+  overflow-wrap: anywhere;
+}
+
 .pg-install-scope p {
   margin: 7px 0 0;
   color: var(--text-2);

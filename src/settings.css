@@ -181,6 +181,10 @@
   margin-inline: auto;
 }
 
+.stg-content--wide {
+  max-width: 920px;
+}
+
 .stg-category {
   padding-bottom: 14px;
   margin-bottom: 28px;
@@ -217,7 +221,7 @@
   html:not([data-reduce-motion]) .stg-content[data-browsing] {
     --category-title: stg-title-in;
   }
-  html:not([data-reduce-motion]) .stg-content[data-browsing] .stg-section:not([hidden]) > :not(.stg-head, [hidden]) {
+  html:not([data-reduce-motion]) .stg-content[data-browsing] .stg-section:not([hidden]) > :not(.stg-head, [hidden], .dv-modal-backdrop, .si-backdrop, .ab-screen) {
     --entry-y: 7px;
     animation: route-section var(--motion-unfold) var(--motion-land);
   }
@@ -262,17 +266,17 @@
 
 .stg-list-heading {
   margin: 0;
-  padding: 14px 16px 0;
+  padding: 0;
   color: var(--text-2);
-  font: 600 var(--type-caption) var(--font-sans);
+  font: 600 var(--type-ui) var(--font-sans);
 }
 
 .stg-list-heading:not(:first-child) {
-  border-top: 1px solid var(--line);
+  margin-top: var(--space-4);
 }
 
 .stg-project-error {
-  margin-inline: 16px;
+  margin-inline: 0;
 }
 
 /* Leave the search landing visible without moving any controls. */
@@ -286,14 +290,13 @@
   border-radius: var(--radius-control);
 }
 
-/* the keyboard section's groups are their own cards, each led by its name */
 .stg-panel .kb-set {
   margin-top: 12px;
 }
 
 .stg-panel .kb-set .kb-group-label {
-  padding: 9px 16px 3px;
-  font-size: 11px;
+  padding: 12px 0 0;
+  font-size: 13px;
 }
 
 /* ── search results ── */
@@ -306,10 +309,6 @@
   display: flex;
   flex-direction: column;
   margin-top: 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.02);
-  overflow: hidden;
 }
 
 .stg-result {
@@ -318,7 +317,7 @@
   justify-content: space-between;
   gap: 12px 20px;
   width: 100%;
-  padding: 13px 16px;
+  padding: 12px 0;
   border: 0;
   background: transparent;
   color: inherit;
@@ -514,7 +513,12 @@ html[data-density='compact'] .am-rule {
 }
 
 .settings--compact .stg-side-head {
-  padding-inline: 0;
+  position: sticky;
+  top: -14px;
+  z-index: 1;
+  margin-top: -14px;
+  padding: 14px 0 0;
+  background: var(--bg-app);
 }
 
 .settings--compact .stg-side-title {
@@ -554,7 +558,8 @@ html[data-density='compact'] .am-rule {
 
 .settings--compact .stg-panel {
   padding: 12px 16px 36px;
-  scrollbar-gutter: auto;
+  scrollbar-gutter: stable;
+  scroll-padding-top: 56px;
 }
 
 .settings--compact .stg-back {
@@ -563,21 +568,99 @@ html[data-density='compact'] .am-rule {
   margin-left: -4px;
 }
 
-.settings--compact .stg-directory-back {
-  margin-bottom: 12px;
+.settings--compact .stg-directory-head {
+  position: sticky;
+  top: -12px;
+  z-index: 2;
+  margin: -12px -16px 0;
+  padding: 12px 52px 0 16px;
+  background: var(--bg-app);
 }
 
 .settings--compact .stg-subnav-btn,
+.settings--compact .stg-kb-filter,
 .settings--compact .stg-panel .pn-btn {
   min-height: var(--control-touch);
 }
 
+.settings--compact .stg-panel .dv-host > input {
+  min-height: var(--control-touch);
+  font-size: 16px;
+  min-width: 0;
+}
+
+.settings--compact .tg-switch:not([data-variant])::after {
+  content: '';
+  position: absolute;
+  inset: -13px -7px;
+}
+
+.settings--compact .stg-directory-back {
+  padding-inline: 0 8px;
+  color: var(--text-1);
+  font-size: 16px;
+}
+
 .settings--compact .stg-category {
-  margin-bottom: 22px;
+  padding-bottom: 0;
+  margin-bottom: 16px;
+}
+
+.settings--compact .stg-subnav {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 0;
+}
+
+.settings--compact .stg-subnav-btn {
+  flex: none;
+  justify-content: center;
+  min-width: var(--control-touch);
+  padding-inline: 3px;
+  background: transparent;
+  outline-offset: -2px;
+}
+
+.settings--compact .stg-subnav-btn + .stg-subnav-btn {
+  margin-left: min(6vw, 24px);
+}
+
+.settings--compact .stg-subnav:has(:nth-child(5)) {
+  justify-content: space-between;
+}
+
+.settings--compact .stg-subnav:has(:nth-child(5)) .stg-subnav-btn {
+  margin-left: 0;
+}
+
+.settings--compact .stg-directory-head + .stg-section:not([hidden]),
+.settings--compact .stg-content:not(:has(.stg-category)) .stg-section:not([hidden]) {
+  margin-top: 12px;
+}
+
+.settings--compact .stg-content--wide .stg-category {
+  margin-bottom: 0;
+}
+
+/* Keep the sticky save row flush with the bottom of the scrollport. */
+.settings--compact .stg-panel:has(.stg-content--wide) {
+  padding-bottom: 0;
+}
+
+.settings--compact .stg-content--wide {
+  padding-bottom: 36px;
+}
+
+.settings--compact #stg-harnesses > .stg-head {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .settings--compact .stg-panel .pn-row {
-  padding-inline: 12px;
+  padding-inline: 0;
   gap: 10px;
   flex-wrap: wrap;
 }
@@ -589,6 +672,10 @@ html[data-density='compact'] .am-rule {
 .settings--compact .stg-panel .pn-actions {
   flex-wrap: wrap;
   max-width: 100%;
+}
+
+.settings--compact .stg-panel .pn-row:has(> .pn-actions > .pn-btn + .pn-btn) > div:first-child {
+  flex-basis: 100%;
 }
 
 .settings--compact .stg-result {
@@ -626,33 +713,69 @@ html[data-density='compact'] .am-rule {
   margin: 4px 0 12px;
 }
 
-.stg-shortcut-controls > button:not(.tg-switch) {
+.stg-shortcut-list {
+  position: relative;
+  isolation: isolate;
+  overflow-anchor: none;
+}
+
+.stg-shortcut-grip {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 40px;
+  height: 40px;
+  margin-block: -6px;
+  padding: 0;
   background: transparent;
   border: 0;
   border-radius: var(--radius-compact);
-  color: var(--text-2);
+  color: var(--text-3);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
 }
 
-.stg-shortcut-controls > button:not(.tg-switch):enabled:hover {
+.stg-shortcut-grip:is(:focus-visible, [aria-expanded='true']) {
   background: var(--surface-hover);
   color: var(--text-1);
 }
 
-.stg-shortcut-controls > button:disabled {
-  opacity: .3;
+@media (hover: hover) {
+  .stg-shortcut-grip:hover {
+    background: var(--surface-hover);
+    color: var(--text-1);
+  }
 }
 
 .stg-shortcuts .pn-row {
   min-height: 54px;
 }
 
+.stg-shortcuts .stg-shortcut-list > [data-shortcut-lifted] {
+  position: relative;
+  z-index: 1;
+  background: var(--surface-raised);
+  border-radius: var(--radius-control);
+  box-shadow: 0 0 0 1px var(--line-control), 0 2px 4px rgb(0 0 0 / 12%), 0 8px 16px rgb(0 0 0 / 16%);
+}
+
+[data-shortcut-lifted] .stg-shortcut-grip {
+  cursor: grabbing;
+  color: var(--text-1);
+}
+
+.stg-shortcut-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 @media (pointer: coarse) {
-  .stg-shortcut-controls > button:not(.tg-switch) {
-    width: 40px;
+  .stg-shortcut-grip {
+    width: 44px;
     height: 44px;
   }
 }

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
-import { CaretDown, Globe, Plus, Broadcast, TerminalWindow, X } from '@phosphor-icons/react'
+import { CaretDown, CaretLeft, Globe, Plus, Broadcast, TerminalWindow, X } from '@phosphor-icons/react'
+import { usePhoneLayout } from './phone-layout.js'
 import { useConsole } from './state/console.jsx'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
@@ -25,7 +26,7 @@ function Choice({ label, options, value, change }) {
     </button>
     {menus.isOpen(label) && <PickerMenu label={label} searchPlaceholder="Search options" groups={null} selectedId={value}
       items={Object.entries(options).map(([id, name]) => ({ id, name }))}
-      onChoose={change} {...menus.menu} />}
+      onChoose={id => { menus.close(); change(id) }} {...menus.menu} />}
   </div>
 }
 
@@ -33,10 +34,13 @@ function Values({ local, rows, change }) {
   const noun = local ? 'variable' : 'header'
   return <div className="mcp-values">
     {rows.map((row, i) => <div key={i} className="mcp-pair">
-      {row.map((value, j) => <input key={j} value={value} type={j ? 'password' : 'text'}
-        aria-label={`${noun} ${i + 1} ${j ? 'value' : 'name'}`} autoComplete="off" spellCheck={false}
-        placeholder={j ? 'Value' : local ? 'API_KEY' : 'Authorization'}
-        onChange={e => change(rows.map((pair, k) => k !== i ? pair : j ? [pair[0], e.target.value] : [e.target.value, pair[1]]))} />)}
+      {row.map((value, j) => <label className="dv-host" key={j}>
+        {j ? 'Value' : local ? 'Variable name' : 'Header name'}
+        <input value={value} type={j ? 'password' : 'text'}
+          aria-label={`${noun} ${i + 1} ${j ? 'value' : 'name'}`} autoComplete="off" spellCheck={false}
+          placeholder={j ? undefined : local ? 'API_KEY' : 'Authorization'}
+          onChange={e => change(rows.map((pair, k) => k !== i ? pair : j ? [pair[0], e.target.value] : [e.target.value, pair[1]]))} />
+      </label>)}
       <button type="button" className="dv-modal-close" aria-label={`Remove ${noun} ${i + 1}`}
         onClick={() => change(rows.filter((_, k) => k !== i))}><X /></button>
     </div>)}
@@ -48,6 +52,7 @@ function Values({ local, rows, change }) {
 }
 
 export default function AddMcpServerModal({ onClose }) {
+  const phone = usePhoneLayout()
   const { machines, mcpServers, projects = [], addMcpServer } = useConsole()
   const panelRef = useRef(null)
   const fileRef = useRef(null)
@@ -62,7 +67,8 @@ export default function AddMcpServerModal({ onClose }) {
     setChoosing(false)
     setError('')
   }
-  useBack(true, back)
+  useBack(!busy, onClose)
+  useBack(!busy && choosing, back)
   useDialog(panelRef, back)
   const set = (key, value) => {
     setDraft(prev => ({ ...prev, [key]: value }))
@@ -128,8 +134,9 @@ export default function AddMcpServerModal({ onClose }) {
   return <div className="dv-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) back() }}>
     <div className="dv-modal mcp-form" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Add an MCP server">
       <div className="dv-modal-head">
+        {phone && <button className="dv-modal-close screen-back" disabled={busy} onClick={back} aria-label="Back"><CaretLeft /></button>}
         <h2 className="dv-modal-title">Add an MCP server</h2>
-        <button className="dv-modal-close" disabled={busy} onClick={onClose} aria-label="Close"><X weight="bold" /></button>
+        {!phone && <button className="dv-modal-close" disabled={busy} onClick={onClose} aria-label="Close"><X weight="bold" /></button>}
       </div>
       <div className="mcp-body" hidden={choosing}>
         <fieldset disabled={busy}>
@@ -173,7 +180,7 @@ export default function AddMcpServerModal({ onClose }) {
           <input hidden type="file" accept=".json" ref={fileRef} onChange={loadTemplate} />
           <button type="button" className="mcp-import" onClick={() => fileRef.current.click()}>Import<span> template</span></button>
         </>}
-        <button type="button" className="pn-btn" onClick={back} disabled={busy}>{choosing ? 'Back' : 'Cancel'}</button>
+        {!phone && <button type="button" className="pn-btn" onClick={back} disabled={busy}>{choosing ? 'Back' : 'Cancel'}</button>}
         <button type="button" className="pn-btn on" disabled={busy || !ready} onClick={submit}>
           {busy ? 'Adding…' : scoped && !choosing ? 'Choose project' : 'Add MCP server'}
         </button>

@@ -1,19 +1,30 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { createBackStack } from './back.js'
 import { isMobile } from './platform.js'
 
-// The one back stack, bound to the webview's history. Off a phone it is
-// inert: the desktop has no back button to answer.
-const stack =
-  typeof window === 'undefined' ? null : createBackStack(window.history, { enabled: isMobile })
-if (stack) window.addEventListener('popstate', (e) => stack.onPop(e.state))
+// Keep the same stack through rotation and browser resizes so pending
+// history traversals finish even if the phone layout has just closed.
+const stack = typeof window === 'undefined' ? null : createBackStack(window.history, { enabled: isMobile })
+const onPop = (event) => stack.onPop(event.state)
+if (stack) window.addEventListener('popstate', onPop)
+if (import.meta.hot) import.meta.hot.dispose(() => window.removeEventListener('popstate', onPop))
+
+export function replaceViewHash(hash) {
+  stack?.replaceHash(hash)
+}
+
+export function usePhoneHistory(phone) {
+  useLayoutEffect(() => {
+    stack?.setEnabled(phone)
+  }, [phone])
+}
 
 /** Holds a back entry for `handler`; returns its release. */
 export function pushBack(handler) {
   return stack ? stack.push(handler) : () => {}
 }
 
-/** While `open`, Android's back button calls `onClose`, newest open thing first. */
+/** Phone Back closes the newest open layer first. */
 export function useBack(open, onClose) {
   const latest = useRef(onClose)
   latest.current = onClose

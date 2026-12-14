@@ -132,6 +132,7 @@ test('the presence band is this machine\'s, null until the poll answers', () => 
   ]
   assert.equal(machinePresence(machines), presence)
   assert.equal(machinePresence([{ machine: { id: 'm-2', this_machine: true } }]), null)
+  assert.equal(machinePresence([{ machine: { this_machine: true }, presence: [] }]), null)
   assert.equal(machinePresence(undefined), null)
   assert.equal(machinePresence([]), null)
 })

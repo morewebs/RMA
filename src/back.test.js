@@ -5,6 +5,7 @@ import { createBackStack } from './back.js'
 // A history with immediate pops or queued browser-style traversals.
 function fakeHistory({ async = false } = {}) {
   const entries = [null]
+  const urls = ['#new']
   let index = 0
   let stack
   const pops = []
@@ -12,7 +13,15 @@ function fakeHistory({ async = false } = {}) {
     get state() {
       return entries[index]
     },
+    get hash() {
+      return urls[index]
+    },
+    replaceState(state, title, url) {
+      entries[index] = state
+      urls[index] = url
+    },
     pushState(state) {
+      urls.splice(index + 1, Infinity, urls[index])
       entries.splice(index + 1, Infinity, state)
       index += 1
     },
@@ -43,6 +52,22 @@ function fakeHistory({ async = false } = {}) {
     },
   }
 }
+
+test('a destination chosen in the drawer survives its asynchronous close and the next overlay', () => {
+  const { history, bind } = fakeHistory({ async: true })
+  const stack = createBackStack(history)
+  bind(stack)
+  const closeDrawer = stack.push(() => {})
+  closeDrawer()
+  stack.replaceHash('#account')
+  const closeApps = stack.push(() => {})
+  history.flush()
+  assert.equal(history.hash, '#account')
+  closeApps()
+  history.flush()
+  assert.equal(history.hash, '#account')
+  assert.equal(history.length, 1)
+})
 
 test('opening Settings while the drawer is closing keeps its own Back entry', () => {
   const { history, bind } = fakeHistory({ async: true })
@@ -123,6 +148,50 @@ test('off the phone it does nothing', () => {
   const stack = createBackStack(history, { enabled: false })
   bind(stack)
   stack.push(() => {})
+  assert.equal(history.length, 1)
+})
+
+test('leaving phone layout releases nested screens before the next screen pushes', () => {
+  const { history, bind } = fakeHistory({ async: true })
+  const stack = createBackStack(history)
+  bind(stack)
+  const closed = []
+  const settings = stack.push(() => closed.push('settings'))
+  const category = stack.push(() => closed.push('category'))
+  const editor = stack.push(() => closed.push('editor'))
+  settings()
+  category()
+  editor()
+  stack.push(() => closed.push('search'))
+  history.flush()
+  history.back()
+  history.flush()
+  assert.deepEqual(closed, ['search'])
+  assert.equal(history.length, 1, 'no invisible phone pages remain in browser history')
+})
+
+test('resizing into phone layout keeps the editor above its category and Settings', () => {
+  const { history, bind } = fakeHistory({ async: true })
+  const stack = createBackStack(history, { enabled: false })
+  bind(stack)
+  const closed = []
+  stack.push(() => closed.push('settings'))
+  stack.push(() => closed.push('category'))
+  const editor = stack.push(() => closed.push('editor'))
+  assert.equal(history.length, 1)
+  stack.setEnabled(true)
+  history.back()
+  history.flush()
+  assert.deepEqual(closed, ['editor'])
+  editor()
+  stack.setEnabled(false)
+  stack.setEnabled(true)
+  history.flush()
+  history.back()
+  history.flush()
+  assert.deepEqual(closed, ['editor', 'category'])
+  stack.setEnabled(false)
+  history.flush()
   assert.equal(history.length, 1)
 })
 

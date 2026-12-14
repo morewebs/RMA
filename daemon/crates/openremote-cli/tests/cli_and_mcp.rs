@@ -147,6 +147,43 @@ async fn start_mock_daemon() -> (u16, Arc<MockState>) {
             }),
         )
         .route(
+            "/sessions/{id}/team/stop",
+            post(|headers: HeaderMap, State(st): State<Arc<MockState>>, Path(id): Path<String>| async move {
+                if !check_auth(&headers) {
+                    return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauth" })));
+                }
+                st.calls.lock().unwrap().push(format!("POST /sessions/{id}/team/stop"));
+                (StatusCode::OK, Json(json!({ "stopped": 1 })))
+            }),
+        )
+        .route(
+            "/sessions/{id}/agents/call",
+            post(|headers: HeaderMap, State(st): State<Arc<MockState>>, Path(id): Path<String>, Json(body): Json<Value>| async move {
+                if !check_auth(&headers) {
+                    return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauth" })));
+                }
+                let tool_name = body["name"].as_str().unwrap_or("");
+                let action = body["arguments"]["action"].as_str().unwrap_or("");
+                st.calls.lock().unwrap().push(format!("POST /sessions/{id}/agents/call {tool_name}:{action}"));
+                let text = match (tool_name, action) {
+                    ("agents_act", "spawn") => json!({
+                        "agent": CHAT_2,
+                        "title": "Worker",
+                        "harness": body["arguments"]["harness"],
+                        "workspace_mode": body["arguments"]["workspace"].as_str().unwrap_or("inherit"),
+                    }).to_string(),
+                    ("agents_query", "list") => format!("- {CHAT_2} \"Worker\" - Codex, idle, depth 1"),
+                    ("agents_query", "diff") => "No changes".to_string(),
+                    ("agents_act", "clean") => format!("Removed worktree for {CHAT_2}"),
+                    _ => format!("ok:{tool_name}:{action}"),
+                };
+                (
+                    StatusCode::OK,
+                    Json(json!({ "content": [{ "type": "text", "text": text }] })),
+                )
+            }),
+        )
+        .route(
             "/machines",
             get(|headers: HeaderMap| async move {
                 if !check_auth(&headers) {
@@ -732,4 +769,97 @@ async fn send_and_wait_parses_real_daemon_flattened_dot_sse_events() {
     assert_eq!(result.status, "idle");
     assert_eq!(result.reply, "Hello world");
     assert_eq!(result.last_seq, Some(5));
+}
+
+#[tokio::test]
+async fn team_cli_skill_works_offline_and_team_commands_use_rma_chat_id() {
+    let env = EnvLookup::from_pairs([]);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = run_cli(
+        "rma-cli",
+        &["team".into(), "skill".into()],
+        &env,
+        false,
+        &mut out,
+        &mut err,
+    )
+    .await;
+    assert_eq!(code, 0, "stderr: {}", String::from_utf8_lossy(&err));
+    let skill_text = String::from_utf8_lossy(&out);
+    assert!(skill_text.contains("rma-cli team spawn"), "{skill_text}");
+
+    let (port, state) = start_mock_daemon().await;
+    let base_url = format!("http://127.0.0.1:{port}");
+    let env_chat = EnvLookup::from_pairs([(ENV_RMA_CHAT_ID, CHAT_1)]);
+
+    let run = |args: Vec<&str>| {
+        let env = env_chat.clone();
+        let mut full: Vec<String> = vec![
+            "--url".into(),
+            base_url.clone(),
+            "--token".into(),
+            TEST_TOKEN.into(),
+            "--no-autostart".into(),
+            "--json".into(),
+        ];
+        full.extend(args.into_iter().map(str::to_string));
+        async move {
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let code = run_cli("rma-cli", &full, &env, false, &mut out, &mut err).await;
+            (
+                code,
+                String::from_utf8_lossy(&out).into_owned(),
+                String::from_utf8_lossy(&err).into_owned(),
+            )
+        }
+    };
+
+    let (code, stdout, stderr) = run(vec![
+        "team",
+        "spawn",
+        "--harness",
+        "codex",
+        "--workspace",
+        "worktree",
+        "--start-id",
+        "k1",
+        "--brief",
+        "hi",
+    ])
+    .await;
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let spawned: Value = serde_json::from_str(&stdout).expect("spawn json");
+    assert_eq!(spawned["agent"], CHAT_2);
+    assert_eq!(spawned["workspace_mode"], "worktree");
+
+    for args in [
+        vec!["team", "harnesses"],
+        vec!["team", "list"],
+        vec!["team", "diff", CHAT_2, "--stat"],
+        vec!["team", "clean", CHAT_2],
+        vec!["team", "stop-all"],
+    ] {
+        let (code, _out, stderr) = run(args.clone()).await;
+        assert_eq!(code, 0, "args {:?} stderr: {stderr}", args);
+    }
+
+    let calls = state.calls.lock().unwrap().clone();
+    assert!(
+        calls.iter().any(|c| c.contains("agents_act:spawn")),
+        "{calls:?}"
+    );
+    assert!(
+        calls.iter().any(|c| c.contains("agents_query:diff")),
+        "{calls:?}"
+    );
+    assert!(
+        calls.iter().any(|c| c.contains("agents_act:clean")),
+        "{calls:?}"
+    );
+    assert!(
+        calls.iter().any(|c| c.contains("agents_act:stop_all")),
+        "{calls:?}"
+    );
 }

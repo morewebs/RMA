@@ -1,0 +1,58 @@
+/* A destination owns the viewport, including the safe area around its
+   content. Keep each editor's own scrolling body and action placement. */
+html :is(.dv-modal-backdrop, .si-backdrop, .kb-backdrop):has(> [data-phone-screen]),
+.ab-screen[role='region'] {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    max(env(safe-area-inset-bottom), var(--vv-keyboard-offset, 0px)) env(safe-area-inset-left);
+  background: var(--bg-app);
+  animation: none;
+}
+
+html :is(.dv-modal-backdrop, .si-backdrop, .kb-backdrop) > [data-phone-screen][role='dialog'] {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--bg-app);
+  transition: none;
+  overscroll-behavior: contain;
+}
+
+.si-modal[data-phone-screen] {
+  align-content: start;
+}
+
+[data-phone-screen] :is(.dv-modal-close, .si-close, .kb-close) {
+  flex: none;
+  min-width: var(--control-touch);
+  min-height: var(--control-touch);
+}
+
+[data-phone-screen] .kb-sheet-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+[data-phone-screen] :is(.mcp-body, .dv-apps-detail, .kb-list) {
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+
+[data-phone-screen] .dv-modal-head:has(> .screen-back) {
+  justify-content: flex-start;
+  gap: var(--space-1);
+}
+
+[data-phone-screen] .dv-modal-close.screen-back {
+  margin-left: calc(-1 * var(--space-3));
+  color: var(--text-1);
+}
+
+.screen-back.dv-modal-close > svg {
+  width: var(--icon-navigation);
+  height: var(--icon-navigation);
+}

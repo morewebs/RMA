@@ -151,5 +151,5 @@ export function presenceLine(presence) {
  */
 export function machinePresence(machines) {
   const mine = (machines ?? []).find((m) => m?.machine?.this_machine)
-  return Array.isArray(mine?.presence) ? mine.presence : null
+  return Array.isArray(mine?.presence) && mine.presence.length ? mine.presence : null
 }

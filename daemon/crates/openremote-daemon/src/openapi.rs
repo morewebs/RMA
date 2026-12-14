@@ -123,7 +123,11 @@ fn core_schemas() -> Value {
                 "enabled": { "type": "boolean" },
                 "fast_supported": { "type": "boolean" },
                 "signed_in": { "type": ["boolean", "null"] },
-                "default_model": { "type": ["string", "null"] }
+                "default_model": { "type": ["string", "null"] },
+                "latest_version": { "type": ["string", "null"] },
+                "update_available": { "type": "boolean" },
+                "updating": { "type": "boolean" },
+                "update_command": { "type": ["string", "null"] }
             }
         },
         "Session": {
@@ -160,7 +164,7 @@ fn core_schemas() -> Value {
             "required": ["request_id", "harness"],
             "properties": {
                 "request_id": { "type": "string" },
-                "harness": { "type": "string", "description": "App id (e.g. claude, codex, grok, pi, opencode, agy, kilo, or a configured ACP id)." },
+                "harness": { "type": "string", "description": "App id (e.g. claude, codex, grok, pi, opencode, agy, kilo, freehand, or a configured ACP id)." },
                 "workspace": { "type": ["string", "null"] },
                 "model": { "type": ["string", "null"] },
                 "effort": { "type": ["string", "null"] },
@@ -435,6 +439,59 @@ fn extension_schemas() -> Value {
                 "invite_active": { "type": "boolean" }
             }
         },
+        "AppSettingsView": {
+            "type": "object",
+            "required": ["app_id", "primary_path", "settings", "parse_errors", "auth"],
+            "properties": {
+                "app_id": { "type": "string" },
+                "primary_path": { "type": "string" },
+                "secondary_path": { "type": ["string", "null"] },
+                "auth_path": { "type": ["string", "null"] },
+                "settings": { "type": "object" },
+                "models_config": { "type": ["object", "null"] },
+                "parse_errors": { "type": "object" },
+                "auth": { "type": "object" }
+            }
+        },
+        "SaveAppSettingsRequest": {
+            "type": "object",
+            "properties": {
+                "request_id": { "type": "string" },
+                "settings": { "type": "object" },
+                "models_config": { "type": "object" },
+                "mode": { "type": "string", "enum": ["merge", "replace"] },
+                "force_overwrite_invalid": { "type": "boolean" }
+            }
+        },
+        "ProviderAuthRequest": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+                "request_id": { "type": "string" },
+                "action": { "type": "string", "enum": ["set_api_key", "remove_api_key", "sign_out_chatgpt", "switch_credential"] },
+                "provider": { "type": "string" },
+                "api_key": { "type": "string" },
+                "credential_id": { "type": "string" }
+            }
+        },
+        "UpdateHarnessRequest": {
+            "type": "object",
+            "required": ["request_id"],
+            "properties": {
+                "request_id": { "type": "string" }
+            }
+        },
+        "AppUpdatesCheckResponse": {
+            "type": "object",
+            "required": ["harnesses"],
+            "properties": {
+                "checked_at_ms": { "type": ["integer", "null"] },
+                "harnesses": {
+                    "type": "array",
+                    "items": { "$ref": "#/components/schemas/Harness" }
+                }
+            }
+        },
         "Receipt": {
             "type": "object",
             "required": ["request_id", "status"],
@@ -495,10 +552,91 @@ fn array_of(name: &str) -> Value {
 fn paths() -> Value {
     merge_objects(vec![
         session_paths(),
+        harness_settings_paths(),
+        harness_update_paths(),
         extension_paths(),
         automation_and_bot_paths(),
         bot_parity_paths(),
     ])
+}
+
+fn harness_settings_paths() -> Value {
+    json!({
+        "/app-usage": {
+            "get": {
+                "operationId": "appUsage",
+                "summary": "Read App account plan limits and reset times on this machine",
+                "responses": {
+                    "200": json_response("App usage", json!({ "type": "object", "properties": {
+                        "accounts": { "type": "array", "items": { "type": "object" } }
+                    }}))
+                }
+            }
+        },
+        "/harnesses/{id}/settings": {
+            "parameters": [path_id_param("id", "App id (pi, opencode, freehand)")],
+            "get": {
+                "operationId": "getHarnessSettings",
+                "summary": "Read native configuration and write-only auth metadata for an App",
+                "responses": {
+                    "200": json_response("App native settings view", ref_schema("AppSettingsView")),
+                    "400": json_response("Unsupported App id", ref_schema("ErrorResponse"))
+                }
+            },
+            "put": {
+                "operationId": "saveHarnessSettings",
+                "summary": "Save native configuration for an App while preserving redacted secrets",
+                "requestBody": json_body("#/components/schemas/SaveAppSettingsRequest"),
+                "responses": {
+                    "200": json_response("Updated App native settings view", ref_schema("Receipt")),
+                    "400": json_response("Invalid settings payload", ref_schema("ErrorResponse")),
+                    "409": json_response("Invalid existing JSON on disk without force overwrite", ref_schema("ErrorResponse"))
+                }
+            }
+        },
+        "/harnesses/{id}/provider-auth": {
+            "parameters": [path_id_param("id", "App id (pi, opencode, freehand)")],
+            "post": {
+                "operationId": "mutateHarnessProviderAuth",
+                "summary": "Manage write-only provider API keys or ChatGPT account state for an App",
+                "requestBody": json_body("#/components/schemas/ProviderAuthRequest"),
+                "responses": {
+                    "200": json_response("Updated App native settings view", ref_schema("Receipt")),
+                    "400": json_response("Invalid auth action", ref_schema("ErrorResponse"))
+                }
+            }
+        }
+    })
+}
+
+fn harness_update_paths() -> Value {
+    json!({
+        "/harnesses/updates/check": {
+            "post": {
+                "operationId": "checkAppUpdates",
+                "summary": "Check upstream stable releases for installed built-in Apps",
+                "responses": {
+                    "200": json_response("Updated App inventory", ref_schema("AppUpdatesCheckResponse"))
+                }
+            }
+        },
+        "/machines/{id}/harnesses/{harness}/update": {
+            "parameters": [
+                path_id_param("id", "Machine id"),
+                path_id_param("harness", "Built-in App id")
+            ],
+            "post": {
+                "operationId": "updateHarness",
+                "summary": "Update an installed built-in App on this machine using its native updater",
+                "requestBody": json_body("#/components/schemas/UpdateHarnessRequest"),
+                "responses": {
+                    "200": json_response("Refreshed machine view receipt", ref_schema("Receipt")),
+                    "400": json_response("Bad machine id or unknown App", ref_schema("ErrorResponse")),
+                    "409": json_response("App not installed, already updating, or update unsupported", ref_schema("ErrorResponse"))
+                }
+            }
+        }
+    })
 }
 
 fn bot_parity_paths() -> Value {

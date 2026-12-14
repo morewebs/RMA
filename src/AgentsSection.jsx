@@ -3,8 +3,10 @@
 // reports; these are the user's limits, kept by the daemon on this
 // computer and enforced there, so no agent can talk past them.
 
-import { useEffect, useState } from 'react'
+import { CaretDown, Check } from '@phosphor-icons/react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import PickerMenu from './PickerMenu.jsx'
+import Toggle from './Toggle.jsx'
 import { useConsole } from './state/console.jsx'
 import { errorCopy } from './error-copy.js'
 import { harnessName } from './harness-names.js'
@@ -15,15 +17,21 @@ import './panels.css'
 import './team.css'
 
 const DEFAULT_WORD = '__default'
+const WORKSPACES = [
+  { id: 'inherit', name: 'Shared folder', detail: 'Workers use the same folder as their lead.' },
+  { id: 'worktree', name: 'Isolated Git worktree', detail: 'Each worker gets its own checkout and branch in Git projects.' },
+]
 
 const levels = (n) => `${n} level${n === 1 ? '' : 's'}`
-const agents = (n) => `${n} agent${n === 1 ? '' : 's'}`
+const workers = (n) => `${n} worker${n === 1 ? '' : 's'}`
 
 export default function AgentsSection() {
   const { api, capabilities } = useConsole()
   const [settings, setSettings] = useState(null)
   const [error, setError] = useState(null)
   const [picker, setPicker] = useState(null)
+  const id = useId()
+  const closePicker = useCallback(() => setPicker(null), [])
   const installed = (capabilities?.harnesses ?? []).filter(pickable)
 
   useEffect(() => {
@@ -60,13 +68,10 @@ export default function AgentsSection() {
     }
   }
 
-  const openPicker = (kind) => (e) => setPicker({ kind, x: e.clientX, y: e.clientY })
-
   if (!settings) {
     return (
       <>
-        <p className="pn-lead">What a chat's agent may do with other chats.</p>
-        {error ? <p className="pn-error">{error}</p> : <p className="pn-empty">Reading the settings...</p>}
+        {error ? <p className="pn-error" role="status">{error}</p> : <p className="pn-empty" role="status">Loading delegation settings…</p>}
       </>
     )
   }
@@ -81,188 +86,203 @@ export default function AgentsSection() {
     change({ harnesses: next.length === installed.length ? [] : next })
   }
 
-  const numberRow = (kind, label, detail, value, words, max) => (
-    <div className="pn-row" key={kind}>
+  const pickerRow = ({ kind, label, detail, value, items, selectedId, onChoose, wide, renderSubline }) => (
+    <div className="pn-row stg-agents-choice" key={kind}>
       <div>
-        <div className="pn-name">{label}</div>
-        <div className="pn-detail">{detail}</div>
+        <div className="pn-name" id={`${id}-${kind}`}>{label}</div>
+        {detail && <div className="pn-detail" id={`${id}-${kind}-detail`}>{detail}</div>}
       </div>
       <button
         type="button"
-        className="pn-btn"
-        onClick={openPicker(kind)}
+        className="pn-btn stg-agents-picker"
+        data-picker={kind}
+        onClick={({ currentTarget }) => setPicker(picker?.kind === kind ? null : { kind, opener: currentTarget })}
         aria-haspopup="listbox"
         aria-expanded={picker?.kind === kind}
+        aria-labelledby={`${id}-${kind} ${id}-${kind}-value`}
+        aria-describedby={detail ? `${id}-${kind}-detail` : undefined}
       >
-        {words(value)}
+        <span id={`${id}-${kind}-value`}>{value}</span>
+        <CaretDown size={12} aria-hidden="true" />
       </button>
       {picker?.kind === kind && (
         <PickerMenu
+          key={kind}
           label={label}
-          searchPlaceholder="Search"
-          items={Array.from({ length: max }, (_, i) => ({ id: String(i + 1), name: words(i + 1) }))}
-          groups={null}
-          selectedId={String(value)}
-          onChoose={(id) => change({ [kind]: Number(id) })}
-          onClose={() => setPicker(null)}
-          anchor={{ left: picker.x, top: picker.y }}
+          hideSearch
+          items={items}
+          selectedId={selectedId}
+          onChoose={onChoose}
+          onClose={closePicker}
+          opener={picker.opener}
+          align="right"
+          wide={wide}
+          renderSubline={renderSubline}
         />
       )}
     </div>
   )
 
+  const numberRow = (kind, label, detail, words, max, min = 1) => pickerRow({
+    kind,
+    label,
+    detail,
+    value: words(settings[kind]),
+    items: Array.from({ length: max - min + 1 }, (_, i) => ({
+      id: String(min + i),
+      name: words(min + i),
+    })),
+    selectedId: String(settings[kind]),
+    onChoose: (id) => change({ [kind]: Number(id) }),
+  })
+
   const toggleRow = (key, label, detail) => (
-    <div className="pn-row" key={key}>
+    <div className="pn-row">
       <div>
         <div className="pn-name">{label}</div>
         <div className="pn-detail">{detail}</div>
       </div>
-      <button
-        type="button"
-        className={settings[key] ? 'pn-btn on' : 'pn-btn'}
-        onClick={() => change({ [key]: !settings[key] })}
-      >
-        {settings[key] ? 'On' : 'Off'}
-      </button>
+      <Toggle checked={Boolean(settings[key])} onChange={() => change({ [key]: !settings[key] })} label={label} variant="inline" />
     </div>
   )
 
+  const workspace = WORKSPACES.find(({ id }) => id === settings.default_workspace) ?? WORKSPACES[0]
+  const permissionApps = installed.filter((app) => permissionModeItems(app.permission_modes).length > 0)
+
   return (
     <>
-      <p className="pn-lead">
-        A chat's agent can start other chats as workers - on any app installed here - and wait
-        for their reports. Every worker is a chat in the sidebar: you can open, steer, stop or take
-        it over. These limits are kept on this computer.
-      </p>
-      <div className="pn-list pn-list--tight">
+      <div className="pn-list pn-list--tight stg-agents-master">
         {toggleRow(
           'tools',
-          'Team tools',
-          'Give agents the tools to start workers and wait for them. Off, no chat is offered them (a chat already running keeps its list until it restarts, but its calls are refused).',
+          'Allow agent delegation',
+          'Agents on this machine can start worker chats. You can open, steer or stop them from the sidebar.',
         )}
-        {settings.tools && (
-          <>
+      </div>
+      {error && <p className="pn-error" role="status">{error}</p>}
+      {settings.tools && (
+        <>
+          <h3 className="pn-section stg-agents-heading">Team limits</h3>
+          <div className="pn-list pn-list--tight">
             {numberRow(
               'max_depth',
-              'How deep a team goes',
-              'Your own chat is the top and its workers are one level down. An agent at the last level can report up but not start more.',
-              settings.max_depth,
+              'Worker levels',
+              'Direct workers are level 1. Workers they start are level 2.',
               levels,
               4,
             )}
             {numberRow(
               'max_children',
               'Workers per agent',
-              'How many workers one agent may have running at once. It is told to stop one or reuse an idle one when it asks for more.',
-              settings.max_children,
-              agents,
+              'How many direct workers one agent can run at once.',
+              workers,
               8,
             )}
             {numberRow(
               'max_live',
-              'Running in one team',
-              'The most agents running at once under one chat, workers of workers included.',
-              settings.max_live,
-              agents,
+              'Workers per team',
+              'Across all levels. This limit can’t be lower than the per-agent limit.',
+              workers,
               16,
+              settings.max_children,
             )}
+          </div>
+
+          <h3 className="pn-section stg-agents-heading">Worker behavior</h3>
+          <div className="pn-list pn-list--tight">
+            {pickerRow({
+              kind: 'default_workspace',
+              label: 'Default worker workspace',
+              detail: 'Worktrees give each worker its own checkout and branch in Git projects.',
+              value: workspace.name,
+              items: WORKSPACES,
+              selectedId: workspace.id,
+              onChoose: (id) => change({ default_workspace: id }),
+              wide: true,
+            })}
             {toggleRow(
               'stop_with_lead',
               'Stop workers with their lead',
-              'Stopping a chat also stops the workers still running under it.',
+              'Stopping a chat also stops its running workers.',
             )}
             {toggleRow(
               'sideways',
-              'Workers can message each other',
-              'Off: a worker reports to its lead and no one else. On: workers under the same lead may send each other messages.',
+              'Allow messages between workers',
+              'Workers with the same lead can message each other directly.',
             )}
-            {installed.length > 0 && (
-              <div className="pn-row">
-                <div>
-                  <div className="pn-name">Apps workers may use</div>
-                  <div className="pn-detail">
-                    Any installed one by default; leave on only the ones you want agents to pick from.
+            {toggleRow(
+              'compact_tools',
+              'Compact agent tools',
+              'Use two shared delegation tools to leave more room for chat context.',
+            )}
+          </div>
+
+          {installed.length > 0 && (
+            <>
+              <h3 className="pn-section stg-agents-heading">Apps and permissions</h3>
+              <div className="pn-list pn-list--tight">
+                <div className="pn-row pn-row--stack">
+                  <div>
+                    <div className="pn-name" id={`${id}-apps`}>Apps workers may use</div>
+                    <div className="pn-detail">All installed Apps are allowed by default. Keep at least one selected.</div>
                   </div>
-                </div>
-                <div className="stg-agents-harnesses">
-                  {installed.map((h) => (
-                    <button
-                      key={h.id}
-                      type="button"
-                      className={allowed.includes(h.id) ? 'pn-btn on' : 'pn-btn'}
-                      onClick={() => toggleHarness(h.id)}
-                      aria-pressed={allowed.includes(h.id)}
-                      // The last app left on cannot be turned off: workers need one.
-                      disabled={allowed.length === 1 && allowed.includes(h.id)}
-                      title={allowed.length === 1 && allowed.includes(h.id) ? 'Workers need at least one app.' : undefined}
-                    >
-                      {harnessName(h.id)}
-                    </button>
-                  ))}
+                  <div className="stg-agents-harnesses" role="group" aria-labelledby={`${id}-apps`}>
+                    {installed.map((app) => {
+                      const selected = allowed.includes(app.id)
+                      const last = selected && allowed.length === 1
+                      return (
+                        <button
+                          key={app.id}
+                          type="button"
+                          className={selected ? 'pn-btn on' : 'pn-btn'}
+                          onClick={() => toggleHarness(app.id)}
+                          aria-pressed={selected}
+                          disabled={last}
+                          title={last ? 'Workers need at least one App.' : undefined}
+                        >
+                          <Check size={12} weight="bold" aria-hidden="true" />
+                          {harnessName(app.id)}
+                        </button>
+                      )
+                    })}
+                  </div>
                 </div>
               </div>
-            )}
-            {installed
-              .filter((h) => permissionModeItems(h.permission_modes).length > 0)
-              .map((h) => {
-                const kind = `permission:${h.id}`
-                const rows = permissionModeItems(h.permission_modes)
-                const defaultWord = resolvePermissionWord(h.permission_modes, h.default_permission)
-                const chosen = settings.permissions?.[h.id]
-                const word = resolvePermissionWord(h.permission_modes, chosen)
-                const wordLabel = rows.find((row) => row.id === word)?.name ?? word
-                return (
-                  <div className="pn-row" key={kind}>
-                    <div>
-                      <div className="pn-name">Worker permission - {harnessName(h.id)}</div>
-                      <div className="pn-detail">
-                        What a {harnessName(h.id)} worker may do without asking. An
-                        agent can't give a worker another one; a worker that needs a decision waits
-                        in its own chat for you.
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="pn-btn"
-                      onClick={openPicker(kind)}
-                      aria-haspopup="listbox"
-                      aria-expanded={picker?.kind === kind}
-                    >
-                      {wordLabel ?? `${harnessName(h.id)} default`}
-                    </button>
-                    {picker?.kind === kind && (
-                      <PickerMenu
-                        label={`Worker permission - ${harnessName(h.id)}`}
-                        wide
-                        hideSearch
-                        items={[
-                          { id: DEFAULT_WORD, name: `${harnessName(h.id)} default` },
-                          ...rows,
-                        ]}
-                        groups={null}
-                        selectedId={word ?? DEFAULT_WORD}
-                        onChoose={(id) => {
-                          const next = { ...settings.permissions }
-                          if (id === DEFAULT_WORD) delete next[h.id]
-                          else next[h.id] = id
-                          change({ permissions: next })
-                        }}
-                        onClose={() => setPicker(null)}
-                        anchor={{ left: picker.x, top: picker.y }}
-                        renderSubline={(item) =>
-                          item.id === defaultWord ? (
-                            <span className="nc-item-sub">{harnessName(h.id)} runs this by default</span>
-                          ) : null
-                        }
-                      />
-                    )}
-                  </div>
-                )
-              })}
-          </>
-        )}
-      </div>
-      {error && <p className="pn-error">{error}</p>}
+            </>
+          )}
+          {permissionApps.length > 0 && (
+            <>
+              <h4 className="pn-section stg-agents-heading">Worker permissions</h4>
+              <p className="pn-lead">Choose what workers can do without asking. Approval requests appear in the worker’s own chat.</p>
+              <div className="pn-list pn-list--tight">
+                {permissionApps.map((app) => {
+                  const name = harnessName(app.id)
+                  const rows = permissionModeItems(app.permission_modes)
+                  const defaultWord = resolvePermissionWord(app.permission_modes, app.default_permission)
+                  const word = resolvePermissionWord(app.permission_modes, settings.permissions?.[app.id])
+                  const wordLabel = rows.find((row) => row.id === word)?.name ?? word
+                  return pickerRow({
+                    kind: `permission:${app.id}`,
+                    label: name,
+                    value: wordLabel ?? 'App default',
+                    items: [{ id: DEFAULT_WORD, name: `${name} default` }, ...rows],
+                    selectedId: word ?? DEFAULT_WORD,
+                    onChoose: (id) => {
+                      const next = { ...settings.permissions }
+                      if (id === DEFAULT_WORD) delete next[app.id]
+                      else next[app.id] = id
+                      change({ permissions: next })
+                    },
+                    wide: true,
+                    renderSubline: (item) => item.id === defaultWord ? (
+                      <span className="nc-item-sub">{name} runs this by default</span>
+                    ) : null,
+                  })
+                })}
+              </div>
+            </>
+          )}
+        </>
+      )}
     </>
   )
 }

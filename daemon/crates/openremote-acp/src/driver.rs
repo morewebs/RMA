@@ -192,7 +192,23 @@ impl Driver {
             .args(&prefix)
             .args(&config.args)
             .envs(&config.env)
-            .current_dir(&opts.cwd)
+            .current_dir(&opts.cwd);
+
+        Self::spawn_command_with(&config.label, command, opts, None, false).await
+    }
+
+    /// Spawn a pre-configured ACP [`Command`] directly (used by built-in
+    /// wrappers such as Freehand, including WSL2 bridging on Windows).
+    pub async fn spawn_command_with(
+        label: &str,
+        mut command: Command,
+        opts: SpawnOptions,
+        acp_cwd: Option<PathBuf>,
+        cli_applied_settings: bool,
+    ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
+        validate_spawn_options(label, &opts)?;
+        command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -202,7 +218,7 @@ impl Driver {
 
         let mut child = command
             .spawn()
-            .map_err(|e| DriverError::Spawn(format!("{} ({}): {e}", config.label, config.id)))?;
+            .map_err(|e| DriverError::Spawn(format!("{label}: {e}")))?;
         let stdin = child
             .stdin
             .take()
@@ -224,7 +240,7 @@ impl Driver {
             pending: PendingCalls::new(),
             in_flight_prompts: StdMutex::new(HashSet::new()),
             session_id: StdMutex::new(None),
-            label: config.label.clone(),
+            label: label.to_string(),
         });
 
         tokio::spawn(read_stdout(
@@ -246,8 +262,12 @@ impl Driver {
             config: SessionConfig::default(),
         };
 
-        let boot_result =
-            race_child_death(&child_handle, &config.label, driver.handshake(&opts, &tx)).await;
+        let boot_result = race_child_death(
+            &child_handle,
+            label,
+            driver.handshake(&opts, &tx, acp_cwd.as_deref(), cli_applied_settings),
+        )
+        .await;
         if let Err(err) = boot_result {
             let tail = stderr_tail(&mut rx).await;
             discard_child(&child_handle).await;
@@ -297,7 +317,7 @@ impl Driver {
             available_models: Vec::new(),
             config: SessionConfig::default(),
         };
-        driver.handshake(&opts, &tx).await?;
+        driver.handshake(&opts, &tx, None, false).await?;
         Ok((driver, rx))
     }
 
@@ -508,7 +528,10 @@ impl Driver {
         &mut self,
         opts: &SpawnOptions,
         tx: &mpsc::Sender<DriverEvent>,
+        acp_cwd: Option<&std::path::Path>,
+        cli_applied_settings: bool,
     ) -> Result<(), DriverError> {
+        let session_cwd = acp_cwd.unwrap_or(&opts.cwd);
         let init_result = self
             .call("initialize", initialize_params(env!("CARGO_PKG_VERSION")))
             .await?;
@@ -532,7 +555,7 @@ impl Driver {
                 let res = self
                     .call(
                         "session/load",
-                        session_load_params(resume_id, &opts.cwd, &opts.mcp_servers),
+                        session_load_params(resume_id, session_cwd, &opts.mcp_servers),
                     )
                     .await?;
                 parse_session_load_result(resume_id, &res).map_err(DriverError::Protocol)?
@@ -541,7 +564,7 @@ impl Driver {
                 let res = self
                     .call(
                         "session/new",
-                        session_new_params(&opts.cwd, &opts.mcp_servers),
+                        session_new_params(session_cwd, &opts.mcp_servers),
                     )
                     .await?;
                 parse_session_new_result(&res).map_err(DriverError::Protocol)?
@@ -565,7 +588,11 @@ impl Driver {
             mode_applied = self.set_config(ConfigCategory::Mode, mode).await?;
         }
         if let Some(model) = opts.model.as_deref() {
-            if self.config.get(ConfigCategory::Model).is_some()
+            if cli_applied_settings {
+                if session.model.is_none() {
+                    session.model = Some(model.to_string());
+                }
+            } else if self.config.get(ConfigCategory::Model).is_some()
                 || session.model.as_deref() != Some(model)
             {
                 self.set_model(model).await?;
@@ -586,7 +613,9 @@ impl Driver {
         }
 
         if let Some(effort) = opts.effort.as_deref() {
-            self.set_config(ConfigCategory::Effort, effort).await?;
+            if !cli_applied_settings {
+                self.set_config(ConfigCategory::Effort, effort).await?;
+            }
         }
         self.capabilities = capabilities;
 

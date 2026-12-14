@@ -13,16 +13,12 @@
   min-width: 0;
   height: 9px;
   border-radius: var(--radius-compact, 6px);
-  background: var(--surface-hover, rgba(239, 237, 248, 0.09));
+  background: var(--surface-hover, rgb(255 255 255 / 8%));
 }
 
 .console-skeleton,
 .console-skeleton-row {
   pointer-events: none;
-}
-
-.console-skeleton.newchat::before {
-  animation: none;
 }
 
 .console-skeleton :is(.ch-title, .ch-meta, .ch-actions, .nc-greeting) {

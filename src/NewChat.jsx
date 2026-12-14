@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRight, ArrowUp, CaretDown, CaretRight, Lightning, Plus, SlidersHorizontal, Star, TrashSimple, UserCircle } from '@phosphor-icons/react'
+import { ArrowRight, ArrowsClockwise, ArrowUp, CaretDown, CaretRight, Lightning, Plus, SlidersHorizontal, Star, TrashSimple, UserCircle, X } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import { rememberComposer } from './workspace-motion.js'
@@ -20,7 +20,7 @@ import { EffortLabel, EffortSlider, effortLabel } from './EffortPicker.jsx'
 import { relativeTime } from './relative-time.js'
 import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
-import { SIGNIN_HARNESSES, pickable } from './harness-manager.js'
+import { SIGNIN_HARNESSES, pickable, selectedAppUpdate } from './harness-manager.js'
 import { loadDefaults } from './defaults.js'
 import { readCatalog } from './catalog-read.js'
 
@@ -103,6 +103,7 @@ function ComputerMark({ status }) {
 const EMPTY_PROJECTS = []
 
 export default function NewChat({
+  onUsageAccount,
   onOpen,
   mode = 'local',
   web = false,
@@ -127,7 +128,7 @@ export default function NewChat({
   const privacy = usePrivacyMode()
   const {
     connection, capabilities, capabilitiesByDevice, chats, createChat, modelsFor, endpointsFor, refreshEndpoints,
-    refreshModels, endpointModelsFor, devices, thisDevice,
+    refreshModels, endpointModelsFor, devices, thisDevice, machines, updateHarness,
     capabilitiesFor, apiFor, projects, addProject, plugins, cloud, renameChat, devicesAnswered,
   } = useConsole()
   // Plugins of one name both on: said here too, where chats start.
@@ -259,6 +260,16 @@ export default function NewChat({
   const [fast, setFast] = useState(false)
   const [signInFor, setSignInFor] = useState(null)
   const [managingHarnesses, setManagingHarnesses] = useState(false)
+  const [dismissedUpdates, setDismissedUpdates] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('openremote-dismissed-app-updates')
+      const parsed = saved ? JSON.parse(saved) : []
+      return new Set(Array.isArray(parsed) ? parsed : [])
+    } catch {
+      return new Set()
+    }
+  })
+  const [appUpdateState, setAppUpdateState] = useState(null)
 
   // On a phone a chat always runs on a machine: the first online one until
   // the user picks another.
@@ -489,6 +500,9 @@ export default function NewChat({
     ? accountState.accounts.find((account) => account.id === preferredAccount)
     : null
   const managedAccountId = providerAccounts ? chosenAccount.accountId : null
+  useEffect(() => {
+    if (focused) onUsageAccount?.({ harness: currentHarness?.id, appAccountId: managedAccountId, executor: target })
+  }, [focused, onUsageAccount, currentHarness?.id, managedAccountId, target])
   const usingApiKey = existingUsesApiKey && !managedAccountId
   const accountsBlocked = providerAccounts && (accountState.loading || accountState.error || chosenAccount.blocked)
   const needsSignIn = currentHarness && currentHarness.signed_in === false && !usingApiKey && !managedAccountId
@@ -499,6 +513,42 @@ export default function NewChat({
   const openAccounts = () => {
     setPicker(null)
     setManagingHarnesses(currentHarness.id)
+  }
+  const appUpdate = !paired && !targetOffline && !needsSignIn && !accountsBlocked
+    ? selectedAppUpdate(currentHarness, dismissedUpdates, target ?? 'here')
+    : null
+  const appUpdateBusy = Boolean(
+    appUpdate && (appUpdate.updating || (appUpdateState?.harnessId === appUpdate.id && appUpdateState.busy)),
+  )
+  const appUpdateError = appUpdate && appUpdateState?.harnessId === appUpdate.id ? appUpdateState.error : null
+  const dismissSelectedUpdate = (key) => {
+    setDismissedUpdates((prev) => {
+      const next = new Set(prev)
+      next.add(key)
+      try {
+        sessionStorage.setItem('openremote-dismissed-app-updates', JSON.stringify([...next]))
+      } catch {
+        /* storage unavailable */
+      }
+      return next
+    })
+  }
+  const runSelectedAppUpdate = async () => {
+    if (!appUpdate || appUpdateBusy || !updateHarness) return
+    setAppUpdateState({ harnessId: appUpdate.id, busy: true, error: null })
+    try {
+      let machineId = !target ? (machines ?? []).find((entry) => entry.machine?.this_machine)?.machine?.id : null
+      if (!machineId) {
+        const list = await apiFor(target).machines()
+        machineId = (list ?? []).find((entry) => entry.machine?.this_machine)?.machine?.id ?? null
+      }
+      if (!machineId) throw new Error('This machine did not return its App list.')
+      await updateHarness(machineId, appUpdate.id, { deviceId: target })
+      reloadAppSetup()
+      setAppUpdateState(null)
+    } catch (err) {
+      setAppUpdateState({ harnessId: appUpdate.id, busy: false, error: errorCopy(err) })
+    }
   }
 
   // The model slot: filled where the harness advertises, reserved
@@ -2113,6 +2163,58 @@ export default function NewChat({
             </button>
           )}
           {savePreset}
+        </div>
+        <div className="nc-update-slot" data-open={appUpdate ? 'true' : undefined}>
+          <div className="nc-update-inner">
+            {appUpdate && (
+              <div className={`nc-update${appUpdateError ? ' is-error' : ''}`} role="status">
+                <HarnessMark harness={appUpdate.id} size={14} />
+                <div className="nc-update-copy">
+                  <span className="nc-update-label">
+                    {appUpdateBusy
+                      ? `Updating ${appUpdate.name}…`
+                      : appUpdateError
+                        ? `${appUpdate.name} update failed`
+                        : `${appUpdate.name} needs an update`}
+                  </span>
+                  {!appUpdateBusy && !appUpdateError && appUpdate.version && appUpdate.latestVersion && (
+                    <span className="nc-update-ver">{appUpdate.version} {'->'} {appUpdate.latestVersion}</span>
+                  )}
+                  {appUpdateError && <span className="nc-update-err">{appUpdateError}</span>}
+                </div>
+                <div className="nc-update-actions">
+                  {appUpdate.canUpdate && !appUpdateError ? (
+                    <button
+                      type="button"
+                      className="nc-update-btn"
+                      disabled={appUpdateBusy}
+                      onClick={runSelectedAppUpdate}
+                    >
+                      <ArrowsClockwise size={12} className={appUpdateBusy ? 'nc-spin' : undefined} aria-hidden="true" />
+                      <span>{appUpdateBusy ? 'Updating…' : 'Update'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="nc-update-btn"
+                      onClick={() => setManagingHarnesses(appUpdate.id)}
+                    >
+                      Open Apps
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="nc-update-dismiss"
+                    aria-label={`Dismiss ${appUpdate.name} update notice`}
+                    disabled={appUpdateBusy}
+                    onClick={() => dismissSelectedUpdate(appUpdate.dismissKey)}
+                  >
+                    <X size={12} weight="bold" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
         {addProjectError && <p className="nc-error">{addProjectError}</p>}
         {!phone && targetOffline && <p className="nc-error"><span className="pv">{targetItem.name}</span> is offline.</p>}

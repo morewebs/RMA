@@ -4,7 +4,7 @@ import { isMobile } from './platform.js'
 // Layout is independent of the platform. A narrow browser shares the
 // native phone controls without gaining access to Android or Tauri APIs.
 export const PhoneLayoutContext = createContext(false)
-export const PHONE_WEB_QUERY = '(max-width: 639px)'
+export const PHONE_WEB_QUERY = '(max-width: 639px), (pointer: coarse) and (max-height: 500px) and (max-width: 960px)'
 
 export function usePhoneLayout() {
   const narrowWeb = useContext(PhoneLayoutContext)

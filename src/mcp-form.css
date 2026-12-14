@@ -9,6 +9,9 @@
   overflow: hidden;
 }
 .mcp-form .dv-modal-head { padding: 16px var(--pg-detail-inset) 10px; }
+.mcp-form[data-phone-screen] .dv-modal-head { padding-block: var(--space-2); }
+.mcp-form[data-phone-screen] footer { padding-block: var(--space-2); }
+.mcp-form[data-phone-screen] .mcp-import { min-height: var(--control-touch); }
 .mcp-body {
   flex: 1;
   overflow-y: auto;
@@ -27,7 +30,7 @@
 .mcp-form .dv-host { min-width: 0; margin: 0; }
 .mcp-form .dv-host + .mcp-fields, .mcp-form details .mcp-fields { margin-top: 14px; }
 .mcp-form .dv-select { width: 100%; font-weight: 500; }
-.mcp-form :is(.dv-host, .mcp-pair) > input, .mcp-form .dv-select {
+.mcp-form .dv-host > input, .mcp-form .dv-select {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
@@ -67,7 +70,7 @@
   box-shadow: 0 1px 3px #0002, inset 0 0 0 1px var(--line);
 }
 .mcp-values { margin-top: 6px; }
-.mcp-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; align-items: center; gap: 6px; margin-top: 10px; }
+.mcp-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; align-items: end; gap: 10px; margin-top: 16px; }
 .mcp-form details { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
 .mcp-form summary { justify-content: space-between; }
 .mcp-form summary::-webkit-details-marker { display: none; }
@@ -83,10 +86,21 @@
 .mcp-form footer .pn-btn.on { background: var(--text-1); color: var(--surface-raised); border-color: transparent; font-weight: 600; }
 .mcp-form footer .pn-btn.on:hover:not(:disabled) { opacity: .88; }
 .mcp-form footer .pn-btn.on:disabled { opacity: .45; }
+.mcp-form[data-phone-screen] :is(.dv-host > input, .dv-select) {
+  height: var(--control-touch);
+  font-size: 16px;
+}
+.mcp-form[data-phone-screen] :is(.mcp-types button, .mcp-add-value, summary, .mcp-toggle, footer button) {
+  min-height: var(--control-touch);
+}
 @media (max-width: 520px) {
   .mcp-import span { display: none; }
-  .dv-modal.mcp-form { --pg-detail-inset: 15px; height: min(600px, calc(100dvh - 32px)); }
+  .dv-modal.mcp-form { --pg-detail-inset: var(--space-4); }
   .mcp-fields { grid-template-columns: minmax(0, 1fr); }
-  .mcp-types button { font-size: 12px; min-height: 40px; }
+  .mcp-types button { font-size: 12px; }
   .mcp-types button svg { display: none; }
+  .mcp-form footer .pn-btn { padding-inline: 8px; }
+  .mcp-pair { grid-template-columns: minmax(0, 1fr) auto; }
+  .mcp-pair > button { grid-column: 2; grid-row: 1; }
+  .mcp-pair > label:last-of-type { grid-column: 1 / -1; }
 }

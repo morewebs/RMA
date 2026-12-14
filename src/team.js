@@ -8,17 +8,22 @@
 import { harnessName } from './harness-names.js'
 
 const TOOL = 'mcp__openremote__agents_'
+const SCHEMA_TOOL = 'mcp__openremote__rma_tool_schema'
 
 /** A chat's alive states: a process is attached, even between turns. */
 export const ALIVE = ['starting', 'working', 'waiting', 'idle']
 
 export function isTeamTool(name) {
-  return typeof name === 'string' && name.startsWith(TOOL)
+  return typeof name === 'string' && (name.startsWith(TOOL) || name === SCHEMA_TOOL)
 }
 
-/** Results that fold by default: a worker's whole transcript runs long. */
-export function foldsTeamResult(name) {
-  return name === `${TOOL}read` || name === `${TOOL}wait`
+/** Results that fold by default: a worker's whole transcript or diff runs long. */
+export function foldsTeamResult(name, input) {
+  if (name === `${TOOL}read` || name === `${TOOL}wait` || name === SCHEMA_TOOL) return true
+  if (name === `${TOOL}query` && input && typeof input === 'object') {
+    return input.action === 'read' || input.action === 'wait' || input.action === 'diff'
+  }
+  return false
 }
 
 /** The sessions started directly by a chat, in the order they were started. */
@@ -157,8 +162,19 @@ const cut = (text, n) => (text.length > n ? `${text.slice(0, n).trimEnd()}…` :
  * `result` is the call's output once it has landed.
  */
 export function teamTool(name, input, { ask = false, sessions = [], chatId = null, result = null } = {}) {
-  const verb = String(name).slice(TOOL.length)
   const args = input && typeof input === 'object' ? input : {}
+  if (name === SCHEMA_TOOL) {
+    const wanted = typeof args.name === 'string' ? args.name.trim() : ''
+    return {
+      label: wanted ? `Inspect ${wanted} schema` : 'Inspect tool schema',
+      detail: null,
+      mono: true,
+    }
+  }
+  let verb = String(name).slice(TOOL.length)
+  if ((verb === 'query' || verb === 'act') && typeof args.action === 'string' && args.action.trim()) {
+    verb = args.action.trim()
+  }
   const target = () => findAgent(sessions, args.agent)
   const who = () => (target() ? nameOf(target()) : 'a worker')
   const facts = { label: verb.replace(/_/g, ' '), detail: null, mono: false }
@@ -166,10 +182,14 @@ export function teamTool(name, input, { ask = false, sessions = [], chatId = nul
     case 'harnesses':
       facts.label = ask ? 'Look up the harnesses' : 'Looked up the harnesses'
       break
+    case 'machines':
+      facts.label = ask ? 'Check available machines' : 'Checked available machines'
+      break
     case 'spawn': {
       const harness = args.harness ? harnessName(args.harness) : 'a'
       const title = firstLine(args.title) || cut(firstLine(args.brief), 60)
-      facts.label = `${ask ? 'Start' : 'Started'} ${harness === 'a' ? 'a' : `a ${harness}`} worker${title ? `: ${title}` : ''}`
+      const wt = args.workspace === 'worktree' ? ' (worktree)' : ''
+      facts.label = `${ask ? 'Start' : 'Started'} ${harness === 'a' ? 'a' : `a ${harness}`} worker${wt}${title ? `: ${title}` : ''}`
       if (typeof args.brief === 'string' && args.brief.trim()) facts.detail = args.brief.trim()
       break
     }
@@ -179,6 +199,10 @@ export function teamTool(name, input, { ask = false, sessions = [], chatId = nul
     case 'read':
       facts.label = `Read ${who()}`
       if (Number.isFinite(args.tail)) facts.detail = `its last ${args.tail} message${args.tail === 1 ? '' : 's'}`
+      break
+    case 'diff':
+      facts.label = `Inspect diff for ${who()}`
+      if (args.stat) facts.detail = 'summary only'
       break
     case 'wait': {
       if (result && typeof result === 'string') {
@@ -206,8 +230,20 @@ export function teamTool(name, input, { ask = false, sessions = [], chatId = nul
       facts.label = `${ask ? 'Message' : 'Message to'} ${who()}${args.mode === 'steer' ? ' (into its running turn)' : ''}`
       if (typeof args.text === 'string' && args.text.trim()) facts.detail = args.text.trim()
       break
+    case 'interrupt':
+      facts.label = `${ask ? 'Interrupt' : 'Interrupted'} ${who()}`
+      break
+    case 'resume':
+      facts.label = `${ask ? 'Resume' : 'Resumed'} ${who()}`
+      break
     case 'stop':
       facts.label = `${ask ? 'Stop' : 'Stopped'} ${who()}`
+      break
+    case 'stop_all':
+      facts.label = ask ? 'Stop all workers' : 'Stopped all workers'
+      break
+    case 'clean':
+      facts.label = `${ask ? 'Clean worktree for' : 'Cleaned worktree for'} ${who()}`
       break
     default:
       break

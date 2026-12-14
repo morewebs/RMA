@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { CaretDown, CaretRight, Desktop, DownloadSimple, Plug, SignIn, X } from '@phosphor-icons/react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { ArrowsClockwise, CaretDown, CaretLeft, CaretRight, Desktop, DownloadSimple, Plug, SignIn, X } from '@phosphor-icons/react'
+import { usePhoneLayout } from './phone-layout.js'
 import { useConsole } from './state/console.jsx'
 import { HarnessMark } from './brand-marks.jsx'
 import { appsInventoryFor, harnessRows, selectedApp } from './harness-manager.js'
@@ -8,6 +10,9 @@ import { isMobile } from './platform.js'
 import PickerMenu from './PickerMenu.jsx'
 import SignInModal from './SignInModal.jsx'
 import AppAccounts from './AppAccounts.jsx'
+import { ManagerUsage, UsagePlan, useAppUsage } from './UsageDetails.jsx'
+import { accountUsage } from './app-usage.js'
+import AppSettingsPanel from './AppSettingsPanel.jsx'
 import AcpManagerSection from './AcpManagerSection.jsx'
 import './devices.css'
 import './apps-manager.css'
@@ -23,8 +28,66 @@ export default function HarnessManagerModal({
   web = false,
 }) {
   const panelRef = useRef(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [modalBusy, setModalBusy] = useState(false)
+  const dismissPickerRef = useRef(null)
+
+  const closeOrWait = useCallback(() => {
+    if (pickerOpen && dismissPickerRef.current) dismissPickerRef.current()
+    else if (!modalBusy) onClose()
+  }, [modalBusy, onClose, pickerOpen])
+
+  useBack(true, closeOrWait)
+  useDialog(panelRef, closeOrWait)
+
+  return (
+    <div
+      className={`dv-modal-backdrop dv-apps-backdrop${stacked ? ' dv-hm-stack' : ''}`}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) closeOrWait()
+      }}
+    >
+      <AppsManager
+        refNode={panelRef}
+        embedded={false}
+        initialDeviceId={initialDeviceId}
+        initialHarnessId={initialHarnessId}
+        web={web}
+        onClose={closeOrWait}
+        onBusyChange={setModalBusy}
+        onPickerOpenChange={setPickerOpen}
+        dismissPickerRef={dismissPickerRef}
+      />
+    </div>
+  )
+}
+
+export function AppsManager({
+  embedded = false,
+  refNode = null,
+  initialDeviceId = null,
+  initialHarnessId = null,
+  selectionNonce = 0,
+  web = false,
+  onClose = null,
+  onBusyChange = null,
+  onPickerOpenChange = null,
+  dismissPickerRef = null,
+}) {
   const appPane = useRef(null)
-  const { devices, devicesAnswered, thisDevice, apiFor, installHarness, refreshCloud, machineId } = useConsole()
+  const screen = usePhoneLayout() && !embedded
+  const {
+    capabilities,
+    devices,
+    devicesAnswered,
+    thisDevice,
+    apiFor,
+    installHarness,
+    updateHarness,
+    checkAppUpdates,
+    refreshCloud,
+    machineId,
+  } = useConsole()
   const remoteOnly = isMobile || web
   const targets = machinePickerItems(devices, thisDevice, { phone: remoteOnly })
   const [deviceId, setDeviceId] = useState(() => {
@@ -32,34 +95,62 @@ export default function HarnessManagerModal({
     if (remoteOnly) return machineId ?? targets.find((entry) => entry.online)?.id ?? targets[0]?.id ?? null
     return null
   })
+  useEffect(() => {
+    if (initialDeviceId !== undefined && initialDeviceId !== null) {
+      setDeviceId(initialDeviceId === thisDevice ? null : initialDeviceId)
+    } else if (!remoteOnly && initialDeviceId === null && embedded) {
+      setDeviceId(null)
+    }
+  }, [embedded, initialDeviceId, remoteOnly, thisDevice])
   const [picker, setPicker] = useState(null)
   const dismissPicker = useCallback(() => setPicker(null), [])
+  useEffect(() => {
+    onPickerOpenChange?.(Boolean(picker))
+  }, [onPickerOpenChange, picker])
+  useEffect(() => {
+    if (dismissPickerRef) dismissPickerRef.current = dismissPicker
+  }, [dismissPicker, dismissPickerRef])
   const [appId, setAppId] = useState(initialHarnessId)
+  useEffect(() => {
+    if (initialHarnessId) setAppId(initialHarnessId)
+  }, [initialHarnessId, selectionNonce])
   const [confirming, setConfirming] = useState(null)
   const [signInFor, setSignInFor] = useState(null)
   const [inventory, setInventory] = useState(null)
   const [revision, setRevision] = useState(0)
   const [accountRevision, setAccountRevision] = useState(0)
   const [installs, setInstalls] = useState(() => new Map())
+  const [updates, setUpdates] = useState(() => new Map())
+  const [checkingUpdates, setCheckingUpdates] = useState(false)
+  const [updateCheckNote, setUpdateCheckNote] = useState(null)
   const target = targets.find((entry) => entry.id === deviceId)
   const online = Boolean(target?.online)
   const activeInstall = installs.get(deviceId)
-  const canClose = !Array.from(installs.values()).some((install) => install.busy)
-  const current = appsInventoryFor(inventory, deviceId, online)
+  const activeUpdate = updates.get(deviceId)
+  const canClose = !Array.from(installs.values()).some((entry) => entry.busy)
+    && !Array.from(updates.values()).some((entry) => entry.busy)
+  useEffect(() => {
+    onBusyChange?.(!canClose)
+  }, [canClose, onBusyChange])
+
+  const fetchedInventory = appsInventoryFor(inventory, deviceId, online)
+  const fallbackView = useMemo(() => {
+    if (fetchedInventory?.view || fetchedInventory?.error) return null
+    if (deviceId == null && capabilities?.harnesses?.length) {
+      return { harnesses: capabilities.harnesses, installable: null }
+    }
+    return null
+  }, [capabilities?.harnesses, deviceId, fetchedInventory])
+  const current = fetchedInventory ?? (fallbackView ? { deviceId, view: fallbackView, error: null } : null)
   const rows = current?.view ? harnessRows(current.view, current.view.installable) : []
   const canManageAcp = online && Boolean(target)
   const acpSelected = canManageAcp && appId === '__acp__'
   const app = acpSelected ? null : selectedApp(rows, appId)
   const serverInstalling = rows.some((row) => row.installing)
-  const installBlocked = Boolean(activeInstall?.busy || activeInstall?.checking || serverInstalling)
+  const serverUpdating = rows.some((row) => row.updating)
+  const installBlocked = Boolean(activeInstall?.busy || activeInstall?.checking || serverInstalling || activeUpdate?.busy || serverUpdating)
+  const updateBlocked = installBlocked || checkingUpdates
   const scope = JSON.stringify([deviceId, acpSelected ? '__acp__' : app?.id])
-
-  const closeOrWait = () => {
-    if (picker) dismissPicker()
-    else if (canClose) onClose()
-  }
-  useBack(true, closeOrWait)
-  useDialog(panelRef, closeOrWait)
 
   useEffect(() => {
     if (appPane.current) appPane.current.scrollTop = 0
@@ -84,19 +175,22 @@ export default function HarnessManagerModal({
       if (!cancelled && activeInstall?.checking) {
         setInstalls((prev) => new Map(prev).set(deviceId, { ...activeInstall, checking: false }))
       }
+      if (!cancelled && activeUpdate?.checking) {
+        setUpdates((prev) => new Map(prev).set(deviceId, { ...activeUpdate, checking: false }))
+      }
     })
     return () => { cancelled = true }
-  }, [apiFor, deviceId, online, revision, activeInstall?.revision])
+  }, [apiFor, deviceId, online, revision, activeInstall?.revision, activeUpdate?.revision])
 
   useEffect(() => {
-    if (!serverInstalling) return
+    if (!serverInstalling && !serverUpdating) return
     const timer = setTimeout(() => setRevision((n) => n + 1), 2500)
     return () => clearTimeout(timer)
-  }, [deviceId, current, serverInstalling])
+  }, [deviceId, current, serverInstalling, serverUpdating])
 
   const install = async (harnessId, options) => {
     const machineId = current?.view?.machine?.id
-    if (!machineId || activeInstall?.busy || activeInstall?.checking || serverInstalling) return
+    if (!machineId || installBlocked) return
     setConfirming(null)
     setInstalls((prev) => new Map(prev).set(deviceId, { ...activeInstall, busy: harnessId, error: null }))
     let error = null
@@ -115,10 +209,46 @@ export default function HarnessManagerModal({
     }
   }
 
+  const runUpdate = async (harnessId) => {
+    const machineId = current?.view?.machine?.id
+    if (!machineId || installBlocked) return
+    setUpdateCheckNote(null)
+    setUpdates((prev) => new Map(prev).set(deviceId, { ...activeUpdate, busy: harnessId, error: null }))
+    let error = null
+    try {
+      await updateHarness(machineId, harnessId, { deviceId })
+    } catch (err) {
+      error = { harnessId, message: errorCopy(err) }
+    } finally {
+      setUpdates((prev) => new Map(prev).set(deviceId, {
+        error,
+        checking: true,
+        revision: (activeUpdate?.revision ?? 0) + 1,
+      }))
+    }
+  }
+
+  const checkAllUpdates = async () => {
+    if (!online || checkingUpdates || !checkAppUpdates) return
+    setCheckingUpdates(true)
+    setUpdateCheckNote(null)
+    try {
+      const reply = await checkAppUpdates(deviceId)
+      setRevision((n) => n + 1)
+      const count = (reply?.harnesses ?? []).filter((h) => h.update_available).length
+      setUpdateCheckNote({ label: count === 0 ? 'Up to date' : `${count} ${count === 1 ? 'update' : 'updates'} available` })
+    } catch (err) {
+      setUpdateCheckNote({ error: errorCopy(err) })
+    } finally {
+      setCheckingUpdates(false)
+    }
+  }
+
   const chooseMachine = (id) => {
     setDeviceId(id)
     dismissPicker()
     setConfirming(null)
+    setUpdateCheckNote(null)
   }
 
   const chooseApp = (id) => {
@@ -131,17 +261,52 @@ export default function HarnessManagerModal({
   }
   const confirmRow = rows.find((row) => row.id === confirming)
   const pending = !target && !devicesAnswered
+  const rootProps = embedded
+    ? { role: 'region' }
+    : { tabIndex: -1, role: 'dialog', 'aria-modal': 'true' }
+
+  const confirmDialog = confirmRow ? (
+    <RuntimeConfirm
+      name={confirmRow.name}
+      machineName={target?.name}
+      onCancel={() => setConfirming(null)}
+      onConfirm={() => install(confirmRow.id, { withRuntime: true })}
+    />
+  ) : null
+
+  const signInDialog = signInFor && signInFor.deviceId === deviceId ? (
+    <SignInModal
+      harnessId={signInFor.harnessId}
+      deviceId={signInFor.deviceId}
+      machineName={signInFor.machineName}
+      accountId={signInFor.account?.id}
+      accountLabel={signInFor.account?.label}
+      onDone={() => {
+        setSignInFor(null)
+        setRevision((n) => n + 1)
+        setAccountRevision((n) => n + 1)
+      }}
+    />
+  ) : null
 
   return (
-    <div
-      className={`dv-modal-backdrop dv-apps-backdrop${stacked ? ' dv-hm-stack' : ''}`}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) closeOrWait()
-      }}
-    >
-      <div className="dv-modal dv-apps" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Apps">
+    <>
+      <div
+        className={`dv-modal dv-apps${embedded ? ' dv-apps--embedded' : ''}${app?.nativeSettings ? ' dv-apps--wide' : ''}`}
+        ref={refNode}
+        aria-label="Apps"
+        {...rootProps}
+      >
+        {screen && (
+          <header className="dv-modal-head dv-apps-toolbar">
+            <button type="button" className="dv-modal-close screen-back" disabled={!canClose} onClick={onClose} aria-label="Back">
+              <CaretLeft />
+            </button>
+            <h2 className="dv-modal-title">Apps</h2>
+          </header>
+        )}
         <div className="dv-modal-head dv-apps-head">
-          <h2 className="dv-modal-title">Apps</h2>
+          {!embedded && !screen && <h2 className="dv-modal-title">Apps</h2>}
           <div className="dv-apps-machine">
             {targets.length > 1 || !target ? (
               <button
@@ -180,18 +345,35 @@ export default function HarnessManagerModal({
               />
             )}
           </div>
-          <button
-            type="button"
-            className="dv-modal-close"
-            disabled={!canClose}
-            onClick={closeOrWait}
-            title={canClose ? 'Close' : 'An install is still running'}
-            aria-label="Close Apps"
-          >
-            <X size={14} weight="bold" />
-          </button>
+          {online && checkAppUpdates && (
+            <div className="dv-apps-head-check">
+              <button
+                type="button"
+                className="dv-act dv-apps-check-btn"
+                title="Check for updates"
+                disabled={checkingUpdates || installBlocked}
+                onClick={checkAllUpdates}
+              >
+                <ArrowsClockwise size={14} className={checkingUpdates ? 'dv-spin' : undefined} />
+                <span role="status">{checkingUpdates ? 'Checking…' : updateCheckNote?.label ?? 'Check for updates'}</span>
+              </button>
+            </div>
+          )}
+          {!embedded && !screen && (
+            <button
+              type="button"
+              className="dv-modal-close"
+              disabled={!canClose}
+              onClick={onClose}
+              title={canClose ? 'Close' : 'An install or update is still running'}
+              aria-label="Close Apps"
+            >
+              <X size={14} weight="bold" />
+            </button>
+          )}
         </div>
 
+        {updateCheckNote?.error && <p className="dv-apps-check-note" role="alert">{updateCheckNote.error}</p>}
         {!target || !online || current?.error ? (
           <div className="dv-apps-message">
             <p role={current?.error ? 'alert' : 'status'}>
@@ -209,74 +391,58 @@ export default function HarnessManagerModal({
         ) : !app && !acpSelected ? (
           <p className="dv-apps-message" role="status">This machine has no Apps to show.</p>
         ) : (
-          <div className="dv-apps-layout">
-            <nav className="dv-apps-nav" aria-label="Apps on this machine">
-              {rows.map((row) => {
-                const status = activeInstall?.busy === row.id ? 'Installing…' : row.statusLabel
-                return (
-                  <button
-                    key={row.id}
-                    type="button"
-                    className="dv-apps-nav-item"
-                    aria-current={!acpSelected && row.id === app?.id ? 'true' : undefined}
-                    onClick={() => chooseApp(row.id)}
-                  >
-                    <HarnessMark harness={row.id} size={17} />
-                    <span className="dv-apps-nav-copy">
-                      <span>{row.name}</span>
-                      {!row.ready && row.action !== 'accounts' && <small>{status}</small>}
-                    </span>
-                  </button>
-                )
-              })}
-              {canManageAcp && (
-                <button
-                  type="button"
-                  className="dv-apps-nav-item"
-                  aria-current={acpSelected ? 'true' : undefined}
-                  onClick={() => chooseApp('__acp__')}
-                >
-                  <Plug size={17} aria-hidden="true" />
-                  <span className="dv-apps-nav-copy">
-                    <span>Custom ACP</span>
-                    <small>Local config</small>
-                  </span>
-                </button>
-              )}
-            </nav>
             <div className="dv-apps-pane">
-              {acpSelected ? (
-                <div className="dv-apps-pane-scroll" ref={appPane}>
-                  <AcpManagerSection deviceId={deviceId} />
-                </div>
-              ) : (
-                <>
-                  <div className="dv-apps-app-head">
-                    <span className="dv-apps-app-mark"><HarnessMark harness={app.id} size={24} /></span>
+                  <div className="dv-apps-app-head" data-stg={app ? `harness-${app.id}` : undefined}>
+                    <span className="dv-apps-app-mark">{acpSelected ? <Plug size={24} aria-hidden="true" /> : <HarnessMark harness={app.id} size={24} />}</span>
                     <div className="dv-apps-app-title">
-                      <h3>{app.name}</h3>
                       <button
                         type="button"
                         className="dv-apps-app-picker"
-                        aria-label={`Choose app · ${app.name}`}
+                        aria-label={`Choose app · ${app?.name ?? 'Custom ACP'}`}
                         aria-haspopup="listbox"
                         aria-expanded={picker === 'app'}
                         data-picker="app"
                         onClick={() => togglePicker('app')}
                       >
-                        <span>{app.name}</span>
+                        <span>{app?.name ?? 'Custom ACP'}</span>
                         <CaretDown size={13} />
                       </button>
-                      <AppStatus row={app} installing={activeInstall?.busy === app.id || app.installing} />
+                      {app && <AppStatus
+                        row={app}
+                        installing={activeInstall?.busy === app.id || app.installing}
+                        updating={activeUpdate?.busy === app.id || app.updating}
+                      />}
                     </div>
+                    {app?.installed && app.canUpdate && (
+                      <div className="dv-apps-app-actions">
+                        <button
+                          type="button"
+                          className={`dv-act${app.updateAvailable ? ' dv-apps-primary' : ''}`}
+                          disabled={updateBlocked || !current?.view?.machine?.id}
+                          onClick={() => runUpdate(app.id)}
+                        >
+                          <ArrowsClockwise
+                            size={15}
+                            className={(activeUpdate?.busy === app.id || app.updating) ? 'dv-spin' : undefined}
+                          />
+                          <span>
+                            {activeUpdate?.busy === app.id || app.updating
+                              ? 'Updating…'
+                              : app.updateAvailable && app.latestVersion
+                                ? `Update to ${app.latestVersion}`
+                                : 'Update'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
                     {picker === 'app' && (
                       <PickerMenu
                         label="Choose app"
                         items={[
-                          ...rows.map((row) => ({ id: row.id, name: row.name, detail: row.statusLabel })),
+                          ...rows.map((row) => ({ id: row.id, name: row.name, detail: row.updateAvailable ? 'Update available' : row.statusLabel })),
                           ...(canManageAcp ? [{ id: '__acp__', name: 'Custom ACP', detail: 'Local config' }] : []),
                         ]}
-                        selectedId={app.id}
+                        selectedId={acpSelected ? '__acp__' : app.id}
                         hideSearch={rows.length < 9}
                         renderIcon={(row) => row.id === '__acp__' ? <Plug size={16} aria-hidden="true" /> : <HarnessMark harness={row.id} size={16} />}
                         onChoose={chooseApp}
@@ -285,73 +451,79 @@ export default function HarnessManagerModal({
                     )}
                   </div>
                   <div className="dv-apps-pane-scroll" ref={appPane}>
-                    <AppDetails
+                    {acpSelected ? <AcpManagerSection deviceId={deviceId} /> : <AppDetails
                       key={scope}
                       row={app}
                       installBlocked={installBlocked}
                       installError={activeInstall?.error?.harnessId === app.id ? activeInstall.error.message : null}
+                      updating={activeUpdate?.busy === app.id || app.updating}
+                      updateError={activeUpdate?.error?.harnessId === app.id ? activeUpdate.error.message : null}
                       onInstall={() => app.action === 'install-runtime' ? setConfirming(app.id) : install(app.id)}
                       onSignIn={(account) => beginSignIn(app.id, account)}
+                      onSaved={() => {
+                        setRevision((n) => n + 1)
+                        setAccountRevision((n) => n + 1)
+                        refreshCloud?.()
+                      }}
                       deviceId={deviceId}
                       apiFor={apiFor}
                       accountRevision={accountRevision}
-                    />
+                    />}
                   </div>
-                </>
-              )}
             </div>
-          </div>
         )}
       </div>
 
-      {confirmRow && (
-        <RuntimeConfirm
-          name={confirmRow.name}
-          machineName={target?.name}
-          onCancel={() => setConfirming(null)}
-          onConfirm={() => install(confirmRow.id, { withRuntime: true })}
-        />
-      )}
-      {signInFor && signInFor.deviceId === deviceId && (
-        <SignInModal
-          harnessId={signInFor.harnessId}
-          deviceId={signInFor.deviceId}
-          machineName={signInFor.machineName}
-          accountId={signInFor.account?.id}
-          accountLabel={signInFor.account?.label}
-          onDone={() => {
-            setSignInFor(null)
-            setRevision((n) => n + 1)
-            setAccountRevision((n) => n + 1)
-          }}
-        />
-      )}
-    </div>
+      {confirmDialog && (embedded && typeof document !== 'undefined' ? createPortal(confirmDialog, document.body) : confirmDialog)}
+      {signInDialog && (embedded && typeof document !== 'undefined' ? createPortal(signInDialog, document.body) : signInDialog)}
+    </>
   )
 }
 
-function AppStatus({ row, installing }) {
+function AppStatus({ row, installing, updating }) {
   const managesAccounts = row.action === 'accounts'
-  const ready = !installing && (managesAccounts || row.ready)
-  const status = installing ? 'Installing…' : managesAccounts ? 'Installed' : row.defaultSignin ?? row.statusLabel
-  return (
-    <p className={`dv-apps-status${ready ? ' ready' : ''}`} role="status">
-      <span aria-hidden="true" />{status}
-    </p>
-  )
+  const status = updating
+    ? 'Updating…'
+    : installing
+      ? 'Installing…'
+      : managesAccounts
+        ? 'Installed'
+        : row.defaultSignin ?? row.statusLabel
+  return <p className="dv-apps-status" role="status">{status}</p>
 }
 
-function AppDetails({ row, installBlocked, installError, onInstall, onSignIn, deviceId, apiFor, accountRevision }) {
+function AppDetails({ row, installBlocked, installError, updating, updateError, onInstall, onSignIn, onSaved, deviceId, apiFor, accountRevision }) {
   const managesAccounts = row.action === 'accounts'
+  const showUsage = ['codex', 'claude', 'grok'].includes(row.id) && (managesAccounts || (row.ready && !row.usingApiKey))
+  const usage = useAppUsage(apiFor, deviceId, { enabled: showUsage, revision: accountRevision })
   const installable = row.action === 'install' || row.action === 'install-runtime'
-  const signIn = !managesAccounts && row.canSignIn
+  const signIn = !managesAccounts && (row.canSignIn || (row.chatGptSignIn && row.installed && row.usingApiKey))
   const note = row.detailKind === 'note' ? row.detail : null
   const probe = row.detailKind === 'mono' ? row.detail : null
+  const version = row.installed && row.version
+  const showUpdateNotice = Boolean(row.installed && row.updateAvailable && !updating)
+  const explainSingleAccount = !showUsage && !row.nativeSettings && row.installed && !row.providerSetup && !note && !signIn
+  const showOverview = Boolean(note || installable || signIn || row.providerSetup || explainSingleAccount)
   return (
     <div className="dv-apps-detail">
+      {showUpdateNotice && (
+        <div className="dv-apps-update-banner" role="status">
+          <ArrowsClockwise size={14} aria-hidden="true" />
+          <span>
+            {row.version && row.latestVersion
+              ? `Version ${row.version} -> ${row.latestVersion} is available.`
+              : row.latestVersion
+                ? `Update to ${row.latestVersion} is available.`
+                : 'A newer version is available.'}
+          </span>
+        </div>
+      )}
+      {updateError && row.installed && (
+        <div className="dv-error dv-hm-error" role="alert"><pre>{updateError}</pre></div>
+      )}
       {managesAccounts ? (
-        <AppAccounts row={row} deviceId={deviceId} apiFor={apiFor} onSignIn={onSignIn} revision={accountRevision} />
-      ) : (
+        <AppAccounts row={row} deviceId={deviceId} apiFor={apiFor} onSignIn={onSignIn} revision={accountRevision} usage={showUsage ? usage : null} />
+      ) : showOverview ? (
         <div className="dv-apps-overview">
           {note && <p>{note}</p>}
           {installError && installable && (
@@ -364,20 +536,44 @@ function AppDetails({ row, installBlocked, installError, onInstall, onSignIn, de
           )}
           {signIn && (
             <button type="button" className="dv-act dv-apps-primary" onClick={() => onSignIn(null)}>
-              <SignIn size={15} />Sign in to {row.name}
+              <SignIn size={15} />{row.chatGptSignIn ? 'Sign in with ChatGPT' : `Sign in to ${row.name}`}
             </button>
           )}
           {row.providerSetup && (
             <p>To connect or change providers, open Kilo Code in a terminal on this machine and run <code>/connect</code>. RMA uses that setup.</p>
           )}
-          {row.installed && !row.providerSetup && !note && !signIn && <p>Multiple accounts are unavailable for this app on this machine.</p>}
+          {explainSingleAccount && <p>Multiple accounts are unavailable for this app on this machine.</p>}
         </div>
+      ) : null}
+      {!managesAccounts && showUsage && (
+        <section aria-label={`${row.name} usage`}>
+          <div className="dv-apps-account-head">
+            <h4>Usage</h4>
+            <UsagePlan account={accountUsage(usage.accounts, row.id)} />
+            <button type="button" className="dv-apps-icon-button" aria-label="Refresh usage" title="Refresh usage"
+              disabled={usage.busy} onClick={usage.refresh}><ArrowsClockwise size={16} /></button>
+          </div>
+          <ManagerUsage usage={usage} app={row.id} />
+        </section>
       )}
-      {(probe || row.installCommand || row.caps) && (
+      {!managesAccounts && row.nativeSettings && (
+        <AppSettingsPanel
+          api={apiFor(deviceId)}
+          appId={row.id}
+          appName={row.name}
+          installed={Boolean(row.installed)}
+          onSignIn={() => onSignIn(null)}
+          onSaved={onSaved}
+          authRevision={accountRevision}
+        />
+      )}
+      {(version || probe || row.installCommand || row.updateCommand || row.caps) && (
         <details className="dv-install-more">
           <summary><CaretRight size={12} aria-hidden="true" />{row.installCommand ? 'Show the command' : 'App details'}</summary>
-          {probe && <code className="dv-apps-code pv">{probe}</code>}
+          {version && <div className="dv-apps-version">Version: {version}</div>}
+          {probe && probe !== version && <code className="dv-apps-code pv">{probe}</code>}
           {row.installCommand && <code className="dv-apps-code">{row.installCommand}</code>}
+          {row.installed && row.updateCommand && <code className="dv-apps-code">Update: {row.updateCommand}</code>}
           {row.caps && (
             <div className="dv-hm-caps">
               {row.caps.map((cap) => (

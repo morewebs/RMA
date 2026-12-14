@@ -17,12 +17,12 @@ import { pluginSlug } from './plugin-runtime.js'
 // Category order and section order are shared by the rail, the compact
 // directory, and search. Section ids are stable even when labels change.
 export const SETTING_GROUPS = [
-  { id: 'chats', label: 'Chats & projects', detail: 'Defaults, project folders and archive', phoneDetail: 'Defaults, project folders and archive' },
-  { id: 'preferences', label: 'App preferences', detail: 'Display, window and shortcuts', phoneDetail: 'Display, startup and shortcuts' },
-  { id: 'integrations', label: 'Apps & integrations', detail: 'Coding apps, models and tools' },
-  { id: 'account', label: 'Account & devices', detail: 'Cloud sign-in, sync and privacy' },
+  { id: 'chats', label: 'Chats', detail: 'New chat defaults, project folders and archive', previousLabel: 'Chats & projects' },
+  { id: 'preferences', label: 'Preferences', detail: 'Display, window and shortcuts', phoneDetail: 'Display, startup and shortcuts', previousLabel: 'App preferences' },
+  { id: 'integrations', label: 'Coding Apps', detail: 'Models, agent delegation, MCP and plugins', previousLabel: 'Apps & integrations' },
+  { id: 'account', label: 'Cloud account', detail: 'Sign-in, device sync and privacy', previousLabel: 'Account & devices' },
   { id: 'browser', label: 'Browser', detail: 'Search, site access and data' },
-  { id: 'support', label: 'About & support', detail: 'Version, updates and diagnostics', phoneDetail: 'Version, updates and diagnostics' },
+  { id: 'support', label: 'About RMA', detail: 'Version, updates and diagnostics', previousLabel: 'About & support' },
 ]
 
 export const SECTIONS = [
@@ -64,7 +64,7 @@ const BLURBS = {
 }
 
 const SECTION_LABEL = Object.fromEntries(SECTIONS.map((s) => [s.id, s.label]))
-const CATEGORY_LABEL = Object.fromEntries(SETTING_GROUPS.map((group) => [group.id, group.label]))
+const CATEGORY_BY_ID = Object.fromEntries(SETTING_GROUPS.map((group) => [group.id, group]))
 const GROUP_LABEL = Object.fromEntries(GROUPS.map((g) => [g.id, g.label]))
 
 const row = (key, section, label, detail, terms) => ({ key, section, label, detail, terms })
@@ -167,9 +167,11 @@ const SECTION_TERMS = {
 }
 
 // The section's own result points at the tab's element (data-stg="<id>").
-const SECTION_ROWS = SECTIONS.map((s) =>
-  row(s.id, s.id, s.label, BLURBS[s.id] ?? '', [s.id, CATEGORY_LABEL[s.group], ...(SECTION_TERMS[s.id] ?? [])]),
-)
+const SECTION_ROWS = SECTIONS.map((s) => {
+  const { label, previousLabel } = CATEGORY_BY_ID[s.group]
+  const terms = [s.id, label, previousLabel, ...(SECTION_TERMS[s.id] ?? [])].filter(Boolean)
+  return row(s.id, s.id, s.label, BLURBS[s.id] ?? '', terms)
+})
 
 export const SETTINGS_ENTRIES = [...SECTION_ROWS, ...ROWS, ...KEYBOARD]
 
@@ -215,7 +217,7 @@ export function dynamicEntries({
       section: 'harnesses',
       label: harnessName(h.id),
       detail: h.available ? 'Installed on this machine.' : 'This app is not installed on this machine.',
-      terms: ['harness', 'app', 'apps', 'cli', 'install', 'agent', h.id],
+      terms: ['harness', 'app', 'apps', 'cli', 'install', 'update', 'upgrade', 'configure', 'agent', h.id],
     })),
     ...servers.map((p) => ({
       key: `mcp-${p.id}`,
@@ -398,7 +400,7 @@ export function visibleSettingGroups(mobile, opts = {}) {
 export function settingLocation(sectionId) {
   const section = SECTIONS.find((entry) => entry.id === sectionId)
   if (!section) return sectionId
-  const category = CATEGORY_LABEL[section.group]
+  const category = CATEGORY_BY_ID[section.group].label
   return category === section.label ? section.label : `${category} / ${section.label}`
 }
 

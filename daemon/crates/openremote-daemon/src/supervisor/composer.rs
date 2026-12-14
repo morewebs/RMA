@@ -38,7 +38,7 @@ pub struct CachedCommands {
 #[derive(Clone)]
 pub struct Controls {
     pub(super) exe: PathBuf,
-    port: u16,
+    pub(super) port: u16,
 }
 
 /// A command the / menu offers.
@@ -202,6 +202,7 @@ impl Supervisor {
             let mut names = crate::browser::tools::reading_tool_names("openremote");
             names.extend(crate::team::reading_tool_names("openremote"));
             names.push("mcp__openremote__read_chat".into());
+            names.push(format!("mcp__openremote__{}", crate::mcp_chat::SCHEMA_TOOL));
             names.push(format!(
                 "mcp__openremote__{}",
                 crate::plugin_runtime::catalog::INFO_TOOL
@@ -907,6 +908,7 @@ mod tests {
             let mut names = crate::browser::tools::reading_tool_names("openremote");
             names.extend(crate::team::reading_tool_names("openremote"));
             names.push("mcp__openremote__read_chat".into());
+            names.push(format!("mcp__openremote__{}", crate::mcp_chat::SCHEMA_TOOL));
             names.push(format!(
                 "mcp__openremote__{}",
                 crate::plugin_runtime::catalog::INFO_TOOL

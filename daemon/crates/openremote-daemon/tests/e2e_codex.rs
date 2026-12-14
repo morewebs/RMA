@@ -26,6 +26,56 @@ async fn create_codex(daemon: &TestDaemon, ws: &tempfile::TempDir) -> String {
 }
 
 #[tokio::test]
+async fn codex_stop_before_started_ends_only_the_current_turn() {
+    let (daemon, ws) = codex_daemon(Some("early-stop")).await;
+    let id = create_codex(&daemon, &ws).await;
+    for (route, body) in [
+        ("prompts", json!({"request_id": "first", "text": "work"})),
+        ("interrupt", json!({"request_id": "stop-first"})),
+    ] {
+        let reply = call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{id}/{route}"),
+            Some(body),
+        )
+        .await;
+        assert_eq!(reply.status, 200, "{}", reply.raw);
+    }
+    let path = format!("/sessions/{id}/events");
+    let events = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        until_kinds(&daemon, &path, &["turn.completed"]),
+    )
+    .await
+    .expect("Stop did not end the active turn");
+    let end = events
+        .iter()
+        .find(|(_, p)| kind(p) == "turn.completed")
+        .unwrap();
+    assert_eq!(end.1["coarse"], "interrupted");
+    let next = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "second", "text": "continue"})),
+    )
+    .await;
+    assert_eq!(next.status, 200, "{}", next.raw);
+    let later = until_kinds(
+        &daemon,
+        &format!("{path}?after={}", end.0),
+        &["turn.completed"],
+    )
+    .await;
+    assert!(
+        later
+            .iter()
+            .any(|(_, p)| kind(p) == "turn.completed" && p["outcome"] == "completed")
+    );
+}
+
+#[tokio::test]
 async fn codex_can_close_a_decision_without_a_user_answer() {
     let (daemon, ws) = codex_daemon(Some("question-closed")).await;
     let id = create_codex(&daemon, &ws).await;

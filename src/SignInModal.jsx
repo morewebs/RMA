@@ -6,6 +6,7 @@ import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
 import { addressLabel, appDeviceCode, readSignInWords } from './signin-words.js'
 import { harnessName } from './harness-names.js'
+import { CHATGPT_SIGNIN_HARNESSES } from './harness-manager.js'
 import { HarnessMark } from './brand-marks.jsx'
 import { relayAppAccountSignIn } from './app-accounts.js'
 import { openAppSignInPage } from './app-signin.js'
@@ -70,6 +71,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, deviceId = null, accountId 
   }, [showWords, view?.lines?.length])
 
   const name = harnessName(harnessId)
+  const chatGptFlow = !accountId && CHATGPT_SIGNIN_HARNESSES.has(harnessId)
   const settled = view?.done
   const ended = !!(settled || error)
   const read = readSignInWords(view?.lines)
@@ -79,8 +81,10 @@ function SignInAttempt({ harnessId, onDone, onRetry, deviceId = null, accountId 
   const where = machineName ?? devices?.find((device) => device.id === deviceId)?.name
   const expired = !settled?.ok && /timed out|expir/i.test(settled?.text ?? '')
   const stopped = settled?.text === 'stopped'
+  const pasteRedirectPrompt = !ended && !accountId && !deviceCode && !!view &&
+    read.words.some((line) => /\bpaste\b.*\b(?:redirect\s*url|url)\b/i.test(line))
   const needsAnswer = !ended && !accountId && !deviceCode && !!view &&
-    (read.words.some((line) => /\b(?:paste|enter)\b.*\bcode\b/i.test(line)) || (harnessId === 'claude' && !!address))
+    (read.words.some((line) => /\b(?:paste|enter)\b.*\bcode\b/i.test(line)) || pasteRedirectPrompt || (harnessId === 'claude' && !!address))
 
   const openAddress = async (target) => {
     const request = ++openRequest.current
@@ -146,18 +150,19 @@ function SignInAttempt({ harnessId, onDone, onRetry, deviceId = null, accountId 
   useBack(true, close)
   useDialog(panelRef, close)
 
-  const title = settled?.ok ? `Signed in to ${name}`
+  const title = settled?.ok ? (chatGptFlow ? `Signed in to ${name} with ChatGPT` : `Signed in to ${name}`)
     : expired ? 'Sign-in link expired'
       : stopped ? 'Sign-in stopped'
-        : ended ? `Couldn't sign in to ${name}` : `Sign in to ${name}`
+        : ended ? `Couldn't sign in to ${name}` : (chatGptFlow ? `Sign in to ${name} with ChatGPT` : `Sign in to ${name}`)
   const description = expired ? 'Start a new attempt to get a fresh link.'
     : settled?.ok ? 'You can return to RMA.'
       : stopped ? 'You can start a new sign-in whenever you’re ready.'
         : ended ? (error || 'The App ended this attempt. Try again, or check the sign-in details.')
           : stopping ? 'Stopping this sign-in attempt.'
             : address ? deviceCode ? 'Enter the code below on the sign-in page.'
-              : needsAnswer ? 'Sign in in your browser, then paste the authorization code here.'
-                : 'Finish signing in in your browser, then return here.'
+              : pasteRedirectPrompt ? 'Finish signing in in your browser. If the automatic return does not complete, paste the final redirect URL here.'
+                : needsAnswer ? 'Sign in in your browser, then paste the authorization code here.'
+                  : 'Finish signing in in your browser, then return here.'
               : 'Waiting for the App to provide a sign-in link.'
   const browserStatus = browser?.address === address ? browser?.status : null
   const browserMessage = browserStatus === 'opened' ? 'Opened in your browser'
@@ -226,12 +231,13 @@ function SignInAttempt({ harnessId, onDone, onRetry, deviceId = null, accountId 
         {needsAnswer && (
           <form className="si-answer" onSubmit={submit}>
             <label className="si-field">
-              Authorization code
+              {pasteRedirectPrompt ? 'Redirect URL (optional if automatic callback finishes)' : 'Authorization code'}
               <input className="si-input" value={answer} onChange={(e) => setAnswer(e.target.value)}
-                placeholder="Paste your code here" spellCheck={false} autoComplete="off" disabled={stopping} />
+                placeholder={pasteRedirectPrompt ? 'Paste http://127.0.0.1:1455/auth/callback?...' : 'Paste your code here'}
+                spellCheck={false} autoComplete="off" disabled={stopping} />
             </label>
             <button type="submit" className="si-button" disabled={!answer.trim() || submitting || stopping}>
-              {submitting ? 'Submitting…' : 'Submit code'}
+              {submitting ? 'Submitting…' : pasteRedirectPrompt ? 'Submit URL' : 'Submit code'}
             </button>
           </form>
         )}

@@ -61,7 +61,7 @@
 
 .sidebar {
   --sb-row-height: 30px;
-  --sb-row-radius: var(--radius-compact);
+  --sb-row-radius: var(--radius-control);
   --sb-action-size: 24px;
   --sb-action-icon-size: 16px;
   position: relative;
@@ -120,7 +120,7 @@
   margin-bottom: var(--space-2);
   padding: 3px;
   border-radius: var(--radius-control);
-  background: var(--surface-field);
+  background: var(--surface-canvas);
 }
 
 .mode-switch::before {
@@ -134,7 +134,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .mode-switch::before {
-    transition: translate var(--motion-view) var(--motion-out);
+    transition: translate var(--motion-view) var(--motion-land);
   }
 }
 
@@ -232,6 +232,10 @@
 
 .side-tile:hover {
   background: var(--surface-hover);
+}
+
+.side-tile:hover svg {
+  color: var(--text-1);
 }
 
 .side-tile.on {
@@ -333,7 +337,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sb-list {
 .section-title {
   padding: 0 0 2px;
   font: 600 var(--type-caption) var(--font-sans);
-  color: var(--text-2);
+  color: var(--text-3);
 }
 
 .project-head {
@@ -397,7 +401,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sb-list {
 /* Waiting wears the status column's amber, so the head and the row agree about
    what amber means. The chat tally stays quiet: it is a count, not a warning. */
 .project-count-part.is-waiting {
-  color: var(--accent);
+  color: var(--attention);
 }
 
 /* A folded project's rollup: a failure inside wears red, so the fold never
@@ -536,7 +540,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sb-list {
 .sb-needs {
   margin: 5px 0 12px;
   padding: 0 0 1px 7px;
-  border-inline-start: 1px solid color-mix(in srgb, var(--accent) 46%, transparent);
+  border-inline-start: 1px solid color-mix(in srgb, var(--attention) 46%, transparent);
 }
 
 .sb-needs-head {
@@ -555,8 +559,8 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sb-list {
   min-width: 19px;
   padding: 1px 5px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
+  background: color-mix(in srgb, var(--attention) 12%, transparent);
+  color: var(--attention);
   font-size: 11px;
   font-weight: 500;
   text-align: center;
@@ -737,20 +741,21 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
   min-height: max(var(--sb-action-size), 26px);
 }
 
-/* Since you last looked: one white-alpha tint step, below hover (4.5%) and
-   active (7%) on the design's own ladder. No colour of its own and nothing
-   in the status column, so "not read" cannot be mistaken for "waiting"
-   (the amber dot) or "running" (the green one). */
+/* Unread stays below hover and selection. Leave the status column for work. */
 .chat-row[data-unread='true'] {
   background: rgba(255, 255, 255, 0.03);
 }
 
-.chat-row:hover {
+.chat-item:hover > .chat-row {
   background: var(--bg-hover);
 }
 
-.chat-row.active {
-  background: var(--bg-active);
+.chat-item > .chat-row.active {
+  background: var(--surface-selected);
+}
+
+.sidebar :is(.chat-row, .project-head, .side-tile, .sb-foot-shortcut):not(:disabled):active {
+  background: var(--surface-pressed);
 }
 
 .dot {
@@ -772,7 +777,7 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
 }
 
 .dot--waiting {
-  background: var(--accent);
+  background: var(--attention);
 }
 
 .dot--idle {
@@ -906,6 +911,7 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
   color: var(--text-3);
 }
 
+.chat-item:hover .chat-title,
 .chat-row.active .chat-title,
 .chat-row[data-status='running'] .chat-title,
 .chat-row[data-status='waiting'] .chat-title {
@@ -988,11 +994,11 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
 
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .sb-foot-shortcut .sb-foot-icon > svg {
-    transition: scale 100ms var(--motion-out);
+    transition: scale var(--motion-feedback) var(--motion-land);
   }
 
   html:not([data-reduce-motion]) .sb-foot-shortcut:active .sb-foot-icon > svg {
-    scale: 0.86;
+    scale: 0.95;
   }
 }
 
@@ -1069,7 +1075,7 @@ html[data-reduce-motion] .ab-bar span {
 }
 
 .dot--failed {
-  background: #f87171;
+  background: var(--red);
 }
 
 .sb-empty {
@@ -1414,7 +1420,7 @@ html[data-reduce-motion] .app-frame .sidebar {
 }
 
 .sidebar .sb-needs .attention-item > .chat-row.active {
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  background: var(--surface-selected);
 }
 
 .sb-needs .attention-item + .attention-item {
@@ -1436,7 +1442,7 @@ html[data-reduce-motion] .app-frame .sidebar {
   gap: 6px;
   min-height: 16px;
   padding-inline-end: 25px;
-  color: var(--accent);
+  color: var(--attention);
   font-size: 11px;
   font-weight: 600;
 }

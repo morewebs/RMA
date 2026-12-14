@@ -29,6 +29,7 @@ pub enum Backend {
     Pi(openremote_pi::Resolution),
     Opencode(openremote_opencode::Resolution),
     Agy(openremote_agy::Resolution),
+    Freehand(crate::freehand::FreehandTarget),
     /// A harness an installed plugin provides. Its spec names the driver to
     /// spawn; the plugin owns everything the driver does.
     Plugin(Box<PluginBackend>),
@@ -58,6 +59,7 @@ pub enum SessionDriver {
     Pi(openremote_pi::Driver),
     Opencode(openremote_opencode::Driver),
     Agy(openremote_agy::Driver),
+    Freehand(openremote_acp::Driver),
     Plugin(PluginDriver),
     Acp(openremote_acp::Driver),
 }
@@ -71,6 +73,7 @@ impl SessionDriver {
             SessionDriver::Claude(_)
             | SessionDriver::Codex(_)
             | SessionDriver::Opencode(_)
+            | SessionDriver::Freehand(_)
             | SessionDriver::Acp(_) => true,
             // A plugin driver says so in its manifest (`"mcp": true`).
             SessionDriver::Plugin(driver) => driver.rides_mcp(),
@@ -89,6 +92,7 @@ impl SessionDriver {
             SessionDriver::Pi(driver) => driver.send_prompt(prompt).await,
             SessionDriver::Opencode(driver) => driver.send_prompt(prompt).await,
             SessionDriver::Agy(driver) => driver.send_prompt(prompt).await,
+            SessionDriver::Freehand(driver) => driver.send_prompt(prompt).await,
             // The plugin contract's prompt carries words alone.
             SessionDriver::Plugin(driver) => {
                 driver.send_prompt(prompt.text_only("This app")?).await
@@ -121,7 +125,7 @@ impl SessionDriver {
             // Grok and Antigravity take model and effort on the process
             // that starts the chat. A running process has no wire for a
             // change; the supervisor restarts it onto the stored word.
-            SessionDriver::Grok(_) | SessionDriver::Agy(_) => Err(DriverError::Harness(
+            SessionDriver::Grok(_) | SessionDriver::Agy(_) | SessionDriver::Freehand(_) => Err(DriverError::Harness(
                 "this harness applies model and effort when the chat starts - stop it and resume to change them".into(),
             )),
             SessionDriver::Pi(driver) => driver.apply_settings(settings).await,
@@ -159,6 +163,7 @@ impl SessionDriver {
             SessionDriver::Pi(driver) => driver.interrupt().await,
             SessionDriver::Opencode(driver) => driver.interrupt().await,
             SessionDriver::Agy(driver) => driver.interrupt().await,
+            SessionDriver::Freehand(driver) => driver.interrupt().await,
             SessionDriver::Plugin(driver) => driver.interrupt().await,
             SessionDriver::Acp(driver) => driver.interrupt().await,
         }
@@ -212,6 +217,10 @@ impl SessionDriver {
                 driver.answer(harness_ref, choice, request).await?;
                 Ok(AnswerOutcome::default())
             }
+            SessionDriver::Freehand(driver) => {
+                driver.answer(harness_ref, choice, request).await?;
+                Ok(openremote_acp::answer_outcome(choice, request, tool_name))
+            }
             // The driver's own ask named which choices end the turn and
             // which grant the tool for the chat.
             SessionDriver::Plugin(driver) => {
@@ -232,6 +241,7 @@ impl SessionDriver {
             SessionDriver::Pi(driver) => driver.shutdown().await,
             SessionDriver::Opencode(driver) => driver.shutdown().await,
             SessionDriver::Agy(driver) => driver.shutdown().await,
+            SessionDriver::Freehand(driver) => driver.shutdown().await,
             SessionDriver::Plugin(driver) => driver.shutdown().await,
             SessionDriver::Acp(driver) => driver.shutdown().await,
         }
@@ -313,6 +323,10 @@ impl Backend {
                 let (driver, rx) = openremote_agy::Driver::spawn(resolution, opts)?;
                 Ok((SessionDriver::Agy(driver), rx))
             }
+            Backend::Freehand(target) => {
+                let (driver, rx) = crate::freehand::spawn(target, opts).await?;
+                Ok((SessionDriver::Freehand(driver), rx))
+            }
             Backend::Plugin(plugin) => {
                 let (driver, rx) = PluginDriver::spawn(&plugin.spec, opts).await?;
                 Ok((SessionDriver::Plugin(driver), rx))
@@ -366,7 +380,7 @@ impl Backend {
             // A plugin driver that declares `"commands": true` answers
             // `--commands <folder>`; any other lists nothing through us.
             Backend::Plugin(plugin) => plugin_driver::commands(&plugin.spec, cwd).await,
-            Backend::Grok(_) | Backend::Agy(_) | Backend::Acp(_) => Ok(None),
+            Backend::Grok(_) | Backend::Agy(_) | Backend::Freehand(_) | Backend::Acp(_) => Ok(None),
         }
     }
 
@@ -403,6 +417,7 @@ impl Backend {
             | Backend::Opencode(_)
             | Backend::Grok(_)
             | Backend::Agy(_)
+            | Backend::Freehand(_)
             | Backend::Plugin(_)
             | Backend::Acp(_) => false,
         }
@@ -422,10 +437,9 @@ impl Backend {
             // effort words. Grok refetches the cache; we read it. No
             // probe runs here, so there is no failure to keep apart.
             Backend::Grok(_) => Ok(Some(openremote_grok::config::catalog())),
-            // Pi's model catalog needs a signed-in provider (`pi
-            // --list-models` answers "No models available" here) - the
-            // slot stays reserved until that probe is honest.
-            Backend::Pi(_) => Ok(None),
+            // Pi's rpc `get_available_models`: lists models across all signed-in
+            // and custom providers (empty list until a provider is configured).
+            Backend::Pi(resolution) => openremote_pi::models(resolution).await.map(Some),
             // OpenCode's GET /api/model. The pick word is provider/id;
             // the session reports id, which rides resolved_model.
             Backend::Opencode(resolution) => {
@@ -433,6 +447,8 @@ impl Backend {
             }
             // Antigravity's `agy models` prints its own catalog (TSV).
             Backend::Agy(resolution) => openremote_agy::driver::models(resolution).await.map(Some),
+            // Microsoft Freehand: `freehand models` (empty list until a provider is ready).
+            Backend::Freehand(target) => crate::freehand::models(target).await.map(Some),
             // A plugin declares its catalog in the manifest, in the harness's
             // own words. `None` keeps the slot reserved.
             Backend::Plugin(plugin) => Ok(plugin.spec.models.clone()),
@@ -461,7 +477,7 @@ impl Backend {
             Backend::Codex(_) => None, // the thread/start echo at create is the fact
             // Grok's config.toml [models] table: default + its own effort.
             Backend::Grok(_) => openremote_grok::config::default_model(),
-            Backend::Pi(_) => None, // get_state at create is the fact
+            Backend::Pi(_) => openremote_pi::config::default_model(),
             // OpenCode's /api/model is a catalog, not a current-model
             // answer (observed live) - nothing pre-send; the first
             // step-start reports the model.
@@ -469,6 +485,7 @@ impl Backend {
             // Antigravity's own settings file - the same source its
             // banner shows, verbatim (the effort rides inside the name).
             Backend::Agy(_) => openremote_agy::config::default_model().map(|m| (m, None)),
+            Backend::Freehand(target) => crate::freehand::native_default_model(target),
             Backend::Plugin(plugin) => plugin.spec.default_model.clone().map(|model| (model, None)),
             Backend::Acp(_) => None,
         }
@@ -531,6 +548,7 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             attachments: true,
         },
         "opencode" => openremote_core::HarnessHonors {
+            effort: true,
             mcp: true,
             attachments: version.is_some_and(|v| version_at_least(v, (2, 0, 0))),
             ..Default::default()
@@ -545,6 +563,14 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             attachments: true,
             effort: true,
             ..acp_honors()
+        },
+        crate::freehand::ID => openremote_core::HarnessHonors {
+            effort: true,
+            fast: false,
+            mcp: true,
+            plugins: false,
+            tools: false,
+            attachments: true,
         },
         _ => openremote_core::HarnessHonors::default(),
     }
@@ -621,6 +647,10 @@ fn harness_from(id: &str, name: &str, resolution: &Resolution, version: Option<&
         // build's own; nothing on this machine captured it.
         models_captured_at: None,
         settings_live: id == crate::kilo::ID,
+        latest_version: None,
+        update_available: false,
+        updating: false,
+        update_command: None,
     }
 }
 
@@ -660,6 +690,9 @@ impl HarnessRegistry {
             openremote_opencode::resolve_opencode(overrides.get("opencode").map(|p| p.as_path()));
         let agy = openremote_agy::resolve_agy(overrides.get("agy").map(|p| p.as_path()));
         let kilo = crate::kilo::resolve(overrides.get(crate::kilo::ID).map(PathBuf::as_path));
+        let freehand =
+            crate::freehand::resolve(overrides.get(crate::freehand::ID).map(PathBuf::as_path))
+                .await;
 
         let node = crate::install::node_for_pi()
             .map(Resolution::Executable)
@@ -674,11 +707,14 @@ impl HarnessRegistry {
             v_opencode,
             v_agy,
             v_kilo,
+            v_freehand,
             v_node,
             s_claude,
             s_codex,
             s_grok,
+            s_pi,
             s_opencode,
+            s_freehand,
             codex_accounts,
             answers,
         ) = tokio::join!(
@@ -689,11 +725,14 @@ impl HarnessRegistry {
             probe_version(&opencode),
             probe_version(&agy),
             probe_version(&kilo),
+            crate::freehand::probe_version(&freehand),
             probe_version(&node),
             probe_signed_in(&claude, &["auth", "status"]),
             probe_signed_in(&codex, &["login", "status"]),
             probe_grok_signed_in(&grok),
-            probe_signed_in(&opencode, &["providers", "list"]),
+            probe_pi_signed_in(&pi, overrides.contains_key("pi")),
+            probe_opencode_signed_in(&opencode),
+            crate::freehand::probe_status(&freehand),
             probe_codex_device_login(&codex, overrides.contains_key("codex")),
             probe_plugin_drivers(plugins),
         );
@@ -729,6 +768,22 @@ impl HarnessRegistry {
         push("opencode", "OpenCode", opencode, v_opencode);
         push("agy", "Antigravity", agy, v_agy);
         push(crate::kilo::ID, crate::kilo::NAME, kilo, v_kilo);
+        {
+            let mut freehand_harness = harness_from(
+                crate::freehand::ID,
+                crate::freehand::NAME,
+                &Resolution::Unavailable,
+                v_freehand.as_deref(),
+            );
+            freehand_harness.available = freehand.is_available();
+            freehand_harness.path = freehand.display_path();
+            entries.push(RegistryEntry {
+                harness: freehand_harness,
+                backend: freehand
+                    .is_available()
+                    .then_some(Backend::Freehand(freehand)),
+            });
+        }
         for entry in &mut entries {
             entry.harness.app_accounts_supported =
                 entry.harness.id == "codex" && entry.harness.available && codex_accounts;
@@ -736,13 +791,24 @@ impl HarnessRegistry {
                 "claude" => s_claude,
                 "codex" => s_codex,
                 "grok" => s_grok,
+                "pi" => s_pi,
                 "opencode" => s_opencode,
-                // Pi's check needs a provider, and Antigravity has no status
-                // command. Unknown, not a guessed sign-in.
+                crate::freehand::ID => {
+                    if overrides.contains_key(crate::freehand::ID) {
+                        None
+                    } else {
+                        s_freehand.0
+                    }
+                }
+                // Antigravity has no status command. Unknown, not a guessed sign-in.
                 _ => None,
             };
             if entry.harness.id == "grok" {
                 entry.harness.using_api_key = openremote_grok::auth::using_api_key();
+            } else if entry.harness.id == crate::freehand::ID
+                && !overrides.contains_key(crate::freehand::ID)
+            {
+                entry.harness.using_api_key = s_freehand.1;
             }
             // The pre-send model fact rides with the harness - the
             // harness's own config, its words (a fixture is not the
@@ -798,17 +864,21 @@ impl HarnessRegistry {
                     // capture beats the manifest, and the stamp says when.
                     models_captured_at: spec.models_captured_at,
                     settings_live: spec.settings_live,
+                    latest_version: None,
+                    update_available: false,
+                    updating: false,
+                    update_command: None,
                 },
                 backend: available
                     .then(|| Backend::Plugin(Box::new(PluginBackend { spec: spec.clone() }))),
             });
         }
 
-        // Existing config files may already use Kilo's id. Preserve those
-        // files and their other entries without shadowing the built-in App.
+        // Existing config files may already use Kilo's or Freehand's id. Preserve
+        // those files and their other entries without shadowing built-in Apps.
         let acp: Vec<_> = acp
             .iter()
-            .filter(|config| config.id != crate::kilo::ID)
+            .filter(|config| config.id != crate::kilo::ID && config.id != crate::freehand::ID)
             .collect();
         let acp_resolutions: Vec<(Result<(), String>, Resolution)> = acp
             .iter()
@@ -871,6 +941,10 @@ impl HarnessRegistry {
                     default_permission: None,
                     models_captured_at: None,
                     settings_live: true,
+                    latest_version: None,
+                    update_available: false,
+                    updating: false,
+                    update_command: None,
                 },
                 backend: available.then(|| {
                     Backend::Acp(Box::new(AcpBackend {
@@ -1125,6 +1199,37 @@ async fn probe_grok_signed_in(resolution: &Resolution) -> Option<bool> {
     openremote_grok::auth::signed_in()
 }
 
+async fn probe_pi_signed_in(resolution: &Resolution, fixture: bool) -> Option<bool> {
+    if fixture || !resolution.is_available() {
+        return None;
+    }
+    openremote_pi::config::auth_signed_in()
+}
+
+/// OpenCode v2 reports credentials via `opencode auth list --format json`;
+/// v1 reported `N credentials` on `opencode providers list`.
+async fn probe_opencode_signed_in(resolution: &Resolution) -> Option<bool> {
+    if !resolution.is_available() {
+        return None;
+    }
+    if let Some(words) = probe_words(resolution, &["auth", "list", "--format", "json"]).await {
+        if let Some(signed) = parse_opencode_auth_list_json(&words) {
+            return Some(signed);
+        }
+    }
+    probe_signed_in(resolution, &["providers", "list"]).await
+}
+
+fn parse_opencode_auth_list_json(text: &str) -> Option<bool> {
+    let entries = serde_json::from_str::<Vec<Value>>(text.trim()).ok()?;
+    Some(entries.iter().any(|entry| {
+        entry
+            .get("connections")
+            .and_then(Value::as_array)
+            .is_some_and(|connections| !connections.is_empty())
+    }))
+}
+
 /// Whether the CLI reports itself signed in, in its own words.
 ///
 /// - Claude: `auth status` JSON `loggedIn`.
@@ -1240,6 +1345,22 @@ mod tests {
     }
 
     #[test]
+    fn opencode_v2_auth_list_json_reports_stored_credentials() {
+        assert_eq!(parse_opencode_auth_list_json("[]"), Some(false));
+        assert_eq!(
+            parse_opencode_auth_list_json(r#"[{"id":"openai","connections":[]}]"#),
+            Some(false)
+        );
+        assert_eq!(
+            parse_opencode_auth_list_json(
+                r#"[{"id":"openai","connections":[{"id":"cred_1","method":"oauth"}]}]"#
+            ),
+            Some(true)
+        );
+        assert_eq!(parse_opencode_auth_list_json("not json"), None);
+    }
+
+    #[test]
     fn sign_in_uses_the_harnesss_own_words() {
         assert_eq!(parse_signed_in(r#"{"loggedIn": true}"#), Some(true));
         assert_eq!(parse_signed_in(r#"{"loggedIn": false}"#), Some(false));
@@ -1332,13 +1453,13 @@ mod tests {
         );
         let opencode = honors("opencode", None);
         assert!(
-            opencode.mcp
-                && !opencode.effort
+            opencode.effort
+                && opencode.mcp
                 && !opencode.fast
                 && !opencode.plugins
                 && !opencode.tools
                 && !opencode.attachments,
-            "opencode honors mcp and gates attachments on v2+: {opencode:?}"
+            "opencode honors effort and mcp and gates attachments on v2+: {opencode:?}"
         );
         let agy = honors("agy", None);
         assert!(

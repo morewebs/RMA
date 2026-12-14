@@ -137,8 +137,13 @@ struct Shared {
     /// Provider diagnostics for a managed account can contain private
     /// profile paths. Only structured error codes are forwarded.
     managed_account: bool,
-    /// The turn Codex reports as running (turn/started … turn/completed).
-    active_turn: StdMutex<Option<String>>,
+    active_turn: StdMutex<ActiveTurn>,
+}
+
+#[derive(Default)]
+struct ActiveTurn {
+    id: Option<String>,
+    awaiting_start: bool,
 }
 
 pub struct Driver {
@@ -178,6 +183,7 @@ impl Driver {
 
         let managed_account = opts.codex_home.is_some();
         let mut command = Command::new(&program);
+        command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         command
             .args(&argv)
             .current_dir(&opts.cwd)
@@ -214,7 +220,7 @@ impl Driver {
             stdin: AsyncMutex::new(stdin),
             pending: PendingCalls::new(),
             managed_account,
-            active_turn: StdMutex::new(None),
+            active_turn: StdMutex::default(),
         });
         tokio::spawn(read_stdout(
             openremote_harness::LineReader::new(BufReader::new(stdout)),
@@ -313,7 +319,7 @@ impl Driver {
             }
             items.extend(prompt.images.iter().map(image_item));
         }
-        let active = self.shared.active_turn.lock().unwrap().clone();
+        let active = self.shared.active_turn.lock().unwrap().id.clone();
         if let Some(turn) = active {
             self.call(
                 "turn/steer",
@@ -330,11 +336,22 @@ impl Driver {
                 "clientUserMessageId": Uuid::new_v4().to_string(),
                 "input": input,
             });
+            self.shared.active_turn.lock().unwrap().awaiting_start = true;
             let result = self.call("turn/start", params).await?;
-            if result.pointer("/turn/id").and_then(Value::as_str).is_none() {
-                return Err(DriverError::Protocol(
-                    "turn/start returned no turn id; outcome uncertain".into(),
-                ));
+            let turn = result
+                .pointer("/turn/id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    DriverError::Protocol(
+                        "turn/start returned no turn id; outcome uncertain".into(),
+                    )
+                })?;
+            // Stop can arrive before turn/started. Conversely, the reader
+            // may already have consumed turn/completed before we wake up.
+            let mut active = self.shared.active_turn.lock().unwrap();
+            if active.awaiting_start {
+                active.id = Some(turn.to_owned());
+                active.awaiting_start = false;
             }
         }
         Ok(())
@@ -439,7 +456,7 @@ impl Driver {
 
     /// Interrupt the running turn. No active turn = nothing to do.
     pub async fn interrupt(&mut self) -> Result<(), DriverError> {
-        let active = self.shared.active_turn.lock().unwrap().clone();
+        let active = self.shared.active_turn.lock().unwrap().id.clone();
         if let Some(turn) = active {
             self.call(
                 "turn/interrupt",
@@ -1513,12 +1530,14 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
         }
         "turn/started" => {
             if let Some(turn) = params.pointer("/turn/id").and_then(Value::as_str) {
-                *shared.active_turn.lock().unwrap() = Some(turn.to_string());
+                let mut active = shared.active_turn.lock().unwrap();
+                active.id = Some(turn.to_string());
+                active.awaiting_start = false;
             }
             None
         }
         "turn/completed" => {
-            *shared.active_turn.lock().unwrap() = None;
+            *shared.active_turn.lock().unwrap() = ActiveTurn::default();
             let status = params
                 .pointer("/turn/status")
                 .and_then(Value::as_str)

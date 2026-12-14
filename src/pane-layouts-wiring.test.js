@@ -1,4 +1,4 @@
-// Workspace layouts have one entry point in the sidebar and share the
+// Workspace layouts have one entry point in the title bar and share the
 // existing picker engine. The pure layout rules live in layouts.test.js.
 
 import assert from 'node:assert/strict'
@@ -12,11 +12,14 @@ const panel = source('WorkspaceLayouts.jsx')
 const sidebar = source('Sidebar.jsx')
 const footer = source('SidebarFooter.jsx')
 
-test('the sidebar owns one workspace layout control and pane headers keep only pane actions', () => {
-  assert.equal((footer.match(/data-picker="workspace-layout"/g) ?? []).length, 1)
-  assert.match(footer, /label="Workspace layout"/)
-  assert.match(footer, /aria-haspopup="menu"\s+aria-expanded=\{workspaceLayoutOpen\}/)
-  assert.match(footer, /onClick=\{onWorkspaceLayout\}/)
+test('each title bar owns one workspace layout control and pane headers keep only pane actions', () => {
+  assert.doesNotMatch(footer, /workspace-layout|label="Metrics"/)
+  for (const file of ['TitleBar.jsx', 'web/WebTitleBar.jsx']) {
+    const bar = source(file)
+    assert.equal((bar.match(/data-picker="workspace-layout"/g) ?? []).length, 1)
+    assert.match(bar, /aria-expanded=\{workspaceLayoutOpen\}/)
+    assert.match(bar, /onClick=\{onSplit\}/)
+  }
   const actions = area.slice(area.indexOf('<div className="split-actions">'), area.indexOf('</header>'))
   assert.match(actions, /Maximize pane/)
   assert.match(actions, /Close this pane/)
@@ -63,14 +66,17 @@ test('save-as is offered only when the window holds more than one pane', () => {
 })
 
 test('the shell callbacks reach the centralized panel rather than every pane', () => {
-  assert.match(footer, /!isMobile && onWorkspaceLayout && \(/)
-  assert.match(sidebar, /<SidebarFooter[^>]*onWorkspaceLayout=\{onWorkspaceLayout\}[^>]*workspaceLayoutOpen=\{workspaceLayoutOpen\}/)
+  assert.doesNotMatch(sidebar, /onWorkspaceLayout/)
   assert.match(area, /onSaveLayout = null,/)
   assert.match(area, /onRestoreLayout = null,/)
   assert.match(area, /currentChat = null,/)
   assert.match(area, /\{layoutControl && <WorkspaceLayouts/)
   assert.match(area, /onSave=\{onSaveLayout\} onRestore=\{onRestoreLayout\}/)
-  assert.match(source('App.jsx'), /onWorkspaceLayout=\{openWorkspaceLayout\}/)
+  for (const file of ['App.jsx', 'web/WebShell.jsx']) {
+    const shell = source(file)
+    assert.match(shell, /onSplit=\{[^}]*!teamSurface \? openWorkspaceLayout/)
+    assert.doesNotMatch(shell, /!sidebarOpen \? openWorkspaceLayout/)
+  }
 })
 
 test('the panel has compact preset tiles while pane actions retain desktop targets', () => {

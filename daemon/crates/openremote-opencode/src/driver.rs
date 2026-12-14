@@ -48,6 +48,8 @@ pub struct Driver {
     /// v2 publishes a step end and an execution end for one turn. The
     /// first boundary closes the turn; a prompt reopens it.
     turn_open: Arc<AtomicBool>,
+    current_model: Option<String>,
+    current_effort: Option<String>,
 }
 
 impl Driver {
@@ -185,31 +187,45 @@ impl Driver {
             .then(|| (name.to_string(), arguments.to_string()))
     }
 
-    /// v2 takes a model on the live session (`POST /api/session/:id/model`).
-    /// Effort and fast have no wire here; v1 takes the model only at
-    /// process start. Either case is the start-time error the supervisor
-    /// restarts on, so the stored model is what the next process runs.
+    /// v2 takes a model and reasoning variant on the live session
+    /// (`POST /api/session/:id/model`). Fast has no wire here; v1 takes
+    /// settings only at process start. Either unsupported case returns the
+    /// start-time error the supervisor restarts on.
     pub async fn apply_settings(&mut self, settings: &SessionSettings) -> Result<(), DriverError> {
-        if let Some(model) = settings
+        if settings.fast.is_some() {
+            return Err(start_time_settings());
+        }
+        let next_model = settings
             .model
             .as_deref()
             .map(str::trim)
             .filter(|model| !model.is_empty())
-        {
-            if self.wire == Wire::V2 {
-                self.client
-                    .post(
-                        &format!("/api/session/{}/model", self.session_id),
-                        json!({"model": model_ref(model)}),
-                    )
-                    .await?;
-            } else {
-                return Err(start_time_settings());
-            }
+            .map(str::to_string);
+        let next_effort = settings
+            .effort
+            .as_deref()
+            .map(str::trim)
+            .filter(|effort| !effort.is_empty())
+            .map(str::to_string);
+        if next_model.is_none() && next_effort.is_none() {
+            return Ok(());
         }
-        if settings.effort.is_some() || settings.fast.is_some() {
+        if self.wire != Wire::V2 {
             return Err(start_time_settings());
         }
+        let effective_model = next_model.clone().or_else(|| self.current_model.clone());
+        let Some(model) = effective_model else {
+            return Err(start_time_settings());
+        };
+        let effective_effort = next_effort.clone().or_else(|| self.current_effort.clone());
+        self.client
+            .post(
+                &format!("/api/session/{}/model", self.session_id),
+                json!({"model": model_ref(&model, effective_effort.as_deref())}),
+            )
+            .await?;
+        self.current_model = Some(model);
+        self.current_effort = effective_effort;
         Ok(())
     }
 
@@ -454,6 +470,7 @@ async fn spawn_serve(
     mut command: Command,
     opts: SpawnOptions,
 ) -> Result<(Driver, mpsc::Receiver<DriverEvent>), DriverError> {
+    command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let permission_mode = apply_permission(&mut command, &opts)?;
     apply_mcp_servers(&mut command, &opts)?;
     let password = Uuid::new_v4().to_string();
@@ -526,8 +543,20 @@ async fn spawn_serve(
     // model takes `{"id", "providerID"}` (verified live against the
     // installed opencode's own 400s - `modelID` is its old shape).
     let mut body = json!({});
-    if let Some(model) = &opts.model {
-        body["model"] = model_ref(model);
+    let initial_model = opts
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_string);
+    let initial_effort = opts
+        .effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .map(str::to_string);
+    if let Some(model) = &initial_model {
+        body["model"] = model_ref(model, initial_effort.as_deref());
     }
     if let Some(resume) = &opts.resume {
         body["id"] = json!(resume);
@@ -549,7 +578,7 @@ async fn spawn_serve(
     let _ = tx
         .send(DriverEvent::Initialized {
             session_ref: session_id.clone(),
-            model: opts.model.clone(),
+            model: initial_model.clone(),
             permission_mode,
         })
         .await;
@@ -562,6 +591,8 @@ async fn spawn_serve(
         commands: None,
         wire,
         turn_open: Arc::clone(&turn_open),
+        current_model: initial_model,
+        current_effort: initial_effort,
     };
     // An SSE EOF is a socket boundary, not a turn or process boundary.
     // Redial the same session while the child lives, without replaying the
@@ -1238,9 +1269,13 @@ fn form_answer(request: &Value, choice: &str) -> Result<Value, DriverError> {
     Ok(Value::Object(answer))
 }
 
-fn model_ref(model: &str) -> Value {
+fn model_ref(model: &str, effort: Option<&str>) -> Value {
     let (provider, id) = model.split_once('/').unwrap_or(("opencode", model));
-    json!({"id": id, "providerID": provider})
+    let mut obj = json!({"id": id, "providerID": provider});
+    if let Some(variant) = effort.map(str::trim).filter(|v| !v.is_empty()) {
+        obj["variant"] = json!(variant);
+    }
+    obj
 }
 
 fn start_time_settings() -> DriverError {
@@ -1862,6 +1897,22 @@ mod tests {
             json!({"prompt": {"text": "hi"}})
         );
         assert_eq!(prompt_body(Wire::V2, "hi"), json!({"text": "hi"}));
+    }
+
+    #[test]
+    fn model_ref_includes_variant_only_when_effort_is_present() {
+        assert_eq!(
+            model_ref("fixture/vendor/vision", None),
+            json!({"providerID": "fixture", "id": "vendor/vision"})
+        );
+        assert_eq!(
+            model_ref("openai/gpt-6.1-sol", Some("high")),
+            json!({"providerID": "openai", "id": "gpt-6.1-sol", "variant": "high"})
+        );
+        assert_eq!(
+            model_ref("openai/gpt-6.1-sol", Some("  ")),
+            json!({"providerID": "openai", "id": "gpt-6.1-sol"})
+        );
     }
 
     #[test]

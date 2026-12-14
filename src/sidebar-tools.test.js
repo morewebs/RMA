@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
-import { SIDEBAR_TOOL_GROUPS, isSidebarTool } from './sidebar-tools.js'
+import { SIDEBAR_TOOL_GROUPS, isSidebarTool, moveSidebarShortcut } from './sidebar-tools.js'
 
 test('secondary tools live in Work or Setup and every destination is unique', () => {
   const [work, setup] = SIDEBAR_TOOL_GROUPS
@@ -13,6 +13,16 @@ test('secondary tools live in Work or Setup and every destination is unique', ()
   assert.deepEqual(setup.items.map(({ id }) => id), ['automations', 'skills', 'plugins'])
   for (const { id } of [...work.items, ...setup.items]) assert.equal(isSidebarTool(id), true)
   for (const id of ['new', 'bots', 'machines', null]) assert.equal(isSidebarTool(id), false)
+})
+
+test('moving a shortcut across several positions preserves hidden and disabled rows', () => {
+  const order = ['board', 'browser', 'feed', 'bots', 'skills', 'machines']
+  const movable = ['board', 'bots', 'skills', 'machines']
+  assert.deepEqual(moveSidebarShortcut(order, movable, 'board', 'machines'),
+    ['bots', 'browser', 'feed', 'skills', 'machines', 'board'])
+  assert.deepEqual(moveSidebarShortcut(order, movable, 'machines', 'board'),
+    ['machines', 'browser', 'feed', 'board', 'bots', 'skills'])
+  assert.equal(moveSidebarShortcut(order, movable, 'board', 'feed'), order)
 })
 
 test('sidebar combines skills and plugins and respects customized shortcuts', async (t) => {

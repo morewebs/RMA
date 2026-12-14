@@ -141,6 +141,60 @@ async fn a_queued_message_waits_for_the_turn_then_runs_as_its_own() {
 }
 
 #[tokio::test]
+async fn stop_runs_pending_steers_once_and_keeps_the_queue_paused() {
+    let daemon = start_daemon(&[("codex", fixture_agent())]).await;
+    let ws = workspace(Some("stop-steers"));
+    let id = session(&daemon, "codex", &ws).await;
+    let path = format!("/sessions/{id}/events");
+    for (route, text) in [
+        ("prompts", "original"),
+        ("queue", "later"),
+        ("steer", "change direction"),
+        ("steer", "keep tests"),
+        ("interrupt", "stop"),
+    ] {
+        post(
+            &daemon,
+            &format!("/sessions/{id}/{route}"),
+            json!({"request_id": text, "text": text}),
+        )
+        .await;
+    }
+    let events = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        until_count(&daemon, &path, "turn.completed", 2),
+    )
+    .await
+    .expect("pending steers did not run after Stop");
+    assert_eq!(
+        user_texts(&events),
+        ["original", "change direction", "keep tests"]
+    );
+    let answers = replies(&events);
+    assert_eq!(answers.len(), 1);
+    assert!(
+        answers[0].starts_with("done: change direction\n\nkeep tests on "),
+        "{answers:?}"
+    );
+    let held = until_status(&daemon, &id, &["idle"]).await;
+    assert_eq!(held["queue_paused"], true);
+    assert_eq!(queue_len(&held), 1);
+    assert_eq!(held["queue"][0]["text"], "later");
+
+    post(
+        &daemon,
+        &format!("/sessions/{id}/prompts"),
+        json!({"request_id": "manual", "text": "another message"}),
+    )
+    .await;
+    let later = until_count(&daemon, &path, "turn.completed", 3).await;
+    assert_eq!(replies(&later).len(), 2);
+    let held = until_status(&daemon, &id, &["idle"]).await;
+    assert_eq!(held["queue_paused"], true);
+    assert_eq!(held["queue"][0]["text"], "later");
+}
+
+#[tokio::test]
 async fn an_interrupt_holds_the_queue_until_resume() {
     let daemon = start_daemon(&[("claude", fixture_agent())]).await;
     // The turn is held open, so the interrupt lands inside it however

@@ -214,6 +214,18 @@ pub struct Harness {
     /// restarted onto it.
     #[serde(default)]
     pub settings_live: bool,
+    /// Latest known stable upstream release version for this App, when checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_version: Option<String>,
+    /// True when `latest_version` is strictly newer than `version` (semver).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update_available: bool,
+    /// True while an update is currently running for this App on this machine.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub updating: bool,
+    /// The command OpenRemote runs to update this App, when supported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_command: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
@@ -584,6 +596,21 @@ pub struct ParentLink {
     /// another device says what it was for without replaying the log.
     pub brief: String,
     pub spawned_at: i64,
+    /// Caller-supplied idempotency key so retries never launch duplicate workers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_id: Option<String>,
+    /// Workspace mode for this worker (`"inherit"` or `"worktree"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_mode: Option<String>,
+    /// Git branch created when isolated in a linked worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_branch: Option<String>,
+    /// Base commit SHA the isolated worktree branched from (for clean diffs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_base: Option<String>,
+    /// Main repository root for linked worktree cleanup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_repo: Option<PathBuf>,
 }
 
 /// A message that did not come from the user: another agent in the same

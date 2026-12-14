@@ -122,6 +122,17 @@ html[data-reduce-motion] .kb-sheet {
   color: var(--text-1);
 }
 
+.kb-palette[data-phone-screen] .kb-scopes {
+  padding-inline: var(--space-2);
+  gap: 0;
+  justify-content: space-between;
+}
+
+.kb-palette[data-phone-screen] .kb-scope {
+  min-width: var(--control-touch);
+  padding-inline: var(--space-1);
+}
+
 .kb-scope[aria-pressed='true'] {
   color: var(--text-accent);
 }

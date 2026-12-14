@@ -652,7 +652,7 @@ const LIVE_SETTINGS = {
   claude: { model: true, effort: true, fast: false },
   codex: { model: true, effort: true, fast: true },
   pi: { model: true, effort: true, fast: false },
-  opencode: { model: true, effort: false, fast: false },
+  opencode: { model: true, effort: true, fast: false },
 }
 
 export default function ChatView({

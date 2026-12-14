@@ -7,9 +7,11 @@
 
 import { harnessLabel } from './harness-names.js'
 
-// The harnesses whose own login command the daemon can relay - the rest
-// sign in through their own setup.
-export const SIGNIN_HARNESSES = new Set(['claude', 'codex', 'grok'])
+// The harnesses whose own login command or OAuth flow the daemon can drive -
+// the rest sign in through their own setup.
+export const SIGNIN_HARNESSES = new Set(['claude', 'codex', 'grok', 'pi', 'opencode', 'freehand'])
+export const CHATGPT_SIGNIN_HARNESSES = new Set(['pi', 'opencode', 'freehand'])
+export const NATIVE_SETTINGS_HARNESSES = new Set(['pi', 'opencode', 'freehand'])
 
 // A harness a picker offers: installed, and its built-in plugin on
 // (Plugins). One turned off keeps its chats; it just isn't offered.
@@ -66,6 +68,8 @@ export function harnessRows(capabilities, installable) {
       const probe = [h.version, h.path].filter(Boolean).join(' · ') || null
       const signedOut = h.signed_in === false
       const relayable = signedOut && SIGNIN_HARNESSES.has(h.id)
+      const chatGptSignIn = CHATGPT_SIGNIN_HARNESSES.has(h.id)
+      const nativeSettings = NATIVE_SETTINGS_HARNESSES.has(h.id)
       const usingApiKey = h.using_api_key && h.signed_in !== true
       const needsProviderSetup = h.id === 'kilo' && h.signed_in == null
       const defaultSignin = usingApiKey ? 'Using API key' : signedOut ? 'Not signed in' : needsProviderSetup ? 'Installed' : 'Ready'
@@ -76,8 +80,18 @@ export function harnessRows(capabilities, installable) {
         statusLabel: supportsAccounts ? 'Installed' : defaultSignin,
         ready: (!signedOut && !needsProviderSetup) || usingApiKey,
         installed: true,
+        version: h.version ?? null,
+        latestVersion: h.latest_version ?? null,
+        updateAvailable: h.update_available === true,
+        updating: h.updating === true,
+        updateCommand: h.update_command ?? null,
+        canUpdate: Boolean(h.update_command),
         defaultSignin,
         canSignIn: relayable,
+        signedOut,
+        usingApiKey: Boolean(usingApiKey),
+        chatGptSignIn,
+        nativeSettings,
         providerSetup: h.id === 'kilo',
         // A harness the daemon cannot sign in for says how its own sign-in works,
         // in the note slot the missing rows use: the row states a fault, and it used
@@ -116,4 +130,26 @@ export function harnessRows(capabilities, installable) {
       caps: capabilityWords(h),
     }
   })
+}
+
+export function updateCount(rows) {
+  return (rows ?? []).filter((row) => row.updateAvailable === true).length
+}
+
+export function selectedAppUpdate(harness, dismissedKeys = null, scopeKey = 'here') {
+  if (!harness?.available || harness.update_available !== true) return null
+  const latestVersion = typeof harness.latest_version === 'string' && harness.latest_version.trim()
+    ? harness.latest_version.trim()
+    : null
+  const dismissKey = `${scopeKey}:${harness.id}:${latestVersion ?? 'latest'}`
+  if (dismissedKeys?.has?.(dismissKey)) return null
+  return {
+    id: harness.id,
+    name: harnessLabel(harness),
+    version: typeof harness.version === 'string' && harness.version.trim() ? harness.version.trim() : null,
+    latestVersion,
+    updating: harness.updating === true,
+    canUpdate: Boolean(harness.update_command),
+    dismissKey,
+  }
 }

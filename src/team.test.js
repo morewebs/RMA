@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { descendantsOf, isTeamTool, leadOf, rolledStatus, teamDot, workersOf } from './team.js'
+import { descendantsOf, foldsTeamResult, isTeamTool, leadOf, rolledStatus, teamDot, teamTool, workersOf } from './team.js'
 
 const chat = (id, status, parent = null, at = 0) => ({
   id,
@@ -54,6 +54,29 @@ test('the team dot speaks for what is under a chat alone', () => {
 
 test('only the team tools are team tools', () => {
   assert.ok(isTeamTool('mcp__openremote__agents_spawn'))
+  assert.ok(isTeamTool('mcp__openremote__agents_query'))
+  assert.ok(isTeamTool('mcp__openremote__agents_act'))
+  assert.ok(isTeamTool('mcp__openremote__rma_tool_schema'))
   assert.ok(!isTeamTool('mcp__openremote__browser_click'))
   assert.ok(!isTeamTool(undefined))
+})
+
+test('compact team tool labels and folding match legacy semantics', () => {
+  const spawnCard = teamTool('mcp__openremote__agents_act', {
+    action: 'spawn',
+    harness: 'codex',
+    workspace: 'worktree',
+    brief: 'Add tests',
+  })
+  assert.equal(spawnCard.label, 'Started a Codex worker (worktree): Add tests')
+  const diffCard = teamTool(
+    'mcp__openremote__agents_query',
+    { action: 'diff', agent: 'b', stat: true },
+    { sessions },
+  )
+  assert.equal(diffCard.label, 'Inspect diff for A new task')
+  assert.equal(diffCard.detail, 'summary only')
+  assert.ok(foldsTeamResult('mcp__openremote__agents_query', { action: 'diff' }))
+  assert.ok(foldsTeamResult('mcp__openremote__rma_tool_schema', {}))
+  assert.ok(!foldsTeamResult('mcp__openremote__agents_query', { action: 'list' }))
 })

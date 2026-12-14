@@ -802,6 +802,14 @@ pub async fn serve(app: Arc<App>, listener: tokio::net::TcpListener) -> std::io:
     if let Ok(addr) = listener.local_addr() {
         let _ = app.port.set(addr.port());
     }
+    let checker = Arc::clone(&app);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        loop {
+            let _ = checker.supervisor.check_app_updates(false).await;
+            tokio::time::sleep(Duration::from_secs(2 * 60 * 60)).await;
+        }
+    });
     let router = http::router(Arc::clone(&app));
     axum::serve(listener, router).await
 }

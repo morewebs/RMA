@@ -14,7 +14,7 @@
     .am-tabs > button, .teams-sections > button, .bt-seg-btn, .skills-plugins-head button) { position: relative; }
 
 :is(.stg-nav-btn[aria-current], .teams-choice[aria-current], .sb-tool-tile[aria-current],
-    .chat-row.active, .sb-plugin-row.active)::before {
+    .sb-plugin-row.active)::before {
   content: '';
   position: absolute;
   pointer-events: none;
@@ -71,7 +71,7 @@ html :is(.am-tabs button[aria-selected="true"], .bt-nav-tab.is-on, .bs-tab.is-on
   to { clip-path: inset(-4px round var(--radius-panel)); }
 }
 @keyframes route-thread {
-  from { opacity: .2; translate: 0 14px; }
+  from { opacity: .65; }
 }
 @keyframes route-home {
   from { opacity: .15; translate: 0 -16px; }
@@ -117,7 +117,7 @@ html :is(.am-tabs button[aria-selected="true"], .bt-nav-tab.is-on, .bs-tab.is-on
     /* Keep the composer stationary between conversations. The first send
        already has its own trajectory and owns the thread until it lands. */
     .workspace-pane-view > .chatview .cv-scroll {
-      animation: route-thread var(--motion-unfold) var(--motion-land);
+      animation: route-thread var(--motion-feedback) var(--motion-out);
     }
     .workspace-pane-view > .newchat:not(.is-phone) .nc-greeting {
       animation: route-home var(--motion-unfold) var(--motion-land);

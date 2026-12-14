@@ -1,10 +1,47 @@
-/* shared composer-chip styles (new-chat screen + chat view) */
+/* Both ends of the first-send transition use the same writing surface. */
+:where(.nc-box, .cv-box) {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-composer);
+  box-shadow: 0 2px 5px rgb(0 0 0 / 12%);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :is(.nc-box, .cv-box):hover {
+    border-color: var(--line-control);
+  }
+}
+
+:is(.nc-box, .cv-box):focus-within {
+  border-color: rgb(255 255 255 / 28%);
+  box-shadow: 0 2px 5px rgb(0 0 0 / 16%), 0 6px 18px rgb(0 0 0 / 12%);
+}
+
+:is(.nc-box, .cv-box) textarea {
+  caret-color: var(--focus-ring);
+}
 
 .nc-pickers {
   position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+/* Keep the App name and Send steady when a long model name arrives. */
+:is(.newchat:not(.is-phone), .cv-foot) .nc-pickers :is(.nc-meta, .nc-provider) {
+  min-width: 0;
+}
+
+:is(.newchat:not(.is-phone), .cv-foot) .nc-pickers :is(.nc-control-label, .nc-provider-name) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:is(.newchat:not(.is-phone), .cv-foot) .nc-pickers > .nc-meta:has(.nc-provider) {
+  flex-shrink: 0;
+  max-width: 42%;
 }
 
 .nc-meta {
@@ -81,7 +118,6 @@ button.nc-meta:not(:disabled) {
   gap: 4px;
   padding: 4px 6px;
   color: var(--text-2);
-  transition: background 0.14s ease, color 0.14s ease;
 }
 
 .nc-meta--picker:hover:not(:disabled),
@@ -111,7 +147,6 @@ button.nc-meta:not(:disabled) {
   flex: none;
   color: currentColor;
   opacity: 0.65;
-  transition: opacity 0.14s ease, transform 0.16s ease;
 }
 
 .nc-meta--picker:hover:not(:disabled) .nc-picker-caret,
@@ -121,18 +156,6 @@ button.nc-meta:not(:disabled) {
 
 .nc-meta--picker[aria-expanded='true'] .nc-picker-caret {
   transform: rotate(180deg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .nc-meta--picker,
-  .nc-picker-caret {
-    transition: none;
-  }
-}
-
-html[data-reduce-motion] .nc-meta--picker,
-html[data-reduce-motion] .nc-picker-caret {
-  transition: none;
 }
 
 /* A harness's brand mark: the real logo, verbatim geometry in its own
@@ -240,13 +263,16 @@ html[data-reduce-motion] .nc-skeleton {
   block-size: var(--control-standard);
   padding: 0;
   border: 0;
-  border-radius: var(--radius-control);
+  border-radius: 50%;
   background: var(--text-primary);
-  color: var(--surface-field);
+  color: var(--surface-canvas);
+  cursor: pointer;
 }
 
-.nc-send:not(:disabled):hover {
-  background: white;
+@media (hover: hover) and (pointer: fine) {
+  .nc-send:not(:disabled):hover {
+    background: white;
+  }
 }
 
 .nc-send:not(:disabled):active {
@@ -259,8 +285,9 @@ html[data-reduce-motion] .nc-skeleton {
 }
 
 .nc-send:disabled {
-  background: transparent;
+  background: var(--surface-control);
   color: var(--text-muted);
+  cursor: default;
 }
 
 /* The composer's attachments: chips above the text - a picture's
@@ -374,6 +401,38 @@ html[data-reduce-motion] .nc-skeleton {
   height: 32px;
   padding: 0;
   border-radius: 50%;
+}
+
+.ca-attach > svg { color: var(--text-2); }
+.ca-attach[aria-expanded='true'] { background: var(--surface-selected); }
+.ca-attach[aria-expanded='true'] > svg {
+  color: var(--text-1);
+  rotate: 45deg;
+}
+
+.nc-meta:not(:disabled):active {
+  background: var(--surface-pressed);
+  color: var(--text-1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) {
+    :is(.nc-box, .cv-box) {
+      transition: border-color var(--motion-feedback) ease, box-shadow var(--motion-view) ease;
+    }
+    .nc-picker-caret {
+      transition: transform var(--motion-menu) var(--motion-land);
+    }
+    .ca-attach > svg {
+      transition: rotate var(--motion-view) var(--motion-land);
+    }
+    /* Swap both inks immediately so the arrow never fades into its fill. */
+    .nc-send > svg {
+      transition: translate var(--motion-menu) var(--motion-land), scale var(--motion-feedback) var(--motion-land);
+    }
+    .nc-send:disabled > svg { translate: 0 1px; scale: .9; }
+    .nc-send:not(:disabled):active > svg { scale: .95; }
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

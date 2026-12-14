@@ -72,6 +72,7 @@ import { searchSettingRows, searchViewRows, searchWorkspaceRows } from '../app-s
 import { useSearchWorkspace } from '../use-search-workspace.js'
 import { loadPrefs } from '../settings.js'
 import { PhoneLayoutContext, useNarrowWeb } from '../phone-layout.js'
+import { useBack, usePhoneHistory } from '../use-back.js'
 import { useMobileDrawer } from '../use-mobile-drawer.js'
 import { useConsole } from '../state/console.jsx'
 import { WebConsoleProvider } from './console.jsx'
@@ -210,6 +211,7 @@ function Shell({
   const directory = useTeams(requestTeams, paired ? null : cloud?.account?.id)
 
   const phone = useNarrowWeb()
+  usePhoneHistory(phone)
   const singlePane = phone || paired
   const [sidebarToggle, setSidebarToggle] = useState(null)
   const sidebarOpen = sidebarToggle?.phone === phone ? sidebarToggle.open : !phone
@@ -229,6 +231,7 @@ function Shell({
   const [index, setIndex] = useState(0)
   const [layout, setLayout] = useState(() => loadWebLayout(singlePane))
   const [layoutControl, setLayoutControl] = useState(null)
+  const [draftUsage, setDraftUsage] = useState(null)
   const [workspaceRoom, setWorkspaceRoom] = useState({ width: 0, height: 0 })
   const [workspaceNotice, setWorkspaceNotice] = useState(null)
 
@@ -272,6 +275,7 @@ function Shell({
     setSidebarOpen(false)
     frameRef.current?.querySelector('.web-titlebar button')?.focus({ preventScroll: true })
   }, [setSidebarOpen])
+  useBack(phone && sidebarOpen, closeDrawer)
 
   useEffect(() => {
     if (!phone || !sidebarOpen) return undefined
@@ -1049,6 +1053,7 @@ function Shell({
       }
       return (
         <NewChat
+          onUsageAccount={setDraftUsage}
           mode="cloud"
           web
           paired={paired}
@@ -1131,8 +1136,7 @@ function Shell({
         tools={sidebarTools}
         onOpenSearch={openSearch}
         onBrowser={null}
-        onWorkspaceLayout={singlePane ? null : openWorkspaceLayout}
-        workspaceLayoutOpen={Boolean(layoutControl)}
+        draftUsage={draftUsage}
         onRenameChat={paired ? null : openRename}
         renamedTitles={renamedTitles}
       />
@@ -1189,7 +1193,7 @@ function Shell({
               canBack={index > 0}
               canForward={index < history.length - 1}
               onNewChat={() => select('new')}
-              onSplit={!singlePane && !teamSurface && !sidebarOpen ? openWorkspaceLayout : null}
+              onSplit={!singlePane && !teamSurface ? openWorkspaceLayout : null}
               workspaceLayoutOpen={Boolean(layoutControl)}
             />
             <div className="app-body" inert={phone && sidebarOpen}>
@@ -1304,6 +1308,7 @@ function Shell({
           {popup && !paired && (
             <ViewPopup
               label={{ settings: 'Settings', metrics: 'Metrics' }[popup] ?? 'Settings'}
+              bare={phone && popup === 'settings'}
               onClose={() => setPopup(null)}
             >
               {popup === 'settings' ? (

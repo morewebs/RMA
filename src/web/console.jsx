@@ -1027,6 +1027,25 @@ export function WebConsoleProvider({
     [apiFor, refreshMachines, refreshCapabilities],
   )
 
+  const updateHarness = useCallback(
+    async (machine, harnessId, { deviceId = null } = {}) => {
+      const targetDevice = deviceId ?? machineRef.current
+      await apiFor(targetDevice).updateHarness(machine, harnessId)
+      await Promise.all([refreshMachines(), refreshCapabilities(targetDevice)])
+    },
+    [apiFor, refreshMachines, refreshCapabilities],
+  )
+
+  const checkAppUpdates = useCallback(
+    async (deviceId = null) => {
+      const targetDevice = deviceId ?? machineRef.current
+      const reply = await apiFor(targetDevice).checkAppUpdates()
+      await refreshCapabilities(targetDevice)
+      return reply
+    },
+    [apiFor, refreshCapabilities],
+  )
+
   const signIn = useCallback(
     (harnessId, { onBeat, deviceId } = {}) => {
       const machine = deviceId ?? machineRef.current
@@ -1344,6 +1363,8 @@ export function WebConsoleProvider({
       createMachine: UNAVAILABLE,
       removeMachine: UNAVAILABLE,
       installHarness,
+      updateHarness,
+      checkAppUpdates,
       signIn,
       feedSignIn,
       stopSignIn,
@@ -1449,6 +1470,8 @@ export function WebConsoleProvider({
       resumeChat,
       refreshChat,
       installHarness,
+      updateHarness,
+      checkAppUpdates,
       signIn,
       feedSignIn,
       stopSignIn,

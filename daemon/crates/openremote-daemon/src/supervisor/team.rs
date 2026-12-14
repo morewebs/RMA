@@ -44,6 +44,23 @@ const WAIT_MAX: u64 = 40;
 const MODELS_FRESH: Duration = Duration::from_secs(600);
 const MODELS_PATIENCE: Duration = Duration::from_secs(8);
 
+/// Reports buffered per lead during a short coalescing burst.
+const COALESCE_WINDOW: Duration = Duration::from_millis(120);
+/// Maximum characters returned by `team_diff`.
+const DIFF_LIMIT: usize = 12_000;
+/// Maximum characters of changed-files summary appended to a completion report.
+const REPORT_DIFF_LIMIT: usize = 1_000;
+/// Maximum length of an idempotency `start_id`.
+const MAX_START_ID_LEN: usize = 128;
+
+fn default_workspace_mode() -> String {
+    "inherit".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
 /// What the user lets teams do. Kept in `agents.json` in the data folder,
 /// per computer: the daemon that runs a lead enforces them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -66,6 +83,15 @@ pub struct TeamSettings {
     pub permissions: BTreeMap<String, String>,
     /// Workers under one lead may message each other.
     pub sideways: bool,
+    /// Default worker workspace isolation (`"inherit"` or `"worktree"`).
+    #[serde(default = "default_workspace_mode")]
+    pub default_workspace: String,
+    /// Automatically remove clean unused worker worktrees after completion.
+    #[serde(default)]
+    pub auto_clean_worktrees: bool,
+    /// Expose consolidated context-lean `agents_query` / `agents_act` tools.
+    #[serde(default = "default_true")]
+    pub compact_tools: bool,
 }
 
 impl Default for TeamSettings {
@@ -79,6 +105,9 @@ impl Default for TeamSettings {
             harnesses: Vec::new(),
             permissions: BTreeMap::new(),
             sideways: false,
+            default_workspace: default_workspace_mode(),
+            auto_clean_worktrees: false,
+            compact_tools: true,
         }
     }
 }
@@ -120,6 +149,36 @@ impl TeamSettings {
                 "sideways" => {
                     next.sideways = if reset {
                         defaults.sideways
+                    } else {
+                        flag(key, value)?
+                    }
+                }
+                "default_workspace" => {
+                    next.default_workspace = if reset {
+                        defaults.default_workspace.clone()
+                    } else {
+                        let mode = value
+                            .as_str()
+                            .map(|s| s.trim().to_ascii_lowercase())
+                            .ok_or("default_workspace is \"inherit\" or \"worktree\"")?;
+                        if mode != "inherit" && mode != "worktree" {
+                            return Err(
+                                "default_workspace must be \"inherit\" or \"worktree\"".into()
+                            );
+                        }
+                        mode
+                    }
+                }
+                "auto_clean_worktrees" => {
+                    next.auto_clean_worktrees = if reset {
+                        defaults.auto_clean_worktrees
+                    } else {
+                        flag(key, value)?
+                    }
+                }
+                "compact_tools" => {
+                    next.compact_tools = if reset {
+                        defaults.compact_tools
                     } else {
                         flag(key, value)?
                     }
@@ -209,6 +268,9 @@ struct Book {
     /// running, and failures, which nobody queues.
     mailbox: HashMap<SessionId, Vec<Pending>>,
     notifiers: HashMap<SessionId, Arc<Notify>>,
+    /// Reports waiting for a short burst-coalescing flush to an idle lead.
+    coalesce_queue: HashMap<SessionId, Vec<Pending>>,
+    coalesce_active: HashSet<SessionId>,
     /// When each member last reported (a finished turn or a note), ms.
     last_report: HashMap<SessionId, i64>,
     /// When each worker last sent a mid-way note.
@@ -264,6 +326,14 @@ pub struct SpawnRequest {
     pub permission: Option<String>,
     #[serde(default)]
     pub workspace: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub base_branch: Option<String>,
+    #[serde(default)]
+    pub start_id: Option<String>,
+    #[serde(default)]
+    pub machine: Option<String>,
 }
 
 /// The chats of one team, as a snapshot: who is whose.
@@ -558,6 +628,78 @@ impl Supervisor {
         let _one_at_a_time = self.team.spawn_gate.lock().await;
         let lead = self.live_caller(caller)?;
         let tree = Tree::new(self.sessions());
+        let start_id = normalize_start_id(request.start_id.as_deref())?;
+        if let Some(ref key) = start_id {
+            if let Some(existing) = tree
+                .children
+                .get(caller)
+                .into_iter()
+                .flatten()
+                .filter_map(|id| tree.get(id))
+                .find(|s| s.parent.as_ref().and_then(|p| p.start_id.as_deref()) == Some(key))
+            {
+                let mode = existing
+                    .parent
+                    .as_ref()
+                    .and_then(|p| p.workspace_mode.as_deref())
+                    .unwrap_or("inherit");
+                let mut answer = json!({
+                    "agent": existing.id.to_string(),
+                    "title": name_of(existing),
+                    "harness": existing.harness,
+                    "workspace_mode": mode,
+                    "replayed": true,
+                });
+                if let Some(ws) = existing.workspace.as_ref() {
+                    answer["workspace"] = json!(ws.to_string_lossy());
+                }
+                if let Some(branch) = existing
+                    .parent
+                    .as_ref()
+                    .and_then(|p| p.worktree_branch.as_deref())
+                {
+                    answer["branch"] = json!(branch);
+                }
+                return Ok(answer.to_string());
+            }
+        }
+        if let Some(machine) = request
+            .machine
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+        {
+            let local_id = self.this_machine.to_string();
+            let is_local = machine.eq_ignore_ascii_case("local")
+                || machine.eq_ignore_ascii_case("this")
+                || machine == local_id
+                || self.machines().into_iter().any(|m| {
+                    m.machine.this_machine
+                        && (m.machine.name.eq_ignore_ascii_case(machine)
+                            || m.machine.id.to_string() == machine)
+                });
+            if !is_local {
+                let available: Vec<String> = self
+                    .machines()
+                    .into_iter()
+                    .map(|m| {
+                        format!(
+                            "{} ({})",
+                            m.machine.name,
+                            if m.machine.this_machine {
+                                "local"
+                            } else {
+                                "remote"
+                            }
+                        )
+                    })
+                    .collect();
+                return Err(format!(
+                    "Target machine \"{machine}\" is not available for direct team spawn here (available: {}). Omit machine or pass \"local\".",
+                    available.join(", ")
+                ));
+            }
+        }
         let depth = tree.depth(caller);
         if depth >= settings.max_depth {
             return Err(format!(
@@ -578,15 +720,33 @@ impl Supervisor {
                 "The brief is longer than {BRIEF_LIMIT} characters. Write what the worker needs to start, and point it at files for the rest."
             ));
         }
-        // Where the worker runs: only the lead's own folder for now.
-        match request.workspace.as_deref().map(str::trim) {
-            None | Some("") | Some("inherit") => {}
+        let explicit_ws = request
+            .workspace
+            .as_deref()
+            .map(str::trim)
+            .filter(|w| !w.is_empty());
+        let workspace_mode = match explicit_ws {
+            Some("inherit") => "inherit",
+            Some("worktree") => "worktree",
             Some(other) => {
                 return Err(format!(
-                    "workspace \"{other}\" is not available yet. Only \"inherit\" - the worker shares your folder - works for now; separate worktrees arrive later. Give each worker different files to touch."
+                    "workspace \"{other}\" is not valid. Use \"inherit\" (shared folder) or \"worktree\" (isolated git worktree)."
                 ));
             }
-        }
+            None => {
+                if settings.default_workspace == "worktree"
+                    && lead
+                        .workspace
+                        .as_deref()
+                        .and_then(crate::git_place::place)
+                        .is_some()
+                {
+                    "worktree"
+                } else {
+                    "inherit"
+                }
+            }
+        };
         let harness = self.worker_harness(&request.harness, &settings)?;
         // The limits, each saying what to do instead.
         let alive = |s: &&Session| s.status.is_alive();
@@ -600,7 +760,7 @@ impl Supervisor {
             .count() as u32;
         if mine >= settings.max_children {
             return Err(format!(
-                "You already have {mine} workers running, which is the limit ({}). Stop one you are done with (agents_stop), or give an idle one more work (agents_message).",
+                "You already have {mine} workers running, which is the limit ({}). Stop one you are done with (agents_stop), or reuse an idle one (agents_message).",
                 settings.max_children
             ));
         }
@@ -645,6 +805,28 @@ impl Supervisor {
             )
             .await?;
 
+        let data_dir = self.with_store(|s| s.dir().to_path_buf());
+        let created_wt = if workspace_mode == "worktree" {
+            let lead_ws = lead.workspace.as_deref().ok_or_else(|| {
+                "Cannot create an isolated worktree: this chat has no workspace folder.".to_string()
+            })?;
+            Some(
+                create_worker_worktree(
+                    &data_dir,
+                    lead_ws,
+                    request.branch.as_deref(),
+                    request.base_branch.as_deref(),
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        let worker_workspace = created_wt
+            .as_ref()
+            .map(|wt| wt.path.clone())
+            .or_else(|| lead.workspace.clone());
+
         let title = request
             .title
             .as_deref()
@@ -657,11 +839,16 @@ impl Supervisor {
             role: Some("worker".into()),
             brief: request.brief.trim().chars().take(200).collect(),
             spawned_at: now_ms(),
+            start_id,
+            workspace_mode: Some(workspace_mode.to_string()),
+            worktree_branch: created_wt.as_ref().map(|wt| wt.branch.clone()),
+            worktree_base: created_wt.as_ref().map(|wt| wt.base_sha.clone()),
+            worktree_repo: created_wt.as_ref().map(|wt| wt.repo.clone()),
         };
-        let worker = self
+        let worker = match self
             .create_session_in(
                 &harness.id,
-                lead.workspace.clone(),
+                worker_workspace.clone(),
                 model,
                 effort,
                 permission,
@@ -677,8 +864,19 @@ impl Supervisor {
                 None,
             )
             .await
-            .map_err(|e| format!("The worker could not be created: {e}"))?;
+        {
+            Ok(session) => session,
+            Err(e) => {
+                if let Some(wt) = created_wt.as_ref() {
+                    let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path).await;
+                }
+                return Err(format!("The worker could not be created: {e}"));
+            }
+        };
         if !worker.status.is_alive() {
+            if let Some(wt) = created_wt.as_ref() {
+                let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path).await;
+            }
             return Err(format!(
                 "The {} worker could not start: {}. It is in the user's chat list as a failed chat.",
                 harness.name,
@@ -695,14 +893,14 @@ impl Supervisor {
         let words = worker_brief(
             &name_of(&lead),
             &self.harness_name(&lead.harness),
-            lead.workspace.as_deref(),
-            // What this worker really has: the team tools ride only the
-            // harnesses that take the chat's MCP server, and what it may
-            // do with them depends on how deep it is and on the user's
-            // setting for messages between workers.
+            worker_workspace.as_deref(),
+            created_wt.as_ref().map(|wt| wt.branch.as_str()),
+            // What this worker really has: the team tools ride MCP on
+            // harnesses that carry it, and `rma-cli team` works in any shell.
             BriefTools {
-                report: rides_mcp && settings.tools,
-                spawn: rides_mcp && settings.tools && depth + 1 < settings.max_depth,
+                report: settings.tools,
+                rides_mcp,
+                spawn: settings.tools && depth + 1 < settings.max_depth,
                 sideways: rides_mcp && settings.tools && settings.sideways,
             },
             request.brief.trim(),
@@ -716,14 +914,26 @@ impl Supervisor {
         if let Err(e) = self.prompt_from(&worker.id, &words, &origin).await {
             // A worker with no brief is no worker.
             let _ = self.stop(&worker.id).await;
+            if let Some(wt) = created_wt.as_ref() {
+                let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path).await;
+            }
             return Err(format!(
                 "The worker started but could not take its brief ({e}); it was stopped."
             ));
         }
-        Ok(
-            json!({"agent": worker.id.to_string(), "title": title, "harness": harness.id})
-                .to_string(),
-        )
+        let mut answer = json!({
+            "agent": worker.id.to_string(),
+            "title": title,
+            "harness": harness.id,
+            "workspace_mode": workspace_mode,
+        });
+        if let Some(ws) = worker_workspace.as_ref() {
+            answer["workspace"] = json!(ws.to_string_lossy());
+        }
+        if let Some(wt) = created_wt.as_ref() {
+            answer["branch"] = json!(wt.branch);
+        }
+        Ok(answer.to_string())
     }
 
     /// `agents_list`: the caller's own team.
@@ -802,41 +1012,60 @@ impl Supervisor {
         ))
     }
 
-    /// `agents_wait`: until a worker reports or the time is up.
+    /// `agents_wait`: until targeted worker(s) report or the time is up.
     pub async fn team_wait(
         self: &Arc<Self>,
         caller: &SessionId,
         timeout_s: Option<u64>,
+        agent: Option<&str>,
+        wait_mode: Option<&str>,
     ) -> Result<String, String> {
         let lead = self.live_caller(caller)?;
+        let settings = self.team_settings();
         let tree = Tree::new(self.sessions());
-        let team: HashSet<SessionId> = tree.descendants(caller).iter().map(|s| s.id).collect();
+        let team: HashSet<SessionId> = match agent.map(str::trim).filter(|a| !a.is_empty()) {
+            Some(wanted) => {
+                let target = self.member(&tree, caller, wanted, &settings, false)?;
+                HashSet::from([target.id])
+            }
+            None => tree.descendants(caller).iter().map(|s| s.id).collect(),
+        };
         if team.is_empty() {
-            return Ok("You have no workers to wait for. Start one with agents_spawn.".into());
+            return Ok("You have no workers to wait for. Start one first.".into());
+        }
+        let wait_all = matches!(
+            wait_mode.map(|m| m.trim().to_ascii_lowercase()).as_deref(),
+            Some("all")
+        );
+        if let Some(mode) = wait_mode.map(str::trim).filter(|m| !m.is_empty()) {
+            if !mode.eq_ignore_ascii_case("any") && !mode.eq_ignore_ascii_case("all") {
+                return Err("wait_mode must be \"any\" or \"all\".".into());
+            }
         }
         let timeout = Duration::from_secs(timeout_s.unwrap_or(WAIT_DEFAULT).clamp(1, WAIT_MAX));
-        // What already waits: reports queued behind this very turn, and
-        // failures nobody queued.
-        let mut got = self.take_queued_reports(caller, &team).await;
-        got.extend(self.take_mailbox(caller));
-        if !got.is_empty() {
-            return Ok(self.wait_answer(caller, got, None));
-        }
-        // A worker has a turn open while it works or waits on the user.
         let active = |tree: &Tree| {
-            tree.descendants(caller).iter().any(|s| {
-                matches!(
-                    s.status,
-                    SessionStatus::Working | SessionStatus::Starting | SessionStatus::Waiting
-                )
+            team.iter().any(|id| {
+                tree.get(id).is_some_and(|s| {
+                    matches!(
+                        s.status,
+                        SessionStatus::Working | SessionStatus::Starting | SessionStatus::Waiting
+                    )
+                })
             })
         };
+        // What already waits: reports queued behind this very turn, and
+        // failures nobody queued.
+        let mut collected = self.take_queued_reports(caller, &team).await;
+        collected.extend(self.take_mailbox_for(caller, &team));
+        if !collected.is_empty() && (!wait_all || !active(&tree)) {
+            return Ok(self.wait_answer(caller, collected, None));
+        }
         if !active(&tree) {
             return Ok(self.wait_answer(
                 caller,
-                Vec::new(),
+                collected,
                 Some(
-                    "None of your workers has a turn running, so there is nothing to wait for."
+                    "None of the targeted workers has a turn running, so there is nothing to wait for."
                         .into(),
                 ),
             ));
@@ -849,9 +1078,15 @@ impl Supervisor {
             let notified = guard.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let got = self.take_mailbox(caller);
+            let got = self.take_mailbox_for(caller, &team);
             if !got.is_empty() {
-                return Ok(self.wait_answer(caller, got, None));
+                for pending in got {
+                    collected.retain(|p| p.from != pending.from);
+                    collected.push(pending);
+                }
+                if !wait_all {
+                    return Ok(self.wait_answer(caller, collected, None));
+                }
             }
             // The lead's own turn ended meanwhile (the user interrupted it):
             // this answer would go nowhere, so nothing is taken for it.
@@ -868,28 +1103,34 @@ impl Supervisor {
             if !in_turn {
                 return Ok("Your turn ended while you were waiting; any report that arrives reaches you as a message.".into());
             }
-            // Everyone under the lead ended without a report for this wait (the
+            // Everyone targeted ended without a report for this wait (the
             // user stopped them): a report may still be a moment behind the
             // status that made it.
             if !active(&Tree::new(self.sessions())) {
                 tokio::time::sleep(Duration::from_millis(400)).await;
-                let got = self.take_mailbox(caller);
-                return Ok(self.wait_answer(
-                    caller,
-                    got,
-                    Some("None of your workers has a turn running any more.".into()),
-                ));
+                for pending in self.take_mailbox_for(caller, &team) {
+                    collected.retain(|p| p.from != pending.from);
+                    collected.push(pending);
+                }
+                let note = collected
+                    .is_empty()
+                    .then(|| "None of your targeted workers has a turn running any more.".into());
+                return Ok(self.wait_answer(caller, collected, note));
             }
             let now = Instant::now();
             if now >= deadline {
-                return Ok(self.wait_answer(
-                    caller,
-                    Vec::new(),
+                let note = if collected.is_empty() {
                     Some(format!(
-                        "Nothing new in {} seconds. Call agents_wait again to keep waiting, or carry on: a report that arrives while you are busy reaches you when your turn ends.",
+                        "Nothing new in {} seconds. Wait again to keep waiting, or carry on: reports arrive when your turn ends.",
                         timeout.as_secs()
-                    )),
-                ));
+                    ))
+                } else {
+                    Some(format!(
+                        "Timed out after {} seconds with partial reports; some targeted workers are still running.",
+                        timeout.as_secs()
+                    ))
+                };
+                return Ok(self.wait_answer(caller, collected, note));
             }
             let slice = (deadline - now).min(Duration::from_secs(1));
             tokio::select! {
@@ -1037,6 +1278,175 @@ impl Supervisor {
                 n - 1
             ),
         })
+    }
+
+    /// Stop every running worker under the caller without stopping the caller.
+    pub async fn team_stop_all(&self, caller: &SessionId) -> Result<String, String> {
+        self.live_caller(caller)?;
+        let stopped = self.stop_team_of(caller).await;
+        Ok(match stopped {
+            0 => "No running workers to stop.".into(),
+            1 => "Stopped 1 running worker.".into(),
+            n => format!("Stopped {n} running workers."),
+        })
+    }
+
+    /// Interrupt a busy worker's active turn while keeping its session alive.
+    pub async fn team_interrupt(&self, caller: &SessionId, agent: &str) -> Result<String, String> {
+        self.live_caller(caller)?;
+        let settings = self.team_settings();
+        let tree = Tree::new(self.sessions());
+        let target = self.member(&tree, caller, agent, &settings, false)?.clone();
+        self.interrupt(&target.id)
+            .await
+            .map_err(|e| format!("Could not interrupt \"{}\": {e}", name_of(&target)))?;
+        Ok(format!("Interrupted \"{}\".", name_of(&target)))
+    }
+
+    /// Resume a stopped or failed worker so it can accept follow-up messages.
+    pub async fn team_resume(
+        self: &Arc<Self>,
+        caller: &SessionId,
+        agent: &str,
+    ) -> Result<String, String> {
+        self.live_caller(caller)?;
+        let settings = self.team_settings();
+        let tree = Tree::new(self.sessions());
+        let target = self.member(&tree, caller, agent, &settings, false)?.clone();
+        if target.status.is_alive() {
+            return Ok(format!(
+                "\"{}\" is already {} ({}).",
+                name_of(&target),
+                state_word(target.status),
+                target.id
+            ));
+        }
+        let resumed = self
+            .resume(&target.id)
+            .await
+            .map_err(|e| format!("Could not resume \"{}\": {e}", name_of(&target)))?;
+        Ok(format!(
+            "Resumed \"{}\" ({}, {}).",
+            name_of(&resumed),
+            self.harness_name(&resumed.harness),
+            state_word(resumed.status)
+        ))
+    }
+
+    /// Inspect git status and diff for a worker (against its worktree base when isolated).
+    pub async fn team_diff(
+        &self,
+        caller: &SessionId,
+        agent: &str,
+        stat_only: bool,
+    ) -> Result<String, String> {
+        self.live_caller(caller)?;
+        let settings = self.team_settings();
+        let tree = Tree::new(self.sessions());
+        let target = self.member(&tree, caller, agent, &settings, false)?.clone();
+        let Some(ws) = target.workspace.as_deref() else {
+            return Err(format!("\"{}\" has no workspace folder.", name_of(&target)));
+        };
+        let parent = target.parent.as_ref();
+        let branch = parent.and_then(|p| p.worktree_branch.as_deref());
+        let base = parent.and_then(|p| p.worktree_base.as_deref());
+        render_worker_diff(&name_of(&target), ws, branch, base, stat_only).await
+    }
+
+    /// Remove a finished worker's isolated git worktree after verifying ownership and path bounds.
+    pub async fn team_clean(&self, caller: &SessionId, agent: &str) -> Result<String, String> {
+        self.live_caller(caller)?;
+        let settings = self.team_settings();
+        let tree = Tree::new(self.sessions());
+        let target = self.member(&tree, caller, agent, &settings, false)?.clone();
+        let data_dir = self.with_store(|s| s.dir().to_path_buf());
+        clean_worker_session(&data_dir, &target).await
+    }
+
+    /// List machines visible to this daemon for team context.
+    pub fn team_machines(&self, caller: &SessionId) -> Result<String, String> {
+        self.live_caller(caller)?;
+        let machines = self.machines();
+        if machines.is_empty() {
+            return Ok("No machines registered.".into());
+        }
+        let lines: Vec<String> = machines
+            .into_iter()
+            .map(|m| {
+                let kind = if m.machine.this_machine {
+                    "local"
+                } else {
+                    "remote"
+                };
+                let status = format!("{:?}", m.machine.status).to_ascii_lowercase();
+                let ready: Vec<String> = m
+                    .harnesses
+                    .into_iter()
+                    .filter(|h| h.available && h.enabled && h.signed_in != Some(false))
+                    .map(|h| h.id)
+                    .collect();
+                format!(
+                    "- {} ({}, {}, {}): harnesses [{}]",
+                    m.machine.name,
+                    m.machine.id,
+                    kind,
+                    status,
+                    ready.join(", ")
+                )
+            })
+            .collect();
+        Ok(format!("Machines:\n{}", lines.join("\n")))
+    }
+
+    /// HTTP helper for the console UI to read a worker's diff.
+    pub async fn worker_diff(
+        &self,
+        lead: &SessionId,
+        worker: &SessionId,
+        stat_only: bool,
+    ) -> Result<Value, SupervisorError> {
+        let tree = Tree::new(self.sessions());
+        let settings = self.team_settings();
+        let member = self
+            .member(&tree, lead, &worker.to_string(), &settings, false)
+            .map_err(SupervisorError::NotFound)?
+            .clone();
+        let ws = member.workspace.as_deref().ok_or_else(|| {
+            SupervisorError::Conflict("This worker has no workspace folder.".into())
+        })?;
+        let parent = member.parent.as_ref();
+        let branch = parent.and_then(|p| p.worktree_branch.as_deref());
+        let base = parent.and_then(|p| p.worktree_base.as_deref());
+        let text = render_worker_diff(&name_of(&member), ws, branch, base, stat_only)
+            .await
+            .map_err(SupervisorError::Conflict)?;
+        Ok(json!({
+            "worker": member.id.to_string(),
+            "branch": branch,
+            "diff": text,
+        }))
+    }
+
+    /// HTTP helper for the console UI to remove a worker's isolated git worktree.
+    pub async fn clean_worker_worktree(
+        &self,
+        lead: &SessionId,
+        worker: &SessionId,
+    ) -> Result<Value, SupervisorError> {
+        let tree = Tree::new(self.sessions());
+        let settings = self.team_settings();
+        let member = self
+            .member(&tree, lead, &worker.to_string(), &settings, false)
+            .map_err(SupervisorError::NotFound)?
+            .clone();
+        let data_dir = self.with_store(|s| s.dir().to_path_buf());
+        let message = clean_worker_session(&data_dir, &member)
+            .await
+            .map_err(SupervisorError::Conflict)?;
+        Ok(json!({
+            "worker": member.id.to_string(),
+            "message": message,
+        }))
     }
 
     // ---- the user's side ----
@@ -1217,6 +1627,32 @@ impl Supervisor {
             .as_deref()
             .map(str::trim)
             .unwrap_or("(it left no final message)");
+        let mut full_body = body.to_string();
+        if parent.workspace_mode.as_deref() == Some("worktree") {
+            if let (Some(ws), Some(base)) =
+                (worker.workspace.as_deref(), parent.worktree_base.as_deref())
+            {
+                if let Some(summary) = git_worktree_summary(ws, base).await {
+                    let branch_label = parent.worktree_branch.as_deref().unwrap_or("worktree");
+                    full_body.push_str(&format!(
+                        "\n\nWorktree changes ({branch_label}):\n{summary}"
+                    ));
+                } else if self.team_settings().auto_clean_worktrees
+                    && matches!(
+                        end,
+                        End::Turn {
+                            coarse: TurnOutcome::Completed,
+                            ..
+                        }
+                    )
+                {
+                    if let Some(repo) = parent.worktree_repo.as_deref() {
+                        let data_dir = self.with_store(|s| s.dir().to_path_buf());
+                        let _ = remove_worker_worktree(&data_dir, repo, ws).await;
+                    }
+                }
+            }
+        }
         lock_recovering(&self.team.book)
             .last_report
             .insert(*id, now_ms());
@@ -1225,7 +1661,7 @@ impl Supervisor {
             Pending {
                 from: *id,
                 title: name_of(&worker),
-                text: excerpt(&format!("{head}\n\n{body}"), REPORT_EXCERPT),
+                text: excerpt(&format!("{head}\n\n{full_body}"), REPORT_EXCERPT),
                 queueable: true,
             },
         )
@@ -1251,11 +1687,10 @@ impl Supervisor {
     }
 
     /// Hand a report to a lead: to the wait it has running, else queued
-    /// behind its turn (an idle lead starts on it at once), else - a
-    /// lead that is not running is never woken - left to be read in the
-    /// worker's own chat.
+    /// behind its turn (an idle lead starts on it at once), coalescing burst
+    /// completions from multiple parallel workers into a single turn.
     async fn deliver(&self, lead: &SessionId, pending: Pending) {
-        {
+        let should_flush = {
             let mut book = lock_recovering(&self.team.book);
             let waiting = book.waiting.get(lead).copied().unwrap_or(0) > 0;
             if waiting || !pending.queueable {
@@ -1268,8 +1703,71 @@ impl Supervisor {
                 }
                 return;
             }
+            let buf = book.coalesce_queue.entry(*lead).or_default();
+            buf.retain(|p| p.from != pending.from);
+            buf.push(pending);
+            book.coalesce_active.insert(*lead)
+        };
+        if !should_flush {
+            return;
         }
-        self.queue_report(lead, pending).await;
+        let other_active = Tree::new(self.sessions())
+            .descendants(lead)
+            .into_iter()
+            .any(|s| {
+                matches!(
+                    s.status,
+                    SessionStatus::Starting | SessionStatus::Working | SessionStatus::Waiting
+                )
+            });
+        if other_active {
+            tokio::time::sleep(COALESCE_WINDOW).await;
+        }
+        let (drained, waiting_now) = {
+            let mut book = lock_recovering(&self.team.book);
+            book.coalesce_active.remove(lead);
+            let drained = book.coalesce_queue.remove(lead).unwrap_or_default();
+            let waiting_now = book.waiting.get(lead).copied().unwrap_or(0) > 0;
+            if waiting_now && !drained.is_empty() {
+                let list = book.mailbox.entry(*lead).or_default();
+                for item in drained {
+                    list.retain(|p| p.from != item.from);
+                    list.push(item);
+                }
+                if let Some(notify) = book.notifiers.get(lead) {
+                    notify.notify_waiters();
+                }
+                (Vec::new(), true)
+            } else {
+                (drained, false)
+            }
+        };
+        if waiting_now || drained.is_empty() {
+            return;
+        }
+        if drained.len() == 1 {
+            let one = drained.into_iter().next().expect("one");
+            self.queue_report(lead, one).await;
+        } else {
+            let count = drained.len();
+            let last_from = drained.last().expect("last").from;
+            let combined_text = format!(
+                "Reports from {count} workers:\n\n{}",
+                wait_excerpts(&drained)
+                    .collect::<Vec<_>>()
+                    .join("\n\n---\n\n")
+            );
+            self.queue_report(
+                lead,
+                Pending {
+                    from: last_from,
+                    title: format!("{count} workers"),
+                    text: combined_text,
+                    queueable: true,
+                },
+            )
+            .await;
+        }
     }
 
     async fn queue_report(&self, lead: &SessionId, pending: Pending) {
@@ -1297,6 +1795,28 @@ impl Supervisor {
             .mailbox
             .remove(lead)
             .unwrap_or_default()
+    }
+
+    fn take_mailbox_for(&self, lead: &SessionId, team: &HashSet<SessionId>) -> Vec<Pending> {
+        let mut book = lock_recovering(&self.team.book);
+        let Some(list) = book.mailbox.get_mut(lead) else {
+            return Vec::new();
+        };
+        let mut taken = Vec::new();
+        let mut kept = Vec::new();
+        for item in list.drain(..) {
+            if team.contains(&item.from) {
+                taken.push(item);
+            } else {
+                kept.push(item);
+            }
+        }
+        if kept.is_empty() {
+            book.mailbox.remove(lead);
+        } else {
+            *list = kept;
+        }
+        taken
     }
 
     /// The reports of a lead's team that are waiting in its queue: taken
@@ -1465,8 +1985,19 @@ impl Supervisor {
             (SessionStatus::Failed, Some(reason)) => format!(" ({})", one_line(reason, 120)),
             _ => String::new(),
         };
+        let branch = member
+            .parent
+            .as_ref()
+            .and_then(|p| p.worktree_branch.as_deref())
+            .map(|b| format!(" [worktree: {b}]"))
+            .unwrap_or_default();
+        let model = member
+            .model
+            .as_deref()
+            .map(|m| format!(", model {m}"))
+            .unwrap_or_default();
         format!(
-            "{indent}- {} \"{}\" - {}, {}{why}, depth {depth}{ago}",
+            "{indent}- {} \"{}\" - {}{model}, {}{why}{branch}, depth {depth}{ago}",
             member.id,
             name_of(member),
             self.harness_name(&member.harness),
@@ -1680,6 +2211,8 @@ fn ago(ms: i64) -> String {
 struct BriefTools {
     /// It can send its lead a note while it works.
     report: bool,
+    /// Whether the worker's harness carries the MCP team tools natively.
+    rides_mcp: bool,
     /// It can start workers of its own.
     spawn: bool,
     /// It can message the other workers under its lead.
@@ -1692,6 +2225,7 @@ fn worker_brief(
     lead: &str,
     lead_harness: &str,
     workspace: Option<&Path>,
+    worktree_branch: Option<&str>,
     tools: BriefTools,
     brief: &str,
 ) -> String {
@@ -1699,19 +2233,38 @@ fn worker_brief(
         "You are a worker in an OpenRemote team led by \"{lead}\" ({lead_harness}). Put your result or blocker in your final reply to the lead."
     );
     if tools.report {
-        text.push_str(" Use agents_report if you need the lead during this turn.");
+        if tools.rides_mcp {
+            text.push_str(
+                " Use agents_act(action:\"report\") or agents_report if you need the lead during this turn.",
+            );
+        } else {
+            text.push_str(
+                " Use `rma-cli team report \"...\"` if you need the lead during this turn.",
+            );
+        }
     }
     if tools.spawn {
-        text.push_str(" You can delegate with agents_spawn.");
+        if tools.rides_mcp {
+            text.push_str(" You can delegate with agents_act(action:\"spawn\").");
+        } else {
+            text.push_str(" You can delegate with `rma-cli team spawn`.");
+        }
     }
     if tools.sideways {
-        text.push_str(" Use agents_list to find siblings you may message.");
+        text.push_str(" Use agents_query(action:\"list\") to find siblings you may message.");
     }
     if let Some(folder) = workspace {
-        text.push_str(&format!(
-            " Shared folder: {}. Avoid unrelated edits.",
-            folder.display()
-        ));
+        if let Some(branch) = worktree_branch {
+            text.push_str(&format!(
+                " Isolated git worktree: {} (branch {branch}). Your edits will not collide with other workers.",
+                folder.display()
+            ));
+        } else {
+            text.push_str(&format!(
+                " Shared folder: {}. Avoid unrelated edits.",
+                folder.display()
+            ));
+        }
     }
     text.push_str(
         "
@@ -1721,6 +2274,314 @@ Task:
     );
     text.push_str(brief);
     text
+}
+
+struct WorktreeCreated {
+    path: PathBuf,
+    branch: String,
+    base_sha: String,
+    repo: PathBuf,
+}
+
+fn normalize_start_id(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.len() > MAX_START_ID_LEN || trimmed.chars().any(char::is_control) {
+        return Err(format!(
+            "start_id must be 1..={MAX_START_ID_LEN} non-control characters."
+        ));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+fn validate_git_ref(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty()
+        || name.len() > 128
+        || name.starts_with('-')
+        || name.ends_with('-')
+        || name.starts_with('/')
+        || name.ends_with('/')
+        || name.starts_with('.')
+        || name.ends_with('.')
+        || name.contains("..")
+        || name.contains("//")
+        || name.contains("@{")
+        || name.to_ascii_lowercase().ends_with(".lock")
+        || !name.bytes().all(
+            |b| matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-' | b'/'),
+        )
+    {
+        return Err(format!("Invalid git ref or branch name \"{raw}\"."));
+    }
+    for segment in name.split('/') {
+        if segment.is_empty()
+            || segment.starts_with('.')
+            || segment.ends_with('.')
+            || segment.to_ascii_lowercase().ends_with(".lock")
+        {
+            return Err(format!("Invalid git ref or branch name \"{raw}\"."));
+        }
+    }
+    Ok(name.to_string())
+}
+
+async fn run_git_args(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<String, String> {
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(openremote_harness::creation_flags());
+    let output = tokio::time::timeout(Duration::from_secs(20), cmd.output())
+        .await
+        .map_err(|_| "git command timed out".to_string())?
+        .map_err(|e| format!("failed to run git: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let detail = if stderr.trim().is_empty() {
+            stdout.trim()
+        } else {
+            stderr.trim()
+        };
+        return Err(if detail.is_empty() {
+            format!("git exited with {}", output.status)
+        } else {
+            detail.to_string()
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+async fn run_git_str(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let os_args: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
+    run_git_args(dir, &os_args).await
+}
+
+async fn create_worker_worktree(
+    data_dir: &Path,
+    lead_ws: &Path,
+    branch: Option<&str>,
+    base_branch: Option<&str>,
+) -> Result<WorktreeCreated, String> {
+    let place = crate::git_place::place(lead_ws).ok_or_else(|| {
+        format!(
+            "Cannot create an isolated worktree: {} is not inside a git repository.",
+            lead_ws.display()
+        )
+    })?;
+    let base_ref = match base_branch.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(b) => validate_git_ref(b)?,
+        None => "HEAD".to_string(),
+    };
+    let base_sha = run_git_str(lead_ws, &["rev-parse", "--verify", &base_ref])
+        .await
+        .map_err(|e| format!("Could not resolve base ref \"{base_ref}\": {e}"))?
+        .trim()
+        .to_string();
+    let short = uuid::Uuid::new_v4().simple().to_string();
+    let short_id = &short[..8];
+    let branch_name = match branch.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(b) => validate_git_ref(b)?,
+        None => format!("rma/w-{short_id}"),
+    };
+    let wt_root = data_dir.join("worktrees");
+    std::fs::create_dir_all(&wt_root)
+        .map_err(|e| format!("Could not create worktrees directory: {e}"))?;
+    let wt_path = wt_root.join(format!("w-{short_id}"));
+    let wt_os = wt_path.as_os_str();
+    let args = [
+        std::ffi::OsStr::new("worktree"),
+        std::ffi::OsStr::new("add"),
+        std::ffi::OsStr::new("-b"),
+        std::ffi::OsStr::new(&branch_name),
+        wt_os,
+        std::ffi::OsStr::new(&base_sha),
+    ];
+    run_git_args(&place.main, &args)
+        .await
+        .map_err(|e| format!("Could not create git worktree ({branch_name}): {e}"))?;
+    Ok(WorktreeCreated {
+        path: wt_path,
+        branch: branch_name,
+        base_sha,
+        repo: place.main,
+    })
+}
+
+async fn remove_worker_worktree(
+    data_dir: &Path,
+    repo: &Path,
+    wt_path: &Path,
+) -> Result<(), String> {
+    let wt_root = data_dir.join("worktrees");
+    let canon_root = std::fs::canonicalize(&wt_root).unwrap_or(wt_root);
+    let canon_wt = std::fs::canonicalize(wt_path).unwrap_or_else(|_| wt_path.to_path_buf());
+    if !canon_wt.starts_with(&canon_root) || canon_wt == canon_root {
+        return Err("Refusing to remove a workspace outside RMA's worktrees directory.".into());
+    }
+    let args = [
+        std::ffi::OsStr::new("worktree"),
+        std::ffi::OsStr::new("remove"),
+        std::ffi::OsStr::new("--force"),
+        wt_path.as_os_str(),
+    ];
+    let remove_res = run_git_args(repo, &args).await;
+    let _ = run_git_str(repo, &["worktree", "prune"]).await;
+    if remove_res.is_err() && !wt_path.exists() {
+        return Ok(());
+    }
+    remove_res.map(|_| ())
+}
+
+async fn clean_worker_session(data_dir: &Path, target: &Session) -> Result<String, String> {
+    if matches!(
+        target.status,
+        SessionStatus::Starting | SessionStatus::Working | SessionStatus::Waiting
+    ) {
+        return Err(format!(
+            "\"{}\" is still {}; stop or wait for it before cleaning its worktree.",
+            name_of(target),
+            state_word(target.status)
+        ));
+    }
+    let Some(parent) = target.parent.as_ref() else {
+        return Err("Only worker sessions have isolated worktrees.".into());
+    };
+    if parent.workspace_mode.as_deref() != Some("worktree") {
+        return Err(format!(
+            "\"{}\" runs in a shared folder, not an isolated worktree.",
+            name_of(target)
+        ));
+    }
+    let (Some(ws), Some(repo)) = (target.workspace.as_deref(), parent.worktree_repo.as_deref())
+    else {
+        return Err("This worker has no recorded worktree path to remove.".into());
+    };
+    remove_worker_worktree(data_dir, repo, ws).await?;
+    let branch_note = parent
+        .worktree_branch
+        .as_deref()
+        .map(|b| format!(" (branch {b} preserved)"))
+        .unwrap_or_default();
+    Ok(format!(
+        "Removed worktree {} for \"{}\"{branch_note}.",
+        ws.display(),
+        name_of(target)
+    ))
+}
+
+fn cap_chars(text: &str, limit: usize, notice: &str) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let keep = limit.saturating_sub(notice.chars().count());
+    let head: String = text.chars().take(keep).collect();
+    format!("{head}{notice}")
+}
+
+async fn git_worktree_summary(wt_path: &Path, base_sha: &str) -> Option<String> {
+    if !wt_path.is_dir() {
+        return None;
+    }
+    let status = run_git_str(wt_path, &["status", "--short"])
+        .await
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let diff_stat = run_git_str(wt_path, &["diff", "--stat", base_sha])
+        .await
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let commits = run_git_str(wt_path, &["log", "--oneline", &format!("{base_sha}..HEAD")])
+        .await
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut parts = Vec::new();
+    if let Some(c) = commits {
+        parts.push(format!("Commits:\n{c}"));
+    }
+    if let Some(d) = diff_stat {
+        parts.push(format!("Diff stat:\n{d}"));
+    }
+    if let Some(s) = status {
+        parts.push(format!("Status:\n{s}"));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(cap_chars(
+        &parts.join("\n"),
+        REPORT_DIFF_LIMIT,
+        "\n[Truncated; use agents_query(action:\"diff\") for more.]",
+    ))
+}
+
+async fn render_worker_diff(
+    title: &str,
+    ws: &Path,
+    branch: Option<&str>,
+    base_sha: Option<&str>,
+    stat_only: bool,
+) -> Result<String, String> {
+    if !ws.is_dir() {
+        return Err(format!(
+            "Workspace {} for \"{title}\" no longer exists on disk.",
+            ws.display()
+        ));
+    }
+    if crate::git_place::place(ws).is_none() {
+        return Err(format!(
+            "Workspace {} for \"{title}\" is not a git repository.",
+            ws.display()
+        ));
+    }
+    let status = run_git_str(ws, &["status", "--short"]).await?;
+    let mut sections = Vec::new();
+    if let Some(b) = branch {
+        sections.push(format!(
+            "Worker \"{title}\" on branch {b} ({}):",
+            ws.display()
+        ));
+    } else {
+        sections.push(format!("Worker \"{title}\" ({}):", ws.display()));
+    }
+    if !status.trim().is_empty() {
+        sections.push(format!("Status:\n{}", status.trim_end()));
+    }
+    let base = base_sha.unwrap_or("HEAD");
+    if let Some(b_sha) = base_sha {
+        if let Ok(commits) = run_git_str(ws, &["log", "--oneline", &format!("{b_sha}..HEAD")]).await
+        {
+            if !commits.trim().is_empty() {
+                sections.push(format!("Commits:\n{}", commits.trim_end()));
+            }
+        }
+    }
+    let diff = if stat_only {
+        run_git_str(ws, &["diff", "--stat", base]).await?
+    } else {
+        run_git_str(ws, &["diff", base]).await?
+    };
+    if !diff.trim().is_empty() {
+        sections.push(format!("Diff:\n{}", diff.trim_end()));
+    }
+    if status.trim().is_empty() && diff.trim().is_empty() && sections.len() == 1 {
+        sections.push("No uncommitted or committed changes against base.".into());
+    }
+    Ok(cap_chars(
+        &sections.join("\n\n"),
+        DIFF_LIMIT,
+        "\n\n[Diff truncated at 12,000 characters.]",
+    ))
 }
 
 #[cfg(test)]
@@ -1733,8 +2594,10 @@ mod tests {
             "Lead",
             "claude",
             None,
+            None,
             BriefTools {
                 report: true,
+                rides_mcp: true,
                 spawn: true,
                 sideways: true,
             },

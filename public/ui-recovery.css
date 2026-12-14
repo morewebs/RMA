@@ -9,7 +9,7 @@
   inset: 0;
   display: grid;
   place-items: center;
-  background: var(--surface-canvas, #17181b);
+  background: var(--surface-canvas, #191919);
   font: 13px/1.5 'Inter', 'Segoe UI', system-ui, sans-serif;
 }
 
@@ -28,8 +28,8 @@
   width: 32px;
   height: 32px;
   border: 2px solid rgba(255, 255, 255, 0.08);
-  border-block-start-color: #a39bb8;
-  border-inline-end-color: #a39bb8;
+  border-block-start-color: var(--accent, #8ebfff);
+  border-inline-end-color: var(--accent, #8ebfff);
   border-radius: 50%;
 }
 
@@ -61,6 +61,6 @@
 }
 
 #ui-recovery .boot-wait a:focus-visible {
-  outline: 2px solid #a39bb8;
+  outline: 2px solid var(--focus-ring, #b3d4ff);
   outline-offset: 2px;
 }

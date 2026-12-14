@@ -130,6 +130,32 @@ impl PiFixture {
                 self.respond(&id, "prompt", json!({"accepted": true}));
                 self.run_turn(message);
             }
+            "get_available_models" => self.respond(
+                &id,
+                "get_available_models",
+                json!({
+                    "models": [
+                        {
+                            "id": "pi-fixture-model",
+                            "provider": "fixture",
+                            "name": "Pi Fixture Model",
+                            "reasoning": true,
+                            "contextWindow": 200000,
+                            "maxTokens": 32768
+                        }
+                    ]
+                }),
+            ),
+            "set_model" => {
+                let provider = frame.get("provider").and_then(Value::as_str).unwrap_or("");
+                let model_id = frame.get("modelId").and_then(Value::as_str).unwrap_or("");
+                crate::record("fixture-pi-model", &format!("{provider}/{model_id}"));
+                self.respond(
+                    &id,
+                    "set_model",
+                    json!({"provider": provider, "id": model_id}),
+                );
+            }
             "set_thinking_level" => {
                 let level = frame
                     .get("level")

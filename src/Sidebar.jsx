@@ -170,8 +170,7 @@ export default function Sidebar({
   // whether it is open (the pane sits beside the chat, not inside it).
   onBrowser = null,
   browserOpen = false,
-  onWorkspaceLayout = null,
-  workspaceLayoutOpen = false,
+  draftUsage = null,
   canSplitChat = null,
   // The shell hosts the rename dialog above both surfaces that offer it, so
   // the row menu only asks for it. `renamedTitles` is the one-beat overlay of
@@ -185,6 +184,7 @@ export default function Sidebar({
   nativeLinks = null,
 }) {
   const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, summariesError, capabilities, removeProject, archived, setChatArchived, deleteChat, api, reconnecting } = useConsole()
+  const usageChat = active == null ? draftUsage : chats[active] ?? sessions?.find(session => session.id === active)
   const canShowChatSkeleton = web && !teamsActive && !sessionsAnswered && !summariesError
   const chatLoadText = web && summariesError ? 'Could not load chats. Retrying...' : 'Loading your chats…'
   const [phoneProjectRev, setPhoneProjectRev] = useState(0)
@@ -2012,13 +2012,12 @@ export default function Sidebar({
 
       <SidebarFooter
         active={active}
+        chat={usageChat}
         web={web}
         paired={paired}
         devices={devices}
         teamsActive={teamsActive}
         onSelect={onSelect}
-        onWorkspaceLayout={onWorkspaceLayout}
-        workspaceLayoutOpen={workspaceLayoutOpen}
       />
       {!teamsActive && menu && (
         // The menu's own rows, held from the moment it opened: see the

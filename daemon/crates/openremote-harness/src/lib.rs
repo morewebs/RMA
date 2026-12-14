@@ -207,6 +207,10 @@ pub struct SpawnOptions {
     /// The executor's private Codex home for an explicitly selected account.
     /// None keeps the user's existing Codex configuration.
     pub codex_home: Option<PathBuf>,
+    /// Additional environment variables injected into the harness process
+    /// (e.g. `RMA_CHAT_ID`, `RMA_DATA_DIR`, `RMA_TEAM_DEPTH`), applied before
+    /// driver-owned overrides and never carrying bearer tokens.
+    pub extra_env: Vec<(String, String)>,
 }
 
 /// One MCP server a session should start, from an enabled plugin on the

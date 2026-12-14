@@ -297,6 +297,14 @@ async fn a_leaf_can_find_and_message_siblings_when_allowed() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     let daemon = start_daemon(&[]).await;
+    let set_classic = call(
+        &daemon,
+        "POST",
+        "/agents/settings",
+        Some(json!({"compact_tools": false})),
+    )
+    .await;
+    assert_eq!(set_classic.status, 200, "raw: {}", set_classic.raw);
     std::fs::write(daemon.data_dir().join("token"), &daemon.token).unwrap();
     let ws = workspace(None);
     let lead = chat(&daemon, "claude", &ws).await;
@@ -554,6 +562,30 @@ async fn a_chats_mcp_server_carries_only_the_team_tools_it_can_use() {
         (names, called)
     }
 
+    // Default compact mode: lead sees only agents_query + agents_act (2 tools instead of 7).
+    let (compact_names, compact_listing) = tools_of(&daemon, &lead, true).await;
+    assert!(
+        compact_names.contains(&"agents_query".to_string())
+            && compact_names.contains(&"agents_act".to_string()),
+        "{compact_names:?}"
+    );
+    assert!(
+        !compact_names.contains(&"agents_spawn".to_string())
+            && !compact_names.contains(&"agents_report".to_string()),
+        "{compact_names:?}"
+    );
+    assert!(compact_listing.contains("\"One\""), "{compact_listing}");
+
+    // Classic 8-tool surface when compact_tools is turned off.
+    let set_classic = call(
+        &daemon,
+        "POST",
+        "/agents/settings",
+        Some(json!({"compact_tools": false})),
+    )
+    .await;
+    assert_eq!(set_classic.status, 200, "raw: {}", set_classic.raw);
+
     let (names, listing) = tools_of(&daemon, &lead, true).await;
     for wanted in [
         "agents_harnesses",
@@ -597,6 +629,14 @@ async fn a_staged_server_lists_the_manage_tools_once_the_chat_has_a_worker() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     let daemon = start_daemon(&[]).await;
+    let set_classic = call(
+        &daemon,
+        "POST",
+        "/agents/settings",
+        Some(json!({"compact_tools": false})),
+    )
+    .await;
+    assert_eq!(set_classic.status, 200, "raw: {}", set_classic.raw);
     std::fs::write(daemon.data_dir().join("token"), &daemon.token).unwrap();
     let ws = workspace(None);
     let lead = chat(&daemon, "claude", &ws).await;
@@ -706,4 +746,184 @@ async fn a_staged_server_lists_the_manage_tools_once_the_chat_has_a_worker() {
     )
     .await;
     assert_eq!(gates.body["team"], true, "{}", gates.raw);
+}
+
+#[tokio::test]
+async fn compact_team_tools_support_idempotent_spawn_worktree_diff_clean_and_lifecycle() {
+    let daemon = start_daemon(&[]).await;
+    let repo_dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo_dir.path())
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-b", "main"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "Test"]);
+    std::fs::write(repo_dir.path().join("README.md"), "base\n").unwrap();
+    git(&["add", "README.md"]);
+    git(&["commit", "-m", "initial"]);
+
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "request_id": format!("t-wt-lead-{}", uuid::Uuid::new_v4()),
+            "harness": "claude",
+            "workspace": repo_dir.path(),
+        })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let lead = created.body["id"].as_str().unwrap().to_string();
+    until_status(&daemon, &lead, &["idle"]).await;
+
+    // 1. Spawn a worker in an isolated git worktree with an idempotent start_id.
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({
+            "action": "spawn",
+            "harness": "codex",
+            "workspace": "worktree",
+            "branch": "feat/worker-one",
+            "start_id": "idem-1",
+            "title": "Worktree worker",
+            "brief": "edit a file in your own worktree"
+        }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let info: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(info["workspace_mode"], "worktree");
+    assert_eq!(info["branch"], "feat/worker-one");
+    let worker = info["agent"].as_str().unwrap().to_string();
+    let wt_path = std::path::PathBuf::from(info["workspace"].as_str().unwrap());
+    assert!(wt_path.is_dir(), "worktree should exist at {wt_path:?}");
+    assert_ne!(wt_path, repo_dir.path());
+
+    // 2. Replaying the same start_id returns the exact same worker without spawning a duplicate.
+    let (err, replay_text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({
+            "action": "spawn",
+            "harness": "codex",
+            "workspace": "worktree",
+            "start_id": "idem-1",
+            "brief": "edit a file in your own worktree"
+        }),
+    )
+    .await;
+    assert!(!err, "{replay_text}");
+    let replay: Value = serde_json::from_str(&replay_text).unwrap();
+    assert_eq!(replay["agent"], worker);
+    assert_eq!(replay["replayed"], true);
+
+    // Wait for worker's first turn to settle, then modify a file in its worktree.
+    until_status(&daemon, &worker, &["idle"]).await;
+    std::fs::write(wt_path.join("worker_file.txt"), "hello from worktree\n").unwrap();
+
+    // 3. Inspect diff via agents_query and HTTP route.
+    let (err, diff_text) = tool(
+        &daemon,
+        &lead,
+        "agents_query",
+        json!({"action": "diff", "agent": worker, "stat": true}),
+    )
+    .await;
+    assert!(!err, "{diff_text}");
+    assert!(diff_text.contains("feat/worker-one"), "{diff_text}");
+    assert!(diff_text.contains("worker_file.txt"), "{diff_text}");
+
+    let http_diff = call(
+        &daemon,
+        "GET",
+        &format!("/sessions/{lead}/team/diff/{worker}?stat=true"),
+        None,
+    )
+    .await;
+    assert_eq!(http_diff.status, 200, "{}", http_diff.raw);
+    assert_eq!(http_diff.body["branch"], "feat/worker-one");
+
+    // 4. Clean removes the worktree directory while preserving the branch; stop + resume works.
+    let (err, stop_text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "stop", "agent": worker}),
+    )
+    .await;
+    assert!(!err, "{stop_text}");
+    until_status(&daemon, &worker, &["stopped"]).await;
+
+    let (err, clean_text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "clean", "agent": worker}),
+    )
+    .await;
+    assert!(!err, "{clean_text}");
+    assert!(!wt_path.exists(), "worktree folder should be removed");
+}
+
+#[tokio::test]
+async fn agents_query_wait_all_collects_parallel_workers() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(Some("approve"));
+    let lead = chat(&daemon, "claude", &ws).await;
+    let sent = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/prompts"),
+        Some(json!({"request_id": "t-wait-all-go", "text": "go"})),
+    )
+    .await;
+    assert_eq!(sent.status, 200, "raw: {}", sent.raw);
+    until_status(&daemon, &lead, &["waiting"]).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "slow").unwrap();
+
+    let (err, t1) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "one", "title": "Alpha"}),
+    )
+    .await;
+    assert!(!err, "{t1}");
+    let (err, t2) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "codex", "brief": "two", "title": "Beta"}),
+    )
+    .await;
+    assert!(!err, "{t2}");
+
+    let (err, answer) = tool(
+        &daemon,
+        &lead,
+        "agents_query",
+        json!({"action": "wait", "wait_mode": "all", "timeout_s": 25}),
+    )
+    .await;
+    assert!(!err, "{answer}");
+    assert!(
+        answer.contains("Alpha") && answer.contains("Beta"),
+        "{answer}"
+    );
+    assert!(answer.contains("2 report(s):"), "{answer}");
 }

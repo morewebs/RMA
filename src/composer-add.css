@@ -15,7 +15,7 @@
 .ca-add-menu .nc-footer { border-top: 0; padding-top: 7px; }
 /* A desktop action menu sits beside the composer. Reserve the sheet's
    header, icon tiles and touch spacing for phones. */
-.nc-menu.ca-add-menu:not(.is-phone) { width: 264px; padding: 5px; border-radius: 14px; background: #2d2d2d; }
+.nc-menu.ca-add-menu:not(.is-phone) { width: 264px; padding: 5px; border-radius: var(--radius-panel); background: var(--surface-raised); }
 .ca-add-menu:not(.is-phone) .nc-items { scrollbar-gutter: auto; padding-right: 0; }
 .ca-add-menu:not(.is-phone) .ca-add-heading { justify-content: flex-start; padding: 0 2px 4px; font-size: 12px; }
 .ca-add-menu:not(.is-phone) .ca-add-heading button { width: 26px; height: 26px; }

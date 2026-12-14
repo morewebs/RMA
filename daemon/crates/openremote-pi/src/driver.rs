@@ -115,6 +115,7 @@ pub struct Driver {
     stdin: tokio::process::ChildStdin,
     shared: Arc<Shared>,
     next_id: u64,
+    current_provider: Option<String>,
 }
 
 impl Driver {
@@ -135,6 +136,7 @@ impl Driver {
         };
         let args = build_args(&opts, &session_dir(&opts)?)?;
         let mut command = Command::new(program);
+        command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         command
             .args(&prefix)
             .args(&args)
@@ -182,6 +184,7 @@ impl Driver {
             stdin,
             shared: Arc::clone(&shared),
             next_id: 1,
+            current_provider: None,
         };
 
         // get_state names the conversation (cloudroom lines 126-151),
@@ -205,10 +208,23 @@ impl Driver {
                     ));
                 }
             }
-            let model = state
+            let provider = state
+                .pointer("/model/provider")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            driver.current_provider = provider.clone();
+            let model_id = state
                 .pointer("/model/id")
                 .and_then(Value::as_str)
-                .map(String::from);
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let model = match (provider.as_deref(), model_id) {
+                (Some(p), Some(id)) if !id.contains('/') => Some(format!("{p}/{id}")),
+                (_, Some(id)) => Some(id.to_string()),
+                _ => None,
+            };
             let _ = tx
                 .send(DriverEvent::Initialized {
                     session_ref: session_id,
@@ -268,14 +284,43 @@ impl Driver {
         if settings.fast.is_some() {
             return Err(DriverError::Harness("Pi Agent has no fast mode".into()));
         }
-        if let Some(model) = &settings.model {
-            self.call("set_model", json!({"model": model})).await?;
+        if let Some(model) = settings
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+        {
+            let params = self.set_model_params(model).await;
+            if let Some(provider) = params.get("provider").and_then(Value::as_str) {
+                self.current_provider = Some(provider.to_string());
+            }
+            self.call("set_model", params).await?;
         }
         if let Some(effort) = &settings.effort {
             self.call("set_thinking_level", json!({"level": effort}))
                 .await?;
         }
         Ok(())
+    }
+
+    async fn set_model_params(&mut self, model: &str) -> Value {
+        if let Some((provider, model_id)) = split_provider_model(model) {
+            return json!({"provider": provider, "modelId": model_id});
+        }
+        if self.current_provider.is_none() {
+            if let Ok(state) = self.call("get_state", json!({})).await {
+                self.current_provider = state
+                    .pointer("/model/provider")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from);
+            }
+        }
+        match self.current_provider.as_deref() {
+            Some(provider) => json!({"provider": provider, "modelId": model}),
+            None => json!({"modelId": model}),
+        }
     }
 
     /// One of pi's own commands through its rpc: pi's terminal handles its
@@ -1020,6 +1065,13 @@ async fn read_stderr(
     }
 }
 
+fn split_provider_model(model: &str) -> Option<(&str, &str)> {
+    let (provider, id) = model.split_once('/')?;
+    let provider = provider.trim();
+    let id = id.trim();
+    (!provider.is_empty() && !id.is_empty()).then_some((provider, id))
+}
+
 /// `/session`'s answer from pi's `get_session_stats`, in a line or two.
 fn session_stats(answer: &Value) -> String {
     let data = answer.get("data").unwrap_or(answer);
@@ -1048,6 +1100,21 @@ fn session_stats(answer: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn splits_qualified_provider_and_model_ids() {
+        assert_eq!(
+            split_provider_model("openai/gpt-6.1-sol"),
+            Some(("openai", "gpt-6.1-sol"))
+        );
+        assert_eq!(
+            split_provider_model("openrouter/anthropic/claude-opus-5-5"),
+            Some(("openrouter", "anthropic/claude-opus-5-5"))
+        );
+        assert_eq!(split_provider_model("gpt-6.1-sol"), None);
+        assert_eq!(split_provider_model("/gpt-6.1-sol"), None);
+        assert_eq!(split_provider_model("openai/"), None);
+    }
 
     #[test]
     fn session_stats_read_as_one_line() {

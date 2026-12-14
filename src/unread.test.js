@@ -250,12 +250,13 @@ test('ordering never consults the mark', () => {
 })
 
 test('the mark is one tint step below hover, and waiting keeps the amber dot', () => {
-  const unreadRule = css.slice(css.indexOf(".chat-row[data-unread='true']"), css.indexOf('.chat-row:hover'))
+  const hover = css.indexOf('.chat-item:hover > .chat-row')
+  const unreadRule = css.slice(css.indexOf(".chat-row[data-unread='true']"), hover)
   assert.match(unreadRule, /background: rgba\(255, 255, 255, 0\.03\)/)
   // The tint rule comes before hover, so hover and active still win.
-  assert.ok(css.indexOf(".chat-row[data-unread='true']") < css.indexOf('.chat-row:hover'))
-  // The status column is untouched: waiting is still the amber accent.
-  assert.match(css, /\.dot--waiting \{\s*\r?\n\s*background: var\(--accent\)/)
+  assert.ok(css.indexOf(".chat-row[data-unread='true']") < hover)
+  // Waiting uses the same attention color as a pending decision in chat.
+  assert.match(css, /\.dot--waiting \{\s*\r?\n\s*background: var\(--attention\)/)
   // And the list mark is a text tier, not a colour.
   assert.match(css, /\.project-head\[data-unread='true'\][\s\S]{0,120}color: var\(--text-1\)/)
 })

@@ -1,9 +1,8 @@
 .chatview {
   --cv-gutter: 28px;
   --cv-measure: 740px;
-  --cv-paper: #1d1d1d;
-  --cv-raised: #252525;
-  --cv-attention: #e7b579;
+  --cv-paper: var(--surface-rail);
+  --cv-attention: var(--attention);
   --trace-expand: 245ms;
   --trace-fold: 185ms;
   --trace-step: 190ms;
@@ -63,7 +62,7 @@
   margin-block: 18px 22px;
   padding: 9px 14px;
   border-radius: 14px;
-  background: var(--cv-raised);
+  background: var(--surface-raised);
   color: var(--text-1);
   font-size: 15px;
   line-height: 1.55;
@@ -113,7 +112,7 @@
 }
 
 .cv-ring circle {
-  fill: #c5b6ff;
+  fill: var(--accent);
   opacity: 0.55;
   r: 1.9;
 }
@@ -306,9 +305,8 @@
 
 .cv-agent .md-code {
   padding: 1px 5px;
-  border: 1px solid var(--line);
   border-radius: 5px;
-  background: rgba(0, 0, 0, 0.28);
+  background: var(--surface-hover);
   color: var(--text-1);
   font-family: 'Geist Mono', ui-monospace, Consolas, monospace;
   font-size: 12.5px;
@@ -492,12 +490,14 @@
 
 .cv-agent .md-link {
   color: var(--accent);
-  text-decoration: none;
-  border-bottom: 1px solid var(--line);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 50%, transparent);
+  text-underline-offset: 0.16em;
 }
 
 .cv-agent .md-link:hover {
-  border-bottom-color: var(--accent);
+  color: var(--text-accent);
+  text-decoration-color: currentColor;
 }
 
 /* A file or other local address the agent pointed at: it reads in place and
@@ -531,20 +531,15 @@
   position: relative;
   max-width: var(--cv-measure);
   margin: 0 auto;
-  padding: 10px 10px 5px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--cv-paper);
+  padding: 12px 10px 8px;
 }
-
-.cv-box:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 
 .cv-box textarea {
   display: block;
   width: 100%;
   min-height: 38px;
   max-height: min(180px, 26dvh);
-  padding: 1px 2px;
+  padding: 1px 4px;
   border: 0;
   outline: none;
   background: none;
@@ -556,7 +551,7 @@
 }
 
 .cv-box textarea::placeholder {
-  color: var(--text-2);
+  color: var(--text-3);
 }
 
 .cv-box textarea:disabled {
@@ -568,9 +563,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 4px;
-  padding-top: 4px;
-  border-top: 1px solid var(--line);
+  margin-top: 6px;
 }
 
 /* Counter-scaling a moving frame keeps each control on its own edge. */
@@ -585,8 +578,8 @@
   min-width: 0;
 }
 
-.cv-foot :is(.ca-attach, .nc-meta, .nc-send, .nc-compact-options, .nc-compact-app) {
-  border-radius: 5px;
+.cv-foot :is(.nc-meta:not(.ca-attach), .nc-compact-options, .nc-compact-app) {
+  border-radius: var(--radius-compact);
   cursor: pointer;
 }
 
@@ -604,9 +597,7 @@
 
 .is-mobile .cv-box {
   padding: 12px 12px 8px;
-  border-color: var(--line-control);
   border-radius: 22px;
-  background: var(--surface-rail);
 }
 
 .is-mobile .cv-box textarea {
@@ -642,14 +633,6 @@
   }
 }
 
-.cv-foot .cv-stop-button {
-  transition:
-    background 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease,
-    filter 120ms ease;
-}
-
 /* Secondary stop beside a follow-up draft keeps Send as the sole filled
    primary button anchored at the right edge. */
 .cv-foot .cv-stop-button.is-secondary {
@@ -671,18 +654,10 @@
   .cv-send-actions > .nc-send {
     animation: none;
   }
-
-  .cv-foot .cv-stop-button {
-    transition: none;
-  }
 }
 
 html[data-reduce-motion] .cv-send-actions > .nc-send {
   animation: none;
-}
-
-html[data-reduce-motion] .cv-foot .cv-stop-button {
-  transition: none;
 }
 
 .is-mobile .cv-send-actions button {

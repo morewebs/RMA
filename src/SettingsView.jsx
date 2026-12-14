@@ -31,7 +31,8 @@ import { usePlugins } from './plugins-host.jsx'
 import { EndpointManagerModal } from './EndpointManager.jsx'
 import AgentsSection from './AgentsSection.jsx'
 import DeleteChatModal from './DeleteChatModal.jsx'
-import SignInModal from './SignInModal.jsx'
+import { AppsManager } from './HarnessManagerModal.jsx'
+
 import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
 import SidebarSearchSetting from './SidebarSearchSetting.jsx'
@@ -50,12 +51,14 @@ import BrowserFilterLists from './BrowserFilterLists.jsx'
 import BrowserImport from './BrowserImport.jsx'
 import { adblockLine, listLabel, loadAdblock, setAdblock, setAdblockSite, siteOf } from './browser-adblock.js'
 import { useBack } from './use-back.js'
+import { useEscLayer } from './esc-layer.js'
 import { useConsole } from './state/console.jsx'
 import { signedIn } from './cloud.js'
 import { isMobile } from './platform.js'
+import { usePhoneLayout } from './phone-layout.js'
 import { archivedSessions } from './archive.js'
 import { harnessName } from './harness-names.js'
-import { SIGNIN_HARNESSES, pickable } from './harness-manager.js'
+import { NATIVE_SETTINGS_HARNESSES, pickable } from './harness-manager.js'
 import { loadDefaults, saveDefaults } from './defaults.js'
 import { modelDisplayName, prettyModelName } from './model-display.js'
 import { permissionModeItems, resolvePermissionWord } from './permission-modes.js'
@@ -178,7 +181,9 @@ export default function SettingsView({
   const pickerOpen = menus.anyOpen
   const [managingEndpoints, setManagingEndpoints] = useState(false)
   const [about, setAbout] = useState(false)
-  const [signInFor, setSignInFor] = useState(null)
+  const [selectedAppTarget, setSelectedAppTarget] = useState(null)
+
+
   const [prefs, setPrefs] = useState(() => loadPrefs())
   const [confirmDisconnect, setConfirmDisconnect] = useState(false)
   // Keyboard: the action waiting for its new keys, and the last move's
@@ -526,7 +531,8 @@ export default function SettingsView({
   }, [connection.state, focusTick])
 
   const [active, setActive] = useState(() => sections[0]?.id ?? 'appearance')
-  const [compact, setCompact] = useState(isMobile)
+  const phone = usePhoneLayout()
+  const [compact, setCompact] = useState(phone)
   const [categoryOpen, setCategoryOpen] = useState(false)
   const [query, setQuery] = useState('')
   const backToDirectory = () => {
@@ -543,7 +549,9 @@ export default function SettingsView({
     }
     onClose?.()
   }
-  useBack(isMobile && (categoryOpen || query !== ''), backToDirectory)
+  const inSection = categoryOpen || query !== ''
+  useBack(inSection, backToDirectory)
+  useEscLayer(phone && inSection, backToDirectory)
   const [shortcutQuery, setShortcutQuery] = useState('')
   const [flash, setFlash] = useState(null)
   // The project waiting on a "remove?" answer. Removing one keeps its chats
@@ -686,14 +694,18 @@ export default function SettingsView({
   const focusNext = useRef(null)
   const searchRef = useRef(null)
   useLayoutEffect(() => {
-    if (isMobile || !viewRef.current) return
+    if (phone) {
+      setCompact(true)
+      return
+    }
+    if (!viewRef.current) return
     const view = viewRef.current
     const measure = () => setCompact(view.clientWidth < COMPACT_WIDTH)
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(view)
     return () => observer.disconnect()
-  }, [])
+  }, [phone])
   const currentCategory = categories.find((category) => category.sections.some(({ id }) => id === active)) ?? categories[0]
   const directoryOpen = compact && !categoryOpen && !query
 
@@ -824,6 +836,9 @@ export default function SettingsView({
     setConfirmDisconnect(false)
     setStartupNote(null)
     setFlash(key)
+    if (typeof key === 'string' && key.startsWith('harness-')) {
+      setSelectedAppTarget({ id: key.slice('harness-'.length), nonce: Date.now() })
+    }
   }
 
   useEffect(() => {
@@ -877,7 +892,7 @@ export default function SettingsView({
   useEffect(() => {
     const onKey = (e) => {
       if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
-      if (capturing || pickerOpen || deleting || about || signInFor) return
+      if (capturing || pickerOpen || deleting || about) return
       const target = e.target
       if (
         target instanceof HTMLElement &&
@@ -897,13 +912,13 @@ export default function SettingsView({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [capturing, pickerOpen, deleting, about, signInFor, compact, categoryOpen])
+  }, [capturing, pickerOpen, deleting, about, compact, categoryOpen])
 
   return (
     <div ref={viewRef} className={`settings${compact ? ' settings--compact' : ''}`}>
       <aside className="stg-side" hidden={compact && categoryOpen && !query}>
         <header className="stg-side-head">
-          {isMobile && onClose && (
+          {phone && onClose && (
             <button type="button" className="stg-back" onClick={backToDirectory} aria-label={query ? 'Clear the search' : 'Close settings'}>
               <CaretLeft size={20} aria-hidden="true" />
             </button>
@@ -971,7 +986,7 @@ export default function SettingsView({
         />
       </aside>
       <div className="panel stg-panel" ref={panelRef} tabIndex={-1} role="region" aria-label="Settings content" hidden={directoryOpen}>
-        <div className="stg-content" data-browsing={categoryOpen || undefined}>
+        <div className={`stg-content${active === 'harnesses' && !query ? ' stg-content--wide' : ''}`} data-browsing={categoryOpen || undefined}>
           {!query && (
             <SettingsCategoryHeader
               compact={compact}
@@ -1066,6 +1081,17 @@ export default function SettingsView({
                         <ModelMark maker={modelMaker(defaultHarness?.id, m.id, m.resolved_model)} size={14} />
                       )}
                       footer={
+                        NATIVE_SETTINGS_HARNESSES.has(defaultHarness?.id) ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              menus.close()
+                              selectSection('harnesses', `harness-${defaultHarness.id}`)
+                            }}
+                          >
+                            Manage providers &amp; models…
+                          </button>
+                        ) :
                         defaultHarness?.custom_endpoint_supported ? (
                           <button
                             type="button"
@@ -1544,13 +1570,17 @@ export default function SettingsView({
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-harnesses">Apps</h2>
-            <p className="stg-lead">
-              {web || isMobile
-                ? "The apps RMA can drive on the selected machine. Install an app's own CLI there and it appears here."
-                : "The apps RMA can drive on this computer. Install an app's own CLI and it appears here."}
-            </p>
           </header>
           {machineControl}
+          {active === 'harnesses' && !query && (
+            <AppsManager
+              embedded
+              initialDeviceId={web ? machineId : null}
+              initialHarnessId={selectedAppTarget?.id ?? null}
+              selectionNonce={selectedAppTarget?.nonce ?? 0}
+              web={web}
+            />
+          )}
           {!web && !isMobile && nativeHistory?.sources.length > 0 && (
             <div className="pn-list pn-list--tight" data-stg="native-history">
               {nativeHistory.sources.map((source) => (
@@ -1568,27 +1598,6 @@ export default function SettingsView({
               {nativeHistory.error && <p className="pn-detail" role="alert">Couldn’t change chat history settings. Try again.</p>}
             </div>
           )}
-          <div className="pn-list pn-list--tight">
-            {harnessList.map((h) => (
-              <div className="pn-row" key={h.id} data-stg={`harness-${h.id}`}>
-                <div>
-                  <div className="pn-name">{harnessName(h.id)}</div>
-                  <div className="pn-detail">{h.available ? <span className="pv">{h.path}</span> : 'This app is not installed on this machine.'}</div>
-                </div>
-                {h.available && h.using_api_key && h.signed_in !== true ? (
-                  <span className="pn-state">Using API key</span>
-                ) : h.available && h.signed_in === false && SIGNIN_HARNESSES.has(h.id) ? (
-                  <button type="button" className="pn-btn" onClick={() => setSignInFor(h.id)}>
-                    Sign in
-                  </button>
-                ) : (
-                  <span className={`pn-btn${h.available && h.signed_in !== false ? ' on' : ''}`}>
-                    {!h.available ? 'Missing' : h.signed_in === false ? 'Not signed in' : 'Ready'}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
         </section>
 
         <section
@@ -2363,7 +2372,6 @@ export default function SettingsView({
           api={api}
         />
       )}
-      {signInFor && <SignInModal harnessId={signInFor} deviceId={web ? machineId : null} onDone={() => setSignInFor(null)} />}
       {managingEndpoints && defaultHarness && (
         <EndpointManagerModal
           harness={defaultHarness.id}

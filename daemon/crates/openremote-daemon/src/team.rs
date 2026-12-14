@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Path as AxumPath, State};
+use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -27,6 +27,8 @@ enum Group {
     Manage,
     /// A chat that has a lead.
     Report,
+    /// Consolidated lead/sibling tool (offered when spawn, manage, or sideways).
+    CompactTeam,
 }
 
 /// One tool as MCP lists it.
@@ -55,6 +57,7 @@ impl Tool {
             Group::Spawn => offer.spawn,
             Group::Manage => offer.manage || (offer.sideways && works_with_siblings(self.name)),
             Group::Report => offer.report,
+            Group::CompactTeam => offer.spawn || offer.manage || offer.sideways,
         }
     }
 }
@@ -169,14 +172,87 @@ pub const TOOLS: &[Tool] = &[
     },
 ];
 
+pub const COMPACT_TOOLS: &[Tool] = &[
+    Tool {
+        name: "agents_query",
+        description: "Inspect team harnesses, members, transcripts, worktree diffs, machines, or wait for workers.",
+        reads: true,
+        group: Group::CompactTeam,
+        schema: || {
+            object(
+                json!({
+                    "action": {"type": "string", "enum": ["harnesses", "list", "read", "wait", "diff", "machines"]},
+                    "harness": {"type": "string"},
+                    "agent": {"type": "string"},
+                    "tail": {"type": "integer"},
+                    "timeout_s": {"type": "integer"},
+                    "wait_mode": {"type": "string", "enum": ["any", "all"]},
+                    "stat": {"type": "boolean"},
+                }),
+                &["action"],
+            )
+        },
+    },
+    Tool {
+        name: "agents_act",
+        description: "Spawn a worker (shared or git worktree), message, interrupt, resume, stop, clean worktree, or report.",
+        reads: false,
+        group: Group::CompactTeam,
+        schema: || {
+            object(
+                json!({
+                    "action": {"type": "string", "enum": ["spawn", "message", "interrupt", "resume", "stop", "stop_all", "clean", "report"]},
+                    "harness": {"type": "string"},
+                    "brief": {"type": "string"},
+                    "title": {"type": "string"},
+                    "model": {"type": "string"},
+                    "effort": {"type": "string"},
+                    "workspace": {"type": "string", "enum": ["inherit", "worktree"]},
+                    "branch": {"type": "string"},
+                    "base_branch": {"type": "string"},
+                    "start_id": {"type": "string"},
+                    "machine": {"type": "string"},
+                    "agent": {"type": "string"},
+                    "text": {"type": "string"},
+                    "mode": {"type": "string", "enum": ["queue", "steer"]},
+                    "status": {"type": "string"},
+                }),
+                &["action"],
+            )
+        },
+    },
+    Tool {
+        name: "agents_report",
+        description: "Send your lead a note without ending your turn. Notes under 15s apart are refused.",
+        reads: true,
+        group: Group::Report,
+        schema: || {
+            object(
+                json!({
+                    "text": {"type": "string"},
+                    "status": {"type": "string"},
+                }),
+                &["text"],
+            )
+        },
+    },
+];
+
 /// The tools that never ask, in Claude Code's own names for an MCP tool
 /// (`mcp__<server>__<tool>`), for its allowed-tools list.
 pub fn reading_tool_names(server: &str) -> Vec<String> {
-    TOOLS
+    let mut names: Vec<String> = TOOLS
         .iter()
         .filter(|t| t.reads)
         .map(|t| format!("mcp__{server}__{}", t.name))
-        .collect()
+        .collect();
+    for tool in COMPACT_TOOLS.iter().filter(|t| t.reads) {
+        let full = format!("mcp__{server}__{}", tool.name);
+        if !names.contains(&full) {
+            names.push(full);
+        }
+    }
+    names
 }
 
 /// Whether a tool manages workers (list, read, wait, message, stop): a chat's
@@ -194,9 +270,31 @@ pub fn works_with_siblings(name: &str) -> bool {
 
 /// The tools a chat is offered, as MCP lists them.
 pub fn listing(offer: Offer) -> Vec<Value> {
-    TOOLS
+    listing_for(offer, true)
+}
+
+/// The tools a chat is offered, choosing between the consolidated compact
+/// pair (`agents_query` + `agents_act`) and the classic 8-tool surface.
+/// Leaf workers that cannot spawn receive only `agents_report` in both modes.
+pub fn listing_for(offer: Offer, compact: bool) -> Vec<Value> {
+    if !compact {
+        return TOOLS
+            .iter()
+            .filter(|t| t.offered(offer))
+            .map(Tool::listing)
+            .collect();
+    }
+    let can_team = offer.spawn || offer.manage || offer.sideways;
+    if !can_team {
+        return COMPACT_TOOLS
+            .iter()
+            .filter(|t| t.group == Group::Report && t.offered(offer))
+            .map(Tool::listing)
+            .collect();
+    }
+    COMPACT_TOOLS
         .iter()
-        .filter(|t| t.offered(offer))
+        .filter(|t| t.group == Group::CompactTeam && t.offered(offer))
         .map(Tool::listing)
         .collect()
 }
@@ -230,6 +328,99 @@ pub async fn call(
             .ok_or_else(|| format!("{name} needs \"{key}\""))
     };
     let answer: Result<String, String> = match name {
+        "agents_query" => match need("action") {
+            Ok(action) => match action.trim() {
+                "harnesses" => {
+                    let harness = text_arg(args, "harness");
+                    supervisor.team_harnesses(caller, harness.as_deref()).await
+                }
+                "list" => supervisor.team_list(caller),
+                "read" => match need("agent") {
+                    Ok(agent) => supervisor.team_read(
+                        caller,
+                        &agent,
+                        args.get("tail").and_then(Value::as_u64).map(|t| t as usize),
+                    ),
+                    Err(e) => Err(e),
+                },
+                "wait" => {
+                    let agent = text_arg(args, "agent");
+                    let wait_mode = text_arg(args, "wait_mode");
+                    supervisor
+                        .team_wait(
+                            caller,
+                            args.get("timeout_s").and_then(Value::as_u64),
+                            agent.as_deref(),
+                            wait_mode.as_deref(),
+                        )
+                        .await
+                }
+                "diff" => match need("agent") {
+                    Ok(agent) => {
+                        let stat = args.get("stat").and_then(Value::as_bool).unwrap_or(false);
+                        supervisor.team_diff(caller, &agent, stat).await
+                    }
+                    Err(e) => Err(e),
+                },
+                "machines" => supervisor.team_machines(caller),
+                other => Err(format!("unknown agents_query action \"{other}\"")),
+            },
+            Err(e) => Err(e),
+        },
+        "agents_act" => match need("action") {
+            Ok(action) => match action.trim() {
+                "spawn" => {
+                    let request = SpawnRequest {
+                        harness: text_arg(args, "harness").unwrap_or_default(),
+                        brief: text_arg(args, "brief").unwrap_or_default(),
+                        title: text_arg(args, "title"),
+                        model: text_arg(args, "model"),
+                        effort: text_arg(args, "effort"),
+                        permission: text_arg(args, "permission"),
+                        workspace: text_arg(args, "workspace"),
+                        branch: text_arg(args, "branch"),
+                        base_branch: text_arg(args, "base_branch"),
+                        start_id: text_arg(args, "start_id"),
+                        machine: text_arg(args, "machine"),
+                    };
+                    supervisor.team_spawn(caller, request).await
+                }
+                "message" => match (need("agent"), need("text")) {
+                    (Ok(agent), Ok(text)) => {
+                        let steer = text_arg(args, "mode").as_deref() == Some("steer");
+                        supervisor.team_message(caller, &agent, &text, steer).await
+                    }
+                    (Err(e), _) | (_, Err(e)) => Err(e),
+                },
+                "interrupt" => match need("agent") {
+                    Ok(agent) => supervisor.team_interrupt(caller, &agent).await,
+                    Err(e) => Err(e),
+                },
+                "resume" => match need("agent") {
+                    Ok(agent) => supervisor.team_resume(caller, &agent).await,
+                    Err(e) => Err(e),
+                },
+                "stop" => match need("agent") {
+                    Ok(agent) => supervisor.team_stop(caller, &agent).await,
+                    Err(e) => Err(e),
+                },
+                "stop_all" => supervisor.team_stop_all(caller).await,
+                "clean" => match need("agent") {
+                    Ok(agent) => supervisor.team_clean(caller, &agent).await,
+                    Err(e) => Err(e),
+                },
+                "report" => match need("text") {
+                    Ok(text) => {
+                        supervisor
+                            .team_report(caller, &text, text_arg(args, "status").as_deref())
+                            .await
+                    }
+                    Err(e) => Err(e),
+                },
+                other => Err(format!("unknown agents_act action \"{other}\"")),
+            },
+            Err(e) => Err(e),
+        },
         "agents_harnesses" => {
             let harness = text_arg(args, "harness");
             supervisor.team_harnesses(caller, harness.as_deref()).await
@@ -243,6 +434,10 @@ pub async fn call(
                 effort: text_arg(args, "effort"),
                 permission: text_arg(args, "permission"),
                 workspace: text_arg(args, "workspace"),
+                branch: text_arg(args, "branch"),
+                base_branch: text_arg(args, "base_branch"),
+                start_id: text_arg(args, "start_id"),
+                machine: text_arg(args, "machine"),
             };
             supervisor.team_spawn(caller, request).await
         }
@@ -256,8 +451,15 @@ pub async fn call(
             Err(e) => Err(e),
         },
         "agents_wait" => {
+            let agent = text_arg(args, "agent");
+            let wait_mode = text_arg(args, "wait_mode");
             supervisor
-                .team_wait(caller, args.get("timeout_s").and_then(Value::as_u64))
+                .team_wait(
+                    caller,
+                    args.get("timeout_s").and_then(Value::as_u64),
+                    agent.as_deref(),
+                    wait_mode.as_deref(),
+                )
                 .await
         }
         "agents_report" => match need("text") {
@@ -295,6 +497,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/sessions/{id}/agents/tools", get(tool_list))
         .route("/sessions/{id}/agents/call", post(call_tool))
         .route("/sessions/{id}/team/stop", post(stop_team))
+        .route("/sessions/{id}/team/diff/{worker_id}", get(diff_worker))
+        .route("/sessions/{id}/team/clean/{worker_id}", post(clean_worker))
 }
 
 fn bad(status: StatusCode, message: &str) -> Response {
@@ -323,7 +527,9 @@ async fn tool_list(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) 
     let Some(session) = SessionId::parse(&id) else {
         return bad(StatusCode::BAD_REQUEST, "bad session id");
     };
-    Json(json!({"tools": listing(app.supervisor.team_offer(&session))})).into_response()
+    let compact = app.supervisor.team_settings().compact_tools;
+    Json(json!({"tools": listing_for(app.supervisor.team_offer(&session), compact)}))
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -355,6 +561,39 @@ async fn stop_team(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) 
     Json(json!({"stopped": stopped})).into_response()
 }
 
+#[derive(Deserialize)]
+struct DiffQuery {
+    #[serde(default)]
+    stat: bool,
+}
+
+async fn diff_worker(
+    State(app): State<Arc<App>>,
+    AxumPath((id, worker_id)): AxumPath<(String, String)>,
+    Query(query): Query<DiffQuery>,
+) -> Response {
+    let (Some(lead), Some(worker)) = (SessionId::parse(&id), SessionId::parse(&worker_id)) else {
+        return bad(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    match app.supervisor.worker_diff(&lead, &worker, query.stat).await {
+        Ok(value) => Json(value).into_response(),
+        Err(err) => bad(StatusCode::CONFLICT, &err.to_string()),
+    }
+}
+
+async fn clean_worker(
+    State(app): State<Arc<App>>,
+    AxumPath((id, worker_id)): AxumPath<(String, String)>,
+) -> Response {
+    let (Some(lead), Some(worker)) = (SessionId::parse(&id), SessionId::parse(&worker_id)) else {
+        return bad(StatusCode::BAD_REQUEST, "bad session id");
+    };
+    match app.supervisor.clean_worker_worktree(&lead, &worker).await {
+        Ok(value) => Json(value).into_response(),
+        Err(err) => bad(StatusCode::CONFLICT, &err.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,7 +620,13 @@ mod tests {
     #[test]
     fn a_chat_is_offered_only_the_tools_it_can_use() {
         let names = |offer| -> Vec<String> {
-            listing(offer)
+            listing_for(offer, false)
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let compact_names = |offer| -> Vec<String> {
+            listing_for(offer, true)
                 .iter()
                 .map(|t| t["name"].as_str().unwrap().to_string())
                 .collect()
@@ -393,6 +638,14 @@ mod tests {
         });
         assert!(lead.contains(&"agents_spawn".to_string()));
         assert!(!lead.contains(&"agents_report".to_string()));
+        assert_eq!(
+            compact_names(Offer {
+                spawn: true,
+                manage: true,
+                ..Offer::default()
+            }),
+            ["agents_query", "agents_act"]
+        );
         // A worker at the bottom of a team can only report up.
         assert_eq!(
             names(Offer {
@@ -401,7 +654,15 @@ mod tests {
             }),
             ["agents_report"]
         );
+        assert_eq!(
+            compact_names(Offer {
+                report: true,
+                ..Offer::default()
+            }),
+            ["agents_report"]
+        );
         assert!(names(Offer::default()).is_empty());
+        assert!(compact_names(Offer::default()).is_empty());
         let managing: Vec<&str> = TOOLS
             .iter()
             .map(|t| t.name)

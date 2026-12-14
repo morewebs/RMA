@@ -30,6 +30,9 @@ const PROTOCOL: &str = "2025-06-18";
 /// yet listed. Sent with every request, so it stays one short line.
 const INSTRUCTIONS: &str = "Using browser_* or starting a worker can make more tools available.";
 
+/// Read-only on-demand schema lookup tool for compressed browser/team tools.
+pub const SCHEMA_TOOL: &str = "rma_tool_schema";
+
 /// The daemon's current port, in its data folder. Written by the daemon with
 /// `fsx::write_private` (owner-only, atomic) and removed on a clean shutdown, the same
 /// treatment the token beside it gets.
@@ -211,14 +214,23 @@ pub async fn run(args: &[String]) -> ExitCode {
                     bot_tools(&config, &token),
                     gate,
                 );
-                tools.extend(browser);
-                tools.extend(agents);
-                tools.extend(plugins);
-                tools.extend(bots);
                 if config.staged {
+                    tools.extend(browser);
+                    tools.extend(agents);
+                    tools.extend(plugins);
+                    tools.extend(bots);
                     open = open.with(current);
                     listed = Some(open);
                     tools = staged(tools, open);
+                } else {
+                    let (compressed_browser, compressed_any) = compact_browser_tools(browser);
+                    tools.extend(compressed_browser);
+                    tools.extend(agents);
+                    if compressed_any {
+                        tools.push(schema_tool());
+                    }
+                    tools.extend(plugins);
+                    tools.extend(bots);
                 }
                 Ok(json!({"tools": tools}))
             }
@@ -297,6 +309,69 @@ fn parse_gates(body: &Value) -> Gates {
         team: body.get("team").and_then(Value::as_bool) == Some(true),
         sideways: body.get("sideways").and_then(Value::as_bool) == Some(true),
     }
+}
+
+fn schema_tool() -> Value {
+    json!({
+        "name": SCHEMA_TOOL,
+        "description": "Inspect the full schema and parameter details of an OpenRemote browser or team tool before calling it.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Tool name, like browser_click or agents_act."}
+            },
+            "required": ["name"],
+        },
+        "annotations": {"readOnlyHint": true},
+    })
+}
+
+fn short_prefix(raw: &str, max_bytes: usize) -> String {
+    let line = raw.trim().lines().next().unwrap_or("").trim();
+    let sentence = line
+        .split_once(". ")
+        .map_or(line, |(first, _)| first)
+        .trim_end_matches('.');
+    if sentence.len() <= max_bytes {
+        return sentence.to_string();
+    }
+    let mut end = max_bytes.saturating_sub(3);
+    while end > 0 && !sentence.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", sentence[..end].trim_end())
+}
+
+/// Keep entry browser tools (`browser_tabs`, `browser_tab_open`) in full and
+/// compress the remaining 16 browser tools in unstaged mode while keeping their
+/// exact names and read/write annotations intact.
+fn compact_browser_tools(tools: Vec<Value>) -> (Vec<Value>, bool) {
+    let mut compressed_any = false;
+    let out = tools
+        .into_iter()
+        .map(|tool| {
+            let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
+            if !name.starts_with("browser_") || crate::browser::tools::ENTRY.contains(&name) {
+                return tool;
+            }
+            compressed_any = true;
+            let desc = tool
+                .get("description")
+                .and_then(Value::as_str)
+                .map(|d| short_prefix(d, 44))
+                .unwrap_or_default();
+            let mut compact = json!({
+                "name": name,
+                "description": desc,
+                "inputSchema": {"type": "object", "additionalProperties": true},
+            });
+            if let Some(annotations) = tool.get("annotations") {
+                compact["annotations"] = annotations.clone();
+            }
+            compact
+        })
+        .collect();
+    (out, compressed_any)
 }
 
 /// `read_chat` is listed from the start, never staged: a mention arrives in
@@ -464,6 +539,7 @@ async fn call(config: &Config, token: &str, params: &Value) -> Value {
         Route::Browser => return browser_call(config, token, params).await,
         Route::Agents => return agents_call(config, token, params).await,
         Route::Bots => return call_daemon(config, token, "bots", params).await,
+        Route::Schema => return lookup_tool_schema(config, token, params).await,
         Route::ReadChat => {}
         Route::Unknown => return failure(&format!("there is no tool named {name}")),
     }
@@ -499,6 +575,31 @@ async fn call(config: &Config, token: &str, params: &Value) -> Value {
     }
 }
 
+async fn lookup_tool_schema(config: &Config, token: &str, params: &Value) -> Value {
+    let Some(wanted) = params
+        .pointer("/arguments/name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return failure("rma_tool_schema needs \"name\"");
+    };
+    let (browser, agents) = tokio::join!(browser_tools(config, token), agent_tools(config, token));
+    let mut all = vec![tool(), schema_tool()];
+    all.extend(browser);
+    all.extend(agents);
+    let Some(found) = all
+        .into_iter()
+        .find(|t| t.get("name").and_then(Value::as_str) == Some(wanted))
+    else {
+        return failure(&format!(
+            "no built-in tool named {wanted} is offered to this chat"
+        ));
+    };
+    let pretty = serde_json::to_string_pretty(&found).unwrap_or_else(|_| found.to_string());
+    json!({"content": [{"type": "text", "text": pretty}]})
+}
+
 /// Where a tool call goes, by its name.
 #[derive(Debug, PartialEq, Eq)]
 enum Route {
@@ -506,6 +607,7 @@ enum Route {
     Browser,
     Agents,
     Bots,
+    Schema,
     ReadChat,
     Unknown,
 }
@@ -535,6 +637,8 @@ fn is_bot_tool(name: &str) -> bool {
 fn route(name: &str) -> Route {
     if name.contains("__") || name == crate::plugin_runtime::catalog::INFO_TOOL {
         Route::Plugin
+    } else if name == SCHEMA_TOOL {
+        Route::Schema
     } else if name.starts_with("browser_") {
         Route::Browser
     } else if name.starts_with("agents_") {
@@ -613,14 +717,40 @@ mod tests {
     fn everything() -> Vec<Value> {
         let mut tools = vec![tool()];
         tools.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
-        tools.extend(crate::team::listing(crate::supervisor::Offer {
-            spawn: true,
-            manage: true,
-            report: false,
-            sideways: false,
-        }));
+        tools.extend(crate::team::listing_for(
+            crate::supervisor::Offer {
+                spawn: true,
+                manage: true,
+                report: false,
+                sideways: false,
+            },
+            false,
+        ));
         tools.push(json!({"name": "notes__find", "inputSchema": {"type": "object"}}));
         tools
+    }
+
+    fn compact_everything() -> Vec<Value> {
+        let mut tools = vec![tool()];
+        tools.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
+        tools.extend(crate::team::listing_for(
+            crate::supervisor::Offer {
+                spawn: true,
+                manage: true,
+                report: false,
+                sideways: false,
+            },
+            true,
+        ));
+        tools
+    }
+
+    fn unstaged_compact(tools: Vec<Value>) -> Vec<Value> {
+        let (mut out, compressed) = compact_browser_tools(tools);
+        if compressed {
+            out.push(schema_tool());
+        }
+        out
     }
 
     #[test]
@@ -688,9 +818,8 @@ mod tests {
                 .len();
             (listed + if instructions { INSTRUCTIONS.len() } else { 0 }) / 4
         };
-        let mut all = everything();
-        all.pop();
-        let unstaged = cost(all.clone(), false);
+        let all = compact_everything();
+        let unstaged = cost(unstaged_compact(all.clone()), false);
         let plain = cost(staged(all.clone(), Gates::default()), true);
         let browsing = cost(
             staged(
@@ -714,21 +843,27 @@ mod tests {
         );
         let mut worker_all = vec![tool()];
         worker_all.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
-        worker_all.extend(crate::team::listing(crate::supervisor::Offer {
-            spawn: false,
-            manage: false,
-            report: true,
-            sideways: false,
-        }));
+        worker_all.extend(crate::team::listing_for(
+            crate::supervisor::Offer {
+                spawn: false,
+                manage: false,
+                report: true,
+                sideways: false,
+            },
+            true,
+        ));
         let worker = cost(staged(worker_all, Gates::default()), true);
         let mut sideways_all = vec![tool()];
         sideways_all.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
-        sideways_all.extend(crate::team::listing(crate::supervisor::Offer {
-            spawn: false,
-            manage: false,
-            report: true,
-            sideways: true,
-        }));
+        sideways_all.extend(crate::team::listing_for(
+            crate::supervisor::Offer {
+                spawn: false,
+                manage: false,
+                report: true,
+                sideways: true,
+            },
+            true,
+        ));
         let worker_sideways = cost(
             staged(
                 sideways_all,
@@ -765,12 +900,12 @@ mod tests {
             "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} lead={lead} worker={worker} worker_sideways={worker_sideways} bot_session={bot_session} compact_plugins_32={compact_plugins_32} tools={}",
             all.len()
         );
-        assert!(unstaged <= 3_000, "{unstaged}");
+        assert!(unstaged <= 1_600, "{unstaged}");
         assert!(plain <= 750, "{plain}");
         assert!(browsing <= 2_500, "{browsing}");
-        assert!(lead <= 1_300, "{lead}");
+        assert!(lead <= 800, "{lead}");
         assert!(worker <= 500, "{worker}");
-        assert!(worker_sideways <= 700, "{worker_sideways}");
+        assert!(worker_sideways <= 750, "{worker_sideways}");
         assert!(bot_session <= 1_400, "{bot_session}");
         assert!(compact_plugins_32 <= 2_000, "{compact_plugins_32}");
     }
@@ -800,20 +935,54 @@ mod tests {
             assert_eq!(route(bot_tool), Route::Bots, "{bot_tool}");
         }
         assert_eq!(route("read_chat"), Route::ReadChat);
+        assert_eq!(route(SCHEMA_TOOL), Route::Schema);
         assert_eq!(route("rm_rf"), Route::Unknown);
         // No built-in tool name carries `__`, so none is routed to plugins,
         // and each reaches its own route.
         let builtin = std::iter::once(tool()["name"].as_str().unwrap().to_string())
+            .chain(std::iter::once(SCHEMA_TOOL.to_string()))
             .chain(
                 crate::browser::tools::TOOLS
                     .iter()
                     .map(|t| t.name.to_string()),
             )
-            .chain(crate::team::TOOLS.iter().map(|t| t.name.to_string()));
+            .chain(crate::team::TOOLS.iter().map(|t| t.name.to_string()))
+            .chain(
+                crate::team::COMPACT_TOOLS
+                    .iter()
+                    .map(|t| t.name.to_string()),
+            );
         for name in builtin {
             assert!(!name.contains("__"), "{name}");
             assert_ne!(route(&name), Route::Plugin, "{name}");
             assert_ne!(route(&name), Route::Unknown, "{name}");
         }
+    }
+
+    #[test]
+    fn unstaged_browser_compression_preserves_entry_tools_and_read_annotations() {
+        let raw: Vec<Value> = crate::browser::tools::TOOLS
+            .iter()
+            .map(|t| t.listing())
+            .collect();
+        let (compact, compressed_any) = compact_browser_tools(raw.clone());
+        assert!(compressed_any);
+        assert_eq!(compact.len(), raw.len());
+        let tabs = compact
+            .iter()
+            .find(|t| t["name"] == "browser_tabs")
+            .expect("browser_tabs kept");
+        assert!(tabs["inputSchema"]["properties"]["select"].is_object());
+        let click = compact
+            .iter()
+            .find(|t| t["name"] == "browser_click")
+            .expect("browser_click kept");
+        assert_eq!(click["annotations"]["readOnlyHint"], false);
+        assert_eq!(click["inputSchema"]["additionalProperties"], true);
+        let snap = compact
+            .iter()
+            .find(|t| t["name"] == "browser_snapshot")
+            .expect("browser_snapshot kept");
+        assert_eq!(snap["annotations"]["readOnlyHint"], true);
     }
 }

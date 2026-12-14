@@ -438,6 +438,7 @@ impl PluginDriver {
             return Err(DriverError::Spawn(problem.clone()));
         }
         let mut command = Command::new(&spec.driver);
+        command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         command
             .args(&spec.args)
             .current_dir(&spec.dir)
@@ -997,6 +998,7 @@ mod tests {
             ],
             state_dir: None,
             codex_home: None,
+            extra_env: Vec::new(),
         };
         let ids = |line: &Value| -> Vec<String> {
             line["mcp_servers"]

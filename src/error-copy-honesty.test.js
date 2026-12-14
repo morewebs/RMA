@@ -33,17 +33,17 @@ test('a harness the daemon cannot sign in for says how its own sign-in works', (
   const caps = {
     harnesses: [
       { id: 'claude', available: true, signed_in: false, version: '2.1.0', path: '/usr/bin/claude' },
-      { id: 'opencode', available: true, signed_in: false, version: '2.1.2', path: '/usr/bin/oc' },
+      { id: 'agy', available: true, signed_in: false, version: '1.0.0', path: '/usr/bin/agy' },
       { id: 'codex', available: true, signed_in: true, version: '1.0.0' },
     ],
   }
   const rows = harnessRows(caps, null)
   const claude = rows.find((r) => r.id === 'claude')
-  const opencode = rows.find((r) => r.id === 'opencode')
+  const agy = rows.find((r) => r.id === 'agy')
   const codex = rows.find((r) => r.id === 'codex')
   assert.equal(claude.action, 'signin', 'the daemon relays this one')
-  assert.equal(opencode.action, 'none')
-  assert.match(opencode.detail, /signs in through its own setup/)
-  assert.equal(opencode.detailKind, 'note')
+  assert.equal(agy.action, 'none')
+  assert.match(agy.detail, /signs in through its own setup/)
+  assert.equal(agy.detailKind, 'note')
   assert.equal(codex.statusLabel, 'Ready')
 })

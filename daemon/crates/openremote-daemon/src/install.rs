@@ -83,6 +83,7 @@ const HARNESSES: &[(&str, &str)] = &[
     ("opencode", "OpenCode"),
     ("agy", "Antigravity"),
     (crate::kilo::ID, crate::kilo::NAME),
+    (crate::freehand::ID, crate::freehand::NAME),
 ];
 
 /// Each owner's documented one-liners: (id, macOS/Linux, Windows).
@@ -122,6 +123,11 @@ const OFFICIAL_COMMANDS: &[(&str, &str, &str)] = &[
         "curl -fsSL https://kilo.ai/cli/install | bash",
         "",
     ),
+    (
+        crate::freehand::ID,
+        "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh",
+        "wsl.exe -- sh -lc \"curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh\"",
+    ),
 ];
 
 /// The install for one harness on one platform. `avx2` picks the baseline
@@ -158,6 +164,14 @@ pub fn recipe_for(harness_id: &str, os: Os, arch: Arch, avx2: bool) -> Option<Re
             source: RELEASE,
             note: Some("Installs Kilo Code's official Windows release."),
             script: kilo_windows_script(release, asset),
+        });
+    }
+    if os == Os::Windows && harness_id == crate::freehand::ID {
+        return Some(Recipe {
+            command: windows.to_string(),
+            source: OFFICIAL,
+            note: Some("Installs Microsoft Freehand inside WSL2."),
+            script: windows.to_string(),
         });
     }
     let command = if os == Os::Windows { windows } else { unix };
@@ -512,7 +526,7 @@ fn shell(os: Os, script: &str) -> tokio::process::Command {
 /// and a process group alone would stop on SIGTTIN instead of failing to
 /// open the terminal.
 #[allow(unsafe_code)]
-fn detach(cmd: &mut tokio::process::Command) {
+pub(crate) fn detach(cmd: &mut tokio::process::Command) {
     #[cfg(unix)]
     unsafe {
         // SAFETY: setsid is async-signal-safe and touches no Rust state,
@@ -560,7 +574,7 @@ fn base64(bytes: &[u8]) -> String {
 /// installer says what went wrong.
 const TAIL_LINES: usize = 40;
 
-fn finish(output: std::io::Result<std::process::Output>) -> Result<String, String> {
+pub(crate) fn finish(output: std::io::Result<std::process::Output>) -> Result<String, String> {
     let output = output.map_err(|e| e.to_string())?;
     let text = tail(&format!(
         "{}{}",
@@ -622,7 +636,9 @@ fn strip_ansi(text: &str) -> String {
 mod tests {
     use super::*;
 
-    const ALL: [&str; 7] = ["claude", "codex", "grok", "pi", "opencode", "agy", "kilo"];
+    const ALL: [&str; 8] = [
+        "claude", "codex", "grok", "pi", "opencode", "agy", "kilo", "freehand",
+    ];
 
     #[test]
     fn every_harness_installs_on_every_desktop_platform() {
@@ -719,7 +735,7 @@ mod tests {
             false,
         );
         let ids: Vec<&str> = rows.iter().map(|r| r.harness_id.as_str()).collect();
-        assert_eq!(ids, ["codex", "pi", "opencode", "agy", "kilo"]);
+        assert_eq!(ids, ["codex", "pi", "opencode", "agy", "kilo", "freehand"]);
         for row in &rows {
             assert_eq!(row.needs_runtime, row.harness_id == "pi");
         }

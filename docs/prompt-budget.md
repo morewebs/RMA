@@ -42,10 +42,11 @@ is started with `--staged` for Claude Code only
   same set; a share with the home screen's composer reaches the chat it
   becomes), or the user turned on Settings > Browser > Give every chat my
   tabs and browser tools (`agent_tabs`).
-- `agents_harnesses` and `agents_spawn` when the chat can start workers;
-  the management tools once it has a worker, and `agents_report` when it
-  has a lead. If sibling messaging is enabled, a worker also gets
-  `agents_list` and `agents_message` without needing children of its own.
+- `agents_query` and `agents_act` when the chat can start or manage workers
+  (when `compact_tools` is on, the default); leaf workers that cannot spawn
+  receive only `agents_report`. When `compact_tools` is off, Claude Code stages
+  `agents_harnesses` and `agents_spawn` first and reveals the management tools
+  once a worker exists.
 - Plugin agent tools, as before.
 
 The daemon answers what is open at `GET /sessions/{id}/tools/gates` and wakes
@@ -68,6 +69,19 @@ OpenRemote does not set `ENABLE_TOOL_SEARCH`. Claude Code already loads
 tool definitions on demand on Anthropic's own API by default; setting the
 variable would only change chats on a custom endpoint, Bedrock or Vertex,
 where it can break them.
+
+**Consolidated team tools and compressed unstaged browser schemas.** Team
+orchestration defaults (`compact_tools: true`) consolidate the 8 `agents_*`
+tools into two action-routed tools: `agents_query` (read-only: `harnesses`,
+`list`, `read`, `wait`, `diff`, `machines`) and `agents_act` (mutating: `spawn`,
+`message`, `interrupt`, `resume`, `stop`, `stop_all`, `clean`, `report`), while
+leaf workers receive only `agents_report` and all harnesses also get
+`RMA_CHAT_ID` / `RMA_DATA_DIR` in their environment for zero-schema-cost
+orchestration via `rma-cli team`. When `mcp-chat` runs unstaged (Codex,
+OpenCode, ACP, plugin Apps), `browser_tabs` and `browser_tab_open` keep their
+full schemas, the remaining 16 browser tools keep their exact names and
+read/write annotations with compact stubs, and `rma_tool_schema` returns any
+full schema on demand.
 
 **Shorter definitions for every App.** The browser's 22 tools are 18:
 `browser_tabs` takes `select` or `downloads` (was `browser_tab_select`,
@@ -150,14 +164,15 @@ they grow past its bounds:
 cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocapture
 ```
 
-| Chat | Before (`cad3ff6`) | Now, Claude Code (staged) | Now, unstaged (Codex / OpenCode / ACP / plugin Apps) |
-|---|---|---|---|
-| Plain chat (never browses, no workers) | 3,725 (30 tools) | 605 | 2,683 (26 tools) |
-| Chat that browses | 3,725 | 2,205 | 2,683 |
-| Team lead (has workers, no browser) | 3,725 | 1,100 | 2,683 |
-| Worker (reports up, no browser) | - | 428 | - |
-| Worker with sibling messaging | - | 603 | - |
-| 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) |
+| Chat | Before (`cad3ff6`) | Classic staged | Compact staged (Claude Code) | Compact unstaged (Codex / OpenCode / ACP / plugin Apps) |
+|---|---|---|---|---|
+| Plain chat (never browses, no workers) | 3,725 (30 tools) | 605 | 623 | 1,413 (21 tools with `rma_tool_schema`) |
+| Chat that browses | 3,725 | 2,205 | 2,223 | 1,413 |
+| Team lead (has workers, no browser) | 3,725 | 1,100 | 623 | 1,413 |
+| Worker (reports up, no browser) | - | 428 | 366 | - |
+| Worker with sibling messaging | - | 603 | 623 | - |
+| Bot session (interactive) | - | - | 1,252 | - |
+| 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
 
 These are what the server sends. Claude Code's own default deferral on
 Anthropic's API may keep some of it out of a given request; OpenRemote does

@@ -327,53 +327,6 @@ pub async fn run_browser(
     }
 }
 
-// ---- Agent Teams ----
-
-#[derive(Subcommand, Debug, Clone)]
-pub enum TeamCommand {
-    /// Inspect agent team limits & settings (`/agents/settings`).
-    SettingsGet,
-    /// Update agent team settings from JSON.
-    SettingsSet {
-        #[arg(long)]
-        json_body: Option<String>,
-        #[arg(long)]
-        file: Option<String>,
-    },
-    /// Stop all worker chats spawned by a lead chat.
-    Stop { chat_id: String },
-}
-
-impl TeamCommand {
-    pub fn meta(&self) -> CommandMeta {
-        let access = match self {
-            Self::SettingsGet => AccessKind::Read,
-            Self::SettingsSet { .. } => AccessKind::Write,
-            Self::Stop { .. } => AccessKind::Control,
-        };
-        CommandMeta::new(Domain::Teams, access)
-    }
-}
-
-pub async fn run_team(cmd: TeamCommand, ctx: &ExecContext) -> Result<CommandOutput, ExecError> {
-    match cmd {
-        TeamCommand::SettingsGet => Ok(CommandOutput::new(ctx.client.team_settings_get().await?)),
-        TeamCommand::SettingsSet { json_body, file } => {
-            let body = load_json_input(json_body.as_deref(), file.as_deref())
-                .map_err(ExecError::Usage)?
-                .ok_or_else(|| ExecError::Usage("provide --json-body or --file".into()))?;
-            Ok(CommandOutput::new(
-                ctx.client.team_settings_set(body).await?,
-            ))
-        }
-        TeamCommand::Stop { chat_id } => {
-            let id = resolve_chat_id(&ctx.client, &chat_id).await?;
-            let val = ctx.client.stop_chat_team(&id).await?;
-            Ok(CommandOutput::new(val).with_human(format!("stopped team for {id}")))
-        }
-    }
-}
-
 // ---- Guest Pairing ----
 
 #[derive(Args, Debug, Clone)]

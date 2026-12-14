@@ -55,6 +55,7 @@ export default function TitleBar({
   canBack,
   canForward,
   onSplit,
+  workspaceLayoutOpen = false,
   onBrowser,
   browserOn = false,
 }) {
@@ -157,7 +158,7 @@ export default function TitleBar({
           this one is one click away (Ctrl+\; Ctrl+Shift+\ splits downward). */}
       <div className="tb-right">
         {onSplit && (
-          <button className="tb-toggle" data-picker="workspace-layout" onClick={onSplit} title="Workspace layout" aria-label="Workspace layout" aria-haspopup="menu">
+          <button className="tb-toggle" data-picker="workspace-layout" onClick={onSplit} title="Workspace layout" aria-label="Workspace layout" aria-haspopup="menu" aria-expanded={workspaceLayoutOpen}>
             <Layout size={18} aria-hidden="true" />
           </button>
         )}

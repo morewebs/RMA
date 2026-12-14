@@ -10,6 +10,7 @@ const NAMES = {
   opencode: 'OpenCode',
   agy: 'Antigravity',
   kilo: 'Kilo Code',
+  freehand: 'Freehand',
 }
 
 export function harnessName(id) {

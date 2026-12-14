@@ -104,6 +104,12 @@ impl Driver {
         let conversation = self.shared.conversation.lock().unwrap().clone();
         let args = build_args(&self.opts, conversation.as_deref())?;
         let mut command = Command::new(program);
+        command.envs(
+            self.opts
+                .extra_env
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str())),
+        );
         command
             .args(&args)
             .current_dir(&cwd)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-const { harnessRows, capabilityWords, appsInventoryFor, selectedApp } = await import('./harness-manager.js')
+const { harnessRows, capabilityWords, appsInventoryFor, selectedApp, selectedAppUpdate, updateCount } = await import('./harness-manager.js')
 
 const cap = (harnesses) => ({ harnesses })
 const spec = (harnessId, extra = {}) => ({
@@ -101,18 +101,30 @@ test('a signed-out harness offers sign-in only where the daemon can relay it', (
   const rows = harnessRows(
     cap([
       { id: 'codex', available: true, signed_in: false, path: '/usr/bin/codex' },
+      { id: 'pi', available: true, signed_in: false, path: '/usr/bin/pi' },
       { id: 'opencode', available: true, signed_in: false, path: '/usr/bin/opencode' },
+      { id: 'freehand', available: true, signed_in: false, path: '/usr/bin/freehand' },
+      { id: 'agy', available: true, signed_in: false, path: '/usr/bin/agy' },
     ]),
     [],
   )
   assert.equal(rows[0].statusLabel, 'Not signed in')
   assert.equal(rows[0].action, 'signin')
-  assert.equal(rows[1].statusLabel, 'Not signed in')
-  assert.equal(rows[1].action, 'none')
+  assert.equal(rows[0].chatGptSignIn, false)
+
+  for (const row of [rows[1], rows[2], rows[3]]) {
+    assert.equal(row.statusLabel, 'Not signed in')
+    assert.equal(row.action, 'signin')
+    assert.equal(row.chatGptSignIn, true)
+    assert.equal(row.nativeSettings, true)
+  }
+
+  assert.equal(rows[4].statusLabel, 'Not signed in')
+  assert.equal(rows[4].action, 'none')
 })
 
 test('every missing built-in App with a spec has an Install action', () => {
-  const ids = ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo']
+  const ids = ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo', 'freehand']
   const rows = harnessRows(
     cap(ids.map((id) => ({ id, available: false }))),
     ids.map((id) => spec(id)),
@@ -203,4 +215,78 @@ test('a problem does not take away a missing harness\'s install button', () => {
 test('an empty problem is no problem', () => {
   const [row] = harnessRows(cap([{ id: 'claude', available: false, problem: '   ' }]), [])
   assert.equal(row.detail, 'No installer for this platform.')
+})
+
+test('installed built-in rows surface version and update metadata cleanly', () => {
+  const rows = harnessRows(
+    cap([
+      {
+        id: 'codex',
+        available: true,
+        signed_in: true,
+        version: '0.167.0',
+        latest_version: '0.177.4',
+        update_available: true,
+        updating: false,
+        update_command: 'codex update',
+        path: '/usr/bin/codex',
+      },
+      {
+        id: 'claude',
+        available: true,
+        signed_in: true,
+        version: '2.1.346',
+        latest_version: '2.1.346',
+        update_available: false,
+        updating: false,
+        update_command: 'claude update',
+        path: '/usr/bin/claude',
+      },
+    ]),
+    [],
+  )
+  assert.equal(rows[0].version, '0.167.0')
+  assert.equal(rows[0].latestVersion, '0.177.4')
+  assert.equal(rows[0].updateAvailable, true)
+  assert.equal(rows[0].canUpdate, true)
+  assert.equal(rows[0].updateCommand, 'codex update')
+  assert.equal(rows[1].updateAvailable, false)
+  assert.equal(rows[1].canUpdate, true)
+  assert.equal(updateCount(rows), 1)
+})
+
+test('selectedAppUpdate reports only the selected app when outdated and tracks dismissed versions', () => {
+  const outdatedCodex = {
+    id: 'codex',
+    available: true,
+    version: '0.167.0',
+    latest_version: '0.177.4',
+    update_available: true,
+    update_command: 'codex update',
+  }
+  const currentClaude = {
+    id: 'claude',
+    available: true,
+    version: '2.1.346',
+    latest_version: '2.1.346',
+    update_available: false,
+    update_command: 'claude update',
+  }
+  assert.equal(selectedAppUpdate(currentClaude), null)
+  assert.equal(selectedAppUpdate({ ...outdatedCodex, available: false }), null)
+
+  const info = selectedAppUpdate(outdatedCodex, new Set(), 'pc-1')
+  assert.deepEqual(info, {
+    id: 'codex',
+    name: 'Codex',
+    version: '0.167.0',
+    latestVersion: '0.177.4',
+    updating: false,
+    canUpdate: true,
+    dismissKey: 'pc-1:codex:0.177.4',
+  })
+  assert.equal(selectedAppUpdate(outdatedCodex, new Set([info.dismissKey]), 'pc-1'), null)
+  // A newer release resurfaces even after an earlier version was dismissed.
+  const newer = selectedAppUpdate({ ...outdatedCodex, latest_version: '0.178.0' }, new Set([info.dismissKey]), 'pc-1')
+  assert.equal(newer.latestVersion, '0.178.0')
 })

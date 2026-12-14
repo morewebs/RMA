@@ -1,8 +1,10 @@
-import { useState } from 'react'
-import { CaretDown, CaretUp } from '@phosphor-icons/react'
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, DotsSixVertical } from '@phosphor-icons/react'
+import PickerMenu from './PickerMenu.jsx'
 import { hasTauri } from './platform.js'
-import { DEFAULT_SHORTCUTS, SHORTCUTS } from './sidebar-tools.js'
+import { DEFAULT_SHORTCUTS, SHORTCUTS, moveSidebarShortcut } from './sidebar-tools.js'
 import Toggle from './Toggle.jsx'
+import { useSidebarShortcutDrag } from './use-sidebar-shortcut-drag.js'
 
 function allRows(tools) {
   return [...tools, ...Object.keys(SHORTCUTS).filter(id => !tools.includes(id))]
@@ -11,45 +13,115 @@ function allRows(tools) {
 export default function SidebarShortcutsSetting({ tools, onChange }) {
   // Keep a switch under the pointer when it is turned off and back on.
   const [order, setOrder] = useState(() => allRows(tools))
+  const [picker, setPicker] = useState(null)
+  const [announcement, setAnnouncement] = useState('')
+  const instructions = useId()
+  const focusAfterMove = useRef(null)
+  const closePicker = useCallback(() => setPicker(null), [])
   const rows = order.filter(id => id !== 'browser' || hasTauri)
   const shown = rows.filter(id => tools.includes(id))
-  function move(id, neighbor) {
-    const next = [...order]
-    next[order.indexOf(id)] = neighbor
-    next[order.indexOf(neighbor)] = id
-    if (onChange(next.filter(tool => tools.includes(tool)))) setOrder(next)
+  const pickedIndex = picker ? shown.indexOf(picker.id) : -1
+  function commit(next, id, grip) {
+    if (next === order) return
+    const enabled = next.filter(tool => tools.includes(tool))
+    if (!onChange(enabled)) return
+    focusAfterMove.current = grip
+    setOrder(next)
+    const position = enabled.filter(tool => shown.includes(tool)).indexOf(id) + 1
+    setAnnouncement(`${SHORTCUTS[id]} moved to position ${position} of ${shown.length}.`)
   }
+  const drag = useSidebarShortcutDrag(order, shown, commit)
+  useLayoutEffect(() => {
+    focusAfterMove.current?.focus({ preventScroll: true })
+    focusAfterMove.current = null
+  }, [order])
+
+  function moveWithButton(id, target, grip) {
+    drag.cancel()
+    closePicker()
+    commit(moveSidebarShortcut(order, shown, id, target), id, grip)
+  }
+
   return (
     <section className="stg-shortcuts" aria-label="Sidebar shortcuts" data-stg="appearance-sidebar-tools">
       <div className="stg-shortcuts-head">
         <h3 className="pn-section">Sidebar shortcuts</h3>
         <button className="pn-btn" type="button" onClick={() => {
-          if (onChange(DEFAULT_SHORTCUTS)) setOrder(allRows(DEFAULT_SHORTCUTS))
+          drag.cancel()
+          closePicker()
+          if (onChange(DEFAULT_SHORTCUTS)) {
+            setOrder(allRows(DEFAULT_SHORTCUTS))
+            setAnnouncement('')
+          }
         }}>Reset to defaults</button>
       </div>
       <p className="pn-detail">Choose what appears above Projects on this device. Machines appears only in Cloud mode.</p>
-      <div className="pn-list pn-list--tight">
+      <p className="pn-detail" id={instructions}>Drag enabled shortcuts to reorder, or focus a handle and use the arrow keys.</p>
+      <div className="pn-list pn-list--tight stg-shortcut-list" {...drag.events}>
         {rows.map(id => {
           const label = SHORTCUTS[id]
           const index = shown.indexOf(id)
           const checked = index >= 0
+          const above = shown[index - 1]
+          const below = shown[index + 1]
+          const open = picker?.id === id
           return (
-            <div key={id} className="pn-row">
+            <div key={id} className="pn-row" data-shortcut={id}>
               <span className="pn-name">{label}</span>
               <div className="stg-shortcut-controls">
-                {checked && <>
-                  <button type="button" disabled={index === 0} aria-label={`Move ${label} up`}
-                    onClick={() => move(id, shown[index - 1])}><CaretUp size={14} /></button>
-                  <button type="button" disabled={index === shown.length - 1} aria-label={`Move ${label} down`}
-                    onClick={() => move(id, shown[index + 1])}><CaretDown size={14} /></button>
-                </>}
-                <Toggle label={label} checked={checked} onChange={() =>
-                  onChange(order.filter(tool => tool === id ? !checked : tools.includes(tool)))} />
+                {checked && shown.length > 1 && (
+                  <button
+                    type="button"
+                    className="stg-shortcut-grip"
+                    data-picker="reorder-shortcut"
+                    data-swipe-ignore
+                    aria-label={`Reorder ${label}`}
+                    aria-describedby={instructions}
+                    aria-keyshortcuts="ArrowUp ArrowDown"
+                    aria-haspopup="menu"
+                    aria-expanded={open}
+                    onPointerDown={(event) => { if (!picker) drag.start(event, id) }}
+                    onClick={(event) => {
+                      if (event.detail && drag.skipClick.current) return
+                      drag.cancel()
+                      setPicker(open ? null : { id, opener: event.currentTarget })
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+                      event.preventDefault()
+                      moveWithButton(id, event.key === 'ArrowUp' ? above : below, event.currentTarget)
+                    }}
+                  >
+                    <DotsSixVertical size={20} weight="bold" aria-hidden="true" />
+                  </button>
+                )}
+                <Toggle label={label} checked={checked} onChange={() => {
+                  drag.cancel()
+                  closePicker()
+                  onChange(order.filter(tool => tool === id ? !checked : tools.includes(tool)))
+                }} />
               </div>
             </div>
           )
         })}
       </div>
+      {pickedIndex >= 0 && (
+        <PickerMenu
+          label={`Reorder ${SHORTCUTS[picker.id]}`}
+          items={[
+            { id: 'up', name: 'Move up', disabled: pickedIndex === 0, icon: ArrowUp },
+            { id: 'down', name: 'Move down', disabled: pickedIndex === shown.length - 1, icon: ArrowDown },
+          ]}
+          renderIcon={({ icon: Icon }) => <Icon size={16} aria-hidden="true" />}
+          onChoose={(direction) => moveWithButton(picker.id, shown[pickedIndex + (direction === 'up' ? -1 : 1)], picker.opener)}
+          onClose={closePicker}
+          opener={picker.opener}
+          align="right"
+          hideSearch
+          presentation="actions"
+        />
+      )}
+      <span className="stg-shortcut-announcement" role="status">{announcement}</span>
     </section>
   )
 }

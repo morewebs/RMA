@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { CaretLeft, X } from '@phosphor-icons/react'
 import { isMobile } from './platform.js'
+import { usePhoneLayout } from './phone-layout.js'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import { dismissSurface, followSelection } from './surface-motion.js'
@@ -12,6 +13,7 @@ import './view-popup.css'
 // view keeps its own title; this adds the frame and a way out: the close
 // button, Esc, a click outside, or the phone's back gesture.
 export default function ViewPopup({ label, onClose, children, bare = false }) {
+  const phone = usePhoneLayout()
   useBack(true, onClose)
   const panelRef = useRef(null)
   // Esc closes this window unless a layer on top of it takes the key: a
@@ -19,20 +21,21 @@ export default function ViewPopup({ label, onClose, children, bare = false }) {
   // its own Esc and leaves the window behind it open. A view's own use of
   // Esc, a shortcut being recorded, comes first.
   useDialog(panelRef, onClose)
-  const dismiss = event => dismissSurface(event, onClose)
+  const dismiss = event => phone ? onClose() : dismissSurface(event, onClose)
   // The phone's page moves aside to reveal the drawer. A fixed dialog
   // inside that transformed page would move and clip with it too.
   const popup = (
     <div
-      className={`vp-backdrop${isMobile ? ' is-phone' : ''}`}
-      onMouseDown={(e) => {
+      className={phone ? 'vp-page' : 'vp-backdrop'}
+      data-swipe-ignore={phone || undefined}
+      onMouseDown={phone ? undefined : (e) => {
         if (e.target === e.currentTarget) dismiss(e)
       }}
     >
-      <div className="vp-window" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} onClickCapture={followSelection}>
-        {!bare && (isMobile ? (
+      <div className={phone ? 'vp-screen' : 'vp-window'} ref={panelRef} tabIndex={-1} role={phone ? 'region' : 'dialog'} aria-modal={phone ? undefined : true} aria-label={label} onClickCapture={followSelection}>
+        {!bare && (phone ? (
           <header className="vp-phone-head">
-            <button type="button" className="vp-close vp-phone-back" onClick={dismiss} title="Close" aria-label="Close">
+            <button type="button" className="vp-close vp-phone-back" onClick={dismiss} aria-label="Back">
               <CaretLeft size={20} weight="bold" aria-hidden="true" />
             </button>
             <span className="vp-phone-title">{label}</span>

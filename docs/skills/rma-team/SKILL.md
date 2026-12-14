@@ -1,0 +1,40 @@
+---
+name: rma-team
+description: Delegate tasks from any agent harness (Claude, Codex, OpenCode, Pi, Grok, Antigravity) to workers on any other harness via RMA.
+---
+
+# Cross-Harness Agent Orchestration (`rma-cli team`)
+
+When RMA spawns a session, `RMA_CHAT_ID` and `RMA_DATA_DIR` are already set in your environment. You can spawn, inspect, steer, diff, and clean workers on any installed harness with near-zero context overhead.
+
+## Lead workflow
+
+1. Discover ready harnesses and models (only when needed):
+   `rma-cli team harnesses [harness]`
+2. Spawn parallel workers in isolated git worktrees (non-blocking, returns worker ID + branch):
+   `rma-cli team spawn --harness codex --workspace worktree --start-id task-1 --brief "Implement auth tests"`
+   Use `--workspace inherit` only when workers must share the current directory. Pass `--wait 45` to run and wait in one call.
+3. Wait for workers without polling:
+   `rma-cli team wait --mode all --timeout 40` (or `--agent <id> --mode any`)
+4. Inspect diffs, transcripts, or steer active workers:
+   `rma-cli team list`
+   `rma-cli team diff <id> [--stat]`
+   `rma-cli team read <id> [--tail 5]`
+   `rma-cli team message <id> "Focus on edge cases" [--steer]`
+5. Lifecycle & cleanup:
+   `rma-cli team interrupt <id>` (pauses turn, keeps worker alive)
+   `rma-cli team resume <id>` (resumes a stopped worker)
+   `rma-cli team stop --agent <id>` / `rma-cli team stop-all`
+   `rma-cli team clean <id>` (removes a finished worker's worktree directory; keeps branch)
+
+## Worker workflow
+
+Put your final result or blocker in your final reply; RMA delivers it automatically to your lead.
+For mid-turn progress or blockers (at most once every 15s):
+`rma-cli team report "Blocked on missing fixture" --status blocked`
+
+## Guardrails
+
+- Always pass `--workspace worktree` for parallel code-editing workers.
+- Pass `--start-id <unique-key>` when retrying spawns so a network retry never starts duplicates.
+- Never inspect or message chats outside your own team tree.

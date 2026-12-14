@@ -15,7 +15,9 @@
 //   agy        Antigravity's wave - the shape path from its own favicon
 //   kilo       Kilo Code's mark - console/kilo-logo.svg from the CLI release
 //   freebuff   Freebuff's mark - two green geometric polygons
+//   freehand   Microsoft Freehand's mark - src/freehand/web/favicon.svg verbatim
 
+import { useId } from 'react'
 import { siClaudecode, siOpencode } from 'simple-icons'
 import codexUrl from './assets/codex.png'
 
@@ -147,6 +149,49 @@ export function FreebuffMark() {
   )
 }
 
+const FREEHAND_GRADIENTS = [
+  ['b0', -88, 392, 285, '#FFC42E'],
+  ['b1', 256, 195, 273, '#FF8A2A'],
+  ['b2', 626, 307, 273, '#22C3F3'],
+  ['b3', 209, 405, 273, '#3A78FF'],
+  ['b4', 411, -80, 285, '#FF8A2A'],
+  ['b5', 299, -176, 322, '#FF4A4A'],
+  ['b6', 194, 20, 285, '#FF4D8D'],
+  ['b7', 129, 600, 298, '#7A4DFF'],
+  ['b8', -1, 680, 322, '#3A78FF'],
+]
+
+const FREEHAND_PATH =
+  'M144.48 320.96Q138.94 322.57 133.89 319.79Q128.85 317.01 127.24 311.48Q125.63 305.94 128.41 300.89Q131.19 295.84 136.72 294.25Q159.71 287.53 185.64 270.45Q193.69 265.15 201.54 259.19Q202.69 239.12 203.73 215.12Q203.87 211.9 203.94 210.29Q204.02 208.67 204.15 205.64Q205.41 177 206.27 162.67Q206.36 161.16 206.53 158.1Q207.97 132.97 211.33 121.05Q217.83 97.98 233.78 85.52Q248.19 74.3 266.21 74.92Q284.55 75.54 297.68 88.19Q307.99 98.12 312.94 114.07Q323.08 146.85 302.17 186.96Q285.01 219.9 253.16 251.2Q252.34 267.19 251.62 278.19Q251.18 284.9 250.69 291.29Q261.23 287.11 272.76 283.31Q316.55 268.9 369.51 261.57Q375.21 260.79 379.8 264.26Q384.39 267.74 385.18 273.45Q385.96 279.15 382.49 283.74Q379.01 288.34 373.31 289.13Q331.28 294.93 295.25 305.5Q269.05 313.18 247.8 322.83Q245.44 344.39 242.41 360.93Q237.72 386.4 232.21 399.96Q225.47 416.56 213.48 426.29Q199.06 438.02 181.68 437.02Q169.08 436.29 160.13 428.85Q146.49 417.55 147.18 396.58Q147.71 380.35 156.11 363.72Q165.44 345.27 184.68 329.02Q190.46 324.14 196.98 319.54Q198.11 308.69 199.17 295.02Q171.29 313.13 144.48 320.96ZM255.2 207.55Q259.84 201.82 264 196.04Q282.02 170.92 287.03 149.53Q289.15 140.49 288.54 133.02Q287.83 124.41 284.23 116.74Q282.29 112.57 279.74 109.78Q273.78 103.23 269.15 107.19Q263.56 111.97 260.02 128.95Q258.63 135.62 257.91 149.5Q257.85 150.7 257.81 151.29L257.28 161.8L256.66 174.53Q256.17 184.94 255.28 205.78Q255.24 206.7 255.2 207.55ZM191.14 361.36Q182.08 371.78 178.06 383.03Q175.58 389.98 175.08 395.73Q174.75 399.54 175.44 402.8Q176.02 405.52 176.84 406.12Q177.11 405.94 177.5 405.54Q179.18 403.84 181.07 399.86Q183.65 394.4 185.78 386.6Q188.27 377.54 191.14 361.36Z'
+
+export function FreehandMark() {
+  const uid = useId()
+  return (
+    <Mark viewBox="0 0 512 512" color="#D43DD0" title="Freehand">
+      <defs>
+        {FREEHAND_GRADIENTS.map(([suffix, cx, cy, r, stop]) => (
+          <radialGradient
+            key={suffix}
+            id={`${uid}-${suffix}`}
+            gradientUnits="userSpaceOnUse"
+            cx={cx}
+            cy={cy}
+            r={r}
+          >
+            <stop offset="0" stopColor={stop} stopOpacity="1" />
+            <stop offset="1" stopColor={stop} stopOpacity="0" />
+          </radialGradient>
+        ))}
+      </defs>
+      <rect width="512" height="512" rx="115.2" fill="#D43DD0" />
+      {FREEHAND_GRADIENTS.map(([suffix]) => (
+        <rect key={suffix} width="512" height="512" rx="115.2" fill={`url(#${uid}-${suffix})`} />
+      ))}
+      <path fill="#FFFFFF" d={FREEHAND_PATH} />
+    </Mark>
+  )
+}
+
 // The registry: harness id -> its real mark, plus an optical size
 // factor. The boxes are equal; the ink is not - solid-ink marks (pi's
 // blocks, the hexapod) read bigger than airy ones (Antigravity's wave,
@@ -163,6 +208,7 @@ const MARKS = {
   agy: { M: AntigravityMark, optical: 1.08 },
   kilo: { M: KiloMark, optical: 1 },
   freebuff: { M: FreebuffMark, optical: 1.0 },
+  freehand: { M: FreehandMark, optical: 1.0 },
 }
 
 // A harness this build has no mark for - one an installed plugin provides -

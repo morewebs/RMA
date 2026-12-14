@@ -1431,6 +1431,26 @@ export function ConsoleProvider({ children }) {
     [api, refreshMachines, refreshCapabilities],
   )
 
+  const updateHarness = useCallback(
+    async (machineId, harnessId, { deviceId = null } = {}) => {
+      await api.device(deviceId).updateHarness(machineId, harnessId)
+      if (!deviceId) await Promise.all([refreshMachines(), refreshCapabilities()])
+      else await capabilitiesFor(deviceId)
+    },
+    [api, refreshMachines, refreshCapabilities, capabilitiesFor],
+  )
+
+  const checkAppUpdates = useCallback(
+    async (deviceId = null) => {
+      const reply = await api.device(deviceId).checkAppUpdates()
+      if (!stillCurrent(api)) return reply
+      if (!deviceId) await refreshCapabilities()
+      else await capabilitiesFor(deviceId)
+      return reply
+    },
+    [api, refreshCapabilities, capabilitiesFor, stillCurrent],
+  )
+
   // ---- harness sign-in ----
 
   const signIn = useCallback(
@@ -1779,6 +1799,8 @@ export function ConsoleProvider({ children }) {
       createMachine,
       removeMachine,
       installHarness,
+      updateHarness,
+      checkAppUpdates,
       signIn,
       feedSignIn,
       stopSignIn,
@@ -1880,6 +1902,8 @@ export function ConsoleProvider({ children }) {
       createMachine,
       removeMachine,
       installHarness,
+      updateHarness,
+      checkAppUpdates,
       signIn,
       feedSignIn,
       stopSignIn,

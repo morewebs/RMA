@@ -35,7 +35,7 @@ from a peer's client. That is a property of the design, not an oversight to patc
 
 ## The rows
 
-230 rows: 5 Sync, 196 Machine, 28 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
+236 rows: 5 Sync, 202 Machine, 28 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -48,14 +48,18 @@ sessions.
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (196)
+### Machine tier (201)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
 | `GET /capabilities` | Machine | learn this machine's daemon version, harnesses, platforms, and what the daemon can do | change anything |
+| `GET /app-usage` | Machine | read App account labels, plan names, remaining percentages, reset times and credit balances from this machine's Codex, Claude Code and Grok sign-ins | read credentials or raw billing responses, choose a destination, or run a model turn |
 | `GET /machines` | Machine | see the machines this daemon knows, with their synced chats | see a private chat: `for_peer` filters each machine's session list to chats that run here (`http.rs`) |
 | `GET /harnesses/{id}/models` | Machine | make this machine probe a harness for its model list (the probe starts the harness CLI briefly) | choose a model, or talk to a harness that is not installed |
 | `POST /harnesses/{id}/catalog/refresh` | Machine | refresh a plugin harness's model catalog on this machine | refresh a harness that is not installed |
+| `GET /harnesses/{id}/settings` | Machine | read an App's native configuration (providers, models, compaction, permissions) and sanitized auth metadata | read API keys, OAuth tokens, or sensitive headers (returned as redacted placeholders) |
+| `PUT /harnesses/{id}/settings` | Machine | update an App's native configuration on this machine, preserving existing redacted secrets | overwrite corrupt config files without `force_overwrite_invalid`, or read secrets back |
+| `POST /harnesses/{id}/provider-auth` | Machine | save or remove a write-only provider API key, switch credential, or sign out of ChatGPT for an App | read stored API keys or OAuth tokens back |
 | `GET /fs/dirs` | Machine | list directories anywhere the daemon's user can read, for the folder picker | read a file's contents |
 | `GET /commands` | Machine | ask a harness for its slash commands and agents, read through the harness's own backend here (the same list the console's `/` menu shows) | run one |
 | `GET /files` | Machine | enumerate file and folder names under a folder it names, or under this computer's home folder by default: paths only, ranked for a query, truncated | read file contents; the walk lists names |
@@ -72,6 +76,8 @@ sessions.
 | `GET /harnesses/{id}/accounts/{account}/signin/{run}` | Machine | poll the matching run's provider verification link, one-time code and result | read the CLI's raw diagnostics or the saved credentials |
 | `POST /harnesses/{id}/accounts/{account}/signin/{run}/stop` | Machine | stop the matching sign-in run | stop a different or newer run |
 | `POST /machines/{id}/harnesses` | Machine | install a harness CLI on this computer, running its owner's installer (and, with `with_runtime`, a Node runtime first) | install something that is not a known harness, or install one already present (409) |
+| `POST /machines/{id}/harnesses/{harness}/update` | Machine | update an installed built-in App on this computer using its owner's update command | update an uninstalled App, a plugin/custom ACP App, or an App already updating (409) |
+| `POST /harnesses/updates/check` | Machine | check upstream stable release versions for installed built-in Apps on this machine | mutate App binaries or read credentials |
 | `POST /sessions` | Machine | create a chat here: harness, folder, model, effort, model endpoint, bot, and the harness's permission word. A chat a peer creates is synced | name another device (400, a chat runs where it is created), create on a phone (409), use a folder that is not an existing absolute path (422), or create a private chat |
 | `POST /sessions/with-app-account` | Machine | create a synced chat on this machine with a ready managed account for its App. The executor stores the account ID with the chat | use another machine's account, combine a managed account with a custom endpoint, or fall back to the App's existing login |
 | `GET /projects` | Machine | list this machine's projects | - |

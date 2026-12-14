@@ -59,7 +59,7 @@ export default function MetricsView({ web = false }) {
   const onlineCount = (devices ?? []).filter((d) => d.online).length
 
   return (
-    <div className="panel">
+    <div className="panel mx-view">
       <header className="dv-head">
         <div>
           <h1 className="dv-title">Metrics</h1>

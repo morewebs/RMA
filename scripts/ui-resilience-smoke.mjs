@@ -35,6 +35,7 @@ let refuseDismissOnce = false
 let refuseQueueEditOnce = false
 let questionDraftPosts = 0
 let questionAnswerPosts = 0
+let turnStops = 0
 const server = await createServer({
   configFile: false,
   plugins: [{
@@ -52,6 +53,7 @@ const server = await createServer({
         }
         if (!req.url.startsWith('/__fixture/')) return next()
         req.url = req.url.slice('/__fixture'.length)
+        if (req.method === 'POST' && req.url === '/sessions/design-review/interrupt') turnStops++
         if (req.method === 'POST' && /\/sessions\/design-review\/(prompts|queue|steer)$/.test(req.url)) {
           questionDraftPosts += 1
         }
@@ -686,6 +688,35 @@ try {
       await wait(`document.activeElement.matches('[aria-label="Privacy mode"]')`)
       assert.equal(await evalPage("Boolean(document.querySelector('.drawer-open, .kb-palette'))"), false)
     } finally {
+      await send('Emulation.clearDeviceMetricsOverride')
+    }
+  })
+  await check('Stop reply ends the current turn in one click', async () => {
+    try {
+      for (const [width, height] of [[1200, 760], [390, 480]]) {
+        await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 760, deviceScaleFactor: 1, mobile: false })
+        await resetPreview('questions')
+        await navigate('/')
+        await until(() => evalPage(`document.querySelector('[data-chat-row="design-review"]') !== null`),
+          'sample chat ready', 30000)
+        await evalPage(`document.querySelector('[data-chat-row="design-review"]').click()`)
+        const stop = `document.querySelector('.cv-stop-button')`
+        await wait(visible('.cv-question-form'))
+        await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+        await wait(visible('.cv-stop-button'))
+        turnStops = 0
+        const point = await evalPage(`(() => {
+          const { x, y, width, height } = ${stop}.getBoundingClientRect()
+          return { x: x + width / 2, y: y + height / 2 }
+        })()`)
+        for (const type of ['mousePressed', 'mouseReleased']) {
+          await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
+        }
+        await wait(`!${stop}`, 'turn stopped')
+        assert.equal(turnStops, 1)
+      }
+    } finally {
+      await resetPreview('default')
       await send('Emulation.clearDeviceMetricsOverride')
     }
   })

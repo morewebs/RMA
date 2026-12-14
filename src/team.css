@@ -119,6 +119,33 @@
   color: var(--text-3);
 }
 
+.cv-team-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 160px;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  flex: none;
+}
+
+.cv-team-branch > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cv-team-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
 .cv-team-error {
   margin: 6px 6px 0;
   color: #f87171;
@@ -209,11 +236,61 @@
 
 /* ---- Settings > Agents ---- */
 
+#stg-agents .stg-agents-heading {
+  margin-block-start: var(--space-6);
+  color: var(--text-1);
+  font: 600 var(--type-section) var(--font-sans);
+}
+
+#stg-agents .stg-agents-heading + .pn-list {
+  margin-block-start: var(--space-2);
+}
+
+@media (forced-colors: none) {
+  .stg-agents-master .tg-switch.on {
+    --tg-track: var(--accent);
+  }
+}
+
+#stg-agents .stg-agents-choice > div:first-child {
+  flex-basis: 14ch;
+}
+
+#stg-agents .pn-row--stack > div:first-child {
+  flex: none;
+}
+
+.stg-agents-picker {
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+  gap: var(--space-2);
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.stg-agents-picker > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.stg-agents-picker > svg {
+  flex: none;
+  color: var(--text-3);
+}
+
 .stg-agents-harnesses {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
+  gap: var(--space-2);
+}
+
+.stg-agents-harnesses .pn-btn {
+  gap: var(--space-2);
+}
+
+.stg-agents-harnesses [aria-pressed='false'] > svg {
+  visibility: hidden;
 }
 
 @media (max-width: 640px) {

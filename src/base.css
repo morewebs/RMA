@@ -8,37 +8,40 @@
   sidebar's own sheet, which the web entry never renders.
 */
 @import './surface-motion.css';
+@import './phone-screen.css';
 
 :root {
   color-scheme: dark;
-  --surface-canvas: #17181b;
-  --surface-scrim: rgb(5 7 12 / 58%);
-  --surface-rail: #25262a;
-  --surface-raised: #2d2e33;
-  --surface-field: #1e1f23;
-  --surface-control: rgba(239, 237, 248, 0.07);
-  --surface-hover: rgba(239, 237, 248, 0.09);
-  --surface-pressed: rgba(239, 237, 248, 0.13);
-  --surface-selected: rgba(190, 176, 224, 0.16);
+  --surface-canvas: #191919;
+  --surface-scrim: rgb(0 0 0 / 58%);
+  --surface-rail: #202020;
+  --surface-field: #242424;
+  --surface-raised: #292929;
+  --surface-composer: #303030;
+  --surface-control: rgb(255 255 255 / 6%);
+  --surface-hover: rgb(255 255 255 / 8%);
+  --surface-pressed: rgb(255 255 255 / 19%);
+  --surface-selected: rgb(255 255 255 / 14%);
   /* Legacy names stay available to views that haven't migrated. */
   --bg-app: var(--surface-canvas);
   --bg-side: var(--surface-rail);
   --bg-hover: var(--surface-hover);
-  --bg-active: var(--surface-pressed);
+  --bg-active: var(--surface-selected);
   --line: rgba(255, 255, 255, 0.08);
   --line-control: rgba(255, 255, 255, 0.14);
-  --text-primary: #ededf0;
-  --text-secondary: #b0b1ba;
-  --text-muted: #9899a3;
+  --text-primary: #f2f2f2;
+  --text-secondary: #c9c9c9;
+  --text-muted: #adadad;
   --text-1: var(--text-primary);
   --text-2: var(--text-secondary);
   --text-3: var(--text-muted);
-  --accent: #a39bb8;
-  --focus-ring: #c8bfdb;
-  --text-accent: #d3c8ea;
-  --green: #4cb487;
-  --red: #f87171;
-  --dot-idle: #4a525c;
+  --accent: #8ebfff;
+  --focus-ring: #b3d4ff;
+  --text-accent: #b3d4ff;
+  --green: #65cf9c;
+  --red: #ff8585;
+  --attention: #f2ba65;
+  --dot-idle: #606060;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -60,6 +63,7 @@
   --rail-width: 264px;
   --rail-inset: var(--space-3);
   --workspace-reading-width: 896px;
+  --motion-feedback: 120ms;
   --motion-menu: 160ms;
   --motion-view: 180ms;
   --motion-dialog: 200ms;
@@ -138,12 +142,12 @@ button {
 
 /* Touch shells use overlay scroll gestures rather than reserved desktop scrollbar tracks. */
 .app-frame.is-mobile :is(.sb-list, .cv-scroll, .pn-view, .dv-page, .devices, .board, .automations, .bots, .op-page, .vp-body, .mm-scope-bar),
-.vp-backdrop.is-phone :is(.vp-body, .stg-body, .stg-side, .pn-view, .mm-scope-bar) {
+.vp-page :is(.vp-body, .stg-panel, .stg-side, .pn-view, .mm-scope-bar) {
   scrollbar-gutter: auto;
   scrollbar-width: none;
 }
 
 .app-frame.is-mobile :is(.sb-list, .cv-scroll, .pn-view, .dv-page, .devices, .board, .automations, .bots, .op-page, .vp-body, .mm-scope-bar)::-webkit-scrollbar,
-.vp-backdrop.is-phone :is(.vp-body, .stg-body, .stg-side, .pn-view, .mm-scope-bar)::-webkit-scrollbar {
+.vp-page :is(.vp-body, .stg-panel, .stg-side, .pn-view, .mm-scope-bar)::-webkit-scrollbar {
   display: none;
 }

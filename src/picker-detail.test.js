@@ -87,5 +87,5 @@ test('a harness whose settings are live can change its model while a chat is up'
   // the chip would stay a fact while the daemon was ready to take the change
   // on an idle chat, and any change at all during a turn.
   assert.match(chatview, /harness\?\.settings_live/)
-  assert.match(chatview, /model: true, effort: false, fast: false/)
+  assert.match(chatview, /opencode: \{ model: true, effort: true, fast: false \}/)
 })

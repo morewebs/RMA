@@ -16,6 +16,7 @@ export const FLOATING = [
   '.ab-backdrop',
   '.sb-backdrop',
   '.vp-backdrop',
+  '.vp-page',
   '.bw-region',
 ].join(',')
 

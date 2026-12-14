@@ -38,6 +38,7 @@ mod carry;
 mod composer;
 mod guards;
 mod switch_harness;
+mod usage;
 pub use composer::{AgentEntry, CommandEntry, CommandsView, McpServerName};
 use guards::*;
 pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settings};
@@ -80,7 +81,9 @@ fn backend_resolution(
         crate::registry::Backend::Pi(r) => Some(r),
         crate::registry::Backend::Opencode(r) => Some(r),
         crate::registry::Backend::Agy(r) => Some(r),
-        crate::registry::Backend::Plugin(_) | crate::registry::Backend::Acp(_) => None,
+        crate::registry::Backend::Freehand(_)
+        | crate::registry::Backend::Plugin(_)
+        | crate::registry::Backend::Acp(_) => None,
     }
 }
 
@@ -95,9 +98,13 @@ pub struct Supervisor {
     /// and feeds the human's answers through.
     signins: StdMutex<HashMap<String, Arc<crate::signin::SignInRun>>>,
     app_accounts: crate::app_accounts::AppAccounts,
+    usage_cache: AsyncMutex<Option<(std::time::Instant, serde_json::Value)>>,
+    claude_usage: AsyncMutex<Option<usage::ClaudeUsage>>,
     app_signins: StdMutex<HashMap<String, accounts::AccountLogin>>,
     pub(crate) account_mutations: StdMutex<()>,
     installing: StdMutex<HashSet<String>>,
+    updating: StdMutex<HashSet<String>>,
+    app_updates: StdMutex<crate::app_updates::AppUpdateCache>,
     /// The clock's arming memory: the minute each schedule rule last fired
     /// in, so a rule fires once per day. Shared with rule removal - a
     /// deleted rule's entry must go with it - and pruned to the current
@@ -186,6 +193,7 @@ type PluginChanged =
 struct Steered {
     ticket: Uuid,
     turn: u64,
+    already_shown: bool,
     text: String,
     origin: Option<Origin>,
     images: Vec<ImageRef>,
@@ -259,9 +267,13 @@ impl Supervisor {
             registry: StdRwLock::new(registry),
             signins: StdMutex::new(HashMap::new()),
             app_accounts: crate::app_accounts::AppAccounts::open(&data_dir),
+            usage_cache: AsyncMutex::new(None),
+            claude_usage: AsyncMutex::new(None),
             app_signins: StdMutex::new(HashMap::new()),
             account_mutations: StdMutex::new(()),
             installing: StdMutex::new(HashSet::new()),
+            updating: StdMutex::new(HashSet::new()),
+            app_updates: StdMutex::new(crate::app_updates::AppUpdateCache::default()),
             fired: StdMutex::new(HashMap::new()),
             webhooks: StdMutex::new(WebhookMemory::default()),
             stderr_ring: StdMutex::new(HashMap::new()),
@@ -359,6 +371,16 @@ impl Supervisor {
         });
     }
 
+    fn enrich_harnesses(&self, list: &mut [Harness]) {
+        let updating = lock_recovering(&self.updating).clone();
+        let cache = lock_recovering(&self.app_updates);
+        let is_windows = crate::install::this_os() == crate::install::Os::Windows;
+        for harness in list {
+            let busy = updating.contains(&harness.id);
+            cache.apply_to_harness(harness, busy, is_windows);
+        }
+    }
+
     pub fn harnesses(&self) -> Vec<Harness> {
         let mut list = self.registry.read().expect("registry lock").harnesses();
         self.with_store(|s| {
@@ -371,6 +393,7 @@ impl Supervisor {
                 }
             }
         });
+        self.enrich_harnesses(&mut list);
         list
     }
 
@@ -752,11 +775,11 @@ impl Supervisor {
         .map_err(store_error)
     }
 
-    /// The probed harnesses and whether pi's runtime is here - one read
-    /// of the registry, never held across the store lock.
+    /// The probed harnesses (enriched with update status) and whether pi's
+    /// runtime is here.
     fn inventory(&self) -> (Vec<Harness>, bool) {
-        let registry = self.registry.read().expect("registry lock");
-        (registry.harnesses(), registry.node_ready())
+        let node_ready = self.registry.read().expect("registry lock").node_ready();
+        (self.harnesses(), node_ready)
     }
 
     /// Add a machine: it lands `waiting` - it comes online when its agent
@@ -852,6 +875,143 @@ impl Supervisor {
         self.machine(machine_id)
     }
 
+    /// Query upstream release metadata for installed, non-fixture built-in Apps
+    /// and cache the latest stable versions on this machine.
+    pub async fn check_app_updates(&self, force: bool) -> (Option<i64>, Vec<Harness>) {
+        let now = crate::app_updates::checked_now_ms();
+        let target_ids: Vec<String> = {
+            let registry = self.registry.read().expect("registry lock");
+            registry
+                .harnesses()
+                .into_iter()
+                .filter(|h| {
+                    h.available
+                        && h.plugin.is_none()
+                        && crate::app_updates::is_builtin(&h.id)
+                        && !registry.is_fixture(&h.id)
+                })
+                .map(|h| h.id)
+                .collect()
+        };
+        if target_ids.is_empty() {
+            let mut cache = lock_recovering(&self.app_updates);
+            if force || cache.checked_at_ms.is_none() {
+                cache.checked_at_ms = Some(now);
+            }
+            let at = cache.checked_at_ms;
+            drop(cache);
+            return (at, self.harnesses());
+        }
+        {
+            let mut cache = lock_recovering(&self.app_updates);
+            if cache.checking || (!force && cache.is_fresh(now)) {
+                let at = cache.checked_at_ms;
+                drop(cache);
+                return (at, self.harnesses());
+            }
+            cache.checking = true;
+        }
+        struct CheckLease<'a>(&'a StdMutex<crate::app_updates::AppUpdateCache>);
+        impl Drop for CheckLease<'_> {
+            fn drop(&mut self) {
+                lock_recovering(self.0).checking = false;
+            }
+        }
+        let _lease = CheckLease(&self.app_updates);
+
+        let fetched = crate::app_updates::fetch_latest_versions(&target_ids).await;
+        let checked_at = crate::app_updates::checked_now_ms();
+        {
+            let mut cache = lock_recovering(&self.app_updates);
+            for (id, version) in fetched {
+                cache.latest.insert(id, version);
+            }
+            cache.checked_at_ms = Some(checked_at);
+        }
+        self.bump_workspace_rev();
+        (Some(checked_at), self.harnesses())
+    }
+
+    /// Update an installed built-in App via its owner's update command, then
+    /// re-probe the registry and return the updated machine view.
+    pub async fn update_harness(
+        &self,
+        machine_id: &MachineId,
+        harness_id: &str,
+    ) -> Result<MachineView, SupervisorError> {
+        let machine = self
+            .with_store(|s| s.machine(machine_id).cloned())
+            .map_err(store_error)?;
+        if !machine.this_machine {
+            return Err(SupervisorError::Conflict(format!(
+                "{} has not checked in yet",
+                machine.name
+            )));
+        }
+        if lock_recovering(&self.installing).contains(harness_id) {
+            return Err(SupervisorError::Conflict(
+                "this App is currently installing on this machine".into(),
+            ));
+        }
+        if !lock_recovering(&self.updating).insert(harness_id.to_string()) {
+            return Err(SupervisorError::Conflict(
+                "this App is already updating on this machine".into(),
+            ));
+        }
+        struct UpdateLease<'a>(&'a StdMutex<HashSet<String>>, &'a str);
+        impl Drop for UpdateLease<'_> {
+            fn drop(&mut self) {
+                lock_recovering(self.0).remove(self.1);
+            }
+        }
+        let _lease = UpdateLease(&self.updating, harness_id);
+
+        let target = {
+            let registry = self.registry.read().expect("registry lock");
+            let entry = registry
+                .harnesses()
+                .into_iter()
+                .find(|h| h.id == harness_id)
+                .ok_or_else(|| {
+                    SupervisorError::Harness(format!("harness '{harness_id}' is not known"))
+                })?;
+            if !entry.available {
+                return Err(SupervisorError::Conflict(format!(
+                    "'{harness_id}' is not installed on {}",
+                    machine.name
+                )));
+            }
+            let backend = registry.backend(harness_id).ok_or_else(|| {
+                SupervisorError::Harness(format!("'{harness_id}' is not available to the daemon"))
+            })?;
+            match backend {
+                Backend::Claude(res)
+                | Backend::Codex(res)
+                | Backend::Grok(res)
+                | Backend::Pi(res)
+                | Backend::Opencode(res)
+                | Backend::Agy(res) => crate::app_updates::UpdateTarget::Resolution(res.clone()),
+                Backend::Acp(acp) if acp.config.id == crate::kilo::ID => {
+                    crate::app_updates::UpdateTarget::Resolution(acp.resolution.clone())
+                }
+                Backend::Freehand(fh) => crate::app_updates::UpdateTarget::Freehand(fh.clone()),
+                Backend::Plugin(_) | Backend::Acp(_) => {
+                    return Err(SupervisorError::Conflict(format!(
+                        "'{harness_id}' does not support automatic updates"
+                    )));
+                }
+            }
+        };
+
+        let _output = crate::app_updates::run_update(harness_id, &target)
+            .await
+            .map_err(|failed| SupervisorError::Harness(format!("update failed: {failed}")))?;
+
+        self.swap_in_fresh_registry().await;
+        self.bump_workspace_rev();
+        self.machine(machine_id)
+    }
+
     /// Run the harness's own login command, relayed. The console streams
     /// the CLI's own words and feeds the human's answers through; when
     /// the CLI exits, the registry is re-probed so the sign-in fact comes
@@ -866,7 +1026,13 @@ impl Supervisor {
                 "'{harness_id}' signs in through its own setup - no login command to relay"
             )));
         }
-        let resolution = {
+        enum SignInKind {
+            Pi,
+            Freehand(crate::freehand::FreehandTarget),
+            Cli(openremote_harness::Resolution),
+        }
+
+        let kind = {
             let registry = self.registry.read().expect("registry lock");
             let entry = registry
                 .harnesses()
@@ -888,11 +1054,15 @@ impl Supervisor {
             let backend = registry.backend(harness_id).ok_or_else(|| {
                 SupervisorError::Harness(format!("'{harness_id}' is not available to the daemon"))
             })?;
-            backend_resolution(backend).cloned().ok_or_else(|| {
-                SupervisorError::Harness(format!(
-                    "'{harness_id}' signs in through its own setup, in a terminal"
-                ))
-            })?
+            match backend {
+                crate::registry::Backend::Pi(_) => SignInKind::Pi,
+                crate::registry::Backend::Freehand(target) => SignInKind::Freehand(target.clone()),
+                _ => SignInKind::Cli(backend_resolution(backend).cloned().ok_or_else(|| {
+                    SupervisorError::Harness(format!(
+                        "'{harness_id}' signs in through its own setup, in a terminal"
+                    ))
+                })?),
+            }
         };
         // A settled relay makes room for the fresh one: the old run's view
         // stays answerable (the console may still be showing its last
@@ -905,9 +1075,29 @@ impl Supervisor {
             }
         }
 
-        let (run, mut child) = crate::signin::spawn_login(harness_id, &resolution)
+        if matches!(kind, SignInKind::Pi) {
+            let supervisor = Arc::clone(self);
+            let run = crate::signin::spawn_pi_chatgpt_login(move || async move {
+                supervisor.swap_in_fresh_registry().await;
+            })
             .await
             .map_err(SupervisorError::Harness)?;
+            self.signins
+                .lock()
+                .expect("signin lock")
+                .insert(harness_id.to_string(), std::sync::Arc::clone(&run));
+            return Ok(run.view());
+        }
+
+        let (run, mut child) = match kind {
+            SignInKind::Freehand(target) => {
+                crate::signin::spawn_freehand_login(&target).map_err(SupervisorError::Harness)?
+            }
+            SignInKind::Cli(resolution) => crate::signin::spawn_login(harness_id, &resolution)
+                .await
+                .map_err(SupervisorError::Harness)?,
+            SignInKind::Pi => unreachable!(),
+        };
         self.signins
             .lock()
             .expect("signin lock")
@@ -978,6 +1168,26 @@ impl Supervisor {
         if let Some(run) = self.signins.lock().expect("signin lock").get(harness_id) {
             run.stop();
         }
+    }
+
+    pub fn freehand_target(&self) -> Option<crate::freehand::FreehandTarget> {
+        let registry = self.registry.read().expect("registry lock");
+        match registry.backend(crate::freehand::ID)? {
+            crate::registry::Backend::Freehand(target) => Some(target.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn opencode_resolution(&self) -> Option<openremote_harness::Resolution> {
+        let registry = self.registry.read().expect("registry lock");
+        match registry.backend("opencode")? {
+            crate::registry::Backend::Opencode(res) => Some(res.clone()),
+            _ => None,
+        }
+    }
+
+    pub async fn refresh_registry(&self) {
+        self.swap_in_fresh_registry().await;
     }
 
     /// Fresh facts after the machine changed underneath us - an install
@@ -1151,6 +1361,40 @@ impl Supervisor {
     /// is this user's alone. The driver creates what it needs inside.
     fn harness_state_dir(&self, harness: &str) -> std::path::PathBuf {
         self.with_store(|s| s.dir().join("harness-state").join(harness))
+    }
+
+    /// Session identity and daemon discovery environment injected into every
+    /// spawned harness process so `rma-cli` works seamlessly from any shell
+    /// without passing bearer tokens on argv or env.
+    fn session_env_for(&self, id: &SessionId, depth: u32) -> Vec<(String, String)> {
+        let data_dir = self.with_store(|s| s.dir().to_path_buf());
+        let mut env = vec![
+            ("RMA_CHAT_ID".to_string(), id.to_string()),
+            ("OPENREMOTE_CHAT_ID".to_string(), id.to_string()),
+            (
+                "RMA_DATA_DIR".to_string(),
+                data_dir.to_string_lossy().into_owned(),
+            ),
+            ("RMA_TEAM_DEPTH".to_string(), depth.to_string()),
+        ];
+        if let Some(controls) = self.controls.get() {
+            env.push(("RMA_DAEMON_PORT".to_string(), controls.port.to_string()));
+            if let Some(dir) = controls.exe.parent() {
+                let name = if cfg!(windows) {
+                    "rma-cli.exe"
+                } else {
+                    "rma-cli"
+                };
+                let sibling = dir.join(name);
+                if sibling.is_file() {
+                    env.push((
+                        "RMA_CLI".to_string(),
+                        sibling.to_string_lossy().into_owned(),
+                    ));
+                }
+            }
+        }
+        env
     }
 
     /// The folders of the plugins a chat in `workspace` gets that claude
@@ -1960,6 +2204,7 @@ impl Supervisor {
         }
 
         let current = self.session(&id)?;
+        let depth = current.parent.as_ref().map_or(0, |p| p.depth);
         let opts = openremote_harness::SpawnOptions {
             cwd: current.workspace.clone().unwrap_or_else(Self::home_dir),
             model: current.model.clone(),
@@ -1974,6 +2219,7 @@ impl Supervisor {
             allowed_tools: self.allowed_tools(&current.harness),
             state_dir: Some(self.harness_state_dir(&current.harness)),
             codex_home,
+            extra_env: self.session_env_for(&id, depth),
         };
         match backend.spawn(opts).await {
             Ok((driver, rx)) => {
@@ -2379,11 +2625,7 @@ impl Supervisor {
         let turn = if steering {
             self.current_turn(id)
         } else {
-            let turn_start_seq = self.with_store(|s| s.next_seq(id));
-            let turn = self.with_store(|s| s.bump_turn(id))?;
-            self.capture_pre_turn_snapshot(id, turn, turn_start_seq)
-                .await;
-            turn
+            self.begin_prompt_turn(id).await?
         };
         let message = EventPayload::MessageAdded {
             message: openremote_core::ChatMessage {
@@ -2408,7 +2650,34 @@ impl Supervisor {
             ]
         };
         self.emit_all(id, payloads)?;
+        // Native steering sends straight into the current run. Keep the
+        // user's follow-ups together until that run answers or is stopped.
+        if steering && origin.is_none() {
+            let mut process = lock_recovering(&entry.process);
+            let pending = process.pending_steers.get_or_insert_with(|| Steered {
+                ticket: Uuid::new_v4(),
+                turn,
+                already_shown: true,
+                text: String::new(),
+                origin: None,
+                images: Vec::new(),
+                delivered: None,
+            });
+            if !pending.text.is_empty() && !text.is_empty() {
+                pending.text.push_str("\n\n");
+            }
+            pending.text.push_str(text);
+            pending.images.extend_from_slice(images);
+        }
         Ok(())
+    }
+
+    async fn begin_prompt_turn(&self, id: &SessionId) -> Result<u64, SupervisorError> {
+        let turn_start_seq = self.with_store(|s| s.next_seq(id));
+        let turn = self.with_store(|s| s.bump_turn(id))?;
+        self.capture_pre_turn_snapshot(id, turn, turn_start_seq)
+            .await;
+        Ok(turn)
     }
 
     /// A harness's name as the harness spells it, for words the user reads.
@@ -2771,11 +3040,15 @@ impl Supervisor {
         let entry = self.entry(id).await?;
         // An interrupt usually means "wait, not that": the queue holds
         // until the user resumes it, instead of firing the next message.
-        {
-            let _order = entry.order.lock().await;
-            self.hold_queue(id)?;
+        let _order = entry.order.lock().await;
+        self.hold_queue(id)?;
+        if lock_recovering(&self.steer_next).contains_key(id) {
+            return Ok(());
         }
         entry.driver.lock().await.interrupt().await?;
+        if let Some(pending) = lock_recovering(&entry.process).pending_steers.take() {
+            lock_recovering(&self.steer_next).insert(*id, pending);
+        }
         Ok(())
     }
 
@@ -3192,6 +3465,7 @@ impl Supervisor {
         } else {
             self.endpoint_binding(&session.harness, session.endpoint_id.as_deref())?
         };
+        let depth = session.parent.as_ref().map_or(0, |p| p.depth);
         Ok((
             backend,
             openremote_harness::SpawnOptions {
@@ -3212,6 +3486,7 @@ impl Supervisor {
                 allowed_tools: self.allowed_tools(&session.harness),
                 state_dir: Some(self.harness_state_dir(&session.harness)),
                 codex_home,
+                extra_env: self.session_env_for(&session.id, depth),
             },
         ))
     }
@@ -3283,6 +3558,7 @@ impl Supervisor {
         *lock_recovering(&entry.process) = ProcessBinding {
             generation,
             permission: session.permission_mode,
+            pending_steers: None,
         };
         forget_live_settings(id);
         lock_recovering(&self.stderr_ring).remove(id);
@@ -3745,6 +4021,7 @@ impl Supervisor {
                     Steered {
                         ticket,
                         turn: self.current_turn(id),
+                        already_shown: false,
                         text: text.to_string(),
                         origin: origin.cloned(),
                         images: images.to_vec(),
@@ -3923,6 +4200,9 @@ impl Supervisor {
             next.remove(id)
         };
         let sent = match steered {
+            Some(pending) if pending.already_shown => {
+                self.continue_steers(id, &entry, order, pending).await
+            }
             Some(Steered {
                 text,
                 origin,
@@ -3947,6 +4227,39 @@ impl Supervisor {
         if let Err(err) = sent {
             eprintln!("session {id}: queue: {err}");
         }
+    }
+
+    // These messages are already in the transcript. Start one fresh turn
+    // without posting them a second time or touching the paused queue.
+    async fn continue_steers(
+        &self,
+        id: &SessionId,
+        entry: &SessionEntry,
+        order: tokio::sync::MutexGuard<'_, ()>,
+        pending: Steered,
+    ) -> Result<(), SupervisorError> {
+        if entry.stopping.load(AtomicOrdering::SeqCst)
+            || self.session(id)?.status != SessionStatus::Idle
+            || self.current_turn(id) != pending.turn
+        {
+            return Ok(());
+        }
+        let pictures = self.harness_images(entry, &pending.images).await?;
+        self.bind_prompt_permission(id, entry).await?;
+        let turn = self.begin_prompt_turn(id).await?;
+        self.emit_all(
+            id,
+            vec![
+                EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Working,
+                    reason: None,
+                },
+                EventPayload::TurnStarted { turn },
+            ],
+        )?;
+        drop(order);
+        self.send_prompt_text(id, entry, &pending.text, None, pictures)
+            .await
     }
 
     // ---- the pump: driver events → store events → broadcast ----
@@ -3988,6 +4301,11 @@ impl Supervisor {
                     return; // replaced at a turn boundary
                 }
                 let ended_turn = turn_ended.then(|| supervisor.current_turn(&id));
+                if turn_ended {
+                    if let Ok(entry) = supervisor.entry(&id).await {
+                        lock_recovering(&entry.process).pending_steers = None;
+                    }
+                }
                 if let DriverEvent::Initialized {
                     permission_mode, ..
                 } = &event
@@ -4249,7 +4567,17 @@ impl Supervisor {
             } => {
                 let turn = self.current_turn(id);
                 let failed = matches!(coarse, TurnOutcome::Failed);
-                let steering = lock_recovering(&self.steer_next).contains_key(id);
+                let steering = {
+                    let mut next = lock_recovering(&self.steer_next);
+                    // A natural completion can beat Stop. Never repeat a
+                    // steer that finished in the original turn.
+                    if coarse != TurnOutcome::Interrupted
+                        && next.get(id).is_some_and(|s| s.already_shown)
+                    {
+                        next.remove(id);
+                    }
+                    next.contains_key(id)
+                };
                 let mut payloads = vec![
                     EventPayload::TurnCompleted {
                         turn,

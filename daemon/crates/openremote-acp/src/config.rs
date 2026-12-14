@@ -18,7 +18,9 @@ use serde::{Deserialize, Serialize};
 pub const ACP_HARNESSES_FILE: &str = "acp-harnesses.json";
 
 /// Built-in harness ids that an ACP config entry may never claim.
-pub const RESERVED_HARNESS_IDS: &[&str] = &["claude", "codex", "grok", "pi", "opencode", "agy"];
+pub const RESERVED_HARNESS_IDS: &[&str] = &[
+    "claude", "codex", "grok", "pi", "opencode", "agy", "freehand",
+];
 
 /// Hard cap on `acp-harnesses.json` size so a corrupt file cannot exhaust memory.
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;

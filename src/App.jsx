@@ -49,7 +49,7 @@ import { archivedSessions } from './archive.js'
 import { searchSettingRows, searchViewRows, searchWorkspaceRows } from './app-search.js'
 import { useSearchWorkspace } from './use-search-workspace.js'
 import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, X } from '@phosphor-icons/react'
-import { pushBack, useBack } from './use-back.js'
+import { pushBack, replaceViewHash, useBack, usePhoneHistory } from './use-back.js'
 import { useMobileDrawer } from './use-mobile-drawer.js'
 import SplitArea from './SplitArea.jsx'
 import ViewBoundary from './ViewBoundary.jsx'
@@ -312,6 +312,7 @@ function Shell() {
   // The primary pane follows the history above; the others hold their own.
   const [layout, setLayout] = useState(loadLayout)
   const [layoutControl, setLayoutControl] = useState(null)
+  const [draftUsage, setDraftUsage] = useState(null)
   const [workspaceRoom, setWorkspaceRoom] = useState({ width: 0, height: 0 })
   const [workspaceNotice, setWorkspaceNotice] = useState(null)
   const closeLayoutControl = useCallback(() => setLayoutControl(null), [])
@@ -541,7 +542,7 @@ function Shell() {
     if (!hashWriteReady({ sessionsLoaded: sessionsAnswered, seedConsumed: bootSeed === null }))
       return
     // Keep the entry's state: on a phone it is a back step.
-    window.history.replaceState(window.history.state, '', `#${view}`)
+    replaceViewHash(`#${view}`)
     // The last view the user was on, for the startup preference's
     // restore path. Written only once onboarding is done - the tour's
     // own views are not the user's last view.
@@ -935,6 +936,7 @@ function Shell() {
   }
 
   // On a phone (portrait or landscape) the sidebar is a drawer over the page; back closes it.
+  usePhoneHistory(isMobile || narrow)
   useBack((isMobile || narrow) && sidebarOpen, () => setSidebarOpen(false))
 
   // Account's devices row crosses to Machines, which is Cloud's view -
@@ -979,7 +981,7 @@ function Shell() {
   const [popup, setPopup] = useState(null)
   const [settingsTarget, setSettingsTarget] = useState(null)
   const showPopup = useCallback((name, options) => {
-    if (isMobile) setSidebarOpen(false)
+    setSidebar((current) => (isMobile || current.narrow) && current.sidebarOpen ? { ...current, sidebarOpen: false } : current)
     if (name === 'settings') setSettingsTarget(options?.section ? { ...options } : null)
     setPopup(name)
   }, [])
@@ -1597,6 +1599,7 @@ function Shell() {
             <div className="cv-none"><LoadingIndicator label="Opening your chat" /></div>
           ) : (
             <NewChat
+              onUsageAccount={setDraftUsage}
               onOpen={openSession}
               mode={mode}
               defaultTarget={isMobile ? activeMobileMachine : null}
@@ -1670,6 +1673,7 @@ function Shell() {
     if (paneView === 'new') {
       return (
         <NewChat
+          onUsageAccount={setDraftUsage}
           onOpen={id => openPaneResult(leaf.id, id, mode)}
           mode={mode}
           focused={leaf.id === layout.focus}
@@ -1751,8 +1755,7 @@ function Shell() {
       onOpenSearch={openSearch}
       onBrowser={canBrowse ? toggleBrowser : null}
       browserOpen={browserOpen}
-      onWorkspaceLayout={openWorkspaceLayout}
-      workspaceLayoutOpen={Boolean(layoutControl)}
+      draftUsage={draftUsage}
       // The row menu's Rename opens the dialog hosted below; the overlay is
       // the name it shows until the console's own record catches up.
       onRenameChat={openRename}
@@ -1844,7 +1847,8 @@ function Shell() {
         onForward={goForward}
         canBack={workspaceReady && hIndex > 0}
         canForward={workspaceReady && hIndex < history.length - 1}
-        onSplit={workspaceReady && !teamSurface && !sidebarOpen ? openWorkspaceLayout : undefined}
+        onSplit={workspaceReady && !isMobile && !teamSurface ? openWorkspaceLayout : undefined}
+        workspaceLayoutOpen={Boolean(layoutControl)}
       />
       {manualConnect ? (
         <div className="app-body">
@@ -2048,7 +2052,7 @@ function Shell() {
             <ViewPopup
               label={{ settings: 'Settings', metrics: 'Metrics', mobile: 'Mobile' }[popup]}
               onClose={() => setPopup(null)}
-              bare={isMobile && popup === 'settings'}
+              bare={(isMobile || narrow) && popup === 'settings'}
             >
               {popup === 'settings' ? (
                 wrapMobileSettings(

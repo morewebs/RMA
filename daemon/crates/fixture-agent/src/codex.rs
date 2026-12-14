@@ -247,6 +247,10 @@ impl CodexFixture {
                 let turn = format!("turn-fixture-{}", self.turn_count);
                 self.active_turn = Some(turn.clone());
                 self.respond(id, json!({"turn": {"id": turn.clone()}}));
+                // Hold the first turn between the start response and notification.
+                if self.scenario == "early-stop" && self.turn_count == 1 {
+                    return false;
+                }
                 self.notify(
                     "turn/started",
                     json!({
@@ -259,6 +263,9 @@ impl CodexFixture {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string();
+                if self.scenario == "stop-steers" && self.turn_count == 1 {
+                    return false;
+                }
                 if self.scenario == "approve" {
                     self.ask_approval(&self.active_turn.clone().unwrap(), &prompt);
                 } else if self.scenario == "question-closed" {
@@ -306,6 +313,9 @@ impl CodexFixture {
                 self.respond(id, json!({"steered": true}));
             }
             ("turn/interrupt", Some(id)) => {
+                if self.scenario == "early-stop" {
+                    assert_eq!(params["turnId"], "turn-fixture-1");
+                }
                 self.respond(id, json!({}));
                 if let Some(turn) = self.active_turn.clone() {
                     self.finish_turn(&turn, "interrupted");

@@ -148,12 +148,6 @@
   text-align: start;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .nc-item {
-    transition: color 100ms ease-out, background-color 100ms ease-out;
-  }
-}
-
 /* the item's main row (name + trailing + check); the subline sits under */
 .nc-item-main {
   display: flex;
@@ -246,9 +240,11 @@
 }
 
 .nc-item.cursor {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--surface-hover);
   color: var(--text-1);
 }
+
+.nc-item:not(:disabled):active { background: var(--surface-pressed); }
 
 .nc-item.selected {
   color: var(--text-1);
@@ -263,11 +259,11 @@
 
 .nc-check {
   margin-left: auto;
-  color: var(--text-3);
+  color: var(--accent);
 }
 
 .nc-item.cursor .nc-check {
-  color: var(--text-2);
+  color: var(--text-accent);
 }
 
 .nc-empty {
