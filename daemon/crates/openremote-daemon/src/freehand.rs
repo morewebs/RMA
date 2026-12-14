@@ -15,6 +15,7 @@ use openremote_core::fsx::write_private;
 use openremote_harness::paths::{home_dir, under, which};
 use openremote_harness::{DriverError, ModelDescriptor, Resolution, SpawnOptions};
 use serde_json::Value;
+#[cfg(windows)]
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::mpsc;

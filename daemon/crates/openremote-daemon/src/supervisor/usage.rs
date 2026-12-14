@@ -250,9 +250,7 @@ async fn fetch_claude(
     let previous = cache
         .as_ref()
         .filter(|saved| saved.credential == credential);
-    if let Some(saved) = previous
-        && saved.retry_at > Instant::now()
-    {
+    if let Some(saved) = previous.filter(|saved| saved.retry_at > Instant::now()) {
         return Some(saved.limits.clone());
     }
     let response = client
@@ -293,8 +291,9 @@ async fn fetch_claude(
 impl Supervisor {
     pub(crate) async fn app_usage(&self) -> Value {
         let mut cache = self.usage_cache.lock().await;
-        if let Some((at, value)) = cache.as_ref()
-            && at.elapsed() < Duration::from_secs(45)
+        if let Some((_, value)) = cache
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < Duration::from_secs(45))
         {
             return value.clone();
         }
@@ -342,15 +341,13 @@ impl Supervisor {
         let probes = stream::iter(accounts)
             .map(|account| async move {
                 let mut limits = None;
-                if account.app == "grok"
-                    && let Some(backend) = self.backend("grok")
-                    && let Some(resolution) = backend_resolution(&backend)
-                {
-                    limits = grok_cli(resolution).await;
+                if account.app == "grok" {
+                    let backend = self.backend("grok");
+                    if let Some(resolution) = backend.as_ref().and_then(backend_resolution) {
+                        limits = grok_cli(resolution).await;
+                    }
                 }
-                if limits.is_none()
-                    && let Some(client) = client
-                {
+                if let Some(client) = client.filter(|_| limits.is_none()) {
                     limits = fetch(self, &account, client).await;
                 }
                 let mut value = json!(limits.unwrap_or_default());

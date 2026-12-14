@@ -559,7 +559,7 @@ async fn probe_opencode_auth_list(res: &Resolution) -> Result<Vec<AuthAccountMet
 }
 
 fn build_resolution_cmd(res: &Resolution) -> Result<Command, String> {
-    let mut cmd = match res {
+    let cmd = match res {
         Resolution::Executable(p) => Command::new(p),
         Resolution::NodeScript { node, script } => {
             let mut c = Command::new(node);
@@ -569,7 +569,11 @@ fn build_resolution_cmd(res: &Resolution) -> Result<Command, String> {
         Resolution::Unavailable => return Err("OpenCode CLI is not installed".into()),
     };
     #[cfg(windows)]
-    cmd.creation_flags(openremote_harness::creation_flags());
+    let cmd = {
+        let mut cmd = cmd;
+        cmd.creation_flags(openremote_harness::creation_flags());
+        cmd
+    };
     Ok(cmd)
 }
 
