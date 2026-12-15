@@ -68,6 +68,7 @@ import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttac
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
 import ComponentBoundary from './ComponentBoundary.jsx'
 import PluginComposerButtons from './PluginComposerButtons.jsx'
+import { allowsIntegrations } from './integration-mode.js'
 import './newchat.css'
 import './composer.css'
 import { errorCopy } from './error-copy.js'
@@ -1986,16 +1987,18 @@ export default function NewChat({
             {/* The buttons plugins add to the composer (dictation's
                 microphone, say), beside the send button; a project's plugin
                 only while its project is the one chosen. */}
-            <ComponentBoundary label="Plugin controls" fallback={null}>
-              <PluginComposerButtons
-                inputRef={inputRef}
-                setText={setText}
-                composer={composerKey}
-                workspace={workspace}
-                actions={attachInput.pluginActions}
-                disabled={busy}
-              />
-            </ComponentBoundary>
+            {allowsIntegrations(capabilities) && (
+              <ComponentBoundary label="Plugin controls" fallback={null}>
+                <PluginComposerButtons
+                  inputRef={inputRef}
+                  setText={setText}
+                  composer={composerKey}
+                  workspace={workspace}
+                  actions={attachInput.pluginActions}
+                  disabled={busy}
+                />
+              </ComponentBoundary>
+            )}
             {/* What the agent may do without asking sits by the send button:
                 the last thing to check before a message goes. */}
             {!phone && permissionPicker}

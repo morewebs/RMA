@@ -277,6 +277,24 @@ export function ConsoleProvider({ children }) {
     }
   }, [api])
 
+  const setIntegrationMode = useCallback(
+    async (level) => {
+      const updated = await api.setIntegrationMode(level)
+      setCapabilities((current) =>
+        current
+          ? {
+              ...current,
+              integration_level: updated?.integration_level ?? level,
+              chat_app_switch: updated?.chat_app_switch ?? level !== 'direct',
+            }
+          : current,
+      )
+      void refreshCapabilities()
+      return updated
+    },
+    [api, refreshCapabilities],
+  )
+
   // In the desktop shell the daemon is a sidecar: ask the shell for its
   // address once on boot before falling back to the saved connection.
   useEffect(() => {
@@ -1717,6 +1735,7 @@ export function ConsoleProvider({ children }) {
       api,
       connection,
       capabilities,
+      setIntegrationMode,
       sessions,
       machines,
       mcpServers,
@@ -1821,6 +1840,7 @@ export function ConsoleProvider({ children }) {
       api,
       connection,
       capabilities,
+      setIntegrationMode,
       sessions,
       machines,
       mcpServers,

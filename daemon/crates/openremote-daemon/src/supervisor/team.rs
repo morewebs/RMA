@@ -518,6 +518,9 @@ impl Supervisor {
     /// gets all of them; one that has workers but can start no more, or has
     /// a lead, gets only what it can use.
     pub(crate) fn team_offer(&self, id: &SessionId) -> Offer {
+        if self.integration_level().is_direct() {
+            return Offer::default();
+        }
         let settings = self.team_settings();
         if !settings.tools {
             return Offer::default();

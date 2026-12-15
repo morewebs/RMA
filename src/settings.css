@@ -779,3 +779,126 @@ html[data-density='compact'] .am-rule {
     height: 44px;
   }
 }
+
+/* Settings > Integration mode: three-level card selector (Direct, Standard, Ultra). */
+.stg-int-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.stg-int-intro {
+  margin: 0;
+  color: var(--ink-muted, var(--text-muted, #9aa0a6));
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.stg-int-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.settings--compact .stg-int-grid {
+  grid-template-columns: 1fr;
+}
+
+.stg-int-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+  text-align: left;
+  border-radius: 10px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+  background: var(--surface-2, rgba(255, 255, 255, 0.03));
+  color: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.stg-int-card:hover:not(:disabled) {
+  border-color: var(--line-strong, rgba(255, 255, 255, 0.22));
+  background: var(--surface-3, rgba(255, 255, 255, 0.05));
+}
+
+.stg-int-card.is-selected {
+  border-color: var(--accent, #6ea8fe);
+  background: var(--accent-soft, rgba(110, 168, 254, 0.1));
+}
+
+.stg-int-card.is-ultra.is-selected {
+  border-color: var(--warn, #e5a93c);
+  background: rgba(229, 169, 60, 0.1);
+}
+
+.stg-int-card:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.stg-int-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.stg-int-card-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.stg-int-badge,
+.stg-int-status {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink-muted, var(--text-muted, #9aa0a6));
+}
+
+.stg-int-status {
+  margin-left: auto;
+}
+
+.stg-int-tagline {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.stg-int-summary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-muted, var(--text-muted, #9aa0a6));
+}
+
+.stg-int-list {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-muted, var(--text-muted, #9aa0a6));
+}
+
+.stg-int-error {
+  color: var(--danger, #f87171);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stg-int-card {
+    transition: none;
+  }
+}
+
+html[data-reduce-motion] .stg-int-card {
+  transition: none;
+}

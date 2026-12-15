@@ -170,6 +170,9 @@ impl Supervisor {
         harness: &str,
         workspace: Option<&std::path::Path>,
     ) -> Vec<openremote_harness::McpServer> {
+        if self.integration_level().is_direct() {
+            return Vec::new();
+        }
         let mut servers = self.mcp_servers(workspace);
         if let Some(controls) = self.controls.get() {
             let data_dir = self.with_store(|s| s.dir().to_path_buf());
@@ -198,6 +201,9 @@ impl Supervisor {
     /// team, mention, and plugin-schema inspection tools, named as its MCP
     /// server's tools.
     pub(super) fn allowed_tools(&self, harness: &str) -> Vec<String> {
+        if self.integration_level().is_direct() {
+            return Vec::new();
+        }
         if self.controls.get().is_some() {
             let mut names = crate::browser::tools::reading_tool_names("openremote");
             names.extend(crate::team::reading_tool_names("openremote"));
@@ -238,20 +244,27 @@ impl Supervisor {
                 "'{harness}' is not installed on this machine"
             )));
         };
-        let settings_servers: Vec<String> = self
-            .mcp_servers(workspace.as_deref())
-            .into_iter()
-            .map(|s| s.id)
-            .collect();
+        let direct = self.integration_level().is_direct();
+        let settings_servers: Vec<String> = if direct {
+            Vec::new()
+        } else {
+            self.mcp_servers(workspace.as_deref())
+                .into_iter()
+                .map(|s| s.id)
+                .collect()
+        };
         let cwd = workspace.unwrap_or_else(Self::home_dir);
         self.command_watch().note_workspace(&cwd);
         let (plugins, data_dir) = self.with_store(|s| {
-            let plugins: Vec<openremote_core::InstalledPlugin> = s
-                .installed_plugins()
-                .into_iter()
-                .filter(|p| p.enabled)
-                .cloned()
-                .collect();
+            let plugins: Vec<openremote_core::InstalledPlugin> = if direct {
+                Vec::new()
+            } else {
+                s.installed_plugins()
+                    .into_iter()
+                    .filter(|p| p.enabled)
+                    .cloned()
+                    .collect()
+            };
             (plugins, s.dir().to_path_buf())
         });
         // Each enabled plugin: its id, its folder, the name its commands carry.

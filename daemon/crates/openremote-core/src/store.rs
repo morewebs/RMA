@@ -41,9 +41,9 @@ use crate::events::{Event, EventPayload};
 use crate::ids::{DecisionId, DeviceId, MachineId, ProjectId, RuleId, SessionId};
 use crate::model::{
     AutomationRule, AutomationRun, AutomationRunStatus, Decision, DecisionState,
-    GlobalPluginRecord, InstalledPlugin, Machine, MachineStatus, MarketplaceRecord, McpServerEntry,
-    MessageRole, ModelEndpoint, Project, Receipt, ReceiptStatus, Session, SessionStatus,
-    TurnOutcome, TurnSnapshot,
+    GlobalPluginRecord, InstalledPlugin, IntegrationLevel, Machine, MachineStatus,
+    MarketplaceRecord, McpServerEntry, MessageRole, ModelEndpoint, Project, Receipt, ReceiptStatus,
+    Session, SessionStatus, TurnOutcome, TurnSnapshot,
 };
 
 pub const RULE_ALREADY_RUNNING: &str = "this rule already has a run in progress";
@@ -116,6 +116,8 @@ struct State {
     schema_version: u32,
     #[serde(default)]
     trust_policy: TrustPolicy,
+    #[serde(default)]
+    integration_level: IntegrationLevel,
     sessions: BTreeMap<SessionId, Session>,
     decisions: BTreeMap<DecisionId, Decision>,
     receipts: BTreeMap<String, Receipt>,
@@ -304,6 +306,21 @@ impl Store {
     pub fn set_trust_policy(&mut self, policy: TrustPolicy) -> Result<(), StoreError> {
         self.state.trust_policy = policy;
         self.persist()
+    }
+
+    /// Current RMA integration mode on this computer.
+    pub fn integration_level(&self) -> IntegrationLevel {
+        self.state.integration_level
+    }
+
+    /// Update and persist this computer's RMA integration mode.
+    pub fn set_integration_level(
+        &mut self,
+        level: IntegrationLevel,
+    ) -> Result<IntegrationLevel, StoreError> {
+        self.state.integration_level = level;
+        self.persist()?;
+        Ok(level)
     }
 
     /// Write an atomic owner-only backup copy (`state.json.bak`) beside `state.json`.

@@ -375,6 +375,14 @@ export class DaemonApi {
     return this.call('GET', '/capabilities')
   }
 
+  integrationMode() {
+    return this.call('GET', '/integration-mode')
+  }
+
+  setIntegrationMode(integration_level) {
+    return this.call('PUT', '/integration-mode', { integration_level })
+  }
+
   nativeChats(params = {}, { signal } = {}) {
     const search = new URLSearchParams(Object.entries(params).filter(([, value]) => value != null))
     return this.call('GET', '/native-chats?' + search, undefined, { signal })

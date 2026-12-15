@@ -234,6 +234,9 @@ async fn chat_tools(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>)
         Ok(c) => c,
         Err(r) => return *r,
     };
+    if app.supervisor.integration_level().is_direct() {
+        return Json(json!({"tools": []})).into_response();
+    }
     // Only the plugins this chat gets: a project's own ride its chats alone.
     Json(json!({"tools": app.plugin_runtime.tool_listing(chat.workspace.as_deref())}))
         .into_response()
@@ -256,6 +259,13 @@ async fn call_tool(
         Ok(c) => c,
         Err(r) => return *r,
     };
+    if app.supervisor.integration_level().is_direct() {
+        return Json(json!({
+            "content": [{"type": "text", "text": "Plugin tools are disabled in Direct mode."}],
+            "isError": true
+        }))
+        .into_response();
+    }
     let arguments = if body.arguments.is_null() {
         json!({})
     } else {

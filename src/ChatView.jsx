@@ -80,6 +80,7 @@ import { isTeamTool, teamTool } from './team.js'
 import { requestBeside } from './team-placement.js'
 import TeamBar from './TeamBar.jsx'
 import PluginComposerButtons from './PluginComposerButtons.jsx'
+import { allowsIntegrations } from './integration-mode.js'
 import TurnRevertModal from './TurnRevertModal.jsx'
 import SideChatDrawer from './SideChatDrawer.jsx'
 import ApprovalCard, { ConversationAllowancesBar } from './ApprovalCard.jsx'
@@ -2351,16 +2352,18 @@ export default function ChatView({
               {/* The buttons plugins add to the composer (dictation's
                   microphone, say), dimmed while the chat can't take text. A
                   project's plugin shows only in its project's chats. */}
-              <ComponentBoundary label="Plugin controls" fallback={null}>
-              <PluginComposerButtons
-                inputRef={inputRef}
-                setText={setText}
-                composer={chat.id}
-                workspace={chat.workspace ?? null}
-                actions={attachInput.pluginActions}
-                disabled={!canCompose || !reachable}
-              />
-              </ComponentBoundary>
+              {allowsIntegrations(appsOnExecutor) && (
+                <ComponentBoundary label="Plugin controls" fallback={null}>
+                  <PluginComposerButtons
+                    inputRef={inputRef}
+                    setText={setText}
+                    composer={chat.id}
+                    workspace={chat.workspace ?? null}
+                    actions={attachInput.pluginActions}
+                    disabled={!canCompose || !reachable}
+                  />
+                </ComponentBoundary>
+              )}
               {permissionItems.length > 0 && (
                 <button
                   type="button"

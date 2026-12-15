@@ -176,3 +176,79 @@ async fn unavailable_choices_and_running_turns_cannot_change_the_binding() {
         "switching did not send the queue"
     );
 }
+
+#[tokio::test]
+async fn direct_integration_mode_blocks_app_switch_and_allows_choosing_on_start() {
+    let daemon = start_daemon(&[]).await;
+    let folder = workspace(None);
+
+    let caps_default = call(&daemon, "GET", "/capabilities", None).await;
+    assert_eq!(caps_default.status, 200, "{}", caps_default.raw);
+    assert_eq!(caps_default.body["integration_level"], "standard");
+    assert_eq!(caps_default.body["chat_app_switch"], true);
+
+    let set_direct = call(
+        &daemon,
+        "PUT",
+        "/integration-mode",
+        Some(json!({"integration_level": "direct"})),
+    )
+    .await;
+    assert_eq!(set_direct.status, 200, "{}", set_direct.raw);
+    assert_eq!(set_direct.body["integration_level"], "direct");
+    assert_eq!(set_direct.body["chat_app_switch"], false);
+
+    let caps_direct = call(&daemon, "GET", "/capabilities", None).await;
+    assert_eq!(caps_direct.body["integration_level"], "direct");
+    assert_eq!(caps_direct.body["chat_app_switch"], false);
+
+    // Users can still choose which App starts a new chat in Direct mode.
+    let started_opencode = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "request_id": "direct-start-opencode",
+            "harness": "opencode",
+            "workspace": folder.path().to_string_lossy()
+        })),
+    )
+    .await;
+    assert_eq!(started_opencode.status, 201, "{}", started_opencode.raw);
+    assert_eq!(started_opencode.body["harness"], "opencode");
+    let direct_chat = started_opencode.body["id"].as_str().unwrap().to_string();
+
+    // Mid-chat switching is rejected while in Direct mode.
+    let blocked = switch(
+        &daemon,
+        &direct_chat,
+        "switch-blocked",
+        "opencode",
+        "claude",
+    )
+    .await;
+    assert_eq!(blocked.status, 409, "{}", blocked.raw);
+
+    // Switching to Ultra re-enables in-chat App switching.
+    let set_ultra = call(
+        &daemon,
+        "PUT",
+        "/integration-mode",
+        Some(json!({"integration_level": "ultra"})),
+    )
+    .await;
+    assert_eq!(set_ultra.status, 200, "{}", set_ultra.raw);
+    assert_eq!(set_ultra.body["integration_level"], "ultra");
+    assert_eq!(set_ultra.body["chat_app_switch"], true);
+
+    let allowed = switch(
+        &daemon,
+        &direct_chat,
+        "switch-allowed",
+        "opencode",
+        "claude",
+    )
+    .await;
+    assert_eq!(allowed.status, 200, "{}", allowed.raw);
+    assert_eq!(allowed.body["result"]["harness"], "claude");
+}

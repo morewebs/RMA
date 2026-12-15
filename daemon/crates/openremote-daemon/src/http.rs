@@ -541,6 +541,10 @@ fn synced_here(app: &App, uri_path: &str, matched: &str) -> bool {
 fn api_routes() -> Router<Arc<App>> {
     Router::new()
         .route("/capabilities", get(capabilities))
+        .route(
+            "/integration-mode",
+            get(get_integration_mode).put(put_integration_mode),
+        )
         .route("/app-usage", get(app_usage))
         .route("/fs/dirs", get(fs_dirs))
         .route("/commands", get(get_commands))
@@ -775,14 +779,47 @@ async fn app_usage(State(app): State<Arc<App>>) -> Response {
 }
 
 async fn capabilities(State(app): State<Arc<App>>) -> Response {
+    let integration_level = app.supervisor.integration_level();
     Json(json!({
         "daemon": env!("CARGO_PKG_VERSION"),
         "harnesses": app.supervisor.harnesses(),
-        "chat_app_switch": true,
+        "chat_app_switch": integration_level.allows_app_switch(),
+        "integration_level": integration_level,
         // The / menu's lists changed when this moves (composer.rs).
         "commands_rev": app.supervisor.commands_rev(),
     }))
     .into_response()
+}
+
+#[derive(Deserialize)]
+struct IntegrationModeBody {
+    integration_level: openremote_core::IntegrationLevel,
+}
+
+async fn get_integration_mode(State(app): State<Arc<App>>) -> Response {
+    let level = app.supervisor.integration_level();
+    Json(json!({
+        "integration_level": level,
+        "chat_app_switch": level.allows_app_switch(),
+    }))
+    .into_response()
+}
+
+async fn put_integration_mode(
+    State(app): State<Arc<App>>,
+    Json(body): Json<IntegrationModeBody>,
+) -> Response {
+    match app.supervisor.set_integration_level(body.integration_level) {
+        Ok(level) => {
+            app.gate_notify.notify_waiters();
+            Json(json!({
+                "integration_level": level,
+                "chat_app_switch": level.allows_app_switch(),
+            }))
+            .into_response()
+        }
+        Err(err) => supervisor_error(err),
+    }
 }
 
 /// The models a harness advertises, in its own words. An empty list is a
@@ -2258,6 +2295,12 @@ async fn get_mentioned_chat(
     let Some(reader) = SessionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad session id");
     };
+    if app.supervisor.integration_level().is_direct() {
+        return error(
+            StatusCode::FORBIDDEN,
+            "Reading other chats is disabled in Direct mode.",
+        );
+    }
     match app.supervisor.read_mentioned(&reader, &chat) {
         Ok(text) => Json(json!({"text": text})).into_response(),
         Err(err) => supervisor_error(err),

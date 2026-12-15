@@ -1508,6 +1508,58 @@ pub struct TurnSnapshot {
     pub turn_start_seq: Option<u64>,
 }
 
+/// How deeply RMA layers its own tools, plugins, and cross-App controls over
+/// a chat's coding App.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntegrationLevel {
+    /// Straight to the coding App: no RMA MCP tools, plugins, or in-chat App
+    /// switching. Users still choose their App when starting a chat.
+    Direct,
+    /// Default RMA: cross-App agents, in-chat App switching, browser tools,
+    /// MCP servers, and scoped plugins.
+    #[default]
+    Standard,
+    /// Power-user mode: expanded agent control, full plugin tool access, and
+    /// autonomous cross-App orchestration.
+    Ultra,
+}
+
+impl IntegrationLevel {
+    pub const fn is_direct(self) -> bool {
+        matches!(self, Self::Direct)
+    }
+
+    pub const fn is_ultra(self) -> bool {
+        matches!(self, Self::Ultra)
+    }
+
+    pub const fn allows_integrations(self) -> bool {
+        !self.is_direct()
+    }
+
+    pub const fn allows_app_switch(self) -> bool {
+        !self.is_direct()
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Standard => "standard",
+            Self::Ultra => "ultra",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "direct" => Some(Self::Direct),
+            "standard" => Some(Self::Standard),
+            "ultra" => Some(Self::Ultra),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod plugin_tests {
     use super::*;
@@ -1687,5 +1739,31 @@ mod plugin_tests {
         let legacy: PermissionWord =
             serde_json::from_value(serde_json::json!({"w": "ask", "l": "Ask first"})).unwrap();
         assert_eq!(legacy, PermissionWord::new("ask", "Ask first"));
+    }
+
+    #[test]
+    fn integration_level_defaults_to_standard_and_round_trips() {
+        assert_eq!(IntegrationLevel::default(), IntegrationLevel::Standard);
+        assert!(IntegrationLevel::Direct.is_direct());
+        assert!(!IntegrationLevel::Direct.allows_integrations());
+        assert!(!IntegrationLevel::Direct.allows_app_switch());
+        assert!(IntegrationLevel::Standard.allows_integrations());
+        assert!(IntegrationLevel::Standard.allows_app_switch());
+        assert!(IntegrationLevel::Ultra.is_ultra());
+        assert!(IntegrationLevel::Ultra.allows_integrations());
+
+        for (raw, expected) in [
+            ("direct", IntegrationLevel::Direct),
+            ("standard", IntegrationLevel::Standard),
+            ("ultra", IntegrationLevel::Ultra),
+            ("  ULTRA ", IntegrationLevel::Ultra),
+        ] {
+            assert_eq!(IntegrationLevel::parse(raw), Some(expected));
+            let json = serde_json::to_string(&expected).unwrap();
+            assert_eq!(json, format!("\"{}\"", expected.as_str()));
+            let decoded: IntegrationLevel = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded, expected);
+        }
+        assert_eq!(IntegrationLevel::parse("unknown"), None);
     }
 }

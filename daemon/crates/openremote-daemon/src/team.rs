@@ -549,6 +549,13 @@ async fn call_tool(
     let Some(caller) = SessionId::parse(&id) else {
         return bad(StatusCode::BAD_REQUEST, "bad session id");
     };
+    if app.supervisor.integration_level().is_direct() {
+        return Json(json!({
+            "content": [{"type": "text", "text": "Team tools are disabled in Direct mode."}],
+            "isError": true
+        }))
+        .into_response();
+    }
     Json(call(&app.supervisor, &caller, &body.name, &body.arguments).await).into_response()
 }
 

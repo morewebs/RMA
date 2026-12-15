@@ -6,6 +6,7 @@ import InfoBadge from './InfoBadge.jsx'
 import { useConsole } from './state/console.jsx'
 import { isMobile } from './platform.js'
 import { isMac, useHint } from './keyboard.jsx'
+import { isUltraMode } from './integration-mode.js'
 import './titlebar.css'
 
 const hasTauri = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__
@@ -150,6 +151,11 @@ export default function TitleBar({
       </div>
       <div className="tb-title" data-tauri-drag-region>
         RMA
+        {isUltraMode(capabilities) && (
+          <span className="tb-ultra-pill" title="Ultra integration mode active (change in Settings)">
+            Ultra
+          </span>
+        )}
         <InfoBadge onAbout={() => setAbout(true)} />
       </div>
       {/* The split sits at the bar's right end, where VS Code keeps its own

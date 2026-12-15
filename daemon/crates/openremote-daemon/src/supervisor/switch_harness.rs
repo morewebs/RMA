@@ -9,6 +9,12 @@ impl Supervisor {
         expected: &str,
         target: &str,
     ) -> Result<Session, SupervisorError> {
+        if !self.integration_level().allows_app_switch() {
+            return Err(SupervisorError::Conflict(
+                "Switching Apps is disabled in Direct mode. Change Integration mode in Settings to switch Apps."
+                    .into(),
+            ));
+        }
         self.ensure_here(id)?;
         let _change = Moving::reserve(id)?;
         let before = self.session(id)?;

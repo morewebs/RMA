@@ -464,11 +464,12 @@ async fn control(
 /// The browser tools a chat's MCP server lists: none where no app hosts a
 /// browser (a machine's service, a daemon started by hand).
 async fn tool_list(State(app): State<Arc<App>>) -> Response {
-    let tools: Vec<Value> = if app.browser.offers_tools() {
-        tools::TOOLS.iter().map(tools::Tool::listing).collect()
-    } else {
-        Vec::new()
-    };
+    let tools: Vec<Value> =
+        if app.supervisor.integration_level().allows_integrations() && app.browser.offers_tools() {
+            tools::TOOLS.iter().map(tools::Tool::listing).collect()
+        } else {
+            Vec::new()
+        };
     Json(json!({"tools": tools})).into_response()
 }
 
@@ -510,6 +511,13 @@ async fn call_tool(
     let Some(session_id) = SessionId::parse(&id) else {
         return bad(StatusCode::BAD_REQUEST, "bad session id");
     };
+    if app.supervisor.integration_level().is_direct() {
+        return Json(json!({
+            "content": [{"type": "text", "text": "Browser tools are disabled in Direct mode."}],
+            "isError": true
+        }))
+        .into_response();
+    }
     let chat = {
         let store = crate::supervisor::lock_recovering(&app.store);
         match store.session(&session_id) {

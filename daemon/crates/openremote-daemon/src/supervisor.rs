@@ -1397,11 +1397,29 @@ impl Supervisor {
         env
     }
 
+    /// Current RMA integration mode on this computer.
+    pub fn integration_level(&self) -> openremote_core::IntegrationLevel {
+        self.with_store(|s| s.integration_level())
+    }
+
+    /// Update and persist this computer's RMA integration mode.
+    pub fn set_integration_level(
+        &self,
+        level: openremote_core::IntegrationLevel,
+    ) -> Result<openremote_core::IntegrationLevel, SupervisorError> {
+        let updated = self.with_store(|s| s.set_integration_level(level))?;
+        self.commands_changed();
+        Ok(updated)
+    }
+
     /// The folders of the plugins a chat in `workspace` gets that claude
     /// can load - each has Claude's own plugin.json (the install writes one
     /// where Claude parts arrived without it). A chat in a project gets
     /// that project's plugins too, and no other project's.
     fn plugin_dirs(&self, workspace: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
+        if self.integration_level().is_direct() {
+            return Vec::new();
+        }
         self.with_store(|s| {
             let data_dir = s.dir().to_path_buf();
             crate::plugin_runtime::scope::active(s, &data_dir, workspace)
@@ -1427,7 +1445,7 @@ impl Supervisor {
     /// folder replaces the copy. A failure leaves the last copy; the
     /// answer is the notes the chat shows about it.
     async fn rerun_plugin_commands(&self, harness: &str) -> Vec<String> {
-        if harness != "claude" {
+        if harness != "claude" || self.integration_level().is_direct() {
             return Vec::new();
         }
         if !self.with_store(|s| s.trust_policy().auto_rerun_plugin_commands) {

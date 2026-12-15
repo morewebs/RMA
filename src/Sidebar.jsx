@@ -38,6 +38,7 @@ import PickerMenu from './PickerMenu.jsx'
 import AttentionRowContent from './AttentionRowContent.jsx'
 import SidebarFooter from './SidebarFooter.jsx'
 import SidebarTools from './SidebarTools.jsx'
+import { visibleToolsForMode } from './integration-mode.js'
 import { SidebarSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useConsole } from './state/console.jsx'
 import { chatStatus } from './state/reducer.js'
@@ -1639,7 +1640,7 @@ export default function Sidebar({
       <nav className="sb-list" aria-label="Workspace, projects and chats" ref={listRef} onClickCapture={followSelection}>
         {!teamsActive && (
           <SidebarTools active={navigationHighlight} onSelect={onSelect}
-            tools={tools} onBrowser={onBrowser} browserOpen={browserOpen} paired={paired}>
+            tools={visibleToolsForMode(tools, capabilities)} onBrowser={onBrowser} browserOpen={browserOpen} paired={paired}>
             <div className={`machines-reveal${mode === 'cloud' ? '' : ' closed'}`}>
               <div className="machines-clip">
                 <button type="button"

@@ -30,6 +30,7 @@ import PluginSettings from './PluginSettings.jsx'
 import { usePlugins } from './plugins-host.jsx'
 import { EndpointManagerModal } from './EndpointManager.jsx'
 import AgentsSection from './AgentsSection.jsx'
+import IntegrationModeSection from './IntegrationModeSection.jsx'
 import DeleteChatModal from './DeleteChatModal.jsx'
 import { AppsManager } from './HarnessManagerModal.jsx'
 
@@ -140,6 +141,7 @@ export default function SettingsView({
   const {
     connection,
     capabilities,
+    setIntegrationMode,
     api,
     sessions,
     disconnect,
@@ -1558,6 +1560,24 @@ export default function SettingsView({
           <div className="pn-list pn-list--tight">
             <h3 className="stg-list-heading">Privacy &amp; terms</h3>
             <CloudLegalSettings />
+          </div>
+        </section>
+
+        <section
+          className="stg-section"
+          id="stg-integration-mode"
+          aria-labelledby="stg-title-integration-mode"
+          data-stg="integration-mode"
+          hidden={!!query || active !== 'integration-mode'}
+        >
+          <header className="stg-head">
+            <h2 className="stg-title" id="stg-title-integration-mode">Integration mode</h2>
+          </header>
+          <div data-stg="integration-mode-selector">
+            <IntegrationModeSection
+              capabilities={capabilities}
+              setIntegrationMode={setIntegrationMode}
+            />
           </div>
         </section>
 

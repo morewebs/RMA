@@ -33,6 +33,7 @@ export const SECTIONS = [
   { id: 'startup', label: 'Window & startup', group: 'preferences', phone: true },
   { id: 'keyboard', label: 'Keyboard shortcuts', group: 'preferences', phone: true },
   { id: 'harnesses', label: 'Apps', group: 'integrations', phone: true },
+  { id: 'integration-mode', label: 'Integration mode', group: 'integrations', phone: true },
   { id: 'models', label: 'Model endpoints', group: 'integrations', phone: true },
   { id: 'agents', label: 'Agent delegation', group: 'integrations', phone: true },
   { id: 'mcp-servers', label: 'MCP servers', group: 'integrations', phone: true },
@@ -51,6 +52,7 @@ const BLURBS = {
   startup: 'Controls what opens and what happens when you close the window.',
   keyboard: 'Keys for every action.',
   cloud: 'Your account and this device.',
+  'integration-mode': 'Choose between Direct, Standard, and Ultra RMA integration levels.',
   harnesses: 'The apps RMA can drive on this computer.',
   agents: "What a chat's agent may do with other chats: workers, how many, on which apps.",
   'mcp-servers': 'Tools a chat can call.',
@@ -100,6 +102,7 @@ const ROWS = [
   // and the view hides this row with it (`absent`, SettingsView).
   row('keyboard-reset', 'keyboard', 'Reset every shortcut', 'Puts every key back to its default and touches nothing else.', ['reset', 'default', 'restore', 'shortcut', 'key', 'binding']),
 
+  row('integration-mode-selector', 'integration-mode', 'RMA integration mode', 'Switch between Direct, Standard, and Ultra integration levels.', ['integration', 'mode', 'direct', 'standard', 'ultra', 'pure', 'power', 'minimal', 'plugins']),
   row('mcp-add', 'mcp-servers', 'Add an MCP server', 'Run a local command or connect over HTTP or SSE.', ['tool', 'add', 'command', 'server', 'stdio', 'headers', 'environment variables']),
   row('models-endpoint-add', 'models', 'Add a model endpoint', 'A base URL on this machine or network that lists models.', ['endpoint', 'gateway', 'custom', 'model', 'base url', 'relay', 'self-hosted']),
 
