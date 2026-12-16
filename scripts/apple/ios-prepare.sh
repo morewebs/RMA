@@ -29,7 +29,11 @@ if [ -d "$GEN" ] && [ "$(cat "$stamp" 2>/dev/null || true)" != "$want" ]; then
 fi
 if [ ! -d "$GEN" ]; then
   say "tauri ios init ($IDENTIFIER)"
-  tauri ios init --ci ${CONFIG_ARGS[@]+"${CONFIG_ARGS[@]}"}
+  # init refuses an empty team. Without one (a compile-only CI run) the
+  # project gets a placeholder that can never sign; the stamp says
+  # "unsigned", so a later run with a real team makes the project again.
+  APPLE_DEVELOPMENT_TEAM="${APPLE_DEVELOPMENT_TEAM:-0000000000}" \
+    tauri ios init --ci ${CONFIG_ARGS[@]+"${CONFIG_ARGS[@]}"}
   printf '%s\n' "$want" > "$stamp"
 fi
 
