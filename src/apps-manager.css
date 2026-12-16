@@ -1254,3 +1254,146 @@ html[data-reduce-motion] .dv-modal.dv-apps {
     animation: dv-spin 1s linear infinite;
   }
 }
+
+/* The Apps window lists Apps beside the details. Settings > Apps and phone
+   screens use the single-column dropdown layout above. */
+.dv-modal.dv-apps:not(.dv-apps--embedded):not([data-phone-screen]) {
+  --apps-surface: #222123;
+}
+
+.dv-apps-layout {
+  display: grid;
+  grid-template-columns: 198px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.dv-apps-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+  padding: 12px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--apps-scroll) transparent;
+  border-right: 1px solid var(--line);
+  background: var(--apps-nav);
+}
+
+.dv-apps-nav-item {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 41px;
+  padding: 7px 9px 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dv-apps-nav-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.dv-apps-nav-item[aria-current] {
+  background: var(--apps-selected);
+  box-shadow: inset 2px 0 var(--accent);
+  color: var(--text-1);
+}
+
+.dv-apps-nav-copy {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.dv-apps-nav-copy > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dv-apps-nav-copy > small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-2);
+}
+
+.dv-apps-layout .dv-apps-app-mark {
+  width: 44px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--apps-nav);
+}
+
+.dv-apps-app-title h3 {
+  margin: 0;
+  color: var(--text-1);
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.dv-apps-layout .dv-apps-app-picker {
+  display: none;
+}
+
+.dv-apps-layout .dv-apps-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
+  line-height: inherit;
+}
+
+.dv-apps-layout .dv-apps-status > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.dv-apps-layout .dv-apps-status.ready > span {
+  background: var(--green);
+}
+
+.dv-apps-layout .dv-apps-account-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+}
+
+.dv-apps-layout .dv-apps-account-status {
+  font-size: 11.5px;
+}
+
+.dv-apps-layout .dv-apps-account-help {
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+
+@media (max-width: 639px) {
+  .dv-apps-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dv-apps-nav,
+  .dv-apps-app-title h3 {
+    display: none;
+  }
+
+  .dv-apps-layout .dv-apps-app-picker {
+    display: flex;
+  }
+}

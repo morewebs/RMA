@@ -76,8 +76,54 @@ function folderKey(folder, machine) {
   return folder && machine ? JSON.stringify([machine, folder]) : folder
 }
 
+/**
+ * The folder a row is grouped by: its lead's when it follows one (`followLeads`), otherwise
+ * the folder it runs in.
+ */
 export function projectWorkspace(row) {
-  return folderKey(row.workspace, row.projectMachine)
+  return folderKey(row.projectFolder ?? row.workspace, row.projectMachine)
+}
+
+/**
+ * The rows with every worker placed in its lead's project.
+ *
+ * A worker that works in its own worktree runs in a folder no project lists, so by its
+ * folder alone it falls into the flat list while the chat that started it sits in a
+ * project. Such a row comes back with `projectFolder`, its lead's folder, which is what
+ * every grouping reads through `projectWorkspace`. Its `workspace` stays the folder it
+ * really runs in.
+ *
+ * A worker whose own folder is a project keeps it. One whose lead is in no project, is not
+ * on the list, or runs on another machine has nothing to follow. A list with nothing to
+ * place comes back as it was given.
+ */
+export function followLeads(rows, index) {
+  const list = rows ?? []
+  if (!index?.size || !list.some((row) => row?.parent)) return list
+  const byId = new Map(list.map((row) => [row.id, row]))
+  const inProject = (folder, row) => Boolean(folder) && index.has(folderKey(folder, row.projectMachine))
+  const placed = new Map()
+  // `above` holds the rows already walked, so a loop in the links ends where it closes.
+  const folderOf = (row, above) => {
+    if (placed.has(row.id)) return placed.get(row.id)
+    let folder = row.workspace ?? null
+    const lead = inProject(folder, row) ? null : byId.get(row.parent)
+    if (lead && !above.has(lead.id) && (lead.projectMachine ?? null) === (row.projectMachine ?? null)) {
+      const leads = folderOf(lead, new Set(above).add(lead.id))
+      if (inProject(leads, lead)) folder = leads
+    }
+    placed.set(row.id, folder)
+    return folder
+  }
+  let moved = false
+  const out = list.map((row) => {
+    if (!row?.parent) return row
+    const folder = folderOf(row, new Set([row.id]))
+    if (folder === (row.workspace ?? null)) return row
+    moved = true
+    return { ...row, projectFolder: folder }
+  })
+  return moved ? out : list
 }
 
 /// The projects that hold an unread chat, in one pass over `rows`. Counting

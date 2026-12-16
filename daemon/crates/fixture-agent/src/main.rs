@@ -83,6 +83,9 @@ pub const SCENARIOS: &[&str] = &[
     "die",
     "tree",
     "mcp-tool",
+    "slow-start",
+    "noisy-start",
+    "late-init",
 ];
 
 /// Hold a scenario's turn open until the e2e creates `fixture-release` in
@@ -225,6 +228,13 @@ struct FixtureAgent {
     /// The `steer` scenario's open turn: its tool's id and the message
     /// that started it, waiting for the message that lands mid-turn.
     steer_open: Option<(String, String)>,
+    /// `--replay-user-messages` was passed: each user message is echoed
+    /// with `isReplay` when the run that takes it up begins, as the real
+    /// CLI does.
+    replays: bool,
+    /// Result frames sent so far. The real CLI's `total_cost_usd` is the
+    /// running total of the process, so the fixture's grows the same way.
+    results: std::cell::Cell<u64>,
 }
 
 /// The commands the fixture's claude lists, as the real CLI does in its
@@ -320,11 +330,17 @@ impl FixtureAgent {
             prompt_count: 0,
             pending_approval: None,
             steer_open: None,
+            replays: argv.iter().any(|a| a == "--replay-user-messages"),
+            results: std::cell::Cell::new(0),
         }
     }
 
     fn run(&mut self) {
-        self.emit_init();
+        // The real CLI names its conversation when the first message
+        // arrives, not when it starts: `late-init` does the same.
+        if self.scenario != "late-init" {
+            self.emit_init();
+        }
         let stdin = std::io::stdin();
         // ICRNL lesson: split on \n, trim a trailing \r - both delimiters are legal.
         for line in stdin.lock().lines() {
@@ -450,7 +466,15 @@ impl FixtureAgent {
         }));
     }
 
+    /// Counts one more result and answers the process's cost so far: the real
+    /// CLI reports a running total, never a turn's own cost.
+    fn running_cost(&self, per_result: f64) -> f64 {
+        self.results.set(self.results.get() + 1);
+        per_result * self.results.get() as f64
+    }
+
     fn result(&self, subtype: &str, text: &str, terminal_reason: &str) {
+        let total_cost = self.running_cost(0.042);
         self.out(serde_json::json!({
             "type": "result",
             "subtype": subtype,
@@ -460,7 +484,7 @@ impl FixtureAgent {
             "num_turns": self.prompt_count,
             "terminal_reason": terminal_reason,
             "duration_ms": 7,
-            "total_cost_usd": 0.042,
+            "total_cost_usd": total_cost,
             "usage": {"input_tokens": 10, "output_tokens": 5}
         }));
     }
@@ -512,6 +536,9 @@ impl FixtureAgent {
 
     fn handle_user_message(&mut self, frame: &serde_json::Value) {
         self.prompt_count += 1;
+        if self.scenario == "late-init" && self.prompt_count == 1 {
+            self.emit_init();
+        }
         // What the driver handed the turn, block by block: the words and
         // any pictures riding with them.
         record(
@@ -519,6 +546,54 @@ impl FixtureAgent {
             &frame["message"]["content"].to_string(),
         );
         let prompt = Self::prompt_text(frame);
+        // The echo comes when a message is taken up, which for one sent
+        // during a run is after that run's result: this loop reads the
+        // next line only once the turn before it is done. A local slash
+        // command is never echoed.
+        if self.replays && !prompt.starts_with('/') {
+            self.out(serde_json::json!({
+                "type": "user",
+                "message": frame["message"],
+                "session_id": self.session_id,
+                "parent_tool_use_id": null,
+                "isReplay": true
+            }));
+        }
+        // A settings command runs on the spot, as in the real CLI: a
+        // confirmation that no model wrote, then a result that counts no
+        // turn and adds no cost.
+        if ["/model ", "/effort ", "/fast"]
+            .iter()
+            .any(|command| prompt.starts_with(command))
+        {
+            let reply = format!("Set by {prompt} (this session only)");
+            self.out(serde_json::json!({
+                "type": "assistant",
+                "session_id": self.session_id,
+                "parent_tool_use_id": null,
+                "local_command_run": {
+                    "command": prompt.trim_start_matches('/').split(' ').next().unwrap_or(""),
+                    "args": prompt.split_once(' ').map(|(_, args)| args).unwrap_or("")
+                },
+                "message": {
+                    "role": "assistant",
+                    "model": "<synthetic>",
+                    "content": [{"type": "text", "text": reply}]
+                }
+            }));
+            self.out(serde_json::json!({
+                "type": "result",
+                "subtype": "success",
+                "session_id": self.session_id,
+                "result": reply,
+                "is_error": false,
+                "num_turns": 0,
+                "duration_ms": 1,
+                "total_cost_usd": 0.042 * self.results.get() as f64,
+                "usage": {"input_tokens": 0, "output_tokens": 0}
+            }));
+            return;
+        }
         match self.scenario.as_str() {
             "approve" | "deny" => self.scenario_approve(&prompt),
             "question" => self.scenario_question(&prompt),
@@ -614,7 +689,7 @@ impl FixtureAgent {
                     "num_turns": self.prompt_count,
                     "terminal_reason": "completed",
                     "duration_ms": 9,
-                    "total_cost_usd": 0.042,
+                    "total_cost_usd": self.running_cost(0.042),
                     "usage": {"input_tokens": 10, "output_tokens": 5,
                               "output_tokens_details": {"thinking_tokens": 42}}
                 }));
@@ -636,7 +711,7 @@ impl FixtureAgent {
                     "num_turns": self.prompt_count,
                     "terminal_reason": "completed",
                     "duration_ms": 9,
-                    "total_cost_usd": 0.0075,
+                    "total_cost_usd": self.running_cost(0.0075),
                     "usage": {"input_tokens": 40, "cache_read_input_tokens": 12000,
                               "cache_creation_input_tokens": 260, "output_tokens": 60}
                 }));

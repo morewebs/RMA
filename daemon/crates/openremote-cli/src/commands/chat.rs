@@ -7,11 +7,14 @@ use std::io::Write;
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use crate::client::{ClientError, SendMode, SseEvent};
+use crate::client::{ClientError, SendMode, SseEvent, TurnWaitResult};
 use crate::config::{ENV_CHAT_ID, ENV_RMA_CHAT_ID};
+use crate::events::{
+    condense_events, decision_choices, decision_subject, describe_decision, describe_event,
+};
 use crate::format::{
-    CommandOutput, OutputFormat, extract_primary_id, read_arg_or_stdin, render_table,
-    truncate_chars,
+    CommandFailure, CommandOutput, OutputFormat, extract_primary_id, read_arg_or_stdin,
+    render_table, truncate_chars,
 };
 use crate::resolve::{resolve_chat_id, resolve_project_id};
 
@@ -89,6 +92,7 @@ pub enum ChatCommand {
         #[arg(long)]
         prompt: Option<String>,
         /// Wait up to N seconds for the initial prompt to settle or ask for approval.
+        /// A turn that fails exits 1 with the reason on stderr; an interrupted turn exits 6.
         #[arg(long)]
         wait: Option<u64>,
     },
@@ -107,6 +111,7 @@ pub enum ChatCommand {
         #[arg(long)]
         dismiss_questions: bool,
         /// Wait up to N seconds for the turn to settle or hit an approval prompt.
+        /// A turn that fails exits 1 with the reason on stderr; an interrupted turn exits 6.
         #[arg(long)]
         wait: Option<u64>,
         /// Positional args: either `<message>` (with --chat or RMA_CHAT_ID) or `<chat_id> <message>`. Pass '-' for stdin.
@@ -185,6 +190,8 @@ pub enum ChatCommand {
         limit: Option<usize>,
     },
     /// Wait for an active turn to settle or raise a pending approval/question.
+    /// With no turn running, reports how the chat's newest turn ended.
+    /// A turn that failed exits 1 with the reason on stderr; an interrupted turn exits 6.
     Wait {
         chat_id: Option<String>,
         #[arg(long)]
@@ -255,7 +262,8 @@ pub enum QueueCommand {
 
 #[derive(Subcommand, Debug, Clone)]
 pub enum ApprovalCommand {
-    /// List pending tool approvals and agent questions (for one chat or across all chats).
+    /// List pending tool approvals and agent questions (for one chat or across all chats),
+    /// each with the choices an answer may use.
     List {
         /// Optional chat UUID, prefix, or title.
         #[arg(long)]
@@ -268,7 +276,9 @@ pub enum ApprovalCommand {
     Answer {
         /// Decision UUID from `approval list` or `chat read`.
         decision_id: String,
-        /// Option ID for an approval decision (e.g. allow, allow_always, deny).
+        /// One of the choices the decision itself lists (see `approval list`).
+        /// Each App has its own words, such as allow / deny, accept / decline
+        /// or once / reject, and a word from another App is refused.
         #[arg(long)]
         choice: Option<String>,
         /// Free-text answer for a question decision (pass '-' for stdin).
@@ -392,6 +402,75 @@ fn split_chat_and_text(
     }
 }
 
+/// Exit code when a waited turn failed.
+const EXIT_TURN_FAILED: u8 = 1;
+/// Exit code when a waited turn was interrupted before it finished.
+const EXIT_TURN_INTERRUPTED: u8 = 6;
+
+/// One word for how a wait ended: the turn's own ending when it did not
+/// complete, else the chat's status.
+fn wait_word(turn: &TurnWaitResult) -> &str {
+    if turn.failed {
+        "failed"
+    } else if turn.interrupted {
+        "interrupted"
+    } else {
+        &turn.status
+    }
+}
+
+/// A waited turn that failed or was interrupted fails the command too, so a
+/// script does not take it for a finished turn.
+fn turn_failure(id: &str, turn: &TurnWaitResult) -> Option<CommandFailure> {
+    if turn.failed {
+        let reason = turn.error.as_deref().unwrap_or("no reason was given");
+        Some(CommandFailure {
+            message: format!("the turn in chat {id} failed: {reason}"),
+            exit_code: EXIT_TURN_FAILED,
+        })
+    } else if turn.interrupted {
+        Some(CommandFailure {
+            message: format!("the turn in chat {id} was interrupted before it finished"),
+            exit_code: EXIT_TURN_INTERRUPTED,
+        })
+    } else {
+        None
+    }
+}
+
+/// What a person reads under a waited turn's reply: errors the daemon
+/// reported beside a turn that did not fail, and the decisions waiting on
+/// an answer with the choices each one takes.
+fn wait_notes(id: &str, turn: &TurnWaitResult) -> String {
+    let mut notes = String::new();
+    if !turn.failed {
+        for error in &turn.errors {
+            notes.push_str(&format!("\n[the daemon reported: {error}]"));
+        }
+    }
+    if !turn.pending_decisions.is_empty() {
+        notes.push_str(&format!(
+            "\n[{} pending approval(s)/question(s) - see `rma-cli approval list --chat {id}`]",
+            turn.pending_decisions.len()
+        ));
+        for decision in &turn.pending_decisions {
+            notes.push_str(&format!("\n  {}", describe_decision(decision)));
+        }
+    }
+    notes
+}
+
+fn pending_decisions(history: &Value) -> Vec<Value> {
+    history
+        .get("decisions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|d| d.get("state").and_then(Value::as_str) == Some("pending"))
+        .cloned()
+        .collect()
+}
+
 pub async fn run_chat(
     cmd: ChatCommand,
     ctx: &ExecContext,
@@ -480,7 +559,6 @@ pub async fn run_chat(
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let mut lines = Vec::new();
             let title = hist
                 .pointer("/session/title")
                 .and_then(Value::as_str)
@@ -489,48 +567,27 @@ pub async fn run_chat(
                 .pointer("/session/status")
                 .and_then(Value::as_str)
                 .unwrap_or("unknown");
-            lines.push(format!("chat {id} [{status}] {title}"));
-            for ev in &events {
-                if let Some(line) = summarize_event(ev) {
-                    lines.push(line);
-                }
-            }
-            if let Some(decs) = hist.get("decisions").and_then(Value::as_array) {
-                let pending: Vec<&Value> = decs
-                    .iter()
-                    .filter(|d| d.get("state").and_then(Value::as_str) == Some("pending"))
-                    .collect();
-                if !pending.is_empty() {
-                    lines.push(format!("--- {} pending decision(s) ---", pending.len()));
-                    for d in pending {
-                        let did = d.get("id").and_then(Value::as_str).unwrap_or("-");
-                        let summary = d
-                            .get("summary")
-                            .or_else(|| d.get("tool"))
-                            .and_then(Value::as_str)
-                            .unwrap_or("pending");
-                        lines.push(format!("  decision {did}: {summary}"));
-                    }
+            let transcript = condense_events(&events);
+            let pending = pending_decisions(&hist);
+            let mut lines = vec![format!("chat {id} [{status}] {title}")];
+            lines.extend(transcript.iter().map(|entry| entry.line.clone()));
+            if !pending.is_empty() {
+                lines.push(format!("--- {} pending decision(s) ---", pending.len()));
+                for decision in &pending {
+                    lines.push(format!("  decision {}", describe_decision(decision)));
                 }
             }
             let payload = if raw {
                 hist
             } else {
-                let messages = condense_messages(&events);
                 json!({
                     "session": hist.get("session").cloned().unwrap_or(Value::Null),
                     "head": hist.get("head").cloned().unwrap_or(json!(0)),
-                    "messages": messages,
-                    "pending_decisions": hist
-                        .get("decisions")
-                        .and_then(Value::as_array)
-                        .map(|arr| {
-                            arr.iter()
-                                .filter(|d| d.get("state").and_then(Value::as_str) == Some("pending"))
-                                .cloned()
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default(),
+                    "messages": transcript
+                        .into_iter()
+                        .map(|entry| entry.data)
+                        .collect::<Vec<_>>(),
+                    "pending_decisions": pending,
                 })
             };
             Ok(Some(
@@ -597,6 +654,7 @@ pub async fn run_chat(
 
             let mut final_val = created.clone();
             let mut human = id.clone();
+            let mut failure = None;
 
             if let Some(raw_prompt) = prompt {
                 let text = read_arg_or_stdin(&raw_prompt).map_err(ExecError::Usage)?;
@@ -608,6 +666,8 @@ pub async fn run_chat(
                     if !turn.reply.is_empty() {
                         human = format!("{id}\n\n{}", turn.reply);
                     }
+                    human.push_str(&wait_notes(&id, &turn));
+                    failure = turn_failure(&id, &turn);
                     final_val = json!({
                         "session": created,
                         "prompt": sent,
@@ -622,7 +682,8 @@ pub async fn run_chat(
             Ok(Some(
                 CommandOutput::new(final_val)
                     .with_human(human)
-                    .with_quiet(id),
+                    .with_quiet(id)
+                    .with_failure(failure),
             ))
         }
         ChatCommand::Send {
@@ -659,21 +720,18 @@ pub async fn run_chat(
                 let mut human = if !turn.reply.is_empty() {
                     turn.reply.clone()
                 } else {
-                    format!("{} ({})", id, turn.status)
+                    format!("{id} ({})", wait_word(&turn))
                 };
-                if !turn.pending_decisions.is_empty() {
-                    human.push_str(&format!(
-                        "\n[{} pending approval(s)/question(s) — run `rma-cli approval list --chat {id}`]",
-                        turn.pending_decisions.len()
-                    ));
-                }
+                human.push_str(&wait_notes(&id, &turn));
+                let failure = turn_failure(&id, &turn);
                 Ok(Some(
                     CommandOutput::new(json!({
                         "sent": sent,
                         "wait": turn.to_json(),
                     }))
                     .with_human(human)
-                    .with_quiet(turn.reply),
+                    .with_quiet(turn.reply)
+                    .with_failure(failure),
                 ))
             } else {
                 let val = ctx
@@ -955,45 +1013,73 @@ pub async fn run_chat(
             let human = if !turn.reply.is_empty() {
                 turn.reply.clone()
             } else {
-                format!("{id}\t{}\tsettled={}", turn.status, turn.settled)
+                let mut line = format!("{id}\t{}\tsettled={}", turn.status, turn.settled);
+                if let Some(ending) = turn.coarse.as_deref() {
+                    line.push_str(&format!("\tturn={ending}"));
+                }
+                line
             };
+            let failure = turn_failure(&id, &turn);
             Ok(Some(
                 CommandOutput::new(turn.to_json())
                     .with_human(human)
-                    .with_quiet(turn.status),
+                    .with_quiet(turn.status)
+                    .with_failure(failure),
             ))
         }
         ChatCommand::Snapshots { chat_id } => {
             let sel = chat_selector_or_env(chat_id, ctx)?;
             let id = resolve_chat_id(&ctx.client, &sel).await?;
+            // The daemon answers `{session_id, snapshots: [...]}`, one entry
+            // per turn, with the tree after the turn only once it settled.
             let val = ctx.client.list_snapshots(&id).await?;
-            let rows: Vec<Vec<String>> = val
-                .as_array()
+            let snapshots: Vec<&Value> = val
+                .get("snapshots")
+                .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
+                .collect();
+            let number = |s: &Value, key: &str| {
+                s.get(key)
+                    .and_then(Value::as_u64)
+                    .map_or_else(|| "-".to_string(), |n| n.to_string())
+            };
+            let tree = |s: &Value, key: &str| -> String {
+                s.get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or("-")
+                    .chars()
+                    .take(12)
+                    .collect()
+            };
+            let rows: Vec<Vec<String>> = snapshots
+                .iter()
                 .map(|s| {
                     vec![
-                        s.get("turn_id")
-                            .and_then(Value::as_str)
-                            .unwrap_or("-")
-                            .to_string(),
-                        s.get("pre_turn_tree_sha")
-                            .and_then(Value::as_str)
-                            .unwrap_or("-")
-                            .chars()
-                            .take(12)
-                            .collect(),
-                        s.get("post_turn_tree_sha")
-                            .and_then(Value::as_str)
-                            .unwrap_or("-")
-                            .chars()
-                            .take(12)
-                            .collect(),
+                        number(s, "turn"),
+                        tree(s, "pre_turn_tree_sha"),
+                        tree(s, "post_turn_tree_sha"),
+                        number(s, "turn_start_seq"),
                     ]
                 })
                 .collect();
-            let human = render_table(&["TURN", "PRE_TREE", "POST_TREE"], &rows, ctx.is_tty);
-            Ok(Some(CommandOutput::new(val).with_human(human)))
+            let human = if rows.is_empty() {
+                "no snapshots".to_string()
+            } else {
+                render_table(
+                    &["TURN", "PRE_TREE", "POST_TREE", "START_SEQ"],
+                    &rows,
+                    ctx.is_tty,
+                )
+            };
+            let quiet = rows
+                .iter()
+                .map(|row| row[0].as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            Ok(Some(
+                CommandOutput::new(val).with_human(human).with_quiet(quiet),
+            ))
         }
         ChatCommand::Fork {
             chat_id,
@@ -1122,13 +1208,8 @@ pub async fn run_approval(
                             .and_then(Value::as_str)
                             .unwrap_or("-")
                             .to_string(),
-                        truncate_chars(
-                            d.get("summary")
-                                .or_else(|| d.get("tool"))
-                                .and_then(Value::as_str)
-                                .unwrap_or("-"),
-                            60,
-                        ),
+                        truncate_chars(decision_subject(d), 60),
+                        decision_choices(d).join(", "),
                     ]
                 })
                 .collect();
@@ -1136,7 +1217,7 @@ pub async fn run_approval(
                 "no pending approvals".to_string()
             } else {
                 render_table(
-                    &["DECISION_ID", "CHAT", "STATE", "SUMMARY"],
+                    &["DECISION_ID", "CHAT", "STATE", "SUMMARY", "CHOICES"],
                     &rows,
                     ctx.is_tty,
                 )
@@ -1190,96 +1271,6 @@ pub async fn run_approval(
     }
 }
 
-fn summarize_event(ev: &Value) -> Option<String> {
-    let seq = ev
-        .get("seq")
-        .and_then(Value::as_u64)
-        .map(|n| format!("#{n} "))
-        .unwrap_or_default();
-    let kind = ev
-        .pointer("/payload/type")
-        .and_then(Value::as_str)
-        .unwrap_or("event");
-    let text = ev
-        .pointer("/payload/text")
-        .or_else(|| ev.pointer("/payload/delta"))
-        .or_else(|| ev.pointer("/payload/status"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if text.is_empty() {
-        Some(format!("{seq}[{kind}]"))
-    } else {
-        Some(format!("{seq}[{kind}] {}", truncate_chars(text, 200)))
-    }
-}
-
-/// Condense streaming delta events into readable message objects while keeping
-/// user messages, assistant replies, and tool call summaries intact.
-fn condense_messages(events: &[Value]) -> Vec<Value> {
-    let mut out: Vec<Value> = Vec::new();
-    let mut assistant_buf = String::new();
-    let mut assistant_start_seq: Option<u64> = None;
-
-    let flush_assistant = |buf: &mut String, seq: &mut Option<u64>, dest: &mut Vec<Value>| {
-        if !buf.is_empty() {
-            dest.push(json!({
-                "role": "assistant",
-                "seq": seq.take(),
-                "text": std::mem::take(buf),
-            }));
-        }
-    };
-
-    for ev in events {
-        let seq = ev.get("seq").and_then(Value::as_u64);
-        let kind = ev
-            .pointer("/payload/type")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        match kind {
-            "assistant_delta" | "delta" | "text_delta" => {
-                if assistant_start_seq.is_none() {
-                    assistant_start_seq = seq;
-                }
-                if let Some(t) = ev
-                    .pointer("/payload/text")
-                    .or_else(|| ev.pointer("/payload/delta"))
-                    .and_then(Value::as_str)
-                {
-                    assistant_buf.push_str(t);
-                }
-            }
-            "assistant_message" => {
-                flush_assistant(&mut assistant_buf, &mut assistant_start_seq, &mut out);
-                out.push(json!({
-                    "role": "assistant",
-                    "seq": seq,
-                    "text": ev.pointer("/payload/text").and_then(Value::as_str).unwrap_or(""),
-                }));
-            }
-            "user_message" | "prompt" => {
-                flush_assistant(&mut assistant_buf, &mut assistant_start_seq, &mut out);
-                out.push(json!({
-                    "role": "user",
-                    "seq": seq,
-                    "text": ev.pointer("/payload/text").and_then(Value::as_str).unwrap_or(""),
-                }));
-            }
-            "tool_start" | "tool_use" | "tool_result" | "error" => {
-                flush_assistant(&mut assistant_buf, &mut assistant_start_seq, &mut out);
-                out.push(json!({
-                    "role": kind,
-                    "seq": seq,
-                    "payload": ev.get("payload").cloned().unwrap_or(Value::Null),
-                }));
-            }
-            _ => {}
-        }
-    }
-    flush_assistant(&mut assistant_buf, &mut assistant_start_seq, &mut out);
-    out
-}
-
 fn render_sse_event(stdout: &mut dyn Write, ev: &SseEvent, json_mode: bool) {
     if json_mode {
         let line = match &ev.data {
@@ -1296,26 +1287,8 @@ fn render_sse_event(stdout: &mut dyn Write, ev: &SseEvent, json_mode: bool) {
         return;
     }
     if let Some(parsed) = &ev.data {
-        let seq = parsed
-            .get("seq")
-            .and_then(Value::as_u64)
-            .map(|n| format!("#{n} "))
-            .unwrap_or_default();
-        let kind = parsed
-            .pointer("/payload/type")
-            .and_then(Value::as_str)
-            .or(ev.event.as_deref())
-            .unwrap_or("event");
-        let text = parsed
-            .pointer("/payload/text")
-            .or_else(|| parsed.pointer("/payload/delta"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if text.is_empty() {
-            let _ = writeln!(stdout, "{seq}[{kind}]");
-        } else {
-            let _ = writeln!(stdout, "{seq}[{kind}] {text}");
-        }
+        let seq = parsed.get("seq").and_then(Value::as_u64);
+        let _ = writeln!(stdout, "{}", describe_event(parsed).render(seq));
     } else {
         let _ = writeln!(stdout, "{}", ev.raw_data);
     }

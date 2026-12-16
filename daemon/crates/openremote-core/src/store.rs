@@ -437,10 +437,7 @@ impl Store {
             let title =
                 String::from_utf8_lossy(&head).lines().find_map(
                     |line| match serde_json::from_str::<Event>(line).ok()?.payload {
-                        EventPayload::MessageAdded { message }
-                            if message.role == MessageRole::User
-                                && !message.text.trim().is_empty() =>
-                        {
+                        EventPayload::MessageAdded { message } if names_the_chat(&message) => {
                             Some(crate::title_from(&message.text))
                         }
                         _ => None,
@@ -2401,10 +2398,7 @@ impl Store {
                     session.updated_at = now;
                     // A message of pictures alone names nothing; the
                     // next one with words does.
-                    if session.title.is_none()
-                        && message.role == MessageRole::User
-                        && !message.text.trim().is_empty()
-                    {
+                    if session.title.is_none() && names_the_chat(message) {
                         session.title = Some(crate::title_from(&message.text));
                     }
                 }
@@ -2528,6 +2522,16 @@ fn find_turn_cut_seq(events: &[Event], turn: u64, snapshot_seq: Option<u64>) -> 
         EventPayload::MessageAdded { message } if message.turn >= turn => Some(e.seq),
         _ => None,
     })
+}
+
+/// Whether a message can name a chat that has no title yet: the first words
+/// someone asked of it. A message of pictures alone names nothing, and nor
+/// does a worker's report, which says what the worker did and not what the
+/// chat is for.
+fn names_the_chat(message: &crate::model::ChatMessage) -> bool {
+    message.role == MessageRole::User
+        && !message.text.trim().is_empty()
+        && message.origin.as_ref().is_none_or(|origin| !origin.report)
 }
 
 #[cfg(test)]

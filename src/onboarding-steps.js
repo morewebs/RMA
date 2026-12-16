@@ -89,3 +89,23 @@ export function stepIndex(steps, step) {
   const at = list.indexOf(step)
   return at === -1 ? Math.max(0, list.length - 1) : at
 }
+
+/// How long the quiet setup beat waits for the background service before it
+/// opens the connect form by itself. The service starts with the app and can
+/// take this long on a cold machine, so the wait is not a failure until then.
+export const SLOW_BOOT_MS = 15000
+
+/// When the beat starts to offer the way to that form. Someone who runs the
+/// service themselves, or opened the console in a browser tab where nothing
+/// starts it, has nothing to wait for; a start that takes a moment is over
+/// before the offer shows.
+export const CONNECT_OFFER_MS = 3000
+
+/// The connect form's sentence. `chosen` is the form opened from the offer,
+/// where nothing has failed yet; otherwise the wait ran out or the
+/// connection was refused, and the form says so first.
+export function connectFormLine({ chosen = false } = {}) {
+  return chosen
+    ? "If you run RMA's background service yourself, enter the address it printed and the key from ~/.openremote/token."
+    : "RMA's background service didn't answer. Close and reopen RMA to try again. If you run the service yourself, enter the address it printed and the key from ~/.openremote/token."
+}

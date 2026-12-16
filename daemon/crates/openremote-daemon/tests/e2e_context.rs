@@ -347,3 +347,83 @@ async fn the_usage_events_of_a_turn_carry_its_turn() {
         .and_then(|(_, p)| p["turn"].as_u64());
     assert_eq!(cost[0], delta_turn);
 }
+
+/// Changing a setting on a chat that is sitting idle runs no turn. Claude
+/// Code answers the `/effort` the daemon writes with a confirmation and a
+/// result frame of its own, and neither is the end of a turn: the chat's
+/// record keeps one `turn.completed` and one cost per prompt.
+#[tokio::test]
+async fn a_settings_change_on_an_idle_chat_ends_no_turn() {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    let ws = workspace(None);
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({"request_id": "s-create", "harness": "claude", "workspace": ws.path()})),
+    )
+    .await;
+    let id = created.body["id"].as_str().expect("session id").to_string();
+    let path = format!("/sessions/{id}/events");
+    until_kinds(&daemon, &path, &["session.status_changed"]).await;
+    let prompts = format!("/sessions/{id}/prompts");
+    let prompt = |request: &'static str, text: &'static str| {
+        call(
+            &daemon,
+            "POST",
+            &prompts,
+            Some(json!({"request_id": request, "text": text})),
+        )
+    };
+    prompt("s-p1", "first").await;
+    until_count(&daemon, &path, "turn.completed", 1).await;
+
+    let changed = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/settings"),
+        Some(json!({"request_id": "s-settings", "effort": "low"})),
+    )
+    .await;
+    assert_eq!(changed.status, 200, "raw: {}", changed.raw);
+
+    prompt("s-p2", "second").await;
+    // The second prompt's turn has started and ended.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    let events = loop {
+        let history = call(&daemon, "GET", &format!("/sessions/{id}/history"), None).await;
+        let seen: Vec<(u64, serde_json::Value)> = history.body["events"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no events in {}", history.raw))
+            .iter()
+            .map(|e| (e["seq"].as_u64().unwrap_or(0), e.clone()))
+            .collect();
+        let last = |name: &str| seen.iter().rposition(|(_, p)| kind(p) == name);
+        let started = seen
+            .iter()
+            .filter(|(_, p)| kind(p) == "turn.started")
+            .count();
+        if started == 2 && last("turn.completed") > last("turn.started") {
+            break seen;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the second prompt never finished:\n{}",
+            dump(&seen)
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    let count = |name: &str| events.iter().filter(|(_, p)| kind(p) == name).count();
+    assert_eq!(
+        count("turn.completed"),
+        2,
+        "one end per prompt; events:\n{}",
+        dump(&events)
+    );
+    assert_eq!(
+        count("usage.cost"),
+        2,
+        "one cost per prompt; events:\n{}",
+        dump(&events)
+    );
+}

@@ -5,6 +5,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  CONNECT_OFFER_MS,
+  SLOW_BOOT_MS,
+  connectFormLine,
   harnessState,
   installOffer,
   installedHarnesses,
@@ -137,4 +140,25 @@ test('the dots point at the step on screen, and never past their row', () => {
   // the dots fall back to the last row rather than pointing at nothing.
   assert.equal(stepIndex(auto, 'setup'), auto.length - 1)
   assert.equal(stepIndex([], 'ready'), 0)
+})
+
+test('the way to the connect form is offered within seconds, long before the wait gives up', () => {
+  // Soon enough that nobody sits in front of a screen with no way on, late
+  // enough that a start that takes a moment never shows the offer at all.
+  assert.ok(CONNECT_OFFER_MS >= 2000 && CONNECT_OFFER_MS <= 5000, `the offer comes at ${CONNECT_OFFER_MS}ms`)
+  // The wait for a slow start is not shortened by the offer.
+  assert.equal(SLOW_BOOT_MS, 15000)
+})
+
+test('the connect form only says the service did not answer when the wait ran out', () => {
+  const unanswered = connectFormLine({ chosen: false })
+  assert.match(unanswered, /background service didn't answer/)
+  assert.match(unanswered, /Close and reopen RMA/)
+  // Opened by choice a few seconds in, nothing has failed yet.
+  const chosen = connectFormLine({ chosen: true })
+  assert.doesNotMatch(chosen, /didn't answer|reopen/)
+  for (const line of [unanswered, chosen]) {
+    assert.match(line, /the address it printed and\s+the key from ~\/\.openremote\/token\./)
+    assert.doesNotMatch(line, /\u2014/)
+  }
 })

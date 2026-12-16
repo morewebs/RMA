@@ -139,6 +139,22 @@ export function nameOf(session) {
   return session?.title?.trim() || 'A new task'
 }
 
+/**
+ * What cleaning a worker's worktree would delete, when the daemon held the
+ * clean back over work the worker never committed.
+ */
+export function discardCopy({ session, changes }) {
+  const branch = session?.parent?.worktree_branch
+  const kept = branch ? `branch ${branch} keeps` : 'its branch keeps'
+  const what =
+    changes === 1
+      ? '1 change it never committed'
+      : changes > 1
+        ? `${changes} changes it never committed`
+        : 'changes it never committed'
+  return `${nameOf(session)} has ${what}. Cleaning deletes them: ${kept} only what was committed.`
+}
+
 /** An agent named by its id or the start of it, found on the list. */
 export function findAgent(sessions, wanted) {
   const text = String(wanted ?? '').trim().replace(/^chat:/, '')

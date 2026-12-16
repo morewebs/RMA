@@ -31,6 +31,17 @@ pub struct CommandOutput {
     pub human: Option<String>,
     /// Optional minimal quiet line(s) when `OutputFormat::Quiet` is selected.
     pub quiet: Option<String>,
+    /// Set when the command did what it was asked but what it reports is a
+    /// failure (a waited turn that failed). The output is still printed;
+    /// the message goes to stderr and the process exits with the code.
+    pub failure: Option<CommandFailure>,
+}
+
+/// Why a command that produced output still exits non-zero.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandFailure {
+    pub message: String,
+    pub exit_code: u8,
 }
 
 impl CommandOutput {
@@ -39,7 +50,13 @@ impl CommandOutput {
             data,
             human: None,
             quiet: None,
+            failure: None,
         }
+    }
+
+    pub fn with_failure(mut self, failure: Option<CommandFailure>) -> Self {
+        self.failure = failure;
+        self
     }
 
     pub fn with_human(mut self, text: impl Into<String>) -> Self {

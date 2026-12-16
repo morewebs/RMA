@@ -104,3 +104,51 @@ test('the keyed stage and centered progress keep a usable motion-off path', () =
   const css = source('onboarding.css')
   assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\s*html:not\(\[data-reduce-motion\]\) \.ob-progress > span \{\s*transition: background-color/)
 })
+
+test('the access key is typed into a masked field', () => {
+  const view = source('Onboarding.jsx')
+  // One field's own tag, from its opening to its close.
+  const field = (name) => view.match(new RegExp(`<input(?:(?!/>)[\\s\\S])*name="${name}"(?:(?!/>)[\\s\\S])*/>`))
+  const key = field('daemon-key')
+  assert.ok(key, 'the key field exists and has a name')
+  assert.match(key[0], /type="password"/)
+  // Not a sign-in: autofill is off, as on the console's other secret fields.
+  assert.match(key[0], /autoComplete="off"/)
+  assert.match(key[0], /spellCheck=\{false\}/)
+  assert.match(key[0], /aria-label="Access key"/)
+  // The address stays readable, and both fields are named.
+  const address = field('daemon-address')
+  assert.ok(address)
+  assert.doesNotMatch(address[0], /type="password"/)
+})
+
+test('the setup beat offers the connect form early, in a slot that is always there', () => {
+  const view = source('Onboarding.jsx')
+  // Two timers: the offer, and the unchanged wait that opens the form by itself.
+  assert.match(view, /setTimeout\(\(\) => setOffered\(true\), CONNECT_OFFER_MS\)/)
+  assert.match(view, /setTimeout\(\(\) => setManual\(true\), SLOW_BOOT_MS\)/)
+  assert.doesNotMatch(view, /setTimeout\([^)]*\), \d+\)/, 'no bare delay in the view')
+  // The slot is drawn with the beat, offered or not, so nothing above it moves
+  // when the link appears; until then the link cannot be reached.
+  const beat = view.slice(view.indexOf("{step === 'setup' && !manual && ("), view.indexOf("{step === 'setup' && manual && ("))
+  assert.match(beat, /className="ob-offer" data-offered=\{offered \|\| undefined\}/)
+  assert.match(beat, /disabled=\{!offered\}/)
+  assert.match(beat, /Connect by address instead/)
+  // A phone has no service of its own to point at, as on the waiting screen.
+  assert.match(beat, /\{!isMobile && \(/)
+  // The form opened by choice can be left again, back to the beat.
+  assert.match(view, /connectFormLine\(\{ chosen \}\)/)
+  assert.match(view, /\{chosen && !onDismiss && \(\s*<button type="button" className="ob-cta" onClick=\{leaveForm\}>/)
+})
+
+test('the offer holds its place and eases in only when motion is allowed', () => {
+  const css = source('onboarding.css')
+  const slot = css.match(/\.ob-offer \{[^}]*\}/)
+  assert.ok(slot)
+  // Hidden but laid out: its room is reserved from the first frame.
+  assert.match(slot[0], /visibility: hidden/)
+  assert.match(slot[0], /opacity: 0/)
+  assert.doesNotMatch(slot[0], /display: none/)
+  assert.match(css, /\.ob-offer\[data-offered\] \{[^}]*visibility: visible[^}]*\}/)
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{[\s\S]*?html:not\(\[data-reduce-motion\]\) \.ob-offer \{\s*transition: opacity/)
+})

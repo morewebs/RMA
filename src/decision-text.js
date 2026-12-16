@@ -6,6 +6,20 @@ function str(object, key) {
   return typeof value === 'string' && value.trim() ? value : null
 }
 
+// Codex names an approval by its own item type, and those are identifiers
+// rather than words. Every other tool keeps the name its App gave it.
+const ITEM_TYPE_TITLES = new Map([
+  ['commandExecution', 'Command'],
+  ['fileChange', 'File change'],
+  ['permissions', 'Permissions'],
+])
+
+/** The tool a decision is about, as its card's title reads; null with no name. */
+export function toolTitle(name) {
+  if (typeof name !== 'string' || !name.trim()) return null
+  return ITEM_TYPE_TITLES.get(name) ?? name
+}
+
 /**
  * The words one pending decision carries, from whichever shape the harness
  * used, with the fallbacks that keep a row honest when a harness gives none.
@@ -19,7 +33,7 @@ function str(object, key) {
 export function decisionText(decision) {
   const request = decision?.harness_request ?? {}
   const input = request.input ?? request
-  const tool = str(decision, 'tool_name') ?? str(request, 'tool_name')
+  const tool = toolTitle(str(decision, 'tool_name') ?? str(request, 'tool_name'))
   const question = str(input, 'question') ?? str(input.questions?.[0], 'question') ?? str(request, 'question')
   if (question) return { text: question, via: 'question' }
   const title = str(input, 'title') ?? str(request, 'title')

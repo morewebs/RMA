@@ -74,7 +74,11 @@ async fn start_mock_daemon() -> (u16, Arc<MockState>) {
                         "daemon": "0.4.0",
                         "harnesses": [
                             { "id": "claude", "name": "Claude Code", "available": true, "enabled": true, "signed_in": true, "version": "2.1.0" },
-                            { "id": "codex", "name": "Codex", "available": true, "enabled": true, "signed_in": true, "version": "0.9.0" }
+                            {
+                                "id": "codex", "name": "Codex", "available": true, "enabled": true, "signed_in": true, "version": "0.9.0",
+                                "permission_modes": [{ "w": "manual", "l": "Manual" }, { "w": "accept_edits", "l": "Accept edits" }],
+                                "default_permission": "accept_edits"
+                            }
                         ]
                     })),
                 )
@@ -217,7 +221,25 @@ async fn start_mock_daemon() -> (u16, Arc<MockState>) {
                     StatusCode::OK,
                     Json(json!([
                         { "id": CHAT_1, "harness": "claude", "status": "waiting", "title": "Build CLI" },
-                        { "id": CHAT_2, "harness": "codex", "status": "idle", "title": "Refactor Bots" }
+                        {
+                            "id": CHAT_2,
+                            "harness": "codex",
+                            "status": "idle",
+                            "title": "Refactor Bots",
+                            "model": "gpt-6.2-sol",
+                            "effort": "high",
+                            "workspace": "/data/worktrees/w-1",
+                            "parent": {
+                                "chat": CHAT_1,
+                                "depth": 1,
+                                "role": "worker",
+                                "brief": "Refactor the bots module",
+                                "spawned_at": 1,
+                                "start_id": "k1",
+                                "workspace_mode": "worktree",
+                                "worktree_branch": "rma/w-1"
+                            }
+                        }
                     ])),
                 )
             })
@@ -261,12 +283,17 @@ async fn start_mock_daemon() -> (u16, Arc<MockState>) {
                     StatusCode::OK,
                     Json(json!({
                         "session": { "id": id, "harness": "claude", "status": "idle", "title": "Build CLI" },
-                        "head": 2,
+                        "head": 7,
                         "events": [
-                            { "seq": 1, "payload": { "type": "user_message", "text": "hi" } },
-                            { "seq": 2, "payload": { "type": "assistant_delta", "text": "hello world" } }
+                            { "seq": 0, "session_id": id, "type": "message.added", "message": { "id": "m0", "turn": 0, "role": "user", "text": "hi" } },
+                            { "seq": 1, "session_id": id, "type": "turn.started", "turn": 0 },
+                            { "seq": 2, "session_id": id, "type": "message.delta", "turn": 0, "text": "hello " },
+                            { "seq": 3, "session_id": id, "type": "message.delta", "turn": 0, "text": "world" },
+                            { "seq": 4, "session_id": id, "type": "message.added", "message": { "id": "m1", "turn": 0, "role": "assistant", "text": "hello world" } },
+                            { "seq": 5, "session_id": id, "type": "turn.completed", "turn": 0, "outcome": "success", "coarse": "completed" },
+                            { "seq": 6, "session_id": id, "type": "session.status_changed", "status": "idle" }
                         ],
-                        "decisions": []
+                        "decisions": if id == CHAT_1 { json!([claude_decision()]) } else { json!([]) }
                     })),
                 )
             }),
@@ -281,8 +308,11 @@ async fn start_mock_daemon() -> (u16, Arc<MockState>) {
                         .unwrap();
                 }
                 let sse = concat!(
-                    "id: 3\nevent: delta\ndata: {\"seq\":3,\"payload\":{\"type\":\"assistant_delta\",\"text\":\"Done!\"}}\n\n",
-                    "id: 4\nevent: status\ndata: {\"seq\":4,\"payload\":{\"type\":\"status\",\"status\":\"idle\"}}\n\n"
+                    "id: 7\ndata: {\"seq\":7,\"type\":\"turn.started\",\"turn\":1}\n\n",
+                    "id: 8\ndata: {\"seq\":8,\"type\":\"message.delta\",\"turn\":1,\"text\":\"Done!\"}\n\n",
+                    "id: 9\ndata: {\"seq\":9,\"type\":\"message.added\",\"message\":{\"id\":\"m2\",\"turn\":1,\"role\":\"assistant\",\"text\":\"Done!\"}}\n\n",
+                    "id: 10\ndata: {\"seq\":10,\"type\":\"turn.completed\",\"turn\":1,\"outcome\":\"success\",\"coarse\":\"completed\"}\n\n",
+                    "id: 11\ndata: {\"seq\":11,\"type\":\"session.status_changed\",\"status\":\"idle\"}\n\n"
                 );
                 Response::builder()
                     .status(StatusCode::OK)
@@ -317,9 +347,9 @@ async fn start_mock_daemon() -> (u16, Arc<MockState>) {
                     return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauth" })));
                 }
                 let list = if id == CHAT_1 {
-                    json!([{ "id": DECISION_1, "session_id": CHAT_1, "state": "pending", "summary": "Run cargo test" }])
+                    json!([claude_decision()])
                 } else {
-                    json!([{ "id": DECISION_2, "session_id": CHAT_2, "state": "pending", "summary": "Write file" }])
+                    json!([opencode_decision()])
                 };
                 (StatusCode::OK, Json(list))
             }),
@@ -332,6 +362,77 @@ async fn start_mock_daemon() -> (u16, Arc<MockState>) {
                 }
                 st.answered.lock().unwrap().push((id.clone(), body));
                 (StatusCode::OK, Json(json!({ "id": id, "state": "answered" })))
+            }),
+        )
+        .route(
+            "/sessions/{id}/snapshots",
+            get(|headers: HeaderMap, Path(id): Path<String>| async move {
+                if !check_auth(&headers) {
+                    return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauth" })));
+                }
+                let snapshots = if id == CHAT_1 {
+                    json!([
+                        {
+                            "session_id": id,
+                            "turn": 0,
+                            "repo_root": "/work/rma",
+                            "pre_turn_tree_sha": "aaaaaaaaaaaa1111111111111111111111111111",
+                            "pre_turn_ref": "refs/openremote/snapshots/1111aaaa/0-pre",
+                            "post_turn_tree_sha": "bbbbbbbbbbbb2222222222222222222222222222",
+                            "post_turn_ref": "refs/openremote/snapshots/1111aaaa/0-post",
+                            "created_at": 1,
+                            "completed_at": 2,
+                            "turn_start_seq": 1
+                        },
+                        {
+                            "session_id": id,
+                            "turn": 1,
+                            "repo_root": "/work/rma",
+                            "pre_turn_tree_sha": "cccccccccccc3333333333333333333333333333",
+                            "created_at": 3
+                        }
+                    ])
+                } else {
+                    json!([])
+                };
+                (
+                    StatusCode::OK,
+                    Json(json!({ "session_id": id, "snapshots": snapshots })),
+                )
+            }),
+        )
+        .route(
+            "/agents/settings",
+            get(|headers: HeaderMap| async move {
+                if !check_auth(&headers) {
+                    return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauth" })));
+                }
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "tools": true,
+                        "max_depth": 2,
+                        "harnesses": [],
+                        "permissions": { "codex": "manual" }
+                    })),
+                )
+            }),
+        )
+        .route(
+            "/harnesses/{id}/models",
+            get(|headers: HeaderMap, Path(id): Path<String>| async move {
+                if !check_auth(&headers) {
+                    return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauth" })));
+                }
+                let models = if id == "codex" {
+                    json!([
+                        { "model": "gpt-6.2-sol", "is_default": true, "reasoning_efforts": ["low", "high"] },
+                        { "model": "gpt-6.2-mini", "is_default": false }
+                    ])
+                } else {
+                    json!([])
+                };
+                (StatusCode::OK, Json(models))
             }),
         )
         .route(
@@ -368,6 +469,43 @@ async fn start_mock_daemon() -> (u16, Arc<MockState>) {
         axum::serve(listener, router).await.unwrap();
     });
     (port, state)
+}
+
+/// A pending approval as Claude Code words it.
+fn claude_decision() -> Value {
+    json!({
+        "id": DECISION_1,
+        "session_id": CHAT_1,
+        "turn": 0,
+        "kind": "approval",
+        "state": "pending",
+        "harness_request": { "tool_name": "Bash", "input": { "command": "cargo test" } },
+        "tool_name": "Bash",
+        "options": [
+            { "id": "allow", "label": "Allow" },
+            { "id": "deny", "label": "Deny" }
+        ],
+        "created_at": 1
+    })
+}
+
+/// A pending approval as OpenCode words it.
+fn opencode_decision() -> Value {
+    json!({
+        "id": DECISION_2,
+        "session_id": CHAT_2,
+        "turn": 0,
+        "kind": "approval",
+        "state": "pending",
+        "harness_request": { "permission": "edit" },
+        "tool_name": "edit",
+        "options": [
+            { "id": "once", "label": "Allow once" },
+            { "id": "always", "label": "Always allow" },
+            { "id": "reject", "label": "Reject" }
+        ],
+        "created_at": 1
+    })
 }
 
 fn s(list: &[&str]) -> Vec<String> {
@@ -861,5 +999,949 @@ async fn team_cli_skill_works_offline_and_team_commands_use_rma_chat_id() {
     assert!(
         calls.iter().any(|c| c.contains("agents_act:stop_all")),
         "{calls:?}"
+    );
+}
+
+/// Run one `rma-cli` invocation against the mock at `port` and return its
+/// exit code, stdout and stderr.
+async fn cli(port: u16, env: &EnvLookup, args: &[&str]) -> (u8, String, String) {
+    let base_url = format!("http://127.0.0.1:{port}");
+    let mut full = s(&["--url", &base_url, "--token", TEST_TOKEN, "--no-autostart"]);
+    full.extend(args.iter().map(|a| (*a).to_string()));
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run_cli("rma-cli", &full, env, false, &mut out, &mut err).await;
+    (
+        code,
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+    )
+}
+
+fn no_env() -> EnvLookup {
+    EnvLookup::from_pairs(std::iter::empty::<(&str, &str)>())
+}
+
+/// One daemon event as it is stored and streamed: `seq` and `session_id`
+/// beside the payload's own fields.
+fn ev(seq: u64, mut payload: Value) -> Value {
+    payload["seq"] = json!(seq);
+    payload["session_id"] = json!(CHAT_1);
+    payload
+}
+
+fn user_message(seq: u64, turn: u64, text: &str) -> Value {
+    ev(
+        seq,
+        json!({ "type": "message.added", "message": { "id": format!("u{seq}"), "turn": turn, "role": "user", "text": text } }),
+    )
+}
+
+fn assistant_message(seq: u64, turn: u64, text: &str) -> Value {
+    ev(
+        seq,
+        json!({ "type": "message.added", "message": { "id": format!("a{seq}"), "turn": turn, "role": "assistant", "text": text } }),
+    )
+}
+
+fn delta(seq: u64, turn: u64, text: &str) -> Value {
+    ev(
+        seq,
+        json!({ "type": "message.delta", "turn": turn, "text": text }),
+    )
+}
+
+fn turn_started(seq: u64, turn: u64) -> Value {
+    ev(seq, json!({ "type": "turn.started", "turn": turn }))
+}
+
+fn turn_completed(seq: u64, turn: u64, outcome: &str, coarse: &str) -> Value {
+    ev(
+        seq,
+        json!({ "type": "turn.completed", "turn": turn, "outcome": outcome, "coarse": coarse }),
+    )
+}
+
+fn status_changed(seq: u64, status: &str) -> Value {
+    ev(
+        seq,
+        json!({ "type": "session.status_changed", "status": status }),
+    )
+}
+
+fn daemon_error(seq: u64, message: &str) -> Value {
+    ev(seq, json!({ "type": "daemon.error", "message": message }))
+}
+
+/// A stand-in daemon whose event stream behaves like the real one's: it
+/// replays the stored events strictly after the cursor, plays `live` once a
+/// prompt arrives, and then keeps the stream open without ending it.
+struct Scripted {
+    /// What `GET /sessions/{id}` answers.
+    session: Value,
+    /// The chat's history before the prompt, with `seq` counting from 0.
+    stored: Vec<Value>,
+    /// What the prompt causes: a delay in milliseconds, then the event.
+    live: Vec<(u64, Value)>,
+}
+
+struct ScriptedState {
+    script: Scripted,
+    prompted: tokio::sync::watch::Sender<bool>,
+    /// A turn is already running: `live` plays without a prompt, and the
+    /// chat reads as `working` until it has played.
+    running: bool,
+    played: std::sync::atomic::AtomicBool,
+}
+
+async fn start_scripted_daemon(script: Scripted) -> u16 {
+    start_scripted(script, false).await
+}
+
+/// A scripted daemon whose chat is in the middle of a turn.
+async fn start_scripted_daemon_mid_turn(script: Scripted) -> u16 {
+    start_scripted(script, true).await
+}
+
+async fn start_scripted(script: Scripted, running: bool) -> u16 {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (prompted, _) = tokio::sync::watch::channel(false);
+    let state = Arc::new(ScriptedState {
+        script,
+        prompted,
+        running,
+        played: std::sync::atomic::AtomicBool::new(false),
+    });
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(serve_scripted(stream, Arc::clone(&state)));
+        }
+    });
+    port
+}
+
+async fn write_json(stream: &mut tokio::net::TcpStream, status: &str, body: &Value) {
+    use tokio::io::AsyncWriteExt;
+    let text = body.to_string();
+    let reply = format!(
+        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+        text.len()
+    );
+    let _ = stream.write_all(reply.as_bytes()).await;
+    let _ = stream.shutdown().await;
+}
+
+async fn write_sse_chunk(stream: &mut tokio::net::TcpStream, event: &Value) -> bool {
+    use tokio::io::AsyncWriteExt;
+    let frame = format!("id: {}\ndata: {}\n\n", event["seq"], event);
+    let chunk = format!("{:x}\r\n{frame}\r\n", frame.len());
+    stream.write_all(chunk.as_bytes()).await.is_ok() && stream.flush().await.is_ok()
+}
+
+fn query_number(query: &str, key: &str) -> Option<u64> {
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(name, _)| *name == key)
+        .and_then(|(_, value)| value.parse().ok())
+}
+
+async fn serve_scripted(mut stream: tokio::net::TcpStream, state: Arc<ScriptedState>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut buf = Vec::new();
+    let head_end = loop {
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+        let mut chunk = [0u8; 4096];
+        match stream.read(&mut chunk).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+    let mut lines = head.lines();
+    let mut request_line = lines.next().unwrap_or_default().split_whitespace();
+    let method = request_line.next().unwrap_or_default().to_string();
+    let target = request_line.next().unwrap_or_default().to_string();
+    let mut content_length = 0usize;
+    let mut authorized = false;
+    for line in lines {
+        let lower = line.to_ascii_lowercase();
+        if let Some(value) = lower.strip_prefix("content-length:") {
+            content_length = value.trim().parse().unwrap_or(0);
+        }
+        if lower.starts_with("authorization:") {
+            authorized = line.trim().ends_with(TEST_TOKEN);
+        }
+    }
+    while buf.len() < head_end + content_length {
+        let mut chunk = [0u8; 4096];
+        match stream.read(&mut chunk).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    }
+    if !authorized {
+        return write_json(
+            &mut stream,
+            "401 Unauthorized",
+            &json!({ "error": "unauth" }),
+        )
+        .await;
+    }
+
+    let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
+    let script = &state.script;
+    match (method.as_str(), path) {
+        ("GET", "/sessions") => {
+            write_json(&mut stream, "200 OK", &json!([script.session])).await;
+        }
+        ("GET", p) if p.ends_with("/events") => {
+            let after = query_number(query, "after");
+            let opened = stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n",
+                )
+                .await;
+            if opened.is_err() {
+                return;
+            }
+            let later =
+                |event: &&Value| after.is_none_or(|cursor| event["seq"].as_u64() > Some(cursor));
+            for event in script.stored.iter().filter(later) {
+                if !write_sse_chunk(&mut stream, event).await {
+                    return;
+                }
+            }
+            if !state.running {
+                let mut prompted = state.prompted.subscribe();
+                if prompted.wait_for(|sent| *sent).await.is_err() {
+                    return;
+                }
+            }
+            for (delay_ms, event) in script.live.iter().filter(|(_, event)| later(&event)) {
+                tokio::time::sleep(std::time::Duration::from_millis(*delay_ms)).await;
+                if !write_sse_chunk(&mut stream, event).await {
+                    return;
+                }
+            }
+            state
+                .played
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            // The real stream never ends by itself: hold it until the client goes.
+            tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+        }
+        ("GET", p) if p.ends_with("/history") => {
+            let from = query_number(query, "from").unwrap_or(0);
+            let mut events: Vec<Value> = script
+                .stored
+                .iter()
+                .filter(|event| event["seq"].as_u64() >= Some(from))
+                .cloned()
+                .collect();
+            if let Some(limit) = query_number(query, "limit") {
+                let keep = (limit as usize).max(1);
+                if events.len() > keep {
+                    events.drain(..events.len() - keep);
+                }
+            }
+            write_json(
+                &mut stream,
+                "200 OK",
+                &json!({
+                    "session": script.session,
+                    "head": script.stored.len(),
+                    "events": events,
+                    "decisions": []
+                }),
+            )
+            .await;
+        }
+        ("GET", p) if p.ends_with("/decisions") => {
+            write_json(&mut stream, "200 OK", &json!([])).await;
+        }
+        ("POST", p) if p.ends_with("/prompts") || p.ends_with("/steer") => {
+            state.prompted.send_replace(true);
+            write_json(
+                &mut stream,
+                "200 OK",
+                &json!({ "status": "completed", "result": { "delivered": true } }),
+            )
+            .await;
+        }
+        ("GET", p) if p.starts_with("/sessions/") => {
+            let mut session = script.session.clone();
+            if state.running && !state.played.load(std::sync::atomic::Ordering::SeqCst) {
+                session["status"] = json!("working");
+            }
+            write_json(&mut stream, "200 OK", &session).await;
+        }
+        _ => {
+            write_json(
+                &mut stream,
+                "404 Not Found",
+                &json!({ "error": "no such route" }),
+            )
+            .await;
+        }
+    }
+}
+
+fn idle_session(title: &str) -> Value {
+    json!({ "id": CHAT_1, "harness": "opencode", "status": "idle", "title": title })
+}
+
+#[tokio::test]
+async fn chat_read_and_tail_print_the_daemons_real_events() {
+    let (port, _) = start_mock_daemon().await;
+    let env = no_env();
+
+    // Human `chat read`: each message once, under its role, with its text.
+    let (code, out, err) = cli(port, &env, &["chat", "read", CHAT_1]).await;
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(out.contains("[user] hi"), "{out}");
+    assert!(out.contains("[assistant] hello world"), "{out}");
+    assert_eq!(
+        out.matches("hello world").count(),
+        1,
+        "a streamed message and its final copy are one message: {out}"
+    );
+    assert!(
+        !out.contains("[event]") && !out.contains("[message.delta]"),
+        "{out}"
+    );
+    assert!(out.contains("completed"), "the turn's end is shown: {out}");
+    assert!(
+        out.contains(&format!(
+            "decision {DECISION_1}: Bash (choices: allow, deny)"
+        )),
+        "a pending decision lists its own choices: {out}"
+    );
+
+    // JSON `chat read`: the same messages as fields.
+    let (code, out, err) = cli(port, &env, &["--json", "chat", "read", CHAT_1]).await;
+    assert_eq!(code, 0, "stderr: {err}");
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    let messages = parsed["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["role"], "user");
+    assert_eq!(messages[0]["text"], "hi");
+    assert_eq!(messages[1]["role"], "assistant");
+    assert_eq!(messages[1]["text"], "hello world");
+    assert_eq!(
+        messages.iter().filter(|m| m["role"] == "assistant").count(),
+        1,
+        "{messages:?}"
+    );
+    assert_eq!(parsed["pending_decisions"][0]["id"], DECISION_1);
+
+    // Human `chat tail`: one line per event, named and with its text.
+    let (code, out, err) = cli(port, &env, &["chat", "tail", CHAT_1, "--limit", "4"]).await;
+    assert_eq!(code, 0, "stderr: {err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 4, "{out}");
+    assert_eq!(lines[0], "#7 [turn.started] turn 1");
+    assert_eq!(lines[1], "#8 [message.delta] Done!");
+    assert_eq!(lines[2], "#9 [assistant] Done!");
+    assert_eq!(lines[3], "#10 [turn.completed] turn 1 completed (success)");
+
+    // JSON `chat tail`: the raw events, one per line.
+    let (code, out, err) = cli(
+        port,
+        &env,
+        &["--json", "chat", "tail", CHAT_1, "--limit", "2"],
+    )
+    .await;
+    assert_eq!(code, 0, "stderr: {err}");
+    let first: Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+    assert_eq!(first["type"], "turn.started");
+}
+
+#[tokio::test]
+async fn chat_read_keeps_the_streamed_text_of_a_turn_that_never_finished_its_message() {
+    // An interrupted turn has its pieces but no final message.
+    let port = start_scripted_daemon(Scripted {
+        session: idle_session("Interrupted"),
+        stored: vec![
+            user_message(0, 0, "count to ten"),
+            turn_started(1, 0),
+            delta(2, 0, "one, "),
+            delta(3, 0, "two"),
+            turn_completed(4, 0, "aborted", "interrupted"),
+            status_changed(5, "idle"),
+        ],
+        live: vec![],
+    })
+    .await;
+    let (code, out, err) = cli(port, &no_env(), &["--json", "chat", "read", CHAT_1]).await;
+    assert_eq!(code, 0, "stderr: {err}");
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    let assistant: Vec<&Value> = parsed["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .collect();
+    assert_eq!(assistant.len(), 1, "{parsed}");
+    assert_eq!(assistant[0]["text"], "one, two");
+    assert_eq!(assistant[0]["partial"], true);
+}
+
+#[tokio::test]
+async fn send_and_wait_reports_a_failed_turn_with_the_daemons_reason() {
+    let reason = "Model unavailable: opencode/does-not-exist-free";
+    // The daemon's own order for a failed turn: the turn ends, the chat goes
+    // idle, and only then comes the error that says why.
+    let failing = || Scripted {
+        session: idle_session("Failing"),
+        stored: vec![status_changed(0, "idle")],
+        live: vec![
+            (0, user_message(1, 0, "pong?")),
+            (0, turn_started(2, 0)),
+            (0, turn_completed(3, 0, "error", "failed")),
+            (0, status_changed(4, "idle")),
+            (150, daemon_error(5, reason)),
+        ],
+    };
+
+    let port = start_scripted_daemon(failing()).await;
+    let (code, out, err) = cli(
+        port,
+        &no_env(),
+        &["chat", "send", CHAT_1, "pong?", "--wait", "20"],
+    )
+    .await;
+    assert_eq!(code, 1, "a failed turn is not a success. stderr: {err}");
+    assert!(err.contains(reason), "stderr says why: {err}");
+    assert!(out.contains("(failed)"), "{out}");
+    assert!(!out.contains("(idle)"), "{out}");
+
+    let port = start_scripted_daemon(failing()).await;
+    let (code, out, err) = cli(
+        port,
+        &no_env(),
+        &["--json", "chat", "send", CHAT_1, "pong?", "--wait", "20"],
+    )
+    .await;
+    assert_eq!(code, 1, "stderr: {err}");
+    let parsed: Value = serde_json::from_str(&out).expect("stdout is one JSON document");
+    assert_eq!(parsed["wait"]["failed"], true);
+    assert_eq!(parsed["wait"]["interrupted"], false);
+    assert_eq!(parsed["wait"]["coarse"], "failed");
+    assert_eq!(parsed["wait"]["outcome"], "error");
+    assert_eq!(parsed["wait"]["error"], reason);
+    assert_eq!(parsed["wait"]["settled"], true);
+}
+
+#[tokio::test]
+async fn send_and_wait_reports_a_failed_turn_that_gives_no_reason() {
+    // No error follows this turn's end: the wait must still end, and say
+    // what little is known.
+    let port = start_scripted_daemon(Scripted {
+        session: idle_session("Silent failure"),
+        stored: vec![status_changed(0, "idle")],
+        live: vec![
+            (0, turn_started(1, 0)),
+            (0, turn_completed(2, 0, "error_during_execution", "failed")),
+            (0, status_changed(3, "idle")),
+        ],
+    })
+    .await;
+    let (code, out, err) = cli(
+        port,
+        &no_env(),
+        &["--json", "chat", "send", CHAT_1, "go", "--wait", "30"],
+    )
+    .await;
+    assert_eq!(code, 1, "stderr: {err}");
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["wait"]["failed"], true);
+    assert_eq!(parsed["wait"]["timed_out"], false);
+    let error = parsed["wait"]["error"].as_str().unwrap();
+    assert!(error.contains("error_during_execution"), "{error}");
+}
+
+#[tokio::test]
+async fn send_and_wait_keeps_a_daemon_note_beside_a_turn_that_completed() {
+    // The daemon reports an error that does not end the turn (a setting the
+    // App refused): the turn's own ending decides, and the note is shown.
+    let note = "The App would not switch models mid-turn.";
+    let noted = || Scripted {
+        session: idle_session("Noted"),
+        stored: vec![status_changed(0, "idle")],
+        live: vec![
+            (0, turn_started(1, 0)),
+            (0, daemon_error(2, note)),
+            (0, assistant_message(3, 0, "Done.")),
+            (0, turn_completed(4, 0, "success", "completed")),
+            (0, status_changed(5, "idle")),
+        ],
+    };
+    let port = start_scripted_daemon(noted()).await;
+    let (code, out, err) = cli(
+        port,
+        &no_env(),
+        &["--json", "chat", "send", CHAT_1, "go", "--wait", "20"],
+    )
+    .await;
+    assert_eq!(code, 0, "stderr: {err}");
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["wait"]["failed"], false);
+    assert_eq!(parsed["wait"]["error"], Value::Null);
+    assert_eq!(parsed["wait"]["errors"][0], note);
+    assert_eq!(parsed["wait"]["reply"], "Done.");
+
+    let port = start_scripted_daemon(noted()).await;
+    let (code, out, _) = cli(
+        port,
+        &no_env(),
+        &["chat", "send", CHAT_1, "go", "--wait", "20"],
+    )
+    .await;
+    assert_eq!(code, 0);
+    assert!(out.starts_with("Done."), "{out}");
+    assert!(out.contains(note), "{out}");
+}
+
+#[tokio::test]
+async fn chat_wait_reports_a_running_turn_that_fails() {
+    let reason = "Provider request failed with HTTP 403";
+    let port = start_scripted_daemon_mid_turn(Scripted {
+        session: idle_session("Mid turn"),
+        stored: vec![user_message(0, 0, "go"), turn_started(1, 0)],
+        live: vec![
+            (50, delta(2, 0, "Let me ")),
+            (0, turn_completed(3, 0, "error", "failed")),
+            (0, status_changed(4, "idle")),
+            (100, daemon_error(5, reason)),
+        ],
+    })
+    .await;
+    let (code, out, err) = cli(
+        port,
+        &no_env(),
+        &["--json", "chat", "wait", CHAT_1, "--timeout", "20"],
+    )
+    .await;
+    assert_eq!(code, 1, "stdout: {out} stderr: {err}");
+    assert!(err.contains(reason), "{err}");
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["failed"], true);
+    assert_eq!(parsed["error"], reason);
+    assert_eq!(parsed["status"], "idle");
+    assert_eq!(parsed["reply"], "Let me ");
+    assert_eq!(parsed["last_seq"], 5);
+}
+
+#[tokio::test]
+async fn send_and_wait_reads_an_error_that_is_the_first_event_after_the_prompt() {
+    // A command the App refuses: the error comes first, at the very next
+    // sequence number, and the turn's end follows it.
+    let port = start_scripted_daemon(Scripted {
+        session: idle_session("Refused"),
+        stored: vec![status_changed(0, "idle")],
+        live: vec![
+            (0, daemon_error(1, "boom")),
+            (0, turn_completed(2, 0, "failed", "failed")),
+            (0, status_changed(3, "idle")),
+        ],
+    })
+    .await;
+    let (code, out, err) = cli(
+        port,
+        &no_env(),
+        &["--json", "chat", "send", CHAT_1, "/compact", "--wait", "20"],
+    )
+    .await;
+    assert_eq!(code, 1, "stderr: {err}");
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["wait"]["failed"], true);
+    assert_eq!(parsed["wait"]["error"], "boom");
+}
+
+#[tokio::test]
+async fn send_and_wait_reports_an_interrupted_turn_as_interrupted() {
+    let interrupted = || Scripted {
+        session: idle_session("Interrupted"),
+        stored: vec![status_changed(0, "idle")],
+        live: vec![
+            (0, user_message(1, 0, "count")),
+            (0, turn_started(2, 0)),
+            (0, delta(3, 0, "one, two")),
+            (0, turn_completed(4, 0, "aborted", "interrupted")),
+            (0, status_changed(5, "idle")),
+        ],
+    };
+
+    let port = start_scripted_daemon(interrupted()).await;
+    let (code, out, err) = cli(
+        port,
+        &no_env(),
+        &["chat", "send", CHAT_1, "count", "--wait", "20"],
+    )
+    .await;
+    assert_eq!(code, 6, "stderr: {err}");
+    assert!(out.contains("one, two"), "the partial reply is kept: {out}");
+    assert!(err.contains("interrupted"), "{err}");
+
+    let port = start_scripted_daemon(interrupted()).await;
+    let (code, out, _) = cli(
+        port,
+        &no_env(),
+        &["--json", "chat", "send", CHAT_1, "count", "--wait", "20"],
+    )
+    .await;
+    assert_eq!(code, 6);
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["wait"]["interrupted"], true);
+    assert_eq!(parsed["wait"]["failed"], false);
+    assert_eq!(parsed["wait"]["coarse"], "interrupted");
+    assert_eq!(parsed["wait"]["reply"], "one, two");
+    assert_eq!(parsed["wait"]["error"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_steered_message_is_waited_for_past_the_turn_it_interrupted() {
+    // An App that cannot take a message mid-turn: the daemon interrupts the
+    // running turn, and the steered message runs in the turn after it.
+    let port = start_scripted_daemon(Scripted {
+        session: idle_session("Steered"),
+        stored: vec![
+            user_message(0, 0, "count to a hundred"),
+            turn_started(1, 0),
+            delta(2, 0, "one, two"),
+        ],
+        live: vec![
+            (0, delta(3, 0, ", three")),
+            (0, turn_completed(4, 0, "aborted", "interrupted")),
+            (0, status_changed(5, "idle")),
+            (50, status_changed(6, "working")),
+            (0, turn_started(7, 1)),
+            (0, user_message(8, 1, "stop counting")),
+            (0, delta(9, 1, "Stopped.")),
+            (0, assistant_message(10, 1, "Stopped.")),
+            (0, turn_completed(11, 1, "success", "completed")),
+            (0, status_changed(12, "idle")),
+        ],
+    })
+    .await;
+    let (code, out, err) = cli(
+        port,
+        &no_env(),
+        &[
+            "--json",
+            "chat",
+            "send",
+            CHAT_1,
+            "stop counting",
+            "--mode",
+            "steer",
+            "--wait",
+            "20",
+        ],
+    )
+    .await;
+    assert_eq!(code, 0, "stdout: {out} stderr: {err}");
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["wait"]["interrupted"], false);
+    assert_eq!(parsed["wait"]["coarse"], "completed");
+    assert_eq!(parsed["wait"]["reply"], "Stopped.");
+    assert_eq!(parsed["wait"]["last_seq"], 11);
+}
+
+#[tokio::test]
+async fn an_interrupted_turn_with_no_turn_after_it_is_still_reported() {
+    // The message went into the running turn, and that turn was interrupted:
+    // no other turn follows, so the wait reports the interruption.
+    let port = start_scripted_daemon(Scripted {
+        session: idle_session("Folded in"),
+        stored: vec![user_message(0, 0, "count"), turn_started(1, 0)],
+        live: vec![
+            (0, user_message(2, 0, "faster")),
+            (0, delta(3, 0, "one, two")),
+            (0, turn_completed(4, 0, "aborted", "interrupted")),
+            (0, status_changed(5, "idle")),
+        ],
+    })
+    .await;
+    let (code, out, err) = cli(
+        port,
+        &no_env(),
+        &[
+            "--json", "chat", "send", CHAT_1, "faster", "--mode", "steer", "--wait", "20",
+        ],
+    )
+    .await;
+    assert_eq!(code, 6, "stdout: {out} stderr: {err}");
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["wait"]["interrupted"], true);
+    assert_eq!(parsed["wait"]["timed_out"], false);
+    assert_eq!(parsed["wait"]["reply"], "one, two");
+}
+
+#[tokio::test]
+async fn send_and_wait_separates_messages_but_not_the_pieces_of_one_message() {
+    let port = start_scripted_daemon(Scripted {
+        session: idle_session("Lead"),
+        stored: vec![status_changed(0, "idle")],
+        live: vec![
+            (0, user_message(1, 0, "go")),
+            (0, turn_started(2, 0)),
+            // A streamed message: its pieces, then the whole of it.
+            (0, delta(3, 0, "Still waiting on ")),
+            (0, delta(4, 0, "the worker.")),
+            (0, assistant_message(5, 0, "Still waiting on the worker.")),
+            // A message that was never streamed.
+            (0, assistant_message(6, 0, "Checking the diff.")),
+            // Another streamed one.
+            (0, delta(7, 0, "Both workers ")),
+            (0, delta(8, 0, "finished.")),
+            (0, assistant_message(9, 0, "Both workers finished.")),
+            (0, turn_completed(10, 0, "success", "completed")),
+            (0, status_changed(11, "idle")),
+        ],
+    })
+    .await;
+    let (code, out, err) = cli(
+        port,
+        &no_env(),
+        &["--json", "chat", "send", CHAT_1, "go", "--wait", "20"],
+    )
+    .await;
+    assert_eq!(code, 0, "stderr: {err}");
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        parsed["wait"]["reply"],
+        "Still waiting on the worker.\n\nChecking the diff.\n\nBoth workers finished."
+    );
+    assert_eq!(parsed["wait"]["failed"], false);
+    assert_eq!(parsed["wait"]["coarse"], "completed");
+}
+
+#[tokio::test]
+async fn chat_wait_on_a_settled_chat_says_how_its_last_turn_ended() {
+    // The turn failed before anyone waited: the chat is idle again.
+    let reason = "Free usage limit reached.";
+    let port = start_scripted_daemon(Scripted {
+        session: idle_session("Out of quota"),
+        stored: vec![
+            user_message(0, 0, "first"),
+            turn_started(1, 0),
+            assistant_message(2, 0, "fine"),
+            turn_completed(3, 0, "success", "completed"),
+            status_changed(4, "idle"),
+            user_message(5, 1, "second"),
+            turn_started(6, 1),
+            turn_completed(7, 1, "error", "failed"),
+            status_changed(8, "idle"),
+            daemon_error(9, reason),
+        ],
+        live: vec![],
+    })
+    .await;
+    let (code, out, err) = cli(port, &no_env(), &["chat", "wait", CHAT_1]).await;
+    assert_eq!(code, 1, "stdout: {out} stderr: {err}");
+    assert!(err.contains(reason), "{err}");
+    assert!(out.contains("failed"), "{out}");
+    let (code, out, _) = cli(port, &no_env(), &["--json", "chat", "wait", CHAT_1]).await;
+    assert_eq!(code, 1);
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["failed"], true);
+    assert_eq!(parsed["error"], reason);
+    assert_eq!(parsed["status"], "idle");
+
+    // A chat whose App process died says so through its status.
+    let port = start_scripted_daemon(Scripted {
+        session: json!({
+            "id": CHAT_1,
+            "harness": "claude",
+            "status": "failed",
+            "title": "Crashed",
+            "last_error": "the App exited: code 1"
+        }),
+        stored: vec![
+            user_message(0, 0, "hi"),
+            turn_started(1, 0),
+            ev(
+                2,
+                json!({ "type": "session.status_changed", "status": "failed", "reason": "the App exited: code 1" }),
+            ),
+        ],
+        live: vec![],
+    })
+    .await;
+    let (code, _, err) = cli(port, &no_env(), &["chat", "wait", CHAT_1]).await;
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("the App exited: code 1"), "{err}");
+
+    // A chat whose last turn went well is still a success.
+    let port = start_scripted_daemon(Scripted {
+        session: idle_session("Fine"),
+        stored: vec![
+            user_message(0, 0, "hi"),
+            turn_started(1, 0),
+            assistant_message(2, 0, "hello"),
+            turn_completed(3, 0, "success", "completed"),
+            status_changed(4, "idle"),
+        ],
+        live: vec![],
+    })
+    .await;
+    let (code, out, err) = cli(port, &no_env(), &["--json", "chat", "wait", CHAT_1]).await;
+    assert_eq!(code, 0, "{err}");
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["failed"], false);
+    assert_eq!(parsed["coarse"], "completed");
+}
+
+#[tokio::test]
+async fn chat_snapshots_lists_each_turn_in_human_output() {
+    let (port, _) = start_mock_daemon().await;
+    let env = no_env();
+
+    let (code, out, err) = cli(port, &env, &["chat", "snapshots", CHAT_1]).await;
+    assert_eq!(code, 0, "stderr: {err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines,
+        vec!["0\taaaaaaaaaaaa\tbbbbbbbbbbbb\t1", "1\tcccccccccccc\t-\t-"],
+        "{out}"
+    );
+
+    let (code, out, _) = cli(port, &env, &["chat", "snapshots", CHAT_2]).await;
+    assert_eq!(code, 0);
+    assert_eq!(out.trim(), "no snapshots");
+
+    let (code, out, _) = cli(port, &env, &["--json", "chat", "snapshots", CHAT_1]).await;
+    assert_eq!(code, 0);
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["snapshots"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn approvals_show_each_decisions_own_choices() {
+    let (port, _) = start_mock_daemon().await;
+    let env = no_env();
+
+    // Each App words its choices differently; the list shows the decision's own.
+    let (code, out, err) = cli(port, &env, &["approval", "list", "--chat", CHAT_2]).await;
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(out.contains(DECISION_2), "{out}");
+    assert!(out.contains("edit"), "the tool asked about: {out}");
+    assert!(out.contains("once, always, reject"), "{out}");
+
+    let (code, out, _) = cli(port, &env, &["approval", "list", "--chat", CHAT_1]).await;
+    assert_eq!(code, 0);
+    assert!(out.contains("Bash") && out.contains("allow, deny"), "{out}");
+
+    // A turn that stops on a decision names the choices too.
+    let (code, out, err) = cli(
+        port,
+        &env,
+        &["chat", "send", CHAT_2, "write it", "--wait", "5"],
+    )
+    .await;
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(
+        out.contains(&format!(
+            "{DECISION_2}: edit (choices: once, always, reject)"
+        )),
+        "{out}"
+    );
+
+    // The help points at the decision's own list, not at one App's words.
+    let (code, help, _) = cli(port, &env, &["approval", "answer", "--help"]).await;
+    assert_eq!(code, 0);
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(help.contains("choices the decision itself lists"), "{help}");
+    assert!(!help.contains("allow_always"), "{help}");
+}
+
+#[tokio::test]
+async fn team_harnesses_needs_no_chat_and_team_list_json_is_structured() {
+    let (port, state) = start_mock_daemon().await;
+
+    // No chat named and none in the environment: the catalog still reads.
+    let env = no_env();
+    let (code, out, err) = cli(port, &env, &["team", "harnesses", "codex"]).await;
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(out.contains("codex (Codex)"), "{out}");
+    assert!(
+        out.contains("gpt-6.2-sol (default) [effort: low, high]"),
+        "{out}"
+    );
+    assert!(out.contains("gpt-6.2-mini"), "{out}");
+    assert!(out.contains("\"manual\""), "the worker permission: {out}");
+
+    let (code, out, err) = cli(port, &env, &["--json", "team", "harnesses", "codex"]).await;
+    assert_eq!(code, 0, "stderr: {err}");
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["harnesses"][0]["id"], "codex");
+    assert_eq!(parsed["harnesses"][0]["models"][0]["model"], "gpt-6.2-sol");
+    assert_eq!(parsed["harnesses"][0]["permission"], "manual");
+
+    let (code, out, err) = cli(port, &env, &["team", "harnesses"]).await;
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(
+        out.contains("claude (Claude Code)") && out.contains("codex (Codex)"),
+        "{out}"
+    );
+
+    let (code, _, err) = cli(port, &env, &["team", "harnesses", "nope"]).await;
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("claude, codex"),
+        "names what can be used: {err}"
+    );
+    assert!(
+        !state
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c.contains("agents/call")),
+        "no chat, so no team tool call"
+    );
+
+    // With a chat, the daemon's own answer is used.
+    let env_chat = EnvLookup::from_pairs([(ENV_RMA_CHAT_ID, CHAT_1)]);
+    let (code, out, err) = cli(port, &env_chat, &["team", "harnesses"]).await;
+    assert_eq!(code, 0, "stderr: {err}");
+    assert_eq!(out.trim(), "ok:agents_query:harnesses");
+
+    // `team list --json` carries the workers as fields.
+    let (code, out, err) = cli(port, &env_chat, &["--json", "team", "list"]).await;
+    assert_eq!(code, 0, "stderr: {err}");
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["chat"]["id"], CHAT_1);
+    let workers = parsed["workers"].as_array().expect("a workers array");
+    assert_eq!(workers.len(), 1, "{parsed}");
+    assert_eq!(workers[0]["id"], CHAT_2);
+    assert_eq!(workers[0]["status"], "idle");
+    assert_eq!(workers[0]["harness"], "codex");
+    assert_eq!(workers[0]["model"], "gpt-6.2-sol");
+    assert_eq!(workers[0]["effort"], "high");
+    assert_eq!(workers[0]["depth"], 1);
+    assert_eq!(workers[0]["parent"], CHAT_1);
+    assert_eq!(workers[0]["workspace"], "/data/worktrees/w-1");
+    assert_eq!(workers[0]["workspace_mode"], "worktree");
+    assert_eq!(workers[0]["worktree_branch"], "rma/w-1");
+    assert!(
+        parsed["output"].as_str().unwrap().contains(CHAT_2),
+        "the daemon's own text stays: {parsed}"
+    );
+
+    // Human output is the daemon's text, unchanged.
+    let (code, out, _) = cli(port, &env_chat, &["team", "list"]).await;
+    assert_eq!(code, 0);
+    assert_eq!(
+        out.trim(),
+        format!("- {CHAT_2} \"Worker\" - Codex, idle, depth 1")
     );
 }

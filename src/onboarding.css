@@ -213,3 +213,42 @@
     transition: background-color var(--motion-view) var(--motion-out);
   }
 }
+
+/* The setup beat's way to the connect form. The slot is laid out from the
+   first frame and only becomes visible when the offer is made, so the title
+   and the line above it never move. */
+.ob-offer {
+  display: flex;
+  min-block-size: 32px;
+  align-items: center;
+  visibility: hidden;
+  opacity: 0;
+}
+
+.ob-offer[data-offered] {
+  visibility: visible;
+  opacity: 1;
+}
+
+.ob-link {
+  margin-inline-start: -8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: default;
+}
+
+.ob-link:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .ob-offer {
+    transition: opacity var(--motion-dialog) var(--motion-out);
+  }
+}

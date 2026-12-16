@@ -12,7 +12,7 @@ pub mod paths;
 pub mod process;
 pub mod question;
 
-pub use events::{ApprovalRequest, DecisionSpec, DriverEvent};
+pub use events::{ApprovalRequest, DecisionSpec, DriverEvent, offer_stderr, without_ansi};
 pub use line_reader::LineReader;
 pub use process::kill_tree;
 

@@ -2,8 +2,9 @@
 // for whom, and what a lead's status says of its whole team.
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { descendantsOf, foldsTeamResult, isTeamTool, leadOf, rolledStatus, teamDot, teamTool, workersOf } from './team.js'
+import { descendantsOf, discardCopy, foldsTeamResult, isTeamTool, leadOf, rolledStatus, teamDot, teamTool, workersOf } from './team.js'
 
 const chat = (id, status, parent = null, at = 0) => ({
   id,
@@ -79,4 +80,60 @@ test('compact team tool labels and folding match legacy semantics', () => {
   assert.ok(foldsTeamResult('mcp__openremote__agents_query', { action: 'diff' }))
   assert.ok(foldsTeamResult('mcp__openremote__rma_tool_schema', {}))
   assert.ok(!foldsTeamResult('mcp__openremote__agents_query', { action: 'list' }))
+})
+
+test('a held-back clean says what would be lost and what the branch keeps', () => {
+  const session = { title: 'Add mul', parent: { worktree_branch: 'rma/w-1234abcd' } }
+  assert.equal(
+    discardCopy({ session, changes: 2 }),
+    'Add mul has 2 changes it never committed. Cleaning deletes them: branch rma/w-1234abcd keeps only what was committed.',
+  )
+  assert.match(discardCopy({ session, changes: 1 }), /has 1 change it never committed\./)
+  // A daemon that did not count still gets a sentence, and no branch name is made up.
+  assert.equal(
+    discardCopy({ session: { title: 'Add mul' }, changes: 0 }),
+    'Add mul has changes it never committed. Cleaning deletes them: its branch keeps only what was committed.',
+  )
+})
+
+const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
+
+test('a narrow pane keeps a worker name whole and its actions inside the pane', () => {
+  const view = source('TeamBar.jsx')
+  const css = source('team.css')
+  // The branch, the state and the actions share one wrapper after the name.
+  assert.match(view, /className="cv-team-name pv"[\s\S]*?<div className="cv-team-meta">[\s\S]*?className="cv-team-branch"[\s\S]*?className="cv-team-state"[\s\S]*?className="cv-team-actions"/)
+  // In a wide pane the wrapper is no box, so the row is the one line it was.
+  assert.match(css, /\.cv-team-meta \{\s*display: contents;\s*\}/)
+  const narrow = css.match(/@container workspace-pane \(max-width: 560px\) \{([\s\S]*?)\n\}/)?.[1] ?? ''
+  assert.match(narrow, /\.cv-team-row \{[^}]*flex-wrap: wrap;/)
+  assert.match(narrow, /\.cv-team-name \{[^}]*overflow-wrap: anywhere;[^}]*white-space: normal;/)
+  assert.match(narrow, /\.cv-team-meta \{[^}]*display: flex;[^}]*flex: 0 0 100%;[^}]*flex-wrap: wrap;/)
+  assert.match(narrow, /\.cv-team-actions \{[^}]*flex-wrap: wrap;/)
+  // The count stays beside the word at any width.
+  assert.match(css, /\.cv-team-title \{[^}]*white-space: nowrap;/)
+})
+
+test('the question about a held-back clean unfolds under the rows and takes the focus', () => {
+  const view = source('TeamBar.jsx')
+  const css = source('team.css')
+  // After the rows, in a fold: no row moves and the thread below is eased down.
+  assert.match(view, /import MotionFold from '\.\/MotionFold\.jsx'/)
+  assert.match(view, /className="cv-team-rows"[\s\S]*<MotionFold open=\{Boolean\(discard\)\}>\s*\{discard && \(\s*<div\s+className="cv-team-confirm"\s+role="alertdialog"/)
+  // The answer that deletes nothing has the focus, Escape gives it, and the
+  // button that asked gets the focus back.
+  assert.match(view, /if \(discard\) keepButton\.current\?\.focus\(/)
+  assert.match(view, /if \(event\.key === 'Escape'\) keep\(\)/)
+  assert.match(view, /<button ref=\{keepButton\} type="button" className="cv-team-btn" onClick=\{keep\}>\s*Keep the worktree/)
+  assert.match(view, /asker\.current = event\.currentTarget\s+clean\(session, false\)/)
+  assert.match(view, /if \(asker\.current\?\.isConnected\) asker\.current\.focus\(/)
+  // Only the second answer forces the clean.
+  assert.equal(view.match(/clean\([^)]*, true\)/g)?.length, 1)
+  assert.match(view, /onClick=\{\(\) => clean\(discard\.session, true\)\}\s*>\s*<Trash size=\{13\} \/>\s*Discard and clean/)
+  // The worker's name is blurred in privacy mode like any chat title.
+  assert.match(view, /<span className="pv">\{name\}<\/span>\s*\{text\.slice\(name\.length\)\}/)
+  // A long name wraps, and the fade is dropped when motion is reduced.
+  assert.match(css, /\.cv-team-confirm p \{[^}]*overflow-wrap: anywhere;/)
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.cv-team-confirm \{\s*animation: none;/)
+  assert.match(css, /html\[data-reduce-motion\] \.cv-team-confirm \{\s*animation: none;/)
 })

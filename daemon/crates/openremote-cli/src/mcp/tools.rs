@@ -209,7 +209,7 @@ pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
                     "type": "object",
                     "properties": {
                         "decision_id": { "type": "string" },
-                        "choice": { "type": "string" },
+                        "choice": { "type": "string", "description": "One of the decision's own option ids (each App has its own words)." },
                         "text": { "type": "string" },
                         "answers": {
                             "type": "array",

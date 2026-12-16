@@ -318,21 +318,8 @@ impl Driver {
     }
 }
 
-/// The chat's permission word is OpenCode's own permission config (a JSON
-/// object such as `{"edit":"ask","bash":"ask"}`), which `opencode serve`
-/// reads from `OPENCODE_PERMISSION` when it starts and merges over the
-/// user's own config: the keys it names are this chat's, every other key
-/// stays as the user set it. Without this the word was recorded on the
-/// chat and never reached OpenCode, so the chat ran on OpenCode's default -
-/// which lets edits and commands run without asking - whatever it chose.
-///
-/// OpenCode silently drops a value it cannot parse, and carries one that
-/// parses but breaks its schema (`{"edit":"aks"}`) into its rules unchecked,
-/// so a word outside that schema refuses to start rather than run on rules
-/// nobody chose. A chat with no word has the variable removed, so one set in
-/// the daemon's own environment never stands in for the chat's choice.
 /// Translate OpenRemote's four base canonical permission modes into OpenCode's
-/// `OPENCODE_PERMISSION` JSON config object.
+/// permission config object.
 fn canonical_opencode_permission(mode: &str) -> Option<&'static str> {
     match mode {
         "manual" => Some(r#"{"*":"ask","read":"allow"}"#),
@@ -343,22 +330,26 @@ fn canonical_opencode_permission(mode: &str) -> Option<&'static str> {
     }
 }
 
-fn apply_permission(
-    command: &mut Command,
-    opts: &SpawnOptions,
-) -> Result<Option<String>, DriverError> {
+/// The chat's permission word and the OpenCode permission config it stands
+/// for: a canonical mode's rules, or OpenCode's own config object (such as
+/// `{"edit":"ask","bash":"ask"}`) exactly as it was written. `None` when the
+/// chat has no word.
+///
+/// OpenCode silently drops a value it cannot parse, and carries one that
+/// parses but breaks its schema (`{"edit":"aks"}`) into its rules unchecked,
+/// so a word outside that schema refuses to start rather than run on rules
+/// nobody chose.
+fn permission_config(opts: &SpawnOptions) -> Result<Option<(&str, &str)>, DriverError> {
     let Some(word) = opts
         .permission_mode
         .as_deref()
         .map(str::trim)
         .filter(|w| !w.is_empty())
     else {
-        command.env_remove("OPENCODE_PERMISSION");
         return Ok(None);
     };
     if let Some(config) = canonical_opencode_permission(word) {
-        command.env("OPENCODE_PERMISSION", config);
-        return Ok(Some(word.to_string()));
+        return Ok(Some((word, config)));
     }
     if !serde_json::from_str::<Value>(word).is_ok_and(|v| is_permission_config(&v)) {
         return Err(DriverError::Spawn(
@@ -369,38 +360,81 @@ fn apply_permission(
                 .into(),
         ));
     }
-    command.env("OPENCODE_PERMISSION", word);
+    Ok(Some((word, word)))
+}
+
+/// Whether a chat's permission word is one OpenCode can start on: a
+/// canonical mode, or a permission config in its own schema.
+#[must_use]
+pub fn takes_permission(word: &str) -> bool {
+    let word = word.trim();
+    canonical_opencode_permission(word).is_some()
+        || serde_json::from_str::<Value>(word).is_ok_and(|v| is_permission_config(&v))
+}
+
+/// Hand the chat's permission config to an OpenCode that reads it from
+/// `OPENCODE_PERMISSION` (releases before 2), and name the word the chat
+/// runs on. Current OpenCode ignores this variable and takes the same rules
+/// from the config document, see [`apply_config_content`]. A chat with no
+/// word has the variable removed, so one set in the daemon's own environment
+/// never stands in for the chat's choice.
+fn apply_permission(
+    command: &mut Command,
+    opts: &SpawnOptions,
+) -> Result<Option<String>, DriverError> {
+    let Some((word, config)) = permission_config(opts)? else {
+        command.env_remove("OPENCODE_PERMISSION");
+        return Ok(None);
+    };
+    command.env("OPENCODE_PERMISSION", config);
     Ok(Some(word.to_string()))
 }
 
-/// Forward the chat's MCP servers into OpenCode via `OPENCODE_CONFIG_CONTENT`,
-/// matching OpenCode's `opencode.ai/config.json` `mcp.<id>` local server schema.
+/// Give `opencode serve` this chat's own config document through
+/// `OPENCODE_CONFIG_CONTENT`: the permission rules under `permission` and the
+/// chat's MCP servers under `mcp.<id>` (OpenCode's `opencode.ai/config.json`
+/// local server schema). OpenCode merges the document over the user's own
+/// config: the keys it names are this chat's, every other key stays as the
+/// user set it.
 ///
-/// When the session carries no MCP servers, the variable is explicitly removed
-/// so an ambient `OPENCODE_CONFIG_CONTENT` in the daemon's environment never
-/// leaks into the child process.
-fn apply_mcp_servers(command: &mut Command, opts: &SpawnOptions) -> Result<(), DriverError> {
-    if opts.mcp_servers.is_empty() {
+/// The permission object is placed in the document as written. OpenCode
+/// reads its keys as an ordered list of rules in which a later rule overrides
+/// an earlier one, so its order is part of its meaning.
+///
+/// With neither section the variable is removed, so an ambient
+/// `OPENCODE_CONFIG_CONTENT` in the daemon's environment never leaks into the
+/// child process.
+fn apply_config_content(command: &mut Command, opts: &SpawnOptions) -> Result<(), DriverError> {
+    let mut sections = Vec::new();
+    if let Some((_, config)) = permission_config(opts)? {
+        sections.push(format!(r#""permission":{config}"#));
+    }
+    if !opts.mcp_servers.is_empty() {
+        let mut mcp = serde_json::Map::new();
+        for server in &opts.mcp_servers {
+            validate_mcp_server(server)?;
+            let mut argv = Vec::with_capacity(1 + server.args.len());
+            argv.push(server.command.clone());
+            argv.extend(server.args.iter().cloned());
+            mcp.insert(
+                server.id.clone(),
+                json!({
+                    "type": "local",
+                    "command": argv,
+                    "enabled": true,
+                }),
+            );
+        }
+        sections.push(format!(r#""mcp":{}"#, Value::Object(mcp)));
+    }
+    if sections.is_empty() {
         command.env_remove("OPENCODE_CONFIG_CONTENT");
         return Ok(());
     }
-    let mut mcp = serde_json::Map::new();
-    for server in &opts.mcp_servers {
-        validate_mcp_server(server)?;
-        let mut argv = Vec::with_capacity(1 + server.args.len());
-        argv.push(server.command.clone());
-        argv.extend(server.args.iter().cloned());
-        mcp.insert(
-            server.id.clone(),
-            json!({
-                "type": "local",
-                "command": argv,
-                "enabled": true,
-            }),
-        );
-    }
-    let payload = json!({ "mcp": mcp }).to_string();
-    command.env("OPENCODE_CONFIG_CONTENT", payload);
+    command.env(
+        "OPENCODE_CONFIG_CONTENT",
+        format!("{{{}}}", sections.join(",")),
+    );
     Ok(())
 }
 
@@ -472,7 +506,7 @@ async fn spawn_serve(
 ) -> Result<(Driver, mpsc::Receiver<DriverEvent>), DriverError> {
     command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     let permission_mode = apply_permission(&mut command, &opts)?;
-    apply_mcp_servers(&mut command, &opts)?;
+    apply_config_content(&mut command, &opts)?;
     let password = Uuid::new_v4().to_string();
     command
         .args(["serve", "--port", "0", "--hostname", "127.0.0.1"])
@@ -771,7 +805,14 @@ fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
                 }]
             })
             .unwrap_or_default(),
-        "session.usage.updated" | "message.updated" => usage_events(properties),
+        // `session.usage.updated` is the session's running total: every
+        // step's input added up, sent again whenever it grows. It says
+        // what the session has used so far, not how full the context is,
+        // and each step reports its own tokens when it ends. Reading both
+        // would swing the context between the two figures and repeat the
+        // thinking count, so the running total is left out.
+        "session.usage.updated" => Vec::new(),
+        "message.updated" => usage_events(properties),
         "message.part.updated" => {
             if properties.pointer("/part/type").and_then(Value::as_str) == Some("step-finish") {
                 usage_events(properties)
@@ -971,8 +1012,8 @@ fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
 }
 
 /// Extract context token usage, thinking tokens, and USD cost from OpenCode
-/// step-end, `message.updated`, `message.part.updated` (`step-finish`), or
-/// `session.usage.updated` payloads.
+/// step-end, `message.updated` or `message.part.updated` (`step-finish`)
+/// payloads: the tokens of one step, which are the context that step saw.
 fn usage_events(properties: &Value) -> Vec<DriverEvent> {
     let mut events = Vec::new();
     let tokens = properties
@@ -1408,7 +1449,8 @@ async fn drain_stderr(
         if line.is_empty() {
             continue;
         }
-        if tx.send(DriverEvent::Stderr { line }).await.is_err() {
+        // Never waits: an App blocked on its own log output answers nothing.
+        if !openremote_harness::offer_stderr(&tx, line) {
             return;
         }
     }
@@ -1619,9 +1661,69 @@ mod tests {
     }
 
     #[test]
+    fn a_chats_permission_rides_the_config_content_opencode_reads() {
+        // Current OpenCode takes its permission rules from the injected
+        // config document and no longer reads OPENCODE_PERMISSION, so the
+        // rules go in both: each release finds them where it looks.
+        for (word, rules) in [
+            ("manual", r#"{"*":"ask","read":"allow"}"#),
+            ("bypass_permissions", r#"{"*":"allow"}"#),
+            (r#"{"edit":"ask"}"#, r#"{"edit":"ask"}"#),
+        ] {
+            let mut command = Command::new("opencode");
+            let opts = opts_with(Some(word));
+            apply_permission(&mut command, &opts).expect(word);
+            apply_config_content(&mut command, &opts).expect(word);
+            assert_eq!(
+                config_env(&command),
+                Some(Some(format!(r#"{{"permission":{rules}}}"#))),
+                "{word}"
+            );
+            assert_eq!(permission_env(&command), Some(Some(rules.to_string())));
+        }
+    }
+
+    #[test]
+    fn a_custom_permission_config_keeps_the_order_its_rules_were_written_in() {
+        // OpenCode reads the object as an ordered rule list where a later
+        // rule overrides an earlier one, so the text travels as written.
+        let word = r#"{"edit":"ask","bash":{"git *":"allow","*":"ask"},"*":"allow"}"#;
+        let mut command = Command::new("opencode");
+        apply_config_content(&mut command, &opts_with(Some(word))).expect("a valid config");
+        assert_eq!(
+            config_env(&command),
+            Some(Some(format!(r#"{{"permission":{word}}}"#)))
+        );
+    }
+
+    #[test]
+    fn permission_and_mcp_servers_share_one_config_document() {
+        let mut opts = opts_with(Some("plan"));
+        opts.mcp_servers.push(openremote_harness::McpServer {
+            id: "openremote".into(),
+            command: "/usr/bin/openremote-daemon".into(),
+            args: vec!["mcp-chat".into()],
+        });
+        let mut command = Command::new("opencode");
+        apply_config_content(&mut command, &opts).expect("both sections");
+        let raw = config_env(&command).flatten().expect("config set");
+        let parsed: Value = serde_json::from_str(&raw).expect("valid json");
+        assert_eq!(parsed["permission"]["edit"], "deny");
+        assert_eq!(parsed["permission"]["*"], "ask");
+        assert_eq!(parsed["mcp"]["openremote"]["type"], "local");
+    }
+
+    #[test]
+    fn a_word_outside_opencodes_schema_never_reaches_the_config_document() {
+        let mut command = Command::new("opencode");
+        assert!(apply_config_content(&mut command, &opts_with(Some("ask"))).is_err());
+        assert_eq!(config_env(&command), None);
+    }
+
+    #[test]
     fn mcp_servers_ride_opencode_config_content_and_empty_removes_inherited_env() {
         let mut empty_cmd = Command::new("opencode");
-        apply_mcp_servers(&mut empty_cmd, &opts_with(None)).expect("empty mcp passes");
+        apply_config_content(&mut empty_cmd, &opts_with(None)).expect("empty mcp passes");
         assert_eq!(config_env(&empty_cmd), Some(None));
 
         let mut opts = opts_with(None);
@@ -1631,7 +1733,7 @@ mod tests {
             args: vec!["mcp-chat".into(), "--session".into(), "s1".into()],
         });
         let mut cmd = Command::new("opencode");
-        apply_mcp_servers(&mut cmd, &opts).expect("valid mcp passes");
+        apply_config_content(&mut cmd, &opts).expect("valid mcp passes");
         let raw = config_env(&cmd)
             .flatten()
             .expect("OPENCODE_CONFIG_CONTENT set");
@@ -1664,7 +1766,7 @@ mod tests {
             let mut bad_opts = opts_with(None);
             bad_opts.mcp_servers.push(bad);
             let mut bad_cmd = Command::new("opencode");
-            assert!(apply_mcp_servers(&mut bad_cmd, &bad_opts).is_err());
+            assert!(apply_config_content(&mut bad_cmd, &bad_opts).is_err());
         }
     }
 
@@ -1809,6 +1911,43 @@ mod tests {
         ));
         assert!(
             matches!(msg[1], DriverEvent::TurnCost { cost_usd } if (cost_usd - 0.012).abs() < 1e-9)
+        );
+    }
+
+    #[test]
+    fn the_sessions_running_total_is_not_read_as_its_context() {
+        // One step as OpenCode 2 sends it: the session total before the
+        // step, the step's own tokens, then the total again, now larger.
+        let total = |input: u64| {
+            event(
+                "session.usage.updated",
+                json!({"sessionID": "ses_1", "cost": 0.5, "tokens": {
+                    "input": input, "output": 38, "reasoning": 803,
+                    "cache": {"read": 40081, "write": 0}
+                }}),
+            )
+        };
+        let step = event(
+            "session.step.ended",
+            json!({"sessionID": "ses_1", "finish": "tool-calls", "cost": 0.01, "tokens": {
+                "input": 923, "output": 28, "reasoning": 12,
+                "cache": {"read": 13882, "write": 0}
+            }}),
+        );
+        let mapped: Vec<DriverEvent> = [total(17888), step, total(18811)]
+            .iter()
+            .flat_map(|event| map_wire_events(Wire::V2, event, "ses_1"))
+            .collect();
+        assert!(
+            matches!(
+                mapped.as_slice(),
+                [
+                    DriverEvent::ContextUsed { used: 14805, .. },
+                    DriverEvent::ThinkingTokens { tokens: 12 },
+                    DriverEvent::TurnCost { .. },
+                ]
+            ),
+            "{mapped:?}"
         );
     }
 

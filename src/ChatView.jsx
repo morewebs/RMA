@@ -25,7 +25,7 @@ import { useConsole } from './state/console.jsx'
 import { chatAccess, deviceName, signedIn } from './cloud.js'
 import { railItems } from './state/reducer.js'
 import { railActivity, reasoningLabel, workRail, workStep } from './quiet-rail.js'
-import { elapsedLabel, groupSentence, stepLine } from './step-words.js'
+import { elapsedLabel, groupSentence, heldLine, stepLine } from './step-words.js'
 import { browserTool, isBrowserTool } from './browser-tools.js'
 import { harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
@@ -71,6 +71,7 @@ import { scopedComposerKey } from './composer-scope.js'
 import { useComposerDraft } from './useComposerDraft.js'
 import FileChangeCard from './FileChangeCard.jsx'
 import { fileChangeCards } from './file-change-card.js'
+import { toolTitle } from './decision-text.js'
 import { addAttachment, removeAttachment, setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
@@ -369,15 +370,20 @@ function WorkStepRow({ item, live, chat }) {
     )
   }
   const step = workStep(item)
+  // A call that waits for the person's decision, or that the decision
+  // refused, has not run: it is named for what it would do.
+  const held = item.approval === 'waiting' || item.approval === 'denied'
   // A team tool reads as "Started a Codex worker" with its brief.
   const team = isTeamTool(item.name)
-    ? teamTool(item.name, item.input, { sessions, chatId: chat.id, result: item.result })
+    ? teamTool(item.name, item.input, { ask: held, sessions, chatId: chat.id, result: item.result })
     : null
   const running = item.result == null && live
-  const words = team ? team.label : stepLine(item, running)
+  const words = team ? team.label : held ? heldLine(item) : stepLine(item, running)
   const files = fileChangeCards(item)
   const command = isCommandRun(item.input) ? item.input.command : null
-  const state = item.state === 'failed' ? 'Failed' : item.result == null ? (live ? 'Running' : 'Stopped') : null
+  const state = item.approval === 'waiting' ? 'Waiting for your decision'
+    : item.approval === 'denied' ? 'Denied'
+      : item.state === 'failed' ? 'Failed' : item.result == null ? (live ? 'Running' : 'Stopped') : null
   const Caret = open ? CaretDown : CaretRight
   return (
     <li className="cv-step">
@@ -1406,6 +1412,16 @@ export default function ChatView({
     if (!item) return
     followLatest.current = false
     item.scrollIntoView({ block: 'center' })
+    // Only a search jump draws the ring: it lasts until focus leaves the
+    // message or the message is clicked.
+    const clearReveal = () => {
+      delete item.dataset.searchReveal
+      item.removeEventListener('blur', clearReveal)
+      item.removeEventListener('pointerdown', clearReveal)
+    }
+    item.dataset.searchReveal = ''
+    item.addEventListener('blur', clearReveal)
+    item.addEventListener('pointerdown', clearReveal)
     item.focus({ preventScroll: true })
     onSearchMessageRevealed?.()
   }, [focused, searchMessage, rail, onSearchMessageRevealed])
@@ -1773,6 +1789,15 @@ export default function ChatView({
           </div>
         )
       }
+      // A turn that was interrupted or failed: the word, then the reason.
+      if (item.role === 'note' && item.turnEnd) {
+        return (
+          <p key={item.id} className="cv-node cv-note cv-turn-end" data-outcome={item.turnEnd}>
+            <span className="cv-turn-end-word">{item.label}</span>
+            {item.reason && <span className="pv">: {item.reason}</span>}
+          </p>
+        )
+      }
       if (item.role === 'note') return <p key={item.id} className="cv-node cv-note pv">{item.text}</p>
       // Peer-Bot handoff messages (`bot-answer:` prefix or speaker metadata)
       // carry an explicit Bot attribution badge so group handoffs stay readable.
@@ -1824,7 +1849,7 @@ export default function ChatView({
           <span className="cv-tool-name" title={isTeamTool(item.toolName) || isBrowserTool(item.toolName) ? item.toolName : undefined}>
             {isTeamTool(item.toolName)
               ? teamTool(item.toolName, item.input, { ask: true, sessions, chatId: chat.id }).label
-              : isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input).label : item.toolName ?? 'Decision'}
+              : isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input).label : toolTitle(item.toolName) ?? 'Decision'}
           </span>
           {!item.pending && <span className="cv-tool-state">{item.state === 'retired' ? 'Unanswered' : `Answered: ${decisionAnswer(item)}`}</span>}
         </div>

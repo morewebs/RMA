@@ -112,6 +112,32 @@ export function chatDropIntent(source, target, searching = false) {
 }
 
 /**
+ * Workers under their leads, among `list`: `top` keeps the rows that stand on
+ * their own (in the list's order), `kids` maps a lead's id to its workers,
+ * oldest first, and `parents` maps a nested worker to its lead. A worker whose
+ * lead is not in the list, or is grouped elsewhere (`groupOf`), stands on its own.
+ */
+export function nestTeams(list, groupOf = () => null) {
+  const here = new Map(list.map((row) => [row.id, row]))
+  const kids = new Map()
+  const parents = new Map()
+  const top = []
+  for (const row of list) {
+    const lead = here.get(row.parent)
+    if (lead && lead !== row && groupOf(lead) === groupOf(row)) {
+      const workers = kids.get(row.parent) ?? []
+      workers.push(row)
+      kids.set(row.parent, workers)
+      parents.set(row.id, row.parent)
+    } else {
+      top.push(row)
+    }
+  }
+  for (const workers of kids.values()) workers.sort((a, b) => a.spawnedAt - b.spawnedAt)
+  return { top, kids, parents }
+}
+
+/**
  * One regular list as the sidebar draws it, after splitting out pinned rows.
  * Show the first `page`, or all of them once the person asked for more
  * (`expanded`, for this session); any row `keep` names stays visible wherever

@@ -771,9 +771,10 @@ test('a turn that ends without its settled message retires the live reply', () =
   // Esc. The harness never sends the assistant message that would have
   // settled the stream, so the partial text is all there is - and a live
   // block would keep a caret breathing in an idle chat.
-  foldEvent(chat, event(5, { type: 'turn.completed', turn: 1, outcome: 'interrupted', coarse: 'stopped' }))
+  foldEvent(chat, event(5, { type: 'turn.completed', turn: 1, outcome: 'interrupted', coarse: 'interrupted' }))
   const rail = railItems(chat)
-  assert.equal(rail.length, 3, 'the ending adds and drops nothing')
+  assert.equal(rail.length, 4, 'the ending drops nothing and adds only its own line')
+  assert.equal(rail[3].turnEnd, 'interrupted')
   assert.equal(rail[1].kind, 'reasoning')
   assert.equal(rail[1].text, 'counting')
   assert.equal(rail[2].kind, 'message')
@@ -818,6 +819,130 @@ test('a session that dies mid-reply retires the live reply with no turn event', 
   foldEvent(waiting, event(2, { type: 'message.delta', turn: 1, text: 'I need to ask' }))
   foldEvent(waiting, event(3, { type: 'session.status_changed', status: 'waiting', reason: null }))
   assert.equal(railItems(waiting)[0].kind, 'stream')
+})
+
+const turnEnds = (chat) => railItems(chat).filter((item) => item.turnEnd)
+
+test('a turn that finished leaves no line, an interrupted one says so', () => {
+  const chat = chatFromSession(session({ status: 'working' }))
+  foldEvents(chat, [
+    event(1, { type: 'message.added', message: { id: 'm1', turn: 0, role: 'user', text: 'first' } }),
+    event(2, { type: 'message.added', message: { id: 'a1', turn: 0, role: 'assistant', text: 'done' } }),
+    event(3, { type: 'turn.completed', turn: 0, outcome: 'success', coarse: 'completed' }),
+    event(4, { type: 'message.added', message: { id: 'm2', turn: 1, role: 'user', text: 'second' } }),
+    event(5, { type: 'tool.started', name: 'Read', turn: 1, input: {} }),
+    // A stop mid-turn: the boundary first, then the status.
+    event(6, { type: 'turn.completed', turn: 1, outcome: 'interrupted', coarse: 'interrupted' }),
+    event(7, { type: 'session.status_changed', status: 'stopped' }),
+  ])
+  const rail = railItems(chat)
+  assert.deepEqual(rail.map((item) => item.id), ['m1', 'a1', 'm2', 'tool-5', 'turn-end-6'])
+  assert.deepEqual(
+    { kind: rail[4].kind, role: rail[4].role, text: rail[4].text, turnEnd: rail[4].turnEnd, turn: rail[4].turn },
+    { kind: 'message', role: 'note', text: 'Interrupted', turnEnd: 'interrupted', turn: 1 },
+  )
+  // An outcome this console does not know is not a failure it can name.
+  foldEvent(chat, event(8, { type: 'turn.completed', turn: 2, outcome: 'odd' }))
+  assert.equal(turnEnds(chat).length, 1)
+})
+
+test('a failed turn says why when the daemon does: the App\'s own word, or the reason that follows', () => {
+  // The App's own outcome word, when it says more than "failed".
+  const worded = chatFromSession(session({ status: 'working' }))
+  foldEvent(worded, event(1, { type: 'turn.completed', turn: 0, outcome: 'error_max_turns', coarse: 'failed' }))
+  assert.equal(turnEnds(worded)[0].text, 'Failed: error max turns')
+
+  // A process that died: the boundary carries no reason, the status after it does.
+  const died = chatFromSession(session({ status: 'working' }))
+  foldEvents(died, [
+    event(1, { type: 'message.added', message: { id: 'm1', turn: 0, role: 'user', text: 'go' } }),
+    event(2, { type: 'turn.completed', turn: 0, outcome: 'failed', coarse: 'failed' }),
+    event(3, { type: 'queue.changed', queue: [], paused: false }),
+    event(4, { type: 'session.status_changed', status: 'failed', reason: 'the App exited: the pipe is being closed\nstderr tail' }),
+  ])
+  assert.deepEqual(turnEnds(died).map((item) => item.text), ['Failed: the App exited: the pipe is being closed'])
+  assert.equal(turnEnds(died)[0].reason, 'the App exited: the pipe is being closed')
+  assert.equal(died.lastError, 'the App exited: the pipe is being closed\nstderr tail', 'the whole reason stays on the chat')
+
+  // No reason anywhere: the line still says the turn failed.
+  const bare = chatFromSession(session({ status: 'working' }))
+  foldEvents(bare, [
+    event(1, { type: 'turn.completed', turn: 0, outcome: 'failed', coarse: 'failed' }),
+    event(2, { type: 'session.status_changed', status: 'idle' }),
+  ])
+  assert.equal(turnEnds(bare)[0].text, 'Failed')
+  assert.equal(turnEnds(bare)[0].reason, null)
+})
+
+test('a failed turn and the error the App gave for it read as one line', () => {
+  // The order the daemon sends a turn the App failed: the end, idle, the message.
+  const after = chatFromSession(session({ status: 'working' }))
+  foldEvents(after, [
+    event(1, { type: 'turn.completed', turn: 0, outcome: 'error_during_execution', coarse: 'failed' }),
+    event(2, { type: 'session.status_changed', status: 'idle' }),
+    event(3, { type: 'daemon.error', message: 'API Error: 529 Overloaded' }),
+  ])
+  assert.deepEqual(railItems(after).map((item) => item.text), ['Failed: API Error: 529 Overloaded'])
+
+  // An error that landed just before the turn ended is that turn's reason too.
+  const before = chatFromSession(session({ status: 'working' }))
+  foldEvents(before, [
+    event(1, { type: 'message.added', message: { id: 'm1', turn: 0, role: 'user', text: 'go' } }),
+    event(2, { type: 'daemon.error', message: 'Failed to execute statement' }),
+    event(3, { type: 'turn.completed', turn: 0, outcome: 'failed', coarse: 'failed' }),
+  ])
+  assert.deepEqual(railItems(before).map((item) => item.id), ['m1', 'daemon-2'])
+  assert.equal(railItems(before)[1].text, 'Failed: Failed to execute statement')
+  assert.equal(railItems(before)[1].turnEnd, 'failed')
+
+  // A long or many-line error keeps its own note whole; the line does not repeat it.
+  const long = chatFromSession(session({ status: 'working' }))
+  const log = `first line\n${'x'.repeat(400)}`
+  foldEvents(long, [
+    event(1, { type: 'turn.completed', turn: 0, outcome: 'failed', coarse: 'failed' }),
+    event(2, { type: 'daemon.error', message: log }),
+  ])
+  assert.deepEqual(railItems(long).map((item) => item.text), ['Failed', log])
+
+  // An error with other things between it and the end stays a note of its own.
+  const apart = chatFromSession(session({ status: 'working' }))
+  foldEvents(apart, [
+    event(1, { type: 'daemon.error', message: 'One update was refused' }),
+    event(2, { type: 'message.added', message: { id: 'a1', turn: 0, role: 'assistant', text: 'carrying on' } }),
+    event(3, { type: 'turn.completed', turn: 0, outcome: 'failed', coarse: 'failed' }),
+    event(4, { type: 'message.added', message: { id: 'm2', turn: 1, role: 'user', text: 'again' } }),
+    event(5, { type: 'daemon.error', message: 'Another refusal' }),
+  ])
+  assert.deepEqual(railItems(apart).map((item) => item.text),
+    ['One update was refused', 'carrying on', 'Failed', 'again', 'Another refusal'])
+
+  // So does one that arrives well after the turn ended: it is about something else.
+  const late = chatFromSession(session({ status: 'working' }))
+  foldEvents(late, [
+    event(1, { type: 'turn.completed', turn: 0, outcome: 'failed', coarse: 'failed' }),
+    event(2, { type: 'session.status_changed', status: 'idle' }),
+    event(9, { type: 'daemon.error', message: 'The next message was refused' }),
+    event(10, { type: 'session.status_changed', status: 'failed', reason: 'the App exited' }),
+  ])
+  assert.deepEqual(railItems(late).map((item) => item.text), ['Failed', 'The next message was refused'])
+})
+
+test('a turn end is marked once, live and on replay alike', () => {
+  const events = [
+    event(1, { type: 'message.added', message: { id: 'm1', turn: 0, role: 'user', text: 'go' } }),
+    event(2, { type: 'message.delta', turn: 0, text: 'Half a sen' }),
+    event(3, { type: 'turn.completed', turn: 0, outcome: 'interrupted', coarse: 'interrupted' }),
+    event(4, { type: 'session.status_changed', status: 'idle' }),
+  ]
+  const live = chatFromSession(session({ status: 'working' }))
+  for (const item of events) foldEvent(live, item)
+  // A second boundary for the same turn, and the same events delivered again.
+  foldEvent(live, event(5, { type: 'turn.completed', turn: 0, outcome: 'interrupted', coarse: 'interrupted' }))
+  foldEvents(live, events)
+  const replayed = chatFromSession(session({ status: 'idle', events }))
+  for (const chat of [live, replayed]) {
+    assert.deepEqual(railItems(chat).map((item) => item.text), ['go', 'Half a sen', 'Interrupted'])
+  }
 })
 
 test('a beat that says nothing new hands back the same record', () => {
@@ -1117,4 +1242,25 @@ test('a settled prompt remains known after an idle process dies, until a new tur
   assert.equal(mergeSessionIntoChat(chat, session({ status: 'failed' })).lastIdlePromptId, 'prompt')
   chat = foldEvents(chat, [event(4, { type: 'session.status_changed', status: 'starting' })])
   assert.equal(chat.lastIdlePromptId, undefined)
+})
+
+test('a failed turn names the App the way the console does', () => {
+  const chat = chatFromSession(session({ status: 'working' }))
+  foldEvents(chat, [
+    event(1, { type: 'message.added', message: { id: 'm1', turn: 0, role: 'user', text: 'go' } }),
+    event(2, { type: 'turn.completed', turn: 0, outcome: 'failed', coarse: 'failed' }),
+    event(3, { type: 'session.status_changed', status: 'failed', reason: 'harness process io: The pipe is being closed. (os error 232)' }),
+  ])
+  const [line] = turnEnds(chat)
+  assert.equal(line.text, 'Failed: App process io: The pipe is being closed. (os error 232)')
+  assert.equal(line.reason, 'App process io: The pipe is being closed. (os error 232)')
+  // The record of the failure keeps the daemon's own words.
+  assert.match(chat.lastError, /^harness process io/)
+
+  const several = chatFromSession(session({ status: 'working' }))
+  foldEvents(several, [
+    event(1, { type: 'turn.completed', turn: 0, outcome: 'failed', coarse: 'failed' }),
+    event(2, { type: 'daemon.error', message: 'No harnesses answered' }),
+  ])
+  assert.equal(turnEnds(several)[0].text, 'Failed: No Apps answered')
 })

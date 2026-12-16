@@ -3,6 +3,7 @@
 pub mod client;
 pub mod commands;
 pub mod config;
+pub mod events;
 pub mod format;
 pub mod mcp;
 pub mod resolve;

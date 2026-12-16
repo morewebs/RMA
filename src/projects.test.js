@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { heldStates, projectIndex, projectLine, projectName, projectFor, sections, unreadProjects, waitingProjects } from './projects.js'
+import { followLeads, heldStates, projectIndex, projectLine, projectName, projectFor, projectWorkspace, sections, unreadProjects, waitingProjects } from './projects.js'
+import { filterProjectRows, orderProjects, projectRows } from './project-workflow.js'
+import { nestTeams } from './sidebar-list.js'
 
 const P1 = { id: 'p1', folders: ['/home/u/website'] }
 const P2 = { id: 'p2', folders: ['/home/u/daemon'] }
@@ -213,4 +215,79 @@ test('the rollup counts failed and running chats in either vocabulary, and never
   assert.deepEqual(heldStates(rows), { failed: 1, running: 3 })
   assert.deepEqual(heldStates([]), { failed: 0, running: 0 })
   assert.deepEqual(heldStates(), { failed: 0, running: 0 })
+})
+
+// ---- a worker follows its lead's project ----
+
+// A worker in a worktree runs in a folder no project lists.
+const TEAM = [
+  { id: 'lead', workspace: '/home/u/website', updatedAt: 5 },
+  { id: 'w1', workspace: '/data/worktrees/w-1', parent: 'lead', spawnedAt: 2, updatedAt: 9 },
+  { id: 'w2', workspace: '/home/u/website', parent: 'lead', spawnedAt: 1, updatedAt: 6 },
+  // A worker's own worker, two worktrees down.
+  { id: 'w1a', workspace: '/data/worktrees/w-1a', parent: 'w1', spawnedAt: 3, updatedAt: 7 },
+  { id: 'solo', workspace: '/data/worktrees/w-9' },
+]
+
+test('a worker in a worktree is grouped in its lead\'s project, not in the flat list', () => {
+  const index = projectIndex([P1, P2])
+  const rows = followLeads(TEAM, index)
+  const out = sections([P1, P2], rows, index)
+  assert.deepEqual(out.projects[0].items.map((r) => r.id), ['lead', 'w1', 'w2', 'w1a'])
+  assert.deepEqual(out.flat.map((r) => r.id), ['solo'])
+  // The folder it really runs in is untouched: only the grouping follows the lead.
+  const w1 = rows.find((r) => r.id === 'w1')
+  assert.equal(w1.workspace, '/data/worktrees/w-1')
+  assert.equal(projectWorkspace(w1), '/home/u/website')
+  // Every project rule reads the same placement.
+  assert.deepEqual(projectRows(P1, rows).map((r) => r.id), ['lead', 'w1', 'w2', 'w1a'])
+  assert.deepEqual(filterProjectRows([P1, P2], rows, '', 'p1').rows.map((r) => r.id), ['lead', 'w1', 'w2', 'w1a'])
+  assert.deepEqual([...unreadProjects(rows, new Set(['w1a']), index)], ['p1'])
+  assert.deepEqual(orderProjects([P2, P1], rows, { sort: 'recent' }).map((p) => p.id), ['p1', 'p2'])
+})
+
+test('it nests under its lead there, oldest first', () => {
+  const index = projectIndex([P1, P2])
+  const groupOf = (row) => index.get(projectWorkspace(row))
+  const nest = nestTeams(followLeads(TEAM, index), groupOf)
+  assert.deepEqual(nest.top.map((r) => r.id), ['lead', 'solo'])
+  assert.deepEqual(nest.kids.get('lead').map((r) => r.id), ['w2', 'w1'])
+  assert.deepEqual(nest.kids.get('w1').map((r) => r.id), ['w1a'])
+  // By its folder alone the worktree worker stood outside its lead's project.
+  assert.deepEqual(nestTeams(TEAM, groupOf).top.map((r) => r.id), ['lead', 'w1', 'solo'])
+})
+
+test('a worker keeps its own project, and a list with nothing to place comes back as it was', () => {
+  const index = projectIndex([P1, P2])
+  // Its own folder is a project: it belongs there, whatever its lead's is.
+  const own = [
+    { id: 'lead', workspace: '/home/u/website' },
+    { id: 'w', workspace: '/home/u/daemon', parent: 'lead' },
+  ]
+  assert.equal(followLeads(own, index), own)
+  // A lead outside every project gives its worker nothing to follow.
+  const loose = [
+    { id: 'lead', workspace: '/tmp/scratch' },
+    { id: 'w', workspace: '/data/worktrees/w-1', parent: 'lead' },
+  ]
+  assert.equal(followLeads(loose, index), loose)
+  // Neither does a lead that is not on the list, or a link that loops.
+  const gone = [{ id: 'w', workspace: '/data/worktrees/w-1', parent: 'archived' }]
+  assert.equal(followLeads(gone, index), gone)
+  const loop = [
+    { id: 'a', workspace: '/x', parent: 'b' },
+    { id: 'b', workspace: '/y', parent: 'a' },
+  ]
+  assert.equal(followLeads(loop, index), loop)
+  // A folder on another machine is another folder, even with the same path.
+  const machines = projectIndex([{ id: 'm1', folders: ['/srv/app'], projectMachine: 'one' }])
+  const far = [
+    { id: 'lead', workspace: '/srv/app', projectMachine: 'one' },
+    { id: 'w', workspace: '/wt/1', parent: 'lead', projectMachine: 'one' },
+    { id: 'x', workspace: '/wt/2', parent: 'lead', projectMachine: 'two' },
+  ]
+  const placed = followLeads(far, machines)
+  assert.equal(machines.get(projectWorkspace(placed[1]))?.id, 'm1')
+  assert.equal(machines.get(projectWorkspace(placed[2])), undefined)
+  assert.equal(followLeads(null, index).length, 0)
 })

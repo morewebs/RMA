@@ -43,7 +43,7 @@ pub use composer::{AgentEntry, CommandEntry, CommandsView, McpServerName};
 use guards::*;
 pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settings};
 mod team;
-pub use team::{Offer, SpawnRequest, TeamSettings, state_word};
+pub use team::{CleanError, Offer, SpawnRequest, TeamSettings, state_word};
 
 /// Store conflicts surface as their own shape, not a generic store error.
 fn store_error(e: openremote_core::store::StoreError) -> SupervisorError {
@@ -65,6 +65,135 @@ fn refuse_live_mid_turn(settings_live: bool, status: SessionStatus) -> Option<&'
             SessionStatus::Starting | SessionStatus::Working | SessionStatus::Waiting
         ))
     .then_some("wait for this turn to finish, then change the model")
+}
+
+/// Why a chat on this App cannot be set to the permission word `word`: the
+/// App lists the modes it takes, and this is neither one of them nor a word
+/// its driver takes as it is. `None` when the word is fine, when it clears
+/// the chat's choice, and for an App that lists no modes, whose word stays
+/// free text.
+/// Why an approval cannot be answered with this word, when the approval
+/// lists its choices and the word is none of them. Each App answers in its
+/// own words (`allow`, `accept`, `once`), and a word from another App would
+/// otherwise reach this one as whatever it makes of a word it does not know.
+/// A question is answered in the user's own words and is never refused here.
+fn refuse_choice(decision: &Decision, choice: &str) -> Option<String> {
+    if decision.kind != openremote_core::DecisionKind::Approval
+        || decision.options.is_empty()
+        || decision.options.iter().any(|option| option.id == choice)
+    {
+        return None;
+    }
+    let choices: Vec<&str> = decision.options.iter().map(|o| o.id.as_str()).collect();
+    Some(format!(
+        "This approval has no choice \"{choice}\". Its choices: {}.",
+        choices.join(", ")
+    ))
+}
+
+fn refuse_permission_word(
+    app_id: &str,
+    app_name: &str,
+    listed: &[openremote_core::model::PermissionWord],
+    word: &str,
+) -> Option<String> {
+    let word = word.trim();
+    if word.is_empty()
+        || listed.is_empty()
+        || listed.iter().any(|mode| mode.word == word)
+        || crate::registry::takes_native_permission(app_id, word)
+    {
+        return None;
+    }
+    let modes: Vec<&str> = listed.iter().map(|mode| mode.word.as_str()).collect();
+    Some(format!(
+        "{app_name} has no permission mode \"{word}\". Its modes: {}.",
+        modes.join(", ")
+    ))
+}
+
+/// Why a chat cannot be set to the effort `effort`: the model it runs is in
+/// the App's list, that model names its effort levels, and this is not one.
+/// `None` when the effort is fine, when it clears the chat's choice, and
+/// whenever the App does not say (a model outside its list, or one with no
+/// levels named): the App then has its own word on it.
+fn refuse_effort(
+    models: &[openremote_harness::ModelDescriptor],
+    model: Option<&str>,
+    effort: &str,
+) -> Option<String> {
+    let effort = effort.trim();
+    if effort.is_empty() {
+        return None;
+    }
+    let named = |m: &&openremote_harness::ModelDescriptor, wanted: &str| {
+        m.model.eq_ignore_ascii_case(wanted)
+            || m.display_name
+                .as_deref()
+                .is_some_and(|d| d.eq_ignore_ascii_case(wanted))
+            || m.resolved_model
+                .as_deref()
+                .is_some_and(|r| r.eq_ignore_ascii_case(wanted))
+    };
+    let chosen = match model.map(str::trim).filter(|m| !m.is_empty()) {
+        Some(wanted) => models.iter().find(|m| named(m, wanted)),
+        None => models.iter().find(|m| m.is_default),
+    }?;
+    if chosen.reasoning_efforts.is_empty() || chosen.reasoning_efforts.iter().any(|e| e == effort) {
+        return None;
+    }
+    Some(format!(
+        "{} has no effort level \"{effort}\". Its levels: {}.",
+        chosen.model,
+        chosen.reasoning_efforts.join(", ")
+    ))
+}
+
+/// The process `PATH` with the folder that holds `rma-cli` added at its end,
+/// so everything the user already has on `PATH` keeps its precedence.
+/// `None` when the folder is already on it, or when the `PATH` cannot be
+/// carried as text (it is then left exactly as the chat would inherit it).
+fn path_with_cli(current: Option<&std::ffi::OsStr>, cli_dir: &std::path::Path) -> Option<String> {
+    let same = |a: &std::path::Path, b: &std::path::Path| {
+        if cfg!(windows) {
+            a.to_string_lossy()
+                .trim_end_matches(['\\', '/'])
+                .eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches(['\\', '/']))
+        } else {
+            a == b
+        }
+    };
+    let mut entries: Vec<std::path::PathBuf> = current
+        .map(|path| std::env::split_paths(path).collect())
+        .unwrap_or_default();
+    if entries.iter().any(|entry| same(entry, cli_dir)) {
+        return None;
+    }
+    entries.push(cli_dir.to_path_buf());
+    std::env::join_paths(entries).ok()?.into_string().ok()
+}
+
+/// Run the start of a chat's App on a task of its own and wait for it.
+///
+/// A start spans a stored `starting` record, a child process and the
+/// driver's first answer. The request that asked for it can go away at any
+/// moment in between (a client that gave up on a slow start closes its
+/// connection, and its handler is dropped with it). Dropped halfway, the
+/// start would leave a chat stuck in `starting` that no later request can
+/// reach, with its App process still running. On its own task the start
+/// always reaches one of its two ends, a running chat or a failed one,
+/// whoever is still listening.
+async fn outlive_the_caller<T, F>(start: F) -> Result<T, SupervisorError>
+where
+    T: Send + 'static,
+    F: std::future::Future<Output = Result<T, SupervisorError>> + Send + 'static,
+{
+    match tokio::spawn(start).await {
+        Ok(result) => result,
+        Err(stopped) => Err(SupervisorError::Harness(format!(
+            "the chat's start stopped early: {stopped}"
+        ))),
+    }
 }
 
 /// The resolved CLI behind a backend - every variant holds one, and the
@@ -1391,6 +1520,11 @@ impl Supervisor {
                         "RMA_CLI".to_string(),
                         sibling.to_string_lossy().into_owned(),
                     ));
+                    // A chat's shell also finds `rma-cli` by name, which is
+                    // how the team skill and a worker's brief spell it.
+                    if let Some(path) = path_with_cli(std::env::var_os("PATH").as_deref(), dir) {
+                        env.push(("PATH".to_string(), path));
+                    }
                 }
             }
         }
@@ -2135,6 +2269,51 @@ impl Supervisor {
         participant_bot_ids: Vec<String>,
         brief_mode: Option<String>,
     ) -> Result<Session, SupervisorError> {
+        let this = Arc::clone(self);
+        let harness = harness.to_string();
+        outlive_the_caller(async move {
+            this.create_and_start(
+                &harness,
+                workspace,
+                model,
+                effort,
+                permission_mode,
+                fast,
+                executor,
+                endpoint_id,
+                app_account_id,
+                parent,
+                title,
+                bot_id,
+                participant_bot_ids,
+                brief_mode,
+            )
+            .await
+        })
+        .await
+    }
+
+    /// Record a new chat as `starting` and start its App. Between the two
+    /// the chat exists with no process behind it yet, so this runs to its
+    /// end once begun (see [`outlive_the_caller`]).
+    #[allow(clippy::too_many_arguments)]
+    async fn create_and_start(
+        self: &Arc<Self>,
+        harness: &str,
+        workspace: Option<std::path::PathBuf>,
+        model: Option<String>,
+        effort: Option<String>,
+        permission_mode: Option<String>,
+        fast: bool,
+        executor: Option<openremote_core::DeviceId>,
+        endpoint_id: Option<String>,
+        app_account_id: Option<String>,
+        parent: Option<ParentLink>,
+        title: Option<String>,
+        bot_id: Option<String>,
+        participant_bot_ids: Vec<String>,
+        brief_mode: Option<String>,
+    ) -> Result<Session, SupervisorError> {
         // A custom model id is free text in the harness's own spelling -
         // the only bar is shape, never the catalog. An empty pick means
         // unpicked, never a model named "".
@@ -2863,6 +3042,7 @@ impl Supervisor {
         }
         self.ensure_here(id)?;
         let _change = Moving::reserve(id)?;
+        self.check_settings(&self.session(id)?, &settings).await?;
         if let Some(mode) = settings.permission_mode.as_deref() {
             openremote_core::validate_argv_word(mode).map_err(SupervisorError::Conflict)?;
             if settings.model.is_none() && settings.effort.is_none() && settings.fast.is_none() {
@@ -2930,6 +3110,42 @@ impl Supervisor {
             return self.resume_here(id).await;
         }
         Ok(updated)
+    }
+
+    /// Hold a settings change against what the chat's App says it takes,
+    /// before anything is stored. A permission mode outside the App's own
+    /// would only fail when the App next starts, taking the chat down with
+    /// it, and an effort the model does not have would stay on the chat
+    /// while the App ignores it. A model id stays free text: an App runs
+    /// models its list does not name.
+    async fn check_settings(
+        &self,
+        session: &Session,
+        settings: &openremote_harness::SessionSettings,
+    ) -> Result<(), SupervisorError> {
+        if let Some(word) = settings.permission_mode.as_deref() {
+            let row = self
+                .registry
+                .read()
+                .expect("registry lock")
+                .harnesses()
+                .into_iter()
+                .find(|row| row.id == session.harness);
+            if let Some(reason) = row.and_then(|row| {
+                refuse_permission_word(&row.id, &row.name, &row.permission_modes, word)
+            }) {
+                return Err(SupervisorError::Conflict(reason));
+            }
+        }
+        if let Some(effort) = settings.effort.as_deref().filter(|e| !e.trim().is_empty()) {
+            if let Some(models) = self.team_models(&session.harness).await {
+                let model = settings.model.as_deref().or(session.model.as_deref());
+                if let Some(reason) = refuse_effort(&models, model, effort) {
+                    return Err(SupervisorError::Conflict(reason));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Validate and store a settings change, then tell the console.
@@ -3415,6 +3631,13 @@ impl Supervisor {
     /// The resume itself, for the move that holds the chat's move slot and
     /// restarts it in the new folder.
     async fn resume_here(self: &Arc<Self>, id: &SessionId) -> Result<Session, SupervisorError> {
+        let this = Arc::clone(self);
+        let id = *id;
+        outlive_the_caller(async move { this.start_again(&id).await }).await
+    }
+
+    /// Start a stopped chat's App again on the conversation it had.
+    async fn start_again(self: &Arc<Self>, id: &SessionId) -> Result<Session, SupervisorError> {
         let session = self.session(id)?;
         if session.status.is_alive() {
             return Err(SupervisorError::Conflict(format!(
@@ -3430,6 +3653,9 @@ impl Supervisor {
                 self.forget_prompt_note(id);
                 None
             }
+            // A chat stopped before its first message has nothing to go
+            // back to and nothing to lose: it starts a fresh conversation.
+            None if session.harness_session_ref.is_none() && session.next_turn == 0 => None,
             None => Some(session.harness_session_ref.clone().ok_or_else(|| {
                 SupervisorError::Conflict(
                     "the harness never reported a conversation to resume".to_string(),
@@ -3726,6 +3952,9 @@ impl Supervisor {
             ));
         }
         let (choice, reply) = answer.for_decision(&decision)?;
+        if let Some(refusal) = refuse_choice(&decision, &choice) {
+            return Err(SupervisorError::Conflict(refusal));
+        }
         let other_blocking = self.with_store(|store| {
             store
                 .decisions(&session_id)
@@ -4644,7 +4873,9 @@ impl Supervisor {
                 // The bounded ring: the harness's last
                 // words must outlive the eprintln - the session's death
                 // quotes them into its Failed reason.
-                let mut bounded = line.clone();
+                // Colour codes an App wrote for a terminal are noise in a
+                // session record, so the kept line is plain text.
+                let mut bounded = openremote_harness::without_ansi(&line);
                 if bounded.chars().count() > STDERR_LINE_BOUND {
                     // One runaway line must not ride into the session
                     // record whole; keep the head, which is where a

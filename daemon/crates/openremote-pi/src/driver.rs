@@ -1059,7 +1059,8 @@ async fn read_stderr(
         if line.is_empty() {
             continue;
         }
-        if tx.send(DriverEvent::Stderr { line }).await.is_err() {
+        // Never waits: an App blocked on its own log output answers nothing.
+        if !openremote_harness::offer_stderr(&tx, line) {
             return;
         }
     }

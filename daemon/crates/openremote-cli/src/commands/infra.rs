@@ -421,7 +421,8 @@ pub async fn run_app(cmd: AppCommand, ctx: &ExecContext) -> Result<CommandOutput
                 .flatten()
                 .map(|m| {
                     vec![
-                        m.get("id")
+                        m.get("model")
+                            .or_else(|| m.get("id"))
                             .or_else(|| m.get("name"))
                             .and_then(Value::as_str)
                             .unwrap_or("-")

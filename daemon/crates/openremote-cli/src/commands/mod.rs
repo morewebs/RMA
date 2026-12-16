@@ -761,7 +761,15 @@ pub async fn run_cli(
     match Box::pin(execute_command(parsed.command, &ctx, stdout)).await {
         Ok(Some(output)) => {
             output.write_to(format, stdout);
-            0
+            match &output.failure {
+                // The output above already carries the facts (as fields in
+                // JSON); stderr says them in words in every format.
+                Some(failure) => {
+                    let _ = writeln!(stderr, "{bin_name}: {}", failure.message);
+                    failure.exit_code
+                }
+                None => 0,
+            }
         }
         Ok(None) => 0,
         Err(err) => {

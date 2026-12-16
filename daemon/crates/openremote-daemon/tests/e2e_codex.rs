@@ -865,3 +865,93 @@ async fn a_codex_mcp_tool_call_gets_a_card_named_like_claudes_and_keeps_its_pict
     assert_eq!(blob.status, 200, "{}", blob.raw);
     assert_eq!(blob.header("content-type"), Some("image/png"));
 }
+
+/// The chats this daemon knows, as the list route gives them.
+async fn chats(daemon: &TestDaemon) -> Vec<Value> {
+    let list = call(daemon, "GET", "/sessions", None).await;
+    assert_eq!(list.status, 200, "{}", list.raw);
+    list.body
+        .as_array()
+        .or_else(|| list.body["sessions"].as_array())
+        .cloned()
+        .unwrap_or_else(|| panic!("no chat list in {}", list.raw))
+}
+
+#[tokio::test]
+async fn a_chat_whose_create_request_was_abandoned_still_finishes_starting() {
+    use tokio::io::AsyncWriteExt;
+
+    let (daemon, ws) = codex_daemon(Some("slow-start")).await;
+    // A client that gives up on a slow start: it asks, waits a little, and
+    // closes the connection while Codex is still answering `thread/start`.
+    let body = json!({"request_id": "c-abandoned", "harness": "codex", "workspace": ws.path()})
+        .to_string();
+    let request = format!(
+        "POST /sessions HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        daemon.token,
+        body.len()
+    );
+    let mut stream = tokio::net::TcpStream::connect(daemon.addr)
+        .await
+        .expect("connect");
+    stream.write_all(request.as_bytes()).await.expect("request");
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    drop(stream);
+
+    // The chat was recorded before the start began, so it is listed. The
+    // start it asked for runs to its end without the caller.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let id = loop {
+        if let Some(chat) = chats(&daemon).await.first() {
+            break chat["id"].as_str().expect("chat id").to_string();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the abandoned create left no chat"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    let settled = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        until_status(&daemon, &id, &["idle"]),
+    )
+    .await
+    .expect("the chat never left `starting` after its caller went away");
+    assert_eq!(settled["status"], "idle");
+
+    // And it is a working chat, not a record without a process behind it.
+    let prompt = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "c-after", "text": "hello"})),
+    )
+    .await;
+    assert_eq!(prompt.status, 200, "{}", prompt.raw);
+    until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["turn.completed"],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_codex_that_logs_heavily_while_starting_still_starts() {
+    let (daemon, ws) = codex_daemon(Some("noisy-start")).await;
+    let created = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        call(
+            &daemon,
+            "POST",
+            "/sessions",
+            Some(json!({"request_id": "c-noisy", "harness": "codex", "workspace": ws.path()})),
+        ),
+    )
+    .await
+    .expect("the start stalled on Codex's own log output");
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let id = created.body["id"].as_str().expect("session id");
+    until_status(&daemon, id, &["idle"]).await;
+}

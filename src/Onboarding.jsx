@@ -5,7 +5,11 @@ import { loadConnection } from './api/daemon.js'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { harnessName } from './harness-names.js'
 import { HarnessMark } from './brand-marks.jsx'
+import { isMobile } from './platform.js'
 import {
+  CONNECT_OFFER_MS,
+  SLOW_BOOT_MS,
+  connectFormLine,
   harnessState,
   installOffer,
   installedHarnesses,
@@ -40,7 +44,9 @@ const CONNECT_HINT = 'The background service prints its address when it starts.'
 // sees connection plumbing: the daemon comes up with the app. A quiet setup
 // beat shows only while it boots (a moment), and the manual connect form is
 // a fallback for when auto-connection genuinely fails (browser mode, a
-// daemon that never answered). A machine with no harness installed gets one
+// daemon that never answered). A few seconds into the beat it offers the way
+// to that form in a slot that was there all along, for someone who has
+// nothing to wait for. A machine with no harness installed gets one
 // more step between them: the offer to install an agent, which opens the
 // harness manager on top of the wizard and comes straight back. It is an
 // offer, not a gate - Skip for now lands on the ready screen, which says how
@@ -51,6 +57,11 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
   const { connection, capabilities, connect } = useConsole()
   const [step, setStep] = useState(startManual ? 'setup' : 'welcome') // welcome | setup | agents | ready
   const [manual, setManual] = useState(startManual)
+  // Whether the beat has offered the connect form yet, and whether the form
+  // on screen was opened from that offer (nothing has failed) or by the wait
+  // running out.
+  const [offered, setOffered] = useState(false)
+  const [chosen, setChosen] = useState(false)
   const [url, setUrl] = useState(savedAddress)
   const [token, setToken] = useState('')
   // The harness manager, opened where the person already is. It installs
@@ -81,8 +92,12 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
       setManual(true)
       return
     }
-    const slowBoot = setTimeout(() => setManual(true), 15000)
-    return () => clearTimeout(slowBoot)
+    const offerSoon = setTimeout(() => setOffered(true), CONNECT_OFFER_MS)
+    const slowBoot = setTimeout(() => setManual(true), SLOW_BOOT_MS)
+    return () => {
+      clearTimeout(offerSoon)
+      clearTimeout(slowBoot)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, connection.state, offer.offer])
 
@@ -92,6 +107,17 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
   useEffect(() => {
     if (step === 'agents' && offer.known && !offer.offer) setStep('ready')
   }, [step, offer.known, offer.offer])
+
+  const openForm = () => {
+    setChosen(true)
+    setManual(true)
+  }
+  // Back from a form opened by choice: the beat is still waiting, and still
+  // moves on by itself the moment the service answers.
+  const leaveForm = () => {
+    setChosen(false)
+    setManual(false)
+  }
 
   const steps = onboardingSteps({ manual, offer: offer.offer })
   const dotOn = stepIndex(steps, step)
@@ -129,31 +155,45 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
           <>
             <h1 className="ob-title">Getting RMA ready</h1>
             <p className="ob-sub">This only takes a moment.</p>
+            {/* A phone has no service of its own to point at, so the offer
+                is for a computer only, as on the waiting screen. */}
+            {!isMobile && (
+              <div className="ob-offer" data-offered={offered || undefined}>
+                <button type="button" className="ob-link" onClick={openForm} disabled={!offered}>
+                  Connect by address instead
+                </button>
+              </div>
+            )}
           </>
         )}
 
         {step === 'setup' && manual && (
           <>
             <h1 className="ob-title">Connect by address</h1>
-            <p className="ob-sub">
-              RMA&apos;s background service didn&apos;t answer. Close and reopen RMA
-              to try again. If you run the service yourself, enter the address it printed and
-              the key from ~/.openremote/token.
-            </p>
+            <p className="ob-sub">{connectFormLine({ chosen })}</p>
             <div className="ob-harnesses">
               <input
                 className="ob-input"
+                name="daemon-address"
+                aria-label="Service address"
                 placeholder={ADDRESS_SHAPE}
                 title={CONNECT_HINT}
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
+                autoComplete="off"
                 spellCheck={false}
               />
+              {/* The key is a secret: masked as it is typed or pasted, with
+                  autofill off like the console's other secret fields. */}
               <input
                 className="ob-input"
+                type="password"
+                name="daemon-key"
+                aria-label="Access key"
                 placeholder="Key (from ~/.openremote/token)"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
+                autoComplete="off"
                 spellCheck={false}
               />
               <button
@@ -168,6 +208,11 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
               )}
               {onDismiss && (
                 <button type="button" className="ob-cta" onClick={onDismiss}>
+                  Back
+                </button>
+              )}
+              {chosen && !onDismiss && (
+                <button type="button" className="ob-cta" onClick={leaveForm}>
                   Back
                 </button>
               )}

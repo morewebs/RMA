@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { activitySummary, quietRail, railActivity, reasoningLabel, toolHint, workIsLive, workLabel, workRail, workStep } from './quiet-rail.js'
+import { activitySummary, deniedAnswer, quietRail, railActivity, reasoningLabel, toolApprovals, toolHint, workIsLive, workLabel, workRail, workStep } from './quiet-rail.js'
 
 const prompt = { kind: 'message', id: 'prompt', role: 'user' }
 const activeStep = { kind: 'tool', id: 'step', name: 'Read', result: null }
@@ -172,6 +172,90 @@ test('live updates, decisions, daemon notes, and assistant text in interrupted t
   const completedDecision = { ...decision, pending: false }
   assert.ok(quietRail([prompt, activeStep, completedDecision, update], { status: 'idle' }).includes(completedDecision))
   assert.equal(quietRail([prompt, update, activeStep], { status: 'failed' })[1], update)
+})
+
+test('the line a turn leaves at its end keeps its place after the turn\'s work', () => {
+  const step = { ...activeStep, id: 'read', result: 'done' }
+  const partial = { kind: 'message', id: 'partial', role: 'agent', text: 'Half a sen' }
+  const end = { kind: 'message', id: 'turn-end-9', role: 'note', turnEnd: 'interrupted', text: 'Interrupted' }
+  const next = { ...prompt, id: 'next' }
+  const items = [prompt, step, partial, end, next]
+  assert.deepEqual(workRail(items).map((item) => item.id), ['prompt', 'work-read', 'partial', 'turn-end-9', 'next'])
+  assert.equal(workRail(items)[3], end)
+  assert.deepEqual(quietRail(items, { status: 'idle' }).map((item) => item.id),
+    ['prompt', 'activity-read', 'partial', 'turn-end-9', 'next'])
+})
+
+// ---- a call and the approval it waits for ----
+
+const call = (id, name, input, over = {}) => ({ kind: 'tool', id, name, turn: 1, callId: null, input, result: null, state: 'ok', ...over })
+const approval = (id, over = {}) => ({
+  kind: 'decision', decisionKind: 'approval', id, turn: 1, toolName: 'Bash', input: { command: 'git push' },
+  request: { tool_name: 'Bash', input: { command: 'git push' } },
+  options: [{ id: 'allow', label: 'Allow' }, { id: 'deny', label: 'Deny' }],
+  pending: true, state: 'pending', answeredChoice: null, ...over,
+})
+const answered = (id, choice, over = {}) => approval(id, { pending: false, state: 'answered', answeredChoice: choice, ...over })
+
+test('a call is waiting while its approval is pending, and denied once it is refused', () => {
+  const push = call('push', 'Bash', { command: 'git push' })
+  assert.deepEqual([...toolApprovals([prompt, push, approval('d1')])], [['push', 'waiting']])
+  assert.deepEqual([...toolApprovals([prompt, { ...push, result: 'Denied', state: 'failed' }, answered('d1', 'deny')])], [['push', 'denied']])
+  // Allowed, it is an ordinary call again; so is one whose request the App withdrew.
+  assert.equal(toolApprovals([prompt, push, answered('d1', 'allow')]).size, 0)
+  assert.equal(toolApprovals([prompt, push, approval('d1', { pending: false, state: 'retired' })]).size, 0)
+  // The work row carries the state on the call, where the sentence reads it.
+  const rail = workRail([prompt, push, approval('d1')])
+  assert.equal(rail[1].items[0].approval, 'waiting')
+  assert.equal(push.approval, undefined, 'the stored item is not changed')
+  assert.equal(quietRail([prompt, push, approval('d1')], { status: 'waiting' })[1].items[0].approval, 'waiting')
+  // Nothing to pair: the same items come back.
+  const plain = [prompt, { ...push, result: 'ok' }]
+  assert.equal(workRail(plain)[1].items[0], plain[1])
+})
+
+test('an approval finds its own call: by the call id, then the same input, then the nearest of its name', () => {
+  // Two calls of one tool at once, the request naming the second by id.
+  const a = call('a', 'Bash', { command: 'ls' }, { callId: 'call-a' })
+  const b = call('b', 'Bash', { command: 'rm -rf build' }, { callId: 'call-b' })
+  const byId = approval('d1', { input: null, request: { tool_use_id: 'call-b' } })
+  assert.deepEqual([...toolApprovals([a, b, byId])], [['b', 'waiting']])
+  // Codex names the item, OpenCode the call.
+  assert.deepEqual([...toolApprovals([a, b, approval('d1', { toolName: 'commandExecution', input: null, request: { itemId: 'call-a' } })])], [['a', 'waiting']])
+  assert.deepEqual([...toolApprovals([a, b, approval('d1', { toolName: 'bash', input: null, request: { tool: { callID: 'call-b' } } })])], [['b', 'waiting']])
+  // No id: the call with the same input.
+  assert.deepEqual([...toolApprovals([a, b, approval('d1', { input: { command: 'rm -rf build' }, request: {} })])], [['b', 'waiting']])
+  // Neither: the nearest unanswered call of that name, and each approval takes its own.
+  const first = answered('d1', 'decline', { toolName: 'commandExecution', input: null, request: {} })
+  const second = approval('d2', { toolName: 'commandExecution', input: null, request: {} })
+  const x = call('x', 'commandExecution', { command: 'one' }, { result: 'declined', state: 'failed' })
+  const y = call('y', 'commandExecution', { command: 'two' })
+  assert.deepEqual([...toolApprovals([x, first, y, second])], [['x', 'denied'], ['y', 'waiting']])
+  // The request can land before the call does.
+  assert.deepEqual([...toolApprovals([approval('d1'), call('late', 'Bash', { command: 'git push' })])], [['late', 'waiting']])
+  // Never a call of another turn or another tool, and never a question.
+  assert.equal(toolApprovals([call('old', 'Bash', { command: 'git push' }, { turn: 0 }), approval('d1')]).size, 0)
+  assert.equal(toolApprovals([call('read', 'Read', { file_path: 'a.js' }), approval('d1')]).size, 0)
+  assert.equal(toolApprovals([call('ask', 'AskUserQuestion', {}), approval('q', { decisionKind: 'question', toolName: 'AskUserQuestion' })]).size, 0)
+})
+
+test('each App words a refusal its own way', () => {
+  for (const choice of ['deny', 'decline', 'reject', 'reject_once', 'cancel']) {
+    assert.equal(deniedAnswer(answered('d', choice, { options: [] })), true, choice)
+  }
+  for (const choice of ['allow', 'accept', 'acceptForSession', 'once', 'always', 'allow_once']) {
+    assert.equal(deniedAnswer(answered('d', choice, { options: [] })), false, choice)
+  }
+  // An option id the App made up is read by its label.
+  assert.equal(deniedAnswer(answered('d', 'opt-2', { options: [{ id: 'opt-1', label: 'Yes' }, { id: 'opt-2', label: 'Reject' }] })), true)
+  assert.equal(deniedAnswer(approval('d')), false)
+})
+
+test('a denied call is not counted among the failures', () => {
+  const denied = call('push', 'Bash', { command: 'git push' }, { result: 'Denied', state: 'failed' })
+  const summary = activitySummary(quietRail([prompt, denied, answered('d1', 'deny')], { status: 'idle' })
+    .flatMap((item) => (item.kind === 'activity' ? item.items : [item])))
+  assert.equal(summary.failures, 0)
 })
 
 test('an idle turn still folds when the app subsequently stops, but an interrupted turn does not', () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { elapsedLabel, groupSentence, stepLine, tensed } from './step-words.js'
+import { elapsedLabel, groupSentence, heldLine, stepLine, tensed } from './step-words.js'
 
 const tool = (name, input = {}, extra = {}) => ({ kind: 'tool', id: name, name, input, result: 'ok', state: 'ok', ...extra })
 
@@ -55,6 +55,42 @@ test('a finished group reads as one sentence, kinds in the order they came', () 
   assert.equal(groupSentence([tool('Read', { file_path: 'a.js' }), tool('Read', { file_path: 'b.js' })]), 'Read 2 files')
   assert.equal(groupSentence([tool('Read', { file_path: 'a.js' }), tool('Read', { file_path: 'a.js' })]), 'Read a.js')
   assert.equal(groupSentence([]), '')
+})
+
+test('a call that waits for a decision, or was denied, never reads as run, stopped or failed', () => {
+  const waiting = tool('Bash', { command: 'git push' }, { result: null, approval: 'waiting' })
+  // A denied call comes back as an error result; it is still a denial, not a failure.
+  const denied = tool('Bash', { command: 'git push' }, { result: 'Denied', state: 'failed', approval: 'denied' })
+  const read = tool('Read', { file_path: 'a.js' })
+  assert.equal(groupSentence([waiting]), 'A command is waiting for your decision')
+  assert.equal(groupSentence([denied]), 'A command was denied')
+  assert.equal(groupSentence([denied, denied]), '2 commands were denied')
+  assert.equal(groupSentence([waiting, tool('Edit', { file_path: 'a.js', old_string: 'a', new_string: 'b' }, { result: null, approval: 'waiting' })]),
+    '2 steps are waiting for your decision')
+  assert.equal(groupSentence([tool('Write', { file_path: 'x.md', content: 'hi' }, { result: null, approval: 'waiting' })]),
+    'A file change is waiting for your decision')
+  assert.equal(groupSentence([tool('mcp__browser__open', {}, { result: null, approval: 'denied' })]), 'A step was denied')
+  // Beside work that did happen, the held calls are counted, never folded into it.
+  assert.equal(groupSentence([read, waiting]), 'Read a.js, 1 waiting for your decision')
+  assert.equal(groupSentence([read, denied]), 'Read a.js, 1 denied')
+  assert.equal(groupSentence([denied, waiting]), 'A command was denied, 1 waiting for your decision')
+  assert.equal(groupSentence([
+    read,
+    tool('Bash', { command: 'ls' }),
+    tool('Bash', { command: 'serve' }, { result: null }),
+    tool('Grep', { pattern: 'x' }, { state: 'failed' }),
+    denied,
+    waiting,
+  ]), 'Read a.js, ran 2 commands, searched code, 1 failed, 1 stopped, 1 denied, 1 waiting for your decision')
+})
+
+test('a held step is named for what it would do, not as something done', () => {
+  assert.equal(heldLine(tool('Bash', { command: 'git status', description: 'Show working tree status' })), 'Show working tree status')
+  assert.equal(heldLine(tool('commandExecution', { command: "bash -lc 'npm test'" })), 'npm test')
+  assert.equal(heldLine(tool('Bash', {})), 'A command')
+  assert.equal(heldLine(tool('Edit', { file_path: 'src/a.js', old_string: 'a', new_string: 'b' })), 'a.js')
+  assert.equal(heldLine(tool('mcp__claude-artifacts__publish_files', {})), 'claude-artifacts: publish files')
+  assert.equal(heldLine(tool('mystery')), 'mystery')
 })
 
 test('the timer counts seconds, then minutes, then hours', () => {

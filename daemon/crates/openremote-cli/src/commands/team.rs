@@ -2,11 +2,13 @@
 //! backed by the daemon's parent-scoped `/sessions/{id}/agents/call` route
 //! and `/agents/settings`.
 
+use std::collections::HashSet;
+
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use crate::config::{ENV_CHAT_ID, ENV_RMA_CHAT_ID};
-use crate::format::{CommandOutput, load_json_input, read_arg_or_stdin};
+use crate::config::{ENV_CHAT_ID, ENV_RMA_CHAT_ID, ENV_TEAM_DEPTH};
+use crate::format::{CommandOutput, OutputFormat, load_json_input, read_arg_or_stdin};
 use crate::resolve::resolve_chat_id;
 
 use super::{AccessKind, CommandMeta, Domain, ExecContext, ExecError};
@@ -25,9 +27,12 @@ pub enum TeamCommand {
         #[arg(long)]
         file: Option<String>,
     },
-    /// List harnesses available to workers (pass a harness id for its model & effort catalog).
+    /// List the Apps a worker can run on (pass an App id for its models and efforts).
+    /// Needs no chat: without one the answer is read from the App list and the team settings.
     Harnesses {
+        /// App id (e.g. claude, codex, opencode).
         harness: Option<String>,
+        /// Ask as this chat (defaults to RMA_CHAT_ID / OPENREMOTE_CHAT_ID).
         #[arg(long)]
         chat: Option<String>,
     },
@@ -71,6 +76,7 @@ pub enum TeamCommand {
         chat: Option<String>,
     },
     /// List team members (lead, siblings when allowed, and workers).
+    /// JSON output adds the chat, its lead and its workers as fields.
     List {
         #[arg(long)]
         chat: Option<String>,
@@ -151,8 +157,12 @@ pub enum TeamCommand {
         chat: Option<String>,
     },
     /// Remove a finished worker's isolated git worktree directory (keeps its branch).
+    /// An idle worker is stopped first. Uncommitted work is kept unless --force.
     Clean {
         agent: String,
+        /// Discard the worktree's uncommitted changes.
+        #[arg(long)]
+        force: bool,
         #[arg(long)]
         chat: Option<String>,
     },
@@ -190,16 +200,21 @@ impl TeamCommand {
     }
 }
 
-fn chat_selector_or_env(explicit: Option<String>, ctx: &ExecContext) -> Result<String, ExecError> {
+/// The chat a team command is for: the one named, else the one this
+/// process runs in.
+fn chat_selector(explicit: Option<String>, ctx: &ExecContext) -> Option<String> {
     explicit
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .or_else(|| ctx.env.get_first(&[ENV_RMA_CHAT_ID, ENV_CHAT_ID]))
-        .ok_or_else(|| {
-            ExecError::Usage(format!(
-                "chat id required: pass --chat <id> or set {ENV_RMA_CHAT_ID} / {ENV_CHAT_ID}"
-            ))
-        })
+}
+
+fn chat_selector_or_env(explicit: Option<String>, ctx: &ExecContext) -> Result<String, ExecError> {
+    chat_selector(explicit, ctx).ok_or_else(|| {
+        ExecError::Usage(format!(
+            "chat id required: pass --chat <id> or set {ENV_RMA_CHAT_ID} / {ENV_CHAT_ID}"
+        ))
+    })
 }
 
 async fn resolve_team_chat(
@@ -226,13 +241,28 @@ fn extract_tool_result(val: Value) -> Result<String, ExecError> {
     Ok(text)
 }
 
+/// Whether this process runs inside the chat it is calling for: the daemon
+/// sets the team depth and the chat id in a chat's own processes only. A
+/// person or a script at a terminal names the chat itself.
+fn inside_chat(ctx: &ExecContext, chat_id: &str) -> bool {
+    ctx.env.get_first(&[ENV_TEAM_DEPTH]).is_some()
+        && ctx
+            .env
+            .get_first(&[ENV_RMA_CHAT_ID, ENV_CHAT_ID])
+            .is_some_and(|own| own.trim().eq_ignore_ascii_case(chat_id))
+}
+
 async fn run_agent_call(
     ctx: &ExecContext,
     chat_id: &str,
     tool: &str,
     arguments: Value,
 ) -> Result<(Value, String), ExecError> {
-    let raw = ctx.client.call_agent_tool(chat_id, tool, arguments).await?;
+    let outside_turn = !inside_chat(ctx, chat_id);
+    let raw = ctx
+        .client
+        .call_agent_tool_from(chat_id, tool, arguments, outside_turn)
+        .await?;
     let text = extract_tool_result(raw.clone())?;
     let parsed_or_raw = serde_json::from_str::<Value>(&text).unwrap_or_else(|_| {
         json!({
@@ -242,6 +272,231 @@ async fn run_agent_call(
         })
     });
     Ok((parsed_or_raw, text))
+}
+
+fn text_field<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
+    value.pointer(pointer).and_then(Value::as_str)
+}
+
+/// One model of an App's catalog as the team listing words it: the model,
+/// whether a fresh chat runs it, and the efforts it takes.
+fn model_words(model: &Value) -> String {
+    let name = text_field(model, "/model").unwrap_or("-");
+    let default = if model.get("is_default").and_then(Value::as_bool) == Some(true) {
+        " (default)"
+    } else {
+        ""
+    };
+    let efforts: Vec<&str> = model
+        .get("reasoning_efforts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if efforts.is_empty() {
+        format!("{name}{default}")
+    } else {
+        format!("{name}{default} [effort: {}]", efforts.join(", "))
+    }
+}
+
+/// The Apps a worker can run on, read without a chat. The daemon's team
+/// tool answers only for a running chat, but the App list, the team
+/// settings and an App's model catalog belong to no chat. An App counts
+/// when it is installed, turned on, not signed out, and allowed by the
+/// team settings (which allow every App when they name none).
+async fn worker_apps_without_a_chat(
+    ctx: &ExecContext,
+    wanted: Option<&str>,
+) -> Result<CommandOutput, ExecError> {
+    ctx.client.require_local("team orchestration")?;
+    let settings = ctx.client.team_settings_get().await?;
+    if settings.get("tools").and_then(Value::as_bool) == Some(false) {
+        return Err(ExecError::Usage(
+            "Team tools are turned off in Settings > Agents.".into(),
+        ));
+    }
+    let allowed: Vec<&str> = settings
+        .get("harnesses")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let capabilities = ctx.client.capabilities().await?;
+    let usable: Vec<&Value> = capabilities
+        .get("harnesses")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|app| {
+            app.get("available").and_then(Value::as_bool) == Some(true)
+                && app.get("enabled").and_then(Value::as_bool) == Some(true)
+                && app.get("signed_in").and_then(Value::as_bool) != Some(false)
+        })
+        .filter(|app| {
+            let id = text_field(app, "/id").unwrap_or_default();
+            allowed.is_empty() || allowed.contains(&id)
+        })
+        .collect();
+    if usable.is_empty() {
+        return Err(ExecError::Usage(
+            "No App is available for workers: none is installed and signed in, or the team settings allow none (Settings > Agents)."
+                .into(),
+        ));
+    }
+    let wanted = wanted.map(str::trim).filter(|w| !w.is_empty());
+    let chosen: Vec<&Value> = match wanted {
+        None => usable,
+        Some(want) => {
+            let found = usable
+                .iter()
+                .find(|app| text_field(app, "/id").is_some_and(|id| id.eq_ignore_ascii_case(want)));
+            match found {
+                Some(app) => vec![*app],
+                None => {
+                    let names: Vec<&str> = usable
+                        .iter()
+                        .filter_map(|app| text_field(app, "/id"))
+                        .collect();
+                    return Err(ExecError::Usage(format!(
+                        "\"{want}\" is not an App a worker can run on. You can use: {}.",
+                        names.join(", ")
+                    )));
+                }
+            }
+        }
+    };
+
+    let mut listed = Vec::new();
+    let mut lines = vec!["Apps a worker can run on:".to_string()];
+    for app in chosen {
+        let id = text_field(app, "/id").unwrap_or("-");
+        let name = text_field(app, "/name").unwrap_or(id);
+        let mut entry = json!({ "id": id, "name": name });
+        lines.push(format!("- {id} ({name})"));
+
+        // The model catalog only when one App was asked for, as the team
+        // tool does: it is one request per App.
+        if wanted.is_some() {
+            match ctx.client.harness_models(id).await {
+                Ok(models) => {
+                    let words: Vec<String> = models
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(model_words)
+                        .collect();
+                    lines.push(if words.is_empty() {
+                        "  models: it picks its own default".to_string()
+                    } else {
+                        format!("  models: {}", words.join("; "))
+                    });
+                    entry["models"] = models;
+                }
+                Err(err) => lines.push(format!("  models: could not be read ({err})")),
+            }
+        }
+
+        // The word the team settings set for this App's workers, when the
+        // App knows it; else the App's own default.
+        let knows = |word: &str| {
+            app.get("permission_modes")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|mode| text_field(mode, "/w") == Some(word))
+        };
+        let set = settings
+            .pointer(&format!("/permissions/{id}"))
+            .and_then(Value::as_str)
+            .filter(|word| knows(word));
+        let default = text_field(app, "/default_permission");
+        match (set, default) {
+            (Some(word), _) => {
+                entry["permission"] = json!(word);
+                entry["permission_source"] = json!("settings");
+                lines.push(format!(
+                    "  permission: workers run with \"{word}\", as set in Settings > Agents"
+                ));
+            }
+            (None, Some(word)) => {
+                entry["permission"] = json!(word);
+                entry["permission_source"] = json!("default");
+                lines.push(format!(
+                    "  permission: workers run with its default (\"{word}\")"
+                ));
+            }
+            (None, None) => lines.push("  permission: workers run with its default".to_string()),
+        }
+        listed.push(entry);
+    }
+    Ok(CommandOutput::new(json!({ "harnesses": listed })).with_human(lines.join("\n")))
+}
+
+/// One chat of a team as fields.
+fn member_fields(chat: &Value) -> Value {
+    let field = |pointer: &str| chat.pointer(pointer).cloned().unwrap_or(Value::Null);
+    json!({
+        "id": field("/id"),
+        "title": field("/title"),
+        "harness": field("/harness"),
+        "model": field("/model"),
+        "effort": field("/effort"),
+        "status": field("/status"),
+        "last_error": field("/last_error"),
+        "depth": chat.pointer("/parent/depth").cloned().unwrap_or(json!(0)),
+        "parent": field("/parent/chat"),
+        "role": field("/parent/role"),
+        "brief": field("/parent/brief"),
+        "start_id": field("/parent/start_id"),
+        "workspace": field("/workspace"),
+        "workspace_mode": field("/parent/workspace_mode"),
+        "worktree_branch": field("/parent/worktree_branch"),
+    })
+}
+
+/// A chat's team as fields, read from the chat list: every worker names the
+/// chat that started it, so the workers of `chat_id` are the chats whose
+/// parents lead back to it. A lead comes before its own workers.
+fn team_fields(chat_id: &str, chats: &Value) -> Value {
+    let rows: Vec<&Value> = chats.as_array().into_iter().flatten().collect();
+    let by_id = |id: &str| {
+        rows.iter()
+            .find(|row| text_field(row, "/id").is_some_and(|own| own.eq_ignore_ascii_case(id)))
+            .copied()
+    };
+    let me = by_id(chat_id);
+    let lead = me
+        .and_then(|chat| text_field(chat, "/parent/chat"))
+        .and_then(by_id);
+
+    let mut workers = Vec::new();
+    let mut seen = HashSet::from([chat_id.to_ascii_lowercase()]);
+    let mut leads = vec![chat_id.to_ascii_lowercase()];
+    while !leads.is_empty() {
+        let mut next = Vec::new();
+        for lead_id in &leads {
+            for row in &rows {
+                let started_here = text_field(row, "/parent/chat")
+                    .is_some_and(|parent| parent.eq_ignore_ascii_case(lead_id));
+                let Some(id) = text_field(row, "/id").filter(|_| started_here) else {
+                    continue;
+                };
+                if seen.insert(id.to_ascii_lowercase()) {
+                    workers.push(member_fields(row));
+                    next.push(id.to_ascii_lowercase());
+                }
+            }
+        }
+        leads = next;
+    }
+    json!({
+        "chat": me.map(member_fields),
+        "lead": lead.map(member_fields),
+        "workers": workers,
+    })
 }
 
 pub async fn run_team(cmd: TeamCommand, ctx: &ExecContext) -> Result<CommandOutput, ExecError> {
@@ -258,7 +513,10 @@ pub async fn run_team(cmd: TeamCommand, ctx: &ExecContext) -> Result<CommandOutp
             ))
         }
         TeamCommand::Harnesses { harness, chat } => {
-            let id = resolve_team_chat(chat, ctx).await?;
+            let Some(selector) = chat_selector(chat, ctx) else {
+                return worker_apps_without_a_chat(ctx, harness.as_deref()).await;
+            };
+            let id = resolve_chat_id(&ctx.client, &selector).await?;
             let mut args = json!({ "action": "harnesses" });
             if let Some(h) = harness {
                 args["harness"] = Value::String(h);
@@ -336,8 +594,18 @@ pub async fn run_team(cmd: TeamCommand, ctx: &ExecContext) -> Result<CommandOutp
         }
         TeamCommand::List { chat } => {
             let id = resolve_team_chat(chat, ctx).await?;
-            let (val, human) =
+            let (mut val, human) =
                 run_agent_call(ctx, &id, "agents_query", json!({ "action": "list" })).await?;
+            // The team tool answers in words. For a script, the same team is
+            // added as fields from the chat list.
+            if matches!(ctx.output_format, OutputFormat::Json | OutputFormat::Jsonl) {
+                let chats = ctx.client.list_chats().await?;
+                if let (Some(out), Value::Object(team)) =
+                    (val.as_object_mut(), team_fields(&id, &chats))
+                {
+                    out.extend(team);
+                }
+            }
             Ok(CommandOutput::new(val).with_human(human))
         }
         TeamCommand::Read { agent, tail, chat } => {
@@ -459,15 +727,13 @@ pub async fn run_team(cmd: TeamCommand, ctx: &ExecContext) -> Result<CommandOutp
                 run_agent_call(ctx, &id, "agents_act", json!({ "action": "stop_all" })).await?;
             Ok(CommandOutput::new(val).with_human(human))
         }
-        TeamCommand::Clean { agent, chat } => {
+        TeamCommand::Clean { agent, force, chat } => {
             let id = resolve_team_chat(chat, ctx).await?;
-            let (val, human) = run_agent_call(
-                ctx,
-                &id,
-                "agents_act",
-                json!({ "action": "clean", "agent": agent }),
-            )
-            .await?;
+            let mut args = json!({ "action": "clean", "agent": agent });
+            if force {
+                args["force"] = Value::Bool(true);
+            }
+            let (val, human) = run_agent_call(ctx, &id, "agents_act", args).await?;
             Ok(CommandOutput::new(val).with_human(human))
         }
         TeamCommand::Machines { chat } => {

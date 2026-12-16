@@ -13,8 +13,9 @@ When RMA spawns a session, `RMA_CHAT_ID` and `RMA_DATA_DIR` are already set in y
    `rma-cli team harnesses [harness]`
 2. Spawn parallel workers in isolated git worktrees (non-blocking, returns worker ID + branch):
    `rma-cli team spawn --harness codex --workspace worktree --start-id task-1 --brief "Implement auth tests"`
-   Use `--workspace inherit` only when workers must share the current directory. Pass `--wait 45` to run and wait in one call.
-3. Wait for workers without polling:
+   Use `--workspace inherit` only when workers must share the current directory. Pass `--wait 40` to run and wait in one call.
+   A worktree starts from your last commit in the same subfolder you work in; commit first if the worker needs your uncommitted changes (the spawn answer's `note` says when you have some).
+3. Wait for workers without polling (each wait is at most 40 seconds; wait again to keep waiting):
    `rma-cli team wait --mode all --timeout 40` (or `--agent <id> --mode any`)
 4. Inspect diffs, transcripts, or steer active workers:
    `rma-cli team list`
@@ -25,7 +26,7 @@ When RMA spawns a session, `RMA_CHAT_ID` and `RMA_DATA_DIR` are already set in y
    `rma-cli team interrupt <id>` (pauses turn, keeps worker alive)
    `rma-cli team resume <id>` (resumes a stopped worker)
    `rma-cli team stop --agent <id>` / `rma-cli team stop-all`
-   `rma-cli team clean <id>` (removes a finished worker's worktree directory; keeps branch)
+   `rma-cli team clean <id> [--force]` (stops an idle worker and removes its worktree directory; keeps branch. Clean refuses while the worktree holds work the worker never committed, because that work is not on the branch; `--force` deletes it)
 
 ## Worker workflow
 
@@ -36,5 +37,5 @@ For mid-turn progress or blockers (at most once every 15s):
 ## Guardrails
 
 - Always pass `--workspace worktree` for parallel code-editing workers.
-- Pass `--start-id <unique-key>` when retrying spawns so a network retry never starts duplicates.
+- Pass `--start-id <unique-key>` when retrying spawns so a network retry never starts duplicates. A replayed start answers `"replayed": true` with the worker's `status`; resume a stopped one, or use a new key to start another.
 - Never inspect or message chats outside your own team tree.

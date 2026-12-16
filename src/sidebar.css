@@ -109,7 +109,7 @@
 }
 
 .sb-actions {
-  padding: var(--space-2) var(--rail-inset) var(--space-2);
+  padding: var(--space-2) var(--rail-inset) 0;
 }
 
 .mode-switch {
@@ -169,7 +169,7 @@
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  height: var(--sb-row-height);
+  height: var(--sb-list-row-height, var(--sb-row-height));
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--sb-row-radius);
@@ -221,13 +221,8 @@
   margin-bottom: var(--space-2);
 }
 
-.sb-tool-tile {
-  color: var(--text-1);
-  height: var(--sb-list-row-height, var(--sb-row-height));
-}
-
 .sb-tools:has(> .machines-reveal.closed:only-child) {
-  margin-bottom: 0;
+  margin-bottom: var(--space-3);
 }
 
 .side-tile:hover {
@@ -256,12 +251,7 @@
 }
 
 .sb-search-launch {
-  color: var(--text-2);
   cursor: pointer;
-}
-
-.sb-search-launch:hover {
-  color: var(--text-1);
 }
 
 .sb-search-launch:focus-visible {
@@ -269,8 +259,35 @@
   outline-offset: -2px;
 }
 
-.sb-search-launch kbd {
-  margin-left: auto;
+.sb-search-keys {
+  display: flex;
+  gap: var(--space-1);
+  margin-inline-start: auto;
+  color: var(--text-3);
+}
+
+.sb-search-keys kbd {
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding-inline: 5px;
+  border-radius: var(--radius-compact);
+  background: var(--surface-control);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font: 500 var(--type-caption) var(--font-sans);
+}
+
+.sb-search-keys:has(kbd:nth-child(4)) {
+  gap: 2px;
+}
+
+.sb-search-keys:has(kbd:nth-child(4)) kbd {
+  padding-inline: 2px;
+}
+
+.sb-search-launch:is(:hover, :focus-visible) .sb-search-keys {
+  color: var(--text-1);
 }
 
 .search:is(:hover, :focus-within) {
@@ -309,11 +326,16 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: var(--space-1) var(--rail-inset) var(--space-2);
+  padding: var(--space-3) var(--rail-inset) var(--space-2);
+}
+
+/* The scrolling tools continue the fixed New chat and Search rows. */
+.sb-list:has(> .sb-tools) {
+  padding-top: 0;
 }
 
 /* Group spacing and an inset distinguish project chats without extra chrome. */
-html:not([data-density='compact']) .app-frame:not(.is-mobile) .sb-list {
+html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
   --sb-list-row-height: 34px;
   --sb-chat-gap: 2px;
   --sb-project-gap: 8px;
@@ -1593,22 +1615,11 @@ html[data-reduce-motion] .app-frame .sidebar {
   font-size: 15.5px;
 }
 
-.app-frame.is-mobile .sb-tool-tile {
-  height: 44px;
-  padding-inline: 12px;
-  font-size: 14.5px;
-}
-
-.app-frame.is-mobile .sb-tool-tile svg {
-  width: 20px;
-  height: 20px;
-}
-
-.app-frame.is-mobile .sb-search-launch kbd {
+.app-frame.is-mobile .sb-search-keys {
   display: none;
 }
 
-.app-frame.is-mobile .side-tile:not(.sb-tool-tile) svg,
+.app-frame.is-mobile .side-tile svg,
 .app-frame.is-mobile .search-icon {
   width: 22px;
   height: 22px;

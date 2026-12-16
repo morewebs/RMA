@@ -40,6 +40,9 @@ const NOTE_GAP: Duration = Duration::from_secs(15);
 /// MCP call out at 60 seconds).
 const WAIT_DEFAULT: u64 = 30;
 const WAIT_MAX: u64 = 40;
+/// How long a wait holds on for the report of a worker that has settled.
+/// With the longest wait it still answers inside those 60 seconds.
+const REPORT_PATIENCE: Duration = Duration::from_secs(10);
 /// How long a harness's model list is trusted.
 const MODELS_FRESH: Duration = Duration::from_secs(600);
 const MODELS_PATIENCE: Duration = Duration::from_secs(8);
@@ -275,6 +278,10 @@ struct Book {
     last_report: HashMap<SessionId, i64>,
     /// When each worker last sent a mid-way note.
     last_note: HashMap<SessionId, Instant>,
+    /// Workers whose turn has ended and whose report is still being put
+    /// together (it reads the worker's worktree first). A wait that sees
+    /// the worker settle holds on for these.
+    reports_due: HashMap<SessionId, u32>,
 }
 
 /// What a harness said about its models, and when.
@@ -652,7 +659,17 @@ impl Supervisor {
                     "harness": existing.harness,
                     "workspace_mode": mode,
                     "replayed": true,
+                    "status": state_word(existing.status),
                 });
+                // A retry must not read as a fresh start when the worker it
+                // already started has stopped or failed.
+                if !existing.status.is_alive() {
+                    answer["note"] = json!(format!(
+                        "This start_id already started \"{}\", which is {}. Resume it, or use a new start_id to start another worker.",
+                        name_of(existing),
+                        state_word(existing.status)
+                    ));
+                }
                 if let Some(ws) = existing.workspace.as_ref() {
                     answer["workspace"] = json!(ws.to_string_lossy());
                 }
@@ -763,7 +780,7 @@ impl Supervisor {
             .count() as u32;
         if mine >= settings.max_children {
             return Err(format!(
-                "You already have {mine} workers running, which is the limit ({}). Stop one you are done with (agents_stop), or reuse an idle one (agents_message).",
+                "You already have {mine} worker(s) running, which is the limit ({}). Stop one you are done with (agents_stop), or reuse an idle one (agents_message).",
                 settings.max_children
             ));
         }
@@ -827,7 +844,7 @@ impl Supervisor {
         };
         let worker_workspace = created_wt
             .as_ref()
-            .map(|wt| wt.path.clone())
+            .map(|wt| wt.start.clone())
             .or_else(|| lead.workspace.clone());
 
         let title = request
@@ -871,14 +888,14 @@ impl Supervisor {
             Ok(session) => session,
             Err(e) => {
                 if let Some(wt) = created_wt.as_ref() {
-                    let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path).await;
+                    let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path, 1).await;
                 }
                 return Err(format!("The worker could not be created: {e}"));
             }
         };
         if !worker.status.is_alive() {
             if let Some(wt) = created_wt.as_ref() {
-                let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path).await;
+                let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path, 1).await;
             }
             return Err(format!(
                 "The {} worker could not start: {}. It is in the user's chat list as a failed chat.",
@@ -918,7 +935,7 @@ impl Supervisor {
             // A worker with no brief is no worker.
             let _ = self.stop(&worker.id).await;
             if let Some(wt) = created_wt.as_ref() {
-                let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path).await;
+                let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path, 1).await;
             }
             return Err(format!(
                 "The worker started but could not take its brief ({e}); it was stopped."
@@ -935,6 +952,9 @@ impl Supervisor {
         }
         if let Some(wt) = created_wt.as_ref() {
             answer["branch"] = json!(wt.branch);
+            if !wt.notes.is_empty() {
+                answer["note"] = json!(wt.notes.join(" "));
+            }
         }
         Ok(answer.to_string())
     }
@@ -1022,6 +1042,7 @@ impl Supervisor {
         timeout_s: Option<u64>,
         agent: Option<&str>,
         wait_mode: Option<&str>,
+        outside_turn: bool,
     ) -> Result<String, String> {
         let lead = self.live_caller(caller)?;
         let settings = self.team_settings();
@@ -1073,10 +1094,20 @@ impl Supervisor {
                 ),
             ));
         }
+        // A wait the lead's agent makes runs inside its turn, and ends with
+        // it. One from outside a turn (a script, or `rma-cli team` in a
+        // terminal) has no turn to end: it waits for the report itself. The
+        // caller says which it is, because the lead's status cannot: a
+        // report that reached the lead as a message starts a turn of the
+        // lead's own, and a terminal's wait is still not part of it.
+        let in_a_turn = !outside_turn
+            && matches!(
+                lead.status,
+                SessionStatus::Working | SessionStatus::Waiting | SessionStatus::Starting
+            );
         let turn = self.current_turn(caller);
         let guard = WaitGuard::new(self, *caller);
         let deadline = Instant::now() + timeout;
-        let _ = lead;
         loop {
             let notified = guard.notify.notified();
             tokio::pin!(notified);
@@ -1093,7 +1124,7 @@ impl Supervisor {
             }
             // The lead's own turn ended meanwhile (the user interrupted it):
             // this answer would go nowhere, so nothing is taken for it.
-            let in_turn = self
+            let still_in_turn = self
                 .session(caller)
                 .map(|s| {
                     matches!(
@@ -1103,7 +1134,7 @@ impl Supervisor {
                 })
                 .unwrap_or(false)
                 && self.current_turn(caller) == turn;
-            if !in_turn {
+            if in_a_turn && !still_in_turn {
                 return Ok("Your turn ended while you were waiting; any report that arrives reaches you as a message.".into());
             }
             // Everyone targeted ended without a report for this wait (the
@@ -1111,6 +1142,12 @@ impl Supervisor {
             // status that made it.
             if !active(&Tree::new(self.sessions())) {
                 tokio::time::sleep(Duration::from_millis(400)).await;
+                // A report that is being put together reads the worker's
+                // worktree first, which can take longer than that.
+                let patience = Instant::now() + REPORT_PATIENCE;
+                while self.any_report_due(&team) && Instant::now() < patience {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
                 for pending in self.take_mailbox_for(caller, &team) {
                     collected.retain(|p| p.from != pending.from);
                     collected.push(pending);
@@ -1123,10 +1160,17 @@ impl Supervisor {
             let now = Instant::now();
             if now >= deadline {
                 let note = if collected.is_empty() {
-                    Some(format!(
-                        "Nothing new in {} seconds. Wait again to keep waiting, or carry on: reports arrive when your turn ends.",
-                        timeout.as_secs()
-                    ))
+                    Some(if outside_turn {
+                        format!(
+                            "Nothing new in {} seconds. Wait again to keep waiting.",
+                            timeout.as_secs()
+                        )
+                    } else {
+                        format!(
+                            "Nothing new in {} seconds. Wait again to keep waiting, or carry on: reports arrive when your turn ends.",
+                            timeout.as_secs()
+                        )
+                    })
                 } else {
                     Some(format!(
                         "Timed out after {} seconds with partial reports; some targeted workers are still running.",
@@ -1288,9 +1332,9 @@ impl Supervisor {
         self.live_caller(caller)?;
         let stopped = self.stop_team_of(caller).await;
         Ok(match stopped {
-            0 => "No running workers to stop.".into(),
-            1 => "Stopped 1 running worker.".into(),
-            n => format!("Stopped {n} running workers."),
+            0 => "No workers to stop: none is running or idle.".into(),
+            1 => "Stopped 1 worker.".into(),
+            n => format!("Stopped {n} workers."),
         })
     }
 
@@ -1343,27 +1387,100 @@ impl Supervisor {
         agent: &str,
         stat_only: bool,
     ) -> Result<String, String> {
-        self.live_caller(caller)?;
+        self.known_caller(caller)?;
         let settings = self.team_settings();
         let tree = Tree::new(self.sessions());
         let target = self.member(&tree, caller, agent, &settings, false)?.clone();
-        let Some(ws) = target.workspace.as_deref() else {
+        let data_dir = self.with_store(|s| s.dir().to_path_buf());
+        let Some(ws) = worker_tree(&data_dir, &target) else {
             return Err(format!("\"{}\" has no workspace folder.", name_of(&target)));
         };
         let parent = target.parent.as_ref();
         let branch = parent.and_then(|p| p.worktree_branch.as_deref());
         let base = parent.and_then(|p| p.worktree_base.as_deref());
-        render_worker_diff(&name_of(&target), ws, branch, base, stat_only).await
+        render_worker_diff(&name_of(&target), &ws, branch, base, stat_only).await
     }
 
     /// Remove a finished worker's isolated git worktree after verifying ownership and path bounds.
-    pub async fn team_clean(&self, caller: &SessionId, agent: &str) -> Result<String, String> {
-        self.live_caller(caller)?;
+    /// A lead that has stopped can still clean up after its workers.
+    pub async fn team_clean(
+        &self,
+        caller: &SessionId,
+        agent: &str,
+        force: bool,
+    ) -> Result<String, String> {
+        self.known_caller(caller)?;
         let settings = self.team_settings();
         let tree = Tree::new(self.sessions());
         let target = self.member(&tree, caller, agent, &settings, false)?.clone();
+        self.clean_worker(&target, force)
+            .await
+            .map_err(|e| e.message().to_string())
+    }
+
+    /// Remove a worker's worktree. An idle worker is stopped first: its App
+    /// still runs in that folder, and a worker without its folder cannot go
+    /// on. Work that is on no branch is kept unless `force` says to discard it.
+    async fn clean_worker(&self, target: &Session, force: bool) -> Result<String, CleanError> {
+        let name = name_of(target);
         let data_dir = self.with_store(|s| s.dir().to_path_buf());
-        clean_worker_session(&data_dir, &target).await
+        let place = worker_worktree(&data_dir, target).map_err(CleanError::Refused)?;
+        // Workers it started may share its folder: none of them may be mid-turn.
+        let tree = Tree::new(self.sessions());
+        let busy = std::iter::once(target)
+            .chain(tree.descendants(&target.id))
+            .find(|s| {
+                matches!(
+                    s.status,
+                    SessionStatus::Starting | SessionStatus::Working | SessionStatus::Waiting
+                )
+            });
+        if let Some(busy) = busy {
+            let who = if busy.id == target.id {
+                format!("\"{name}\" is")
+            } else {
+                format!("\"{}\", a worker under \"{name}\", is", name_of(busy))
+            };
+            return Err(CleanError::Refused(format!(
+                "{who} still {}; stop or wait for it before cleaning its worktree.",
+                state_word(busy.status)
+            )));
+        }
+        let on_branch = place
+            .branch
+            .as_deref()
+            .map(|b| format!("branch {b}"))
+            .unwrap_or_else(|| "its branch".into());
+        let unsaved = uncommitted_changes(&place.top).await;
+        if unsaved > 0 && !force {
+            return Err(CleanError::Uncommitted {
+                message: format!(
+                    "\"{name}\" has {unsaved} uncommitted change(s) in its worktree, and removing it would discard them: {on_branch} holds only what was committed. Commit them first, or clean again with force to discard them."
+                ),
+                changes: unsaved,
+            });
+        }
+        let stopped = self.stop_branch(&target.id, true).await > 0;
+        let removal = remove_worker_worktree(&data_dir, &place.repo, &place.top, 12)
+            .await
+            .map_err(CleanError::Refused)?;
+        let mut notes = vec![format!("{on_branch} preserved")];
+        if unsaved > 0 {
+            notes.push(format!("{unsaved} uncommitted change(s) discarded"));
+        }
+        if stopped {
+            notes.push("the worker was stopped first".into());
+        }
+        Ok(match removal {
+            Removal::Removed => format!(
+                "Removed worktree {} for \"{name}\" ({}).",
+                place.top.display(),
+                notes.join("; ")
+            ),
+            Removal::AlreadyGone => {
+                format!("The worktree for \"{name}\" was already removed ({on_branch} preserved).")
+            }
+        })
     }
 
     /// List machines visible to this daemon for team context.
@@ -1414,13 +1531,14 @@ impl Supervisor {
             .member(&tree, lead, &worker.to_string(), &settings, false)
             .map_err(SupervisorError::NotFound)?
             .clone();
-        let ws = member.workspace.as_deref().ok_or_else(|| {
+        let data_dir = self.with_store(|s| s.dir().to_path_buf());
+        let ws = worker_tree(&data_dir, &member).ok_or_else(|| {
             SupervisorError::Conflict("This worker has no workspace folder.".into())
         })?;
         let parent = member.parent.as_ref();
         let branch = parent.and_then(|p| p.worktree_branch.as_deref());
         let base = parent.and_then(|p| p.worktree_base.as_deref());
-        let text = render_worker_diff(&name_of(&member), ws, branch, base, stat_only)
+        let text = render_worker_diff(&name_of(&member), &ws, branch, base, stat_only)
             .await
             .map_err(SupervisorError::Conflict)?;
         Ok(json!({
@@ -1435,17 +1553,15 @@ impl Supervisor {
         &self,
         lead: &SessionId,
         worker: &SessionId,
-    ) -> Result<Value, SupervisorError> {
+        force: bool,
+    ) -> Result<Value, CleanError> {
         let tree = Tree::new(self.sessions());
         let settings = self.team_settings();
         let member = self
             .member(&tree, lead, &worker.to_string(), &settings, false)
-            .map_err(SupervisorError::NotFound)?
+            .map_err(CleanError::Refused)?
             .clone();
-        let data_dir = self.with_store(|s| s.dir().to_path_buf());
-        let message = clean_worker_session(&data_dir, &member)
-            .await
-            .map_err(SupervisorError::Conflict)?;
+        let message = self.clean_worker(&member, force).await?;
         Ok(json!({
             "worker": member.id.to_string(),
             "message": message,
@@ -1487,7 +1603,18 @@ impl Supervisor {
             .map(|s| matches!(s.status, SessionStatus::Working | SessionStatus::Waiting))
             .unwrap_or(false);
         let turn = self.current_turn(id);
-        let session = self.stop_only(id).await?;
+        if working {
+            self.report_due(id);
+        }
+        let session = match self.stop_only(id).await {
+            Ok(session) => session,
+            Err(e) => {
+                if working {
+                    self.report_made(id);
+                }
+                return Err(e);
+            }
+        };
         if working {
             self.team_turn_ended(id, End::Stopped { turn }).await;
         }
@@ -1505,7 +1632,18 @@ impl Supervisor {
             .map(|s| matches!(s.status, SessionStatus::Working | SessionStatus::Waiting))
             .unwrap_or(false);
         let turn = self.current_turn(id);
-        let session = self.force_stop_only(id).await?;
+        if working {
+            self.report_due(id);
+        }
+        let session = match self.force_stop_only(id).await {
+            Ok(session) => session,
+            Err(e) => {
+                if working {
+                    self.report_made(id);
+                }
+                return Err(e);
+            }
+        };
         if working {
             self.team_turn_ended(id, End::Stopped { turn }).await;
         }
@@ -1554,7 +1692,7 @@ impl Supervisor {
         let session = self.session(id).ok()?;
         session.parent.as_ref()?;
         let turn = self.current_turn(id);
-        match event {
+        let end = match event {
             DriverEvent::TurnCompleted {
                 coarse,
                 error_message,
@@ -1580,14 +1718,52 @@ impl Supervisor {
                 })
             }
             _ => None,
+        };
+        // Said before the event settles the worker: a wait that sees it
+        // settled then knows its report is still on the way.
+        if end.is_some() {
+            self.report_due(id);
         }
+        end
+    }
+
+    /// A report for this worker is about to be made: `team_turn_ended`
+    /// takes the mark back when it has handed the report over.
+    fn report_due(&self, id: &SessionId) {
+        *lock_recovering(&self.team.book)
+            .reports_due
+            .entry(*id)
+            .or_insert(0) += 1;
+    }
+
+    fn report_made(&self, id: &SessionId) {
+        let mut book = lock_recovering(&self.team.book);
+        if let Some(due) = book.reports_due.get_mut(id) {
+            *due = due.saturating_sub(1);
+            if *due == 0 {
+                book.reports_due.remove(id);
+            }
+        }
+    }
+
+    fn any_report_due(&self, team: &HashSet<SessionId>) -> bool {
+        let book = lock_recovering(&self.team.book);
+        team.iter().any(|id| book.reports_due.contains_key(id))
     }
 
     /// A worker's turn ended: its report goes to the chat that started it.
     /// Finished, interrupted, stopped, and failed turns can all wake an idle
     /// lead so failures never stall a waiting workflow silently; failure
     /// reports carry explicit guidance not to blindly loop-retry.
+    ///
+    /// The caller has said a report is due (`team_ending`, or `report_due`
+    /// for a stop): this takes the mark back however it ends.
     pub(super) async fn team_turn_ended(&self, id: &SessionId, end: End) {
+        self.report_turn_end(id, end).await;
+        self.report_made(id);
+    }
+
+    async fn report_turn_end(&self, id: &SessionId, end: End) {
         let Ok(worker) = self.session(id) else { return };
         let Some(parent) = worker.parent.as_ref() else {
             return;
@@ -1620,7 +1796,9 @@ impl Supervisor {
             worker.id
         );
         if let Some(reason) = reason {
-            head.push_str(&format!(" - {}", one_line(&reason, 300)));
+            // The reason usually ends its own sentence.
+            let reason = one_line(&reason, 300);
+            head.push_str(&format!(" - {}", reason.trim_end_matches('.')));
         }
         head.push('.');
         if failed {
@@ -1635,6 +1813,8 @@ impl Supervisor {
             if let (Some(ws), Some(base)) =
                 (worker.workspace.as_deref(), parent.worktree_base.as_deref())
             {
+                let data_dir = self.with_store(|s| s.dir().to_path_buf());
+                let ws = &worktree_top(&data_dir, ws);
                 if let Some(summary) = git_worktree_summary(ws, base).await {
                     let branch_label = parent.worktree_branch.as_deref().unwrap_or("worktree");
                     full_body.push_str(&format!(
@@ -1650,8 +1830,7 @@ impl Supervisor {
                     )
                 {
                     if let Some(repo) = parent.worktree_repo.as_deref() {
-                        let data_dir = self.with_store(|s| s.dir().to_path_buf());
-                        let _ = remove_worker_worktree(&data_dir, repo, ws).await;
+                        let _ = remove_worker_worktree(&data_dir, repo, ws, 1).await;
                     }
                 }
             }
@@ -1917,6 +2096,16 @@ impl Supervisor {
 
     // ---- who is who ----
 
+    /// The caller's own chat, running or not: looking at what its workers
+    /// left and cleaning up after them outlasts the chat itself.
+    fn known_caller(&self, id: &SessionId) -> Result<Session, String> {
+        let session = self
+            .session(id)
+            .map_err(|_| "This chat is gone.".to_string())?;
+        self.ensure_here(id).map_err(|e| e.to_string())?;
+        Ok(session)
+    }
+
     /// The caller's own chat, which must be running here.
     fn live_caller(&self, id: &SessionId) -> Result<Session, String> {
         let session = self
@@ -1988,16 +2177,29 @@ impl Supervisor {
             (SessionStatus::Failed, Some(reason)) => format!(" ({})", one_line(reason, 120)),
             _ => String::new(),
         };
+        let data_dir = self.with_store(|s| s.dir().to_path_buf());
+        let removed = worker_tree(&data_dir, member).is_some_and(|top| !top.exists());
         let branch = member
             .parent
             .as_ref()
             .and_then(|p| p.worktree_branch.as_deref())
-            .map(|b| format!(" [worktree: {b}]"))
+            .map(|b| {
+                if removed {
+                    format!(" [worktree removed, branch {b}]")
+                } else {
+                    format!(" [worktree: {b}]")
+                }
+            })
+            .unwrap_or_default();
+        let effort = member
+            .effort
+            .as_deref()
+            .map(|e| format!(" ({e})"))
             .unwrap_or_default();
         let model = member
             .model
             .as_deref()
-            .map(|m| format!(", model {m}"))
+            .map(|m| format!(", model {m}{effort}"))
             .unwrap_or_default();
         format!(
             "{indent}- {} \"{}\" - {}{model}, {}{why}{branch}, depth {depth}{ago}",
@@ -2059,7 +2261,7 @@ impl Supervisor {
 
     /// A harness's models, from the last look (ten minutes) or a fresh
     /// one; `None` where it advertises none or could not be asked.
-    async fn team_models(&self, harness: &str) -> Option<Vec<ModelDescriptor>> {
+    pub(super) async fn team_models(&self, harness: &str) -> Option<Vec<ModelDescriptor>> {
         {
             let models = lock_recovering(&self.team.models);
             if let Some((at, list)) = models.get(harness) {
@@ -2280,10 +2482,41 @@ Task:
 }
 
 struct WorktreeCreated {
+    /// The worktree's top folder.
     path: PathBuf,
+    /// Where the worker starts: the same subfolder of the repository its
+    /// lead works in, when the commit has it.
+    start: PathBuf,
     branch: String,
     base_sha: String,
     repo: PathBuf,
+    /// What the lead should know about the worktree, for its spawn answer.
+    notes: Vec<String>,
+}
+
+/// The top folder of a worker's worktree. The worker's own folder may be a
+/// subfolder of it (the one its lead works in).
+fn worktree_top(data_dir: &Path, ws: &Path) -> PathBuf {
+    let root = data_dir.join("worktrees");
+    ws.strip_prefix(&root)
+        .ok()
+        .and_then(|rest| rest.components().next())
+        .map_or_else(|| ws.to_path_buf(), |top| root.join(top))
+}
+
+/// The folder a worker's changes are read in: its whole worktree when it
+/// has one, else the folder it shares with its lead.
+fn worker_tree(data_dir: &Path, worker: &Session) -> Option<PathBuf> {
+    let ws = worker.workspace.as_deref()?;
+    let isolated = worker
+        .parent
+        .as_ref()
+        .is_some_and(|p| p.workspace_mode.as_deref() == Some("worktree"));
+    Some(if isolated {
+        worktree_top(data_dir, ws)
+    } else {
+        ws.to_path_buf()
+    })
 }
 
 fn normalize_start_id(raw: Option<&str>) -> Result<Option<String>, String> {
@@ -2331,10 +2564,20 @@ fn validate_git_ref(raw: &str) -> Result<String, String> {
 }
 
 async fn run_git_args(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<String, String> {
+    run_git_with(dir, args, &[]).await
+}
+
+/// `git` in `dir`, with extra environment for this one run.
+async fn run_git_with(
+    dir: &Path,
+    args: &[&std::ffi::OsStr],
+    envs: &[(&str, &std::ffi::OsStr)],
+) -> Result<String, String> {
     let mut cmd = tokio::process::Command::new("git");
     cmd.arg("-C")
         .arg(dir)
         .args(args)
+        .envs(envs.iter().copied())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -2379,7 +2622,8 @@ async fn create_worker_worktree(
             lead_ws.display()
         )
     })?;
-    let base_ref = match base_branch.map(str::trim).filter(|s| !s.is_empty()) {
+    let base_branch = base_branch.map(str::trim).filter(|s| !s.is_empty());
+    let base_ref = match base_branch {
         Some(b) => validate_git_ref(b)?,
         None => "HEAD".to_string(),
     };
@@ -2410,50 +2654,182 @@ async fn create_worker_worktree(
     run_git_args(&place.main, &args)
         .await
         .map_err(|e| format!("Could not create git worktree ({branch_name}): {e}"))?;
+    let commit = &base_sha[..base_sha.len().min(7)];
+    let mut notes = Vec::new();
+    // The worker starts where its lead works: the same subfolder of the
+    // repository, in its own worktree.
+    let inside = lead_ws
+        .strip_prefix(&place.root)
+        .ok()
+        .filter(|rel| !rel.as_os_str().is_empty());
+    let start = match inside {
+        Some(rel) if wt_path.join(rel).is_dir() => wt_path.join(rel),
+        Some(rel) => {
+            notes.push(format!(
+                "{} is not in commit {commit}, so the worker starts at the top of its worktree.",
+                rel.display()
+            ));
+            wt_path.clone()
+        }
+        None => wt_path.clone(),
+    };
+    // A worktree holds commits only: what the lead has not committed stays
+    // behind, which a lead branching from its own HEAD may not expect.
+    if base_branch.is_none() {
+        if let Ok(status) = run_git_str(lead_ws, &["status", "--porcelain"]).await {
+            let changed = status.lines().filter(|l| !l.trim().is_empty()).count();
+            if changed > 0 {
+                notes.push(format!(
+                    "Your repository has {changed} uncommitted change(s); the worktree starts from commit {commit} without them. If the worker needs them, commit first or spawn with workspace \"inherit\"."
+                ));
+            }
+        }
+    }
     Ok(WorktreeCreated {
         path: wt_path,
+        start,
         branch: branch_name,
         base_sha,
         repo: place.main,
+        notes,
     })
 }
 
+/// What removing a worktree found.
+#[derive(Debug, PartialEq, Eq)]
+enum Removal {
+    Removed,
+    /// The folder was gone already: only git's record of it could be left.
+    AlreadyGone,
+}
+
+const OUTSIDE_WORKTREES: &str = "Refusing to remove a workspace outside RMA's worktrees directory.";
+
+/// Remove a worker's worktree folder and git's record of it.
+///
+/// The folder is taken away whole before anything in it is deleted. A
+/// program that still runs in it (the worker's App, a shell it left) makes
+/// that first step fail, and then nothing is removed: deleting in place
+/// would empty the folder and only then fail on the folder itself, which
+/// loses the work and leaves a folder git no longer knows. `attempts` is
+/// how often to try while a program that just stopped lets go of it.
 async fn remove_worker_worktree(
     data_dir: &Path,
     repo: &Path,
     wt_path: &Path,
-) -> Result<(), String> {
+    attempts: u32,
+) -> Result<Removal, String> {
     let wt_root = data_dir.join("worktrees");
-    let canon_root = std::fs::canonicalize(&wt_root).unwrap_or(wt_root);
+    sweep_set_aside(&wt_root).await;
+    if !wt_path.exists() {
+        if !wt_path.starts_with(&wt_root) || wt_path == wt_root {
+            return Err(OUTSIDE_WORKTREES.into());
+        }
+        let _ = run_git_str(repo, &["worktree", "prune"]).await;
+        return Ok(Removal::AlreadyGone);
+    }
+    let canon_root = std::fs::canonicalize(&wt_root).unwrap_or_else(|_| wt_root.clone());
     let canon_wt = std::fs::canonicalize(wt_path).unwrap_or_else(|_| wt_path.to_path_buf());
     if !canon_wt.starts_with(&canon_root) || canon_wt == canon_root {
-        return Err("Refusing to remove a workspace outside RMA's worktrees directory.".into());
+        return Err(OUTSIDE_WORKTREES.into());
     }
-    let args = [
-        std::ffi::OsStr::new("worktree"),
-        std::ffi::OsStr::new("remove"),
-        std::ffi::OsStr::new("--force"),
-        wt_path.as_os_str(),
-    ];
-    let remove_res = run_git_args(repo, &args).await;
-    let _ = run_git_str(repo, &["worktree", "prune"]).await;
-    if remove_res.is_err() && !wt_path.exists() {
-        return Ok(());
+    let name = wt_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let short = uuid::Uuid::new_v4().simple().to_string();
+    let aside = wt_root.join(format!("{SET_ASIDE}{name}-{}", &short[..8]));
+    let mut moved = std::fs::rename(wt_path, &aside);
+    for _ in 1..attempts.max(1) {
+        if moved.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        moved = std::fs::rename(wt_path, &aside);
     }
-    remove_res.map(|_| ())
-}
-
-async fn clean_worker_session(data_dir: &Path, target: &Session) -> Result<String, String> {
-    if matches!(
-        target.status,
-        SessionStatus::Starting | SessionStatus::Working | SessionStatus::Waiting
-    ) {
+    if let Err(e) = moved {
         return Err(format!(
-            "\"{}\" is still {}; stop or wait for it before cleaning its worktree.",
-            name_of(target),
-            state_word(target.status)
+            "{} is in use by another program ({e}). Nothing was removed: close what still runs in that folder, then clean again.",
+            wt_path.display()
         ));
     }
+    // Git forgets a worktree whose folder is gone.
+    let _ = run_git_str(repo, &["worktree", "prune"]).await;
+    if let Err(e) = delete_folder(&aside).await {
+        return Err(format!(
+            "The worktree was removed from git, but not all of its files could be deleted ({e}). What is left is in {}.",
+            aside.display()
+        ));
+    }
+    Ok(Removal::Removed)
+}
+
+/// The start of the name a worktree folder has while it is being deleted.
+const SET_ASIDE: &str = ".removing-";
+
+async fn delete_folder(dir: &Path) -> std::io::Result<()> {
+    let dir = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || std::fs::remove_dir_all(dir))
+        .await
+        .unwrap_or_else(|e| Err(std::io::Error::other(e)))
+}
+
+/// Finish deleting what an earlier removal set aside and could not delete.
+async fn sweep_set_aside(wt_root: &Path) {
+    let Ok(entries) = std::fs::read_dir(wt_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(SET_ASIDE) {
+            let _ = delete_folder(&entry.path()).await;
+        }
+    }
+}
+
+/// A clean that did not happen.
+#[derive(Debug)]
+pub enum CleanError {
+    /// The worktree holds this many changes that are on no branch. A
+    /// forced clean discards them.
+    Uncommitted {
+        message: String,
+        changes: usize,
+    },
+    Refused(String),
+}
+
+impl CleanError {
+    pub fn message(&self) -> &str {
+        match self {
+            CleanError::Uncommitted { message, .. } | CleanError::Refused(message) => message,
+        }
+    }
+
+    /// The name a client knows the refusal by, when it can act on it.
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            CleanError::Uncommitted { .. } => Some("uncommitted_changes"),
+            CleanError::Refused(_) => None,
+        }
+    }
+
+    /// How many uncommitted changes stood in the way.
+    pub fn uncommitted(&self) -> Option<usize> {
+        match self {
+            CleanError::Uncommitted { changes, .. } => Some(*changes),
+            CleanError::Refused(_) => None,
+        }
+    }
+}
+
+/// Where a worker's worktree is, and the repository and branch it belongs to.
+struct WorkerWorktree {
+    top: PathBuf,
+    repo: PathBuf,
+    branch: Option<String>,
+}
+
+fn worker_worktree(data_dir: &Path, target: &Session) -> Result<WorkerWorktree, String> {
     let Some(parent) = target.parent.as_ref() else {
         return Err("Only worker sessions have isolated worktrees.".into());
     };
@@ -2463,21 +2839,29 @@ async fn clean_worker_session(data_dir: &Path, target: &Session) -> Result<Strin
             name_of(target)
         ));
     }
-    let (Some(ws), Some(repo)) = (target.workspace.as_deref(), parent.worktree_repo.as_deref())
-    else {
+    let (Some(top), Some(repo)) = (
+        worker_tree(data_dir, target),
+        parent.worktree_repo.as_deref(),
+    ) else {
         return Err("This worker has no recorded worktree path to remove.".into());
     };
-    remove_worker_worktree(data_dir, repo, ws).await?;
-    let branch_note = parent
-        .worktree_branch
-        .as_deref()
-        .map(|b| format!(" (branch {b} preserved)"))
-        .unwrap_or_default();
-    Ok(format!(
-        "Removed worktree {} for \"{}\"{branch_note}.",
-        ws.display(),
-        name_of(target)
-    ))
+    Ok(WorkerWorktree {
+        top,
+        repo: repo.to_path_buf(),
+        branch: parent.worktree_branch.clone(),
+    })
+}
+
+/// How many changes a worktree holds that are on no branch: what removing
+/// it would discard. A folder git no longer knows counts what is in it.
+async fn uncommitted_changes(top: &Path) -> usize {
+    if !top.is_dir() {
+        return 0;
+    }
+    match run_git_str(top, &["status", "--porcelain"]).await {
+        Ok(status) => status.lines().filter(|l| !l.trim().is_empty()).count(),
+        Err(_) => std::fs::read_dir(top).map(Iterator::count).unwrap_or(0),
+    }
 }
 
 fn cap_chars(text: &str, limit: usize, notice: &str) -> String {
@@ -2489,6 +2873,59 @@ fn cap_chars(text: &str, limit: usize, notice: &str) -> String {
     format!("{head}{notice}")
 }
 
+/// A copy of a worktree's index in which every file git does not track yet
+/// is marked as about to be added, so that a diff against a commit shows new
+/// files and their contents too. The worktree's own index is not touched.
+struct ScratchIndex(PathBuf);
+
+impl Drop for ScratchIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+        // What git leaves next to an index it was stopped while writing.
+        let mut lock = self.0.clone().into_os_string();
+        lock.push(".lock");
+        let _ = std::fs::remove_file(lock);
+    }
+}
+
+async fn scratch_index(ws: &Path) -> Option<ScratchIndex> {
+    let index = run_git_str(ws, &["rev-parse", "--git-path", "index"])
+        .await
+        .ok()?;
+    let index = PathBuf::from(index.trim());
+    let index = if index.is_absolute() {
+        index
+    } else {
+        ws.join(index)
+    };
+    let scratch = ScratchIndex(
+        std::env::temp_dir().join(format!("rma-diff-{}.index", uuid::Uuid::new_v4().simple())),
+    );
+    std::fs::copy(&index, &scratch.0).ok()?;
+    let args = ["add", "--intent-to-add", "--", "."].map(std::ffi::OsStr::new);
+    run_git_with(ws, &args, &[("GIT_INDEX_FILE", scratch.0.as_os_str())])
+        .await
+        .ok()?;
+    Some(scratch)
+}
+
+/// `git diff` of a folder against `base`, new files included.
+async fn diff_against(ws: &Path, base: &str, stat_only: bool) -> Result<String, String> {
+    let mut args = vec!["diff"];
+    if stat_only {
+        args.push("--stat");
+    }
+    args.push(base);
+    if let Some(scratch) = scratch_index(ws).await {
+        let os_args: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
+        let shown = run_git_with(ws, &os_args, &[("GIT_INDEX_FILE", scratch.0.as_os_str())]).await;
+        if shown.is_ok() {
+            return shown;
+        }
+    }
+    run_git_str(ws, &args).await
+}
+
 async fn git_worktree_summary(wt_path: &Path, base_sha: &str) -> Option<String> {
     if !wt_path.is_dir() {
         return None;
@@ -2498,7 +2935,7 @@ async fn git_worktree_summary(wt_path: &Path, base_sha: &str) -> Option<String> 
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
-    let diff_stat = run_git_str(wt_path, &["diff", "--stat", base_sha])
+    let diff_stat = diff_against(wt_path, base_sha, true)
         .await
         .ok()
         .map(|s| s.trim().to_string())
@@ -2569,11 +3006,7 @@ async fn render_worker_diff(
             }
         }
     }
-    let diff = if stat_only {
-        run_git_str(ws, &["diff", "--stat", base]).await?
-    } else {
-        run_git_str(ws, &["diff", base]).await?
-    };
+    let diff = diff_against(ws, base, stat_only).await?;
     if !diff.trim().is_empty() {
         sections.push(format!("Diff:\n{}", diff.trim_end()));
     }
@@ -2642,6 +3075,82 @@ Do the thing."
                 .is_err()
         );
         assert_eq!(settings, before);
+    }
+
+    /// A worktree folder under a data folder, with one file of unsaved work.
+    fn a_worktree(data: &Path, name: &str) -> PathBuf {
+        let top = data.join("worktrees").join(name);
+        std::fs::create_dir_all(top.join("src")).unwrap();
+        std::fs::write(top.join("src").join("work.txt"), "unsaved").unwrap();
+        top
+    }
+
+    #[tokio::test]
+    async fn removing_a_worktree_takes_the_folder_and_a_second_removal_finds_it_gone() {
+        let data = tempfile::tempdir().unwrap();
+        let top = a_worktree(data.path(), "w-remove01");
+        let removed = remove_worker_worktree(data.path(), data.path(), &top, 1).await;
+        assert_eq!(removed, Ok(Removal::Removed));
+        assert!(!top.exists());
+        // Nothing is left set aside next to it.
+        let left: Vec<_> = std::fs::read_dir(data.path().join("worktrees"))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        let again = remove_worker_worktree(data.path(), data.path(), &top, 1).await;
+        assert_eq!(again, Ok(Removal::AlreadyGone));
+        // A folder that is not one of the worktrees is never touched.
+        let elsewhere = data.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let refused = remove_worker_worktree(data.path(), data.path(), &elsewhere, 1).await;
+        assert_eq!(refused, Err(OUTSIDE_WORKTREES.to_string()));
+        assert!(elsewhere.is_dir());
+    }
+
+    /// Windows refuses to remove a folder a program still has open, and git
+    /// only finds that out after emptying it. The removal must find out first.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_worktree_another_program_holds_is_left_whole() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let data = tempfile::tempdir().unwrap();
+        let top = a_worktree(data.path(), "w-inuse001");
+        let file = top.join("src").join("work.txt");
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&file)
+            .unwrap();
+        let refused = remove_worker_worktree(data.path(), data.path(), &top, 2).await;
+        let message = refused.expect_err("a folder in use is not removed");
+        assert!(message.contains("Nothing was removed"), "{message}");
+        drop(held);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "unsaved");
+        let removed = remove_worker_worktree(data.path(), data.path(), &top, 1).await;
+        assert_eq!(removed, Ok(Removal::Removed));
+        assert!(!top.exists());
+    }
+
+    #[tokio::test]
+    async fn what_a_removal_would_discard_is_counted() {
+        let data = tempfile::tempdir().unwrap();
+        // No folder, nothing to lose.
+        assert_eq!(uncommitted_changes(&data.path().join("missing")).await, 0);
+        // A folder git does not know: what is in it would be lost.
+        let top = a_worktree(data.path(), "w-count001");
+        assert_eq!(uncommitted_changes(&top).await, 1);
+    }
+
+    #[test]
+    fn a_workers_worktree_top_is_its_folder_under_worktrees() {
+        let data = Path::new("data");
+        let top = data.join("worktrees").join("w-1234abcd");
+        assert_eq!(worktree_top(data, &top.join("packages").join("web")), top);
+        assert_eq!(worktree_top(data, &top), top);
+        // A folder outside the worktrees is its own top.
+        let shared = Path::new("elsewhere").join("repo");
+        assert_eq!(worktree_top(data, &shared), shared);
     }
 
     #[test]

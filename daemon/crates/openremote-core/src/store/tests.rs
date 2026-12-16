@@ -733,6 +733,42 @@ fn a_batch_is_one_contiguous_dated_append_and_names_the_chat() {
 }
 
 #[test]
+fn a_workers_report_does_not_name_its_leads_chat() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let s = session();
+    let EventPayload::MessageAdded {
+        message: mut report,
+    } = user_message(1, "Report from your worker calc: all done")
+    else {
+        unreachable!()
+    };
+    report.origin = Some(crate::model::Origin {
+        kind: "agent".into(),
+        chat: SessionId::new(),
+        title: "calc".into(),
+        report: true,
+    });
+    store
+        .append_batch(
+            s.id,
+            vec![
+                EventPayload::SessionCreated { session: s.clone() },
+                EventPayload::MessageAdded { message: report },
+            ],
+        )
+        .unwrap();
+    assert_eq!(store.session(&s.id).unwrap().title, None);
+    // The user's own first words still do.
+    store
+        .append_batch(s.id, vec![user_message(2, "Add a division function")])
+        .unwrap();
+    assert_eq!(
+        store.session(&s.id).unwrap().title.as_deref(),
+        Some("Add a division function")
+    );
+}
+
+#[test]
 fn a_copy_grows_only_by_contiguous_replication() {
     let elsewhere = DeviceId::new();
     let mut source = Store::open(tempdir()).unwrap();

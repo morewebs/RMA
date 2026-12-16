@@ -25,13 +25,17 @@ test('HarnessManagerModal exports AppsManager with update checking, per-app upda
   assert.match(manager, /Check for updates/)
 })
 
-test('the Apps manager selects Apps and Custom ACP in one dropdown on all screen sizes', () => {
+test('Settings > Apps selects Apps from one dropdown while the Apps window keeps its list', () => {
   const manager = read('HarnessManagerModal.jsx')
   const css = read('apps-manager.css')
-  assert.doesNotMatch(manager, /dv-apps-nav/)
+  // Settings and phone screens: the dropdown in the details header.
   assert.match(manager, /data-picker="app"/)
   assert.match(manager, /selectedId=\{acpSelected \? '__acp__' : app\.id\}/)
-  assert.doesNotMatch(css, /\.dv-apps-app-picker\s*{\s*display:\s*none/)
+  assert.doesNotMatch(css, /^\.dv-apps-app-picker\s*{\s*display:\s*none/m)
+  // The Apps window: Apps listed beside the details, the dropdown only when narrow.
+  assert.match(manager, /const listLayout = !embedded && !screen/)
+  assert.match(manager, /listLayout \? \(\s*<div className="dv-apps-layout">\s*<nav className="dv-apps-nav"/)
+  assert.match(css, /\.dv-apps-layout \.dv-apps-app-picker\s*{\s*display:\s*none/)
 })
 
 test('NewChat shows an update notice strictly for the currently selected app', () => {

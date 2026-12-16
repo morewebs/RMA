@@ -36,8 +36,11 @@
 }
 
 .cv-team-title {
+  flex: none;
   color: var(--text-1);
   font-weight: 500;
+  /* The count stays beside the word; the summary is what gives way. */
+  white-space: nowrap;
 }
 
 .cv-team-summary {
@@ -146,10 +149,108 @@
   flex: none;
 }
 
+/* The branch, the state and the actions of one row. In a wide pane the
+   wrapper is not a box at all, so they sit on the row beside the name. */
+.cv-team-meta {
+  display: contents;
+}
+
+/* A narrow pane (a phone, a split, a small window): the name keeps the row
+   and wraps instead of being cut to a few letters, and the rest moves to a
+   line of its own under it, wrapping again before anything leaves the pane. */
+@container workspace-pane (max-width: 560px) {
+  .cv-team {
+    padding-inline: 16px;
+  }
+
+  .cv-team-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    row-gap: 4px;
+  }
+
+  .cv-team-name {
+    flex: 1 1 0;
+    align-self: center;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .cv-team-meta {
+    display: flex;
+    flex: 0 0 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 9px;
+    min-width: 0;
+    /* As tall as a button, so a row keeps its height when its last one goes. */
+    min-height: 20px;
+    /* Under the name, past the avatar and its gap. */
+    padding-left: 31px;
+    box-sizing: border-box;
+  }
+
+  .cv-team-branch {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .cv-team-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-left: auto;
+  }
+}
+
 .cv-team-error {
   margin: 6px 6px 0;
   color: #f87171;
   font-size: 12.5px;
+}
+
+/* A clean held back over work the worker never committed: the question and
+   its two answers sit in the slot under the rows, so no row moves. The slot
+   is a fold, so the thread below is eased down as it opens. */
+.cv-team-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 8px 6px 0;
+  /* Room for a focus ring inside the fold, which clips at its edge. */
+  padding-bottom: 4px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  animation: cv-team-reveal 0.16s ease-out;
+}
+
+.cv-team-confirm p {
+  flex: 1 1 280px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.cv-team-confirm-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.cv-team-btn--danger {
+  border-color: color-mix(in srgb, #f87171 45%, var(--line));
+  color: #f87171;
+}
+
+.cv-team-btn--danger:hover {
+  background: color-mix(in srgb, #f87171 14%, transparent);
+  color: #fca5a5;
+}
+
+@keyframes cv-team-reveal {
+  from {
+    opacity: 0;
+  }
 }
 
 /* ---- a message another agent sent ---- */
@@ -308,6 +409,14 @@
   .cv-origin {
     transition: none;
   }
+
+  .cv-team-confirm {
+    animation: none;
+  }
+}
+
+html[data-reduce-motion] .cv-team-confirm {
+  animation: none;
 }
 
 html[data-reduce-motion] .chat-fold,

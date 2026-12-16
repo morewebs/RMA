@@ -1122,3 +1122,121 @@ fn a_live_change_is_stored_and_held_before_the_driver_write() {
     assert!(include_str!("../sync.rs").contains("forget_live_settings(&id)"));
     assert!(src.matches("forget_live_settings(id);").count() >= 3);
 }
+
+#[test]
+fn a_permission_word_an_app_does_not_take_is_refused_with_its_modes() {
+    let modes = openremote_core::model::canonical_permission_modes(true);
+    let refused = refuse_permission_word("claude", "Claude Code", &modes, "yolo")
+        .expect("Claude Code has no such mode");
+    assert!(
+        refused.contains("Claude Code has no permission mode \"yolo\""),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("manual, accept_edits, plan, auto, bypass_permissions"),
+        "{refused}"
+    );
+    // A listed mode, the App's own spelling of one, and clearing the choice
+    // all pass.
+    for word in [
+        "manual",
+        "bypass_permissions",
+        "acceptEdits",
+        "dontAsk",
+        "",
+        "  ",
+    ] {
+        assert_eq!(
+            refuse_permission_word("claude", "Claude Code", &modes, word),
+            None,
+            "{word}"
+        );
+    }
+    // Another App's words are not this App's.
+    assert!(refuse_permission_word("claude", "Claude Code", &modes, "on-request").is_some());
+    assert_eq!(
+        refuse_permission_word("codex", "Codex", &modes, "on-request"),
+        None
+    );
+    // OpenCode also takes its own permission config, and only a valid one.
+    let base = openremote_core::model::canonical_permission_modes(false);
+    assert_eq!(
+        refuse_permission_word("opencode", "OpenCode", &base, r#"{"edit":"ask"}"#),
+        None
+    );
+    assert!(refuse_permission_word("opencode", "OpenCode", &base, r#"{"edit":"aks"}"#).is_some());
+    assert!(refuse_permission_word("opencode", "OpenCode", &base, "auto").is_some());
+    // An App that lists no modes keeps its word as free text.
+    assert_eq!(refuse_permission_word("pi", "Pi", &[], "anything"), None);
+    // A plugin's App takes exactly the modes its manifest lists.
+    let plugin = [openremote_core::model::PermissionWord::new("ask", "Ask")];
+    assert_eq!(refuse_permission_word("acme", "Acme", &plugin, "ask"), None);
+    assert!(refuse_permission_word("acme", "Acme", &plugin, "manual").is_some());
+}
+
+#[test]
+fn an_effort_the_chats_model_does_not_have_is_refused_with_its_levels() {
+    let model =
+        |name: &str, efforts: &[&str], is_default: bool| openremote_harness::ModelDescriptor {
+            model: name.into(),
+            display_name: None,
+            resolved_model: Some(format!("{name}-resolved")),
+            reasoning_efforts: efforts.iter().map(|e| (*e).to_string()).collect(),
+            is_default,
+            detail: None,
+            note: None,
+        };
+    let models = [
+        model("opus", &["low", "high"], true),
+        model("haiku", &[], false),
+    ];
+    let refused = refuse_effort(&models, Some("opus"), "ultra-mega").expect("not a level");
+    assert_eq!(
+        refused,
+        "opus has no effort level \"ultra-mega\". Its levels: low, high."
+    );
+    assert_eq!(refuse_effort(&models, Some("opus"), "high"), None);
+    // The id a running chat reports back names the same model.
+    assert!(refuse_effort(&models, Some("OPUS-resolved"), "max").is_some());
+    // No model picked: the App's default one decides.
+    assert!(refuse_effort(&models, None, "max").is_some());
+    assert_eq!(refuse_effort(&models, None, "low"), None);
+    // Where the App does not say, the effort passes as named.
+    assert_eq!(refuse_effort(&models, Some("haiku"), "max"), None);
+    assert_eq!(refuse_effort(&models, Some("a-custom-model"), "max"), None);
+    assert_eq!(refuse_effort(&models, Some("opus"), " "), None);
+}
+
+#[test]
+fn the_cli_folder_joins_the_end_of_path_once() {
+    use std::ffi::OsString;
+    let cli = std::path::Path::new(if cfg!(windows) {
+        r"C:\rma\bin"
+    } else {
+        "/opt/rma/bin"
+    });
+    let user = if cfg!(windows) {
+        r"C:\tools;C:\Windows"
+    } else {
+        "/usr/local/bin:/usr/bin"
+    };
+    let joined = path_with_cli(Some(OsString::from(user).as_os_str()), cli).expect("added");
+    let entries: Vec<_> = std::env::split_paths(&joined).collect();
+    assert_eq!(entries.last().map(std::path::PathBuf::as_path), Some(cli));
+    assert_eq!(
+        entries.len(),
+        3,
+        "the user's own entries stay first: {joined}"
+    );
+    assert!(joined.starts_with(user), "{joined}");
+    // Already there: the PATH is left as the chat inherits it.
+    assert_eq!(
+        path_with_cli(Some(OsString::from(&joined).as_os_str()), cli),
+        None
+    );
+    // No PATH at all still gives the chat a way to `rma-cli`.
+    assert_eq!(
+        path_with_cli(None, cli).as_deref(),
+        Some(cli.to_string_lossy().as_ref())
+    );
+}

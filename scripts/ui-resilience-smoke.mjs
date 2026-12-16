@@ -594,7 +594,7 @@ try {
     }
     await navigate('/', '#new')
     await wait(`${visible('.sb-search-launch')} && Boolean(document.querySelector('[data-chat-row="navigation"]'))`)
-    assert.equal(await evalPage("document.querySelector('.sb-search-launch kbd').textContent"), 'Ctrl+K')
+    assert.deepEqual(await evalPage("Array.from(document.querySelectorAll('.sb-search-launch kbd'), key => key.textContent)"), ['Ctrl', 'K'])
     await openSearch()
     await shot('desktop')
     await key('Escape', 'Escape', 27)

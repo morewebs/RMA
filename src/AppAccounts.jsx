@@ -9,7 +9,7 @@ import { errorCopy } from './error-copy.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import { useBack } from './use-back.js'
 
-export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision, usage }) {
+export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision, usage, helpFirst = false }) {
   const { accounts, error: loadError, loading, refresh } = useAppAccounts(apiFor, deviceId, row.id, {
     signInRevision: revision,
     keepListWhileRefreshing: true,
@@ -57,6 +57,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
           <Plus size={15} weight="bold" />Add account
         </button>
       </div>
+      {helpFirst && <p className="dv-apps-account-help">These sign-ins are for {row.name} on the selected computer. They’re separate from your RMA login.</p>}
       <ul className="dv-apps-account-list">
         <AccountRow label="Existing sign-in" status={row.defaultSignin} ready={row.ready} existing
           usage={!row.usingApiKey && usage} app={row.id}>
@@ -109,7 +110,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
           )
         })}
       </ul>
-      <p className="dv-apps-account-help">These {row.name} sign-ins are separate from your RMA login.</p>
+      {!helpFirst && <p className="dv-apps-account-help">These {row.name} sign-ins are separate from your RMA login.</p>}
       {loading && <p className="dv-apps-account-status" role="status">Loading accounts…</p>}
       {loadError && (
         <div className="dv-apps-account-error">

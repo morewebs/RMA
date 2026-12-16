@@ -216,6 +216,7 @@ pub const COMPACT_TOOLS: &[Tool] = &[
                     "text": {"type": "string"},
                     "mode": {"type": "string", "enum": ["queue", "steer"]},
                     "status": {"type": "string"},
+                    "force": {"type": "boolean"},
                 }),
                 &["action"],
             )
@@ -313,11 +314,15 @@ fn text_arg(args: &Value, key: &str) -> Option<String> {
 
 /// One tool call from a chat's agent, answered as an MCP tool result: a
 /// refusal is an error result the agent reads, never a failed request.
+///
+/// `outside_turn` is for a call that is not the agent's own: one a script
+/// or a person at a terminal makes for the chat (`rma-cli team`).
 pub async fn call(
     supervisor: &Arc<Supervisor>,
     caller: &SessionId,
     name: &str,
     args: &Value,
+    outside_turn: bool,
 ) -> Value {
     if !supervisor.team_settings().tools {
         return error_result("Team tools are turned off in Settings > Agents.");
@@ -352,6 +357,7 @@ pub async fn call(
                             args.get("timeout_s").and_then(Value::as_u64),
                             agent.as_deref(),
                             wait_mode.as_deref(),
+                            outside_turn,
                         )
                         .await
                 }
@@ -406,7 +412,10 @@ pub async fn call(
                 },
                 "stop_all" => supervisor.team_stop_all(caller).await,
                 "clean" => match need("agent") {
-                    Ok(agent) => supervisor.team_clean(caller, &agent).await,
+                    Ok(agent) => {
+                        let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+                        supervisor.team_clean(caller, &agent, force).await
+                    }
                     Err(e) => Err(e),
                 },
                 "report" => match need("text") {
@@ -459,6 +468,7 @@ pub async fn call(
                     args.get("timeout_s").and_then(Value::as_u64),
                     agent.as_deref(),
                     wait_mode.as_deref(),
+                    outside_turn,
                 )
                 .await
         }
@@ -537,6 +547,10 @@ struct CallBody {
     name: String,
     #[serde(default)]
     arguments: Value,
+    /// Set by a caller that is not the chat's own agent (`rma-cli team` in
+    /// a terminal or a script).
+    #[serde(default)]
+    outside_turn: bool,
 }
 
 /// One of a chat's team tools (OpenRemote's MCP server calls this for the
@@ -556,7 +570,17 @@ async fn call_tool(
         }))
         .into_response();
     }
-    Json(call(&app.supervisor, &caller, &body.name, &body.arguments).await).into_response()
+    Json(
+        call(
+            &app.supervisor,
+            &caller,
+            &body.name,
+            &body.arguments,
+            body.outside_turn,
+        )
+        .await,
+    )
+    .into_response()
 }
 
 /// The user stops everyone under a chat (the team bar's Stop all).
@@ -588,16 +612,43 @@ async fn diff_worker(
     }
 }
 
+#[derive(Deserialize, Default)]
+struct CleanBody {
+    /// Discard work in the worktree that is on no branch.
+    #[serde(default)]
+    force: bool,
+}
+
+/// Remove a worker's worktree. A refusal the caller can act on carries a
+/// `code`: `uncommitted_changes` is answered by asking again with `force`.
 async fn clean_worker(
     State(app): State<Arc<App>>,
     AxumPath((id, worker_id)): AxumPath<(String, String)>,
+    body: axum::body::Bytes,
 ) -> Response {
     let (Some(lead), Some(worker)) = (SessionId::parse(&id), SessionId::parse(&worker_id)) else {
         return bad(StatusCode::BAD_REQUEST, "bad session id");
     };
-    match app.supervisor.clean_worker_worktree(&lead, &worker).await {
+    // The body is optional: a client from before `force` sends none.
+    let force = serde_json::from_slice::<CleanBody>(&body)
+        .map(|b| b.force)
+        .unwrap_or_default();
+    match app
+        .supervisor
+        .clean_worker_worktree(&lead, &worker, force)
+        .await
+    {
         Ok(value) => Json(value).into_response(),
-        Err(err) => bad(StatusCode::CONFLICT, &err.to_string()),
+        Err(err) => {
+            let mut answer = json!({"error": err.message()});
+            if let Some(code) = err.code() {
+                answer["code"] = json!(code);
+            }
+            if let Some(changes) = err.uncommitted() {
+                answer["uncommitted"] = json!(changes);
+            }
+            (StatusCode::CONFLICT, Json(answer)).into_response()
+        }
     }
 }
 

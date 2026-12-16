@@ -43,7 +43,7 @@ import { SidebarSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useConsole } from './state/console.jsx'
 import { chatStatus } from './state/reducer.js'
 import { attentionForSession, attentionTitle, needsYou } from './needs-you.js'
-import { duplicatedNames, folderless, heldStates, projectFor, projectIndex, projectLine, projectName, projectWorkspace, sections, unreadProjects, waitingProjects } from './projects.js'
+import { duplicatedNames, folderless, followLeads, heldStates, projectFor, projectIndex, projectLine, projectName, projectWorkspace, sections, unreadProjects, waitingProjects } from './projects.js'
 import { activeSessions } from './archive.js'
 import { deviceName, machinePickerItems, sessionsForMode, signedIn } from './cloud.js'
 import { usePhoneProjects } from './use-phone-projects.js'
@@ -64,7 +64,7 @@ import { chatTitle } from './shape.js'
 import { RECONNECTING } from './pane-header.js'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { errorCopy } from './error-copy.js'
-import { CHATS_PAGE, PROJECT_PAGE, arrangeChatRows, chatDropIntent, loadChatOrders, loadPins, moreHint, placePin, planList, relocatedChatsLine, reorderChatRows, splitPinnedRows, storeChatOrders, storePins, togglePin } from './sidebar-list.js'
+import { CHATS_PAGE, PROJECT_PAGE, arrangeChatRows, chatDropIntent, loadChatOrders, loadPins, moreHint, nestTeams, placePin, planList, relocatedChatsLine, reorderChatRows, splitPinnedRows, storeChatOrders, storePins, togglePin } from './sidebar-list.js'
 import { usePrivacyMode } from './privacy.js'
 import { useHint, useKeyLabel, useShortcut } from './keyboard.jsx'
 import { rolledStatus } from './team.js'
@@ -120,29 +120,6 @@ function storeCollapsed(map) {
   } catch {
     /* storage unavailable: the arrangement lasts this run */
   }
-}
-
-// Workers under their leads, among `list`: `top` keeps the rows that stand on
-// their own (in the list's order), `kids` maps a lead's id to its workers,
-// oldest first. A worker whose lead is not in the list stands on its own.
-function nestTeams(list, groupOf = () => null) {
-  const here = new Map(list.map((row) => [row.id, row]))
-  const kids = new Map()
-  const parents = new Map()
-  const top = []
-  for (const row of list) {
-    const lead = here.get(row.parent)
-    if (lead && lead !== row && groupOf(lead) === groupOf(row)) {
-      const workers = kids.get(row.parent) ?? []
-      workers.push(row)
-      kids.set(row.parent, workers)
-      parents.set(row.id, row.parent)
-    } else {
-      top.push(row)
-    }
-  }
-  for (const workers of kids.values()) workers.sort((a, b) => a.spawnedAt - b.spawnedAt)
-  return { top, kids, parents }
 }
 
 const NO_NATIVE_ROWS = []
@@ -357,7 +334,7 @@ export default function Sidebar({
 
   // Local: everything that runs on this computer. Cloud: every synced chat,
   // named by the device it runs on when that isn't this one.
-  const rows = useMemo(() => {
+  const ownRows = useMemo(() => {
     const localHistory = mode === 'local' && !paired && !web && !isMobile
       ? nativeSessions.filter((row) => !row.nativeArchived)
       : NO_NATIVE_ROWS
@@ -402,6 +379,14 @@ export default function Sidebar({
       }
     })
   }, [teamsActive, sessions, archived, chats, mode, devices, thisDevice, renamedTitles, phoneCloud, paired, web, nativeSessions])
+  // Built once per projects change, not per row per beat: the grouping used
+  // to scan every project's folders for every chat, which is chats x projects
+  // x folders on every beat.
+  const folders = useMemo(() => projectIndex(projects), [projects])
+  // A worker in its own worktree runs in a folder no project lists. It is
+  // placed in its lead's project here, once, so the sections, the counts and
+  // the nesting below all read the same place for it.
+  const rows = useMemo(() => followLeads(ownRows, folders), [ownRows, folders])
 
   const placeOf = useGitPlaces(
     paired ? null : api,
@@ -446,10 +431,6 @@ export default function Sidebar({
     const waiting = new Set(needs.chats.map((c) => c.id))
     return visible.filter((c) => !waiting.has(c.id))
   }, [visible, needs])
-  // Built once per projects change, not per row per beat: the grouping used
-  // to scan every project's folders for every chat, which is chats x projects
-  // x folders on every beat.
-  const folders = useMemo(() => projectIndex(projects), [projects])
   const { pinned, regular } = useMemo(() => splitPinnedRows(standing, pins), [standing, pins])
   const pinnedIn = useMemo(() => {
     const counts = new Map()
@@ -1567,7 +1548,11 @@ export default function Sidebar({
             title={paletteKey ? `Search everything (${paletteKey})` : 'Search everything'}>
             <MagnifyingGlass size={16} weight="bold" aria-hidden="true" />
             Search
-            {paletteKey && <kbd className="kb-keys" aria-hidden="true">{paletteKey}</kbd>}
+            {paletteKey && (
+              <span className="sb-search-keys" aria-hidden="true">
+                {paletteKey.split('+').map(key => <kbd key={key}>{key}</kbd>)}
+              </span>
+            )}
           </button>
         ) : <label
           className="side-tile search"

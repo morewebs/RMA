@@ -27,6 +27,9 @@ pub const ENV_RMA_DATA_DIR: &str = "RMA_DATA_DIR";
 pub const ENV_DATA_DIR: &str = "OPENREMOTE_DATA_DIR";
 pub const ENV_RMA_CHAT_ID: &str = "RMA_CHAT_ID";
 pub const ENV_CHAT_ID: &str = "OPENREMOTE_CHAT_ID";
+/// How deep in a team a chat is. The daemon sets it in a chat's own
+/// processes, so it also tells a chat's shell from a person's terminal.
+pub const ENV_TEAM_DEPTH: &str = "RMA_TEAM_DEPTH";
 pub const ENV_RMA_DEVICE: &str = "RMA_DEVICE";
 pub const ENV_DEVICE: &str = "OPENREMOTE_DEVICE";
 pub const ENV_RMA_DAEMON_BIN: &str = "RMA_DAEMON_BIN";

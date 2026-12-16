@@ -15,8 +15,23 @@ use tokio::sync::RwLock;
 use uuid::Uuid;
 
 use crate::config::CliConfig;
+use crate::events::{TurnEnd, assistant_text, event_kind, newest_turn, turn_end, turn_ending};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// Creating or resuming a chat starts its App, and the daemon answers only
+/// once the App is up or its start has failed. An App's start can take two
+/// calls of up to 60 seconds each before the daemon gives up on it, so the
+/// client waits longer than that: giving up at the same moment the daemon
+/// would answer abandons exactly the slow starts.
+const CHAT_START_TIMEOUT: Duration = Duration::from_secs(150);
+/// A failed turn's error is sent right after the turn's end, and so is the
+/// start of the turn a steered message runs in when its App had to be
+/// interrupted to take it. How long to keep reading for either once a turn
+/// has ended.
+const ERROR_GRACE: Duration = Duration::from_secs(2);
+/// How many of a settled chat's newest events are read to learn how its
+/// last turn ended.
+const SETTLED_TAIL_EVENTS: u64 = 200;
 const LONG_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_JSON_BODY_BYTES: usize = 16 * 1024 * 1024;
@@ -94,6 +109,8 @@ impl SendMode {
 #[derive(Clone, Debug)]
 pub struct TurnWaitResult {
     pub session_id: String,
+    /// The chat's status once the wait ended. A chat is `idle` again after
+    /// a failed turn, so the turn's own ending is in the fields below.
     pub status: String,
     pub settled: bool,
     pub timed_out: bool,
@@ -101,6 +118,20 @@ pub struct TurnWaitResult {
     pub last_seq: Option<u64>,
     pub events: Vec<Value>,
     pub pending_decisions: Vec<Value>,
+    /// The App's own word for how the turn ended (`success`, `error`,
+    /// `aborted`), when a turn ended.
+    pub outcome: Option<String>,
+    /// How the turn ended for every App alike: `completed`, `interrupted`
+    /// or `failed`. `None` while no turn has ended.
+    pub coarse: Option<String>,
+    /// The turn failed, or the chat itself did.
+    pub failed: bool,
+    /// The turn was interrupted before it finished.
+    pub interrupted: bool,
+    /// Why it failed, in the daemon's or the App's own words.
+    pub error: Option<String>,
+    /// Every error the daemon reported while waiting, in order.
+    pub errors: Vec<String>,
 }
 
 impl TurnWaitResult {
@@ -110,6 +141,12 @@ impl TurnWaitResult {
             "status": self.status,
             "settled": self.settled,
             "timed_out": self.timed_out,
+            "outcome": self.outcome,
+            "coarse": self.coarse,
+            "failed": self.failed,
+            "interrupted": self.interrupted,
+            "error": self.error,
+            "errors": self.errors,
             "reply": self.reply,
             "last_seq": self.last_seq,
             "event_count": self.events.len(),
@@ -119,12 +156,93 @@ impl TurnWaitResult {
     }
 }
 
+/// What a wait saw, before it is read into a [`TurnWaitResult`].
+struct WaitSeen {
+    status: String,
+    settled: bool,
+    timed_out: bool,
+    last_seq: Option<u64>,
+    /// The events the caller gets back.
+    events: Vec<Value>,
+    pending_decisions: Vec<Value>,
+    /// The chat's own `last_error`, when its status is `failed`.
+    last_error: Option<String>,
+}
+
+impl WaitSeen {
+    /// Join what the wait saw with `end`, how the waited turn ended.
+    fn into_result(self, chat_id: &str, end: TurnEnd, reply: String) -> TurnWaitResult {
+        let chat_failed = self.status == "failed";
+        // An error with no turn's end after it: the turn never ran to an
+        // end of its own, and the chat is not waiting on anyone.
+        let errored_without_an_end = end.coarse.is_none()
+            && !end.errors.is_empty()
+            && self.settled
+            && !self.timed_out
+            && self.status != "waiting"
+            && self.pending_decisions.is_empty();
+        let failed =
+            end.coarse.as_deref() == Some("failed") || chat_failed || errored_without_an_end;
+        let interrupted = !failed && end.coarse.as_deref() == Some("interrupted");
+        let error = failed.then(|| {
+            if !end.errors.is_empty() {
+                end.errors.join("\n")
+            } else if let Some(reason) = end.failed_status_reason.clone().or(self.last_error) {
+                reason
+            } else if let Some(outcome) = end.outcome.as_deref() {
+                format!("the turn ended as \"{outcome}\" and the App gave no reason")
+            } else {
+                "the chat failed and gave no reason".to_string()
+            }
+        });
+        TurnWaitResult {
+            session_id: chat_id.to_string(),
+            status: self.status,
+            settled: self.settled,
+            timed_out: self.timed_out,
+            reply,
+            last_seq: self.last_seq,
+            events: self.events,
+            pending_decisions: self.pending_decisions,
+            outcome: end.outcome,
+            coarse: end.coarse,
+            failed,
+            interrupted,
+            error,
+            errors: end.errors,
+        }
+    }
+}
+
+/// How long the client waits for the daemon to answer.
+#[derive(Clone, Copy, Debug)]
+struct Timeouts {
+    /// An ordinary request.
+    request: Duration,
+    /// A request that starts a chat's App: creating a chat or resuming one.
+    chat_start: Duration,
+    /// Reading on after a turn's end for the error that explains a failure,
+    /// or for the turn that takes over from an interrupted one.
+    error_grace: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            request: REQUEST_TIMEOUT,
+            chat_start: CHAT_START_TIMEOUT,
+            error_grace: ERROR_GRACE,
+        }
+    }
+}
+
 /// HTTP/1.1 + SSE client targeting one local RMA daemon (and optionally routing
 /// peer-compatible commands to a linked Cloud device via `/devices/{id}/...`).
 #[derive(Clone, Debug)]
 pub struct DaemonClient {
     config: Arc<RwLock<CliConfig>>,
     device_id: Option<String>,
+    timeouts: Timeouts,
 }
 
 impl DaemonClient {
@@ -132,6 +250,7 @@ impl DaemonClient {
         Self {
             config: Arc::new(RwLock::new(config)),
             device_id: None,
+            timeouts: Timeouts::default(),
         }
     }
 
@@ -141,6 +260,7 @@ impl DaemonClient {
         Self {
             config: Arc::clone(&self.config),
             device_id,
+            timeouts: self.timeouts,
         }
     }
 
@@ -321,7 +441,7 @@ impl DaemonClient {
             "/sessions",
             Some(payload),
             true,
-            Duration::from_secs(95),
+            self.timeouts.chat_start,
         )
         .await
     }
@@ -439,7 +559,14 @@ impl DaemonClient {
         let path = format!("/sessions/{}/resume", encode_segment(chat_id));
         let mut body = json!({});
         ensure_request_id(&mut body, request_id);
-        self.post(&path, body).await
+        self.request_json(
+            Method::POST,
+            &path,
+            Some(body),
+            true,
+            self.timeouts.chat_start,
+        )
+        .await
     }
 
     pub async fn wake_chat(&self, chat_id: &str) -> Result<Value, ClientError> {
@@ -586,16 +713,30 @@ impl DaemonClient {
         name: &str,
         arguments: Value,
     ) -> Result<Value, ClientError> {
+        self.call_agent_tool_from(chat_id, name, arguments, false)
+            .await
+    }
+
+    /// One of a chat's team tools. `outside_turn` says the call is not the
+    /// chat's own agent's (a person or a script at a terminal), so the
+    /// daemon does not tie it to whatever turn the chat is in.
+    pub async fn call_agent_tool_from(
+        &self,
+        chat_id: &str,
+        name: &str,
+        arguments: Value,
+        outside_turn: bool,
+    ) -> Result<Value, ClientError> {
         self.require_local("team orchestration")?;
         let path = format!("/sessions/{}/agents/call", encode_segment(chat_id));
-        self.post(
-            &path,
-            json!({
-                "name": name,
-                "arguments": arguments,
-            }),
-        )
-        .await
+        let mut body = json!({
+            "name": name,
+            "arguments": arguments,
+        });
+        if outside_turn {
+            body["outside_turn"] = Value::Bool(true);
+        }
+        self.post(&path, body).await
     }
 
     // ---- Decisions / Approvals ----
@@ -1768,10 +1909,24 @@ impl DaemonClient {
         Ok(count)
     }
 
-    /// Race-free send + wait: opens the SSE event stream at the chat's current
-    /// `head` sequence BEFORE posting the message, then collects assistant reply
-    /// text and events until the turn settles (`idle`/`stopped`/`failed`), a
-    /// pending approval/question arrives, or `wait_secs` elapses.
+    /// The sequence number of the chat's newest event: the cursor that makes
+    /// an event stream start with whatever comes next. The daemon's `head`
+    /// is the number the next event will get, and a stream sends only events
+    /// strictly after its cursor, so the cursor is one below the head.
+    /// `None` when the chat has no events yet, or its history cannot be read.
+    async fn newest_seq(&self, chat_id: &str) -> Option<u64> {
+        self.read_chat_history(chat_id, None, Some(1))
+            .await
+            .ok()
+            .and_then(|v| v.get("head").and_then(Value::as_u64))
+            .and_then(|head| head.checked_sub(1))
+    }
+
+    /// Race-free send + wait: opens the SSE event stream at the chat's newest
+    /// event BEFORE posting the message, then collects assistant reply text
+    /// and events until the turn ends, the chat stops or fails, a pending
+    /// approval/question arrives, or `wait_secs` elapses. A turn that failed
+    /// or was interrupted is reported as such in the result, with the reason.
     #[allow(clippy::too_many_arguments)]
     pub async fn send_and_wait(
         &self,
@@ -1783,12 +1938,8 @@ impl DaemonClient {
         request_id: Option<&str>,
         wait_secs: u64,
     ) -> Result<(Value, TurnWaitResult), ClientError> {
-        let current_head = self
-            .read_chat_history(chat_id, None, Some(1))
-            .await
-            .ok()
-            .and_then(|v| v.get("head").and_then(Value::as_u64));
-        let (target, body) = self.open_event_stream(chat_id, current_head).await?;
+        let cursor = self.newest_seq(chat_id).await;
+        let (target, body) = self.open_event_stream(chat_id, cursor).await?;
 
         let sent = self
             .send_message(
@@ -1807,22 +1958,19 @@ impl DaemonClient {
         Ok((sent, wait))
     }
 
-    /// Wait for an already-running chat turn to settle or raise a pending
-    /// approval/question, up to `wait_secs`.
+    /// Wait for an already-running chat turn to end or raise a pending
+    /// approval/question, up to `wait_secs`. When no turn is running, the
+    /// result says how the chat's newest turn ended (after `after`, when
+    /// that is given), so a turn that failed before the wait began is still
+    /// reported as failed.
     pub async fn wait_for_turn(
         &self,
         chat_id: &str,
         after: Option<u64>,
         wait_secs: u64,
     ) -> Result<TurnWaitResult, ClientError> {
-        let start_seq = match after {
-            Some(seq) => Some(seq),
-            None => self
-                .read_chat_history(chat_id, None, Some(1))
-                .await
-                .ok()
-                .and_then(|v| v.get("head").and_then(Value::as_u64)),
-        };
+        let newest = self.newest_seq(chat_id).await;
+        let cursor = after.or(newest);
 
         // Check immediately if already settled or waiting on an approval.
         let session = self.get_chat(chat_id).await?;
@@ -1833,19 +1981,35 @@ impl DaemonClient {
             .to_string();
         let pending = self.pending_decisions(chat_id).await;
         if !pending.is_empty() || matches!(status.as_str(), "idle" | "stopped" | "failed") {
-            return Ok(TurnWaitResult {
-                session_id: chat_id.to_string(),
+            let from = match after {
+                Some(seq) => seq.saturating_add(1),
+                None => newest.map_or(0, |seq| (seq + 1).saturating_sub(SETTLED_TAIL_EVENTS)),
+            };
+            let recent = self
+                .read_chat_history(chat_id, Some(from), None)
+                .await
+                .ok()
+                .and_then(|v| v.get("events").and_then(Value::as_array).cloned())
+                .unwrap_or_default();
+            let last_error = session
+                .get("last_error")
+                .and_then(Value::as_str)
+                .filter(|_| status == "failed")
+                .map(str::to_string);
+            let seen = WaitSeen {
                 status,
                 settled: true,
                 timed_out: false,
-                reply: String::new(),
-                last_seq: start_seq,
+                last_seq: cursor,
                 events: Vec::new(),
                 pending_decisions: pending,
-            });
+                last_error,
+            };
+            let end = turn_end(newest_turn(&recent));
+            return Ok(seen.into_result(chat_id, end, String::new()));
         }
 
-        let (target, body) = self.open_event_stream(chat_id, start_seq).await?;
+        let (target, body) = self.open_event_stream(chat_id, cursor).await?;
         self.collect_turn_from_stream(
             chat_id,
             &target,
@@ -1867,18 +2031,30 @@ impl DaemonClient {
         let deadline = tokio::time::Instant::now() + timeout;
         let mut parser = SseParser::default();
         let mut events: Vec<Value> = Vec::new();
-        let mut reply_parts: Vec<String> = Vec::new();
         let mut last_seq: Option<u64> = None;
         let mut saw_activity = !expect_activity_first;
-        let mut saw_deltas = false;
+        let mut saw_error = false;
         let mut settled = false;
         let mut timed_out = false;
         let mut status = "working".to_string();
+        // Set once a turn has ended as failed with no error seen yet: the
+        // error that explains it comes right after, so reading goes on
+        // until then, and no longer.
+        let mut grace_until: Option<tokio::time::Instant> = None;
+        // A message sent to an App that cannot take one mid-turn interrupts
+        // the running turn and runs in the turn after it. So when a turn
+        // that began before the message ends as interrupted, the grace is
+        // for that next turn to begin; `handover` says the grace is of this
+        // kind.
+        let mut turn_began_here = !expect_activity_first;
+        let mut handover = false;
+        // Where the waited turn's events begin in `events`.
+        let mut turn_from = 0usize;
 
-        loop {
-            let Some(remaining) = deadline.checked_duration_since(tokio::time::Instant::now())
-            else {
-                timed_out = true;
+        'stream: loop {
+            let limit = grace_until.map_or(deadline, |grace| grace.min(deadline));
+            let Some(remaining) = limit.checked_duration_since(tokio::time::Instant::now()) else {
+                timed_out = grace_until.is_none();
                 break;
             };
             let next_frame = match tokio::time::timeout(remaining, body.frame()).await {
@@ -1892,7 +2068,7 @@ impl DaemonClient {
                 }
                 Ok(None) => break,
                 Err(_) => {
-                    timed_out = true;
+                    timed_out = grace_until.is_none();
                     break;
                 }
             };
@@ -1906,106 +2082,90 @@ impl DaemonClient {
                 if let Some(seq) = parsed.get("seq").and_then(Value::as_u64) {
                     last_seq = Some(seq);
                 }
-                // Real daemon events flatten `EventPayload` onto the top level
-                // with dot-separated names (`message.delta`, `turn.completed`);
-                // also accept legacy/mock nested `/payload/type` shapes.
-                let kind = parsed
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .or_else(|| parsed.pointer("/payload/type").and_then(Value::as_str))
-                    .or(ev.event.as_deref())
-                    .unwrap_or("");
-
-                match kind {
-                    "message.delta" | "assistant_delta" | "delta" | "text_delta"
-                    | "assistant_message" => {
-                        saw_activity = true;
-                        if let Some(text) = parsed
-                            .get("text")
-                            .or_else(|| parsed.get("delta"))
-                            .or_else(|| parsed.pointer("/payload/text"))
-                            .or_else(|| parsed.pointer("/payload/delta"))
-                            .and_then(Value::as_str)
-                        {
-                            saw_deltas = true;
-                            reply_parts.push(text.to_string());
-                        }
+                let mut stop = false;
+                match event_kind(&parsed) {
+                    // The turn the message runs in has begun: the wait is
+                    // for this turn, not the one that made way for it.
+                    "turn.started" if handover => {
+                        handover = false;
+                        grace_until = None;
+                        turn_began_here = true;
+                        saw_error = false;
+                        settled = false;
+                        turn_from = events.len();
                     }
-                    "message.added" => {
+                    // The next turn has begun: the ended turn's events are over.
+                    "turn.started" if grace_until.is_some() => break 'stream,
+                    "turn.started" => {
                         saw_activity = true;
-                        let role = parsed
-                            .pointer("/message/role")
-                            .and_then(Value::as_str)
-                            .unwrap_or("");
-                        if role == "assistant" && !saw_deltas {
-                            if let Some(text) = parsed
-                                .pointer("/message/text")
-                                .and_then(Value::as_str)
-                                .filter(|s| !s.is_empty())
-                            {
-                                reply_parts.push(text.to_string());
-                            }
-                        }
+                        turn_began_here = true;
                     }
-                    "turn.started" | "tool.started" | "tool.result" | "reasoning.added"
-                    | "reasoning.delta" | "tool_start" | "tool_use" | "tool_result"
-                    | "user_message" | "turn_started" => {
+                    "message.delta" | "message.added" | "tool.started" | "tool.result"
+                    | "reasoning.added" | "reasoning.delta" => {
                         saw_activity = true;
                     }
-                    "decision.requested" | "decision_requested" | "approval_requested"
-                    | "question_requested" => {
+                    "daemon.error" => {
+                        saw_activity = true;
+                        saw_error = true;
+                        stop = grace_until.is_some();
+                    }
+                    "decision.requested" => {
                         status = "waiting".to_string();
                         settled = true;
-                        events.push(parsed);
-                        break;
+                        stop = true;
                     }
-                    "turn.completed" | "turn_complete" | "turn_completed" | "turn_done" => {
-                        let coarse = parsed
-                            .get("coarse")
-                            .or_else(|| parsed.pointer("/payload/coarse"))
-                            .and_then(Value::as_str);
-                        status = if coarse == Some("failed") {
-                            "failed".to_string()
-                        } else {
-                            "idle".to_string()
-                        };
+                    "turn.completed" => {
+                        saw_activity = true;
                         settled = true;
-                        events.push(parsed);
-                        break;
+                        let ending = turn_ending(&parsed);
+                        handover = ending == "interrupted" && !turn_began_here;
+                        if handover || (ending == "failed" && !saw_error) {
+                            grace_until =
+                                Some(tokio::time::Instant::now() + self.timeouts.error_grace);
+                        } else {
+                            stop = true;
+                        }
                     }
-                    "session.status_changed" | "status" | "session_status" => {
-                        if let Some(st) = parsed
-                            .get("status")
-                            .or_else(|| parsed.pointer("/payload/status"))
-                            .and_then(Value::as_str)
-                        {
+                    "session.status_changed" => {
+                        if let Some(st) = parsed.get("status").and_then(Value::as_str) {
                             status = st.to_string();
                             if matches!(st, "working" | "starting") {
                                 saw_activity = true;
+                            } else if grace_until.is_some() {
+                                // The chat goes idle between a failed turn's
+                                // end and its error; a chat that stopped or
+                                // failed has nothing more to say.
+                                stop = matches!(st, "stopped" | "failed");
                             } else if st == "waiting"
                                 || (saw_activity && matches!(st, "idle" | "stopped" | "failed"))
                             {
                                 settled = true;
-                                events.push(parsed);
-                                break;
+                                stop = true;
                             }
                         }
                     }
                     _ => {}
                 }
                 events.push(parsed);
-            }
-            if settled {
-                break;
+                if stop {
+                    break 'stream;
+                }
             }
         }
 
         // Refresh final session status & pending decisions snapshot.
+        let mut last_error = None;
         if let Ok(session) = self.get_chat(chat_id).await {
             if let Some(st) = session.get("status").and_then(Value::as_str) {
                 status = st.to_string();
                 if matches!(st, "idle" | "stopped" | "failed" | "waiting") && !timed_out {
                     settled = true;
+                }
+                if st == "failed" {
+                    last_error = session
+                        .get("last_error")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
                 }
             }
         }
@@ -2014,16 +2174,18 @@ impl DaemonClient {
             settled = true;
         }
 
-        Ok(TurnWaitResult {
-            session_id: chat_id.to_string(),
+        let reply = assistant_text(&events[turn_from..]);
+        let end = turn_end(&events[turn_from..]);
+        let seen = WaitSeen {
             status,
             settled,
             timed_out,
-            reply: reply_parts.concat(),
             last_seq,
             events,
             pending_decisions,
-        })
+            last_error,
+        };
+        Ok(seen.into_result(chat_id, end, reply))
     }
 
     async fn pending_decisions(&self, chat_id: &str) -> Vec<Value> {
@@ -2040,27 +2202,27 @@ impl DaemonClient {
     // ---- Generic HTTP methods ----
 
     pub async fn get(&self, path: &str) -> Result<Value, ClientError> {
-        self.request_json(Method::GET, path, None, true, REQUEST_TIMEOUT)
+        self.request_json(Method::GET, path, None, true, self.timeouts.request)
             .await
     }
 
     pub async fn post(&self, path: &str, body: Value) -> Result<Value, ClientError> {
-        self.request_json(Method::POST, path, Some(body), true, REQUEST_TIMEOUT)
+        self.request_json(Method::POST, path, Some(body), true, self.timeouts.request)
             .await
     }
 
     pub async fn put(&self, path: &str, body: Value) -> Result<Value, ClientError> {
-        self.request_json(Method::PUT, path, Some(body), true, REQUEST_TIMEOUT)
+        self.request_json(Method::PUT, path, Some(body), true, self.timeouts.request)
             .await
     }
 
     pub async fn patch(&self, path: &str, body: Value) -> Result<Value, ClientError> {
-        self.request_json(Method::PATCH, path, Some(body), true, REQUEST_TIMEOUT)
+        self.request_json(Method::PATCH, path, Some(body), true, self.timeouts.request)
             .await
     }
 
     pub async fn delete(&self, path: &str) -> Result<Value, ClientError> {
-        self.request_json(Method::DELETE, path, None, true, REQUEST_TIMEOUT)
+        self.request_json(Method::DELETE, path, None, true, self.timeouts.request)
             .await
     }
 
@@ -2564,6 +2726,71 @@ impl SseParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A daemon that takes `delay` to answer every request.
+    async fn slow_daemon(delay: Duration) -> DaemonClient {
+        use axum::routing::{get, post};
+        let answer = move || async move {
+            tokio::time::sleep(delay).await;
+            axum::Json(json!({ "id": "11111111-1111-1111-1111-111111111111", "status": "idle" }))
+        };
+        let app = axum::Router::new()
+            .route("/sessions", post(answer))
+            .route("/sessions/{id}", get(answer))
+            .route("/sessions/{id}/resume", post(answer));
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let env = crate::config::EnvLookup::from_pairs(std::iter::empty::<(&str, &str)>());
+        let cfg = CliConfig::resolve(Some(url.as_str()), Some("t"), None, &env, true).unwrap();
+        DaemonClient::new(cfg)
+    }
+
+    #[tokio::test]
+    async fn starting_a_chat_gets_a_longer_limit_than_an_ordinary_request() {
+        let chat = "11111111-1111-1111-1111-111111111111";
+        let mut client = slow_daemon(Duration::from_millis(600)).await;
+        client.timeouts = Timeouts {
+            request: Duration::from_millis(150),
+            chat_start: Duration::from_secs(20),
+            ..Timeouts::default()
+        };
+
+        // Both ways of starting a chat's App wait out a slow start.
+        client
+            .create_chat(json!({ "harness": "codex" }))
+            .await
+            .expect("create waits for a slow start");
+        client
+            .resume_chat(chat, None)
+            .await
+            .expect("resume waits for a slow start");
+
+        // An ordinary request keeps the ordinary limit.
+        let ordinary = client.get_chat(chat).await;
+        assert!(
+            matches!(ordinary, Err(ClientError::Timeout { .. })),
+            "{ordinary:?}"
+        );
+    }
+
+    #[test]
+    fn the_chat_start_limit_outlasts_an_apps_own_start_limits() {
+        // An App's start is up to two calls of 60 seconds each (Codex:
+        // `initialize`, then `thread/start`). Giving up at the same moment
+        // the daemon would answer abandons exactly the slow starts.
+        let limits = Timeouts::default();
+        assert_eq!(limits.request, Duration::from_secs(60));
+        assert!(
+            limits.chat_start > Duration::from_secs(120),
+            "{:?}",
+            limits.chat_start
+        );
+    }
 
     #[test]
     fn encode_segment_and_query_escape_separators() {

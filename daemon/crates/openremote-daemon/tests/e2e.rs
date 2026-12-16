@@ -504,6 +504,22 @@ async fn late_answers_get_an_explicit_error() {
         .expect("decision id")
         .to_string();
 
+    // A word from another App is refused with this approval's own choices,
+    // and the approval stays open for a real answer.
+    let foreign = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{decision_id}/answer"),
+        Some(json!({"request_id": "r-answer-0", "choice": "accept"})),
+    )
+    .await;
+    assert_eq!(foreign.status, 409, "raw: {}", foreign.raw);
+    assert!(
+        foreign.raw.contains("no choice \\\"accept\\\"") && foreign.raw.contains("allow, deny"),
+        "the refusal names the word and the choices; raw: {}",
+        foreign.raw
+    );
+
     // Answer, then answer again: the second is rejected, explicitly.
     let first = call(
         &daemon,
@@ -846,6 +862,30 @@ async fn a_picked_permission_word_survives_the_init_echo_and_resume() {
     )
     .await;
     assert_eq!(stopped.status, 200, "raw: {}", stopped.raw);
+
+    // A word Claude Code does not take is refused with its modes, and the
+    // chat keeps the word it had: stored, it would only fail the next start.
+    let refused = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/settings"),
+        Some(json!({"request_id": "r-settings-bad", "permission_mode": "yolo"})),
+    )
+    .await;
+    assert_eq!(refused.status, 409, "raw: {}", refused.raw);
+    assert!(
+        refused.raw.contains("no permission mode \\\"yolo\\\"")
+            && refused.raw.contains("bypass_permissions"),
+        "the refusal names the word and the modes; raw: {}",
+        refused.raw
+    );
+    let kept = call(&daemon, "GET", &format!("/sessions/{id}"), None).await;
+    assert_eq!(
+        kept.body["permission_mode"].as_str(),
+        Some("bypassPermissions"),
+        "raw: {}",
+        kept.raw
+    );
 
     // A stopped chat can change the word through settings - start-time
     // only, so the change lands on resume.

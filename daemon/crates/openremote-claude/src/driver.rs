@@ -8,6 +8,7 @@
 
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use openremote_core::{DecisionKind, DecisionOption, TurnOutcome};
@@ -26,6 +27,12 @@ pub struct Driver {
     stdin: tokio::process::ChildStdin,
     child: Arc<Mutex<Child>>,
     next_request_id: u64,
+    /// Messages written to the CLI so far, shared with the reader, which
+    /// counts the ones the CLI has taken up (see [`TurnGate`]).
+    written: Arc<AtomicU64>,
+    /// Settings commands written and not yet answered: the reader takes
+    /// one off for each answer, which ends no turn.
+    commands: Arc<AtomicU64>,
 }
 
 impl Driver {
@@ -113,9 +120,13 @@ impl Driver {
 
         let (tx, rx) = mpsc::channel(256);
         let child = Arc::new(Mutex::new(child));
+        let written = Arc::new(AtomicU64::new(0));
+        let commands = Arc::new(AtomicU64::new(0));
         tokio::spawn(read_stdout(
             openremote_harness::LineReader::new(BufReader::new(stdout)),
             tx.clone(),
+            Arc::clone(&written),
+            Arc::clone(&commands),
         ));
         tokio::spawn(read_stderr(
             openremote_harness::LineReader::new(BufReader::new(stderr)),
@@ -126,6 +137,8 @@ impl Driver {
                 stdin,
                 child,
                 next_request_id: 0,
+                written,
+                commands,
             },
             rx,
         ))
@@ -134,12 +147,24 @@ impl Driver {
     /// Queue one user message, with its pictures as image blocks; the CLI
     /// runs it as a turn.
     pub async fn send_prompt(&mut self, prompt: &Prompt) -> Result<(), DriverError> {
+        // Counted before it is written, so the reader can never see the
+        // CLI take up a message it has not heard of. A slash command is
+        // left out: the CLI runs one on the spot and does not echo it.
+        if !prompt.text.trim_start().starts_with('/') {
+            self.written.fetch_add(1, Ordering::SeqCst);
+        }
         self.write_line(frames::prompt_envelope(prompt)).await
     }
 
-    /// A message of words alone - the slash commands below.
+    /// A message of words alone - the slash commands below. Counted, so the
+    /// reader knows the CLI's answer to it is not the end of a turn.
     async fn send_text(&mut self, text: &str) -> Result<(), DriverError> {
-        self.write_line(frames::user_envelope(text)).await
+        self.commands.fetch_add(1, Ordering::SeqCst);
+        let written = self.write_line(frames::user_envelope(text)).await;
+        if written.is_err() {
+            answered_a_command(&self.commands);
+        }
+        written
     }
 
     /// Claude's stream-json control protocol has no model, effort, or fast
@@ -233,7 +258,7 @@ impl Driver {
                 harness_ref,
                 allow,
                 &original_input,
-                "Denied from OpenRemote",
+                "Denied from RMA",
             ))
             .await
         }
@@ -787,6 +812,9 @@ fn build_argv(opts: &SpawnOptions) -> Result<Vec<std::ffi::OsString>, DriverErro
         "stream-json".into(),
         "--permission-prompt-tool".into(),
         "stdio".into(),
+        // The CLI echoes each message when it takes it up, which is how
+        // the reader knows a result is not the last one (see `TurnGate`).
+        "--replay-user-messages".into(),
     ];
     if let Some(model) = &opts.model {
         push_word(&mut argv, "--model", model)?;
@@ -881,17 +909,150 @@ fn push_word(
     Ok(())
 }
 
+/// Turns Claude Code's running cost into what each turn cost.
+///
+/// Every result frame carries `total_cost_usd`, and in a process that stays
+/// up across turns that figure is the total since the process started, not
+/// the cost of the turn that just ended. Reported as it stands, a chat's
+/// turns would add up to far more than was spent. A new process counts from
+/// zero again, and so does a new meter.
+#[derive(Default)]
+struct CostMeter {
+    reported: Option<f64>,
+}
+
+impl CostMeter {
+    /// The cost of the turn a result frame ends, given the total it carries.
+    /// `None` when the total did not move since the last frame: a frame
+    /// that answers a settings command ends no paid work.
+    fn turn(&mut self, total: f64) -> Option<f64> {
+        let before = self.reported.replace(total);
+        match before {
+            None => Some(total),
+            // A total below the last one is a count that began again.
+            Some(before) if total < before => Some(total),
+            Some(before) => {
+                // Whole millionths of a dollar: the difference of two
+                // decimal totals carries binary noise in its last digits.
+                let spent = ((total - before) * 1e6).round() / 1e6;
+                (spent > 0.0).then_some(spent)
+            }
+        }
+    }
+}
+
+/// How long a result is held for the run that should follow it. The CLI
+/// starts on a waiting message within a second of the result before it;
+/// silence this long means it will not, and the turn ends as that result
+/// said.
+const HELD_RESULT_GRACE: Duration = Duration::from_secs(10);
+
+/// Decides which result frame ends a turn.
+///
+/// A message written while a run is in progress has two fates. The CLI may
+/// fold it into that run, which then ends with one result. Or it finishes
+/// the run first, with a result of its own, and only then takes the message
+/// up as a second run with a second result. The turn the user sees covers
+/// both runs: ended at the first result, the second run's tool calls and
+/// reply would land outside any turn, on a chat that reads idle.
+///
+/// The CLI echoes every message when it takes it up
+/// (`--replay-user-messages`). So a result that arrives while a written
+/// message has not been echoed yet is not the last one: the run for that
+/// message is still to come.
+struct TurnGate {
+    written: Arc<AtomicU64>,
+    taken: u64,
+    /// The CLI has echoed at least once. One that never does is counted on
+    /// for nothing, and every result ends its turn as before.
+    echoes: bool,
+}
+
+impl TurnGate {
+    fn new(written: Arc<AtomicU64>) -> Self {
+        Self {
+            written,
+            taken: 0,
+            echoes: false,
+        }
+    }
+
+    /// The CLI took a message up. An echo with nothing waiting is not one
+    /// of this process's messages (a resumed conversation's history).
+    fn took_one(&mut self) {
+        if self.taken < self.written.load(Ordering::SeqCst) {
+            self.taken += 1;
+            self.echoes = true;
+        }
+    }
+
+    /// A written message is still waiting for its run.
+    fn owes_a_run(&self) -> bool {
+        self.echoes && self.taken < self.written.load(Ordering::SeqCst)
+    }
+
+    /// Nothing is waiting any more: an interrupt ends the turn whatever was
+    /// queued, and a message the CLI never started on is given up.
+    fn settle(&mut self) {
+        self.taken = self.written.load(Ordering::SeqCst);
+    }
+}
+
+/// The commands `apply_settings` writes, as the CLI names them on its
+/// answer. An error the CLI words itself carries no command and still ends
+/// its turn.
+const SETTINGS_COMMANDS: [&str; 3] = ["model", "effort", "fast"];
+
+/// Takes one settings command off the count of those still unanswered.
+/// False when none was waiting.
+fn answered_a_command(commands: &AtomicU64) -> bool {
+    let mut waiting = commands.load(Ordering::SeqCst);
+    while waiting > 0 {
+        match commands.compare_exchange(waiting, waiting - 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return true,
+            Err(now) => waiting = now,
+        }
+    }
+    false
+}
+
 async fn read_stdout(
     mut reader: openremote_harness::LineReader<BufReader<tokio::process::ChildStdout>>,
     tx: mpsc::Sender<DriverEvent>,
+    written: Arc<AtomicU64>,
+    commands: Arc<AtomicU64>,
 ) {
+    // The last assistant frame was the CLI's own answer to a command.
+    let mut command_answer = false;
+    let mut costs = CostMeter::default();
+    let mut gate = TurnGate::new(written);
+    // The end of a run that another run should follow, kept back until
+    // that run's own result replaces it.
+    let mut held: Option<DriverEvent> = None;
     // tool_use_id → name, learned from assistant tool_use blocks so later
     // tool_result frames can be named.
     let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     loop {
         // Bounded, lossy reads: an over-long line is
         // dropped and invalid UTF-8 decodes lossily, never a fatal break.
-        let line = match reader.next_line().await {
+        let read = if held.is_some() {
+            match tokio::time::timeout(HELD_RESULT_GRACE, reader.next_line()).await {
+                Ok(read) => read,
+                Err(_) => {
+                    // The run that should have followed never began.
+                    gate.settle();
+                    if let Some(end) = held.take() {
+                        if tx.send(end).await.is_err() {
+                            return;
+                        }
+                    }
+                    continue;
+                }
+            }
+        } else {
+            reader.next_line().await
+        };
+        let line = match read {
             Ok(None) => break,
             Ok(Some(line)) => line,
             Err(e) => {
@@ -941,8 +1102,12 @@ async fn read_stdout(
             Frame::Assistant {
                 content,
                 parent_tool_use_id,
+                local_command,
                 ..
             } => {
+                command_answer = local_command
+                    .as_deref()
+                    .is_some_and(|command| SETTINGS_COMMANDS.contains(&command));
                 for text in frames::block_texts(&content) {
                     if tx.send(DriverEvent::AssistantText { text }).await.is_err() {
                         return;
@@ -1006,6 +1171,12 @@ async fn read_stdout(
                 usage,
                 cost_usd,
             } => {
+                // The result of a settings command the daemon wrote: its
+                // confirmation is in the transcript, and no turn ran, so
+                // there is none to end and nothing to meter.
+                if std::mem::take(&mut command_answer) && answered_a_command(&commands) {
+                    continue;
+                }
                 // The turn's own usage is the conversation's context: the
                 // SDK's input fields together (its own semantics - the
                 // context the model saw). No window rides this wire.
@@ -1018,8 +1189,9 @@ async fn read_stdout(
                         return;
                     }
                 }
-                // The turn's cost in USD, verbatim from the result frame.
-                if let Some(cost) = cost_usd {
+                // The turn's cost in USD: the frame's running total less
+                // what earlier turns of this process already reported.
+                if let Some(cost) = cost_usd.and_then(|total| costs.turn(total)) {
                     if tx
                         .send(DriverEvent::TurnCost { cost_usd: cost })
                         .await
@@ -1043,12 +1215,22 @@ async fn read_stdout(
                         return;
                     }
                 }
-                Some(DriverEvent::TurnCompleted {
+                let coarse = coarse_outcome(&subtype, terminal_reason.as_deref());
+                let end = DriverEvent::TurnCompleted {
                     subtype: subtype.clone(),
-                    coarse: coarse_outcome(&subtype, terminal_reason.as_deref()),
+                    coarse,
                     is_error,
                     error_message: None,
-                })
+                };
+                if coarse == TurnOutcome::Interrupted {
+                    gate.settle();
+                }
+                if gate.owes_a_run() {
+                    held = Some(end);
+                    continue;
+                }
+                held = None;
+                Some(end)
             }
             Frame::ControlRequest {
                 request_id,
@@ -1082,13 +1264,23 @@ async fn read_stdout(
                 }
             }
             Frame::ControlResponse { .. } => None, // responses to our interrupts; the result frame is the truth
-            Frame::Other { .. } => None,           // keep_alive, hidden frames, future types
+            Frame::Other { kind, raw } => {
+                // The echo of a message the CLI has just taken up.
+                if kind == "user" && raw.get("isReplay").and_then(Value::as_bool) == Some(true) {
+                    gate.took_one();
+                }
+                None // keep_alive, hidden frames, future types
+            }
         };
         if let Some(event) = event {
             if tx.send(event).await.is_err() {
                 return;
             }
         }
+    }
+    // A process that ended while a result was held ends the turn with it.
+    if let Some(end) = held.take() {
+        let _ = tx.send(end).await;
     }
     let _ = tx.send(DriverEvent::StdoutClosed).await;
 }
@@ -1241,6 +1433,50 @@ mod tests {
             word.to_string_lossy()
                 .contains("--dangerously-skip-permissions")
         }));
+    }
+
+    #[test]
+    fn a_result_ends_the_turn_only_when_no_written_message_waits() {
+        let written = Arc::new(AtomicU64::new(0));
+        let mut gate = TurnGate::new(Arc::clone(&written));
+        // An echo before anything was written is history, not a message.
+        gate.took_one();
+        assert!(!gate.owes_a_run());
+        // One message, taken up, answered: its result ends the turn.
+        written.fetch_add(1, Ordering::SeqCst);
+        assert!(
+            !gate.owes_a_run(),
+            "a CLI that has not echoed yet is not counted on"
+        );
+        gate.took_one();
+        assert!(!gate.owes_a_run());
+        // A second message written mid-run and not yet taken up: the
+        // result that arrives now is not the last one.
+        written.fetch_add(1, Ordering::SeqCst);
+        assert!(gate.owes_a_run());
+        gate.took_one();
+        assert!(!gate.owes_a_run(), "its own result ends the turn");
+        // An interrupt, or a message the CLI never started on, settles it.
+        written.fetch_add(1, Ordering::SeqCst);
+        assert!(gate.owes_a_run());
+        gate.settle();
+        assert!(!gate.owes_a_run());
+    }
+
+    #[test]
+    fn a_turns_cost_is_what_the_running_total_grew_by() {
+        let mut costs = CostMeter::default();
+        // Totals as a long-lived process reports them, turn after turn.
+        assert_eq!(costs.turn(0.2832), Some(0.2832));
+        assert_eq!(costs.turn(0.3580), Some(0.0748));
+        assert_eq!(costs.turn(0.4279), Some(0.0699));
+        // A frame that answers a settings command repeats the total.
+        assert_eq!(costs.turn(0.4279), None);
+        assert_eq!(costs.turn(0.4863), Some(0.0584));
+        // A count that began again is taken as it stands.
+        assert_eq!(costs.turn(0.0129), Some(0.0129));
+        // A process that reports no spend still says so once.
+        assert_eq!(CostMeter::default().turn(0.0), Some(0.0));
     }
 
     #[test]

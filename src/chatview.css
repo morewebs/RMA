@@ -304,6 +304,14 @@
 }
 
 .cv-agent .md-code {
+  /* One chip per code span. A short span moves to the next line whole and
+     is never cut at a space into two chips; a span longer than the line
+     wraps inside its own box. The line height keeps the chip inside the
+     prose line, so a line with code is as tall as one without. */
+  display: inline-block;
+  max-width: 100%;
+  line-height: 1.3;
+  overflow-wrap: break-word;
   padding: 1px 5px;
   border-radius: 5px;
   background: var(--surface-hover);
@@ -708,6 +716,18 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
   color: var(--text-3);
   font-size: 13px;
   line-height: 1.5;
+}
+
+/* A turn that was interrupted or failed says so where it ended. The reason
+   stays as quiet as any note; only the word stands out, and only a failure
+   takes the failure colour. */
+.cv-turn-end-word {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.cv-turn-end[data-outcome='failed'] .cv-turn-end-word {
+  color: var(--red);
 }
 
 .cv-input-panel {
@@ -1508,7 +1528,12 @@ html[data-reduce-motion] .cv-user-actions,
 html[data-reduce-motion] .cv-user-action {
   transition: none;
 }
+/* The ring marks the message a search jump landed on. Messages take focus
+   on a plain click too, and a click must not draw it. */
 [data-search-message]:focus {
+  outline: none;
+}
+[data-search-message][data-search-reveal]:focus {
   outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
 }

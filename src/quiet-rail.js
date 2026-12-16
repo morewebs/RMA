@@ -33,6 +33,90 @@ function withoutQuestionCalls(items) {
     || !questionCalls.has(`${item.turn}|${JSON.stringify(item.input)}`))
 }
 
+// ── a call and the approval it waits for ──
+
+// The words Apps use for a refusal (deny, decline, reject, cancel), wherever
+// they sit in an answer's id or its label.
+const REFUSAL = /\b(deny|denied|decline|declined|reject|rejected|refuse|refused|cancel|cancelled|canceled|abort|aborted)\b/
+const plainWords = (text) => String(text ?? '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase()
+
+/// Whether an approval was answered with a refusal. Each App words its
+/// answers its own way and some make their ids up, so the chosen option is
+/// read by its id and by its label.
+export function deniedAnswer(decision) {
+  if (!decision || decision.pending || decision.state !== 'answered' || decision.answeredChoice == null) return false
+  const label = decision.options?.find((option) => option.id === decision.answeredChoice)?.label
+  return REFUSAL.test(plainWords(decision.answeredChoice)) || REFUSAL.test(plainWords(label))
+}
+
+// Where an App's approval request names the call it is about.
+const CALL_ID_KEYS = ['tool_use_id', 'toolUseId', 'itemId', 'item_id', 'callID', 'callId', 'call_id', 'toolCallId']
+
+function requestCallId(request) {
+  for (const holder of [request, request?.tool, request?.toolCall]) {
+    if (!holder || typeof holder !== 'object') continue
+    for (const key of CALL_ID_KEYS) {
+      if (typeof holder[key] === 'string' && holder[key]) return holder[key]
+    }
+  }
+  return null
+}
+
+/// What the approvals in a transcript say of the calls they are about: a
+/// call is 'waiting' while its approval is pending and 'denied' once it was
+/// refused. Returns tool id -> state; a call that was allowed, or needed no
+/// approval, is not in it.
+///
+/// An approval finds its call in its own turn: by the call id its request
+/// carries, else the call of that tool with the same input, else the nearest
+/// call of that tool before it (or the first after, for a request that
+/// landed before its call). A call that already came back fine is never
+/// waiting or denied, and each approval takes a call of its own.
+export function toolApprovals(items) {
+  const states = new Map()
+  const byTurn = new Map()
+  const asks = []
+  items.forEach((item, index) => {
+    if (item.kind === 'tool') {
+      const calls = byTurn.get(item.turn) ?? []
+      calls.push({ item, index })
+      byTurn.set(item.turn, calls)
+    } else if (item.kind === 'decision' && item.decisionKind !== 'question' && !chatQuestion(item)) {
+      asks.push({ ask: item, at: index })
+    }
+  })
+  if (!asks.length) return states
+  const taken = new Set()
+  const sameInput = (a, b) => a != null && b != null && JSON.stringify(a) === JSON.stringify(b)
+  for (const { ask, at } of asks) {
+    const state = ask.pending ? 'waiting' : deniedAnswer(ask) ? 'denied' : null
+    const fits = ({ item }) => !taken.has(item.id) && (
+      state === 'waiting' ? item.result == null
+        : state === 'denied' ? item.result == null || item.state === 'failed'
+          : true
+    )
+    const open = (byTurn.get(ask.turn) ?? []).filter(fits)
+    const callId = requestCallId(ask.request)
+    const named = open.filter(({ item }) => item.name === ask.toolName)
+    const found = (callId ? open.find(({ item }) => item.callId === callId) : null)
+      ?? named.find(({ item }) => sameInput(item.input, ask.input))
+      ?? named.findLast(({ index }) => index < at)
+      ?? named[0]
+    if (!found) continue
+    taken.add(found.item.id)
+    if (state) states.set(found.item.id, state)
+  }
+  return states
+}
+
+// The same items, each call carrying its approval state (`approval`) where
+// it has one. The stored items are left as they are.
+function withApprovals(items) {
+  const states = toolApprovals(items)
+  if (!states.size) return items
+  return items.map((item) => (item.kind === 'tool' && states.has(item.id) ? { ...item, approval: states.get(item.id) } : item))
+}
+
 /// The conversation as the chat view shows it. Everything the agent says
 /// stays in the thread; only its work folds. A run of tool calls, with the
 /// thinking between them, becomes one work group that reads as a sentence
@@ -46,7 +130,7 @@ export function workRail(items) {
     else out.push(...run)
     run = []
   }
-  for (const item of withoutQuestionCalls(items)) {
+  for (const item of withApprovals(withoutQuestionCalls(items))) {
     if (item.kind === 'tool' || item.kind === 'reasoning' || item.kind === 'reasoning-stream') run.push(item)
     else {
       flush()
@@ -60,7 +144,7 @@ export function workRail(items) {
 /// Project the transcript for reading without changing the stored items.
 /// A prompt, decision, note, or attachment always keeps its own place.
 export function quietRail(items, { status, lastIdlePromptId } = {}) {
-  items = withoutQuestionCalls(items)
+  items = withApprovals(withoutQuestionCalls(items))
   if (status == null) return groupTools(items)
   const out = []
   let segment = []
@@ -135,7 +219,8 @@ export function activitySummary(items) {
       if (isCommandExecution(tool)) commands++
       else if (isFileChangeTool(tool)) edits++
       else actions++
-      if (tool.state === 'failed') failures++
+      // A call the person refused came back as an error, but nothing failed.
+      if (tool.state === 'failed' && tool.approval !== 'denied') failures++
     }
   }
   const parts = [[commands, 'command'], [edits, 'file change'], [actions, 'action'], [updates, 'update']]

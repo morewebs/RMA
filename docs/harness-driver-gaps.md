@@ -38,6 +38,19 @@ Updated for the `openremote-opencode`, `openremote-grok`, and `openremote-agy` p
 | G10 (OpenCode mid-turn steering) | Still open: requires a live signed-in OpenCode v2 CLI check before setting `steers_mid_turn = true`. |
 | G11 (OpenCode context & cost) | Implemented in `openremote-opencode`: `session.step.ended`, `session.next.step.ended`, `session.usage.updated`, `message.updated`, and `message.part.updated` (`step-finish`) extract `ContextUsed`, `ThinkingTokens`, and `TurnCost` in strict FIFO order ahead of `TurnCompleted` (unit + `stats-v2` fixture e2e verified; live provider cost fields remain to be confirmed against a signed-in OpenCode install). |
 
+## Status on 2026-12-16
+
+Checked against a signed-in OpenCode 2.5.1, Codex 0.167.0 and Claude Code 2.1.346.
+
+| Item | Now |
+|---|---|
+| OpenCode permission modes | OpenCode 2 ignores `OPENCODE_PERMISSION`. The chat's permission now rides `OPENCODE_CONFIG_CONTENT` as a `permission` object, which OpenCode reads and turns into its ordered rule list (later rule wins, so the rules keep the order they were written in). The same variable carries the chat's MCP servers; one function builds it. `OPENCODE_PERMISSION` is still set for OpenCode before 2. A live turn under Manual raised `permission.asked` before an edit and honoured `reject`. |
+| OpenCode context reading | `session.usage.updated` carries the session's running total, not a context reading, and is no longer read as one. The step's own tokens (`session.step.ended`) are. |
+| Codex and the user's own MCP servers | Codex skips the ask for an MCP tool whose server marks it read-only, whatever the tool does. In Manual and Plan the driver reads `config/read` and sets `mcp_servers.<id>.default_tools_approval_mode = "prompt"` on each server of the user's config that does not set one itself. Servers that come from Codex plugins or apps are not in that list and are not covered. |
+| Claude Code running cost | `total_cost_usd` on a result frame is the process's running total. The driver reports what it grew by. |
+| Claude Code and a message sent mid-turn | With `--replay-user-messages` the CLI echoes each message when it takes it up. A result that arrives while a written message has not been echoed is held: the turn ends with the run that answers that message. |
+| Stderr during start | Every driver now offers stderr lines to its event queue without waiting, so an App that logs heavily before its first answer cannot stall its own start. |
+
 ---
 
 ## Status on 2026-11-13 (0.5.0 plus the working tree)

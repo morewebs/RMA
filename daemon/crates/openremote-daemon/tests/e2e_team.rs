@@ -41,6 +41,31 @@ async fn tool(daemon: &TestDaemon, chat: &str, name: &str, arguments: Value) -> 
     )
 }
 
+/// The same call from outside the chat's own turn: a person or a script at
+/// a terminal (`rma-cli team`).
+async fn tool_from_a_terminal(
+    daemon: &TestDaemon,
+    chat: &str,
+    name: &str,
+    arguments: Value,
+) -> (bool, String) {
+    let reply = call(
+        daemon,
+        "POST",
+        &format!("/sessions/{chat}/agents/call"),
+        Some(json!({"name": name, "arguments": arguments, "outside_turn": true})),
+    )
+    .await;
+    assert_eq!(reply.status, 200, "raw: {}", reply.raw);
+    (
+        reply.body["isError"].as_bool().unwrap_or(false),
+        reply.body["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+    )
+}
+
 /// The id a spawn answers with: the first line is its JSON.
 fn spawned(text: &str) -> String {
     let info: Value =
@@ -770,7 +795,8 @@ async fn compact_team_tools_support_idempotent_spawn_worktree_diff_clean_and_lif
     git(&["config", "user.email", "test@example.com"]);
     git(&["config", "user.name", "Test"]);
     std::fs::write(repo_dir.path().join("README.md"), "base\n").unwrap();
-    git(&["add", "README.md"]);
+    std::fs::write(repo_dir.path().join(".gitignore"), FIXTURE_IGNORES).unwrap();
+    git(&["add", "README.md", ".gitignore"]);
     git(&["commit", "-m", "initial"]);
 
     let created = call(
@@ -847,6 +873,31 @@ async fn compact_team_tools_support_idempotent_spawn_worktree_diff_clean_and_lif
     assert!(!err, "{diff_text}");
     assert!(diff_text.contains("feat/worker-one"), "{diff_text}");
     assert!(diff_text.contains("worker_file.txt"), "{diff_text}");
+    // A file git does not track yet counts in the stat, not only in the status.
+    assert!(diff_text.contains("worker_file.txt |"), "{diff_text}");
+    assert!(diff_text.contains("?? worker_file.txt"), "{diff_text}");
+
+    // The full diff shows what the new file says.
+    let (err, full_diff) = tool(
+        &daemon,
+        &lead,
+        "agents_query",
+        json!({"action": "diff", "agent": worker}),
+    )
+    .await;
+    assert!(!err, "{full_diff}");
+    assert!(full_diff.contains("+hello from worktree"), "{full_diff}");
+    // Looking did not stage it: the worktree's own index is as it was.
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&wt_path)
+        .args(["status", "--porcelain"])
+        .output()
+        .expect("git runs");
+    assert_eq!(
+        String::from_utf8_lossy(&status.stdout).trim(),
+        "?? worker_file.txt"
+    );
 
     let http_diff = call(
         &daemon,
@@ -869,6 +920,106 @@ async fn compact_team_tools_support_idempotent_spawn_worktree_diff_clean_and_lif
     assert!(!err, "{stop_text}");
     until_status(&daemon, &worker, &["stopped"]).await;
 
+    // The worker never committed its file: a clean would discard it, so it
+    // is refused, by the tool and by the console's route alike.
+    let (err, refused) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "clean", "agent": worker}),
+    )
+    .await;
+    assert!(err, "{refused}");
+    assert!(refused.contains("1 uncommitted change(s)"), "{refused}");
+    assert!(wt_path.join("worker_file.txt").is_file(), "{refused}");
+    let http_refused = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/team/clean/{worker}"),
+        None,
+    )
+    .await;
+    assert_eq!(http_refused.status, 409, "{}", http_refused.raw);
+    assert_eq!(http_refused.body["code"], "uncommitted_changes");
+    assert_eq!(http_refused.body["uncommitted"], 1);
+    assert!(wt_path.join("worker_file.txt").is_file());
+
+    // Forced, it goes, and says what it discarded.
+    let (err, clean_text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "clean", "agent": worker, "force": true}),
+    )
+    .await;
+    assert!(!err, "{clean_text}");
+    assert!(!wt_path.exists(), "worktree folder should be removed");
+    assert!(
+        clean_text.contains("1 uncommitted change(s) discarded"),
+        "{clean_text}"
+    );
+    assert!(
+        clean_text.contains("branch feat/worker-one preserved"),
+        "{clean_text}"
+    );
+
+    // A second clean finds nothing left to do, and the list says so too.
+    let (err, again) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "clean", "agent": worker}),
+    )
+    .await;
+    assert!(!err, "{again}");
+    assert!(again.contains("already removed"), "{again}");
+    let (err, list) = tool(&daemon, &lead, "agents_query", json!({"action": "list"})).await;
+    assert!(!err, "{list}");
+    assert!(
+        list.contains("[worktree removed, branch feat/worker-one]"),
+        "{list}"
+    );
+}
+
+#[tokio::test]
+async fn cleaning_an_idle_worker_stops_it_and_takes_its_worktree_whole() {
+    let daemon = start_daemon(&[]).await;
+    let repo = repository(&[("README.md", "base\n")]);
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "request_id": format!("t-idle-clean-{}", uuid::Uuid::new_v4()),
+            "harness": "claude",
+            "workspace": repo.path(),
+        })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let lead = created.body["id"].as_str().unwrap().to_string();
+    until_status(&daemon, &lead, &["idle"]).await;
+
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({
+            "action": "spawn",
+            "harness": "codex",
+            "workspace": "worktree",
+            "title": "Idle worker",
+            "brief": "nothing to change"
+        }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let info: Value = serde_json::from_str(&text).unwrap();
+    let worker = info["agent"].as_str().unwrap().to_string();
+    let wt_path = std::path::PathBuf::from(info["workspace"].as_str().unwrap());
+    // Its turn is over, and its App still runs in the worktree.
+    until_status(&daemon, &worker, &["idle"]).await;
+
     let (err, clean_text) = tool(
         &daemon,
         &lead,
@@ -877,7 +1028,30 @@ async fn compact_team_tools_support_idempotent_spawn_worktree_diff_clean_and_lif
     )
     .await;
     assert!(!err, "{clean_text}");
-    assert!(!wt_path.exists(), "worktree folder should be removed");
+    assert!(
+        clean_text.contains("the worker was stopped first"),
+        "{clean_text}"
+    );
+    assert!(
+        !wt_path.exists(),
+        "{wt_path:?} should be gone: {clean_text}"
+    );
+    assert_eq!(session(&daemon, &worker).await["status"], "stopped");
+    // Git no longer lists the worktree, and nothing half-deleted is left.
+    let listed = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo.path())
+        .args(["worktree", "list", "--porcelain"])
+        .output()
+        .expect("git runs");
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    assert_eq!(listed.matches("worktree ").count(), 1, "{listed}");
+    let leftovers: Vec<_> = std::fs::read_dir(wt_path.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
 }
 
 #[tokio::test]
@@ -926,4 +1100,260 @@ async fn agents_query_wait_all_collects_parallel_workers() {
         "{answer}"
     );
     assert!(answer.contains("2 report(s):"), "{answer}");
+}
+
+/// What the fixture agent leaves in the folder it runs in: not work a
+/// worker did, so a test repository ignores it. The scenario file is one a
+/// test may commit.
+const FIXTURE_IGNORES: &str = "fixture-*\n!fixture-scenario\n";
+
+/// A git repository in a temporary folder, with one commit of `files`.
+fn repository(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-b", "main"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "Test"]);
+    std::fs::write(dir.path().join(".gitignore"), FIXTURE_IGNORES).unwrap();
+    for (path, text) in files {
+        let file = dir.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    git(&["add", "-A"]);
+    git(&["commit", "-m", "initial"]);
+    dir
+}
+
+#[tokio::test]
+async fn a_worktree_worker_starts_where_its_lead_works_and_cleans_up_whole() {
+    let daemon = start_daemon(&[]).await;
+    let repo = repository(&[("README.md", "base\n"), ("packages/web/app.txt", "v1\n")]);
+    let lead_ws = repo.path().join("packages").join("web");
+    // The lead has changed a file it has not committed.
+    std::fs::write(lead_ws.join("app.txt"), "v2, not committed\n").unwrap();
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "request_id": format!("t-sub-lead-{}", uuid::Uuid::new_v4()),
+            "harness": "claude",
+            "workspace": lead_ws,
+        })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let lead = created.body["id"].as_str().unwrap().to_string();
+    until_status(&daemon, &lead, &["idle"]).await;
+
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({
+            "action": "spawn",
+            "harness": "codex",
+            "workspace": "worktree",
+            "start_id": "sub-1",
+            "title": "Subfolder worker",
+            "brief": "look at app.txt"
+        }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let info: Value = serde_json::from_str(&text).unwrap();
+    let worker = info["agent"].as_str().unwrap().to_string();
+
+    // It starts in the same subfolder of its own worktree, at the commit.
+    let start = std::path::PathBuf::from(info["workspace"].as_str().unwrap());
+    assert!(
+        start.ends_with(std::path::Path::new("packages").join("web")),
+        "{start:?}"
+    );
+    // (Git may check the file out with CRLF line ends on Windows.)
+    let checked_out = std::fs::read_to_string(start.join("app.txt")).unwrap();
+    assert_eq!(checked_out.trim_end(), "v1");
+    let w = session(&daemon, &worker).await;
+    assert_eq!(
+        std::path::PathBuf::from(w["workspace"].as_str().unwrap()),
+        start
+    );
+    // The lead hears that its uncommitted change is not in the worktree.
+    let note = info["note"].as_str().unwrap_or_default();
+    assert!(note.contains("uncommitted"), "{text}");
+
+    until_status(&daemon, &worker, &["idle"]).await;
+    let (err, stop_text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "stop", "agent": worker}),
+    )
+    .await;
+    assert!(!err, "{stop_text}");
+    until_status(&daemon, &worker, &["stopped"]).await;
+
+    // A retry of the same start says the worker it already started has stopped.
+    let (err, replay_text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({
+            "action": "spawn",
+            "harness": "codex",
+            "workspace": "worktree",
+            "start_id": "sub-1",
+            "brief": "look at app.txt"
+        }),
+    )
+    .await;
+    assert!(!err, "{replay_text}");
+    let replay: Value = serde_json::from_str(&replay_text).unwrap();
+    assert_eq!(replay["agent"], worker);
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["status"], "stopped", "{replay_text}");
+
+    // Cleaning removes the whole worktree, not only the folder it started in.
+    let (err, clean_text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "clean", "agent": worker}),
+    )
+    .await;
+    assert!(!err, "{clean_text}");
+    let root = start.parent().unwrap().parent().unwrap();
+    assert!(!root.exists(), "{root:?} should be gone: {clean_text}");
+}
+
+#[tokio::test]
+async fn a_wait_from_outside_the_leads_turn_waits_for_the_report() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    // The lead is idle: the wait comes from a script or a terminal.
+    let lead = chat(&daemon, "claude", &ws).await;
+    // The worker's turn runs until the test releases it.
+    std::fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "hold on", "title": "Held worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_status(&daemon, &worker, &["working"]).await;
+
+    let release = async {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    };
+    let ((err, answer), ()) = tokio::join!(
+        tool(
+            &daemon,
+            &lead,
+            "agents_query",
+            json!({"action": "wait", "timeout_s": 25})
+        ),
+        release
+    );
+    assert!(!err, "{answer}");
+    assert!(
+        answer.contains("Report from your worker \"Held worker\""),
+        "{answer}"
+    );
+    // The wait took the report: the idle lead was not woken for it.
+    let after = session(&daemon, &lead).await;
+    assert!(after["queue"].is_null(), "{after}");
+    assert_eq!(after["next_turn"].as_u64().unwrap_or(0), 0, "{after}");
+}
+
+#[tokio::test]
+async fn a_wait_from_a_terminal_outlasts_a_turn_of_the_leads_own() {
+    let daemon = start_daemon(&[]).await;
+    // Lead and worker each hold their turn until their own folder says to
+    // let go: the worker gets a worktree, so the test ends them apart.
+    let repo = repository(&[("fixture-scenario", "hold")]);
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "request_id": format!("t-terminal-wait-{}", uuid::Uuid::new_v4()),
+            "harness": "claude",
+            "workspace": repo.path(),
+        })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let lead = created.body["id"].as_str().unwrap().to_string();
+    until_status(&daemon, &lead, &["idle"]).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({
+            "action": "spawn",
+            "harness": "claude",
+            "workspace": "worktree",
+            "brief": "hold on",
+            "title": "Held worker"
+        }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let info: Value = serde_json::from_str(&text).unwrap();
+    let worker = info["agent"].as_str().unwrap().to_string();
+    let worker_ws = std::path::PathBuf::from(info["workspace"].as_str().unwrap());
+    until_status(&daemon, &worker, &["working"]).await;
+    // The lead is busy with a turn of its own (a report that reached it as a
+    // message starts one), and a script waits for the worker meanwhile.
+    let sent = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/prompts"),
+        Some(json!({"request_id": "t-terminal-wait-go", "text": "go"})),
+    )
+    .await;
+    assert_eq!(sent.status, 200, "raw: {}", sent.raw);
+    until_status(&daemon, &lead, &["working"]).await;
+
+    let the_rest = async {
+        // The lead's turn ends first, with the worker still at it.
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        std::fs::write(repo.path().join("fixture-release"), "").unwrap();
+        until_status(&daemon, &lead, &["idle"]).await;
+        assert_eq!(session(&daemon, &worker).await["status"], "working");
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        std::fs::write(worker_ws.join("fixture-release"), "").unwrap();
+    };
+    let ((err, answer), ()) = tokio::join!(
+        tool_from_a_terminal(
+            &daemon,
+            &lead,
+            "agents_query",
+            json!({"action": "wait", "timeout_s": 25})
+        ),
+        the_rest
+    );
+    assert!(!err, "{answer}");
+    assert!(
+        answer.contains("Report from your worker \"Held worker\""),
+        "{answer}"
+    );
 }

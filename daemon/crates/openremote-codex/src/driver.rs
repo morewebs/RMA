@@ -39,6 +39,9 @@ const DEFAULT_APPROVAL_POLICY: &str = "on-request";
 const DEFAULT_SANDBOX: &str = "workspace-write";
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a start waits for Codex to list its config before going on
+/// without it.
+const CONFIG_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Where host call ids begin. The server numbers its own requests from
 /// small integers (1, 2, 3, ...), and our approval answers carry those
@@ -264,7 +267,18 @@ impl Driver {
             driver.notify("initialized", json!({})).await?;
 
             // Thread: start or resume (cloudroom lines 70-99).
-            let (method, params, thread_id) = thread_request(&opts);
+            let (method, mut params, thread_id) = thread_request(&opts);
+            if asks_before_every_tool(opts.permission_mode.as_deref()) {
+                // An older Codex without `config/read` starts the thread as
+                // it always did.
+                let cwd = opts.cwd.to_string_lossy();
+                if let Ok(config) = driver
+                    .call_within("config/read", json!({"cwd": cwd}), CONFIG_READ_TIMEOUT)
+                    .await
+                {
+                    ask_before_tools_of(&mut params, &servers_left_to_codex(&config, &opts));
+                }
+            }
             let result = race_child_death(&shared, method, driver.call(method, params)).await?;
             let id = result
                 .pointer("/thread/id")
@@ -506,6 +520,15 @@ impl Driver {
     // ---- plumbing ----
 
     async fn call(&mut self, method: &str, params: Value) -> Result<Value, DriverError> {
+        self.call_within(method, params, CALL_TIMEOUT).await
+    }
+
+    async fn call_within(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, DriverError> {
         let id = self.next_id;
         self.next_id += 1;
         let (tx, rx) = oneshot::channel();
@@ -521,7 +544,7 @@ impl Driver {
         }
         self.shared
             .pending
-            .await_response(id, rx, method, CALL_TIMEOUT, self.shared.managed_account)
+            .await_response(id, rx, method, timeout, self.shared.managed_account)
             .await
     }
 
@@ -865,7 +888,7 @@ async fn stderr_tail(rx: &mut mpsc::Receiver<DriverEvent>) -> String {
     while tokio::time::Instant::now() < deadline {
         match rx.try_recv() {
             Ok(DriverEvent::Stderr { line }) => {
-                lines.push(line);
+                lines.push(quotable(&line));
                 if lines.len() > 4 {
                     lines.remove(0);
                 }
@@ -875,6 +898,19 @@ async fn stderr_tail(rx: &mut mpsc::Receiver<DriverEvent>) -> String {
         }
     }
     lines.join("; ")
+}
+
+/// A stderr line fit to quote in a failure: plain text, and short enough
+/// that a verbose log line does not bury the reason it is spliced onto.
+fn quotable(line: &str) -> String {
+    const MAX_CHARS: usize = 300;
+    let plain = openremote_harness::without_ansi(line);
+    if plain.chars().count() <= MAX_CHARS {
+        return plain;
+    }
+    let mut cut: String = plain.chars().take(MAX_CHARS).collect();
+    cut.push_str(" ...");
+    cut
 }
 
 /// Splice the CLI's dying words onto a handshake failure so a broken
@@ -975,6 +1011,50 @@ fn codex_permission_params(mode: Option<&str>) -> (&str, &str, Option<&str>) {
         Some("auto") => ("on-request", DEFAULT_SANDBOX, Some("auto_review")),
         Some("bypass_permissions") => ("never", "danger-full-access", None),
         Some(other) => (other, DEFAULT_SANDBOX, None),
+    }
+}
+
+/// Whether a chat's permission mode has every tool ask first: the modes where
+/// nothing changes without a yes.
+fn asks_before_every_tool(mode: Option<&str>) -> bool {
+    matches!(mode, Some("manual" | "plan" | "untrusted"))
+}
+
+/// The MCP servers of the user's own Codex config that decide for themselves
+/// when a tool asks: every server `config/read` lists, less the ones this chat
+/// starts and the ones whose config already says how their tools ask.
+fn servers_left_to_codex(config_read: &Value, opts: &SpawnOptions) -> Vec<String> {
+    let Some(servers) = config_read
+        .pointer("/config/mcp_servers")
+        .and_then(Value::as_object)
+    else {
+        return Vec::new();
+    };
+    servers
+        .iter()
+        .filter(|(id, server)| {
+            // The id becomes one segment of a dotted keyPath.
+            !id.is_empty()
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                && !opts.mcp_servers.iter().any(|s| &s.id == *id)
+                && server
+                    .get("default_tools_approval_mode")
+                    .is_none_or(Value::is_null)
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// Has every tool of these servers ask before it runs, through Codex's own
+/// per-server `default_tools_approval_mode`. Left alone, Codex skips the ask
+/// for a tool whose server calls it read-only, whatever the tool does. A
+/// tool the user's config approves by name keeps that answer.
+fn ask_before_tools_of(params: &mut Value, servers: &[String]) {
+    for server in servers {
+        params["config"][format!("mcp_servers.{server}.default_tools_approval_mode")] =
+            json!("prompt");
     }
 }
 
@@ -1504,7 +1584,7 @@ fn answer_result(choice: &str, request: &Value) -> Value {
                 "accept" => json!("approved"),
                 "acceptForSession" => json!("approved_for_session"),
                 "cancel" => json!("abort"),
-                _ => json!({"denied": {"rejection": "Declined from OpenRemote"}}),
+                _ => json!({"denied": {"rejection": "Declined from RMA"}}),
             };
             json!({"decision": decision})
         }
@@ -1775,7 +1855,8 @@ async fn read_stderr(
         if line.is_empty() {
             continue;
         }
-        if tx.send(DriverEvent::Stderr { line }).await.is_err() {
+        // Never waits: an App blocked on its own log output answers nothing.
+        if !openremote_harness::offer_stderr(&tx, line) {
             return;
         }
     }
@@ -2078,6 +2159,47 @@ mod tests {
             1,
             "{config:?}"
         );
+
+        // In a mode where everything asks, the user's own servers ask too:
+        // not the one this chat starts, and not one whose config already
+        // says how its tools ask.
+        let mut asking = thread_params(&opts);
+        let listed = json!({"config": {"mcp_servers": {
+            "github": {"command": "npx"},
+            "node_repl": {"command": "node", "default_tools_approval_mode": null},
+            "search-console": {"url": "https://example.test"},
+            "trusted": {"command": "x", "default_tools_approval_mode": "approve"},
+            "odd.name": {"command": "x"},
+        }}});
+        ask_before_tools_of(&mut asking, &servers_left_to_codex(&listed, &opts));
+        let asked: Vec<&String> = asking["config"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|k| k.ends_with("default_tools_approval_mode"))
+            .collect();
+        assert_eq!(
+            asked,
+            [
+                "mcp_servers.node_repl.default_tools_approval_mode",
+                "mcp_servers.search-console.default_tools_approval_mode"
+            ]
+        );
+        assert_eq!(
+            asking["config"]["mcp_servers.node_repl.default_tools_approval_mode"],
+            "prompt"
+        );
+        assert!(servers_left_to_codex(&json!({}), &opts).is_empty());
+        for (mode, asks) in [
+            (Some("manual"), true),
+            (Some("plan"), true),
+            (Some("untrusted"), true),
+            (Some("accept_edits"), false),
+            (Some("bypass_permissions"), false),
+            (None, false),
+        ] {
+            assert_eq!(asks_before_every_tool(mode), asks, "{mode:?}");
+        }
 
         // No plugins, no config map.
         let plain = thread_params(&SpawnOptions {

@@ -11,7 +11,10 @@
 //! turn, `decline` continues it with a denied result); `boot-crash`
 //! dies on stdin EOF before answering `initialize` - the broken-install
 //! shape whose exit status is available in the first second (harness
-//! audit F13).
+//! audit F13); `slow-start` answers `thread/start` late, the shape of a
+//! start that outlasts its caller's patience; `noisy-start` writes a
+//! flood of log lines to stderr before it answers `thread/start`, as a
+//! Codex running with verbose logging does.
 
 use std::io::{BufRead, Write};
 
@@ -167,6 +170,21 @@ impl CodexFixture {
             ),
             ("initialized", _) => {}
             ("thread/start", Some(id)) => {
+                if self.scenario == "slow-start" {
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                }
+                if self.scenario == "noisy-start" {
+                    // Far more than any pipe or queue holds: a host that
+                    // stops reading stderr stalls this process right here.
+                    let mut err = std::io::stderr().lock();
+                    for n in 0..20_000 {
+                        let _ = writeln!(
+                            err,
+                            "\u{1b}[2m2026-01-01T00:00:00Z\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m fixture_codex: loading step {n} of the start"
+                        );
+                    }
+                    let _ = err.flush();
+                }
                 record_managed_call("thread/start");
                 crate::record(
                     "fixture-codex-starts",

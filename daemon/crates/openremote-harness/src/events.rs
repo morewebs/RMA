@@ -141,3 +141,117 @@ pub enum DriverEvent {
     /// prompt; it only fires when the session itself is done).
     StdoutClosed,
 }
+
+/// Hand one line of an App's stderr to the supervisor without ever waiting.
+///
+/// The queue a stderr line goes into is the bounded one that also carries
+/// the App's real events, and while a chat starts nothing reads it yet. A
+/// reader that waited for room there would stop reading the pipe; the App
+/// would then block on its own log output and never answer the start. So a
+/// line that finds no room is dropped, and log lines never take more than
+/// half the queue, which keeps the other half for the events a start
+/// depends on. Stderr is kept for diagnosis only, and only its last lines
+/// are ever quoted.
+///
+/// Returns `false` once the receiver is gone.
+pub fn offer_stderr(tx: &tokio::sync::mpsc::Sender<DriverEvent>, line: String) -> bool {
+    if tx.is_closed() {
+        return false;
+    }
+    if tx.capacity() <= tx.max_capacity() / 2 {
+        return true;
+    }
+    !matches!(
+        tx.try_send(DriverEvent::Stderr { line }),
+        Err(tokio::sync::mpsc::error::TrySendError::Closed(_))
+    )
+}
+
+/// A log line as plain text: terminal colour and cursor sequences removed,
+/// along with any other control character, so a line an App wrote for a
+/// terminal reads cleanly when it is quoted in an error.
+#[must_use]
+pub fn without_ansi(line: &str) -> String {
+    let mut plain = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            if c == '\t' || !c.is_control() {
+                plain.push(c);
+            }
+            continue;
+        }
+        match chars.peek() {
+            // CSI: parameters, then one final byte in `@`..=`~`.
+            Some('[') => {
+                chars.next();
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            // OSC: text up to BEL or the two-character string terminator.
+            Some(']') => {
+                chars.next();
+                while let Some(c) = chars.next() {
+                    if c == '\u{7}' {
+                        break;
+                    }
+                    if c == '\u{1b}' {
+                        chars.next_if_eq(&'\\');
+                        break;
+                    }
+                }
+            }
+            // Any other escape is the escape and one character.
+            Some(_) => {
+                chars.next();
+            }
+            None => {}
+        }
+    }
+    plain
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stderr_never_waits_and_leaves_room_for_real_events() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        // Nothing reads the queue, as while a chat starts. Every offer
+        // returns at once, however many lines there are.
+        for n in 0..1000 {
+            assert!(offer_stderr(&tx, format!("line {n}")));
+        }
+        // Half the queue is still free for the events a start depends on.
+        assert_eq!(tx.capacity(), 4);
+        tx.try_send(DriverEvent::StdoutClosed)
+            .expect("room for a real event");
+        let mut lines = 0;
+        while let Ok(event) = rx.try_recv() {
+            if matches!(event, DriverEvent::Stderr { .. }) {
+                lines += 1;
+            }
+        }
+        assert_eq!(lines, 4);
+        drop(rx);
+        assert!(!offer_stderr(&tx, "late".into()), "the receiver is gone");
+    }
+
+    #[test]
+    fn terminal_sequences_are_removed_from_a_log_line() {
+        assert_eq!(
+            without_ansi("\u{1b}[2m12:00\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m start"),
+            "12:00  INFO start"
+        );
+        assert_eq!(
+            without_ansi("\u{1b}]0;title\u{7}ready\u{1b}]8;;x\u{1b}\\."),
+            "ready."
+        );
+        assert_eq!(without_ansi("tab\there\r"), "tab\there");
+        assert_eq!(without_ansi("plain"), "plain");
+    }
+}

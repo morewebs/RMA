@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { decisionText } from './decision-text.js'
+import { readFileSync } from 'node:fs'
+import { decisionText, toolTitle } from './decision-text.js'
 
 const decision = (over = {}) => ({
   id: 'd1',
@@ -54,4 +55,27 @@ test('a decision with no words at all still says something true', () => {
   assert.equal(decisionText({ kind: 'approval', harness_request: {} }).text, 'It is waiting on an approval.')
   assert.equal(decisionText({ kind: 'question', harness_request: {} }).text, 'It is waiting for your answer.')
   assert.equal(decisionText({ harness_request: {} }).text, 'It is waiting.')
+})
+
+test("an approval named by Codex's own item type gets a plain title", () => {
+  assert.equal(toolTitle('commandExecution'), 'Command')
+  assert.equal(toolTitle('fileChange'), 'File change')
+  assert.equal(toolTitle('permissions'), 'Permissions')
+  // A tool keeps the name its App gave it, and no name stays no name.
+  assert.equal(toolTitle('Bash'), 'Bash')
+  assert.equal(toolTitle('mcp__github__create_issue'), 'mcp__github__create_issue')
+  assert.equal(toolTitle('toString'), 'toString')
+  assert.equal(toolTitle(null), null)
+  assert.equal(toolTitle(''), null)
+  // The exported transcript says the same word before the command.
+  const codex = decision({ tool_name: 'commandExecution', harness_request: { command: 'npm test' } })
+  assert.equal(decisionText(codex).text, 'Command: npm test')
+  assert.equal(decisionText({ kind: 'approval', tool_name: 'fileChange', harness_request: {} }).text, 'It wants to use File change.')
+})
+
+test('the approval card in a chat reads its title through the same words', () => {
+  const view = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
+  assert.match(view, /import \{ toolTitle \} from '\.\/decision-text\.js'/)
+  assert.match(view, /: toolTitle\(item\.toolName\) \?\? 'Decision'\}/)
+  assert.doesNotMatch(view, /: item\.toolName \?\? 'Decision'/)
 })

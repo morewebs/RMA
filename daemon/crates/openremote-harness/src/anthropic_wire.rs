@@ -24,6 +24,10 @@ pub enum Frame {
         content: Vec<Value>,
         model: Option<String>,
         parent_tool_use_id: Option<String>,
+        /// The slash command this frame answers, when the CLI wrote the
+        /// frame itself for a command it ran on the spot (`effort`,
+        /// `model`): its `local_command_run.command`.
+        local_command: Option<String>,
     },
     /// `user` frame carrying tool results (tool results come back as user
     /// messages on stdout).
@@ -221,6 +225,10 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
                 .and_then(|p| p.as_str())
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
+                .map(String::from),
+            local_command: raw
+                .pointer("/local_command_run/command")
+                .and_then(|c| c.as_str())
                 .map(String::from),
         }),
         "user" => {
@@ -556,6 +564,26 @@ mod tests {
             } => assert_eq!(parent_tool_use_id.as_deref(), Some("task-42")),
             other => panic!("unexpected {other:?}"),
         }
+        // The CLI's own answer to a slash command names the command; an
+        // error it words itself has the same placeholder model and no
+        // command.
+        let command_of = |line: &str| match parse_frame(line).unwrap() {
+            Frame::Assistant { local_command, .. } => local_command,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(
+            command_of(
+                r#"{"type":"assistant","parent_tool_use_id":null,"local_command_run":{"command":"effort","args":"low","form":"note_and_more"},"message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"Set effort level to low"}]}}"#
+            )
+            .as_deref(),
+            Some("effort")
+        );
+        assert_eq!(
+            command_of(
+                r#"{"type":"assistant","parent_tool_use_id":null,"message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"API Error: 529"}]}}"#
+            ),
+            None
+        );
         let user = r#"{"type":"user","parent_tool_use_id":"task-42","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"sub-1","is_error":false,"content":"ok"}]}}"#;
         match parse_frame(user).unwrap() {
             Frame::UserToolResults {

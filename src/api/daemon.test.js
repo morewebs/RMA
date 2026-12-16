@@ -741,3 +741,28 @@ test('updateHarness and checkAppUpdates use the expected endpoints, payloads, an
   assert.equal(calls[1][2], null)
   assert.equal(calls[1][3].timeoutMs, 60000)
 })
+
+// ---- a refusal the caller can act on ----
+
+test('a refusal carries the name and the details the daemon gave it', async () => {
+  const seen = []
+  const api = new DaemonApi('http://127.0.0.1:1', 'key')
+  api.fetch = async (url, init) => {
+    seen.push({ url, body: init.body })
+    return new Response(
+      JSON.stringify({ error: '"Add mul" has 2 uncommitted change(s)', code: 'uncommitted_changes', uncommitted: 2 }),
+      { status: 409 },
+    )
+  }
+  await assert.rejects(api.cleanWorkerWorktree('lead', 'worker'), (err) => {
+    assert.equal(err.status, 409)
+    assert.equal(err.code, 'uncommitted_changes')
+    assert.equal(err.body.uncommitted, 2)
+    return true
+  })
+  // A plain clean asks for nothing to be discarded; a forced one says so.
+  assert.equal(seen[0].body, '{}')
+  await assert.rejects(api.cleanWorkerWorktree('lead', 'worker', { force: true }))
+  assert.equal(seen[1].body, '{"force":true}')
+  assert.match(seen[1].url, /\/sessions\/lead\/team\/clean\/worker$/)
+})

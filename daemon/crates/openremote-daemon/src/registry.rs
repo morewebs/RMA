@@ -1290,6 +1290,25 @@ fn permission_modes(id: &str) -> &'static [PermissionWord] {
     }
 }
 
+/// Whether a built-in App's driver takes `word` as it is although the App's
+/// listed modes do not name it: the App's own spelling of a mode (Claude
+/// Code's `acceptEdits`, Codex's `on-request`), kept so chats and scripts
+/// that already use those words go on working, and OpenCode's permission
+/// config object.
+pub(crate) fn takes_native_permission(id: &str, word: &str) -> bool {
+    match id {
+        "claude" | "grok" => matches!(
+            word,
+            "default" | "acceptEdits" | "bypassPermissions" | "dontAsk"
+        ),
+        "codex" => matches!(word, "untrusted" | "on-failure" | "on-request" | "never"),
+        "opencode" => openremote_opencode::driver::takes_permission(word),
+        // Antigravity passes any other word to its own `--mode`.
+        "agy" => true,
+        _ => false,
+    }
+}
+
 fn parse_signed_in(text: &str) -> Option<bool> {
     let lower = text.to_ascii_lowercase();
     if let Some(value) = serde_json::from_str::<serde_json::Value>(text.trim())

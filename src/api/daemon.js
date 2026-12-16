@@ -342,6 +342,12 @@ export class DaemonApi {
       }
       const error = new Error(json?.error ?? `HTTP ${response.status}`)
       error.status = response.status
+      // A refusal the caller can act on names itself (`code`) and may carry
+      // what it found (a clean over uncommitted work says how much).
+      if (json && typeof json === 'object') {
+        error.body = json
+        if (typeof json.code === 'string') error.code = json.code
+      }
       throw error
     }
     // One route answers a document rather than JSON (the third-party
@@ -689,8 +695,14 @@ export class DaemonApi {
   }
 
   // Remove a finished worker's isolated git worktree directory (branch preserved).
-  cleanWorkerWorktree(leadId, workerId) {
-    return this.call('POST', `/sessions/${seg(leadId)}/team/clean/${seg(workerId)}`, {})
+  // An idle worker is stopped first. Work the worker never committed makes the
+  // daemon refuse with `code: 'uncommitted_changes'`; `force` discards it.
+  cleanWorkerWorktree(leadId, workerId, { force = false } = {}) {
+    return this.call(
+      'POST',
+      `/sessions/${seg(leadId)}/team/clean/${seg(workerId)}`,
+      force ? { force: true } : {},
+    )
   }
 
   // Interrupt the running turn - the harness cancels, the session stays

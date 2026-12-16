@@ -269,6 +269,79 @@ function replyPreviewIndex(timeline, turn) {
   return timeline.findLastIndex((item) => item.kind === 'stream' ? item.turn === turn : item.streamTurn === turn)
 }
 
+// The line a turn leaves at its end when it did not finish: an interrupt, or
+// a failure with its reason. It is a note with `turnEnd` set, so everything
+// that reads notes (the transcript, the export) shows it where it happened.
+// A turn that finished leaves nothing.
+
+// An outcome word that says no more than "failed" does.
+const PLAIN_OUTCOMES = new Set(['', 'failed', 'failure', 'fail', 'error', 'errored', 'interrupted', 'aborted', 'cancelled', 'canceled'])
+// The longest reason that still reads as part of one line.
+const TURN_REASON_MAX = 200
+// The daemon writes a turn's end, the status after it and the reason in one
+// batch, so the reason of a turn is at most this many events behind its end.
+// An error that arrives later belongs to something else.
+const TURN_REASON_WINDOW = 2
+
+/// The App's own outcome word as a reason ("error_max_turns" reads "error
+/// max turns"), or null when it adds nothing.
+function outcomeReason(outcome) {
+  const word = typeof outcome === 'string' ? outcome.trim() : ''
+  if (PLAIN_OUTCOMES.has(word.toLowerCase()) || word.length > TURN_REASON_MAX) return null
+  return word.replace(/_+/g, ' ')
+}
+
+/// A reason cut to its first line, for the turn's own line.
+function reasonLine(text) {
+  const line = String(text ?? '').trim().split('\n')[0].trim()
+  if (line.length <= TURN_REASON_MAX) return line || null
+  return `${line.slice(0, TURN_REASON_MAX - 1).trimEnd()}…`
+}
+
+/// An error short enough to be said whole in the turn's own line. A longer
+/// one, or one of several lines, is a log and keeps its own note.
+function wholeReason(text) {
+  const whole = String(text ?? '').trim()
+  return whole && !whole.includes('\n') && whole.length <= TURN_REASON_MAX ? whole : null
+}
+
+/// A reason in the console's own words: the daemon says "harness" where a
+/// person reads "App".
+function appWords(text) {
+  return text.replace(/\bharnesses\b/gi, 'Apps').replace(/\bharness\b/gi, 'App')
+}
+
+function turnEndNote(base, given, said) {
+  const word = base.turnEnd === 'interrupted' ? 'Interrupted' : 'Failed'
+  const reason = given ? appWords(given) : null
+  return {
+    ...base,
+    kind: 'message',
+    role: 'note',
+    // The whole line, for anything that reads a note's text, and its two
+    // parts, for the transcript to set apart.
+    text: reason ? `${word}: ${reason}` : word,
+    label: word,
+    reason,
+    // Whether the reason is the daemon's own words. The App's outcome word
+    // is only a stand-in until those arrive.
+    reasonSaid: Boolean(said),
+  }
+}
+
+/// The failed turn whose line still waits for its reason, when `event` is
+/// close enough behind its end to be that reason.
+function turnAwaitingReason(chat, event) {
+  const last = chat.timeline.at(-1)
+  if (last?.turnEnd !== 'failed' || last.reasonSaid) return null
+  if (event.seq == null || last.endSeq == null || event.seq - last.endSeq > TURN_REASON_WINDOW) return null
+  return last
+}
+
+function isDaemonErrorNote(item) {
+  return item?.kind === 'message' && item.role === 'note' && !item.turnEnd && String(item.id).startsWith('daemon-')
+}
+
 function refreshPendingDecision(chat) {
   chat.pendingDecisionId = chat.timeline.findLast((item) => item.kind === 'decision' && item.pending)?.id ?? null
 }
@@ -366,6 +439,12 @@ export function foldEvent(chat, event) {
       // turn is still working or waiting on an answer.
       if (payload.status === 'failed' || payload.status === 'stopped') {
         retireLiveItems(chat, null)
+      }
+      // A process that died ends its turn first and gives the reason here.
+      if (payload.status === 'failed' && payload.reason != null) {
+        const failed = turnAwaitingReason(chat, event)
+        const reason = failed ? reasonLine(payload.reason) : null
+        if (reason) chat.timeline[chat.timeline.length - 1] = turnEndNote(failed, reason, true)
       }
       break
     }
@@ -617,6 +696,14 @@ export function foldEvent(chat, event) {
       break
     }
     case 'daemon.error': {
+      // The error an App gave for the turn that just failed is that turn's
+      // reason: one line says both.
+      const failed = turnAwaitingReason(chat, event)
+      const reason = failed ? wholeReason(payload.message) : null
+      if (reason) {
+        chat.timeline[chat.timeline.length - 1] = turnEndNote(failed, reason, true)
+        break
+      }
       chat.timeline.push({
         kind: 'message',
         // `id` when the console wrote this itself (a refusal the stream could not
@@ -629,11 +716,25 @@ export function foldEvent(chat, event) {
     }
     case 'turn.started':
       break
-    case 'turn.completed':
+    case 'turn.completed': {
       // Stop showing a live reply even if the final message is late or
       // never comes. Keep any partial reply visible in the meantime.
       retireLiveItems(chat, payload.turn ?? null)
+      // A turn that was interrupted or failed says so where it ended, once.
+      const turnEnd = payload.coarse === 'interrupted' || payload.coarse === 'failed' ? payload.coarse : null
+      if (!turnEnd) break
+      if (payload.turn != null && chat.timeline.some((item) => item.turnEnd && item.turn === payload.turn)) break
+      const base = { id: `turn-end-${event.seq ?? chat.timeline.length}`, turn: payload.turn ?? null, turnEnd, endSeq: event.seq ?? null }
+      // An error that landed right before the end is why the turn failed.
+      const last = chat.timeline.at(-1)
+      const said = turnEnd === 'failed' && isDaemonErrorNote(last) ? wholeReason(last.text) : null
+      if (said) {
+        chat.timeline[chat.timeline.length - 1] = turnEndNote({ ...base, id: last.id }, said, true)
+        break
+      }
+      chat.timeline.push(turnEndNote(base, turnEnd === 'failed' ? outcomeReason(payload.outcome) : null, false))
       break
+    }
     default:
       break
   }

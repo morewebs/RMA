@@ -17,12 +17,16 @@ test('the opened work row shows each step through workStep', () => {
   assert.match(view, /import \{ [^}]*\bworkStep \} from '\.\/quiet-rail\.js'/)
   assert.match(cluster, /const step = workStep\(item\)/)
   assert.match(cluster, /title=\{step\.browser \|\| team \? item\.name : undefined\}/)
-  assert.match(cluster, /const words = team \? team\.label : stepLine\(item, running\)/)
+  // A call that waits for a decision, or was denied, is named for what it
+  // would do, and its state says which of the two it is.
+  assert.match(cluster, /const held = item\.approval === 'waiting' \|\| item\.approval === 'denied'/)
+  assert.match(cluster, /const words = team \? team\.label : held \? heldLine\(item\) : stepLine\(item, running\)/)
+  assert.match(cluster, /item\.approval === 'waiting' \? 'Waiting for your decision'\s*: item\.approval === 'denied' \? 'Denied'/)
 })
 
 test('a browser or team step shows its facts, and every step its Out through OutRow', () => {
   assert.match(cluster, /\{step\.browser && <BrowserFacts facts=\{step\.browser\} \/>\}/)
-  assert.match(cluster, /teamTool\(item\.name, item\.input, \{ sessions, chatId: chat\.id, result: item\.result \}\)/)
+  assert.match(cluster, /teamTool\(item\.name, item\.input, \{ ask: held, sessions, chatId: chat\.id, result: item\.result \}\)/)
   assert.match(cluster, /\{team && <TeamFacts facts=\{team\} \/>\}/)
   // Every step's Out is StepOut, which reads it through OutRow.
   assert.match(cluster, /\{step\.out && !files\.length && <StepOut step=\{step\} \/>\}/)

@@ -528,3 +528,53 @@ async fn fixture_agent_pids() -> Vec<String> {
             .collect()
     }
 }
+
+/// A chat stopped before its first message has no conversation to go back
+/// to: Claude Code names one only when a message arrives. Nothing was said,
+/// so resuming it starts a fresh one and the chat works.
+#[tokio::test]
+async fn a_chat_stopped_before_its_first_message_can_be_resumed() {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    let ws = workspace(Some("late-init"));
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({"request_id": "li-create", "harness": "claude", "workspace": ws.path()})),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let id = created.body["id"].as_str().expect("session id").to_string();
+    let stopped = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/stop"),
+        Some(json!({"request_id": "li-stop"})),
+    )
+    .await;
+    assert_eq!(stopped.status, 200, "raw: {}", stopped.raw);
+
+    let resumed = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/resume"),
+        Some(json!({"request_id": "li-resume"})),
+    )
+    .await;
+    assert_eq!(resumed.status, 200, "raw: {}", resumed.raw);
+    let prompt = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "li-prompt", "text": "hello"})),
+    )
+    .await;
+    assert!(prompt.status < 300, "raw: {}", prompt.raw);
+    until_count(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        "turn.completed",
+        1,
+    )
+    .await;
+}

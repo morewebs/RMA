@@ -156,16 +156,52 @@ export function stepLine(tool, live = false) {
   }
 }
 
+// What a step is called before it has run, for the kinds that name no target.
+const HELD = {
+  command: 'A command', read: 'A file', edit: 'A file change', write: 'A file change', search: 'A code search',
+  list: 'A file listing', fetch: 'A page', web: 'A web search', plan: 'The plan', agent: 'An agent', skill: 'A skill',
+  team: 'Agents',
+}
+
+/// One step's line while it has not run: it waits for a decision, or the
+/// decision refused it. It is named for what it would do (the agent's own
+/// description as written, the command, the file), never as something done.
+export function heldLine(tool) {
+  const own = description(tool)
+  if (own) return own
+  const step = stepKind(tool)
+  if (step.kind === 'mcp') return `${step.server}${step.target ? `: ${step.target.replace(/_/g, ' ')}` : ''}`
+  return step.target ?? HELD[step.kind] ?? stepLine(tool)
+}
+
+const isHeld = (tool) => tool.approval === 'waiting' || tool.approval === 'denied'
+
+// "a command", "2 file changes", or "2 steps" for calls of different kinds.
+function heldCount(tools) {
+  const words = new Set(tools.map((tool) => {
+    const { kind } = stepKind(tool)
+    return kind === 'command' ? 'command' : kind === 'edit' || kind === 'write' ? 'file change' : 'step'
+  }))
+  const word = words.size === 1 ? [...words][0] : 'step'
+  return tools.length === 1 ? `a ${word}` : `${tools.length} ${word}s`
+}
+
 const times = (n) => (n === 1 ? '' : ` ${n} times`)
 const files = (n) => (n <= 1 ? 'a file' : `${n} files`)
 
 /// One sentence for a finished group of steps: "Searched code, read
 /// health.py, ran 2 commands and 3 more actions, 1 failed". Steps of a
 /// kind share a phrase, in the order the kind first appeared.
+///
+/// A call that waits for the person's decision, or that the decision refused
+/// (`approval`), did nothing: it is left out of what was done and counted on
+/// its own, "1 waiting for your decision" or "1 denied", never as stopped or
+/// failed. A group of nothing else says just that: "A command was denied".
 export function groupSentence(tools) {
   const order = []
   const groups = new Map()
-  for (const tool of tools) {
+  const done = tools.filter((tool) => !isHeld(tool))
+  for (const tool of done) {
     const step = stepKind(tool)
     const key = step.kind === 'mcp' ? `mcp:${step.server}` : step.kind === 'other' ? `other:${step.target}` : step.kind
     if (!groups.has(key)) {
@@ -203,10 +239,21 @@ export function groupSentence(tools) {
     const rest = order.slice(3).reduce((sum, key) => sum + groups.get(key).count, 0)
     text += ` and ${rest} more ${rest === 1 ? 'action' : 'actions'}`
   }
-  const failed = tools.filter((tool) => tool.state === 'failed').length
-  const stopped = tools.filter((tool) => tool.result == null && tool.state !== 'failed').length
+  const failed = done.filter((tool) => tool.state === 'failed').length
+  const stopped = done.filter((tool) => tool.result == null && tool.state !== 'failed').length
   if (failed) text += `, ${failed} failed`
   if (stopped) text += `, ${stopped} stopped`
+  const denied = tools.filter((tool) => tool.approval === 'denied')
+  const waiting = tools.filter((tool) => tool.approval === 'waiting')
+  if (text) {
+    if (denied.length) text += `, ${denied.length} denied`
+    if (waiting.length) text += `, ${waiting.length} waiting for your decision`
+  } else if (denied.length) {
+    text = `${heldCount(denied)} ${denied.length === 1 ? 'was' : 'were'} denied`
+    if (waiting.length) text += `, ${waiting.length} waiting for your decision`
+  } else if (waiting.length) {
+    text = `${heldCount(waiting)} ${waiting.length === 1 ? 'is' : 'are'} waiting for your decision`
+  }
   return text ? text[0].toUpperCase() + text.slice(1) : ''
 }
 
