@@ -78,16 +78,19 @@ pub fn run() {
     builder
         .setup(|app| {
             start_daemon(app.handle().clone(), app.path().app_data_dir()?);
+            #[cfg(target_os = "ios")]
+            ios::edge_to_edge(app.handle());
+            let handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
                 for url in event.urls() {
-                    sign_in_returned(url.to_string());
+                    sign_in_returned(&handle, url.to_string());
                 }
             });
             // The return address can also be what started the app: the OS
             // may have stopped it while the browser was in front.
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 for url in urls {
-                    sign_in_returned(url.to_string());
+                    sign_in_returned(app.handle(), url.to_string());
                 }
             }
             Ok(())
@@ -205,10 +208,16 @@ fn device_name() -> String {
 /// The browser came back to the app's scheme: hand the address to the
 /// daemon, which finishes the sign-in as its loopback callback would. The
 /// console's poll sees the result.
-fn sign_in_returned(url: String) {
+fn sign_in_returned(app: &tauri::AppHandle, url: String) {
     if !url.starts_with(APP_REDIRECT) {
         return;
     }
+    // On the iPhone the sign-in page is a Safari sheet over the console,
+    // and the way back into the app leaves it open: close it.
+    #[cfg(target_os = "ios")]
+    ios::close_sign_in_sheet(app);
+    #[cfg(not(target_os = "ios"))]
+    let _ = app;
     tauri::async_runtime::spawn(async move {
         // The address can arrive before the daemon is up (a cold start).
         for _ in 0..300 {
@@ -244,4 +253,63 @@ fn open_url(app: tauri::AppHandle, url: String, sign_in: Option<bool>) -> Result
     }
     let with = sign_in.unwrap_or(false).then_some("inAppBrowser");
     app.opener().open_url(url, with).map_err(|e| e.to_string())
+}
+
+/// What only the iPhone's shell does, on the console's WKWebView and its
+/// view controller (UIKit, on the main thread: `with_webview` runs there).
+#[cfg(target_os = "ios")]
+mod ios {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use tauri::Manager;
+
+    /// UIScrollViewContentInsetAdjustmentNever.
+    const INSET_ADJUSTMENT_NEVER: isize = 2;
+
+    /// The console runs edge to edge and keeps out of the status bar, the
+    /// home indicator and the keyboard itself (`viewport-fit=cover` and the
+    /// safe-area padding in src/base.css), as Android's shell pads its view
+    /// (MainActivity.kt). UIKit's own inset on the web view's scroll view
+    /// would move the page a second time.
+    pub fn edge_to_edge(app: &tauri::AppHandle) {
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        let _ = window.with_webview(|platform| {
+            let webview = platform.inner().cast::<AnyObject>();
+            if webview.is_null() {
+                return;
+            }
+            // SAFETY: a live WKWebView, messaged on the main thread.
+            unsafe {
+                let scroll: *mut AnyObject = msg_send![webview, scrollView];
+                if !scroll.is_null() {
+                    let () = msg_send![scroll, setContentInsetAdjustmentBehavior: INSET_ADJUSTMENT_NEVER];
+                }
+            }
+        });
+    }
+
+    /// The opener plugin shows the sign-in page in an SFSafariViewController
+    /// presented over the console. Once the sign-in has come back through
+    /// the app's scheme, nothing is left for the sheet to do.
+    pub fn close_sign_in_sheet(app: &tauri::AppHandle) {
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        let _ = window.with_webview(|platform| {
+            let controller = platform.view_controller().cast::<AnyObject>();
+            if controller.is_null() {
+                return;
+            }
+            // SAFETY: a live UIViewController, messaged on the main thread.
+            unsafe {
+                let presented: *mut AnyObject = msg_send![controller, presentedViewController];
+                if !presented.is_null() {
+                    let done: Option<&block2::Block<dyn Fn()>> = None;
+                    let () = msg_send![controller, dismissViewControllerAnimated: true, completion: done];
+                }
+            }
+        });
+    }
 }

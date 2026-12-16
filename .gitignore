@@ -15,6 +15,8 @@ src-tauri/binaries/
 # the iPhone app's Xcode project: made per Mac and signing team by
 # scripts/apple/ios-prepare.sh, from tauri.ios.conf.json and src-tauri/apple/
 src-tauri/gen/apple/
+# scripts/apple/ios-sim-check.sh output
+ios-sim-check/
 # local knowledge: wayfinder map, research, session plans
 .tasks/
 .zcode/

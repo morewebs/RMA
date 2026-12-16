@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { isIOSAgent, isPhoneAgent, openExternal, webLink } from './platform.js'
+import { isIOSAgent, isPhoneAgent, openExternal, prepareIOSShell, webLink } from './platform.js'
 
 test('the phone apps are Android and the iPhone, and nothing else', () => {
   const android = 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36'
@@ -67,4 +67,25 @@ test('a blocked popup is reported, not assumed', async () => {
   } finally {
     delete globalThis.window
   }
+})
+
+test('the iPhone app runs edge to edge, once, and marks the page for its padding', () => {
+  const meta = { content: 'width=device-width, initial-scale=1.0' }
+  const doc = { querySelector: () => meta, documentElement: { dataset: {} } }
+  prepareIOSShell(doc)
+  prepareIOSShell(doc)
+  assert.equal(meta.content, 'width=device-width, initial-scale=1.0, viewport-fit=cover')
+  assert.equal(doc.documentElement.dataset.iosShell, '')
+})
+
+test('the padding the iPhone page gets is the safe area and the keyboard', async () => {
+  const { readFileSync } = await import('node:fs')
+  const css = readFileSync(new URL('./base.css', import.meta.url), 'utf8')
+  const rule = css.match(/html\[data-ios-shell\] body \{([^}]*)\}/)?.[1] ?? ''
+  for (const side of ['top', 'right', 'bottom', 'left']) {
+    assert.match(rule, new RegExp(`env\\(safe-area-inset-${side}\\)`))
+  }
+  assert.match(rule, /--vv-keyboard-offset/)
+  const main = readFileSync(new URL('./main.jsx', import.meta.url), 'utf8')
+  assert.match(main, /if \(isIOS\) \{\s*prepareIOSShell\(document\)\s*installVisualViewportKeyboardPin\(window, document\)/)
 })

@@ -3315,6 +3315,8 @@ dependencies = [
  "adblock",
  "android_system_properties",
  "base64 0.22.1",
+ "block2",
+ "objc2",
  "openremote-browser",
  "openremote-cloud",
  "openremote-daemon",

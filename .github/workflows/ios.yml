@@ -3,7 +3,13 @@ name: iOS
 # The iPhone app, on a macOS runner. Every run proves it builds: the Rust
 # shell for the iPhone and the simulator, the console bundle, and the Xcode
 # project scripts/apple/ios-prepare.sh makes, with its checks (icon without
-# alpha, privacy manifest in the resources, iPhone only).
+# alpha, privacy manifest in the resources, iPhone only). Then
+# scripts/apple/ios-sim-check.sh builds the whole app for the simulator,
+# checks its contents, starts it on an iPhone simulator and keeps a
+# screenshot (the ios-sim-check artifact).
+#
+# A manual run needs this file on the default branch (GitHub lists only
+# those workflows to run by hand); until then it runs on pushes to `apple`.
 #
 # A manual run with `upload` on also signs the App Store package and sends
 # it to TestFlight. It needs these secrets:
@@ -20,12 +26,15 @@ name: iOS
 
 on:
   push:
-    branches: [apple]
+    branches: [main, apple]
   pull_request:
     paths:
       - 'src-tauri/**'
+      - 'daemon/**'
       - 'scripts/apple/**'
       - 'src/platform.js'
+      - 'src/main.jsx'
+      - 'src/base.css'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
     inputs:
@@ -79,6 +88,14 @@ jobs:
         run: bash scripts/apple/ios-prepare.sh store
         env:
           APPLE_DEVELOPMENT_TEAM: ${{ github.event_name == 'workflow_dispatch' && inputs.upload && secrets.APPLE_DEVELOPMENT_TEAM || '' }}
+      - name: the app on an iPhone simulator
+        run: bash scripts/apple/ios-sim-check.sh "$RUNNER_TEMP/ios-sim-check"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: ios-sim-check
+          path: ${{ runner.temp }}/ios-sim-check
+          if-no-files-found: ignore
       - name: TestFlight
         if: github.event_name == 'workflow_dispatch' && inputs.upload
         run: |
