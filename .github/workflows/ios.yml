@@ -1,0 +1,97 @@
+name: iOS
+
+# The iPhone app, on a macOS runner. Every run proves it builds: the Rust
+# shell for the iPhone and the simulator, the console bundle, and the Xcode
+# project scripts/apple/ios-prepare.sh makes, with its checks (icon without
+# alpha, privacy manifest in the resources, iPhone only).
+#
+# A manual run with `upload` on also signs the App Store package and sends
+# it to TestFlight. It needs these secrets:
+#   APPLE_DEVELOPMENT_TEAM  the team that owns space.moreweb.openremote
+#   APPLE_API_ISSUER        an App Store Connect API key's issuer ID
+#   APPLE_API_KEY           the key's ID (Admin access: Xcode makes the App
+#                           Store profile with it)
+#   APPLE_API_KEY_P8        the text of its AuthKey_<ID>.p8
+# Each upload needs a higher build number than the last for that version:
+# the `build` input overrides bundle.iOS.bundleVersion for the run.
+#
+# Actions are pinned to the same commits as ci.yml and release.yml: bump the
+# pins in all three files together.
+
+on:
+  push:
+    branches: [apple]
+  pull_request:
+    paths:
+      - 'src-tauri/**'
+      - 'scripts/apple/**'
+      - 'src/platform.js'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Sign the App Store package and upload it to TestFlight
+        type: boolean
+        default: false
+      build:
+        description: Build number (CFBundleVersion); empty keeps tauri.ios.conf.json's
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: tools
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+      - name: the shell, for the iPhone and the simulator
+        working-directory: src-tauri
+        run: |
+          set -euo pipefail
+          cargo build --locked --lib --target aarch64-apple-ios
+          cargo build --locked --lib --target aarch64-apple-ios-sim
+      - name: the console
+        run: npm run build
+      - name: the Xcode project
+        run: bash scripts/apple/ios-prepare.sh store
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ github.event_name == 'workflow_dispatch' && inputs.upload && secrets.APPLE_DEVELOPMENT_TEAM || '' }}
+      - name: TestFlight
+        if: github.event_name == 'workflow_dispatch' && inputs.upload
+        run: |
+          set -euo pipefail
+          for name in APPLE_DEVELOPMENT_TEAM APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_P8; do
+            [ -n "${!name:-}" ] || { echo "::error::the $name secret is not set"; exit 1; }
+          done
+          printf '%s\n' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          bash scripts/apple/ios-testflight.sh
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          RMA_IOS_BUILD: ${{ inputs.build }}

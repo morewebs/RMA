@@ -38,7 +38,7 @@ import FloatingBar from './FloatingBar.jsx'
 import { ConsoleProvider, useConsole } from './state/console.jsx'
 import { defaultMachine, machinePickerItems, needsSignIn, sessionsForMode, signedIn } from './cloud.js'
 import CloudNotices from './CloudNotices.jsx'
-import { hasTauri, isMobile } from './platform.js'
+import { hasTauri, isIOS, isMobile } from './platform.js'
 import { PHONE_WEB_QUERY, PhoneLayoutContext } from './phone-layout.js'
 import MobileMachineScope, { MobileMachineBar, MobilePluginSettings } from './MobileMachineScope.jsx'
 import { connectionNotice } from './connection-notice.js'
@@ -353,8 +353,9 @@ function Shell() {
   const [browserOpen, setBrowserOpen] = useState(false)
   // The browser pane is the shell's: its pages are native views the shell
   // owns and every control calls it, so a browser tab has nothing to open.
-  // The affordances below are hidden rather than shown dead.
-  const canBrowse = hasTauri
+  // The affordances below are hidden rather than shown dead. The iPhone
+  // app's shell has no built-in browser yet, so there too.
+  const canBrowse = hasTauri && !isIOS
   const toggleBrowser = () => {
     if (!canBrowse) return
     setBrowserOpen((v) => !v)

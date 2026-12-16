@@ -1,8 +1,13 @@
-//! The Android app. There are no sidecars on Android, so the daemon runs in
-//! this process: the same API on loopback for the console, no harnesses (a
+//! The phone apps, Android and iOS. Neither has sidecars, so the daemon runs
+//! in this process: the same API on loopback for the console, no harnesses (a
 //! phone drives the user's machines and runs nothing itself), and data in
 //! the app's own private directory. Cloud signs in through the app's own
 //! scheme, which the OS hands back here.
+//!
+//! What only Android has: the built-in browser (a Kotlin plugin), the
+//! nightly updater, and the system properties that name the phone. The
+//! iPhone app is the same daemon and sign-in without those; its updates come
+//! from the App Store.
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -20,19 +25,21 @@ use crate::{DaemonFailure, DaemonFailureKind, DaemonInfo, DaemonState};
 static DAEMON: OnceLock<Arc<App>> = OnceLock::new();
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
-        // The built-in browser: native pages over the console, the same
-        // browser_* commands and browser:* events as the desktop.
-        .plugin(crate::mobile_browser::init())
-        .plugin(crate::mobile_updates::init())
         .manage(DaemonState {
             info: std::sync::Mutex::new(DaemonInfo {
                 mobile: true,
                 ..DaemonInfo::default()
             }),
-        })
+        });
+    // The built-in browser: native pages over the console, the same
+    // browser_* commands and browser:* events as the desktop.
+    #[cfg(target_os = "android")]
+    let builder = builder
+        .plugin(crate::mobile_browser::init())
+        .plugin(crate::mobile_updates::init())
         .invoke_handler(tauri::generate_handler![
             crate::daemon_info,
             open_url,
@@ -64,7 +71,11 @@ pub fn run() {
             crate::mobile_browser::browser_share_sheet,
             crate::mobile_browser::browser_download,
             crate::mobile_browser::browser_haptic,
-        ])
+        ]);
+    // The iPhone: the daemon and the sign-in, nothing else of the shell's.
+    #[cfg(target_os = "ios")]
+    let builder = builder.invoke_handler(tauri::generate_handler![crate::daemon_info, open_url]);
+    builder
         .setup(|app| {
             start_daemon(app.handle().clone(), app.path().app_data_dir()?);
             app.deep_link().on_open_url(move |event| {
@@ -110,6 +121,7 @@ fn start_daemon(app: tauri::AppHandle, data_dir: std::path::PathBuf) {
                     ..DaemonInfo::default()
                 };
                 // Agents can work in the phone's tabs through this daemon.
+                #[cfg(target_os = "android")]
                 crate::mobile_browser::attach_daemon(&app, &daemon.app);
                 let _ = DAEMON.set(daemon.app);
             }
@@ -139,7 +151,8 @@ fn cloud_config() -> CloudConfig {
         config.api_base = api.trim_end_matches('/').to_string();
     }
     config.auth_issuer = auth_issuer();
-    config.platform = "android".to_string();
+    // "android" or "ios": the Cloud registers a phone, never a machine.
+    config.platform = std::env::consts::OS.to_string();
     config.redirect_uri = Some(APP_REDIRECT.to_string());
     config.device_name = device_name();
     config
@@ -157,6 +170,7 @@ fn auth_issuer() -> String {
 
 /// The phone's own name for itself ("Google Pixel 8"): the hostname every
 /// Android device reports is "localhost".
+#[cfg(target_os = "android")]
 fn device_name() -> String {
     let props = android_system_properties::AndroidSystemProperties::new();
     let maker = props.get("ro.product.manufacturer").unwrap_or_default();
@@ -178,6 +192,14 @@ fn device_name() -> String {
     } else {
         name.chars().take(64).collect()
     }
+}
+
+/// The iPhone's name for itself. Since iOS 16 an app reads only the generic
+/// model name ("iPhone") without a special entitlement, and the hostname is
+/// no better, so the device list says what it is and the person can rename it.
+#[cfg(target_os = "ios")]
+fn device_name() -> String {
+    "iPhone".to_string()
 }
 
 /// The browser came back to the app's scheme: hand the address to the

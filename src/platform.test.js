@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { openExternal, webLink } from './platform.js'
+import { isIOSAgent, isPhoneAgent, openExternal, webLink } from './platform.js'
+
+test('the phone apps are Android and the iPhone, and nothing else', () => {
+  const android = 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36'
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148'
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)'
+  const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0'
+  assert.equal(isPhoneAgent(android), true)
+  assert.equal(isPhoneAgent(iphone), true)
+  assert.equal(isIOSAgent(iphone), true)
+  assert.equal(isIOSAgent(android), false)
+  // The Mac app's webview says Macintosh: it is the desktop console.
+  for (const desktop of [mac, windows, '', null, undefined]) {
+    assert.equal(isPhoneAgent(desktop), false, String(desktop))
+    assert.equal(isIOSAgent(desktop), false, String(desktop))
+  }
+})
 
 test('only a web address counts as a link', () => {
   assert.equal(webLink('https://github.com/owner/plugin'), 'https://github.com/owner/plugin')
