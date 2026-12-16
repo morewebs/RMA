@@ -17,21 +17,6 @@ export function isPhoneAgent(userAgent) {
 
 export const isIOS = typeof window !== 'undefined' && hasTauri && isIOSAgent(navigator.userAgent)
 
-/**
- * The iPhone app's web view runs edge to edge: `viewport-fit=cover` makes
- * WebKit report the notch, status bar and home indicator as
- * `env(safe-area-inset-*)`, and `data-ios-shell` pads the page by them
- * (src/base.css), as the Android shell pads its view. The shell turns off
- * UIKit's own inset (src-tauri/src/mobile.rs), so nothing moves twice.
- */
-export function prepareIOSShell(doc) {
-  const meta = doc.querySelector('meta[name="viewport"]')
-  if (meta && !/viewport-fit\s*=\s*cover/.test(meta.content)) {
-    meta.content = `${meta.content}, viewport-fit=cover`
-  }
-  doc.documentElement.dataset.iosShell = ''
-}
-
 export const isMobile =
   typeof window !== 'undefined' &&
   ((hasTauri && isPhoneAgent(navigator.userAgent)) ||

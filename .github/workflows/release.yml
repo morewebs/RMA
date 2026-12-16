@@ -1074,7 +1074,8 @@ jobs:
             grep -q x86_64 <<< "$info"
             grep -q arm64 <<< "$info"
           done
-          codesign -dv "$APP" 2>&1 | tee codesign.txt
+          # -dvv: the Authority lines (who signed) start at verbosity 2.
+          codesign -dvv "$APP" 2>&1 | tee codesign.txt
           if [ "${MAC_SIGNED:-0}" = 1 ]; then
             grep -q 'Authority=Developer ID Application' codesign.txt
             xcrun stapler validate "$APP"

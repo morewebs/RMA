@@ -7,7 +7,7 @@ RMA builds for Apple in two shapes:
 | What it is | The desktop app: local chats, the daemon as a sidecar, the built-in browser, the tray | A Cloud app, like Android: it drives your machines and runs no chats of its own |
 | Where it ships | A universal `.dmg` on GitHub Releases, updated in the app | The App Store (TestFlight first) |
 | Signing | Developer ID and notarization when the secrets exist, ad-hoc otherwise | The team that owns `space.moreweb.openremote` |
-| Built by | `release.yml` on a tag, or `scripts/apple/mac-build.sh` | `ios.yml`, or `scripts/apple/ios-*.sh` |
+| Built by | `release.yml` on a tag, or `scripts/apple/mac-build.sh` | `apple.yml`, or `scripts/apple/ios-*.sh` |
 
 The Mac app does not go to the Mac App Store: an App Store app must run in
 the App Sandbox, and the sandbox does not let the daemon start the coding
@@ -45,9 +45,18 @@ Mac that built it. With a Developer ID identity, and an App Store Connect API
 key in `APPLE_API_ISSUER`, `APPLE_API_KEY` and `APPLE_API_KEY_PATH`, the build
 is signed and notarized, and opens on any Mac.
 
-Things to try on a Mac build: start RMA from Finder (not a terminal, whose
-`PATH` a Finder launch does not get), and check that the installed coding
-Apps are found and a local chat runs.
+```sh
+scripts/apple/mac-check.sh              # build, start as Finder does, check, quit
+```
+
+`mac-check.sh` builds with `mac-build.sh`, starts the app through
+LaunchServices (as Finder does, without a terminal's `PATH`), checks that its
+daemon sidecar listens, keeps a screenshot in `mac-check/`, and checks that
+quitting leaves no daemon behind. The `apple.yml` workflow runs it, after
+`doctor.sh`, on every push to `main` and `apple`.
+
+Things to try by hand on a Mac build: start RMA from Finder, and check that
+the installed coding Apps are found and a local chat runs.
 
 ## The iPhone app
 
@@ -69,23 +78,32 @@ needs on top of `tauri ios init`:
 `src-tauri/Info.ios.plist` (the display name and the URI scheme) is merged by
 the Tauri CLI on every build.
 
-On the iPhone the console runs edge to edge (`viewport-fit=cover`) and pads
-itself by the safe area and the keyboard (`html[data-ios-shell]` in
-`src/base.css`), as the Android shell pads its view; the shell turns off
-UIKit's own scroll-view inset. Cloud sign-in opens in a Safari sheet, which
-the shell closes once the sign-in comes back through the app's scheme.
+As on Android, the shell keeps the web view clear of the status bar, the
+home indicator and the keyboard (`ios::fit_to_safe_area` in `mobile.rs`:
+the view follows the safe area and the keyboard's top), so the console sees
+no insets and lays out as it does on Android. Cloud sign-in opens in a
+Safari sheet, which the shell closes once the sign-in comes back through the
+app's scheme.
 
 ### Check it without a phone
 
 ```sh
-scripts/apple/ios-sim-check.sh
+scripts/apple/ios-sim-check.sh          # the store identity
+scripts/apple/ios-sim-check.sh dev      # the dev identity
 ```
 
-It builds the app for the simulator (unsigned: no Apple team needed),
-checks that it carries the privacy manifest, the URI scheme and iPhone-only
-device family, starts it on an iPhone simulator, waits for the in-app daemon
-and leaves a screenshot in `ios-sim-check/`. The `ios.yml` workflow runs it
-on every push to `main` and `apple` and keeps the screenshot as an artifact.
+It builds the app for the simulator (unsigned: no Apple team needed) and
+checks what is inside: the privacy manifest, the URI scheme, the light status
+bar, iPhone only, and no entitlement a free personal team cannot sign. Then
+it runs the app on an iPhone simulator: the in-app daemon comes up, the web
+view is fitted to the safe area, and the sign-in's return address
+(`space.moreweb.openremote:/cloud/callback`, with a made-up code the daemon
+refuses) reaches the running app and starts a stopped one. Screenshots and
+the app's log go to `ios-sim-check/<mode>/`. The `apple.yml` workflow runs
+both modes on every push to `main` and `apple`.
+
+Install one identity at a time on a phone: both claim the same URI scheme,
+and iOS hands the sign-in back to only one of them.
 
 ### Two identities
 
@@ -121,7 +139,7 @@ scripts/apple/ios-testflight.sh
 
 It builds the App Store package (`.ipa`) and, with `APPLE_API_KEY`,
 `APPLE_API_ISSUER` and `APPLE_API_KEY_PATH` set, uploads it. Without the key,
-drag the `.ipa` into Apple's Transporter app. The `ios.yml` workflow does the
+drag the `.ipa` into Apple's Transporter app. The `apple.yml` workflow does the
 same on a manual run with `upload` on (GitHub offers a manual run only for a
 workflow on the default branch).
 
@@ -143,7 +161,7 @@ number: `RMA_IOS_BUILD=<n>` for the script, or the workflow's `build` input.
 | `APPLE_API_ISSUER` | both | the App Store Connect API key's issuer ID |
 | `APPLE_API_KEY` | both | the key's ID |
 | `APPLE_API_KEY_P8` | both | the text of `AuthKey_<id>.p8` |
-| `APPLE_DEVELOPMENT_TEAM` | `ios.yml` | the 10-character team ID |
+| `APPLE_DEVELOPMENT_TEAM` | `apple.yml` | the 10-character team ID |
 
 The API key needs Admin access: with it Xcode makes the App Store
 provisioning profile on the runner. Without the certificate secrets the Mac

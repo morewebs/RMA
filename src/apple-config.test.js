@@ -56,3 +56,10 @@ test('the privacy manifest declares no tracking', () => {
   assert.match(manifest, /<key>NSPrivacyTracking<\/key>\s*<false\/>/)
   assert.match(manifest, /<key>NSPrivacyTrackingDomains<\/key>\s*<array\/>/)
 })
+
+test('the dark console gets light status bar text on every iPhone', () => {
+  const plist = read('../src-tauri/Info.ios.plist')
+  assert.match(plist, /<key>UIStatusBarStyle<\/key>\s*<string>UIStatusBarStyleLightContent<\/string>/)
+  assert.match(plist, /<key>UIViewControllerBasedStatusBarAppearance<\/key>\s*<false\/>/)
+  assert.match(read('./base.css'), /color-scheme: dark;/)
+})

@@ -10,8 +10,7 @@ import './privacy.css'
 import App from './App.jsx'
 import RootBoundary from './RootBoundary.jsx'
 import { restoreBootPrefs } from './settings.js'
-import { isIOS, openLinksOutside, prepareIOSShell } from './platform.js'
-import { installVisualViewportKeyboardPin } from './web/pwa.js'
+import { openLinksOutside } from './platform.js'
 import { startUpdateChecks } from './updates.js'
 import { isPopoutChatWindow } from './chat-windows.js'
 
@@ -20,12 +19,6 @@ import { isPopoutChatWindow } from './chat-windows.js'
 // restart.
 restoreBootPrefs(document, window.location)
 openLinksOutside(document)
-// The iPhone app: edge to edge, kept clear of the notch, the home indicator
-// and the keyboard (--vv-keyboard-offset).
-if (isIOS) {
-  prepareIOSShell(document)
-  installVisualViewportKeyboardPin(window, document)
-}
 // The once-a-day look for a newer signed release (desktop main window only;
 // pop-out conversation windows skip duplicate update timers).
 if (!isPopoutChatWindow()) startUpdateChecks()

@@ -72,7 +72,7 @@ dmg="$(find "$bundle/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)"
 
 say "checking the signature"
 codesign --verify --deep --strict "$app"
-codesign -dv "$app" 2>&1 | grep -E '^(Authority|Signature|TeamIdentifier)=' | head -n 3 | sed 's/^/    /'
+codesign -dvv "$app" 2>&1 | grep -E '^(Authority|Signature|TeamIdentifier)=' | head -n 5 | sed 's/^/    /'
 if [ "$signed" = 1 ]; then
   spctl --assess --type execute -vv "$app" 2>&1 | sed 's/^/    /' || warn "Gatekeeper does not accept this app yet (not notarized?)"
 fi

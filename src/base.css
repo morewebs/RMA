@@ -109,16 +109,6 @@ body {
   overscroll-behavior: none;
 }
 
-/* The iPhone app (prepareIOSShell in platform.js): the page runs under the
-   status bar and the home indicator, so the console keeps out of them and
-   out of the keyboard here, as the Android shell pads its view. Overlays
-   that cover the viewport pad themselves with the same insets. */
-html[data-ios-shell] body {
-  box-sizing: border-box;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right)
-    max(env(safe-area-inset-bottom), var(--vv-keyboard-offset, 0px)) env(safe-area-inset-left);
-}
-
 body {
   margin: 0;
   background: var(--bg-app);

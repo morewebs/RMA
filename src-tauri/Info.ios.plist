@@ -9,6 +9,12 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>RMA</string>
+	<!-- The console is dark only: light status bar text, whatever the
+	     phone's appearance. -->
+	<key>UIStatusBarStyle</key>
+	<string>UIStatusBarStyleLightContent</string>
+	<key>UIViewControllerBasedStatusBarAppearance</key>
+	<false/>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

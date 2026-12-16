@@ -20,7 +20,7 @@ Workspace build rule (Windows RAM disk for Rust): see `../../../AGENTS.md`.
 - `daemon/` - Rust workspace (`openremote-daemon`, `openremote-core`, `openremote-cloud`, `openremote-bots`, `openremote-acp`, `openremote-browser`, `openremote-webpeer`, driver crates, `fake-cloud`, `fixture-agent`). Independently versioned (`0.4.x`) from the desktop app (`0.6.x`).
 - `packages/sdk/` - JS/TS SDK for the daemon HTTP/SSE API.
 - `npm/` - `@morewebs/rma` and `moreweb` npm launchers fetching verified portable Windows releases.
-- `scripts/` - `sync-daemon.mjs` (only build script), `dev-app.mjs`, `check-tab-acl.mjs`, `smoke.mjs`, `ui-resilience-smoke.mjs`, `check-mcp-clients.mjs`; `scripts/apple/` (macOS only: `doctor.sh`, `mac-build.sh`, `ios-prepare.sh`, `ios-run.sh`, `ios-testflight.sh`).
+- `scripts/` - `sync-daemon.mjs` (only build script), `dev-app.mjs`, `check-tab-acl.mjs`, `smoke.mjs`, `ui-resilience-smoke.mjs`, `check-mcp-clients.mjs`; `scripts/apple/` (macOS only: `doctor.sh`, `mac-build.sh`, `mac-check.sh`, `ios-prepare.sh`, `ios-run.sh`, `ios-sim-check.sh`, `ios-testflight.sh`; CI: `.github/workflows/apple.yml`).
 - `Archive/` - measured-and-killed experiments and archived historical plans (`Archive/docs/`). Never delete from it.
 
 ## Commands

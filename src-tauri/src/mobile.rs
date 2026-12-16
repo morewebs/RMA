@@ -79,7 +79,7 @@ pub fn run() {
         .setup(|app| {
             start_daemon(app.handle().clone(), app.path().app_data_dir()?);
             #[cfg(target_os = "ios")]
-            ios::edge_to_edge(app.handle());
+            ios::fit_to_safe_area(app.handle());
             let handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
                 for url in event.urls() {
@@ -222,11 +222,17 @@ fn sign_in_returned(app: &tauri::AppHandle, url: String) {
         // The address can arrive before the daemon is up (a cold start).
         for _ in 0..300 {
             if let Some(daemon) = DAEMON.get() {
-                openremote_daemon::embedded::sign_in_returned(daemon, &url).await;
+                let accepted = openremote_daemon::embedded::sign_in_returned(daemon, &url).await;
+                // Never the address: it carries the sign-in code.
+                eprintln!(
+                    "openremote: the sign-in came back to the app ({})",
+                    if accepted { "accepted" } else { "refused" }
+                );
                 return;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        eprintln!("openremote: the sign-in came back, but the in-app daemon never started");
     });
 }
 
@@ -266,13 +272,15 @@ mod ios {
     /// UIScrollViewContentInsetAdjustmentNever.
     const INSET_ADJUSTMENT_NEVER: isize = 2;
 
-    /// The console runs edge to edge and keeps out of the status bar, the
-    /// home indicator and the keyboard itself (`viewport-fit=cover` and the
-    /// safe-area padding in src/base.css), as Android's shell pads its view
-    /// (MainActivity.kt). UIKit's own inset on the web view's scroll view
-    /// would move the page a second time.
-    pub fn edge_to_edge(app: &tauri::AppHandle) {
+    /// The web view keeps out of the status bar, the home indicator and the
+    /// keyboard, as Android's shell pads its view (MainActivity.kt): its top
+    /// and sides follow the safe area, its bottom the top of the keyboard
+    /// (which is the safe area's bottom while the keyboard is down). The
+    /// page sees no insets and lays out as it does on Android; the strip
+    /// around it is the window's background colour (tauri.conf.json).
+    pub fn fit_to_safe_area(app: &tauri::AppHandle) {
         let Some(window) = app.get_webview_window("main") else {
+            eprintln!("openremote: no main window to fit to the safe area");
             return;
         };
         let _ = window.with_webview(|platform| {
@@ -280,13 +288,33 @@ mod ios {
             if webview.is_null() {
                 return;
             }
-            // SAFETY: a live WKWebView, messaged on the main thread.
+            // SAFETY: a live WKWebView and the view wry added it to, messaged
+            // on the main thread (with_webview runs there).
             unsafe {
+                let parent: *mut AnyObject = msg_send![webview, superview];
+                if parent.is_null() {
+                    eprintln!("openremote: the web view has no parent view to fit to");
+                    return;
+                }
+                // UIKit's own inset would move the page a second time.
                 let scroll: *mut AnyObject = msg_send![webview, scrollView];
                 if !scroll.is_null() {
                     let () = msg_send![scroll, setContentInsetAdjustmentBehavior: INSET_ADJUSTMENT_NEVER];
                 }
+                // wry sizes the web view with autoresizing; constraints instead.
+                let () = msg_send![webview, setTranslatesAutoresizingMaskIntoConstraints: false];
+                let safe: *mut AnyObject = msg_send![parent, safeAreaLayoutGuide];
+                let keyboard: *mut AnyObject = msg_send![parent, keyboardLayoutGuide];
+                let pin = |edge: *mut AnyObject, to: *mut AnyObject| {
+                    let constraint: *mut AnyObject = msg_send![edge, constraintEqualToAnchor: to];
+                    let () = msg_send![constraint, setActive: true];
+                };
+                pin(msg_send![webview, topAnchor], msg_send![safe, topAnchor]);
+                pin(msg_send![webview, leadingAnchor], msg_send![safe, leadingAnchor]);
+                pin(msg_send![webview, trailingAnchor], msg_send![safe, trailingAnchor]);
+                pin(msg_send![webview, bottomAnchor], msg_send![keyboard, topAnchor]);
             }
+            eprintln!("openremote: the web view follows the safe area and the keyboard");
         });
     }
 
