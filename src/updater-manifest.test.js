@@ -95,7 +95,12 @@ test('publish writes latest.json in the same release, and there is no separate j
   const wf = read('../.github/workflows/release.yml')
   const jobs = [...wf.slice(wf.indexOf('\njobs:\n')).matchAll(/^ {2}([a-z-]+):\n/gm)].map((m) => m[1])
   assert.deepEqual(jobs, ['release', 'linux', 'android', 'macos', 'publish', 'publish-nightly'])
-  const publish = wf.slice(wf.indexOf('\n  publish:\n'), wf.indexOf('\n  publish-nightly:\n'))
+  // The publish job hands the release to scripts/publish-stable.sh, whose
+  // behaviour scripts/publish-stable.test.mjs runs against a GitHub stand-in.
+  const job = wf.slice(wf.indexOf('\n  publish:\n'), wf.indexOf('\n  publish-nightly:\n'))
+  assert.match(job, /run: bash scripts\/publish-stable\.sh\n/)
+  assert.doesNotMatch(job, /gh release (create|upload|edit)/, 'the job touches the release only through the script')
+  const publish = read('../scripts/publish-stable.sh')
   assert.match(publish, /node scripts\/updater-manifest\.mjs "\$TAG" "\$GITHUB_REPOSITORY" sigs > latest\.json/)
   assert.match(publish, /assets\+=\(latest\.json\)/)
   // Written before the release goes out, so latest.json is never a step behind.
@@ -112,14 +117,9 @@ test('publish writes latest.json in the same release, and there is no separate j
   for (const tag of ['nightly', 'v1.2.3-rc.1', 'v1.2.3-beta', 'v1.2', '1.2.3', 'v1.2.3.4']) {
     assert.ok(!stable.test(tag), `${tag} gets no latest.json`)
   }
-  // A stable re-run with no signatures, over a release that already has a
-  // latest.json, refuses instead of shipping installers that latest.json does
-  // not describe (and deletes nothing from a live release).
-  const refuse = publish.indexOf('already has latest.json')
-  assert.ok(refuse > 0, 'the stale latest.json case is named')
-  assert.match(publish.slice(refuse - 400, refuse + 200), /grep -qxF latest\.json <<< "\$existing"[\s\S]*exit 1/)
-  assert.ok(refuse < publish.indexOf('gh release create "$TAG"'), 'refused before anything is published')
-  assert.doesNotMatch(publish, /delete-asset/)
+  // A stable run with no signatures creates nothing (publish-stable.test.mjs),
+  // and nothing is ever deleted from a release.
+  assert.doesNotMatch(publish, /delete-asset|gh release delete/)
   // The signatures and the macOS archive are among the files publish ships.
   assert.match(publish, /-o -name '\*\.app\.tar\.gz' -o -name '\*\.sig'/)
 })

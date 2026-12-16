@@ -118,7 +118,15 @@ job enforces in its preflight:
 
 Only a tag with no pre-release suffix writes `latest.json`, because the stable
 app reads `releases/latest`, which a pre-release must not move. A pre-release tag
-still builds and carries its signatures.
+still builds and carries its signatures, and is published as a prerelease.
+
+A stable tag must carry every desktop platform's signed update. The publish job
+refuses one whose `latest.json` would lack `windows-x86_64`, `linux-x86_64`,
+`darwin-x86_64` or `darwin-aarch64` (or that has no signatures at all, as a build
+without the key would), because once published the release becomes
+`releases/latest` and the missing platform's installed apps would stop being
+offered updates. How the release is assembled and what it must carry:
+[release-channels.md](release-channels.md#a-stable-release-is-made-once-by-the-release-workflow).
 
 ## Nightly builds
 

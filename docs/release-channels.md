@@ -136,6 +136,32 @@ project never accepted, and move `releases/latest` and the site's download
 buttons for every user. Merge first, then tag the commit that is on the default
 branch.
 
+## A stable release is made once, by the release workflow
+
+Releases in this repository are immutable once published: GitHub takes no new
+file into a published release and replaces none. The publish job
+(`scripts/publish-stable.sh`) therefore assembles the release as a private
+draft, checks it with `scripts/release-check.mjs`, publishes it as the latest
+release, and then confirms that `releases/latest` resolves to it. The check
+wants, for every platform, each version-free installer under both its
+`OpenRemote-` and its `RMA-` name, the desktop update files with their
+signatures, and, for a `vX.Y.Z` tag, a `latest.json` entry for
+`windows-x86_64`, `linux-x86_64`, `darwin-x86_64` and `darwin-aarch64` that
+points at this release's own files. A gap fails the run while the release is
+still a draft, so nothing incomplete goes public.
+
+When a platform job fails, re-run it in the same run: the other platforms'
+artifacts are still there, and the publish job then builds the release from
+them. When the publish job fails after creating the draft, re-run it: it
+completes that draft rather than creating another.
+
+The workflow is the only way a release for a `v*` tag is made. A release
+published for the tag by any other means cannot be completed by any run, and
+the release job's preflight fails such a tag before it builds; the way on is
+the next version. A release published for the same version under another tag
+becomes `releases/latest` in its turn, and the download links, the site and
+the in-app updater all follow whatever that release carries.
+
 ## Nightly
 
 Built and published by `.github/workflows/ci.yml` on pushes to `main` (and

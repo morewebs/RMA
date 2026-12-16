@@ -306,10 +306,10 @@ test('desktop bundles use RMA branding while keeping upgrade continuity', () => 
   assert.match(hooks, /CreateShortcut "\$SMPROGRAMS\\\$\{PRODUCTNAME\}\.lnk"/)
   assert.match(hooks, /\$UpdateMode = 1/)
 
-  // Rebuild-skip checks match Tauri's rebranded versioned outputs while
-  // keeping legacy version-free updater asset names intact.
-  assert.match(release, /RMA_\$\{ver\}_x64_en-US\.msi/)
-  assert.match(release, /RMA_\$\{ver\}_x64-setup\.exe/)
-  assert.match(release, /RMA_\$\{TAG#v\}_universal\.dmg/)
+  // The rebuild-skip decision is the release check, which wants every
+  // version-free installer under both its legacy OpenRemote- name and its
+  // RMA- name (scripts/release-check.test.mjs), while the legacy updater
+  // asset names stay intact.
+  assert.match(release, /bash scripts\/publish-stable\.sh --preflight/)
   assert.match(release, /OpenRemote-Setup-x64\.exe/)
 })

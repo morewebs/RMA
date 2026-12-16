@@ -20,9 +20,11 @@ name: Release
 # the Android versionCode floor, the tag on the default branch) still runs
 # first, in the Windows job, before any toolchain is fetched.
 #
-# This workflow is the stable channel: a `v*` tag. Its release is the newest
-# release, so `releases/latest/download/<name>` follows it, and the desktop
-# app reads `latest.json` from there (the endpoint in tauri.conf.json). The
+# This workflow is the stable channel: a `v*` tag. Its release is published
+# as the latest release, so `releases/latest/download/<name>` follows it, and
+# the desktop app reads `latest.json` from there (the endpoint in
+# tauri.conf.json). The publish job fails if `releases/latest` resolves to
+# any other release once it has published. The
 # nightly channel is built and published by .github/workflows/ci.yml on main,
 # with its own identity, feed and dated prereleases. When a stable `vX.Y.Z`
 # tag ships while `nightly-feed` is still behind that stable version, this
@@ -35,9 +37,20 @@ name: Release
 # -amd64.deb, -universal.dmg, -universal.apk, -arm64.apk, -armv7.apk).
 # A channel URL therefore
 # never carries a version, and a version bump never edits a download link.
-# The publish job refuses to finish a release that is missing any of the
-# eight, so a platform that silently changed its artifact name fails the run
-# instead of shipping a page with a dead download link.
+# Each one also ships under its RMA- name (RMA-universal.dmg), the public
+# download link. The publish job refuses to finish a release that is missing
+# any of them under either name, any update file or signature, or, for a
+# stable tag, a latest.json entry for any desktop platform
+# (scripts/release-check.mjs). A platform that silently changed its artifact
+# name therefore fails the run instead of shipping a dead download link or a
+# feed that strands one platform's installed apps on the old version.
+#
+# Releases in this repository are immutable once published: GitHub takes no
+# new file into one. So the publish job assembles a draft, checks it, and
+# only then publishes it; and a tag that already has a published release is
+# settled by the first job's preflight, before any build: complete, and
+# nothing is rebuilt; incomplete, and the run fails, because no run can
+# complete it. A release for a v* tag is only ever made by this workflow.
 #
 # In-app updates: with the updater signing key in the repository's secrets
 # (TAURI_SIGNING_PRIVATE_KEY and its password; docs/releasing-updates.md),
@@ -48,9 +61,10 @@ name: Release
 # publish job writes latest.json from them for a stable tag and ships it in
 # the same release, so `releases/latest/download/latest.json` always
 # describes the release it sits in; there is no separate job. The key is
-# only ever read from the secrets; without it the builds are exactly as
-# before, nothing is signed, and no latest.json is written. The app verifies
-# every update against the public key in tauri.conf.json.
+# only ever read from the secrets; without it nothing is signed, and the
+# publish job refuses the tag rather than move `releases/latest` to a release
+# installed apps cannot update from. The app verifies every update against
+# the public key in tauri.conf.json.
 #
 # The Windows job also stages the portable pair the npm channel downloads
 # (OpenRemote-windows-x64.exe, openremote-daemon-windows-x64.exe, and the
@@ -95,6 +109,7 @@ jobs:
   release:
     runs-on: windows-latest
     outputs:
+      skip: ${{ steps.build.outputs.skip }}
       nightly_version: ${{ steps.nightly_plan.outputs.version }}
       nightly_stamp: ${{ steps.nightly_plan.outputs.stamp }}
       nightly_sha: ${{ steps.nightly_plan.outputs.sha }}
@@ -255,6 +270,19 @@ jobs:
           esac
         env:
           GH_TOKEN: ${{ github.token }}
+      # A published release here is immutable: no file can be added to it.
+      # So a tag that already has one is decided now, before any build, by
+      # the same script and check the publish job uses: complete, and every
+      # platform skips (skip=1, read by the other jobs through this job's
+      # outputs); incomplete, and the run fails here, because no run can
+      # complete it and the version has to move on. A draft, or no release,
+      # builds everything.
+      - name: a rebuild, or a re-run
+        id: build
+        if: github.event_name != 'workflow_dispatch'
+        run: bash scripts/publish-stable.sh --preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
       # Fixed at 1.99.1 rather than `stable` (every job here, and ci.yml,
       # does the same): a moving stable would let a re-pushed tag compile
       # with a different rustc than the build it replaces, and with it a
@@ -269,28 +297,6 @@ jobs:
             daemon
             src-tauri
             scripts/delta-tool
-      # Nothing is published before the publish job, so a tag that already
-      # has a release can only be one this version built earlier: every
-      # platform skips its build when the release already carries that
-      # platform's asset, and the publish job then finds it complete and
-      # does nothing. The gate matches the exact asset names this tag's
-      # version implies, not an asset count: any other mix runs the build,
-      # so a re-pushed tag never leaves a release missing the msi or the
-      # nsis.
-      - name: a rebuild, or a re-run
-        id: build
-        if: github.event_name != 'workflow_dispatch'
-        run: |
-          set -euo pipefail
-          ver="${TAG#v}"
-          assets="$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)"
-          if [ -n "$assets" ] \
-            && grep -qxF "RMA_${ver}_x64_en-US.msi" <<< "$assets" \
-            && grep -qxF "RMA_${ver}_x64-setup.exe" <<< "$assets"; then
-            echo "skip=1" >> "$GITHUB_OUTPUT"
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
       # When a stable vX.Y.Z tag ships and nightly-feed is behind it (for
       # example when CI has not yet published a nightly from this release),
       # plan one nightly version/stamp here so Windows, Linux and Android can
@@ -757,24 +763,13 @@ jobs:
           echo "NDK_HOME=$NDK" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "sdk.dir=$ANDROID_HOME" > src-tauri/gen/android/local.properties
-      # A re-pushed tag whose release already carries THIS version's APK
-      # skips the rebuild - the same gate the other jobs use. The gate
-      # matches the exact name this tag's version implies (the staging
-      # step below names the file the same way), not just any APK - a
-      # re-pushed tag must not keep a previous commit's build.
+      # A re-run over a tag whose release is already published and complete
+      # skips the rebuild; the release job's preflight decides that for
+      # every platform at once.
       - name: a rebuild, or a re-run
         id: build
-        if: github.event_name != 'workflow_dispatch'
-        run: |
-          set -euo pipefail
-          assets="$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)"
-          if grep -qxF "OpenRemote_${TAG#v}_universal.apk" <<< "$assets" \
-             && grep -qxF "OpenRemote_${TAG#v}_arm64.apk" <<< "$assets" \
-             && grep -qxF "OpenRemote_${TAG#v}_armv7.apk" <<< "$assets"; then
-            echo "skip=1" >> "$GITHUB_OUTPUT"
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
+        if: github.event_name != 'workflow_dispatch' && needs.release.outputs.skip == '1'
+        run: echo "skip=1" >> "$GITHUB_OUTPUT"
       - run: npm ci
         if: steps.build.outputs.skip != '1'
       # The daemon rides inside the Android .so as a Rust library
@@ -968,19 +963,13 @@ jobs:
           workspaces: |
             daemon
             src-tauri
-      # A re-pushed tag whose release already carries this version's dmg
-      # skips the rebuild - the same gate the other jobs use.
+      # A re-run over a tag whose release is already published and complete
+      # skips the rebuild; the release job's preflight decides that for
+      # every platform at once.
       - name: a rebuild, or a re-run
         id: build
-        if: github.event_name != 'workflow_dispatch'
-        run: |
-          set -euo pipefail
-          assets="$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)"
-          if grep -qxF "RMA_${TAG#v}_universal.dmg" <<< "$assets"; then
-            echo "skip=1" >> "$GITHUB_OUTPUT"
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
+        if: github.event_name != 'workflow_dispatch' && needs.release.outputs.skip == '1'
+        run: echo "skip=1" >> "$GITHUB_OUTPUT"
       - run: npm ci
         if: steps.build.outputs.skip != '1'
       - name: the universal daemon sidecar
@@ -1073,7 +1062,9 @@ jobs:
   # `releases/latest` does not move. A manual run never reaches it
   # (build-only). Re-running the failed platform in the same run finishes
   # the release, because the successful platforms' artifacts are still on
-  # that run.
+  # that run. scripts/publish-stable.sh assembles the release as a draft,
+  # checks every platform's files and the feed, then publishes it as the
+  # latest release and checks that `releases/latest` resolves to it.
   publish:
     needs: [release, linux, android, macos]
     if: github.event_name != 'workflow_dispatch'
@@ -1107,165 +1098,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - name: publish the release
-        run: |
-          set -euo pipefail
-          NAMES=(
-            OpenRemote-Setup-x64.exe
-            OpenRemote-Setup-x64.msi
-            OpenRemote-x86_64.AppImage
-            OpenRemote-amd64.deb
-            OpenRemote-universal.dmg
-            OpenRemote-universal.apk
-            OpenRemote-arm64.apk
-            OpenRemote-armv7.apk
-          )
-          # The branded download names are extra links to the exact same
-          # installers. Keep the legacy names for published URLs and feeds.
-          # Existing releases can be immutable; never add aliases to a rerun.
-          if ! gh release view "$TAG" > /dev/null 2>&1; then
-            for name in "${NAMES[@]}"; do
-              if [ -s "assets/$name" ]; then
-                ln "assets/$name" "assets/RMA-${name#OpenRemote-}"
-              fi
-            done
-          fi
-          assets=()
-          while IFS= read -r file; do
-            assets+=("$file")
-          done < <(find assets -maxdepth 1 -type f \
-            \( -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \
-               -o -name '*.dmg' -o -name '*.apk' -o -name 'openremote-daemon-linux-x86_64' \
-               -o -name 'openremote-daemon-macos-universal' \
-               -o -name 'rma-cli-*' -o -name 'rma-mcp-*' \
-               -o -name 'LICENSE' -o -name 'THIRD-PARTY_NOTICES.md' -o -name 'SHA256SUMS' \
-               -o -name 'SHA256SUMS-portable-windows-x64' -o -name 'SHA256SUMS-cli-*' \
-               -o -name '*.app.tar.gz' -o -name '*.sig' -o -name '*.update.zst' -o -name '*.patch.zst' \) | sort)
-          have=()
-          for file in "${assets[@]}"; do
-            have+=("$(basename "$file")")
-          done
-
-          # What a release for this tag already carries, if one exists: a tag
-          # release is only ever added to, so its names count toward the check
-          # even when this run built nothing.
-          existing=""
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            existing="$(gh release view "$TAG" --json assets --jq '.assets[].name' || true)"
-          fi
-
-          # A name that will be missing should stop the job while nothing is
-          # published, not after: the release page is the first thing a
-          # download link meets, so it may not go live incomplete.
-          missing=()
-          for name in "${NAMES[@]}"; do
-            if printf '%s\n' "${have[@]}" | grep -qxF "$name"; then
-              continue
-            fi
-            if [ -n "$existing" ] && grep -qxF "$name" <<< "$existing"; then
-              continue
-            fi
-            missing+=("$name")
-          done
-
-          # A re-pushed tag whose release is already complete: every platform
-          # skipped, so this run has no artifacts to add and the release is
-          # left exactly as it is. A release left short by an interrupted
-          # upload is the case this must not wave through: it fails here with
-          # the names it lacks, instead of exiting 0 over a dead download link.
-          if [ "${#assets[@]}" -eq 0 ] && [ -n "$existing" ]; then
-            if [ "${#missing[@]}" -gt 0 ]; then
-              echo "publish: ${TAG} already exists, no artifacts were built, and it is missing ${missing[*]}; nothing was published" >&2
-              exit 1
-            fi
-            echo "publish: ${TAG} already has a complete release; nothing to publish"
-            exit 0
-          fi
-          if [ "${#assets[@]}" -eq 0 ]; then
-            echo "publish: no artifacts were built in this run; refusing to publish an empty release" >&2
-            exit 1
-          fi
-          if [ "${#missing[@]}" -gt 0 ]; then
-            echo "publish: nothing was published; this run and ${TAG} together lack ${missing[*]}" >&2
-            exit 1
-          fi
-
-          # The npm channel's pair is deliberately outside NAMES: it is a
-          # second door to the app, and a gap there must not hold back the
-          # installers. It is named here so a release that ships without it
-          # says so in the run, which is the only place anyone would look.
-          for name in OpenRemote-windows-x64.exe openremote-daemon-windows-x64.exe \
-                      SHA256SUMS-portable-windows-x64; do
-            if printf '%s\n' "${have[@]}" | grep -qxF "$name"; then
-              continue
-            fi
-            if [ -n "$existing" ] && grep -qxF "$name" <<< "$existing"; then
-              continue
-            fi
-            echo "::warning::${TAG} has no ${name}, so the npm channel will not offer this release"
-          done
-
-          # The in-app updater's latest.json, for a stable version tag only
-          # (vX.Y.Z): the app reads `releases/latest`, which a pre-release
-          # must not steer. It is
-          # written from the signatures the platform jobs staged at the
-          # release root (with any a partial release of this tag already
-          # carries), for the installers this release really has, and it goes
-          # out in the same create or upload as they do. A release built
-          # without the signing key has no signatures and gets no latest.json.
-          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            mkdir -p sigs
-            for name in OpenRemote-Setup-x64.exe OpenRemote-x86_64.AppImage \
-                        OpenRemote-universal.app.tar.gz; do
-              if [ -f "assets/${name}.sig" ] && [ -f "assets/${name}" ]; then
-                cp "assets/${name}.sig" "sigs/${name}.sig"
-              elif [ -n "$existing" ] && grep -qxF "${name}.sig" <<< "$existing" \
-                   && grep -qxF "$name" <<< "$existing" \
-                   && ! printf '%s\n' "${have[@]}" | grep -qxF "$name"; then
-                gh release download "$TAG" --pattern "${name}.sig" --dir sigs
-              fi
-            done
-            # The update delta, when this run made one: the record that names
-            # its files, and their signatures beside the installer's. The feed
-            # takes the files' URLs from the release they are published in.
-            if [ -f assets/OpenRemote-Setup-x64.delta.json ]; then
-              cp assets/OpenRemote-Setup-x64.delta.json sigs/delta.json
-              for name in OpenRemote-Setup-x64.update.zst OpenRemote-Setup-x64.patch.zst; do
-                if [ -f "assets/${name}.sig" ]; then
-                  cp "assets/${name}.sig" "sigs/${name}.sig"
-                fi
-              done
-            fi
-            if compgen -G 'sigs/*.sig' > /dev/null; then
-              node scripts/updater-manifest.mjs "$TAG" "$GITHUB_REPOSITORY" sigs > latest.json
-              cat latest.json
-              assets+=(latest.json)
-            elif [ -n "$existing" ] && grep -qxF latest.json <<< "$existing"; then
-              # A re-run without the key over a release that was signed: its
-              # latest.json would describe installers this run is replacing.
-              # Refused rather than repaired: nothing is deleted from a live
-              # release by this job; re-run with the key in the secrets.
-              echo "publish: ${TAG} already has latest.json but this run has no update signatures; nothing was published" >&2
-              exit 1
-            else
-              echo "publish: no signed updates in ${TAG} (no signing key yet), so no latest.json"
-            fi
-          fi
-
-          if [ -n "$existing" ]; then
-            # A re-pushed tag with a partial release: the platforms whose
-            # asset was missing rebuilt, and their files join the release.
-            # The check above has already proved the union is complete.
-            if [ "${#assets[@]}" -gt 0 ]; then
-              gh release upload "$TAG" --clobber "${assets[@]}"
-            fi
-          else
-            # The first publish for this tag: every channel name was just
-            # found in this run, so the create cannot go live incomplete.
-            gh release create "$TAG" "${assets[@]}" \
-              --title "RMA ${TAG#v}" \
-              --notes-file "release-notes/${TAG}.md"
-          fi
-          echo "publish: ${TAG} is live"
+        run: bash scripts/publish-stable.sh
         env:
           GH_TOKEN: ${{ github.token }}
 
