@@ -69,6 +69,24 @@ needs on top of `tauri ios init`:
 `src-tauri/Info.ios.plist` (the display name and the URI scheme) is merged by
 the Tauri CLI on every build.
 
+On the iPhone the console runs edge to edge (`viewport-fit=cover`) and pads
+itself by the safe area and the keyboard (`html[data-ios-shell]` in
+`src/base.css`), as the Android shell pads its view; the shell turns off
+UIKit's own scroll-view inset. Cloud sign-in opens in a Safari sheet, which
+the shell closes once the sign-in comes back through the app's scheme.
+
+### Check it without a phone
+
+```sh
+scripts/apple/ios-sim-check.sh
+```
+
+It builds the app for the simulator (unsigned: no Apple team needed),
+checks that it carries the privacy manifest, the URI scheme and iPhone-only
+device family, starts it on an iPhone simulator, waits for the in-app daemon
+and leaves a screenshot in `ios-sim-check/`. The `ios.yml` workflow runs it
+on every push to `main` and `apple` and keeps the screenshot as an artifact.
+
 ### Two identities
 
 | Mode | Bundle id | For |
@@ -104,7 +122,8 @@ scripts/apple/ios-testflight.sh
 It builds the App Store package (`.ipa`) and, with `APPLE_API_KEY`,
 `APPLE_API_ISSUER` and `APPLE_API_KEY_PATH` set, uploads it. Without the key,
 drag the `.ipa` into Apple's Transporter app. The `ios.yml` workflow does the
-same on a manual run with `upload` on.
+same on a manual run with `upload` on (GitHub offers a manual run only for a
+workflow on the default branch).
 
 ## Build numbers
 

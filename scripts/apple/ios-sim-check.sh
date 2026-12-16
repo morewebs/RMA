@@ -52,26 +52,36 @@ xcrun simctl bootstatus "$udid" -b > /dev/null
 
 say "install and launch"
 xcrun simctl install "$udid" "$app"
-xcrun simctl launch --terminate-running-process \
-  --stdout="$out/stdout.txt" --stderr="$out/stderr.txt" "$udid" space.moreweb.openremote
+launched="$(xcrun simctl launch --terminate-running-process "$udid" space.moreweb.openremote)"
+pid="${launched##* }"
+note "pid $pid"
+# A simulator app is a process on this Mac: the in-app daemon is up once the
+# app listens on loopback (the console's API).
 up=0
 for _ in $(seq 1 60); do
-  if grep -q 'the in-app daemon is up' "$out/stderr.txt" "$out/stdout.txt" 2> /dev/null; then
+  if lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN 2> /dev/null | grep -q 127.0.0.1; then
     up=1
     break
   fi
   sleep 1
 done
-# Time for the console to draw, and for a late crash to happen.
-sleep 15
+lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN 2> /dev/null | sed 's/^/    /' || true
+sleep 5
+xcrun simctl io "$udid" screenshot "$out/iphone-5s.png" > /dev/null
+# Time for the console to settle, and for a late crash to happen.
+sleep 25
 xcrun simctl io "$udid" screenshot "$out/iphone.png" > /dev/null
 alive=0
-xcrun simctl spawn "$udid" launchctl list 2> /dev/null | grep -q 'space.moreweb.openremote' && alive=1
+kill -0 "$pid" 2> /dev/null && alive=1
+# The app's own lines (Rust's stderr and the web view's console go to the
+# unified log on iOS).
+xcrun simctl spawn "$udid" log show --last 3m --style compact \
+  --predicate 'process == "RMA"' > "$out/log.txt" 2> /dev/null || true
 xcrun simctl terminate "$udid" space.moreweb.openremote 2> /dev/null || true
 xcrun simctl shutdown "$udid" 2> /dev/null || true
 
-note "screenshot: $out/iphone.png"
-grep -h 'openremote:' "$out/stderr.txt" "$out/stdout.txt" 2> /dev/null | sed 's/^/    /' | head -n 20 || true
-[ "$up" = 1 ] || die "the in-app daemon did not say it is up (see $out/stderr.txt)"
-[ "$alive" = 1 ] || die "the app was not running 15 seconds after it started (a crash? see $out/stderr.txt)"
-say "the app runs on the simulator"
+note "screenshots: $out/iphone-5s.png, $out/iphone.png; log: $out/log.txt"
+grep -E 'openremote|error|panic' "$out/log.txt" 2> /dev/null | tail -n 25 | sed 's/^/    /' || true
+[ "$alive" = 1 ] || die "the app was not running 30 seconds after it started (a crash? see $out/log.txt)"
+[ "$up" = 1 ] || die "the in-app daemon never listened on loopback (see $out/log.txt)"
+say "the app runs on the simulator, and its daemon is up"
