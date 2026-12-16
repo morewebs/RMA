@@ -18,7 +18,7 @@ const mock = `
 sleep() { :; }
 gh() {
   echo "$*" >> calls
-  local state; state="$(cat mock/state)"
+  local state; state="$(<mock/state)"
   case "$1 $2" in
     'release view')
       if [[ $state == none ]]; then echo 'release not found' >&2; return 1; fi
@@ -30,7 +30,7 @@ gh() {
     'release upload')
       if [[ $state == published ]]; then echo 'HTTP 422: Cannot upload assets to an immutable release.' >&2; return 1; fi
       local file="\${@: -1}" name
-      name="$(basename "$file")"
+      name="\${file##*/}"
       cp "$file" "mock/files/$name"
       if [[ $name != "\${MOCK_DROP:-}" ]] && ! grep -qxF "$name" mock/names; then echo "$name" >> mock/names; fi
       return 0 ;;
@@ -44,7 +44,7 @@ gh() {
       if [[ -z \${MOCK_LATEST_STAYS:-} ]]; then echo "$3" > mock/latest; fi
       return 0 ;;
     'api repos/${repo}/releases/latest')
-      cat mock/latest; return 0 ;;
+      echo "$(<mock/latest)"; return 0 ;;
   esac
   echo "Unexpected gh command: $*" >&2
   return 1
@@ -58,7 +58,7 @@ const installers = [
 const updates = ['OpenRemote-Setup-x64.exe', 'OpenRemote-x86_64.AppImage', 'OpenRemote-universal.app.tar.gz']
 const mac = ['OpenRemote-universal.dmg', 'OpenRemote-universal.app.tar.gz', 'OpenRemote-universal.app.tar.gz.sig']
 
-function publish(t, { args = [], state = 'none', remote = null, without = [], drop = '', latestStays = false } = {}) {
+function publish(t, { args = [], tagName = tag, state = 'none', remote = null, without = [], drop = '', latestStays = false } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'publish-stable-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   mkdirSync(join(cwd, 'scripts'))
@@ -67,7 +67,7 @@ function publish(t, { args = [], state = 'none', remote = null, without = [], dr
   }
   writeFileSync(join(cwd, 'mock.bash'), mock)
   mkdirSync(join(cwd, 'release-notes'))
-  writeFileSync(join(cwd, 'release-notes', `${tag}.md`), '## RMA 0.6.18\n')
+  writeFileSync(join(cwd, 'release-notes', `${tagName}.md`), '## RMA 0.6.18\n')
   // This run's artifacts, as the publish job downloads them.
   mkdirSync(join(cwd, 'assets'))
   const built = [
@@ -89,9 +89,11 @@ function publish(t, { args = [], state = 'none', remote = null, without = [], dr
   writeFileSync(join(cwd, 'output'), '')
 
   const result = spawnSync(bash, ['scripts/publish-stable.sh', ...args], {
-    cwd, encoding: 'utf8', timeout: 20_000,
+    // Generous: npm test also runs in the Windows release job, where Git Bash
+    // starts each process slowly and test files run side by side.
+    cwd, encoding: 'utf8', timeout: 90_000,
     env: {
-      ...process.env, BASH_ENV: './mock.bash', TAG: tag, GITHUB_REPOSITORY: repo, GITHUB_OUTPUT: 'output',
+      ...process.env, BASH_ENV: './mock.bash', TAG: tagName, GITHUB_REPOSITORY: repo, GITHUB_OUTPUT: 'output',
       MOCK_DROP: drop, MOCK_LATEST_STAYS: latestStays ? '1' : '',
     },
   })
@@ -191,6 +193,15 @@ test('a draft that comes out of the upload incomplete stays a draft', { skip: !b
   assert.match(run.stderr, /macOS: RMA-universal\.dmg is missing/)
   assert.ok(!run.writes.some((c) => c.startsWith('release edit')), run.writes.join('\n'))
   assert.equal(run.state, 'draft')
+})
+
+test('a pre-release tag is published as a prerelease, with no feed and no claim on latest', { skip: !bash }, (t) => {
+  const pre = 'v0.6.18-rc.1'
+  const run = publish(t, { tagName: pre, latestStays: true })
+  assert.equal(run.status, 0, run.stderr)
+  assert.equal(run.writes.at(-1), `release edit ${pre} --draft=false --prerelease`)
+  assert.ok(!run.writes.some((c) => c.endsWith(' latest.json') || c.includes('--latest')), run.writes.join('\n'))
+  assert.ok(!run.calls.some((c) => c.startsWith(`api repos/${repo}/releases/latest`)), 'latest is left alone')
 })
 
 test('a published release that releases/latest does not resolve to fails the run', { skip: !bash }, (t) => {
