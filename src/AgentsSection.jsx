@@ -200,6 +200,11 @@ export default function AgentsSection() {
               wide: true,
             })}
             {toggleRow(
+              'auto_clean_worktrees',
+              'Remove unchanged worktrees',
+              'When a worker in its own worktree finishes with nothing changed, its checkout is removed.',
+            )}
+            {toggleRow(
               'stop_with_lead',
               'Stop workers with their lead',
               'Stopping a chat also stops its running workers.',
