@@ -937,8 +937,9 @@ export class DaemonApi {
   }
 
   // Stage every change in the chat's folder and commit it.
+  // The repository's commit hooks run too, so it may take minutes.
   chatGitCommit(id, message) {
-    return this.call('POST', `/sessions/${seg(id)}/git/commit`, { message }, { timeoutMs: 130_000 })
+    return this.call('POST', `/sessions/${seg(id)}/git/commit`, { message }, { timeoutMs: 610_000 })
   }
 
   // Push the chat's branch; the first push sets its upstream. Never forces.
@@ -957,8 +958,15 @@ export class DaemonApi {
   }
 
   // Move a worktree chat back to its folder and remove its clean worktree.
-  chatGitRemoveWorktree(id) {
-    return this.call('POST', `/sessions/${seg(id)}/git/worktree/remove`, {}, { timeoutMs: 130_000 })
+  // A worktree holding files git ignores is refused (code `ignored-files`,
+  // with the list) until `discardIgnored` says they may go with it.
+  chatGitRemoveWorktree(id, { discardIgnored = false } = {}) {
+    return this.call(
+      'POST',
+      `/sessions/${seg(id)}/git/worktree/remove`,
+      discardIgnored ? { discard_ignored: true } : {},
+      { timeoutMs: 130_000 },
+    )
   }
 
   // A process plugin's page asking its program (`ui/request`); the daemon

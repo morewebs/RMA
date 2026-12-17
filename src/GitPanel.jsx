@@ -34,6 +34,9 @@ export default function GitPanel({ chat, api }) {
   const [pr, setPr] = useState(null)
   const [busy, setBusy] = useState(null)
   const [note, setNote] = useState(null)
+  // Files git ignores that would go with the worktree, once the daemon has
+  // named them: removal waits for a second, explicit yes.
+  const [ignored, setIgnored] = useState(null)
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -64,6 +67,7 @@ export default function GitPanel({ chat, api }) {
     setDiffOpen(false)
     setPr(null)
     setNote(null)
+    setIgnored(null)
     setMessage(defaultCommitMessage(chat?.title))
     reload()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -128,12 +132,28 @@ export default function GitPanel({ chat, api }) {
         return { tone: 'ok', text: a.draft ? 'Draft pull request opened.' : 'Pull request opened.', url: a.url }
       },
     )
-  const removeWorktree = () =>
-    act(
-      'remove',
-      () => api.chatGitRemoveWorktree(chatId),
-      (a) => ({ tone: 'ok', text: a.note }),
-    )
+  const removeWorktree = async (discardIgnored = false) => {
+    setBusy('remove')
+    setNote(null)
+    try {
+      const answer = await api.chatGitRemoveWorktree(chatId, { discardIgnored })
+      if (!alive.current) return
+      setIgnored(null)
+      setNote({ tone: 'ok', text: answer.note })
+      setDiff(null)
+      setDiffOpen(false)
+      await reload()
+    } catch (err) {
+      if (!alive.current) return
+      if (err?.code === 'ignored-files' && Array.isArray(err.body?.ignored)) {
+        setIgnored({ list: err.body.ignored, total: err.body.ignored_total ?? err.body.ignored.length })
+      } else {
+        setNote({ tone: 'error', text: errorCopy(err) })
+      }
+    } finally {
+      if (alive.current) setBusy(null)
+    }
+  }
 
   if (!api) {
     return <p className="gp-empty">Git is read on the computer that runs this chat, which this device can't reach.</p>
@@ -250,7 +270,7 @@ export default function GitPanel({ chat, api }) {
                 <button
                   type="button"
                   className="chg-btn gp-remove"
-                  onClick={removeWorktree}
+                  onClick={() => removeWorktree(false)}
                   disabled={Boolean(busy) || status.busy || total > 0}
                   title={
                     total > 0
@@ -263,6 +283,31 @@ export default function GitPanel({ chat, api }) {
               )}
             </div>
           </div>
+
+          {ignored && (
+            <div className="gp-pr" role="alertdialog" aria-label="Files that go with the worktree">
+              <p className="gp-label">
+                Git ignores these, and they are deleted with the worktree:
+              </p>
+              <p className="chg-path pv gp-ignored">
+                {ignored.list.join(', ')}
+                {ignored.total > ignored.list.length ? ` and ${ignored.total - ignored.list.length} more` : ''}
+              </p>
+              <div className="gp-buttons">
+                <button type="button" className="chg-btn" onClick={() => setIgnored(null)} disabled={Boolean(busy)}>
+                  Keep the worktree
+                </button>
+                <button
+                  type="button"
+                  className="chg-btn chg-btn--primary"
+                  onClick={() => removeWorktree(true)}
+                  disabled={Boolean(busy)}
+                >
+                  {busy === 'remove' ? 'Removing…' : 'Remove with them'}
+                </button>
+              </div>
+            </div>
+          )}
 
           {pr && (
             <div className="gp-pr">

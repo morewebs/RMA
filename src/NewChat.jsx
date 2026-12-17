@@ -733,8 +733,10 @@ export default function NewChat({
   // Whether the chosen folder is in a git repository, read from git's own
   // files on the machine the chat runs on.
   useEffect(() => {
+    // Until this folder's answer arrives, the last folder's must not stand:
+    // a quick send would ask for a worktree of a folder that is not in git.
+    setInGit(false)
     if (!workspace || connection.state !== 'connected' || missingMachine || targetOffline) {
-      setInGit(false)
       return undefined
     }
     let cancelled = false

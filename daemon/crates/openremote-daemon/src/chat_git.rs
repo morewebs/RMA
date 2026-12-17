@@ -13,7 +13,7 @@
 //! recorded in `<data>/chat-worktrees.json` so `Session` itself never
 //! changes shape.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -40,6 +40,8 @@ pub const BRANCH_PREFIX: &str = "rma/chat-";
 
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
+/// A commit runs the repository's hooks, which can run a test suite.
+const COMMIT_TIMEOUT: Duration = Duration::from_secs(600);
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(180);
 /// Output kept from one git run.
 const MAX_OUTPUT: usize = 4 * 1024 * 1024;
@@ -82,11 +84,21 @@ fn records_path(data_dir: &Path) -> PathBuf {
     data_dir.join(RECORDS_FILE)
 }
 
-fn load_records(data_dir: &Path) -> BTreeMap<String, ChatWorktree> {
-    std::fs::read(records_path(data_dir))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+/// The records, or why they can't be read. A file that does not parse is an
+/// error, never an empty list: saving over it would forget every other chat's
+/// worktree.
+fn load_records(data_dir: &Path) -> Result<BTreeMap<String, ChatWorktree>, String> {
+    let path = records_path(data_dir);
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
+            format!(
+                "{} can't be read ({e}); it is left as it is",
+                path.display()
+            )
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(format!("could not read {}: {e}", path.display())),
+    }
 }
 
 fn save_records(data_dir: &Path, records: &BTreeMap<String, ChatWorktree>) -> Result<(), String> {
@@ -100,19 +112,19 @@ fn save_records(data_dir: &Path, records: &BTreeMap<String, ChatWorktree>) -> Re
 /// The worktree a chat started in, if RMA made one for it.
 pub fn record(data_dir: &Path, chat: &SessionId) -> Option<ChatWorktree> {
     let _guard = RECORDS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    load_records(data_dir).remove(&chat.to_string())
+    load_records(data_dir).ok()?.remove(&chat.to_string())
 }
 
 pub fn put_record(data_dir: &Path, chat: &SessionId, wt: ChatWorktree) -> Result<(), String> {
     let _guard = RECORDS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut records = load_records(data_dir);
+    let mut records = load_records(data_dir)?;
     records.insert(chat.to_string(), wt);
     save_records(data_dir, &records)
 }
 
 fn drop_record(data_dir: &Path, chat: &SessionId) -> Result<(), String> {
     let _guard = RECORDS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut records = load_records(data_dir);
+    let mut records = load_records(data_dir)?;
     if records.remove(&chat.to_string()).is_some() {
         save_records(data_dir, &records)?;
     }
@@ -162,25 +174,26 @@ async fn git(dir: &Path, args: &[&str], run: Run<'_>) -> Result<Output, String> 
     cmd.creation_flags(openremote_harness::creation_flags());
     let max_out = run.max_out.unwrap_or(MAX_OUTPUT);
     let deadline = run.timeout.unwrap_or(READ_TIMEOUT);
-    let work = async move {
-        let mut child = cmd.spawn().map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                "git is not installed on this machine".to_string()
-            } else {
-                format!("could not run git: {e}")
-            }
-        })?;
-        if let (Some(text), Some(mut stdin)) = (run.stdin, child.stdin.take()) {
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "git is not installed on this machine".to_string()
+        } else {
+            format!("could not run git: {e}")
+        }
+    })?;
+    let mut stdout = child.stdout.take().ok_or("git gave no output")?;
+    let mut stderr = child.stderr.take().ok_or("git gave no output")?;
+    let stdin = child.stdin.take();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let work = async {
+        if let (Some(text), Some(mut stdin)) = (run.stdin, stdin) {
             stdin
                 .write_all(text.as_bytes())
                 .await
                 .map_err(|e| format!("could not write to git: {e}"))?;
             drop(stdin);
         }
-        let mut stdout = child.stdout.take().ok_or("git gave no output")?;
-        let mut stderr = child.stderr.take().ok_or("git gave no output")?;
-        let mut out = Vec::new();
-        let mut err = Vec::new();
         let read_out = async {
             let mut limited = (&mut stdout).take(max_out as u64 + 1);
             limited.read_to_end(&mut out).await?;
@@ -197,15 +210,23 @@ async fn git(dir: &Path, args: &[&str], run: Run<'_>) -> Result<Output, String> 
         let (a, b) = tokio::join!(read_out, read_err);
         a.and(b)
             .map_err(|e| format!("could not read git's output: {e}"))?;
-        let status = child
+        child
             .wait()
             .await
-            .map_err(|e| format!("git did not finish: {e}"))?;
-        Ok::<_, String>((status, out, err))
+            .map_err(|e| format!("git did not finish: {e}"))
     };
-    let (status, mut out, err) = tokio::time::timeout(deadline, work)
-        .await
-        .map_err(|_| format!("git took longer than {} s", deadline.as_secs()))??;
+    let status = match tokio::time::timeout(deadline, work).await {
+        Ok(status) => status?,
+        Err(_) => {
+            // The whole tree: a hook git started (a test run, a signing
+            // prompt) would otherwise outlive it and keep its index.lock.
+            openremote_harness::kill_tree(&mut child).await;
+            return Err(format!(
+                "git took longer than {} s and was stopped",
+                deadline.as_secs()
+            ));
+        }
+    };
     if !status.success() {
         let stderr = String::from_utf8_lossy(&err);
         let stdout = String::from_utf8_lossy(&out);
@@ -234,12 +255,21 @@ async fn git_text(dir: &Path, args: &[&str]) -> Result<String, String> {
     git(dir, args, Run::default()).await.map(|o| o.stdout)
 }
 
-/// One mutating git operation per machine at a time: a commit and a push of
-/// one repository must not interleave, and two chats in worktrees of one
-/// repository share its object store.
-fn write_gate() -> &'static tokio::sync::Mutex<()> {
-    static GATE: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
-    GATE.get_or_init(|| tokio::sync::Mutex::new(()))
+/// One mutating git operation per repository at a time: a commit and a push
+/// must not interleave, and chats in worktrees of one repository share its
+/// object store and refs. Keyed by the repository's main worktree, so other
+/// repositories never wait.
+fn repo_gate(repo: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    type Gates = StdMutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>;
+    static GATES: std::sync::OnceLock<Gates> = std::sync::OnceLock::new();
+    let key = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+    GATES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(key)
+        .or_default()
+        .clone()
 }
 
 // ---- Branch names ----
@@ -303,7 +333,8 @@ pub async fn create_worktree(data_dir: &Path, folder: &Path) -> Result<Created, 
         .map_err(|e| format!("could not make {}: {e}", root.display()))?;
     let path = root.join(format!("c-{short}"));
     let path_text = path.to_string_lossy().into_owned();
-    let _gate = write_gate().lock().await;
+    let gate = repo_gate(&place.main);
+    let _gate = gate.lock().await;
     git(
         folder,
         &["worktree", "add", "-b", &branch, &path_text, &base_sha],
@@ -360,7 +391,8 @@ pub async fn create_worktree(data_dir: &Path, folder: &Path) -> Result<Created, 
 /// It is fresh and clean, so plain removal and `-d` both succeed; anything
 /// that has changed it since is left alone.
 pub async fn discard_worktree(wt: &ChatWorktree) {
-    let _gate = write_gate().lock().await;
+    let gate = repo_gate(&wt.repo);
+    let _gate = gate.lock().await;
     let path = wt.path.to_string_lossy().into_owned();
     if git(
         &wt.origin,
@@ -589,14 +621,36 @@ struct Commit {
     subject: String,
 }
 
-/// The commits this branch has that its target does not: its upstream's,
-/// else the commit its RMA worktree started from.
-async fn commits_ahead(top: &Path, upstream: Option<&str>, base: Option<&str>) -> Vec<Commit> {
-    let range = match (upstream, base) {
-        (Some(_), _) => "@{upstream}..HEAD".to_string(),
-        (None, Some(base)) => format!("{base}..HEAD"),
-        (None, None) => return Vec::new(),
+/// What a pull request from this branch would be measured against: the
+/// remote's default branch when git knows it, else the commit the chat's
+/// worktree started from, else the branch's upstream. Never "what is not
+/// pushed yet": right after a push that is nothing, and the pull request a
+/// reviewer wants next would look empty.
+async fn pr_base(top: &Path, remote: Option<&str>, worktree_base: Option<&str>) -> Option<String> {
+    if let Some(remote) = remote {
+        let head = format!("refs/remotes/{remote}/HEAD");
+        if let Ok(target) = git_text(top, &["symbolic-ref", "--quiet", &head]).await {
+            let target = target.trim();
+            if target.starts_with("refs/remotes/") {
+                return Some(target.to_string());
+            }
+        }
+    }
+    if let Some(base) = worktree_base {
+        return Some(base.to_string());
+    }
+    git_text(top, &["rev-parse", "--verify", "--quiet", "@{upstream}"])
+        .await
+        .ok()
+        .map(|_| "@{upstream}".to_string())
+}
+
+/// The commits this branch has that `base` does not, newest first.
+async fn commits_since(top: &Path, base: Option<&str>) -> Vec<Commit> {
+    let Some(base) = base else {
+        return Vec::new();
     };
+    let range = format!("{base}..HEAD");
     let limit = format!("-{MAX_COMMITS}");
     let Ok(log) = git_text(top, &["log", &limit, "--format=%h%x1f%s", &range, "--"]).await else {
         return Vec::new();
@@ -659,12 +713,13 @@ async fn status_value(app: &App, session: &Session) -> Result<Value, (StatusCode
             let (sha, subject) = line.trim_end().split_once('\u{1f}')?;
             Some(json!({"sha": sha, "subject": subject}))
         });
-    let ahead = commits_ahead(
+    let base = pr_base(
         &top,
-        status.upstream.as_deref(),
+        remote_name.as_deref(),
         worktree.map(|wt| wt.base_sha.as_str()),
     )
     .await;
+    let ahead = commits_since(&top, base.as_deref()).await;
     Ok(json!({
         "repository": true,
         "folder": folder,
@@ -680,6 +735,7 @@ async fn status_value(app: &App, session: &Session) -> Result<Value, (StatusCode
         "remote": remote,
         "last_commit": last,
         "commits": ahead,
+        "pr_base": base,
         "worktree": worktree.map(|wt| json!({
             "path": wt.path,
             "branch": wt.branch,
@@ -797,6 +853,19 @@ struct CommitBody {
     message: String,
 }
 
+/// The first chat other than `except` that has a turn running in a folder
+/// under `top`: a commit there would take its half-written files.
+fn busy_under(app: &App, top: &Path, except: Option<&SessionId>) -> Option<Session> {
+    app.supervisor.sessions().into_iter().find(|s| {
+        Some(&s.id) != except
+            && is_busy(s)
+            && s.workspace.as_ref().is_some_and(|w| w.starts_with(top))
+    })
+}
+
+const BUSY_HERE: &str =
+    "a turn is running in a chat in this repository - wait for it to finish, or stop it, first";
+
 /// `POST /sessions/{id}/git/commit` - stage every change and commit it.
 async fn post_commit(
     State(app): State<Arc<App>>,
@@ -828,7 +897,15 @@ async fn post_commit(
         );
     };
     let top = place.root;
-    let _gate = write_gate().lock().await;
+    if busy_under(&app, &top, None).is_some() {
+        return json_error(StatusCode::CONFLICT, BUSY_HERE);
+    }
+    let gate = repo_gate(&place.main);
+    let _gate = gate.lock().await;
+    // A turn can open while this waited behind another write.
+    if busy_under(&app, &top, None).is_some() {
+        return json_error(StatusCode::CONFLICT, BUSY_HERE);
+    }
     let write = Run {
         timeout: Some(WRITE_TIMEOUT),
         ..Run::default()
@@ -845,7 +922,7 @@ async fn post_commit(
         &["commit", "-F", "-"],
         Run {
             stdin: Some(message),
-            timeout: Some(WRITE_TIMEOUT),
+            timeout: Some(COMMIT_TIMEOUT),
             ..Run::default()
         },
     )
@@ -862,6 +939,22 @@ async fn post_commit(
 
 // ---- Push ----
 
+/// What a push names: the remote, and a refspec with no `+`. Its upstream's
+/// when the branch has one, else `refs/heads/<branch>` on the push remote
+/// with `-u`. Naming both keeps the user's push configuration (a matching
+/// push, a forcing refspec) out of it.
+pub fn push_refspec(branch: &str, upstream_ref: Option<&str>) -> Result<String, String> {
+    if branch.is_empty() || branch.contains(':') || branch.starts_with('-') {
+        return Err(format!("\"{branch}\" can't be pushed by name"));
+    }
+    let dst = match upstream_ref.map(str::trim).filter(|r| !r.is_empty()) {
+        Some(r) if r.starts_with("refs/heads/") && !r.contains(':') => r.to_string(),
+        Some(r) => return Err(format!("the upstream {r} is not a branch")),
+        None => format!("refs/heads/{branch}"),
+    };
+    Ok(format!("refs/heads/{branch}:{dst}"))
+}
+
 async fn push(top: &Path) -> Result<Value, (StatusCode, String)> {
     let branch = git_text(top, &["symbolic-ref", "--quiet", "--short", "HEAD"])
         .await
@@ -872,27 +965,42 @@ async fn push(top: &Path) -> Result<Value, (StatusCode, String)> {
                 "this folder is not on a branch (detached HEAD) - nothing to push".to_string(),
             )
         })?;
-    let branch = valid_branch(&branch).map_err(|e| (StatusCode::CONFLICT, e))?;
-    let remote = push_remote(top, &branch).await.ok_or((
-        StatusCode::CONFLICT,
-        "this repository has no remote to push to".to_string(),
-    ))?;
-    let has_upstream = git_text(
+    let upstream_remote = git_text(
         top,
-        &[
-            "rev-parse",
-            "--abbrev-ref",
-            "--symbolic-full-name",
-            "@{upstream}",
-        ],
+        &["config", "--get", &format!("branch.{branch}.remote")],
     )
     .await
-    .is_ok();
-    let args: Vec<&str> = if has_upstream {
-        vec!["push", "--porcelain"]
-    } else {
-        vec!["push", "--porcelain", "-u", &remote, &branch]
+    .ok()
+    .map(|r| r.trim().to_string())
+    .filter(|r| !r.is_empty() && r != ".");
+    let upstream_ref = git_text(top, &["config", "--get", &format!("branch.{branch}.merge")])
+        .await
+        .ok()
+        .map(|r| r.trim().to_string());
+    let (remote, set_upstream, dst) = match (upstream_remote, upstream_ref) {
+        (Some(remote), Some(merge)) => (remote, false, Some(merge)),
+        _ => (
+            push_remote(top, &branch).await.ok_or((
+                StatusCode::CONFLICT,
+                "this repository has no remote to push to".to_string(),
+            ))?,
+            true,
+            None,
+        ),
     };
+    if remote.starts_with('-') {
+        return Err((
+            StatusCode::CONFLICT,
+            format!("\"{remote}\" is not a remote name"),
+        ));
+    }
+    let refspec = push_refspec(&branch, dst.as_deref()).map_err(|e| (StatusCode::CONFLICT, e))?;
+    let mut args = vec!["push", "--porcelain"];
+    if set_upstream {
+        args.push("-u");
+    }
+    args.push(&remote);
+    args.push(&refspec);
     git(
         top,
         &args,
@@ -923,7 +1031,8 @@ async fn post_push(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) 
             "this chat's folder is not in a git repository",
         );
     };
-    let _gate = write_gate().lock().await;
+    let gate = repo_gate(&place.main);
+    let _gate = gate.lock().await;
     match push(&place.root).await {
         Ok(v) => Json(v).into_response(),
         Err((code, msg)) => json_error(code, &msg),
@@ -983,23 +1092,28 @@ async fn post_pr(
         );
     };
     let top = place.root;
-    let _gate = write_gate().lock().await;
-    let raw = git_text(
-        &top,
-        &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            "-z",
-        ],
-    )
-    .await
-    .unwrap_or_default();
-    let status = parse_porcelain_v2(&raw);
-    if status.upstream.is_none() || status.ahead > 0 {
-        if let Err((code, msg)) = push(&top).await {
-            return json_error(code, &msg);
+    {
+        // Only the push takes the repository's turn; gh talks to GitHub
+        // after it, without holding up other writes.
+        let gate = repo_gate(&place.main);
+        let _gate = gate.lock().await;
+        let raw = git_text(
+            &top,
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "-z",
+            ],
+        )
+        .await
+        .unwrap_or_default();
+        let status = parse_porcelain_v2(&raw);
+        if status.upstream.is_none() || status.ahead > 0 {
+            if let Err((code, msg)) = push(&top).await {
+                return json_error(code, &msg);
+            }
         }
     }
     match app
@@ -1038,12 +1152,138 @@ async fn post_pr(
 
 // ---- Removing a chat's worktree ----
 
+#[derive(Deserialize, Default)]
+struct RemoveBody {
+    /// Remove even though git ignores files in the worktree (a build folder,
+    /// a local `.env`): they go with it. The first answer lists them.
+    #[serde(default)]
+    discard_ignored: bool,
+}
+
+/// One path as git and Windows may each spell it: slashes one way, no
+/// verbatim prefix, no trailing slash, and case folded on Windows.
+fn path_key(raw: &str) -> String {
+    let mut s = raw.trim().replace('\\', "/");
+    if let Some(rest) = s.strip_prefix("//?/") {
+        s = rest.to_string();
+    }
+    while s.len() > 1 && s.ends_with('/') {
+        s.pop();
+    }
+    if cfg!(windows) {
+        s = s.to_lowercase();
+    }
+    s
+}
+
+/// Whether git still lists `path` as one of the repository's worktrees.
+async fn registered(repo: &Path, path: &Path) -> Result<bool, String> {
+    let list = git_text(repo, &["worktree", "list", "--porcelain"]).await?;
+    let want = path_key(&path.to_string_lossy());
+    let canon = std::fs::canonicalize(path)
+        .ok()
+        .map(|p| path_key(&p.to_string_lossy()));
+    Ok(list
+        .lines()
+        .filter_map(|l| l.strip_prefix("worktree "))
+        .any(|p| {
+            let got = path_key(p);
+            got == want || canon.as_deref() == Some(got.as_str())
+        }))
+}
+
+/// Why the worktree can't go yet without losing something, if anything.
+async fn removal_blocker(wt: &Path, discard_ignored: bool) -> Result<Option<Value>, String> {
+    let status = git_text(wt, &["--no-optional-locks", "status", "--porcelain"]).await?;
+    let changed = status.lines().filter(|l| !l.trim().is_empty()).count();
+    if changed > 0 {
+        return Ok(Some(json!({
+            "code": "uncommitted",
+            "error": format!("the worktree has {changed} uncommitted change(s) - commit them, or discard them, first"),
+        })));
+    }
+    let git_dir = PathBuf::from(
+        git_text(wt, &["rev-parse", "--absolute-git-dir"])
+            .await?
+            .trim(),
+    );
+    for (file, what) in [
+        ("rebase-merge", "a rebase"),
+        ("rebase-apply", "a rebase"),
+        ("MERGE_HEAD", "a merge"),
+        ("CHERRY_PICK_HEAD", "a cherry-pick"),
+        ("REVERT_HEAD", "a revert"),
+        ("BISECT_LOG", "a bisect"),
+    ] {
+        if git_dir.join(file).exists() {
+            return Ok(Some(json!({
+                "code": "in-progress",
+                "error": format!("{what} is in progress in the worktree - finish or abort it first"),
+            })));
+        }
+    }
+    if git_text(wt, &["symbolic-ref", "--quiet", "HEAD"])
+        .await
+        .is_err()
+    {
+        // Detached: its commits survive only if some ref holds them.
+        let holders = git_text(
+            wt,
+            &[
+                "for-each-ref",
+                "--count=1",
+                "--contains",
+                "HEAD",
+                "--format=%(refname)",
+            ],
+        )
+        .await
+        .unwrap_or_default();
+        if holders.trim().is_empty() {
+            return Ok(Some(json!({
+                "code": "detached",
+                "error": "the worktree is on a detached HEAD with commits no branch holds - put them on a branch first",
+            })));
+        }
+    }
+    if !discard_ignored {
+        let raw = git_text(
+            wt,
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain",
+                "--ignored",
+                "-z",
+            ],
+        )
+        .await?;
+        let ignored: Vec<&str> = raw
+            .split('\0')
+            .filter_map(|e| e.strip_prefix("!! "))
+            .collect();
+        if !ignored.is_empty() {
+            return Ok(Some(json!({
+                "code": "ignored-files",
+                "error": format!(
+                    "git ignores {} file(s) or folder(s) in the worktree, and they would go with it",
+                    ignored.len()
+                ),
+                "ignored": ignored.iter().take(20).collect::<Vec<_>>(),
+                "ignored_total": ignored.len(),
+            })));
+        }
+    }
+    Ok(None)
+}
+
 /// `POST /sessions/{id}/git/worktree/remove` - finish a worktree chat: move
-/// it back to the folder it came from, remove the worktree when it holds no
-/// uncommitted work, and delete its branch only when that branch is merged.
+/// it back to the folder it came from, remove the worktree when nothing in it
+/// would be lost, and delete its branch only when that branch is merged.
 async fn post_remove_worktree(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
+    Json(body): Json<RemoveBody>,
 ) -> Response {
     let session = match find_chat(&app, &id) {
         Ok(s) => s,
@@ -1055,18 +1295,29 @@ async fn post_remove_worktree(
     if is_busy(&session) {
         return json_error(StatusCode::CONFLICT, BUSY);
     }
-    if wt.path.is_dir() {
-        match git_text(&wt.path, &["--no-optional-locks", "status", "--porcelain"]).await {
-            Ok(s) => {
-                let changed = s.lines().filter(|l| !l.trim().is_empty()).count();
-                if changed > 0 {
-                    return json_error(
-                        StatusCode::CONFLICT,
-                        &format!(
-                            "the worktree has {changed} uncommitted change(s) - commit them, or discard them, first"
-                        ),
-                    );
-                }
+    if let Some(other) = app.supervisor.sessions().into_iter().find(|s| {
+        s.id != session.id
+            && s.status.is_alive()
+            && s.workspace
+                .as_ref()
+                .is_some_and(|w| w.starts_with(&wt.path))
+    }) {
+        let name = other.title.unwrap_or_else(|| "another chat".to_string());
+        return json_error(
+            StatusCode::CONFLICT,
+            &format!("{name} is running in this worktree - stop it or move it first"),
+        );
+    }
+    let listed = match registered(&wt.repo, &wt.path).await {
+        Ok(listed) => listed,
+        Err(e) => return json_error(StatusCode::BAD_GATEWAY, &e),
+    };
+    let live = listed && wt.path.is_dir();
+    if live {
+        match removal_blocker(&wt.path, body.discard_ignored).await {
+            Ok(None) => {}
+            Ok(Some(refusal)) => {
+                return (StatusCode::CONFLICT, Json(refusal)).into_response();
             }
             Err(e) => return json_error(StatusCode::BAD_GATEWAY, &e),
         }
@@ -1087,26 +1338,47 @@ async fn post_remove_worktree(
             return json_error(StatusCode::CONFLICT, &err.to_string());
         }
     }
-    let _gate = write_gate().lock().await;
-    if wt.path.is_dir() {
+    let gate = repo_gate(&wt.repo);
+    let _gate = gate.lock().await;
+    let mut leftover = None;
+    if live {
         let path = wt.path.to_string_lossy().into_owned();
-        if let Err(e) = git(
-            &wt.repo,
-            &["worktree", "remove", &path],
-            Run {
-                timeout: Some(WRITE_TIMEOUT),
-                ..Run::default()
-            },
-        )
-        .await
-        {
-            return json_error(
-                StatusCode::CONFLICT,
-                &format!("the chat moved back, but git kept the worktree: {e}"),
-            );
+        // An App that just stopped can hold the folder for a moment.
+        let mut last = Ok(());
+        for attempt in 0..3 {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+            }
+            last = git(
+                &wt.repo,
+                &["worktree", "remove", &path],
+                Run {
+                    timeout: Some(WRITE_TIMEOUT),
+                    ..Run::default()
+                },
+            )
+            .await
+            .map(|_| ());
+            if last.is_ok() || !wt.path.is_dir() {
+                break;
+            }
         }
-    } else {
-        let _ = git_text(&wt.repo, &["worktree", "prune"]).await;
+        if let Err(e) = last {
+            // Windows: git can unregister the worktree and delete most of it,
+            // then stop at a file another program holds. That worktree is
+            // gone as far as git knows; only a folder is left.
+            match registered(&wt.repo, &wt.path).await {
+                Ok(false) => leftover = Some(wt.path.clone()),
+                _ => {
+                    return json_error(
+                        StatusCode::CONFLICT,
+                        &format!("the chat moved back, but git kept the worktree: {e}"),
+                    );
+                }
+            }
+        }
+    } else if wt.path.is_dir() {
+        leftover = Some(wt.path.clone());
     }
     // The branch goes only when the checkout the chat came from already has
     // every commit on it. `git branch -d` alone would also take a branch that
@@ -1131,15 +1403,22 @@ async fn post_remove_worktree(
     if let Err(e) = drop_record(&app.data_dir, &session.id) {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, &e);
     }
-    let note = match &branch_kept {
+    let mut note = match &branch_kept {
         Some(kept) => format!("The worktree is removed. {kept}"),
         None => format!("The worktree is removed, and branch {} with it.", wt.branch),
     };
+    if let Some(left) = &leftover {
+        note.push_str(&format!(
+            " Some files were in use, so {} is still on disk: delete it when nothing uses it.",
+            left.display()
+        ));
+    }
     let _ = app.supervisor.append_note(&session.id, note.clone());
     Json(json!({
         "removed": true,
         "branch": wt.branch,
         "branch_kept": branch_kept.is_some(),
+        "leftover": leftover,
         "note": note,
     }))
     .into_response()
@@ -1390,5 +1669,108 @@ mod tests {
         sh(&wt, &["checkout", "-q", "--detach"]).await;
         let (code, _) = push(&wt).await.err().unwrap();
         assert_eq!(code, StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn a_push_names_its_refspec_and_never_forces() {
+        assert_eq!(
+            push_refspec("main", None).unwrap(),
+            "refs/heads/main:refs/heads/main"
+        );
+        assert_eq!(
+            push_refspec("rma/chat-1", Some("refs/heads/feature")).unwrap(),
+            "refs/heads/rma/chat-1:refs/heads/feature"
+        );
+        // A branch name git allows but a stricter rule would refuse.
+        assert!(push_refspec("deps/@types/node-1.2", None).is_ok());
+        for bad in ["", "a:b", "-f"] {
+            assert!(push_refspec(bad, None).is_err(), "{bad:?}");
+        }
+        assert!(push_refspec("main", Some("refs/tags/v1")).is_err());
+        assert!(!push_refspec("main", None).unwrap().starts_with('+'));
+    }
+
+    #[test]
+    fn paths_compare_the_way_git_and_windows_both_spell_them() {
+        assert_eq!(path_key("C:/a/b/"), path_key(r"C:\a\b"));
+        assert_eq!(path_key(r"\\?\C:\a\b"), path_key("C:/a/b"));
+    }
+
+    #[tokio::test]
+    async fn removal_is_blocked_by_ignored_files_until_they_are_named() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _) = a_repo(tmp.path()).await;
+        std::fs::write(repo.join(".gitignore"), ".env\n").unwrap();
+        sh(&repo, &["add", "-A"]).await;
+        sh(&repo, &["commit", "-q", "-m", "ignore"]).await;
+        let made = create_worktree(&tmp.path().join("data"), &repo)
+            .await
+            .unwrap();
+        let wt = made.record.path.clone();
+        assert!(removal_blocker(&wt, false).await.unwrap().is_none());
+        std::fs::write(wt.join(".env"), "SECRET=1\n").unwrap();
+        let refusal = removal_blocker(&wt, false).await.unwrap().unwrap();
+        assert_eq!(refusal["code"], "ignored-files");
+        assert_eq!(refusal["ignored"][0], ".env");
+        assert!(removal_blocker(&wt, true).await.unwrap().is_none());
+        assert!(registered(&repo, &wt).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn removal_is_blocked_by_commits_only_a_detached_head_holds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _) = a_repo(tmp.path()).await;
+        let made = create_worktree(&tmp.path().join("data"), &repo)
+            .await
+            .unwrap();
+        let wt = made.record.path.clone();
+        // Detached at a commit a branch holds: nothing would be lost.
+        sh(&wt, &["checkout", "-q", "--detach"]).await;
+        assert!(removal_blocker(&wt, false).await.unwrap().is_none());
+        std::fs::write(wt.join("orphan.txt"), "x\n").unwrap();
+        sh(&wt, &["add", "-A"]).await;
+        sh(&wt, &["commit", "-q", "-m", "orphan"]).await;
+        let refusal = removal_blocker(&wt, false).await.unwrap().unwrap();
+        assert_eq!(refusal["code"], "detached");
+    }
+
+    #[tokio::test]
+    async fn after_a_push_the_pull_request_still_has_the_branch_commits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _) = a_repo(tmp.path()).await;
+        let made = create_worktree(&tmp.path().join("data"), &repo)
+            .await
+            .unwrap();
+        let wt = made.record.path.clone();
+        std::fs::write(wt.join("c.txt"), "c\n").unwrap();
+        sh(&wt, &["add", "-A"]).await;
+        sh(&wt, &["commit", "-q", "-m", "third"]).await;
+        push(&wt).await.unwrap();
+        let base = pr_base(&wt, Some("origin"), Some(&made.record.base_sha)).await;
+        let commits = commits_since(&wt, base.as_deref()).await;
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].subject, "third");
+    }
+
+    #[test]
+    fn a_records_file_that_does_not_parse_is_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(RECORDS_FILE), "{ not json").unwrap();
+        let chat = SessionId::new();
+        let wt = ChatWorktree {
+            path: dir.path().join("w"),
+            branch: "rma/chat-x".into(),
+            base_sha: "abc".into(),
+            base_branch: None,
+            repo: dir.path().join("r"),
+            origin: dir.path().join("r"),
+            created_at: 1,
+        };
+        assert!(put_record(dir.path(), &chat, wt).is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(RECORDS_FILE)).unwrap(),
+            "{ not json"
+        );
+        assert_eq!(record(dir.path(), &chat), None);
     }
 }

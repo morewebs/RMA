@@ -78,6 +78,11 @@ async fn a_worktree_chat_commits_pushes_and_goes_home() {
     assert!(branch.starts_with("rma/chat-"), "raw: {}", status.raw);
     assert_eq!(status.body["worktree"]["origin"], json!(folder.path()));
     assert_eq!(status.body["remote"]["name"], "origin");
+    assert_eq!(
+        status.body["commits"],
+        json!([]),
+        "a fresh branch has no commits of its own"
+    );
     // The user's own folder is untouched and still on its branch.
     assert_eq!(
         git(folder.path(), &["branch", "--show-current"]).trim(),
@@ -137,12 +142,34 @@ async fn a_worktree_chat_commits_pushes_and_goes_home() {
         git(remote.path(), &["log", "-1", "--format=%s", &branch]).trim(),
         "Add notes"
     );
+    // Right after the push, the pull request still has the commit to carry.
+    let status = call(&daemon, "GET", &format!("/sessions/{id}/git"), None).await;
+    assert_eq!(status.body["ahead"], 0, "raw: {}", status.raw);
+    assert_eq!(
+        status.body["commits"][0]["subject"], "Add notes",
+        "raw: {}",
+        status.raw
+    );
+
+    // The fixture App left a file git ignores: removal names it and waits
+    // for the go-ahead, because it would go with the worktree.
+    let asked = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/git/worktree/remove"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(asked.status, 409, "raw: {}", asked.raw);
+    assert_eq!(asked.body["code"], "ignored-files", "raw: {}", asked.raw);
+    assert_eq!(asked.body["ignored"][0], "fixture-claude-argv");
+    assert!(wt.exists());
 
     let removed = call(
         &daemon,
         "POST",
         &format!("/sessions/{id}/git/worktree/remove"),
-        Some(json!({})),
+        Some(json!({"discard_ignored": true})),
     )
     .await;
     assert_eq!(removed.status, 200, "raw: {}", removed.raw);

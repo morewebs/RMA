@@ -72,11 +72,13 @@ export function gitActions(status) {
   else if (!hasRemote) out.push = { ok: false, why: 'This repository has no remote to push to.' }
   else if (!pushable) out.push = { ok: false, why: 'Everything is pushed.' }
   else out.push = { ok: true, why: null }
+  // `commits` are measured against the remote's default branch (or where the
+  // worktree started), never against what is pushed: right after a push the
+  // pull request still has them to carry.
   if (!onBranch) out.pr = { ok: false, why: 'The folder is not on a branch.' }
   else if (!status.remote?.github) out.pr = { ok: false, why: 'Pull requests open on GitHub remotes, with this machine’s gh.' }
-  else if (!(status.commits?.length > 0) && status.ahead === 0 && status.upstream) {
-    out.pr = { ok: false, why: 'The branch has no commits of its own yet.' }
-  } else out.pr = { ok: true, why: null }
+  else if (!(status.commits?.length > 0)) out.pr = { ok: false, why: 'The branch has no commits of its own yet.' }
+  else out.pr = { ok: true, why: null }
   return out
 }
 
@@ -109,14 +111,21 @@ export function diffRows(text) {
     if (rows.length < MAX_RENDER_ROWS) rows.push(row)
     else cut += 1
   }
+  // A file's header runs from `diff --git` to its first hunk. Only there are
+  // `---`/`+++` lines headers: inside a hunk they are a removed line that
+  // began with `--` or an added one that began with `++`.
+  let inHeader = false
   for (const line of String(text ?? '').split('\n')) {
     if (line.startsWith('diff --git ')) {
+      inHeader = true
       const m = / b\/(.+)$/.exec(line)
       push({ kind: 'file', text: m ? m[1] : line.slice(11) })
     } else if (line.startsWith('@@')) {
+      inHeader = false
       push({ kind: 'hunk', text: line })
     } else if (
-      line.startsWith('index ') ||
+      inHeader &&
+      (line.startsWith('index ') ||
       line.startsWith('--- ') ||
       line.startsWith('+++ ') ||
       line.startsWith('new file mode') ||
@@ -125,10 +134,10 @@ export function diffRows(text) {
       line.startsWith('rename from') ||
       line.startsWith('rename to') ||
       line.startsWith('old mode') ||
-      line.startsWith('new mode')
+      line.startsWith('new mode'))
     ) {
       continue
-    } else if (line.startsWith('Binary files')) {
+    } else if (inHeader && line.startsWith('Binary files')) {
       push({ kind: 'meta', text: 'Binary file' })
     } else if (line.startsWith('+')) {
       push({ kind: 'add', text: line.slice(1) })

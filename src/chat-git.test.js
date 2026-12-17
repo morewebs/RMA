@@ -50,6 +50,9 @@ test('commit needs changes and no running turn; push needs a branch and a remote
   assert.equal(a.push.ok, false)
   assert.match(a.push.why, /Everything is pushed/)
   assert.equal(a.pr.ok, false)
+  // Right after a push nothing is ahead, and the pull request is still there to open.
+  a = gitActions(repo({ upstream: 'origin/x', ahead: 0, commits: [{ sha: 'a', subject: 'Work' }] }))
+  assert.equal(a.pr.ok, true)
   a = gitActions(repo({ remote: { name: 'origin', url: 'https://gitlab.com/o/r', github: false } }))
   assert.equal(a.pr.ok, false)
   assert.match(a.pr.why, /GitHub/)
@@ -89,6 +92,40 @@ test('a unified diff becomes file, hunk and line rows and stops at the render bu
   const long = Array.from({ length: MAX_RENDER_ROWS + 9 }, () => '+x').join('\n')
   assert.equal(diffRows(long).rows.length, MAX_RENDER_ROWS)
   assert.equal(diffRows(long).cut, 9)
+})
+
+test('lines that start with -- or ++ inside a hunk are content, not headers', () => {
+  const text = [
+    'diff --git a/q.sql b/q.sql',
+    '--- a/q.sql',
+    '+++ b/q.sql',
+    '@@ -1,2 +1,2 @@',
+    '--- old comment',
+    '+++ new comment',
+    ' select 1;',
+  ].join('\n')
+  const { rows } = diffRows(text)
+  assert.deepEqual(rows.map((r) => [r.kind, r.text]), [
+    ['file', 'q.sql'],
+    ['hunk', '@@ -1,2 +1,2 @@'],
+    ['del', '-- old comment'],
+    ['add', '++ new comment'],
+    ['ctx', 'select 1;'],
+  ])
+})
+
+test('removing a worktree with ignored files asks a second time, naming them', () => {
+  const panel = readFileSync(new URL('./GitPanel.jsx', import.meta.url), 'utf8')
+  assert.match(panel, /err\?\.code === 'ignored-files'/)
+  assert.match(panel, /removeWorktree\(true\)/)
+  const api = readFileSync(new URL('./api/daemon.js', import.meta.url), 'utf8')
+  assert.match(api, /discardIgnored \? \{ discard_ignored: true \} : \{\}/)
+})
+
+test('New chat forgets the last folder\'s git answer before asking about the next', () => {
+  const src = readFileSync(new URL('./NewChat.jsx', import.meta.url), 'utf8')
+  const effect = src.slice(src.indexOf('a quick send would ask for a worktree'))
+  assert.ok(effect.indexOf('setInGit(false)') < effect.indexOf('gitPlaces'))
 })
 
 test('words for files', () => {
