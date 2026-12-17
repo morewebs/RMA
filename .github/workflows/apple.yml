@@ -152,7 +152,10 @@ jobs:
           set -uo pipefail
           PATH="/bin:$PATH"
           echo "bash on PATH: $(bash --version | head -n 1)"
-          scripts/apple/doctor.sh --fix 2>&1 | tee "$RUNNER_TEMP/doctor.txt"
+          # doctor.sh exits 1 for anything left to fix, the missing identity
+          # included, and the step's shell runs with -e: the filter below
+          # decides instead.
+          scripts/apple/doctor.sh --fix 2>&1 | tee "$RUNNER_TEMP/doctor.txt" || true
           # A runner has no signing identity; nothing else may be missing.
           others="$(perl -pe 's/\e\[[0-9;]*m//g' "$RUNNER_TEMP/doctor.txt" | grep -E '^ +fix ' | grep -v 'no signing identity' || true)"
           if [ -n "$others" ]; then
