@@ -4,12 +4,15 @@ import PickerMenu from './PickerMenu.jsx'
 import TeamPeople from './TeamPeople.jsx'
 import TeamApps from './TeamApps.jsx'
 import TeamSettings from './TeamSettings.jsx'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { CaretDown, Check, DownloadSimple, Plus, SignIn, Ticket, UserPlus, UsersThree, X } from '@phosphor-icons/react'
 import {
   DEFAULT_SORT, csvFileName, initials, rosterCsv, rosterRows, setupSteps, sortRoster, standing, teamHue, teamsProblem,
 } from './cloud-teams.js'
 import { useTeamDetail } from './use-team.js'
+import { useCloudSignIn } from './use-cloud-sign-in.js'
+import CloudSignInLink, { SIGN_IN_LINK_GUIDANCE } from './CloudSignInLink.jsx'
+import { isMobile } from './platform.js'
 import { followSelection } from './surface-motion.js'
 import './cloud-teams.css'
 import './panels.css'
@@ -30,8 +33,22 @@ const people = (count) => `${count} ${count === 1 ? 'member' : 'members'}`
 // team open to your company's domain. One press joins, no code to copy.
 const OFFERS_SHOWN = 3
 
-function Offers({ invites, joinable, request, onJoined }) {
+// In a short window the offers fold to their heading line, which still says
+// how many are waiting, so the team below is not pushed to the window's foot.
+const SHORT_WINDOW_QUERY = '(max-height: 760px)'
+const watchShortWindow = (change) => {
+  const media = window.matchMedia(SHORT_WINDOW_QUERY)
+  media.addEventListener('change', change)
+  return () => media.removeEventListener('change', change)
+}
+const useShortWindow = () =>
+  useSyncExternalStore(watchShortWindow, () => window.matchMedia(SHORT_WINDOW_QUERY).matches, () => false)
+
+export function Offers({ invites, joinable, request, onJoined, short = false }) {
   const id = useId()
+  const listId = useId()
+  const [unfolded, setUnfolded] = useState(false)
+  const folded = short && !unfolded
   const [pending, setPending] = useState(null)
   const [problem, setProblem] = useState(null)
   const [everyOffer, setEveryOffer] = useState(false)
@@ -59,8 +76,19 @@ function Offers({ invites, joinable, request, onJoined }) {
     }
   }
   return (
-    <section className="teams-offers" aria-labelledby={id}>
-      <h2 id={id}>Waiting for you<span className="teams-count">{rows.length}</span></h2>
+    <section className="teams-offers" aria-labelledby={id} data-short={short || undefined}>
+      <h2 id={id}>
+        {short ? (
+          <button type="button" className="teams-offers-toggle" aria-expanded={!folded} aria-controls={listId}
+            onClick={() => setUnfolded((open) => !open)}>
+            Waiting for you<span className="teams-count">{rows.length}</span>
+            <CaretDown className="teams-offers-caret" size={13} weight="bold" aria-hidden="true" />
+          </button>
+        ) : (
+          <>Waiting for you<span className="teams-count">{rows.length}</span></>
+        )}
+      </h2>
+      <MotionFold open={!folded} id={listId}>
       <ul>
         {(everyOffer ? rows : rows.slice(0, OFFERS_SHOWN)).map((row) => (
           <li key={row.key}>
@@ -81,6 +109,7 @@ function Offers({ invites, joinable, request, onJoined }) {
           {everyOffer ? 'Show fewer' : `Show ${rows.length - OFFERS_SHOWN} more`}
         </button>
       )}
+      </MotionFold>
     </section>
   )
 }
@@ -334,7 +363,42 @@ function Team({ team, teams, onSelect, request, self, reload, harnesses, renderA
  * signs in to Apps, and its settings. `renderApps` draws this machine's App
  * manager where the host has one; the web door has none.
  */
-export default function TeamsView({ directory, email, signedIn, onAccount, headingId, harnesses = null, renderApps = null }) {
+// Teams works through the Cloud account, so its signed-out page starts that
+// sign-in on the spot, the way Account's row does, rather than sending the
+// person to Account to press the same button there.
+function TeamsSignIn({ headingId }) {
+  const signIn = useCloudSignIn()
+  const body = signIn.link ? SIGN_IN_LINK_GUIDANCE
+    : signIn.signingIn ? (isMobile
+      ? "The sign-in page is open. Authorize RMA and you'll come straight back here."
+      : "moreweb's sign-in page is open in your browser. Come back once it says you're signed in.")
+    : 'Use your own RMA account to start a team or accept an invite.'
+  const alert = signIn.alertFor(body)
+  return (
+    <section className="teams-blank" aria-labelledby={headingId}>
+      <span className="teams-blank-icon"><SignIn size={22} aria-hidden="true" /></span>
+      <h2 id={headingId}>Sign in to use Teams</h2>
+      <p>{body}</p>
+      {alert && <p className="teams-blank-alert is-problem" role="alert">{alert}</p>}
+      {signIn.link && <div className="teams-blank-link"><CloudSignInLink key={signIn.link} link={signIn.link} inRow /></div>}
+      <div className="teams-blank-actions">
+        {signIn.signingIn ? (
+          <>
+            <button type="button" className="teams-btn is-primary" onClick={signIn.start} disabled={signIn.busy}>Open the page again</button>
+            <button type="button" className="teams-btn is-quiet" onClick={signIn.cancel}>Cancel</button>
+          </>
+        ) : (
+          <button type="button" className="teams-btn is-primary" onClick={signIn.start} disabled={signIn.busy || !signIn.ready}
+            title={signIn.ready ? undefined : 'The console is not connected to its daemon yet, so sign-in cannot start'}>
+            {signIn.again ? 'Sign in again' : 'Sign in'}
+          </button>
+        )}
+      </div>
+    </section>
+  )
+}
+
+export default function TeamsView({ directory, email, signedIn, headingId, harnesses = null, renderApps = null }) {
   const id = useId()
   const [form, setForm] = useState(null)
   const [value, setValue] = useState('')
@@ -377,6 +441,7 @@ export default function TeamsView({ directory, email, signedIn, onAccount, headi
   const creating = form === 'create'
   const toggle = (next) => show(form === next ? null : next)
   const waiting = invites.length + joinable.length > 0
+  const shortWindow = useShortWindow()
 
   return (
     <div className="panel teams-panel">
@@ -418,17 +483,12 @@ export default function TeamsView({ directory, email, signedIn, onAccount, headi
 
         {ready && (
           <MotionFold open={waiting}>
-            <Offers invites={invites} joinable={joinable} request={request} onJoined={joined} />
+            <Offers invites={invites} joinable={joinable} request={request} onJoined={joined} short={shortWindow} />
           </MotionFold>
         )}
 
         {!signedIn ? (
-          <section className="teams-blank" aria-labelledby={id + '-blank'}>
-            <span className="teams-blank-icon"><SignIn size={22} aria-hidden="true" /></span>
-            <h2 id={id + '-blank'}>Sign in to use Teams</h2>
-            <p>Use your own RMA account to start a team or accept an invite.</p>
-            {onAccount && <button type="button" className="teams-btn is-primary" onClick={onAccount}>Open Account</button>}
-          </section>
+          <TeamsSignIn headingId={id + '-blank'} />
         ) : !state ? (
           <LoadingIndicator skeleton label="Loading your teams" />
         ) : state.error ? (

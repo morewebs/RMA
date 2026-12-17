@@ -1454,7 +1454,7 @@ function Shell() {
       <AccountView onOpenMachines={openMachines} onOpenTeams={() => openInFocus('teams')} onOpenAppAccounts={() => setAccountManager(true)} />
     ) : view === 'teams' ? (
       <TeamsView key={teamsAccount} directory={directory} email={cloud?.account?.email} signedIn={Boolean(teamsAccount)}
-        onAccount={() => openInFocus('account')} harnesses={capabilities?.harnesses ?? null} renderApps={renderTeamApps} />
+        harnesses={capabilities?.harnesses ?? null} renderApps={renderTeamApps} />
     ) : view === 'mobile' ? (
       <MobileView />
     ) : view === 'metrics' ? (
