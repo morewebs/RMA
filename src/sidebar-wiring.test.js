@@ -187,7 +187,7 @@ test('a chat row offers Copy as Markdown where the copy can work', () => {
   assert.match(source, /\.catch\(\(err\) => setCopyNote\(errorCopy\(err\)\)\)/)
   assert.match(source, /setCopyNote\('Nothing to copy in this chat\.'\)/)
   assert.match(source, /setCopyNote\('Could not copy: this window has no clipboard\.'\)/)
-  assert.match(source, /\{!teamsActive && copyNote && \(\s*<div className="chat-undo" role="status">/)
+  assert.match(source, /\{copyNote && \(\s*<div className="chat-undo" role="status">/)
 })
 test('a row menu keeps the items it opened with', () => {
   // The copy item is gated on the chat's transcript being in this window, and

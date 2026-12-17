@@ -62,3 +62,41 @@ test('unsupported routes fail explicitly and scenarios recover cleanly', async t
   await fetch(`${origin}/__preview/reset`, { method: 'POST', body: JSON.stringify({ scenario: 'default' }) })
   assert.equal((await api.health()).ok, true)
 })
+
+test('the Cloud scenario carries a large team and every Teams route the page uses', async t => {
+  const { api, origin } = await fixture(t)
+  await fetch(`${origin}/__preview/reset`, { method: 'POST', body: JSON.stringify({ scenario: 'cloud' }) })
+  const teams = (method, path, body) => api.call(method, '/cloud/teams' + path, body)
+  const list = await teams('GET', '')
+  assert.deepEqual(list.teams.map(({ id }) => id), ['product', 'design', 'research'])
+  assert.deepEqual(list.invites.map(({ team_id }) => team_id), ['support'])
+  assert.deepEqual(list.joinable.map(({ id }) => id), ['platform'])
+
+  const product = await teams('GET', '/product')
+  assert.equal(product.members.length, 300)
+  assert.equal(product.invites.length, 40)
+  assert.ok(product.apps.length > 0)
+  assert.equal(new Set(product.members.map(({ email }) => email)).size, 300)
+
+  const sent = await teams('POST', '/product/invites', { emails: ['a@example.test', 'A@example.test', 'nope', 'sam.rivera@example.test'], role: 'member' })
+  assert.equal(sent.invites.length, 1)
+  assert.deepEqual(sent.skipped.map(({ reason }) => reason).sort(), ['already_member', 'invalid_email'])
+
+  const batch = await teams('PATCH', '/product/members', { account_ids: ['preview-10', 'preview-11'], role: 'viewer' })
+  assert.deepEqual(batch.changed, ['preview-10', 'preview-11'])
+  const removed = await teams('PATCH', '/product/members', { account_ids: ['preview-account', 'preview-12'], invite_ids: ['preview-invite-0'], remove: true })
+  assert.deepEqual(removed.changed, ['preview-12', 'preview-invite-0'])
+  assert.deepEqual(removed.skipped, [{ id: 'preview-account', reason: 'forbidden' }])
+
+  await teams('PUT', '/product/apps/grok', { method: 'personal', note: 'Optional.', url: null })
+  assert.ok((await teams('GET', '/product')).apps.some(({ app }) => app === 'grok'))
+  assert.equal(await teams('DELETE', '/product/apps/grok'), null)
+
+  await teams('POST', '/invites/accept', { invite_id: list.invites[0].id })
+  await teams('POST', '/invites/accept', { team_id: 'platform' })
+  const after = await teams('GET', '')
+  assert.deepEqual(after.teams.map(({ id }) => id).sort(), ['design', 'platform', 'product', 'research', 'support'])
+  assert.deepEqual([after.invites.length, after.joinable.length], [0, 0])
+
+  await assert.rejects(teams('DELETE', '/design/members/preview-ria'), (error) => error.status === 409 && error.code === 'last_owner')
+})

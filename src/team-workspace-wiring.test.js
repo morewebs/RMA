@@ -1,34 +1,48 @@
 ﻿import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 
 const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
 
-test('the Teams switch opens New chat, and team management stays separately reachable', () => {
+test('Teams is one page in both shells, with no separate team workspace', () => {
+  assert.equal(existsSync(new URL('TeamNewChat.jsx', import.meta.url)), false)
   for (const file of ['App.jsx', 'web/WebShell.jsx']) {
     const shell = read(file)
-    assert.match(shell, /(?:openInFocus|go)\('team-new'\)/)
-    assert.match(shell, /<TeamNewChat directory=\{directory\} onManage=\{\(\) => (?:openInFocus|go)\('teams'\)\}/)
-    assert.match(shell, /<TeamsView[^\n]*onWorkspace=\{\(\) => (?:openInFocus|go)\('team-new'\)\}/)
-    assert.match(shell, /<Sidebar[\s\S]*teamsActive=\{teamsActive\}/)
+    assert.doesNotMatch(shell, /team-new|TeamNewChat|teamSurface|teamsActive/)
+    assert.match(shell, /<TeamsView[\s\S]*?harnesses=\{[\s\S]*?renderApps=\{/)
+    assert.match(shell, /<AppsManager embedded[^>]*initialHarnessId=\{appId\} selectionNonce=\{nonce\}/)
+    assert.match(shell, /teamOffers=\{directory\.offers\}/)
   }
 })
 
-test('team workspace does not consume personal projects, chat rows, or start handlers', () => {
+test('the sidebar has no Teams mode; the footer holds the Teams button', () => {
   const sidebar = read('Sidebar.jsx')
-  assert.match(sidebar, /teamsActive \? \[\] : phoneCloud/)
-  assert.match(sidebar, /if \(teamsActive\) return \[\]\s+return sessionsForMode/)
-  assert.match(sidebar, /Team management/)
-  const composer = read('TeamNewChat.jsx')
-  assert.match(composer, /<textarea[\s\S]*value=\{draft\}/)
-  assert.match(composer, /disabled aria-label="Start team chat"/)
-  assert.doesNotMatch(composer, /useConsole|composerDrafts|onOpen|onSubmit/)
+  assert.doesNotMatch(sidebar, /teamsActive|offersTeams|Team management/)
+  assert.match(sidebar, /<SidebarFooter[\s\S]*?teamOffers=\{teamOffers\}/)
+  const footer = read('SidebarFooter.jsx')
+  assert.match(footer, /function TeamsShortcut[\s\S]*?label="Teams"/)
+  assert.match(footer, /aria-current=\{open \? 'page' : undefined\}/)
+  assert.match(footer, /<TeamsShortcut open=\{active === 'teams'\} offers=\{teamOffers\}/)
 })
 
-test('management separates members, Apps and role-gated invitations', () => {
-  const management = read('TeamsView.jsx')
-  assert.match(management, /useState\('members'\)/)
-  assert.match(management, /roles.length > 0 && <button[^\n]*section === 'invites'/)
-  assert.match(management, /hidden=\{section !== 'invites'\}/)
-  assert.match(management, /Back to workspace/)
+test('one team page carries People, Apps and Settings', () => {
+  const view = read('TeamsView.jsx')
+  assert.match(view, /\['people', 'People'\], \['apps', 'Apps'\], \['settings', 'Settings'\]/)
+  assert.match(view, /role="tablist"/)
+  assert.doesNotMatch(view, /Back to workspace|onWorkspace/)
+})
+
+test('only people who can invite see the invite and bulk controls', () => {
+  const people = read('TeamPeople.jsx')
+  assert.match(people, /const manager = inviteAs\.length > 0/)
+  assert.match(people, /\{manager && \(\s*<button[^>]*className="teams-btn is-primary"/)
+  assert.match(people, /\{manager && \(\s*<MotionFold open=\{inviting\}>/)
+  assert.match(people, /const selectable = \(row\) => manager && !you\(row\)/)
+})
+
+test('team App guidance never holds a secret and opens only https links', () => {
+  const apps = read('TeamApps.jsx')
+  assert.match(apps, /Never paste a key or password here/)
+  assert.match(apps, /const link = safeLink\(row\.url\)/)
+  assert.match(apps, /renderApps\(\{ appId: focus\?\.app \?\? null, nonce: focus\?\.nonce \?\? 0 \}\)/)
 })

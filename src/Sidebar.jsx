@@ -31,7 +31,6 @@ import {
   PencilSimple,
   Plus,
   TrashSimple,
-  UsersThree,
   X,
 } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
@@ -130,8 +129,7 @@ export default function Sidebar({
   open,
   active,
   mode,
-  offersTeams = false,
-  teamsActive = false,
+  teamOffers = 0,
   web = false,
   paired = false,
   onMode,
@@ -163,11 +161,11 @@ export default function Sidebar({
 }) {
   const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, summariesError, capabilities, removeProject, archived, setChatArchived, deleteChat, api, reconnecting } = useConsole()
   const usageChat = active == null ? draftUsage : chats[active] ?? sessions?.find(session => session.id === active)
-  const canShowChatSkeleton = web && !teamsActive && !sessionsAnswered && !summariesError
+  const canShowChatSkeleton = web && !sessionsAnswered && !summariesError
   const chatLoadText = web && summariesError ? 'Could not load chats. Retrying...' : 'Loading your chats…'
   const [phoneProjectRev, setPhoneProjectRev] = useState(0)
   const phone = usePhoneLayout()
-  const phoneCloud = !teamsActive && isMobile && !web && mode === 'cloud'
+  const phoneCloud = isMobile && !web && mode === 'cloud'
   const phoneMachines = useMemo(() => {
     if (!phoneCloud || !signedIn(cloud)) return NO_MACHINES
     // Keep group order stable when a computer reconnects.
@@ -183,11 +181,11 @@ export default function Sidebar({
     enabled: open && connection.state === 'connected',
     refreshKey: phoneProjectRev,
   })
-  const projects = useMemo(() => teamsActive ? [] : phoneCloud ? catalogs.flatMap(catalog => catalog.projects ?? []) : localProjects,
-    [teamsActive, phoneCloud, catalogs, localProjects])
-  const projectsAnswered = teamsActive || (phoneCloud
+  const projects = useMemo(() => phoneCloud ? catalogs.flatMap(catalog => catalog.projects ?? []) : localProjects,
+    [phoneCloud, catalogs, localProjects])
+  const projectsAnswered = phoneCloud
     ? catalogs.length > 0 && catalogs.every(catalog => catalog.projects)
-    : localProjectsAnswered)
+    : localProjectsAnswered
   let phoneProjectNotice = null
   if (phoneCloud) {
     if (!signedIn(cloud)) {
@@ -217,7 +215,7 @@ export default function Sidebar({
   // project's chats.
   const pluginHost = usePlugins()
   const contextProject = frontProject(active, { sessions, projects: localProjects, viewInfo: pluginHost?.viewInfo })
-  const pluginViews = teamsActive ? [] : pluginHost?.viewsFor(contextProject) ?? []
+  const pluginViews = pluginHost?.viewsFor(contextProject) ?? []
   const privacy = usePrivacyMode()
   const [query, setQuery] = useState('')
   const [projectFilter, setProjectFilter] = useState(null)
@@ -338,7 +336,6 @@ export default function Sidebar({
     const localHistory = mode === 'local' && !paired && !web && !isMobile
       ? nativeSessions.filter((row) => !row.nativeArchived)
       : NO_NATIVE_ROWS
-    if (teamsActive) return []
     return sessionsForMode(activeSessions([...(sessions ?? []), ...localHistory], archived), mode, thisDevice).map((session) => {
       const elsewhere = session.executor && session.executor !== thisDevice
       const device = elsewhere ? (devices ?? []).find((d) => d.id === session.executor) : null
@@ -378,7 +375,7 @@ export default function Sidebar({
         spawnedAt: session.parent?.spawned_at ?? 0,
       }
     })
-  }, [teamsActive, sessions, archived, chats, mode, devices, thisDevice, renamedTitles, phoneCloud, paired, web, nativeSessions])
+  }, [sessions, archived, chats, mode, devices, thisDevice, renamedTitles, phoneCloud, paired, web, nativeSessions])
   // Built once per projects change, not per row per beat: the grouping used
   // to scan every project's folders for every chat, which is chats x projects
   // x folders on every beat.
@@ -405,8 +402,8 @@ export default function Sidebar({
   const chatsExpanded = !chatsCollapsed || searching
   const filterProject = (projects ?? []).find(p => p.id === projectFilter)
   useEffect(() => {
-    if (!teamsActive && projectsAnswered && projectFilter && !filterProject) setProjectFilter(null)
-  }, [teamsActive, projectsAnswered, projectFilter, filterProject])
+    if (projectsAnswered && projectFilter && !filterProject) setProjectFilter(null)
+  }, [projectsAnswered, projectFilter, filterProject])
 
   // The chats that are blocked on a person, oldest wait first. This group
   // ignores the search field on purpose: a search narrows the lists below, and
@@ -618,14 +615,14 @@ export default function Sidebar({
   // fold a different project that takes the same id later.
   useEffect(() => {
     // On the phone a missing catalog can mean an unavailable machine, not a deletion.
-    if (teamsActive || phoneCloud) return
+    if (phoneCloud) return
     setCollapsed((current) => {
       const kept = pruneCollapsedProjects(current, projects, projectsAnswered)
       if (kept === current) return current
       storeCollapsed(kept)
       return kept
     })
-  }, [projects, projectsAnswered, phoneCloud, teamsActive])
+  }, [projects, projectsAnswered, phoneCloud])
 
   // The keyboard's walk through the list goes in the order it reads: the
   // chats that need the user first, then pins, each open project's chats,
@@ -1032,7 +1029,7 @@ export default function Sidebar({
   // A drop on a project head (or the Chats title, for none): the row being
   // dragged moves there, asked first, when it runs on the machine whose
   // projects are listed here and it is not already there.
-  const canDropIntoProject = (e, project) => !teamsActive && !paired && !phoneCloud && projectsAnswered && (!project || !folderless(project)) &&
+  const canDropIntoProject = (e, project) => !paired && !phoneCloud && projectsAnswered && (!project || !folderless(project)) &&
     acceptsChatDrop(e.dataTransfer?.types) && draggedRow &&
     dropMoves(projects, draggedRow, project, web && draggedRow.executor === machineId ? 'here' : move.accessOf(draggedRow))
   const dropTarget = (project, key) => ({
@@ -1503,9 +1500,7 @@ export default function Sidebar({
   const modes = [
     ...(!isMobile && !web ? [['local', 'Local', House]] : []),
     ['cloud', 'Cloud', Cloud],
-    ...(offersTeams || teamsActive ? [['teams', 'Teams', UsersThree]] : []),
   ]
-  const selectedMode = teamsActive ? 'teams' : mode
   const modeSwitch = modes.length > 1 && (
     <div
       className="mode-switch"
@@ -1513,11 +1508,11 @@ export default function Sidebar({
       aria-label="Connection mode"
       style={{
         gridTemplateColumns: `repeat(${modes.length}, minmax(0, 1fr))`,
-        '--selected-column': modes.findIndex(([id]) => id === selectedMode),
+        '--selected-column': modes.findIndex(([id]) => id === mode),
       }}
     >
       {modes.map(([id, label, Icon], column) => (
-        <button type="button" key={id} className={selectedMode === id ? 'on' : ''} aria-pressed={selectedMode === id}
+        <button type="button" key={id} className={mode === id ? 'on' : ''} aria-pressed={mode === id}
           style={{ gridColumn: column + 1 }} onClick={() => onMode(id)}>
           <Icon size={17} aria-hidden="true" />{label}
         </button>
@@ -1531,17 +1526,11 @@ export default function Sidebar({
     <aside className={`sidebar${open ? '' : ' collapsed'}`} inert={phone && !open}>
       <div className="sb-actions">
         {modeSwitch}
-        {!teamsActive && cloudNoticeSlot && <div className="cn-sidebar-slot" ref={cloudNoticeSlot} />}
+        {cloudNoticeSlot && <div className="cn-sidebar-slot" ref={cloudNoticeSlot} />}
         <button className="side-tile" onClick={() => onSelect('new')} title={hintNew('New chat')}>
           <Plus size={20} weight="bold" />
           New chat
         </button>
-        {teamsActive && (
-          <button type="button" className={`side-tile${active === 'teams' ? ' on' : ''}`}
-            aria-current={active === 'teams' ? 'page' : undefined} onClick={() => onSelect('teams')}>
-            <UsersThree size={18} aria-hidden="true" />Team management
-          </button>
-        )}
         {!inlineSearch ? (
           <button type="button" className="side-tile sb-search-launch" onClick={e => onOpenSearch(projects, e.detail > 0)}
             aria-label="Search everything" aria-haspopup="dialog"
@@ -1596,7 +1585,7 @@ export default function Sidebar({
           row that went is gone from whichever group held it, so there is no
           stable place in the list to put its way back, and a line that
           scrolls out of view is a line nobody reads. */}
-      {!teamsActive && undo && (
+      {undo && (
         <div className="chat-undo" role="status">
           <span className="chat-undo-text pv">Archived “{undo.title}”</span>
           <button
@@ -1613,7 +1602,7 @@ export default function Sidebar({
       {/* The copy's answer, in the same slot and the same voice as the archive
           line above: one sentence, announced rather than shown as a toast. It
           is the sidebar's own line, so it stays where the row that asked is. */}
-      {!teamsActive && copyNote && (
+      {copyNote && (
         <div className="chat-undo" role="status">
           <span className="chat-undo-text pv">{copyNote}</span>
         </div>
@@ -1623,24 +1612,22 @@ export default function Sidebar({
         {needs.count > 0 ? `${needs.count} ${needs.count === 1 ? 'chat needs' : 'chats need'} your attention` : ''}
       </div>
       <nav className="sb-list" aria-label="Workspace, projects and chats" ref={listRef} onClickCapture={followSelection}>
-        {!teamsActive && (
-          <SidebarTools active={navigationHighlight} onSelect={onSelect}
-            tools={visibleToolsForMode(tools, capabilities)} onBrowser={onBrowser} browserOpen={browserOpen} paired={paired}>
-            <div className={`machines-reveal${mode === 'cloud' ? '' : ' closed'}`}>
-              <div className="machines-clip">
-                <button type="button"
-                  className={`side-tile sb-tool-tile${navigationHighlight === 'machines' ? ' on' : ''}`}
-                  aria-current={navigationHighlight === 'machines' ? 'page' : undefined}
-                  onClick={() => onSelect('machines')}
-                >
-                  <Desktop size={18} />
-                  {machinesLabel}
-                </button>
-              </div>
+        <SidebarTools active={navigationHighlight} onSelect={onSelect}
+          tools={visibleToolsForMode(tools, capabilities)} onBrowser={onBrowser} browserOpen={browserOpen} paired={paired}>
+          <div className={`machines-reveal${mode === 'cloud' ? '' : ' closed'}`}>
+            <div className="machines-clip">
+              <button type="button"
+                className={`side-tile sb-tool-tile${navigationHighlight === 'machines' ? ' on' : ''}`}
+                aria-current={navigationHighlight === 'machines' ? 'page' : undefined}
+                onClick={() => onSelect('machines')}
+              >
+                <Desktop size={18} />
+                {machinesLabel}
+              </button>
             </div>
-          </SidebarTools>
-        )}
-        <div key={selectedMode} className="sb-mode-fade">
+          </div>
+        </SidebarTools>
+        <div key={mode} className="sb-mode-fade">
         {/* The views plugins add, each a tile that opens in a pane. A plugin
             runs in this console, so the group shows in Local and Cloud alike;
             with no such plugin there is no group. */}
@@ -1700,12 +1687,12 @@ export default function Sidebar({
 
         <div className="section-title sb-projects-head">
           Projects
-          {!teamsActive && <button type="button" className="sb-project-organize" aria-label="Organize projects" title="Organize projects" aria-haspopup="menu" aria-expanded={menu?.organizingProjects === true} onClick={e => {
+          <button type="button" className="sb-project-organize" aria-label="Organize projects" title="Organize projects" aria-haspopup="menu" aria-expanded={menu?.organizingProjects === true} onClick={e => {
             setMenu({ anchor: e.currentTarget, organizingProjects: true, items: organizationItems() })
-          }}><DotsThree size={20} weight="bold" /></button>}
+          }}><DotsThree size={20} weight="bold" /></button>
           {/* The one way a folder becomes a project - the same flow the
               home screen's Add project button opens. */}
-          {!teamsActive && !paired && (
+          {!paired && (
             <button
               type="button"
               className="sb-section-add"
@@ -1954,7 +1941,7 @@ export default function Sidebar({
                 ) ?? (sessionsAnswered ? 'No chats outside projects.' : chatLoadText)}
               </p>
             )}
-            {!searching && !teamsActive && !paired && !web && !isMobile && mode === 'local'
+            {!searching && !paired && !web && !isMobile && mode === 'local'
               && nativeHistory?.sources.some((source) => !source.label && source.available && source.supported !== false)
               && !nativeHistory.sources.some((source) => source.enabled) && (
               <div className="sb-existing-history">
@@ -1978,7 +1965,7 @@ export default function Sidebar({
                 <SidebarSkeleton area="chats">Loading your chats...</SidebarSkeleton>
               ) : (
                 <p className="sb-empty">
-                  {teamsActive ? 'No team chats yet.' : !sessionsAnswered
+                  {!sessionsAnswered
                     ? chatLoadText
                     : query.trim()
                       ? `No chats match “${query.trim()}”.`
@@ -1990,7 +1977,7 @@ export default function Sidebar({
             )}
           </>}
         </MotionFold>
-        {searching && grouped.projects.length === 0 && visible.length === 0 && (teamsActive || sessionsAnswered) && (
+        {searching && grouped.projects.length === 0 && visible.length === 0 && sessionsAnswered && (
           <p className="sb-empty">{query.trim() ? `No projects or chats match “${query.trim()}”.` : 'No chats in this project yet.'}</p>
         )}
         </div>
@@ -2002,15 +1989,15 @@ export default function Sidebar({
         web={web}
         paired={paired}
         devices={devices}
-        teamsActive={teamsActive}
+        teamOffers={teamOffers}
         onSelect={onSelect}
       />
-      {!teamsActive && menu && (
+      {menu && (
         // The menu's own rows, held from the moment it opened: see the
         // onContextMenu above for why they are not rebuilt here.
         <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} items={menu.items} compact={Boolean(menu.projectId || menu.chatId)} label={menu.projectId ? 'Project actions' : menu.chatId ? 'Conversation actions' : undefined} onClose={() => setMenu(null)} />
       )}
-      {!teamsActive && moving && (
+      {moving && (
         // The project picker the app already has, opened where the row's menu
         // was: "No project" first, then this machine's projects, the chat's
         // own marked. The daemon decides, and its words are what a failure

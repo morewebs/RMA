@@ -1055,6 +1055,17 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
   color: var(--green);
 }
 
+.sb-teams-dot {
+  position: absolute;
+  top: -1px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface-rail);
+}
+
 html[data-reduce-motion] .ab-bar span,
 html[data-reduce-motion] .dot--running {
   animation: none;

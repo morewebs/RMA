@@ -1,4 +1,4 @@
-import { DeviceMobile, Gear, User } from '@phosphor-icons/react'
+import { DeviceMobile, Gear, User, UsersThree } from '@phosphor-icons/react'
 import { isPhone } from './cloud.js'
 import AppUsage from './AppUsage.jsx'
 
@@ -42,8 +42,25 @@ function MobileShortcut({ devices, open, onClick }) {
   )
 }
 
+// Teams is one place, always a press away. A dot says a team is waiting
+// for you: an invitation, or a team open to your company's domain.
+function TeamsShortcut({ open, offers, onClick }) {
+  const waiting = offers > 0 ? `${offers} ${offers === 1 ? 'team is' : 'teams are'} waiting for you` : null
+  return (
+    <Shortcut
+      icon={UsersThree}
+      label="Teams"
+      title={waiting ? `Teams: ${waiting}` : 'Teams'}
+      aria-description={waiting ?? undefined}
+      aria-current={open ? 'page' : undefined}
+      indicator={waiting && <span className="sb-teams-dot" />}
+      onClick={onClick}
+    />
+  )
+}
+
 export default function SidebarFooter({
-  active, chat, web, paired = false, teamsActive, devices, onSelect,
+  active, chat, web, paired = false, teamOffers = 0, devices, onSelect,
 }) {
   return (
     <footer className="sb-foot">
@@ -56,8 +73,9 @@ export default function SidebarFooter({
           onClick={() => onSelect('account')}
         />
         <div className="sb-foot-tools">
-          {!paired && !teamsActive && <AppUsage chat={chat} onMetrics={() => onSelect('metrics')} />}
-          {!web && !teamsActive && (
+          {!paired && <AppUsage chat={chat} onMetrics={() => onSelect('metrics')} />}
+          {!paired && <TeamsShortcut open={active === 'teams'} offers={teamOffers} onClick={() => onSelect('teams')} />}
+          {!web && (
             <MobileShortcut devices={devices} open={active === 'mobile'} onClick={() => onSelect('mobile')} />
           )}
           <Shortcut

@@ -8,8 +8,7 @@ const viewLabels = Object.fromEntries([
   ...SIDEBAR_TOOL_GROUPS.flatMap(({ items }) => items.map(({ id, label }) => [id, label])),
   ['new', 'New chat'],
   ['bots', 'Bots'],
-  ['teams', 'Team management'],
-  ['team-new', 'Teams workspace'],
+  ['teams', 'Teams'],
 ])
 
 const viewTerms = {

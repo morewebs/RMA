@@ -9,11 +9,11 @@
 .motion-fold > div { min-height: 0; min-width: 0; overflow: clip; }
 
 /* Selection has a permanent resting place even when motion is disabled. */
-:is(.stg-nav-btn, .teams-choice, .sb-tool-tile, .chat-row, .sb-plugin-row, .stg-subnav-btn,
+:is(.stg-nav-btn, .sb-tool-tile, .chat-row, .sb-plugin-row, .stg-subnav-btn,
     .op-tab, .op-pill, .tf-pill, .bt-nav-tab, .bs-tab, .bs-seg-btn, .pg-tab,
-    .am-tabs > button, .teams-sections > button, .bt-seg-btn, .skills-plugins-head button) { position: relative; }
+    .am-tabs > button, .bt-seg-btn, .skills-plugins-head button, .teams-tabs > button) { position: relative; }
 
-:is(.stg-nav-btn[aria-current], .teams-choice[aria-current], .sb-tool-tile[aria-current],
+:is(.stg-nav-btn[aria-current], .sb-tool-tile[aria-current],
     .sb-plugin-row.active)::before {
   content: '';
   position: absolute;
@@ -26,7 +26,7 @@
 }
 
 :is(.stg-subnav-btn, .op-tab, .op-pill, .tf-pill, .bt-seg-btn, .bs-seg-btn,
-    .pg-tab, .teams-sections > button):is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"], [aria-current])::before {
+    .pg-tab):is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"], [aria-current])::before {
   content: '';
   position: absolute;
   pointer-events: none;
@@ -136,13 +136,13 @@ html :is(.am-tabs button[aria-selected="true"], .bt-nav-tab.is-on, .bs-tab.is-on
     /* Collections open around their own axis: the day spine on Feed,
        the directory on Machines, the tab rail in the catalog. */
     :is(.tf-day, .tf-empty, .machines-directory, .account-cloud, .account-link, .account-devices,
-        .teams-layout, .teams-empty, .teams-action, .teams-apps-empty, .teams-invitations, .bt-home,
+        .teams-team, .teams-blank, .teams-problem, .bt-home,
         .bt-list-wrap, .bt-gallery, .bt-groups-panel, .bs-section, .bs-question, .am-panel:not([hidden]),
-        .pg-stage:not([hidden]), .op-list, .op-empty-box, .skill-empty, .teams-detail,
+        .pg-stage:not([hidden]), .op-list, .op-empty-box, .skill-empty,
         .stg-results-view, .ob-stage:not([data-step="welcome"])) {
       animation: route-section var(--motion-unfold) var(--motion-land) backwards;
     }
-    :is(.tf-day, .machines-directory, .teams-detail, .bt-home, .pg-stage, .ob-stage) {
+    :is(.tf-day, .machines-directory, .teams-team, .bt-home, .pg-stage, .ob-stage) {
       --entry-x: 18px;
       --entry-y: 0px;
     }
@@ -165,7 +165,7 @@ html :is(.am-tabs button[aria-selected="true"], .bt-nav-tab.is-on, .bs-tab.is-on
       animation: drawer-sheet var(--motion-unfold) var(--motion-land);
     }
     :is(.workspace-notice, .bs-toast, .plg-toast, .kb-copied, .bt-notice, .am-alert,
-        .mobile-inline-status, .bt-alert, .pg-warn-block, .tf-notice, .op-notice) {
+        .mobile-inline-status, .bt-alert, .pg-warn-block, .tf-notice, .op-notice, .teams-notice) {
       animation: notice-arrive var(--motion-dialog) var(--motion-land);
     }
   }

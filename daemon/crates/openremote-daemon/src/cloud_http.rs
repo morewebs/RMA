@@ -232,6 +232,31 @@ fn registry_error(e: RegistryError) -> Response {
     }
 }
 
+/// The closed set of Teams routes the signed-in account's bearer may reach:
+/// the directory, one team's settings, people, invites, and App guidance.
+fn team_route_allowed(method: &Method, path: &str) -> bool {
+    let parts: Vec<_> = path.strip_prefix('/').unwrap_or(path).split('/').collect();
+    let id = |value: &str| uuid::Uuid::parse_str(value).is_ok() && value.len() == 36;
+    let app = |value: &str| {
+        !value.is_empty()
+            && value.len() <= 40
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+    };
+    match (method, parts.as_slice()) {
+        (&Method::GET | &Method::POST, [""]) => path.is_empty(),
+        (&Method::GET | &Method::PATCH | &Method::DELETE, [team]) => id(team),
+        (&Method::POST, ["invites", "accept"]) => true,
+        (&Method::POST, [team, "invites"]) => id(team),
+        (&Method::PATCH, [team, "members"]) => id(team),
+        (&Method::DELETE, [team, "invites" | "members", target]) => id(team) && id(target),
+        (&Method::PATCH, [team, "members", target]) => id(team) && id(target),
+        (&Method::PUT | &Method::DELETE, [team, "apps", slug]) => id(team) && app(slug),
+        _ => false,
+    }
+}
+
 /// Account operations never go through the personal device relay. Only this
 /// closed set of routes may use the signed-in account's bearer.
 pub async fn teams(
@@ -241,26 +266,17 @@ pub async fn teams(
     body: axum::body::Bytes,
 ) -> Response {
     let path = uri.path().strip_prefix("/cloud/teams").unwrap_or("/");
-    let parts: Vec<_> = path.strip_prefix('/').unwrap_or(path).split('/').collect();
-    let id = |value: &str| uuid::Uuid::parse_str(value).is_ok() && value.len() == 36;
-    let allowed = match (&method, parts.as_slice()) {
-        (&Method::GET | &Method::POST, [""]) => path.is_empty(),
-        (&Method::GET, [team]) => id(team),
-        (&Method::POST, ["invites", "accept"]) => true,
-        (&Method::POST, [team, "invites"]) => id(team),
-        (&Method::DELETE, [team, "invites" | "members", target]) => id(team) && id(target),
-        _ => false,
-    };
-    if !allowed {
+    if !team_route_allowed(&method, path) {
         return json_error(StatusCode::NOT_FOUND, "Unknown Teams action.");
     }
-    if body.len() > 16 * 1024 {
+    // A bulk invite of 200 addresses fits with room to spare.
+    if body.len() > 64 * 1024 {
         return json_error(
             StatusCode::PAYLOAD_TOO_LARGE,
             "The team request is too large.",
         );
     }
-    let payload = if method == Method::POST {
+    let payload = if matches!(method, Method::POST | Method::PATCH | Method::PUT) {
         match serde_json::from_slice::<Value>(&body) {
             Ok(data) => Some(data),
             Err(_) => {
@@ -291,6 +307,17 @@ pub async fn teams(
     {
         Ok(Value::Null) if method == Method::DELETE => StatusCode::NO_CONTENT.into_response(),
         Ok(data) => Json(data).into_response(),
+        // The Cloud's own code rides along, so the console can tell a refusal
+        // from a route this Cloud server does not have yet.
+        Err(RegistryError::Refused {
+            status,
+            code,
+            message,
+        }) => (
+            StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
+            Json(json!({"error": message, "code": code})),
+        )
+            .into_response(),
         Err(err) => registry_error(err),
     }
 }
@@ -689,8 +716,47 @@ pub async fn create_enrollment(State(app): State<Arc<App>>) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::page;
-    use axum::http::StatusCode;
+    use super::{page, team_route_allowed};
+    use axum::http::{Method, StatusCode};
+
+    #[test]
+    fn teams_reach_only_their_closed_set_of_routes() {
+        let team = "/8c533a58-03c9-4025-a823-0cf59702942a";
+        let person = "9d533a58-03c9-4025-a823-0cf59702942b";
+        let allowed = [
+            (Method::GET, String::new()),
+            (Method::POST, String::new()),
+            (Method::POST, "/invites/accept".into()),
+            (Method::GET, team.into()),
+            (Method::PATCH, team.into()),
+            (Method::DELETE, team.into()),
+            (Method::POST, format!("{team}/invites")),
+            (Method::PATCH, format!("{team}/members")),
+            (Method::DELETE, format!("{team}/invites/{person}")),
+            (Method::DELETE, format!("{team}/members/{person}")),
+            (Method::PATCH, format!("{team}/members/{person}")),
+            (Method::PUT, format!("{team}/apps/claude")),
+            (Method::DELETE, format!("{team}/apps/my-plugin_2")),
+        ];
+        for (method, path) in allowed {
+            assert!(team_route_allowed(&method, &path), "{method} {path}");
+        }
+        let refused = [
+            (Method::GET, "/".to_owned()),
+            (Method::PUT, team.into()),
+            (Method::GET, "/not-a-team".into()),
+            (Method::PATCH, format!("{team}/invites/{person}")),
+            (Method::PUT, format!("{team}/apps/Claude")),
+            (Method::PUT, format!("{team}/apps/{}", "x".repeat(41))),
+            (Method::GET, format!("{team}/apps/claude")),
+            (Method::POST, format!("{team}/members/{person}")),
+            (Method::DELETE, format!("{team}/members")),
+            (Method::GET, format!("{team}/activity")),
+        ];
+        for (method, path) in refused {
+            assert!(!team_route_allowed(&method, &path), "{method} {path}");
+        }
+    }
 
     /// The page that ends a sign-in is the studio's last word in the flow, so
     /// it carries the same contact links as the sign-in screens themselves.

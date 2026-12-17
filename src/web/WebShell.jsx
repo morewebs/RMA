@@ -22,7 +22,7 @@ import FeedView from '../FeedView.jsx'
 import MachinesView from '../MachinesView.jsx'
 import AccountView from '../AccountView.jsx'
 import MetricsView from '../MetricsView.jsx'
-import HarnessManagerModal from '../HarnessManagerModal.jsx'
+import HarnessManagerModal, { AppsManager } from '../HarnessManagerModal.jsx'
 import CloudNotices from '../CloudNotices.jsx'
 import SplitArea from '../SplitArea.jsx'
 import ContextMenu from '../ContextMenu.jsx'
@@ -81,12 +81,10 @@ import { ChatSkeleton, NewChatSkeleton } from './ConsoleSkeleton.jsx'
 import { readStartupDraft } from './startup-draft.js'
 import WebLoadingScreen from './WebLoadingScreen.jsx'
 import { resolveWebBootState, SLOW_BOOT_MS } from './boot-state.js'
-import ViewBoundary from '../ViewBoundary.jsx'
 import WorkspacePane from '../WorkspacePane.jsx'
 import WebTitleBar from './WebTitleBar.jsx'
 import WebMachinesView from './WebMachinesView.jsx'
 import WebAccountView from './WebAccountView.jsx'
-import TeamNewChat from '../TeamNewChat.jsx'
 import TeamsView, { useTeams } from '../TeamsView.jsx'
 import { webTeamsRequest } from './teams-api.js'
 import WebSettingsView from './WebSettingsView.jsx'
@@ -109,10 +107,9 @@ const STATIC_VIEWS = [
   'account',
   'metrics',
   'teams',
-  'team-new',
 ]
 const STATIC = new Set(STATIC_VIEWS)
-const PAIRED_STATIC = new Set(['new', 'machines', 'account', 'settings', 'teams', 'team-new'])
+const PAIRED_STATIC = new Set(['new', 'machines', 'account', 'settings', 'teams'])
 const SPLIT_KEY = 'openremote-web-split-layout'
 
 const isChatView = (v) => Boolean(v) && !STATIC.has(v) && !isPluginView(v)
@@ -209,6 +206,10 @@ function Shell({
     [target?.api, target?.issuer],
   )
   const directory = useTeams(requestTeams, paired ? null : cloud?.account?.id)
+  const renderTeamApps = useCallback(
+    ({ appId, nonce }) => <AppsManager embedded web initialHarnessId={appId} selectionNonce={nonce} />,
+    [],
+  )
 
   const phone = useNarrowWeb()
   usePhoneHistory(phone)
@@ -259,11 +260,9 @@ function Shell({
   const [paneMenu, setPaneMenu] = useState(null)
   const [textMenu, setTextMenu] = useState(null)
 
-  const teamSurface = view === 'team-new' || view === 'teams'
-  const teamsActive = view === 'team-new' || (view === 'teams' && directory.teams.length > 0)
   const chat = isChatView(view) ? chats[view] ?? null : null
   const focused = leafById(layout, layout.focus)
-  const focusedChatId = teamSurface ? null : paneChatId(focused?.view, isChatView(view) ? view : null)
+  const focusedChatId = paneChatId(focused?.view, isChatView(view) ? view : null)
   const primaryLeafId = leaves(layout.root).find((leaf) => leaf.view === null)?.id ?? layout.focus
 
   const workspaceRef = useRef(null)
@@ -327,12 +326,7 @@ function Shell({
   }, [])
 
   // Watch the primary chat and every open split pane's chat.
-  const watchKey = teamSurface
-    ? ''
-    : [
-        ...(isChatView(view) ? [view] : []),
-        ...secondaryChatIds(layout, isChatView),
-      ].join(',')
+  const watchKey = [...(isChatView(view) ? [view] : []), ...secondaryChatIds(layout, isChatView)].join(',')
   useEffect(() => {
     watchChats(watchKey ? watchKey.split(',') : [])
   }, [watchKey, watchChats])
@@ -450,7 +444,6 @@ function Shell({
       openDevices()
       return
     }
-    if (id === 'new' && teamsActive) return go('team-new')
     if (id === 'new') {
       setSetupSeed(null)
       setPresetProject(null)
@@ -467,7 +460,6 @@ function Shell({
       if (next === 'settings' || next === 'metrics') showPopup(next)
       return
     }
-    if (next === 'new' && teamsActive) return go('team-new')
     if (next === 'new') {
       setSetupSeed(null)
       setPresetProject(null)
@@ -650,7 +642,7 @@ function Shell({
   }
 
   const onMainContextMenu = (e) => {
-    if (singlePane || teamSurface) return
+    if (singlePane) return
     const t = e.target
     if (t.closest?.('input, textarea, select, a, [contenteditable="true"], .ctx-menu, .nc-menu')) return
     if (window.getSelection()?.toString()) return
@@ -825,11 +817,10 @@ function Shell({
   const openSearch = (_catalog, fromRail = false) => setPalette({ fromRail })
   const full = !paired && shellReady
   useShortcut('palette', openSearch, shellReady)
-  useShortcut('new-chat', () => openInFocus(teamsActive ? 'team-new' : 'new'), full)
+  useShortcut('new-chat', () => openInFocus('new'), full)
   useShortcut(
     'new-chat-in-project',
     () => {
-      if (teamsActive) return openInFocus('team-new')
       const record = focusedChatId ? (chats?.[focusedChatId] ?? (sessions ?? []).find((s) => s.id === focusedChatId)) : null
       const setup = record ? chatSetup(record, { projects: projects ?? [], thisDevice: machineId ?? thisDevice }) : null
       if (setup?.projectId) openProject(setup.projectId, record?.executor ?? machineId)
@@ -849,13 +840,13 @@ function Shell({
     'archive',
     () => {
       const v = focused?.view ?? view
-      if (teamSurface || !focused || !isChatView(v) || !chats[v]) return false
+      if (!focused || !isChatView(v) || !chats[v]) return false
       archiveFrom(focused, v)
     },
     full,
   )
-  useShortcut('split-right', () => splitWorkspace(layout.focus, 'row'), shellReady && !singlePane && !teamSurface)
-  useShortcut('split-down', () => splitWorkspace(layout.focus, 'col'), shellReady && !singlePane && !teamSurface)
+  useShortcut('split-right', () => splitWorkspace(layout.focus, 'row'), shellReady && !singlePane)
+  useShortcut('split-down', () => splitWorkspace(layout.focus, 'col'), shellReady && !singlePane)
   const focusPane = (paneIndex) => {
     const pane = leaves(layout.root)[paneIndex]
     if (!pane) return
@@ -873,7 +864,7 @@ function Shell({
   useShortcut(
     'close-pane',
     () => {
-      if (teamSurface || !focused || paneCount(layout) < 2) return false
+      if (!focused || paneCount(layout) < 2) return false
       closePane(focused.id)
     },
     shellReady && !singlePane,
@@ -995,9 +986,18 @@ function Shell({
       )
     }
     if (view === 'metrics') return <MetricsView web />
-    if (view === 'team-new') return <TeamNewChat directory={directory} onManage={() => go('teams')} />
     if (view === 'teams') {
-      return <TeamsView key={cloud?.account?.id} directory={directory} email={cloud?.account?.email} onWorkspace={() => go('team-new')} signedIn />
+      return (
+        <TeamsView
+          key={cloud?.account?.id}
+          directory={directory}
+          email={cloud?.account?.email}
+          signedIn
+          onAccount={() => go('account')}
+          harnesses={paired ? null : (capabilities?.harnesses ?? null)}
+          renderApps={paired ? undefined : renderTeamApps}
+        />
+      )
     }
     if (view === 'settings') {
       return (
@@ -1119,12 +1119,7 @@ function Shell({
         web
         paired={paired}
         cloudNoticeSlot={sidebarOpen && !phone && !paired ? setCloudNoticeTarget : undefined}
-        offersTeams={directory.teams.length > 0}
-        teamsActive={teamsActive}
-        onMode={(mode) => {
-          if (mode !== 'teams') go('new')
-          else if (directory.teams.length) go('team-new')
-        }}
+        teamOffers={directory.offers}
         onSelect={select}
         machinesLabel={openDevices ? 'Devices' : undefined}
         onSplit={singlePane ? null : openBeside}
@@ -1193,13 +1188,13 @@ function Shell({
               canBack={index > 0}
               canForward={index < history.length - 1}
               onNewChat={() => select('new')}
-              onSplit={!singlePane && !teamSurface ? openWorkspaceLayout : null}
+              onSplit={!singlePane ? openWorkspaceLayout : null}
               workspaceLayoutOpen={Boolean(layoutControl)}
             />
             <div className="app-body" inert={phone && sidebarOpen}>
               {!phone && sidebar}
               <main className="main" onContextMenu={onMainContextMenu}>
-                {!teamSurface && !paired && (
+                {!paired && (
                   <CloudNotices reviewTarget={sidebarOpen && !phone ? cloudNoticeTarget : null} />
                 )}
                 <div className="main-row">
@@ -1215,27 +1210,21 @@ function Shell({
                       </button>
                     </div>
                   )}
-                  {teamSurface ? (
-                    <ViewBoundary key={view} onNewChat={() => go('team-new')}>
-                      {primaryStaticView()}
-                    </ViewBoundary>
-                  ) : (
-                    <SplitArea
-                      layout={layout}
-                      setLayout={setLayout}
-                      labelFor={paneLabel}
-                      renderPane={renderPane}
-                      onDropInPane={dropInPane}
-                      canSplit={panesCanSplit}
-                      onClosePane={closePane}
-                      layoutControl={layoutControl}
-                      onCloseLayoutControl={closeLayoutControl}
-                      onRoomChange={setWorkspaceRoom}
-                      onSaveLayout={() => setSavingLayout(true)}
-                      onRestoreLayout={applySavedLayout}
-                      currentChat={isChatView(view) ? view : null}
-                    />
-                  )}
+                  <SplitArea
+                    layout={layout}
+                    setLayout={setLayout}
+                    labelFor={paneLabel}
+                    renderPane={renderPane}
+                    onDropInPane={dropInPane}
+                    canSplit={panesCanSplit}
+                    onClosePane={closePane}
+                    layoutControl={layoutControl}
+                    onCloseLayoutControl={closeLayoutControl}
+                    onRoomChange={setWorkspaceRoom}
+                    onSaveLayout={() => setSavingLayout(true)}
+                    onRestoreLayout={applySavedLayout}
+                    currentChat={isChatView(view) ? view : null}
+                  />
                 </div>
               </main>
             </div>
@@ -1345,11 +1334,10 @@ function Shell({
                 setSearchMessage(message ? { chat: id, message } : null)
                 openInFocus(id)
               }}
-              workspaceActions={!paired && !teamSurface}
-              includeChats={!teamSurface}
-              onOpenProject={teamSurface ? null : openProject}
+              workspaceActions={!paired}
+              onOpenProject={openProject}
               onOpenMachine={
-                teamSurface || paired
+                paired
                   ? null
                   : (id) => {
                       setOpenDevice({ id, nonce: Date.now() })
@@ -1369,20 +1357,15 @@ function Shell({
               focusedChatId={focusedChatId}
               destinations={[
                 ...searchViewRows(
+                  paired ? ['new', 'machines', 'account', 'settings'] : STATIC_VIEWS,
                   paired
-                    ? ['new', 'machines', 'account', 'settings']
-                    : [
-                        ...STATIC_VIEWS.filter((id) => !['team-new', 'teams'].includes(id)),
-                        ...(directory.teams.length ? ['team-new', 'teams'] : []),
-                      ],
-                  paired || teamSurface
                     ? []
                     : pluginHost?.viewsFor(frontProject(sidebarActive, { sessions, projects, viewInfo: pluginViewInfo })),
                 ),
                 ...searchSettingRows({
                   web: true,
                   paired,
-                  archived: paired || teamSurface ? [] : archivedSessions(sessions, archived),
+                  archived: paired ? [] : archivedSessions(sessions, archived),
                   chats,
                   plugins: paired
                     ? []
@@ -1398,7 +1381,7 @@ function Shell({
                 if (setting) showPopup('settings', setting)
                 else if (next) {
                   setSearchTarget(record ? { view: next, record } : null)
-                  goView(next === 'new' && teamsActive ? 'team-new' : next)
+                  goView(next)
                 }
               }}
             />

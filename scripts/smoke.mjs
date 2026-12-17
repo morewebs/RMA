@@ -548,14 +548,16 @@ const teamsReached = teamsOpened && await waitFor("location.hash === '#teams'", 
 const teamsState = await paneState('.teams-panel')
 record('view "teams" draws with no boundary panel', teamsReached && drewOk(teamsState), teamsState?.heading || 'the Teams view did not render')
 
-const teamWorkspaceOpened = await clickSidebar(`(x.textContent || '').trim() === 'Teams'`)
-if (teamWorkspaceOpened) {
-  const reached = await waitFor("location.hash === '#team-new'", { timeout: 5000 })
-  const state = await paneState('.team-newchat')
-  const composer = await evaluate("Boolean(document.querySelector('.team-newchat textarea'))")
-  record('view "team-new" draws the team composer', reached && drewOk(state) && composer, state?.heading || 'the team composer did not render')
+// Teams is one place: the footer button and the Account link land on the same page.
+await clickSidebar(`(x.textContent || '').trim() === 'New chat'`)
+await waitFor("location.hash !== '#teams'", { timeout: 3000 })
+const footerTeams = await clickSidebar(`x.getAttribute('aria-label') === 'Teams'`)
+if (footerTeams) {
+  const reached = await waitFor("location.hash === '#teams'", { timeout: 5000 })
+  const state = await paneState('.teams-panel')
+  record('footer "Teams" opens the one Teams page', reached && drewOk(state), state?.heading || 'the Teams page did not render')
 } else {
-  skip('team-new', 'the signed-in account has no Teams workspace')
+  skip('teams footer', 'the sidebar footer has no Teams button in this mode')
 }
 
 // Machines lives in Cloud mode: the sidebar tile only routes once the mode has

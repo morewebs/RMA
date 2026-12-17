@@ -57,7 +57,7 @@ export function dismissSurface(event, close) {
   transition.finished.finally(() => root.style.removeProperty('view-transition-name'))
 }
 
-const tracks = '.sb-list, .stg-nav, .stg-subnav, .kb-scopes, .op-tabs, .op-pills, .tf-pills, .bt-tabs, .bt-seg, .bs-tabs, .bs-seg, .pg-tabs, .am-tabs, .teams-sections, .teams-list, .skills-plugins-head nav'
+const tracks = '.sb-list, .stg-nav, .stg-subnav, .kb-scopes, .op-tabs, .op-pills, .tf-pills, .bt-tabs, .bt-seg, .bs-tabs, .bs-seg, .pg-tabs, .am-tabs, .teams-tabs, .skills-plugins-head nav'
 const selected = 'button:is([aria-selected="true"], [aria-pressed="true"], [aria-checked="true"], [aria-current])'
 
 // Capture before React updates the selection. The accent travels between
@@ -74,7 +74,7 @@ export function followSelection(event) {
   // Skills and Plugins share a header but have separate error boundaries.
   const catalog = group.matches('.skills-plugins-head nav') && group.closest('.workspace-pane-view')?.parentElement
   const start = prior.getBoundingClientRect()
-  const vertical = group.matches('.stg-nav, .teams-list, .sb-list')
+  const vertical = group.matches('.stg-nav, .sb-list')
   const transform = getComputedStyle(prior, '::before').transform
   const matrix = new DOMMatrix(transform === 'none' ? undefined : transform)
   requestAnimationFrame(() => {
@@ -84,7 +84,7 @@ export function followSelection(event) {
     if (!end.width || !start.width) return
     const x = start.left - end.left + matrix.e + (vertical ? 0 : (start.width - end.width) / 2)
     const y = start.top - end.top + matrix.f + (vertical ? (start.height - end.height) / 2 : 0)
-    const line = group.matches('.kb-scopes, .am-tabs, .bt-tabs, .bs-tabs, .skills-plugins-head nav')
+    const line = group.matches('.kb-scopes, .am-tabs, .bt-tabs, .bs-tabs, .teams-tabs, .skills-plugins-head nav')
     const ratio = line ? start.width / end.width : 1
     const stretch = line ? Math.max(ratio, 1) * 1.15 : Math.min(3, 1 + Math.hypot(x, y) / 90)
     animateMotion(next, [

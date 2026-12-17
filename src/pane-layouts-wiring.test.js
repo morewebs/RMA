@@ -74,7 +74,7 @@ test('the shell callbacks reach the centralized panel rather than every pane', (
   assert.match(area, /onSave=\{onSaveLayout\} onRestore=\{onRestoreLayout\}/)
   for (const file of ['App.jsx', 'web/WebShell.jsx']) {
     const shell = source(file)
-    assert.match(shell, /onSplit=\{[^}]*!teamSurface \? openWorkspaceLayout/)
+    assert.match(shell, /onSplit=\{[^}]*\? openWorkspaceLayout/)
     assert.doesNotMatch(shell, /!sidebarOpen \? openWorkspaceLayout/)
   }
 })

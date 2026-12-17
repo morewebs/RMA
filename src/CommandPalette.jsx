@@ -117,7 +117,6 @@ const viewGlyph = {
   'skills': BookOpen,
   'bots': Robot,
   'teams': UsersThree,
-  'team-new': UsersThree,
 }
 
 const VIEW_ICONS = Object.fromEntries(

@@ -1,5 +1,32 @@
 import { randomUUID } from 'node:crypto'
 
+// A large team, so the Teams page can be read at the size it is built for.
+const FIRST = ['sam', 'jo', 'kim', 'ria', 'noor', 'lee', 'ana', 'ben', 'chen', 'dara', 'eli', 'fay', 'gus', 'hana', 'ivan', 'jules', 'kai', 'lena', 'milo', 'nia']
+const LAST = ['rivera', 'park', 'haddad', 'okafor', 'novak', 'silva', 'tanaka', 'berg', 'costa', 'dubois', 'moreau', 'patel', 'quinn', 'reyes', 'lind']
+const DAY = 86400
+
+function previewCrowd(self, count, invited) {
+  const now = Date.now() / 1000
+  const members = [{ ...self, role: 'owner', joined_at: now - 420 * DAY }]
+  for (let i = 0; i < count; i += 1) {
+    const role = i === 0 ? 'owner' : i < 7 ? 'admin' : i % 9 === 0 ? 'viewer' : 'member'
+    const email = `${FIRST[i % FIRST.length]}.${LAST[Math.floor(i / FIRST.length) % LAST.length]}@example.test`
+    members.push({ account_id: `preview-${i}`, email, role, joined_at: now - (count - i) * DAY * 1.3 })
+  }
+  const invites = Array.from({ length: invited }, (_, i) => ({
+    id: `preview-invite-${i}`, email: `new.hire${i + 1}@example.test`, role: i % 7 === 0 ? 'viewer' : 'member',
+    expires_at: now + (1 + (i % 7)) * DAY,
+  }))
+  return { members, invites }
+}
+
+function previewTeam(id, name, self, myRole, people, extra = {}) {
+  const now = Date.now() / 1000
+  const members = people.map(([account, email, role], i) => ({ account_id: account, email, role, joined_at: now - (60 - i) * DAY }))
+  if (self) members.push({ ...self, role: myRole, joined_at: now - 12 * DAY })
+  return { id, name, domain: null, join_role: 'member', members, invites: [], apps: [], ...extra }
+}
+
 // API fixtures only. Rendering always belongs to the actual src/ components.
 export const harnesses = [
   ['claude', 'Claude Code'], ['codex', 'Codex'], ['grok', 'Grok'],
@@ -14,7 +41,8 @@ export const harnesses = [
 }))
 
 export function createMockBackend() {
-  let scenario, sessions, projects, automations, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite
+  let scenario, sessions, projects, automations, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams
+  const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
   const streams = new Map()
   const timers = new Set()
   function reset(next = 'default') {
@@ -24,6 +52,21 @@ export function createMockBackend() {
     for (const clients of streams.values()) for (const client of clients) client.end()
     streams.clear()
     pairingInvite = null
+    const stamp = Date.now() / 1000
+    teams = next === 'cloud' ? [
+      { id: 'product', name: 'Product Team', domain: 'example.test', join_role: 'member', ...previewCrowd(previewSelf, 299, 40), apps: [
+        { app: 'claude', method: 'company_plan', note: 'Sign in with your work Google account. The company plan covers everyone on the team.', url: 'https://claude.ai/login', recommended: true, updated_at: stamp - 3 * DAY },
+        { app: 'codex', method: 'gateway', note: 'Point Codex at the company gateway. Ask in #platform for a gateway account.', url: 'https://example.test/gateway', recommended: true, updated_at: stamp - 9 * DAY },
+        { app: 'opencode', method: 'personal', note: 'Optional. Use your own provider account if you want it.', url: null, recommended: true, updated_at: stamp - 20 * DAY },
+      ] },
+      previewTeam('design', 'Design Team', previewSelf, 'member', [['preview-ria', 'ria@example.test', 'owner']]),
+      previewTeam('research', 'Research', previewSelf, 'viewer', [['preview-noor', 'noor.haddad@example.test', 'owner']]),
+      // Not joined yet: an invitation to your email, and a team open to your domain.
+      previewTeam('support', 'Support', null, null, [['preview-ola', 'ola@example.test', 'owner'], ['preview-max', 'max@example.test', 'member']],
+        { invites: [{ id: 'preview-offer', email: previewSelf.email, role: 'member', expires_at: stamp + 5 * DAY }] }),
+      previewTeam('platform', 'Platform', null, null, [['preview-ines', 'ines@example.test', 'owner'], ['preview-tom', 'tom@example.test', 'admin']],
+        { domain: 'example.test', join_role: 'member' }),
+    ] : []
     const now = Date.now()
     pairedPhones = next === 'cloud' ? [
       { id: 'guest-1', name: 'moreweb', paired_at: now - 8 * 24 * 60 * 60_000 },
@@ -127,6 +170,10 @@ export function createMockBackend() {
     } : null }
   }
   const reply = (res, body, code = 200) => {
+    if (code === 204) {
+      res.writeHead(204, { 'Cache-Control': 'no-store' })
+      return res.end()
+    }
     res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
     res.end(JSON.stringify(body))
   }
@@ -208,16 +255,163 @@ export function createMockBackend() {
       if (path === '/cloud') return reply(res, scenario === 'cloud'
         ? { state: 'online', device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' }, account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' } }
         : { state: 'signed-out' })
-      if (scenario === 'cloud' && method === 'GET') {
-        const teams = [
-          { id: 'product', name: 'Product Team', role: 'owner' },
-          { id: 'design', name: 'Design Team', role: 'member' },
-        ]
-        if (path === '/cloud/teams') return reply(res, { teams })
-        const team = teams.find(({ id }) => path === '/cloud/teams/' + id)
-        if (team) return reply(res, { ...team, members: [
-          { account_id: 'preview-account', email: 'alex@example.test', role: team.role },
-        ], invites: [] })
+      if (scenario === 'cloud' && path.startsWith('/cloud/teams')) {
+        const [first, second, third] = path.slice('/cloud/teams'.length).split('/').filter(Boolean).map(decodeURIComponent)
+        const now = Date.now() / 1000
+        const refuse = (status, code, message) => reply(res, { error: message, code }, status)
+        const roleIn = (team) => team.members.find(({ account_id }) => account_id === previewSelf.account_id)?.role ?? null
+        const owners = (team) => team.members.filter(({ role }) => role === 'owner').length
+        const manages = (actor, target) => actor === 'owner' || (actor === 'admin' && ['member', 'viewer'].includes(target))
+        const summary = (team) => ({ id: team.id, name: team.name, role: roleIn(team), member_count: team.members.length })
+        const joined = () => teams.filter(roleIn)
+        const offerFor = (team) => team.invites.find(({ email }) => email === previewSelf.email)
+        const join = (team, role) => {
+          team.members.push({ ...previewSelf, role, joined_at: now })
+          team.invites = team.invites.filter(({ email }) => email !== previewSelf.email)
+          return reply(res, summary(team))
+        }
+        if (!first && method === 'GET') {
+          const waiting = teams.filter((team) => !roleIn(team))
+          return reply(res, {
+            teams: joined().map(summary),
+            invites: waiting.filter(offerFor).map((team) => {
+              const offer = offerFor(team)
+              return { id: offer.id, team_id: team.id, team_name: team.name, role: offer.role, expires_at: offer.expires_at, member_count: team.members.length }
+            }),
+            joinable: waiting.filter((team) => team.domain === 'example.test' && !offerFor(team))
+              .map((team) => ({ id: team.id, name: team.name, role: team.join_role, member_count: team.members.length, domain: team.domain })),
+          })
+        }
+        if (!first && method === 'POST') {
+          const team = previewTeam(randomUUID(), body.name, previewSelf, 'owner', [])
+          teams.push(team)
+          return reply(res, { id: team.id, name: team.name, role: 'owner' })
+        }
+        // PREVIEW-JOIN joins a sample team once; any other code is refused.
+        if (first === 'invites' && second === 'accept' && method === 'POST') {
+          if (body.invite_id) {
+            const team = teams.find((entry) => !roleIn(entry) && offerFor(entry)?.id === body.invite_id)
+            return team ? join(team, offerFor(team).role) : refuse(404, 'invalid_invite', 'This invitation was used, expired, or belongs to a different account.')
+          }
+          if (body.team_id) {
+            const team = teams.find((entry) => entry.id === body.team_id && !roleIn(entry) && entry.domain === 'example.test')
+            return team ? join(team, team.join_role) : refuse(404, 'team_not_found', 'This team is not available to you.')
+          }
+          if (body.code !== 'PREVIEW-JOIN' || teams.some(({ id }) => id === 'ops')) return refuse(404, 'invalid_invite', 'This invitation was used, expired, or belongs to a different account.')
+          const team = previewTeam('ops', 'Ops', null, null, [['preview-lee', 'lee@example.test', 'owner']])
+          teams.push(team)
+          return join(team, 'member')
+        }
+        const team = teams.find(({ id }) => id === first)
+        const own = team && roleIn(team)
+        if (!own) return refuse(404, 'team_not_found', 'This team is not available to you.')
+        const editor = own === 'owner' || own === 'admin'
+        const forbidden = () => refuse(403, 'forbidden', 'Your role cannot make this change.')
+        const removeMember = (id) => {
+          const row = team.members.find(({ account_id }) => account_id === id)
+          if (!row) return 'not_found'
+          if (row.role === 'owner' && owners(team) <= 1) return 'last_owner'
+          if (id !== previewSelf.account_id && !manages(own, row.role)) return 'forbidden'
+          team.members = team.members.filter((entry) => entry !== row)
+          return null
+        }
+        const changeRole = (id, next) => {
+          const row = team.members.find(({ account_id }) => account_id === id)
+          if (!row) return 'not_found'
+          if (!manages(own, row.role) || !manages(own, next)) return 'forbidden'
+          if (row.role === 'owner' && next !== 'owner' && owners(team) <= 1) return 'last_owner'
+          row.role = next
+          return null
+        }
+        const refusal = {
+          last_owner: [409, 'A team needs at least one owner. Make someone else an owner first.'],
+          forbidden: [403, 'Your role cannot make this change.'],
+          not_found: [404, 'This person is no longer on the team.'],
+        }
+        if (!second && method === 'GET') {
+          return reply(res, {
+            id: team.id, name: team.name, role: own, domain: team.domain, join_role: team.join_role,
+            member_count: team.members.length, members: team.members, apps: team.apps,
+            ...(editor ? { invites: team.invites } : {}),
+          })
+        }
+        if (!second && method === 'PATCH') {
+          if (!editor || ('domain' in body && own !== 'owner')) return forbidden()
+          if (typeof body.name === 'string') team.name = body.name
+          if ('domain' in body) {
+            team.domain = body.domain || null
+            if (body.join_role) team.join_role = body.join_role
+          }
+          return reply(res, { id: team.id, name: team.name, role: own, domain: team.domain, join_role: team.join_role })
+        }
+        if (!second && method === 'DELETE') {
+          if (own !== 'owner') return forbidden()
+          teams = teams.filter((entry) => entry !== team)
+          return reply(res, null, 204)
+        }
+        if (second === 'invites' && !third && method === 'POST') {
+          if (!manages(own, body.role) || body.role === 'owner') return forbidden()
+          const batch = Array.isArray(body.emails)
+          const created = []
+          const skipped = []
+          const seen = new Set()
+          for (const raw of batch ? body.emails : [body.email]) {
+            const email = String(raw ?? '').trim().toLowerCase()
+            if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { skipped.push({ email: String(raw ?? '').trim(), reason: 'invalid_email' }); continue }
+            if (seen.has(email)) continue
+            seen.add(email)
+            if (team.members.some((member) => member.email === email)) { skipped.push({ email, reason: 'already_member' }); continue }
+            team.invites = team.invites.filter((invite) => invite.email !== email)
+            const invite = { id: randomUUID(), email, role: body.role, expires_at: now + 7 * DAY }
+            team.invites.push(invite)
+            created.push({ ...invite, code: 'ori_' + randomUUID().replace(/-/g, '') })
+          }
+          if (!batch && !created.length) return refuse(409, skipped[0]?.reason ?? 'invalid_email', 'That person is already on the team.')
+          return reply(res, batch ? { invites: created, skipped } : created[0], 201)
+        }
+        if (second === 'invites' && third && method === 'DELETE') {
+          if (!editor) return forbidden()
+          team.invites = team.invites.filter(({ id }) => id !== third)
+          return reply(res, null, 204)
+        }
+        if (second === 'members' && !third && method === 'PATCH') {
+          if (!editor) return forbidden()
+          const changed = []
+          const skipped = []
+          for (const id of body.account_ids ?? []) {
+            const reason = body.remove ? (id === previewSelf.account_id ? 'forbidden' : removeMember(id)) : changeRole(id, body.role)
+            if (reason) skipped.push({ id, reason })
+            else changed.push(id)
+          }
+          for (const id of body.invite_ids ?? []) {
+            if (!body.remove) { skipped.push({ id, reason: 'invalid_invite' }); continue }
+            team.invites = team.invites.filter((invite) => invite.id !== id)
+            changed.push(id)
+          }
+          return reply(res, { changed, skipped })
+        }
+        if (second === 'members' && third && method === 'DELETE') {
+          const reason = removeMember(third)
+          if (reason) return refuse(refusal[reason][0], reason, refusal[reason][1])
+          return reply(res, null, 204)
+        }
+        if (second === 'members' && third && method === 'PATCH') {
+          const reason = changeRole(third, body.role)
+          if (reason) return refuse(refusal[reason][0], reason, refusal[reason][1])
+          return reply(res, { account_id: third, role: body.role })
+        }
+        if (second === 'apps' && third && method === 'PUT') {
+          if (!editor) return forbidden()
+          const guide = { app: third, method: body.method, note: body.note ?? '', url: body.url || null, recommended: body.recommended !== false, updated_at: now }
+          team.apps = [...team.apps.filter(({ app }) => app !== third), guide]
+          return reply(res, guide)
+        }
+        if (second === 'apps' && third && method === 'DELETE') {
+          if (!editor) return forbidden()
+          team.apps = team.apps.filter(({ app }) => app !== third)
+          return reply(res, null, 204)
+        }
+        return refuse(404, 'refused', 'Unknown Teams action.')
       }
       if (path === '/cloud/devices') return reply(res, { devices: scenario === 'cloud' ? [
         { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine', platform: 'windows', app_version: '0.6.14', online: true },

@@ -26,8 +26,7 @@ import IssuesView from './IssuesView.jsx'
 import FeedView from './FeedView.jsx'
 import MachinesView from './MachinesView.jsx'
 import AccountView from './AccountView.jsx'
-import HarnessManagerModal from './HarnessManagerModal.jsx'
-import TeamNewChat from './TeamNewChat.jsx'
+import HarnessManagerModal, { AppsManager } from './HarnessManagerModal.jsx'
 import TeamsView, { useTeams } from './TeamsView.jsx'
 import MobileView from './MobileView.jsx'
 import MetricsView from './MetricsView.jsx'
@@ -52,7 +51,6 @@ import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, X } from '@ph
 import { pushBack, replaceViewHash, useBack, usePhoneHistory } from './use-back.js'
 import { useMobileDrawer } from './use-mobile-drawer.js'
 import SplitArea from './SplitArea.jsx'
-import ViewBoundary from './ViewBoundary.jsx'
 import WorkspacePane from './WorkspacePane.jsx'
 import ContextMenu from './ContextMenu.jsx'
 import { useMoveChat } from './useMoveChat.jsx'
@@ -113,7 +111,7 @@ const STORE_KEY = 'openremote-view-state'
 const MODE_KEY = 'openremote-mode'
 const SPLIT_KEY = 'openremote-split-layout'
 const BOT_SURFACE_VIEWS = ['memory', 'artifacts']
-const STATIC_VIEWS = ['new', 'board', 'feed', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams', 'team-new', ...BOT_SURFACE_VIEWS]
+const STATIC_VIEWS = ['new', 'board', 'feed', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams', ...BOT_SURFACE_VIEWS]
 
 // The mode the user left the app in. Local unless they chose Cloud, so a
 // first launch never asks anyone to sign in. A phone runs no chats of its
@@ -245,6 +243,11 @@ function Shell() {
   const teamsRequest = useCallback((method, path, body, signal) =>
     api.call(method, '/cloud/teams' + path, body, { signal }), [api])
   const directory = useTeams(api?.ready ? teamsRequest : null, teamsAccount)
+  // Teams shows this machine's App manager under the team's own guidance,
+  // so every sign-in is one press from the team that asks for it.
+  const renderTeamApps = useCallback(({ appId, nonce }) => (
+    <AppsManager embedded initialHarnessId={appId} selectionNonce={nonce} />
+  ), [])
   const [cloudNoticeTarget, setCloudNoticeTarget] = useState(null)
   const [botSidebar, setBotSidebar] = useState(null)
   const [{ narrow, sidebarOpen }, setSidebar] = useState(() => {
@@ -439,8 +442,6 @@ function Shell() {
     outsideMode
       ? 'new'
       : stored
-  const teamsActive = view === 'team-new' || view === 'teams' && directory.teams.length > 0
-  const teamSurface = view === 'team-new' || view === 'teams'
   const chat = isChatView(view) ? chats[view] ?? null : null
   const workspaceRef = useRef(null)
   workspaceRef.current = { layout, view, mode, chats, sessions }
@@ -471,7 +472,7 @@ function Shell() {
   // loses its record on the poll beat that drops it, so it leaves the
   // watched set here (its pane shows the fallback) and no stream keeps
   // asking the daemon for a session it no longer has.
-  const watchKey = teamSurface ? '' : [
+  const watchKey = [
     ...(isChatView(view) && chats[view] ? [view] : []),
     ...secondaryChatIds(layout, isChatView).filter((id) => chats[id]),
   ].join(',')
@@ -579,17 +580,10 @@ function Shell() {
   }
 
   const switchMode = (next) => {
-    if (next === 'teams') {
-      if (directory.teams.length) {
-        setBrowserOpen(false)
-        openInFocus('team-new')
-      }
-      return
-    }
     keepMode(next)
     // With panes open the layout is the user's own; the primary view only
     // falls back when it belongs to the other mode (see `view` above).
-    if (paneCount(layout) === 1 || teamSurface) {
+    if (paneCount(layout) === 1) {
       navigate('new')
       if (isMobile) setSidebarOpen(false)
     }
@@ -626,7 +620,7 @@ function Shell() {
   // rename row is about "this chat", and the address cannot answer that alone: a
   // split can have its focus elsewhere, and the primary pane's view is null by
   // design, so the rule for "which chat is this pane about" lives in one place.
-  const focusedChatId = teamSurface ? null : paneChatId(focused?.view, isChatView(view) ? view : null)
+  const focusedChatId = paneChatId(focused?.view, isChatView(view) ? view : null)
   const openInFocus = (id) => {
     const holder = isChatView(id) ? paneForView(layout, view, id) : null
     if (holder) {
@@ -1191,14 +1185,13 @@ function Shell() {
   }
   const focusPrimary = () =>
     setLayout((l) => focusLeaf(l, leaves(l.root).find((p) => p.view === null).id))
-  useShortcut('new-chat', () => openInFocus(teamsActive ? 'team-new' : 'new'), activeKeys)
+  useShortcut('new-chat', () => openInFocus('new'), activeKeys)
   // A new chat in the focused chat's project, by the same path as the
   // sidebar's + on that project. A chat outside any registered project (or
   // no chat in focus) gets the ordinary New chat.
   useShortcut(
     'new-chat-in-project',
     () => {
-      if (teamsActive) return openInFocus('team-new')
       const record = focusedChatId ? (chats?.[focusedChatId] ?? (sessions ?? []).find((s) => s.id === focusedChatId)) : null
       const setup = record ? chatSetup(record, { projects: projects ?? [], thisDevice }) : null
       if (setup?.projectId) newChatIn(setup.projectId)
@@ -1219,13 +1212,13 @@ function Shell() {
     'archive',
     () => {
       const v = focused?.view ?? view
-      if (teamSurface || !focused || !isChatView(v) || !chats[v]) return false
+      if (!focused || !isChatView(v) || !chats[v]) return false
       archiveFrom(focused, v)
     },
     activeKeys,
   )
   useShortcut('toggle-sidebar', () => setSidebarOpen((v) => !v), activeKeys)
-  useShortcut('toggle-browser', toggleBrowser, activeKeys && canBrowse && !teamSurface)
+  useShortcut('toggle-browser', toggleBrowser, activeKeys && canBrowse)
   // The agent of the chat in the primary pane opening a tab opens the browser beside it,
   // showing that tab. Another chat's agent never steals the view: its tab carries its
   // badge in the browser instead. A pane the person closed stays closed until the agent
@@ -1255,11 +1248,9 @@ function Shell() {
       stop?.()
     }
   }, [])
-  useShortcut('toggle-mode', () => switchMode(
-    teamsActive ? (isMobile ? 'cloud' : 'local') : mode === 'local' ? 'cloud' : directory.teams.length ? 'teams' : 'local',
-  ), desk)
-  useShortcut('split-right', () => splitWorkspace(layout.focus, 'row'), desk && !teamSurface)
-  useShortcut('split-down', () => splitWorkspace(layout.focus, 'col'), desk && !teamSurface)
+  useShortcut('toggle-mode', () => switchMode(mode === 'local' ? 'cloud' : 'local'), desk)
+  useShortcut('split-right', () => splitWorkspace(layout.focus, 'row'), desk)
+  useShortcut('split-down', () => splitWorkspace(layout.focus, 'col'), desk)
   // Ctrl+1..4: the panes in reading order, the way VS Code numbers its
   // editor groups.
   const focusPane = index => {
@@ -1360,10 +1351,10 @@ function Shell() {
   useShortcut(
     'pop-out-chat',
     () => {
-      if (!desktopPopout || teamSurface || !focusedChatId) return false
+      if (!desktopPopout || !focusedChatId) return false
       popOutChat(focusedChatId)
     },
-    desk && desktopPopout && !teamSurface && Boolean(focusedChatId),
+    desk && desktopPopout && Boolean(focusedChatId),
   )
 
   const closePane = id => {
@@ -1379,7 +1370,7 @@ function Shell() {
   useShortcut(
     'close-pane',
     () => {
-      if (teamSurface || !focused || paneCount(layout) < 2) return false
+      if (!focused || paneCount(layout) < 2) return false
       closePane(focused.id)
     },
     desk,
@@ -1448,10 +1439,9 @@ function Shell() {
       <PluginView viewKey={view} />
     ) : view === 'account' ? (
       <AccountView onOpenMachines={openMachines} onOpenTeams={() => openInFocus('teams')} onOpenAppAccounts={() => setAccountManager(true)} />
-    ) : view === 'team-new' ? (
-      <TeamNewChat directory={directory} onManage={() => openInFocus('teams')} />
     ) : view === 'teams' ? (
-      <TeamsView key={teamsAccount} directory={directory} email={cloud?.account?.email} signedIn={Boolean(teamsAccount)} onWorkspace={() => openInFocus('team-new')} onAccount={() => openInFocus('account')} />
+      <TeamsView key={teamsAccount} directory={directory} email={cloud?.account?.email} signedIn={Boolean(teamsAccount)}
+        onAccount={() => openInFocus('account')} harnesses={capabilities?.harnesses ?? null} renderApps={renderTeamApps} />
     ) : view === 'mobile' ? (
       <MobileView />
     ) : view === 'metrics' ? (
@@ -1740,11 +1730,10 @@ function Shell() {
       nativeSessions={nativeIndex.sessions}
       nativeLinks={mode === 'local' ? nativeIndex.links : null}
       mode={mode}
-      offersTeams={directory.teams.length > 0}
-      teamsActive={teamsActive}
+      teamOffers={directory.offers}
       cloudNoticeSlot={sidebarOpen && !isMobile ? setCloudNoticeTarget : undefined}
       onMode={switchMode}
-      onSelect={(id) => (POPUP_VIEWS.includes(id) ? showPopup(id) : openInFocus(teamsActive && id === 'new' ? 'team-new' : id))}
+      onSelect={(id) => (POPUP_VIEWS.includes(id) ? showPopup(id) : openInFocus(id))}
       onSplit={openBeside}
       canSplitChat={canSplitChat}
       onAddProject={addProject}
@@ -1775,7 +1764,7 @@ function Shell() {
       onClose={() => setPalette(null)}
       onOpenChat={openSearchChat}
       nativeSessions={nativeIndex.sessions}
-      onOpenProject={teamSurface ? null : newChatIn}
+      onOpenProject={newChatIn}
       projectCatalog={isMobile ? palette.catalog ?? [] : null}
       onRace={() => setRacing(true)}
       raceFree={freePanes(layout)}
@@ -1788,23 +1777,22 @@ function Shell() {
       onRenameChat={openRename}
       onNewWithSetup={newChatWithSetup}
       focusedChatId={isNativeChatId(focusedChatId) ? null : focusedChatId}
-      workspaceActions={!teamSurface}
-      includeChats={!teamSurface}
+      workspaceActions
+      includeChats
       cloudChatsOnly={isMobile}
-      onOpenMachine={teamSurface ? null : (id) => {
+      onOpenMachine={(id) => {
         setOpenDevice({ id, nonce: Date.now() })
         goView('machines')
       }}
       destinations={[
         ...searchViewRows(
-          [...STATIC_VIEWS.filter((id) => !['team-new', 'teams'].includes(id)),
-          ...(directory.teams.length ? ['team-new', 'teams'] : [])],
-          teamSurface ? [] : pluginHost?.viewsFor(frontProject(sidebarActive, { sessions, projects, viewInfo: pluginViewInfo })),
+          STATIC_VIEWS,
+          pluginHost?.viewsFor(frontProject(sidebarActive, { sessions, projects, viewInfo: pluginViewInfo })),
         ),
         ...searchSettingRows({
           mobile: isMobile,
           browser: canBrowse && !isMobile,
-          archived: teamSurface ? [] : [...archivedSessions(isMobile ? sessionsForMode(sessions, 'cloud', thisDevice) : sessions, archived), ...nativeArchived],
+          archived: [...archivedSessions(isMobile ? sessionsForMode(sessions, 'cloud', thisDevice) : sessions, archived), ...nativeArchived],
           chats,
           plugins: pluginHost?.settingsPlugins?.map(({ plugin, name, ui }) => ({ id: plugin.id, name, settings: ui.settings })),
         }),
@@ -1814,7 +1802,7 @@ function Shell() {
         if (setting) showPopup('settings', setting)
         else if (next) {
           setSearchTarget(record ? { view: next, record } : null)
-          goView(next === 'new' && teamsActive ? 'team-new' : next)
+          goView(next)
         }
       }}
     />
@@ -1839,7 +1827,7 @@ function Shell() {
           minimize, maximize, close) renders on every screen, onboarding
           included. */}
       <TitleBar
-        onBrowser={workspaceReady && !teamSurface && canBrowse ? toggleBrowser : undefined}
+        onBrowser={workspaceReady && canBrowse ? toggleBrowser : undefined}
         browserOn={browserOpen}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={workspaceReady ? () => setSidebarOpen((v) => !v) : undefined}
@@ -1847,7 +1835,7 @@ function Shell() {
         onForward={goForward}
         canBack={workspaceReady && hIndex > 0}
         canForward={workspaceReady && hIndex < history.length - 1}
-        onSplit={workspaceReady && !isMobile && !teamSurface ? openWorkspaceLayout : undefined}
+        onSplit={workspaceReady && !isMobile ? openWorkspaceLayout : undefined}
         workspaceLayoutOpen={Boolean(layoutControl)}
       />
       {manualConnect ? (
@@ -1905,17 +1893,13 @@ function Shell() {
                 </div>
               </div>
             )}
-            {!teamSurface && <CloudNotices reviewTarget={sidebarOpen && !isMobile ? cloudNoticeTarget : null} />}
+            <CloudNotices reviewTarget={sidebarOpen && !isMobile ? cloudNoticeTarget : null} />
             <div className="main-row">
               {workspaceNotice && <div className="workspace-notice" role="status">{workspaceNotice}<button type="button" aria-label="Dismiss layout notice" onClick={() => setWorkspaceNotice(null)}><X size={16} /></button></div>}
               {/* One frame for the main area, split or not: with a single
                   pane it is just the app's view (no header), and either way
                   it is where a dragged chat can land and split. */}
-              {teamSurface ? (
-                <ViewBoundary key={view} onNewChat={() => openInFocus('team-new')}>
-                  {primaryContent}
-                </ViewBoundary>
-              ) : <SplitArea
+              <SplitArea
                 layout={layout}
                 setLayout={setLayout}
                 labelFor={paneLabel}
@@ -1932,12 +1916,12 @@ function Shell() {
                 // A saved "chat" pane comes back holding the chat on screen, so
                 // the header can also say whose pane it is while it is split.
                 currentChat={isChatView(view) && !isNativeChatId(view) ? view : null}
-              />}
+              />
               {/* The browser docked right: beside the chat, never instead
                   of it. The floating bar (on the homepage) and the sidebar
                   open and close it. */}
               {/* On the phone it is the whole screen instead, over the app. */}
-              {!teamSurface && browserOpen && canBrowse && (isMobile ? (
+              {browserOpen && canBrowse && (isMobile ? (
                 <BrowserPhoneView onClose={() => setBrowserOpen(false)} askToShow={browserAsk} />
               ) : (
                 <>

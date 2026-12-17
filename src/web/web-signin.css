@@ -355,6 +355,34 @@
 .web-signin button:focus-visible,
 .web-signin a:focus-visible { outline: 2px solid #42c6ff; outline-offset: 3px; }
 
+/* Teams sits in the door's own column, on the door's surfaces. */
+.web-signin .panel.teams-panel {
+  --tm-surface: var(--door-surface);
+  --tm-surface-soft: rgb(255 255 255 / 2%);
+  --tm-control: rgba(255, 255, 255, 0.05);
+  --tm-well: rgba(0, 0, 0, 0.32);
+  --tm-line: var(--door-line);
+  --tm-line-strong: var(--door-line-strong);
+  --tm-text: var(--door-text);
+  --tm-muted: var(--door-muted);
+  --tm-subtle: var(--door-subtle);
+  --tm-focus: #42c6ff;
+  --tm-radius: 16px;
+  --tm-btn-radius: 999px;
+  --tm-title: 500 28px/1.22 Inter, system-ui, -apple-system, sans-serif;
+  padding: 0;
+  overflow: visible;
+  background: none;
+  scrollbar-gutter: auto;
+}
+.web-signin .teams-content { max-width: none; padding: 0; }
+/* Teams grows as people are invited. Where the column is centred with room
+   to spare, reserving the scrollbar on both edges keeps it from sliding
+   sideways when the bar appears, and leaves it centred under the topbar. */
+@media (min-width: 880px) {
+  .web-signin-content:has(.teams-panel) { scrollbar-gutter: stable both-edges; }
+}
+
 .web-signin-account-surface {
   margin-top: 24px;
   border: 1px solid var(--door-line);
@@ -443,6 +471,7 @@
   .web-signin-nav button { padding: 0 10px; font-size: 12.5px; min-height: 36px; }
   .web-signin-main { padding: 32px 16px 36px; }
   .web-signin-panel h1 { font-size: 24px; }
+  .web-signin .panel.teams-panel { --tm-title: 500 24px/1.22 Inter, system-ui, -apple-system, sans-serif; }
   .web-signin-machine-row {
     grid-template-columns: 52px minmax(0, 1fr);
     gap: 10px 14px;
