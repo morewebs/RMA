@@ -1170,6 +1170,21 @@ impl Supervisor {
         let team: HashSet<SessionId> = match agent.map(str::trim).filter(|a| !a.is_empty()) {
             Some(wanted) => {
                 let target = self.member(&tree, caller, wanted, &settings, false)?;
+                // A worker's worker reports to the worker that started it,
+                // never to this wait.
+                if let Some(own) = target
+                    .parent
+                    .as_ref()
+                    .filter(|p| p.chat != *caller)
+                    .and_then(|p| tree.get(&p.chat))
+                {
+                    return Err(format!(
+                        "\"{}\" reports to \"{}\" ({}), not to you: wait on that one instead.",
+                        name_of(target),
+                        name_of(own),
+                        own.id
+                    ));
+                }
                 HashSet::from([target.id])
             }
             None => tree.descendants(caller).iter().map(|s| s.id).collect(),
@@ -1398,8 +1413,16 @@ impl Supervisor {
             return Err(format!("A message is at most {MESSAGE_LIMIT} characters."));
         }
         if !target.status.is_alive() {
+            // Resuming keeps the worker's conversation and worktree; only
+            // the compact tools offer it, and not for a sibling.
+            let own = tree.descendants(caller).iter().any(|s| s.id == target.id);
+            let next = if settings.compact_tools && own {
+                "agents_act with action \"resume\" brings it back with its conversation, then message it"
+            } else {
+                "start a new worker with agents_spawn if the work goes on"
+            };
             return Err(format!(
-                "\"{}\" is {} and takes no messages; start a new worker with agents_spawn if the work goes on.",
+                "\"{}\" is {} and takes no messages; {next}.",
                 name_of(&target),
                 state_word(target.status)
             ));
@@ -3642,6 +3665,31 @@ Do the thing."
         set_status(&supervisor, &worker, SessionStatus::Idle);
         let answer = wait.await.expect("the wait ran").expect("an answer");
         assert!(answer.contains("queued meanwhile"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn a_stopped_worker_is_resumed_rather_than_replaced() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "idle", None);
+        let worker = a_chat(&supervisor, "Worker", "stopped", Some(lead));
+        let refused = supervisor
+            .team_message(&lead, &worker.to_string(), "go on", false)
+            .await
+            .expect_err("a stopped worker takes no messages");
+        assert!(refused.contains("\"resume\""), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn a_wait_on_a_workers_worker_points_to_the_worker_it_reports_to() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "idle", None);
+        let middle = a_chat(&supervisor, "Middle", "working", Some(lead));
+        let leaf = a_chat(&supervisor, "Leaf", "working", Some(middle));
+        let refused = supervisor
+            .team_wait(&lead, Some(1), Some(&leaf.to_string()), None, true)
+            .await
+            .expect_err("its report never comes to this wait");
+        assert!(refused.contains(&middle.to_string()), "{refused}");
     }
 
     #[tokio::test]
