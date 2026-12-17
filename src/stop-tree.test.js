@@ -26,6 +26,8 @@ const team = [
 ]
 
 const fail = (status, message = `HTTP ${status}`) => Object.assign(new Error(message), { status })
+// The daemon's own answer for a chat it is not running: a 404 with its words.
+const gone = (id) => Object.assign(fail(404, `session ${id} is not running`), { body: { error: `session ${id} is not running` } })
 
 function fakeClient({ tree, stop } = {}) {
   const calls = []
@@ -81,16 +83,14 @@ test('a daemon that answers per member is asked once, and its answer is the outc
   assert.equal(out.members.filter(isDown).length, 4)
 })
 
-test('an older daemon stopped the workers already: they are not stopped again, and the chat itself is stopped after', async () => {
+test('an older daemon stopped the workers already: each is asked once more, and the chat itself is stopped first', async () => {
   // This is the daemon in this repo before the per-member answer: the body
   // is ignored, everything alive under the chat is stopped, the count comes
-  // back and the chat itself stays up.
-  const client = fakeClient({ tree: { stopped: 3 } })
+  // back and the chat itself stays up. The workers it took down answer "not
+  // running" to the second ask, and count as stopped.
+  const client = fakeClient({ tree: { stopped: 3 }, stop: (id) => (id === 'L' ? Promise.resolve({ id }) : Promise.reject(gone(id))) })
   const out = await stopTree(client, { chatId: 'L', sessions: team, includeSelf: true })
-  assert.deepEqual(client.calls, [
-    ['tree', 'L', { includeSelf: true }],
-    ['stop', 'L'],
-  ])
+  assert.deepEqual(client.calls.map((c) => c.slice(0, 2)), [['tree', 'L'], ['stop', 'L'], ['stop', 'W1'], ['stop', 'W2'], ['stop', 'W1a']])
   assert.equal(out.legacy, true)
   assert.deepEqual(out.members.map((m) => [m.id, m.outcome]), [
     ['L', 'stopped'],
@@ -98,17 +98,31 @@ test('an older daemon stopped the workers already: they are not stopped again, a
     ['W2', 'stopped'],
     ['W1a', 'stopped'],
   ])
-  // Without the chat itself: one request and the count, as before.
-  const quiet = fakeClient({ tree: { stopped: 3 } })
+  // Without the chat itself: the workers only.
+  const quiet = fakeClient({ tree: { stopped: 3 }, stop: (id) => Promise.reject(gone(id)) })
   const kept = await stopTree(quiet, { chatId: 'L', sessions: team })
-  assert.deepEqual(quiet.calls, [['tree', 'L', { includeSelf: false }]])
+  assert.deepEqual(quiet.calls.map((c) => c[0]), ['tree', 'stop', 'stop', 'stop'])
   assert.equal(kept.stopped, 3)
+})
+
+test('a count that covers every member does not vouch for one whose stop did not land', async () => {
+  // The count can include a worker the list had not shown yet, so it covers
+  // the known members while one of them is still running.
+  const client = fakeClient({
+    tree: { stopped: 3 },
+    stop: (id) => (id === 'W2' ? Promise.reject(fail(500, 'The App did not exit')) : Promise.reject(gone(id))),
+  })
+  const out = await stopTree(client, { chatId: 'L', sessions: team })
+  const by = Object.fromEntries(out.members.map((m) => [m.id, m]))
+  assert.equal(by.W1.outcome, 'stopped')
+  assert.equal(by.W2.outcome, 'failed')
+  assert.ok(by.W2.reason)
 })
 
 test('when an older daemon stopped fewer than it was shown, each member is asked and the ones that did not stop are named', async () => {
   const client = fakeClient({
     tree: { stopped: 1 },
-    stop: (id) => (id === 'W2' ? Promise.reject(fail(409, 'The chat runs on another device')) : Promise.reject(fail(404, `session ${id} is not running`))),
+    stop: (id) => (id === 'W2' ? Promise.reject(fail(409, 'The chat runs on another device')) : Promise.reject(gone(id))),
   })
   const out = await stopTree(client, { chatId: 'L', sessions: team })
   assert.deepEqual(client.calls.map((c) => c.slice(0, 2)), [['tree', 'L'], ['stop', 'W1'], ['stop', 'W2'], ['stop', 'W1a']])
@@ -125,7 +139,7 @@ test('a device without the route gets per-member stops, roots first, and one gon
   // threw out of the loop and W2 was never stopped.
   const client = fakeClient({
     tree: () => Promise.reject(fail(403, 'not available to your other devices')),
-    stop: (id) => (id === 'W1a' ? Promise.reject(fail(404, `session ${id} is not running`)) : Promise.resolve({ id })),
+    stop: (id) => (id === 'W1a' ? Promise.reject(gone(id)) : Promise.resolve({ id })),
   })
   const wide = [...team, s('W3', 'working', 'L', { spawned: 5 })]
   const out = await stopTree(client, { chatId: 'L', sessions: wide, includeSelf: true })
@@ -171,6 +185,12 @@ test('a refusal from the route itself is not a missing route: a chat the device 
   const old = fakeClient({ tree: () => Promise.reject(fail(404)) })
   await stopTree(old, { chatId: 'L', sessions: team, includeSelf: true })
   assert.deepEqual(old.calls.map((c) => c[0]), ['tree', 'stop', 'stop', 'stop', 'stop'])
+  // A 404 from the way there is neither: a paired phone whose access was
+  // taken back hears it on every request, and must not read it as "gone".
+  const revoked = fakeClient({ tree: () => Promise.reject(fail(404, 'This phone no longer has access. Scan a new code.')) })
+  const away = await stopTree(revoked, { chatId: 'L', sessions: team, includeSelf: true })
+  assert.deepEqual(revoked.calls.map((c) => c[0]), ['tree'])
+  assert.ok(away.members.every((m) => m.outcome === 'failed'))
 })
 
 test('when nobody knows what stopped, a chat the list shows down is not called a failure', async () => {
@@ -192,6 +212,17 @@ test('a stop already landing counts as stopped, and any other refusal is a failu
   const members = await stopEach(client, [[s('a', 'working')], [s('b', 'working')]])
   assert.deepEqual(members.map((m) => m.outcome), ['stopped', 'failed'])
   assert.ok(members[1].reason)
+})
+
+test('only the daemon saying it does not run a chat reads as not running', async () => {
+  // A 404 with no words of the daemon's own came from the way there (a
+  // revoked pairing, a missing route), so nobody knows whether it stopped.
+  const client = fakeClient({
+    stop: (id) => Promise.reject(id === 'a' ? gone(id) : fail(404, 'This phone no longer has access. Scan a new code.')),
+  })
+  const members = await stopEach(client, [[s('a', 'working'), s('b', 'working')]])
+  assert.deepEqual(members.map((m) => m.outcome), ['not_running', 'failed'])
+  assert.match(members[1].reason, /no longer has access/)
 })
 
 test('a chat is stopped on the daemon that runs it, and a chat run here never takes a trip to itself', () => {

@@ -11,11 +11,13 @@
 // less, and both are met here rather than at every caller:
 //
 // - One from before that answer stops everything under the chat (and never
-//   the chat itself), then answers a bare count. Those workers are down
-//   already and sent no reports, so they are not stopped again; the chat
-//   itself is stopped on its own when it was asked for. When the count falls
-//   short of the members this console knew of, each of them is asked once
-//   more, so the ones that did not stop are named rather than guessed at.
+//   the chat itself), then answers a bare count. The chat itself is stopped
+//   on its own when it was asked for, and then each member this console
+//   knew of is asked once more, so one whose stop did not land is stopped
+//   now or named rather than guessed at. The count alone cannot vouch for
+//   them: it can include a worker the list had not shown yet. When it covers
+//   every known member, one that answers "not running" was taken down by
+//   the team stop, and counts as stopped.
 // - One that does not offer the route to this device at all (the peer gate's
 //   refusal, or a route it does not have) gets per-member stops: the chat
 //   first, then each level after the one above it, every member answering
@@ -40,12 +42,19 @@ export const FAILED = 'failed'
 
 const OUTCOMES = [STOPPED, NOT_RUNNING, FAILED]
 
-// A route this device does not offer: refused by the peer gate, absent (a
-// bare 404: a refusal from the route itself carries its words, like the
-// gate's "no such chat here"), or answering another method. Anything else
-// came from the route itself.
+// A route this device does not offer: refused by the peer gate, absent, or
+// answering another method. Absent is the daemon's bare 404, with no words
+// at all: a refusal from the route itself carries its words (the gate's "no
+// such chat here"), and so does a 404 from the way there (a paired phone
+// whose access was taken back). Anything else came from the route itself.
 function noRoute(err) {
-  return err?.status === 403 || err?.status === 405 || (err?.status === 404 && !err?.body)
+  return err?.status === 403 || err?.status === 405 || (err?.status === 404 && !err?.body && err?.message === 'HTTP 404')
+}
+
+// The daemon saying it does not run this chat: its 404, with its words. A
+// 404 without them came from the way there, and says nothing of the chat.
+function notRunning(err) {
+  return sessionGone(err) && Boolean(err?.body)
 }
 
 /** Whether a member is down after a stop: stopped by it, or not running to begin with. */
@@ -98,7 +107,7 @@ function member(session, outcome, reason = null) {
 function settled(session, result) {
   if (result.status === 'fulfilled') return member(session, STOPPED)
   const err = result.reason
-  if (sessionGone(err)) return member(session, NOT_RUNNING)
+  if (notRunning(err)) return member(session, NOT_RUNNING)
   // Another stop of the same chat got there first and is landing now.
   if (err?.status === 409 && /already stopping/i.test(String(err?.message ?? ''))) return member(session, STOPPED)
   return member(session, FAILED, errorCopy(err))
@@ -157,9 +166,10 @@ export async function stopTree(client, { chatId, sessions = [], includeSelf = fa
   const own = includeSelf ? levels.slice(0, 1) : []
   const below = includeSelf ? levels.slice(1) : levels
   const members = await stopEach(client, own)
-  const known = below.flat()
   const count = Number(answer?.stopped)
-  if (Number.isFinite(count) && count >= known.length) members.push(...known.map((session) => member(session, STOPPED)))
-  else members.push(...(await stopEach(client, below)))
+  const covered = Number.isFinite(count) && count >= below.flat().length
+  for (const row of await stopEach(client, below)) {
+    members.push(covered && row.outcome === NOT_RUNNING ? { ...row, outcome: STOPPED } : row)
+  }
   return result(members, true)
 }
