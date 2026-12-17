@@ -53,7 +53,9 @@ export function useTeams(request, accountId) {
   }, [request, accountId, revision])
   const current = accountId && state?.accountId === accountId ? state : null
   const teams = current?.teams ?? []
-  const selected = teamChoice(teams, active?.accountId === accountId ? active.id : null)
+  // With no account, nothing was remembered: an unloaded account (undefined)
+  // must not match a missing choice (null).
+  const selected = teamChoice(teams, accountId && active?.accountId === accountId ? active.id : null)
   return {
     request,
     reload,
