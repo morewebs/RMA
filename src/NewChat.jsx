@@ -124,7 +124,8 @@ export default function NewChat({
   compact: splitCompact = false,
 }) {
   const phone = usePhoneLayout()
-  const narrowComposer = useCompactComposer()
+  const viewRef = useRef(null)
+  const narrowComposer = useCompactComposer(viewRef)
   const compact = !phone && (splitCompact || narrowComposer)
   const composerKey = scopedComposerKey('new', composerScope)
   const privacy = usePrivacyMode()
@@ -1688,7 +1689,7 @@ export default function NewChat({
     )
 
   return (
-    <div className={`newchat${phone ? ' is-phone' : ''}`} data-options-open={optionsOpen || undefined} data-home-state={mobileStatus?.kind}>
+    <div ref={viewRef} className={`newchat${phone ? ' is-phone' : ''}`} data-options-open={optionsOpen || undefined} data-home-state={mobileStatus?.kind}>
       {/* The top of the page, not the composer: the saved setups sit on the left
           and the floating bar on the right, so the row above the greeting has room
           instead of squeezing into the box with the pickers. */}

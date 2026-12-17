@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { COMPACT_COMPOSER_VIEW_WIDTH, composerIsCompact } from './compact-composer.js'
+
+test('a view too narrow for the full row of pickers gets the compact composer', () => {
+  // A 700 px window with the sidebar open leaves a 436 px view: the App
+  // label crushed to "C..." and the model picker to a bare caret.
+  assert.equal(composerIsCompact(436, false), true)
+  assert.equal(composerIsCompact(COMPACT_COMPOSER_VIEW_WIDTH - 1, false), true)
+})
+
+test('a view wide enough keeps the full composer', () => {
+  assert.equal(composerIsCompact(COMPACT_COMPOSER_VIEW_WIDTH, false), false)
+  assert.equal(composerIsCompact(1016, false), false)
+})
+
+test('a narrow window is compact whatever the view measures', () => {
+  assert.equal(composerIsCompact(1016, true), true)
+})
+
+test('a view not measured yet does not count as narrow', () => {
+  assert.equal(composerIsCompact(0, false), false)
+})
+
+test('New chat and the chat view measure their own width for the composer', () => {
+  for (const file of ['./NewChat.jsx', './ChatView.jsx']) {
+    const source = readFileSync(new URL(file, import.meta.url), 'utf8')
+    assert.match(source, /useCompactComposer\((\w+)\)/, `${file} passes its view to useCompactComposer`)
+    const ref = source.match(/useCompactComposer\((\w+)\)/)[1]
+    assert.match(source, new RegExp(`ref=\\{${ref}\\}`), `${file} attaches ${ref} to its view`)
+  }
+})
+
+test('the compact toolbar follows the class the view sets, in a split or not', () => {
+  const css = readFileSync(new URL('./composer.css', import.meta.url), 'utf8')
+  // A New chat narrowed by the sidebar is not in a split; its pickers must
+  // still fold behind Chat options once the view marks the toolbar compact.
+  assert.match(css, /:is\(\.cv-foot, \.nc-foot\)\.is-compact-composer > \.nc-pickers \{ display: none; \}/)
+  assert.doesNotMatch(css, /\.split-area\.is-split \.nc-foot\)\.is-compact-composer/)
+})

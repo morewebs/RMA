@@ -670,7 +670,8 @@ export default function ChatView({
 }) {
   const privacy = usePrivacyMode()
   const phone = usePhoneLayout()
-  const narrowComposer = useCompactComposer()
+  const viewRef = useRef(null)
+  const narrowComposer = useCompactComposer(viewRef)
   const compactControls = compact || phone || narrowComposer
   const {
     capabilities,
@@ -1893,7 +1894,7 @@ export default function ChatView({
   }
 
   return (
-    <div className="chatview">
+    <div ref={viewRef} className="chatview">
       <ComponentBoundary key={chat.id + ":header"} label="Chat header">
         <ChatHeader
           chat={chat}

@@ -1,4 +1,5 @@
-import { createContext, useContext, useSyncExternalStore } from 'react'
+import { createContext, useContext, useLayoutEffect, useState, useSyncExternalStore } from 'react'
+import { composerIsCompact } from './compact-composer.js'
 import { isMobile } from './platform.js'
 
 // Layout is independent of the platform. A narrow browser shares the
@@ -27,6 +28,23 @@ function watchComposerWidth(onChange) {
   media.addEventListener('change', onChange)
   return () => media.removeEventListener('change', onChange)
 }
-export function useCompactComposer() {
-  return useSyncExternalStore(watchComposerWidth, () => window.matchMedia(COMPACT_COMPOSER_QUERY).matches, () => false)
+/**
+ * Whether the composer folds its pickers: in a narrow window, or when the
+ * view holding it (`viewRef`) is narrower than the full row of pickers.
+ */
+export function useCompactComposer(viewRef) {
+  const narrowWindow = useSyncExternalStore(watchComposerWidth, () => window.matchMedia(COMPACT_COMPOSER_QUERY).matches, () => false)
+  // A boolean, so only crossing the line re-renders: the width itself
+  // changes on every frame of a pane resize.
+  const [narrowView, setNarrowView] = useState(false)
+  useLayoutEffect(() => {
+    const view = viewRef?.current
+    if (!view || typeof ResizeObserver === 'undefined') return undefined
+    const measure = () => setNarrowView(composerIsCompact(view.getBoundingClientRect().width, false))
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(view)
+    return () => watch.disconnect()
+  }, [viewRef])
+  return narrowWindow || narrowView
 }
