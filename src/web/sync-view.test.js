@@ -7,8 +7,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   EMPTY_SUMMARY,
+  STALE_READS_PER_POLL,
+  STALE_REREAD_MS,
   advanceCursor,
   answerLabel,
+  foldPage,
   answerRefusal,
   answerRequest,
   canAnswerDecision,
@@ -405,4 +408,62 @@ test('the rows whose log moved on are read again, newest first and a few at a ti
     'b has folded all it has, c is told its status by the summary, d is not read yet at all',
   )
   assert.deepEqual(staleSummaryRows(rows, { folded: new Map(), cached: () => true, limit: 2 }).map((row) => row.id), ['a', 'b'])
+})
+
+test('a busy list reads only a few logs a poll, and none it read a moment ago', () => {
+  // Thirty workers streaming at once: every one's head moves on every poll.
+  const rows = Array.from({ length: 30 }, (_, i) => ({ id: `w${i}`, executor: 'm1', head: 100 + i, updatedAt: 1000 - i }))
+  const folded = new Map(rows.map((row) => [row.id, 10]))
+  const cached = () => true
+  const first = staleSummaryRows(rows, { folded, cached, now: 50_000 })
+  assert.equal(first.length, STALE_READS_PER_POLL)
+  assert.ok(STALE_READS_PER_POLL <= 3)
+  assert.deepEqual(first.map((row) => row.id), ['w0', 'w1', 'w2'], 'the newest first')
+  const readAt = new Map(first.map((row) => [row.id, 50_000]))
+  const next = staleSummaryRows(rows, { folded, cached, readAt, now: 55_000 })
+  assert.deepEqual(next.map((row) => row.id), ['w3', 'w4', 'w5'], 'the rows just read wait their turn')
+  const later = staleSummaryRows(rows, { folded, cached, readAt, now: 50_000 + STALE_REREAD_MS })
+  assert.equal(later[0].id, 'w0', 'and are read again once the wait is up')
+})
+
+test('a read that brought nothing waits like any other, so it is not read on every poll', () => {
+  const rows = [{ id: 'w1', executor: 'm1', head: 9, updatedAt: 10 }]
+  const readAt = new Map([['w1', 1000]])
+  assert.deepEqual(staleSummaryRows(rows, { folded: new Map([['w1', 3]]), cached: () => true, readAt, now: 1000 + 5000 }), [])
+})
+
+test('an open chat is left to its own poll, unless that poll is past what the row took', () => {
+  const rows = [
+    { id: 'open', executor: 'm1', head: 9, updatedAt: 20 },
+    { id: 'shut', executor: 'm1', head: 9, updatedAt: 10 },
+  ]
+  const picked = staleSummaryRows(rows, { folded: new Map(), cached: () => true, watched: (row) => row.id === 'open' })
+  assert.deepEqual(picked.map((row) => row.id), ['shut'])
+})
+
+test('a page folds only the events the row has not taken, and only when they follow on', () => {
+  const row = { id: 'w1', executor: 'm1', head: 4, updatedAt: 25 }
+  const before = syncedSession({ id: 'w1', executor: 'm1', head: 2, updatedAt: 10 }, [
+    created(0, 'starting'),
+    logged(1, 'session.status_changed', { status: 'working' }),
+  ])
+  // A page that starts at 0 (an open chat's first read) and runs past the fold.
+  const page = [
+    created(0, 'starting'),
+    logged(1, 'session.status_changed', { status: 'working' }),
+    logged(2, 'session.status_changed', { status: 'waiting' }),
+    logged(3, 'message.delta', { turn: 0, text: 'hi' }),
+  ]
+  const fold = foldPage(before, row, page, 1)
+  assert.equal(fold.session.status, 'waiting')
+  assert.equal(fold.folded, 3)
+  assert.equal(foldPage(fold.session, row, page, 3), null, 'a page it has taken already brings nothing')
+  const gap = [logged(5, 'message.delta', { turn: 0, text: 'more' })]
+  assert.equal(foldPage(fold.session, row, gap, 3), null, 'a page after a gap waits for a read from where the row stopped')
+  // A page that landed late, after the row took more, does not put an older
+  // status back over a newer one.
+  const late = foldPage(fold.session, row, [logged(1, 'session.status_changed', { status: 'working' }), logged(4, 'session.status_changed', { status: 'stopped' })], 3)
+  assert.equal(late.session.status, 'stopped')
+  assert.equal(late.folded, 4)
+  assert.equal(foldPage(late.session, row, [logged(2, 'session.status_changed', { status: 'working' })], 4), null)
 })

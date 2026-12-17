@@ -303,17 +303,46 @@ export function refreshedSession(cached, row) {
   }
 }
 
+/// How long a row read again for its status waits before its next read, and
+/// how many such reads one summary poll makes. Every streamed word moves a
+/// busy chat's head, so without both a poll read the whole log tail of every
+/// busy chat on the list, every five seconds.
+export const STALE_REREAD_MS = 20000
+export const STALE_READS_PER_POLL = 3
+
 /// The rows worth reading again: read from their log before (`cached`), with
 /// events past the last one folded into them (`folded`, by id), and a summary
 /// that does not say their status itself, so the log is the only place it
-/// moves. Newest activity first, at most `limit`, so a long list catches up a
-/// few rows a poll instead of reading every log at once.
-export function staleSummaryRows(rows, { folded = new Map(), cached = () => false, limit = 12 } = {}) {
+/// moves. A row an open chat's own poll folds (`watched`) is left to it, and
+/// a row read within `everyMs` (`readAt`, by id) waits, whatever that read
+/// brought. Newest activity first, at most `limit`, so a long list catches up
+/// a few rows a poll instead of reading every log at once.
+export function staleSummaryRows(rows, {
+  folded = new Map(),
+  cached = () => false,
+  watched = () => false,
+  readAt = new Map(),
+  now = Date.now(),
+  everyMs = STALE_REREAD_MS,
+  limit = STALE_READS_PER_POLL,
+} = {}) {
   return (Array.isArray(rows) ? rows : [])
-    .filter((row) => row?.executor && row.status === undefined && cached(row))
+    .filter((row) => row?.executor && row.status === undefined && cached(row) && !watched(row))
     .filter((row) => Number.isFinite(row.head) && row.head - 1 > (folded.get(row.id) ?? -1))
+    .filter((row) => !(now - (readAt.get(row.id) ?? Number.NEGATIVE_INFINITY) < everyMs))
     .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
     .slice(0, limit)
+}
+
+/// A page of a row's log folded into the row: only the events past `folded`,
+/// the last one it took. Returns the row and where its fold now stands, or
+/// null when the page brings nothing new, or when its new events do not
+/// follow on from `folded`: a status change in the gap would be lost, so the
+/// row waits for a read from where it stopped.
+export function foldPage(before, row, events, folded = -1) {
+  const fresh = (Array.isArray(events) ? events : []).filter((event) => Number.isFinite(event?.seq) && event.seq > folded)
+  if (!fresh.length || fresh[0].seq > folded + 1) return null
+  return { session: syncedSession(row, fresh, before), folded: advanceCursor(folded, { events: fresh }) }
 }
 
 /// The machine summaries merged into one list of chats, newest first. A chat
