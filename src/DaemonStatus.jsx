@@ -46,6 +46,11 @@ export default function DaemonStatus({ onManualConnect = null }) {
     return () => clearTimeout(timer)
   }, [retrying])
 
+  // The button restarts the shell's sidecar. A browser tab has no shell and
+  // no daemon to restart, so the offer is left out there rather than pressed
+  // into nothing.
+  const canRetry = status.action === 'try-now' && !booting && failed && hasTauri
+
   const retryNow = () => {
     if (retrying) return
     setRetrying(true)
@@ -77,15 +82,15 @@ export default function DaemonStatus({ onManualConnect = null }) {
             {status.tone === 'failed' && <p className="ds-note">{status.note}</p>}
           </div>
         ) : <LoadingIndicator label={status.title} size="large" />}
-        {/* The button restarts the shell's sidecar. A browser tab has no
-            shell and no daemon to restart, so the offer is left out there
-            rather than pressed into nothing. */}
-        {status.action === 'try-now' && !booting && failed && hasTauri && (
+        {canRetry && (
           <button className="ds-cta" onClick={retryNow} disabled={retrying}>
             {retrying ? 'Restarting...' : 'Try now'}
           </button>
         )}
-        <button type="button" className="ds-link ds-reload" onClick={() => window.location.reload()}>
+        {/* With no restart to offer, a reload is the failure's one recovery,
+            so it takes the button's place instead of a link's. */}
+        <button type="button" className={failed && !canRetry ? 'ds-cta ds-reload' : 'ds-link ds-reload'}
+          onClick={() => window.location.reload()}>
           Reload RMA
         </button>
         {onManualConnect && !isMobile && (
