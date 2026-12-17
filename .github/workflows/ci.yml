@@ -457,7 +457,7 @@ jobs:
           scripts/make-update-delta.sh OpenRemote-Nightly-Setup-x64 "$VERSION" \
             "$previous_base" \
             src-tauri/target/nightly-raw-tauri.conf.json staged
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: needs.nightly-plan.result == 'success' && runner.os == 'Windows'
         with:
           name: nightly-windows
@@ -514,7 +514,7 @@ jobs:
           mkdir -p staged
           cp "${images[0]}" staged/OpenRemote-Nightly-x86_64.AppImage
           cp "${sigs[0]}" staged/OpenRemote-Nightly-x86_64.AppImage.sig
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: needs.nightly-plan.result == 'success' && runner.os == 'Linux'
         with:
           name: nightly-linux
@@ -639,7 +639,7 @@ jobs:
           mkdir -p "staged-jni/${{ matrix.abi }}"
           cp -L src-tauri/gen/android/app/src/main/jniLibs/${{ matrix.abi }}/*.so "staged-jni/${{ matrix.abi }}/"
           ls -la "staged-jni/${{ matrix.abi }}"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-android-lib-${{ matrix.abi }}
           path: staged-jni/${{ matrix.abi }}/*.so
@@ -789,7 +789,7 @@ jobs:
             fi
             cp "$APK" "staged/OpenRemote-Nightly-${name}.apk"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-android
           path: staged/*.apk
