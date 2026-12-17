@@ -232,6 +232,16 @@
   gap: 2px;
 }
 
+/* A phone held sideways has under 400 px of height. The header keeps one
+   row, its details beside the title, so the conversation is not left with
+   four lines between the header and the composer. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .is-mobile .ch {
+    grid-template: "title meta actions" auto / fit-content(45%) minmax(0, 1fr) auto;
+    padding-block: 2px;
+  }
+}
+
 @media (max-width: 640px) {
   .ch { padding-block: 6px 8px; }
 }

@@ -158,6 +158,11 @@
   border-radius: 50%;
 }
 
+/* Sideways, the bar is no taller than its 44 px targets. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .titlebar.is-mobile { height: 44px; }
+}
+
 /* The mark sits at the label's side of the hit target, on the same line
    as the capitals, not floating in the middle of the button. */
 .titlebar.is-mobile .tb-toggle:first-child {
