@@ -37,3 +37,10 @@ test('the workspace stream is wired through beat.js, where its reopen is tested'
   assert.match(source, /attachWorkspaceStream\(beat, api\)/)
   assert.doesNotMatch(source, /api\.workspaceStream\(\{/)
 })
+
+test('a beat that read the same chats keeps the list it had', () => {
+  // A new array every beat re-rendered the whole app and rebuilt every chat
+  // record, twice per beat, for a list that had not changed.
+  const beat = source.slice(source.indexOf('createBeatLoop({'))
+  assert.match(beat, /setSessions\(\(current\) => \(samePayload\(current, list\) \? current : list \?\? \[\]\)\)/)
+})

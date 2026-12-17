@@ -30,6 +30,15 @@ export const BEAT_INTERVAL_MS = 2500
 // safety-net cadence keeps capabilities and liveness verified.
 export const BEAT_STREAM_INTERVAL_MS = 15000
 
+// The least time between the end of one beat and the start of a beat a
+// revision asked for. Every structural event moves the workspace revision,
+// and with a few dozen agents at work one lands during almost every beat: a
+// revision then ran the next beat the moment the last one settled, so the
+// console asked for every list back to back. A revision after a quiet spell
+// is still read at once; a burst is read once more when the gap is up, which
+// takes everything the burst changed.
+export const NOTIFY_GAP_MS = 750
+
 // Consecutive beats with no answer before the connection is called dead.
 // Three beats is about 7.5 s: long enough that one wedged request is not an
 // incident, short enough that the banner is on screen while the user is
@@ -74,6 +83,9 @@ export function nextConnection(connection, { answered, misses }, threshold = MIS
 /// the pending timer's place instead of adding a second loop, and it does
 /// nothing while a beat is in flight.
 ///
+/// `notify` is a revision: a beat runs now, or, within `notifyGapMs` of the
+/// last one settling (or while one is in flight), once when the gap is up.
+///
 /// `catchUp(ms)` is a stream that just opened: what changed while it was
 /// down was never announced, so a beat runs now (after the one in flight, if
 /// there is one), and the loop takes the slower cadence only once a beat has
@@ -85,13 +97,23 @@ export function createBeatLoop({
   currentConnection = () => 'connected',
   intervalMs = BEAT_INTERVAL_MS,
   threshold = MISSES_TO_BANNER,
+  notifyGapMs = NOTIFY_GAP_MS,
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (id) => clearTimeout(id),
+  now = () => Date.now(),
 } = {}) {
   let timer = null
+  // When the pending timer fires, and whether it is the cadence's own or a
+  // revision's trailing beat (which a cadence change must not push back).
+  let timerDue = 0
+  let timerTrails = false
   let stopped = false
   let inFlight = false
+  // A beat asked for while one was in flight: `urgent` runs it as soon as
+  // that one settles (a stream that reopened), otherwise after the gap.
   let pendingKick = false
+  let pendingUrgent = false
+  let settledAt = Number.NEGATIVE_INFINITY
   let currentIntervalMs = intervalMs
   // The cadence a catch-up asked for, taken when a beat next answers.
   let intervalOnAnswer = null
@@ -119,6 +141,7 @@ export function createBeatLoop({
       results = null
     } finally {
       inFlight = false
+      settledAt = now()
     }
     if (stopped) return
     const health = classifyBeat(results)
@@ -130,19 +153,50 @@ export function createBeatLoop({
     }
     onBeat?.({ ...health, misses, connection: verdict.state })
     if (pendingKick) {
+      const urgent = pendingUrgent
       pendingKick = false
-      beat()
+      pendingUrgent = false
+      if (urgent) beat()
+      else trail(notifyGapMs)
       return
     }
     schedule()
   }
 
-  function schedule() {
-    if (stopped || timer != null) return
+  function arm(ms, trails) {
+    timerDue = now() + ms
+    timerTrails = trails
     timer = setTimer(() => {
       timer = null
+      timerTrails = false
       beat()
-    }, currentIntervalMs)
+    }, ms)
+  }
+
+  function schedule() {
+    if (stopped || timer != null) return
+    arm(currentIntervalMs, false)
+  }
+
+  // A beat once the gap is up: it takes the pending timer's place when it is
+  // sooner, and leaves a sooner one alone.
+  function trail(ms) {
+    if (stopped) return
+    if (timer != null) {
+      if (timerDue <= now() + ms) return
+      clearTimer(timer)
+      timer = null
+    }
+    arm(ms, true)
+  }
+
+  function runNow() {
+    if (timer != null) {
+      clearTimer(timer)
+      timer = null
+      timerTrails = false
+    }
+    beat()
   }
 
   function notify() {
@@ -151,11 +205,9 @@ export function createBeatLoop({
       pendingKick = true
       return
     }
-    if (timer != null) {
-      clearTimer(timer)
-      timer = null
-    }
-    beat()
+    const wait = settledAt + notifyGapMs - now()
+    if (wait > 0) trail(wait)
+    else runNow()
   }
 
   return {
@@ -168,7 +220,8 @@ export function createBeatLoop({
       intervalOnAnswer = null
       if (nextMs === currentIntervalMs) return
       currentIntervalMs = nextMs
-      if (timer != null) {
+      // A revision's trailing beat is sooner than any cadence: it stays.
+      if (timer != null && !timerTrails) {
         clearTimer(timer)
         timer = null
         schedule()
@@ -176,21 +229,25 @@ export function createBeatLoop({
     },
     kick() {
       if (stopped || inFlight) return
-      if (timer != null) {
-        clearTimer(timer)
-        timer = null
-      }
-      beat()
+      runNow()
     },
     notify,
     catchUp(nextMs) {
       if (stopped) return
       intervalOnAnswer = typeof nextMs === 'number' && nextMs > 0 ? nextMs : null
-      notify()
+      // A catch-up does not wait out the gap: the beat it runs is the first
+      // news since the stream was down.
+      if (inFlight) {
+        pendingKick = true
+        pendingUrgent = true
+        return
+      }
+      runNow()
     },
     stop() {
       stopped = true
       pendingKick = false
+      pendingUrgent = false
       if (timer != null) clearTimer(timer)
       timer = null
     },
@@ -253,3 +310,4 @@ export function attachWorkspaceStream(
     stopStream = null
   }
 }
+

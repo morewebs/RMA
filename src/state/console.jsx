@@ -536,9 +536,11 @@ export function ConsoleProvider({ children }) {
       run: async () => {
         // Chat metadata is time-sensitive. A slow capability or Cloud
         // probe must not hold up a session list that already arrived.
+        // An unchanged list keeps its identity, like capabilities below: a
+        // new array re-renders every consumer and rebuilds every chat record.
         const sessionRead = api.sessions().then(list => {
           if (stillCurrent(api)) {
-            setSessions(list ?? [])
+            setSessions((current) => (samePayload(current, list) ? current : list ?? []))
             setSessionsAnswered(true)
           }
           return list

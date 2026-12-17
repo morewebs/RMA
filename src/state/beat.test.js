@@ -4,6 +4,7 @@ import {
   BEAT_INTERVAL_MS,
   BEAT_STREAM_INTERVAL_MS,
   MISSES_TO_BANNER,
+  NOTIFY_GAP_MS,
   attachWorkspaceStream,
   classifyBeat,
   createBeatLoop,
@@ -236,7 +237,7 @@ test('stop clears the timer and nothing runs again', async (t) => {
   assert.equal(calls, 1, 'and a kick cannot restart it')
 })
 
-test('setIntervalMs adjusts fallback cadence and notify coalesces while in flight', async (t) => {
+test('setIntervalMs adjusts fallback cadence and notify coalesces while in flight, then waits out the gap', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let calls = 0
   let release = null
@@ -268,7 +269,10 @@ test('setIntervalMs adjusts fallback cadence and notify coalesces while in fligh
   assert.equal(calls, 1, 'still only one beat in flight')
   release()
   await flush()
-  assert.equal(calls, 2, 'coalesced follow-up runs right after settle')
+  assert.equal(calls, 1, 'the follow-up waits out the gap after the settle')
+  t.mock.timers.tick(NOTIFY_GAP_MS)
+  await flush()
+  assert.equal(calls, 2, 'and the two notifications are one beat')
   release()
   await flush()
 
@@ -405,5 +409,63 @@ test('detaching stops the live stream and any re-dial that is waiting', async (t
   const second = attachWorkspaceStream(loop, api)
   second()
   assert.equal(dials.at(-1).stopped, true, 'and a live stream is closed by it')
+  loop.stop()
+})
+
+test('a burst of revisions is read at most once per gap, and its last change is still read', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  let calls = 0
+  const loop = createBeatLoop({
+    run: async () => {
+      calls += 1
+      return answered()
+    },
+    onBeat: () => {},
+  })
+  loop.start()
+  loop.setIntervalMs(BEAT_STREAM_INTERVAL_MS)
+  // Twenty agents at work: a structural event every 10 ms for half a second.
+  for (let i = 0; i < 50; i += 1) {
+    loop.notify()
+    await flush()
+    t.mock.timers.tick(10)
+    await flush()
+  }
+  assert.equal(calls, 1, 'the first revision is read at once, the rest wait for the gap')
+  t.mock.timers.tick(NOTIFY_GAP_MS)
+  await flush()
+  assert.equal(calls, 2, 'one trailing beat reads everything the burst changed')
+  t.mock.timers.tick(NOTIFY_GAP_MS * 4)
+  await flush()
+  assert.equal(calls, 2, 'and with the burst over, the loop is back at its slow pace')
+  loop.stop()
+})
+
+test('a revision after a quiet spell is read at once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  let calls = 0
+  const loop = createBeatLoop({
+    run: async () => {
+      calls += 1
+      return answered()
+    },
+    onBeat: () => {},
+  })
+  loop.start()
+  loop.setIntervalMs(BEAT_STREAM_INTERVAL_MS)
+  loop.notify()
+  await flush()
+  assert.equal(calls, 1)
+  t.mock.timers.tick(NOTIFY_GAP_MS + 1)
+  await flush()
+  loop.notify()
+  await flush()
+  assert.equal(calls, 2, 'no wait when the last beat is older than the gap')
+  // A cadence change while a trailing beat waits does not lose it.
+  loop.notify()
+  loop.setIntervalMs(BEAT_INTERVAL_MS)
+  t.mock.timers.tick(NOTIFY_GAP_MS)
+  await flush()
+  assert.equal(calls, 3, 'the trailing beat survives the cadence change')
   loop.stop()
 })
