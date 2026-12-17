@@ -26,6 +26,8 @@ use tokio::sync::Notify;
 
 use super::{Supervisor, SupervisorError, lock_recovering};
 
+mod worktrees;
+
 /// A final report pushed into the lead's conversation. The original
 /// message stays in the worker transcript.
 const REPORT_EXCERPT: usize = 4_000;
@@ -4018,23 +4020,28 @@ async fn remove_worker_worktree(
     attempts: u32,
 ) -> Result<Removal, String> {
     let wt_root = data_dir.join("worktrees");
+    if !is_worktree_folder(&wt_root, wt_path) {
+        return Err(OUTSIDE_WORKTREES.into());
+    }
     if !wt_path.exists() {
-        if !wt_path.starts_with(&wt_root) || wt_path == wt_root {
-            return Err(OUTSIDE_WORKTREES.into());
-        }
-        let _ = run_git_str(repo, &["worktree", "prune"]).await;
+        // Git may still keep a record of it; only that record goes.
+        worktrees::forget(repo, wt_path).await;
         sweep_set_aside(&wt_root).await;
         return Ok(Removal::AlreadyGone);
     }
+    // The same check on the real paths: a link inside the worktrees folder
+    // must not lead the removal somewhere else.
     let canon_root = std::fs::canonicalize(&wt_root).unwrap_or_else(|_| wt_root.clone());
     let canon_wt = std::fs::canonicalize(wt_path).unwrap_or_else(|_| wt_path.to_path_buf());
-    if !canon_wt.starts_with(&canon_root) || canon_wt == canon_root {
+    if canon_wt.parent() != Some(canon_root.as_path()) {
         return Err(OUTSIDE_WORKTREES.into());
     }
     let name = wt_path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    // Read where git keeps its record while the folder still says.
+    let record = worktrees::record_of(repo, wt_path).await;
     let short = uuid::Uuid::new_v4().simple().to_string();
     let aside = wt_root.join(format!("{SET_ASIDE}{name}-{}", &short[..8]));
     let mut moved = std::fs::rename(wt_path, &aside);
@@ -4051,8 +4058,10 @@ async fn remove_worker_worktree(
             wt_path.display()
         ));
     }
-    // Git forgets a worktree whose folder is gone.
-    let _ = run_git_str(repo, &["worktree", "prune"]).await;
+    // Git forgets a worktree whose record is gone.
+    if let Some(record) = record {
+        worktrees::forget_record(&record);
+    }
     if let Err(e) = delete_folder(&aside).await {
         return Err(format!(
             "The worktree was removed from git, but not all of its files could be deleted ({e}). What is left is in {}.",
@@ -4062,6 +4071,16 @@ async fn remove_worker_worktree(
     // Only now, so the folder goes the moment its caller found it unused.
     sweep_set_aside(&wt_root).await;
     Ok(Removal::Removed)
+}
+
+/// Whether `wt_path` is one of the worktree folders RMA makes: directly in
+/// its worktrees folder, and named as RMA names them. A folder inside one
+/// (where a worker that started in a subfolder works) is not.
+fn is_worktree_folder(wt_root: &Path, wt_path: &Path) -> bool {
+    wt_path.parent() == Some(wt_root)
+        && wt_path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("w-"))
 }
 
 /// The start of the name a worktree folder has while it is being deleted.
@@ -4745,6 +4764,72 @@ Do the thing."
         let top = a_worktree(data.path(), "w-count001");
         assert!(unsaved_work(&top).await.is_err());
         assert!(git_worktree_summary(&top, &"0".repeat(40)).await.is_err());
+    }
+
+    /// The names of the worktrees git keeps a record of in `repo`.
+    fn records(repo: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(repo.join(".git").join("worktrees"))
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    /// Removing one of RMA's worktrees forgets that worktree only: a
+    /// worktree of the user's own on a drive that is not there right now
+    /// keeps its record, with its HEAD and history.
+    #[tokio::test]
+    async fn removing_a_worktree_forgets_only_its_own_git_record() {
+        let root = tempfile::tempdir().unwrap();
+        let (repo, top) = a_repository_with_a_worktree(root.path());
+        let drive = tempfile::tempdir().unwrap();
+        let users = drive.path().join("users-own");
+        git_sync(
+            &repo,
+            &["worktree", "add", "--detach", &users.to_string_lossy()],
+        );
+        std::fs::rename(&users, drive.path().join("unplugged")).unwrap();
+        let gone = root.path().join("worktrees").join("w-2");
+        git_sync(
+            &repo,
+            &["worktree", "add", "-b", "rma/w-2", &gone.to_string_lossy()],
+        );
+        assert_eq!(records(&repo), ["users-own", "w-1", "w-2"]);
+
+        let removed = remove_worker_worktree(root.path(), &repo, &top, 1).await;
+        assert_eq!(removed, Ok(Removal::Removed));
+        assert_eq!(records(&repo), ["users-own", "w-2"]);
+        // A folder someone deleted by hand: only its own record goes.
+        std::fs::remove_dir_all(&gone).unwrap();
+        let removed = remove_worker_worktree(root.path(), &repo, &gone, 1).await;
+        assert_eq!(removed, Ok(Removal::AlreadyGone));
+        assert_eq!(records(&repo), ["users-own"]);
+        // Both branches stay.
+        assert_eq!(
+            git_sync(&repo, &["branch", "--list", "rma/*"]),
+            "rma/w-1\n  rma/w-2"
+        );
+    }
+
+    /// Only a worktree folder itself is ever removed, never a folder inside
+    /// one (where a worker that started in a subfolder works) or beside them.
+    #[tokio::test]
+    async fn a_removal_takes_only_a_whole_worktree_folder() {
+        let data = tempfile::tempdir().unwrap();
+        let top = a_worktree(data.path(), "w-inside01");
+        let inside = top.join("src");
+        let refused = remove_worker_worktree(data.path(), data.path(), &inside, 1).await;
+        assert_eq!(refused, Err(OUTSIDE_WORKTREES.to_string()));
+        assert!(inside.join("work.txt").is_file());
+        let other = a_worktree(data.path(), "kept");
+        let refused = remove_worker_worktree(data.path(), data.path(), &other, 1).await;
+        assert_eq!(refused, Err(OUTSIDE_WORKTREES.to_string()));
+        assert!(other.is_dir());
     }
 
     #[tokio::test]
