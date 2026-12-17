@@ -1000,6 +1000,27 @@ async fn a_cancelled_worker_start_still_finishes() {
     assert!(late.is_none(), "{late:?}");
 }
 
+/// A line that is not UTF-8 is skipped like any other line the server
+/// cannot read: the server stays up and answers the next request.
+#[tokio::test]
+async fn a_chats_mcp_server_skips_a_line_that_is_not_utf8() {
+    use tokio::io::AsyncWriteExt;
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    let mut server = ChatServer::start(&daemon, &lead).await;
+    server.stdin.write_all(b"\xff\xfe\n").await.unwrap();
+    server
+        .send(json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}))
+        .await;
+    let pong = server
+        .next(std::time::Duration::from_secs(5))
+        .await
+        .expect("the server answers after the unreadable line");
+    assert_eq!(pong["id"], 2, "{pong}");
+    assert_eq!(pong["result"], json!({}), "{pong}");
+}
+
 #[tokio::test]
 async fn compact_team_tools_support_idempotent_spawn_worktree_diff_clean_and_lifecycle() {
     let daemon = start_daemon(&[]).await;
