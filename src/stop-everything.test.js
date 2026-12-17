@@ -145,6 +145,14 @@ test('a team deeper than one level keeps each level after the one above it', () 
   assert.deepEqual(plan.teams.map((t) => t.root.id), ['L'])
 })
 
+test('the running chats this computer runs are counted apart, for what a restart would stop', () => {
+  const plan = stopTargets(
+    [lead(), worker('w1', 'working'), worker('w2', 'starting'), session({ id: 'far', executor: 'box' }), session({ id: 'mine', executor: 'me' })],
+    { thisDevice: 'me' },
+  )
+  assert.deepEqual(plan.runningHere.map((s) => s.id).sort(), ['mine', 'w1', 'w2'], 'not the idle lead, not the chat elsewhere')
+})
+
 test('nothing busy, nothing stopped: an idle chat, an idle team, and the members that are down stay out', () => {
   const plan = stopTargets([
     session({ id: 'alone', status: 'idle' }),

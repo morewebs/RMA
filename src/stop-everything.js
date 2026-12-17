@@ -108,10 +108,12 @@ export function stopTeams(sessions) {
  * Split the running work into the teams this console stops and the ones it
  * only names. `running` is every chat whose turn is live (the row's count);
  * `teams` are the stops to make, one per root; `stoppable` is every chat
- * those stops end, roots first. On a computer that runs chats, a team whose
- * root runs on another device is `elsewhere`; with `everywhere`, for a
- * console that runs none, every team is stopped where it runs, except one
- * the `reachable` rule says cannot be reached, which is `unreachable`.
+ * those stops end, roots first; `runningHere` is the running chats this
+ * computer runs itself (what a restart stops). On a computer that runs
+ * chats, a team whose root runs on another device is `elsewhere`; with
+ * `everywhere`, for a console that runs none, every team is stopped where it
+ * runs, except one the `reachable` rule says cannot be reached, which is
+ * `unreachable`.
  */
 export function stopTargets(sessions, { thisDevice = null, everywhere = false, reachable = null } = {}) {
   const list = Array.isArray(sessions) ? sessions : []
@@ -128,7 +130,8 @@ export function stopTargets(sessions, { thisDevice = null, everywhere = false, r
       stoppable.push(...team.members)
     }
   }
-  return { running, teams, stoppable, elsewhere, unreachable }
+  const runningHere = running.filter((session) => !runsElsewhere(session.executor, thisDevice))
+  return { running, runningHere, teams, stoppable, elsewhere, unreachable }
 }
 
 /**

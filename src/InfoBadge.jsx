@@ -23,7 +23,7 @@ export default function InfoBadge({ onAbout }) {
   const [confirming, setConfirming] = useState(false)
   // A restart stops the chats this computer runs. A synced chat that runs on
   // another device keeps going, so it is not counted.
-  const runningChats = stopTargets(sessions ?? [], { thisDevice }).stoppable.length
+  const runningChats = stopTargets(sessions ?? [], { thisDevice }).runningHere.length
   const badge = updateBadge({
     available: s.available,
     enabled: s.enabled,
