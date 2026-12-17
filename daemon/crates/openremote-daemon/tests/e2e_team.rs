@@ -1460,6 +1460,88 @@ async fn a_wait_from_outside_the_leads_turn_waits_for_the_report() {
     assert_eq!(after["next_turn"].as_u64().unwrap_or(0), 0, "{after}");
 }
 
+/// A worker in a worktree of a project's repository still works on that
+/// project: its App is handed the project's MCP servers, as its lead's is.
+#[tokio::test]
+async fn a_worktree_worker_gets_its_projects_mcp_servers() {
+    let daemon = start_daemon(&[]).await;
+    let repo = repository(&[("README.md", "base\n")]);
+    let project = call(
+        &daemon,
+        "POST",
+        "/projects",
+        Some(json!({"request_id": uuid::Uuid::new_v4().to_string(), "folders": [repo.path()]})),
+    )
+    .await;
+    assert_eq!(project.status, 201, "{}", project.raw);
+    let machines = call(&daemon, "GET", "/machines", None).await;
+    let machine = machines
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["machine"]["this_machine"] == true)
+        .unwrap()["machine"]["id"]
+        .clone();
+    let added = call(
+        &daemon,
+        "POST",
+        "/mcp-servers",
+        Some(json!({
+            "request_id": uuid::Uuid::new_v4().to_string(),
+            "machine": machine,
+            "name": "ProjectNotes",
+            "detail": "Notes",
+            "command": "npx",
+            "connection": {
+                "transport": "stdio",
+                "args": ["-y", "notes"],
+                "timeout_ms": 30000,
+                "project": project.body["id"],
+            },
+        })),
+    )
+    .await;
+    assert_eq!(added.status, 201, "{}", added.raw);
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "request_id": format!("t-project-lead-{}", uuid::Uuid::new_v4()),
+            "harness": "claude",
+            "workspace": repo.path(),
+        })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let lead = created.body["id"].as_str().unwrap().to_string();
+    until_status(&daemon, &lead, &["idle"]).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({
+            "action": "spawn",
+            "harness": "claude",
+            "workspace": "worktree",
+            "brief": "say hello",
+            "title": "Worktree worker"
+        }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let info: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    let worker = info["agent"].as_str().unwrap().to_string();
+    let worker_ws = std::path::PathBuf::from(info["workspace"].as_str().unwrap());
+    until_status(&daemon, &worker, &["idle"]).await;
+
+    let lead_argv = std::fs::read_to_string(repo.path().join("fixture-claude-argv")).unwrap();
+    assert!(lead_argv.contains("mcp-bridge"), "{lead_argv}");
+    let worker_argv = std::fs::read_to_string(worker_ws.join("fixture-claude-argv")).unwrap();
+    assert!(worker_argv.contains("mcp-bridge"), "{worker_argv}");
+}
+
 #[tokio::test]
 async fn a_wait_from_a_terminal_outlasts_a_turn_of_the_leads_own() {
     let daemon = start_daemon(&[]).await;

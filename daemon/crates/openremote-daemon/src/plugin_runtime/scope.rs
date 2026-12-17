@@ -15,7 +15,8 @@
 //!   waits for the user's review and stops the plugin until then.
 //!
 //! Project plugins ride only the chats whose folder is that project's
-//! folder - the rule the sidebar groups chats by. A scope never changes
+//! folder - the rule the sidebar groups chats by - and the workers started
+//! in OpenRemote's own worktrees of it. A scope never changes
 //! what a plugin may do: its powers are the install record's, the same for
 //! every scope.
 //!
@@ -154,13 +155,36 @@ fn same_folder(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// The registered project whose folder a chat runs in.
+/// The registered project whose folder a chat runs in. A worker started in
+/// a worktree of its own works on the project of the folder that worktree
+/// stands for, as its lead does.
 pub fn project_of(store: &Store, workspace: &Path) -> Option<ProjectId> {
-    store
-        .projects()
-        .into_iter()
-        .find(|p| p.folders.iter().any(|f| same_folder(f, workspace)))
-        .map(|p| p.id)
+    let in_folder = |folder: &Path| {
+        store
+            .projects()
+            .into_iter()
+            .find(|p| p.folders.iter().any(|f| same_folder(f, folder)))
+            .map(|p| p.id)
+    };
+    in_folder(workspace).or_else(|| in_folder(&worktree_origin(store.dir(), workspace)?))
+}
+
+/// The folder of a repository's main worktree that a folder in one of
+/// OpenRemote's own worktrees (`<data dir>/worktrees/`, where workers are
+/// isolated) stands for: the same place relative to the repository's top.
+/// None for any other folder, a worktree made some other way included.
+fn worktree_origin(data_dir: &Path, workspace: &Path) -> Option<PathBuf> {
+    workspace.strip_prefix(data_dir.join("worktrees")).ok()?;
+    let place = crate::git_place::place(workspace)?;
+    if !place.worktree {
+        return None;
+    }
+    let inside = workspace.strip_prefix(&place.root).ok()?;
+    Some(if inside.as_os_str().is_empty() {
+        place.main
+    } else {
+        place.main.join(inside)
+    })
 }
 
 /// Whether a plugin of `scope` (for `project`) rides a chat in
@@ -502,6 +526,34 @@ pub fn delete_repo_copy(project_folder: &Path, name: &str) -> Result<(), String>
 pub(crate) mod tests {
     use super::*;
     use openremote_core::{PluginContributions, PluginPower, PluginRuntime as Runtime, Project};
+
+    #[test]
+    fn a_folder_in_openremotes_worktree_stands_for_the_same_folder_of_the_repository() {
+        let data = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let gitdir = repo.path().join(".git").join("worktrees").join("w-1");
+        std::fs::create_dir_all(&gitdir).unwrap();
+        std::fs::write(gitdir.join("HEAD"), "ref: refs/heads/rma/w-1\n").unwrap();
+        let linked = |root: &Path| {
+            std::fs::create_dir_all(root.join("sub")).unwrap();
+            std::fs::write(root.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+        };
+        let ours = data.path().join("worktrees").join("w-1");
+        linked(&ours);
+        let theirs = elsewhere.path().join("w-1");
+        linked(&theirs);
+        assert_eq!(
+            worktree_origin(data.path(), &ours),
+            Some(repo.path().to_path_buf())
+        );
+        assert_eq!(
+            worktree_origin(data.path(), &ours.join("sub")),
+            Some(repo.path().join("sub"))
+        );
+        assert_eq!(worktree_origin(data.path(), &theirs), None);
+        assert_eq!(worktree_origin(data.path(), repo.path()), None);
+    }
 
     pub(crate) fn record(
         name: &str,
