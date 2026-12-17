@@ -24,6 +24,8 @@ import {
   raceSummary,
   raceWorkspace,
   racerBusy,
+  lateCreate,
+  putAwayLateChat,
   racersFor,
   retryable,
   runRace,
@@ -67,7 +69,7 @@ function stateWords(racer) {
 }
 
 export default function RaceModal({ free, focusChat = null, onClose, onStarted }) {
-  const { capabilities, createChat, sendPrompt, stopChat, setChatArchived, chats, sessions, thisDevice } =
+  const { api, capabilities, createChat, sendPrompt, stopChat, setChatArchived, chats, sessions, thisDevice } =
     useConsole()
   const panelRef = useRef(null)
   const [prompt, setPrompt] = useState('')
@@ -93,11 +95,33 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
   const busy = run?.some(racerBusy) ?? false
   const starting = run?.filter(racerBusy).length ?? 0
 
+  // A chat that came up after the race was called off never had the prompt:
+  // it is stopped and put away, not left running empty.
+  const discard = async (id) => {
+    try {
+      await stopChat(id)
+    } finally {
+      await setChatArchived(id, true)
+    }
+  }
+  // A create whose answer never came back may still bring its chat up once
+  // the dialog is gone, so leaving asks after it a little longer.
+  const putAwayLate = (requestId) => {
+    void putAwayLateChat(requestId, { receipt: (id) => api.receipt(id), discard })
+  }
+  const leave = () => {
+    for (const racer of runRef.current ?? []) {
+      const late = lateCreate(racer)
+      if (late) putAwayLate(late)
+    }
+    onClose()
+  }
+
   // Nothing closes by accident while Apps are starting: Escape and the
   // backdrop wait, and Cancel is the one way out, which says what it does.
-  useBack(!busy, onClose)
+  useBack(!busy, leave)
   useDialog(panelRef, () => {
-    if (!busy) onClose()
+    if (!busy) leave()
   })
 
   const plan = racePlan({
@@ -150,19 +174,18 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
     // The chat first, its prompt second: a prompt that fails then leaves a
     // chat the person can see and retry in, rather than a session created off
     // screen with nothing in it.
-    create: (harness, requestId) =>
-      createChat('', placeRef.current?.workspace ?? null, harness, null, false, null, null, { requestId }),
-    prompt: (id, text, requestId) => sendPrompt(id, text, [], [], { requestId }),
-    cancelled: () => cancelledRef.current,
-    // A chat that came up after the race was called off never had the
-    // prompt: it is stopped and put away, not left running empty.
-    discard: async (id) => {
+    create: async (harness, requestId) => {
       try {
-        await stopChat(id)
-      } finally {
-        await setChatArchived(id, true)
+        return await createChat('', placeRef.current?.workspace ?? null, harness, null, false, null, null, { requestId })
+      } catch (err) {
+        // Called off while it booted, and no answer: nobody is left to retry it.
+        if (cancelledRef.current && err?.requestId) putAwayLate(err.requestId)
+        throw err
       }
     },
+    prompt: (id, text, requestId) => sendPrompt(id, text, [], [], { requestId }),
+    cancelled: () => cancelledRef.current,
+    discard,
     onRacer: place,
     describe: errorCopy,
   }
@@ -215,7 +238,7 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
       cancelledRef.current = true
       openPanes(runRef.current)
     }
-    onClose()
+    leave()
   }
 
   const line = run ? summary.text : (refusal ?? '')
@@ -225,7 +248,7 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
     <div
       className="dv-modal-backdrop"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose()
+        if (e.target === e.currentTarget && !busy) leave()
       }}
     >
       <div
@@ -238,7 +261,7 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
       >
         <div className="dv-modal-head">
           <h2 className="dv-modal-title">Race a prompt across apps</h2>
-          <button className="dv-modal-close" onClick={onClose} disabled={busy} title="Close">
+          <button className="dv-modal-close" onClick={leave} disabled={busy} title="Close">
             <X size={14} weight="bold" />
           </button>
         </div>
@@ -315,9 +338,9 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
           })}
         </div>
 
-        {/* One line, always there, so a refusal clearing or a race starting
-            never moves the buttons; the reasons a race left out ease open
-            under it. */}
+        {/* Two lines, always there, so a refusal clearing, a race starting
+            or a long sentence never moves the buttons; the reasons a race
+            left out ease open under it. */}
         <p className="race-note" role="status">
           {line}
         </p>

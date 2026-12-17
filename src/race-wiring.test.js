@@ -39,7 +39,7 @@ test('the modal cannot be started twice, and closes through the family hook', ()
     modal.includes('disabled={run != null || !plan.canStart}'),
     'and Start is off once the race has begun',
   )
-  assert.ok(modal.includes('useBack(!busy, onClose)'), 'Escape cannot abandon a start in flight')
+  assert.ok(modal.includes('useBack(!busy, leave)'), 'Escape cannot abandon a start in flight')
   assert.ok(modal.includes('role="status"'), 'the line under the Apps is announced')
 })
 
@@ -55,4 +55,15 @@ test('a partial failure offers each App that did not start a retry of its own', 
 test('a race in progress can be cancelled', () => {
   assert.ok(modal.includes('onClick={cancel}'), 'the dialog has a way out while chats are starting')
   assert.ok(modal.includes('cancelled: () => cancelledRef.current'), 'and a chat that comes up after it is called off is told so')
+})
+
+test('every way out of the dialog asks after a create that never answered', () => {
+  // Its chat can come up after the dialog is gone, without the prompt; the
+  // rules are race.js's, this pins that each way out goes through them.
+  // (A race where every App started closes through the shell: nothing is late.)
+  assert.equal((modal.match(/(?<![.\w])onClose\(\)/g) ?? []).length, 1, 'only leave() closes the dialog itself')
+  assert.ok(modal.includes('if (late) putAwayLate(late)'))
+  assert.ok(modal.includes('onClick={leave}'), 'the close button')
+  assert.ok(/e\.target === e\.currentTarget && !busy\) leave\(\)/.test(modal), 'the backdrop')
+  assert.ok(modal.includes('if (cancelledRef.current && err?.requestId) putAwayLate(err.requestId)'), 'and a create that fails after Cancel')
 })

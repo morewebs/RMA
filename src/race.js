@@ -180,6 +180,49 @@ export async function runRace(racers, text, deps) {
   )
 }
 
+/// The create a racer leaves behind when the race is left: one that failed
+/// with its outcome unknown (its request id kept), whose chat may still come
+/// up after the dialog is gone. Null for every other racer.
+export function lateCreate(racer) {
+  return racer?.state === 'failed' && racer.id == null && racer.createRequest ? racer.createRequest : null
+}
+
+/// Ask a little longer what became of a create whose answer never came back,
+/// and hand a chat that did come up to `discard(id)`: it never had the
+/// prompt, so it is put away like one that came up after Cancel rather than
+/// left empty in the list. A receipt that cannot be read, that the daemon has
+/// no record of, or that says the create failed ends the ask: no chat came
+/// up. Never rejects.
+export async function putAwayLateChat(requestId, {
+  receipt,
+  discard = async () => {},
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  tries = 3,
+  delayMs = 2000,
+} = {}) {
+  if (!requestId || typeof receipt !== 'function') return
+  for (let attempt = 0; attempt < tries; attempt += 1) {
+    if (attempt > 0) await sleep(delayMs)
+    let answer
+    try {
+      answer = await receipt(requestId)
+    } catch {
+      return
+    }
+    if (answer?.status === 'completed') {
+      const id = answer.result?.id
+      if (!id) return
+      try {
+        await discard(id)
+      } catch {
+        // The chat stays in the list, stopped or not; nothing here can say so.
+      }
+      return
+    }
+    if (answer?.status !== 'accepted') return
+  }
+}
+
 /// Whether a racer can be tried again now. Only a failure is retried; one
 /// with a chat already has its pane and needs only the prompt, and one without
 /// needs a pane of its own.

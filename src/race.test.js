@@ -6,7 +6,9 @@ import {
   RACE_MAX,
   RACE_MIN,
   freePanes,
+  lateCreate,
   offerableHarnesses,
+  putAwayLateChat,
   raceLayout,
   racePlan,
   racePrompts,
@@ -375,4 +377,36 @@ test('the race starts in the folder of the chat in focus, unless that chat runs 
     { workspace: null, elsewhere: true },
     'a folder on another computer is not a folder here',
   )
+})
+
+test('a create whose answer never came back is asked after when the race is left', () => {
+  const [claude] = racersFor(['claude'])
+  assert.equal(lateCreate({ ...claude, state: 'failed', createRequest: 'req-1' }), 'req-1')
+  assert.equal(lateCreate({ ...claude, state: 'failed', createRequest: null }), null, 'a refusal brought no chat')
+  assert.equal(lateCreate({ ...claude, state: 'failed', id: 'chat-1', promptRequest: 'req-2' }), null, 'a chat that is up has its pane')
+  assert.equal(lateCreate({ ...claude, state: 'started', id: 'chat-1' }), null)
+})
+
+test('a chat that came up after the race was left is put away, and nothing else is', async () => {
+  const discarded = []
+  const asked = []
+  const answers = {
+    up: [{ status: 'accepted' }, { status: 'completed', result: { id: 'chat-up' } }],
+    never: [{ status: 'unknown' }],
+    refused: [{ status: 'failed', error: 'no' }],
+    stuck: [{ status: 'accepted' }, { status: 'accepted' }, { status: 'accepted' }, { status: 'completed', result: { id: 'chat-late' } }],
+  }
+  const deps = {
+    receipt: async (id) => {
+      asked.push(id)
+      return answers[id].shift()
+    },
+    discard: async (id) => discarded.push(id),
+    sleep: async () => {},
+  }
+  await Promise.all(['up', 'never', 'refused', 'stuck'].map((id) => putAwayLateChat(id, deps)))
+  assert.deepEqual(discarded, ['chat-up'], 'only the chat that came up, which never had the prompt')
+  assert.equal(asked.filter((id) => id === 'stuck').length, 3, 'asked on a short budget, not for good')
+  await putAwayLateChat('gone', { ...deps, receipt: async () => { throw new Error('not answering') } })
+  assert.deepEqual(discarded, ['chat-up'], 'a receipt that cannot be read ends the ask')
 })
