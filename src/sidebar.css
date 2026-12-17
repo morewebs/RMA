@@ -1418,8 +1418,19 @@ html[data-reduce-motion] .app-frame .sidebar {
   background: var(--bg-hover);
 }
 
-/* Keep the sync mark still even when a long title is already truncated. */
+/* The row's padding never changes, so neither the title nor its marks move
+   when the actions appear: at rest the title runs to the row's end, and on
+   hover the pin and the ⋯ lay over that end while the text fades beneath. */
 .app-frame:not(.is-mobile) .chat-item > .chat-row {
+  padding-inline-end: 8px;
+}
+
+.app-frame:not(.is-mobile) .chat-item:is(:hover, :focus-within, [data-menu-open='true']) > .chat-row:not(:has(> .chat-device)) > .chat-titles {
+  mask-image: linear-gradient(to left, transparent calc(2 * var(--sb-action-size) - 3px), #000 calc(2 * var(--sb-action-size) + 13px));
+}
+
+/* A device name sits at the row's end, where the actions would cover it. */
+.app-frame:not(.is-mobile) .chat-item:has(> .chat-row > .chat-device) > .chat-row {
   padding-inline-end: calc(2 * var(--sb-action-size) + 6px);
 }
 
