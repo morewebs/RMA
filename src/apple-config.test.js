@@ -1,0 +1,65 @@
+// The iPhone app's configuration, checked against what it has to agree
+// with: the Android app's build number and sign-in scheme, the daemon's
+// return address, and App Store Connect's rules for the icon.
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import test from 'node:test'
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
+const json = (path) => JSON.parse(read(path))
+
+const base = json('../src-tauri/tauri.conf.json')
+const ios = json('../src-tauri/tauri.ios.conf.json')
+const android = json('../src-tauri/tauri.android.conf.json')
+
+test('the iPhone build number moves with the Android versionCode', () => {
+  // Both stores refuse an upload whose build number is not higher than the
+  // last one. One number, bumped in one place, keeps both moving.
+  assert.equal(ios.bundle.iOS.bundleVersion, String(base.bundle.android.versionCode),
+    'set bundle.iOS.bundleVersion in tauri.ios.conf.json to bundle.android.versionCode')
+})
+
+test('the iPhone app ships no sidecar: the daemon runs in the app', () => {
+  assert.deepEqual(ios.bundle.externalBin, [])
+})
+
+test('the iPhone app hears the same sign-in return address as Android', () => {
+  const scheme = (conf) => conf.plugins['deep-link'].mobile[0].scheme
+  assert.deepEqual(scheme(ios), scheme(android))
+  const [name] = scheme(ios)
+  // The daemon sends the sign-in back to this scheme ...
+  const config = read('../daemon/crates/openremote-cloud/src/config.rs')
+  assert.match(config, new RegExp(`APP_REDIRECT: &str = "${name.replaceAll('.', '\\.')}:/`))
+  // ... and the merged Info.plist declares it, whatever the plugin does.
+  assert.match(read('../src-tauri/Info.ios.plist'), new RegExp(`<string>${name.replaceAll('.', '\\.')}</string>`))
+})
+
+test('no config the iPhone build loads carries the dev identifier', () => {
+  const dev = json('../src-tauri/tauri.dev.conf.json')
+  assert.notEqual(ios.identifier, dev.identifier)
+})
+
+test('every iPhone icon is opaque RGB: App Store Connect refuses an alpha channel', () => {
+  const dir = new URL('../src-tauri/icons/ios/', import.meta.url)
+  const names = readdirSync(dir).filter((name) => name.endsWith('.png'))
+  assert.ok(names.includes('AppIcon-512@2x.png'), 'the 1024 px App Store icon is there')
+  for (const name of names) {
+    const png = readFileSync(new URL(name, dir))
+    assert.equal(png.toString('ascii', 12, 16), 'IHDR', name)
+    // IHDR colour type: 2 is RGB; 4 and 6 carry alpha.
+    assert.equal(png[25], 2, `${name} has colour type ${png[25]}, not RGB`)
+  }
+})
+
+test('the privacy manifest declares no tracking', () => {
+  const manifest = read('../src-tauri/apple/PrivacyInfo.xcprivacy')
+  assert.match(manifest, /<key>NSPrivacyTracking<\/key>\s*<false\/>/)
+  assert.match(manifest, /<key>NSPrivacyTrackingDomains<\/key>\s*<array\/>/)
+})
+
+test('the dark console gets light status bar text on every iPhone', () => {
+  const plist = read('../src-tauri/Info.ios.plist')
+  assert.match(plist, /<key>UIStatusBarStyle<\/key>\s*<string>UIStatusBarStyleLightContent<\/string>/)
+  assert.match(plist, /<key>UIViewControllerBasedStatusBarAppearance<\/key>\s*<false\/>/)
+  assert.match(read('./base.css'), /color-scheme: dark;/)
+})

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Merged by the Tauri CLI into the iPhone app's Info.plist on every iOS build.
+  The app's own URI scheme carries the Cloud sign-in back into the app
+  (openremote_cloud::config::APP_REDIRECT), as on Android.
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>RMA</string>
+	<!-- The console is dark only: light status bar text, whatever the
+	     phone's appearance. -->
+	<key>UIStatusBarStyle</key>
+	<string>UIStatusBarStyleLightContent</string>
+	<key>UIViewControllerBasedStatusBarAppearance</key>
+	<false/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>space.moreweb.openremote</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>space.moreweb.openremote</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

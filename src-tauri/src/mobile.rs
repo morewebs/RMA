@@ -1,8 +1,13 @@
-//! The Android app. There are no sidecars on Android, so the daemon runs in
-//! this process: the same API on loopback for the console, no harnesses (a
+//! The phone apps, Android and iOS. Neither has sidecars, so the daemon runs
+//! in this process: the same API on loopback for the console, no harnesses (a
 //! phone drives the user's machines and runs nothing itself), and data in
 //! the app's own private directory. Cloud signs in through the app's own
 //! scheme, which the OS hands back here.
+//!
+//! What only Android has: the built-in browser (a Kotlin plugin), the
+//! nightly updater, and the system properties that name the phone. The
+//! iPhone app is the same daemon and sign-in without those; its updates come
+//! from the App Store.
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -20,19 +25,21 @@ use crate::{DaemonFailure, DaemonFailureKind, DaemonInfo, DaemonState};
 static DAEMON: OnceLock<Arc<App>> = OnceLock::new();
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
-        // The built-in browser: native pages over the console, the same
-        // browser_* commands and browser:* events as the desktop.
-        .plugin(crate::mobile_browser::init())
-        .plugin(crate::mobile_updates::init())
         .manage(DaemonState {
             info: std::sync::Mutex::new(DaemonInfo {
                 mobile: true,
                 ..DaemonInfo::default()
             }),
-        })
+        });
+    // The built-in browser: native pages over the console, the same
+    // browser_* commands and browser:* events as the desktop.
+    #[cfg(target_os = "android")]
+    let builder = builder
+        .plugin(crate::mobile_browser::init())
+        .plugin(crate::mobile_updates::init())
         .invoke_handler(tauri::generate_handler![
             crate::daemon_info,
             open_url,
@@ -64,19 +71,26 @@ pub fn run() {
             crate::mobile_browser::browser_share_sheet,
             crate::mobile_browser::browser_download,
             crate::mobile_browser::browser_haptic,
-        ])
+        ]);
+    // The iPhone: the daemon and the sign-in, nothing else of the shell's.
+    #[cfg(target_os = "ios")]
+    let builder = builder.invoke_handler(tauri::generate_handler![crate::daemon_info, open_url]);
+    builder
         .setup(|app| {
             start_daemon(app.handle().clone(), app.path().app_data_dir()?);
+            #[cfg(target_os = "ios")]
+            ios::fit_to_safe_area(app.handle());
+            let handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
                 for url in event.urls() {
-                    sign_in_returned(url.to_string());
+                    sign_in_returned(&handle, url.to_string());
                 }
             });
             // The return address can also be what started the app: the OS
             // may have stopped it while the browser was in front.
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 for url in urls {
-                    sign_in_returned(url.to_string());
+                    sign_in_returned(app.handle(), url.to_string());
                 }
             }
             Ok(())
@@ -110,6 +124,7 @@ fn start_daemon(app: tauri::AppHandle, data_dir: std::path::PathBuf) {
                     ..DaemonInfo::default()
                 };
                 // Agents can work in the phone's tabs through this daemon.
+                #[cfg(target_os = "android")]
                 crate::mobile_browser::attach_daemon(&app, &daemon.app);
                 let _ = DAEMON.set(daemon.app);
             }
@@ -139,7 +154,8 @@ fn cloud_config() -> CloudConfig {
         config.api_base = api.trim_end_matches('/').to_string();
     }
     config.auth_issuer = auth_issuer();
-    config.platform = "android".to_string();
+    // "android" or "ios": the Cloud registers a phone, never a machine.
+    config.platform = std::env::consts::OS.to_string();
     config.redirect_uri = Some(APP_REDIRECT.to_string());
     config.device_name = device_name();
     config
@@ -157,6 +173,7 @@ fn auth_issuer() -> String {
 
 /// The phone's own name for itself ("Google Pixel 8"): the hostname every
 /// Android device reports is "localhost".
+#[cfg(target_os = "android")]
 fn device_name() -> String {
     let props = android_system_properties::AndroidSystemProperties::new();
     let maker = props.get("ro.product.manufacturer").unwrap_or_default();
@@ -180,22 +197,42 @@ fn device_name() -> String {
     }
 }
 
+/// The iPhone's name for itself. Since iOS 16 an app reads only the generic
+/// model name ("iPhone") without a special entitlement, and the hostname is
+/// no better, so the device list says what it is and the person can rename it.
+#[cfg(target_os = "ios")]
+fn device_name() -> String {
+    "iPhone".to_string()
+}
+
 /// The browser came back to the app's scheme: hand the address to the
 /// daemon, which finishes the sign-in as its loopback callback would. The
 /// console's poll sees the result.
-fn sign_in_returned(url: String) {
+fn sign_in_returned(app: &tauri::AppHandle, url: String) {
     if !url.starts_with(APP_REDIRECT) {
         return;
     }
+    // On the iPhone the sign-in page is a Safari sheet over the console,
+    // and the way back into the app leaves it open: close it.
+    #[cfg(target_os = "ios")]
+    ios::close_sign_in_sheet(app);
+    #[cfg(not(target_os = "ios"))]
+    let _ = app;
     tauri::async_runtime::spawn(async move {
         // The address can arrive before the daemon is up (a cold start).
         for _ in 0..300 {
             if let Some(daemon) = DAEMON.get() {
-                openremote_daemon::embedded::sign_in_returned(daemon, &url).await;
+                let accepted = openremote_daemon::embedded::sign_in_returned(daemon, &url).await;
+                // Never the address: it carries the sign-in code.
+                eprintln!(
+                    "openremote: the sign-in came back to the app ({})",
+                    if accepted { "accepted" } else { "refused" }
+                );
                 return;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        eprintln!("openremote: the sign-in came back, but the in-app daemon never started");
     });
 }
 
@@ -222,4 +259,85 @@ fn open_url(app: tauri::AppHandle, url: String, sign_in: Option<bool>) -> Result
     }
     let with = sign_in.unwrap_or(false).then_some("inAppBrowser");
     app.opener().open_url(url, with).map_err(|e| e.to_string())
+}
+
+/// What only the iPhone's shell does, on the console's WKWebView and its
+/// view controller (UIKit, on the main thread: `with_webview` runs there).
+#[cfg(target_os = "ios")]
+mod ios {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use tauri::Manager;
+
+    /// UIScrollViewContentInsetAdjustmentNever.
+    const INSET_ADJUSTMENT_NEVER: isize = 2;
+
+    /// The web view keeps out of the status bar, the home indicator and the
+    /// keyboard, as Android's shell pads its view (MainActivity.kt): its top
+    /// and sides follow the safe area, its bottom the top of the keyboard
+    /// (which is the safe area's bottom while the keyboard is down). The
+    /// page sees no insets and lays out as it does on Android; the strip
+    /// around it is the window's background colour (tauri.conf.json).
+    pub fn fit_to_safe_area(app: &tauri::AppHandle) {
+        let Some(window) = app.get_webview_window("main") else {
+            eprintln!("openremote: no main window to fit to the safe area");
+            return;
+        };
+        let _ = window.with_webview(|platform| {
+            let webview = platform.inner().cast::<AnyObject>();
+            if webview.is_null() {
+                return;
+            }
+            // SAFETY: a live WKWebView and the view wry added it to, messaged
+            // on the main thread (with_webview runs there).
+            unsafe {
+                let parent: *mut AnyObject = msg_send![webview, superview];
+                if parent.is_null() {
+                    eprintln!("openremote: the web view has no parent view to fit to");
+                    return;
+                }
+                // UIKit's own inset would move the page a second time.
+                let scroll: *mut AnyObject = msg_send![webview, scrollView];
+                if !scroll.is_null() {
+                    let () = msg_send![scroll, setContentInsetAdjustmentBehavior: INSET_ADJUSTMENT_NEVER];
+                }
+                // wry sizes the web view with autoresizing; constraints instead.
+                let () = msg_send![webview, setTranslatesAutoresizingMaskIntoConstraints: false];
+                let safe: *mut AnyObject = msg_send![parent, safeAreaLayoutGuide];
+                let keyboard: *mut AnyObject = msg_send![parent, keyboardLayoutGuide];
+                let pin = |edge: *mut AnyObject, to: *mut AnyObject| {
+                    let constraint: *mut AnyObject = msg_send![edge, constraintEqualToAnchor: to];
+                    let () = msg_send![constraint, setActive: true];
+                };
+                pin(msg_send![webview, topAnchor], msg_send![safe, topAnchor]);
+                pin(msg_send![webview, leadingAnchor], msg_send![safe, leadingAnchor]);
+                pin(msg_send![webview, trailingAnchor], msg_send![safe, trailingAnchor]);
+                pin(msg_send![webview, bottomAnchor], msg_send![keyboard, topAnchor]);
+            }
+            eprintln!("openremote: the web view follows the safe area and the keyboard");
+        });
+    }
+
+    /// The opener plugin shows the sign-in page in an SFSafariViewController
+    /// presented over the console. Once the sign-in has come back through
+    /// the app's scheme, nothing is left for the sheet to do.
+    pub fn close_sign_in_sheet(app: &tauri::AppHandle) {
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        let _ = window.with_webview(|platform| {
+            let controller = platform.view_controller().cast::<AnyObject>();
+            if controller.is_null() {
+                return;
+            }
+            // SAFETY: a live UIViewController, messaged on the main thread.
+            unsafe {
+                let presented: *mut AnyObject = msg_send![controller, presentedViewController];
+                if !presented.is_null() {
+                    let done: Option<&block2::Block<dyn Fn()>> = None;
+                    let () = msg_send![controller, dismissViewControllerAnimated: true, completion: done];
+                }
+            }
+        });
+    }
 }

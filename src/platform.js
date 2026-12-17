@@ -1,13 +1,25 @@
-// Where the console runs. The Android app has no window chrome and no
-// tray, and a phone runs no chats of its own - it drives the user's
-// machines - so on a phone the console is Cloud only. A browser can try
-// the phone layout with `?mobile`.
+// Where the console runs. The phone apps (Android and iOS) have no window
+// chrome and no tray, and a phone runs no chats of its own - it drives the
+// user's machines - so on a phone the console is Cloud only. A browser can
+// try the phone layout with `?mobile`.
 
 export const hasTauri = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__
 
+/** The app on an iPhone (the iOS app ships for iPhone only). */
+export function isIOSAgent(userAgent) {
+  return /\b(iPhone|iPod)\b/.test(String(userAgent ?? ''))
+}
+
+/** The phone apps: Android, or iOS. */
+export function isPhoneAgent(userAgent) {
+  return /Android/i.test(String(userAgent ?? '')) || isIOSAgent(userAgent)
+}
+
+export const isIOS = typeof window !== 'undefined' && hasTauri && isIOSAgent(navigator.userAgent)
+
 export const isMobile =
   typeof window !== 'undefined' &&
-  ((hasTauri && /Android/i.test(navigator.userAgent)) ||
+  ((hasTauri && isPhoneAgent(navigator.userAgent)) ||
     new URLSearchParams(window.location.search).has('mobile'))
 
 /**

@@ -1,7 +1,7 @@
 //! OpenRemote's shell: wraps the console (`src/`) and gives it a daemon.
-//! On the desktop the daemon is a sidecar process (`desktop.rs`). Android
-//! has no sidecars, so the app runs the daemon in its own process
-//! (`mobile.rs`).
+//! On the desktop the daemon is a sidecar process (`desktop.rs`). Phones
+//! (Android and iOS) have no sidecars, so the app runs the daemon in its own
+//! process (`mobile.rs`).
 
 use std::sync::Mutex;
 
@@ -17,10 +17,11 @@ mod desktop;
 // free-floating window.
 #[cfg(desktop)]
 mod geometry;
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 mod mobile;
-// The phone's built-in browser: the Kotlin plugin's pages, under the
-// desktop's browser_* commands and browser:* events.
+// The Android phone's built-in browser: the Kotlin plugin's pages, under the
+// desktop's browser_* commands and browser:* events. The iPhone app has no
+// built-in browser yet; its console leaves the browser out.
 #[cfg(target_os = "android")]
 mod mobile_browser;
 #[cfg(target_os = "android")]
@@ -28,9 +29,9 @@ mod mobile_updates;
 // Its rules that need no phone, so the desktop's test build checks them too.
 #[cfg(any(target_os = "android", test))]
 mod phone_browser;
-// The rule for the sign-in's in-app browser. Only the phone app opens pages,
+// The rule for the sign-in's in-app browser. Only the phone apps open pages,
 // so on the desktop it exists for the test build alone.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(mobile, test))]
 mod signin;
 #[cfg(desktop)]
 mod tray;
@@ -56,8 +57,8 @@ pub struct DaemonInfo {
     pub token: Option<String>,
     /// The daemon's data dir.
     pub data_dir: Option<String>,
-    /// The Android app: no window chrome, no tray, and Cloud only, since a
-    /// phone runs no chats of its own.
+    /// A phone app (Android or iOS): no window chrome, no tray, and Cloud
+    /// only, since a phone runs no chats of its own.
     pub mobile: bool,
     /// Why the last attempt to run the daemon failed, when one did. The
     /// console shows this instead of waiting in silence; it is cleared as
@@ -102,6 +103,6 @@ fn daemon_info(state: State<'_, DaemonState>) -> DaemonInfo {
 pub fn run() {
     #[cfg(desktop)]
     desktop::run();
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     mobile::run();
 }

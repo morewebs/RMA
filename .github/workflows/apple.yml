@@ -1,0 +1,177 @@
+name: Apple
+
+# The Apple builds on macOS runners, through the scripts in scripts/apple/
+# as a Mac runs them: by path (so their mode bits and shebangs count), with
+# macOS's own bash 3.2 first on PATH.
+#
+# ios: the Rust shell for the iPhone and the simulator, the console bundle,
+# and the Xcode project scripts/apple/ios-prepare.sh makes, with its checks
+# (icon without alpha, privacy manifest in the resources, iPhone only). Then
+# scripts/apple/ios-sim-check.sh, in the store and the dev identity: the
+# whole app built for the simulator, its contents checked, and the app run
+# on an iPhone simulator (daemon up, web view fitted to the safe area, the
+# sign-in's return address delivered), with screenshots in the
+# ios-sim-check artifact.
+#
+# mac: scripts/apple/doctor.sh (only the signing identity, which a runner
+# has none of, may be missing), then scripts/apple/mac-check.sh: the Mac app
+# built ad-hoc with mac-build.sh, started as Finder starts it, its daemon
+# sidecar listening, and nothing left running after it quits (the mac-check
+# artifact). On a push to the apple branch it also runs the Mac shell's own
+# checks, which ci.yml's macos job runs for main and pull requests.
+#
+# A manual run needs this file on the default branch (GitHub lists only
+# those workflows to run by hand); until then it runs on pushes to `apple`.
+#
+# A manual run with `upload` on also signs the App Store package and sends
+# it to TestFlight. It needs these secrets:
+#   APPLE_DEVELOPMENT_TEAM  the team that owns space.moreweb.openremote
+#   APPLE_API_ISSUER        an App Store Connect API key's issuer ID
+#   APPLE_API_KEY           the key's ID (Admin access: Xcode makes the App
+#                           Store profile with it)
+#   APPLE_API_KEY_P8        the text of its AuthKey_<ID>.p8
+# Each upload needs a higher build number than the last for that version:
+# the `build` input overrides bundle.iOS.bundleVersion for the run.
+#
+# Actions are pinned to the same commits as ci.yml and release.yml: bump the
+# pins in all three files together.
+
+on:
+  push:
+    branches: [main, apple]
+  pull_request:
+    paths:
+      - 'src-tauri/**'
+      - 'daemon/**'
+      - 'scripts/apple/**'
+      - 'src/platform.js'
+      - '.github/workflows/apple.yml'
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Sign the App Store package and upload it to TestFlight
+        type: boolean
+        default: false
+      build:
+        description: Build number (CFBundleVersion); empty keeps tauri.ios.conf.json's
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: tools
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+      - name: the shell, for the iPhone and the simulator
+        working-directory: src-tauri
+        run: |
+          set -euo pipefail
+          cargo build --locked --lib --target aarch64-apple-ios
+          cargo build --locked --lib --target aarch64-apple-ios-sim
+      - name: the console
+        run: npm run build
+      - name: the Xcode project
+        run: PATH="/bin:$PATH" scripts/apple/ios-prepare.sh store
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ github.event_name == 'workflow_dispatch' && inputs.upload && secrets.APPLE_DEVELOPMENT_TEAM || '' }}
+      - name: the App Store app on an iPhone simulator
+        run: PATH="/bin:$PATH" scripts/apple/ios-sim-check.sh store "$RUNNER_TEMP/ios-sim-check/store"
+      - name: the dev app on an iPhone simulator
+        run: PATH="/bin:$PATH" scripts/apple/ios-sim-check.sh dev "$RUNNER_TEMP/ios-sim-check/dev"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: ios-sim-check
+          path: ${{ runner.temp }}/ios-sim-check
+          if-no-files-found: ignore
+      - name: TestFlight
+        if: github.event_name == 'workflow_dispatch' && inputs.upload
+        run: |
+          set -euo pipefail
+          for name in APPLE_DEVELOPMENT_TEAM APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_P8; do
+            [ -n "${!name:-}" ] || { echo "::error::the $name secret is not set"; exit 1; }
+          done
+          printf '%s\n' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          PATH="/bin:$PATH" scripts/apple/ios-testflight.sh
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_DEVELOPMENT_TEAM }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          RMA_IOS_BUILD: ${{ inputs.build }}
+
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            daemon
+            src-tauri
+      - run: npm ci
+      - name: doctor
+        run: |
+          set -uo pipefail
+          PATH="/bin:$PATH"
+          echo "bash on PATH: $(bash --version | head -n 1)"
+          scripts/apple/doctor.sh --fix 2>&1 | tee "$RUNNER_TEMP/doctor.txt"
+          # A runner has no signing identity; nothing else may be missing.
+          others="$(perl -pe 's/\e\[[0-9;]*m//g' "$RUNNER_TEMP/doctor.txt" | grep -E '^ +fix ' | grep -v 'no signing identity' || true)"
+          if [ -n "$others" ]; then
+            echo "::error::doctor.sh found more than the missing signing identity:"
+            printf '%s\n' "$others"
+            exit 1
+          fi
+      - name: the Mac app, started as Finder starts it
+        run: PATH="/bin:$PATH" scripts/apple/mac-check.sh "$RUNNER_TEMP/mac-check"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: mac-check
+          path: ${{ runner.temp }}/mac-check
+          if-no-files-found: ignore
+      - name: the Mac shell's checks
+        if: github.event_name == 'push' && github.ref == 'refs/heads/apple'
+        working-directory: src-tauri
+        run: |
+          set -euo pipefail
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked

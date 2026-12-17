@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "externalBin": [],
+    "iOS": {
+      "minimumSystemVersion": "15.0",
+      "bundleVersion": "32"
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": ["space.moreweb.openremote"],
+          "appLink": false
+        }
+      ]
+    }
+  }
+}
