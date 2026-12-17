@@ -9,7 +9,7 @@
   }
   .sb-foot-row:has(.usage-trigger) .sb-foot-shortcut[data-labeled] { padding: 0; }
 }
-.sb-foot-tools:has(.usage-trigger) { min-width: 0; flex-wrap: wrap; justify-content: end; }
+.sb-foot-tools:has(.usage-trigger) { min-width: 0; flex-wrap: nowrap; justify-content: end; }
 .usage-panel {
   position: fixed;
   inset: auto auto var(--usage-bottom) var(--usage-left);

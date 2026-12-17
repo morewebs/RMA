@@ -31,6 +31,7 @@ import {
   PencilSimple,
   Plus,
   TrashSimple,
+  UsersThree,
   X,
 } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
@@ -1497,26 +1498,41 @@ export default function Sidebar({
     </div>
   )
 
+  // Teams is a place, not a connection: choosing it opens the one Teams page,
+  // and the switch shows it chosen for as long as that page is in front. It is
+  // there from the first paint (not when the team list arrives), so the switch
+  // never grows a column under the pointer. A dot says a team is waiting for
+  // you: an invitation, or a team open to your company's domain.
   const modes = [
     ...(!isMobile && !web ? [['local', 'Local', House]] : []),
     ['cloud', 'Cloud', Cloud],
+    ...(!paired ? [['teams', 'Teams', UsersThree]] : []),
   ]
+  const selectedMode = active === 'teams' ? 'teams' : mode
+  const waiting = teamOffers > 0
+    ? `${teamOffers} ${teamOffers === 1 ? 'team is' : 'teams are'} waiting for you`
+    : null
   const modeSwitch = modes.length > 1 && (
     <div
       className="mode-switch"
       role="group"
-      aria-label="Connection mode"
+      aria-label="Sidebar mode"
       style={{
         gridTemplateColumns: `repeat(${modes.length}, minmax(0, 1fr))`,
-        '--selected-column': modes.findIndex(([id]) => id === mode),
+        '--selected-column': modes.findIndex(([id]) => id === selectedMode),
       }}
     >
-      {modes.map(([id, label, Icon], column) => (
-        <button type="button" key={id} className={mode === id ? 'on' : ''} aria-pressed={mode === id}
-          style={{ gridColumn: column + 1 }} onClick={() => onMode(id)}>
-          <Icon size={17} aria-hidden="true" />{label}
-        </button>
-      ))}
+      {modes.map(([id, label, Icon], column) => {
+        const dot = id === 'teams' && waiting
+        return (
+          <button type="button" key={id} className={selectedMode === id ? 'on' : ''} aria-pressed={selectedMode === id}
+            title={dot ? `Teams: ${waiting}` : undefined} aria-description={dot || undefined}
+            style={{ gridColumn: column + 1 }} onClick={() => onMode(id)}>
+            <Icon size={17} aria-hidden="true" />{label}
+            {dot && <span className="mode-dot" aria-hidden="true" />}
+          </button>
+        )
+      })}
     </div>
   )
   if (botSlot) {
@@ -1989,7 +2005,6 @@ export default function Sidebar({
         web={web}
         paired={paired}
         devices={devices}
-        teamOffers={teamOffers}
         onSelect={onSelect}
       />
       {menu && (

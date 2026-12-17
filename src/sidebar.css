@@ -1055,15 +1055,14 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
   color: var(--green);
 }
 
-.sb-teams-dot {
-  position: absolute;
-  top: -1px;
-  right: -2px;
-  width: 7px;
-  height: 7px;
+/* A team waiting for you: a dot after the Teams label, inside its segment. */
+.mode-switch .mode-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: -2px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 2px var(--surface-rail);
 }
 
 html[data-reduce-motion] .ab-bar span,

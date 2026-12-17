@@ -691,6 +691,29 @@ try {
       await send('Emulation.clearDeviceMetricsOverride')
     }
   })
+  await check('web drawer switch opens Teams and Cloud leaves it, with nothing below it moving', async () => {
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+    const segment = (label) => `[...document.querySelectorAll('.mode-switch button')].find(b => b.textContent.trim() === '${label}')`
+    const newChatTop = "[...document.querySelectorAll('.sb-actions .side-tile')].find(b => b.textContent.includes('New chat')).getBoundingClientRect().top"
+    try {
+      await navigate('/web.html', '#fixture-pane-crash')
+      await wait(visible('.web-tb-toggle'))
+      await evalPage("document.querySelector('.web-tb-toggle').click()")
+      await wait(visible('.mode-switch'))
+      assert.deepEqual(await evalPage("[...document.querySelectorAll('.mode-switch button')].map(b => b.textContent.trim())"), ['Cloud', 'Teams'])
+      assert.equal(await evalPage("Boolean(document.querySelector('.sb-foot [aria-label=\"Teams\"]'))"), false)
+      const before = await evalPage(newChatTop)
+      await evalPage(`${segment('Teams')}.click()`)
+      await wait(visible('.teams-panel'), 'the Teams page')
+      await evalPage("document.querySelector('.web-tb-toggle').click()")
+      await wait(`${segment('Teams')}?.getAttribute('aria-pressed') === 'true'`, 'Teams chosen in the switch')
+      assert.equal(await evalPage(newChatTop), before)
+      await evalPage(`${segment('Cloud')}.click()`)
+      await wait("!document.querySelector('.teams-panel')", 'the Teams page closed')
+    } finally {
+      await send('Emulation.clearDeviceMetricsOverride')
+    }
+  })
   await check('Stop reply ends the current turn in one click', async () => {
     try {
       for (const [width, height] of [[1200, 760], [390, 480]]) {

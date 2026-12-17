@@ -15,14 +15,23 @@ test('Teams is one page in both shells, with no separate team workspace', () => 
   }
 })
 
-test('the sidebar has no Teams mode; the footer holds the Teams button', () => {
+test('Teams is chosen in the switch at the top of the sidebar, never in the footer', () => {
   const sidebar = read('Sidebar.jsx')
   assert.doesNotMatch(sidebar, /teamsActive|offersTeams|Team management/)
-  assert.match(sidebar, /<SidebarFooter[\s\S]*?teamOffers=\{teamOffers\}/)
+  // There from the first paint for anyone not paired, so the switch never
+  // grows a column when the team list arrives; chosen while the page is open.
+  assert.match(sidebar, /\.\.\.\(!paired \? \[\['teams', 'Teams', UsersThree\]\] : \[\]\)/)
+  assert.match(sidebar, /const selectedMode = active === 'teams' \? 'teams' : mode/)
+  assert.match(sidebar, /\{dot && <span className="mode-dot" aria-hidden="true" \/>\}/)
+  assert.doesNotMatch(sidebar, /<SidebarFooter[^>]*teamOffers/)
   const footer = read('SidebarFooter.jsx')
-  assert.match(footer, /function TeamsShortcut[\s\S]*?label="Teams"/)
-  assert.match(footer, /aria-current=\{open \? 'page' : undefined\}/)
-  assert.match(footer, /<TeamsShortcut open=\{active === 'teams'\} offers=\{teamOffers\}/)
+  assert.doesNotMatch(footer, /UsersThree|TeamsShortcut|teamOffers|onSelect\('teams'\)/)
+  // Teams is a page, not a connection mode: it returns before it could be kept.
+  const app = read('App.jsx')
+  assert.match(app, /if \(next === 'teams'\) \{\s*setBrowserOpen\(false\)\s*openInFocus\('teams'\)[\s\S]*?return\s*\}\s*const fromTeams[^\n]*\n\s*keepMode\(next\)/)
+  assert.match(app, /if \(paneCount\(layout\) === 1 \|\| fromTeams\)/)
+  const web = read('web/WebShell.jsx')
+  assert.match(web, /onMode=\{\(next\) => \{\s*if \(next === 'teams'\) select\('teams'\)\s*else if \(sidebarActive === 'teams'\) select\('new'\)/)
 })
 
 test('one team page carries People, Apps and Settings', () => {

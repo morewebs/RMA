@@ -581,10 +581,19 @@ function Shell() {
   }
 
   const switchMode = (next) => {
+    // Teams is a page, not a connection mode: it is never kept as one.
+    if (next === 'teams') {
+      setBrowserOpen(false)
+      openInFocus('teams')
+      if (isMobile) setSidebarOpen(false)
+      return
+    }
+    const fromTeams = (focused?.view ?? view) === 'teams'
     keepMode(next)
     // With panes open the layout is the user's own; the primary view only
-    // falls back when it belongs to the other mode (see `view` above).
-    if (paneCount(layout) === 1) {
+    // falls back when it belongs to the other mode (see `view` above), or
+    // when it is the Teams page the switch is leaving.
+    if (paneCount(layout) === 1 || fromTeams) {
       navigate('new')
       if (isMobile) setSidebarOpen(false)
     }

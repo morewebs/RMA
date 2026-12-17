@@ -1120,6 +1120,12 @@ function Shell({
         paired={paired}
         cloudNoticeSlot={sidebarOpen && !phone && !paired ? setCloudNoticeTarget : undefined}
         teamOffers={directory.offers}
+        // Cloud is the web console's only connection, so its switch is Cloud
+        // or Teams: Teams opens the Teams page, Cloud leaves it.
+        onMode={(next) => {
+          if (next === 'teams') select('teams')
+          else if (sidebarActive === 'teams') select('new')
+        }}
         onSelect={select}
         machinesLabel={openDevices ? 'Devices' : undefined}
         onSplit={singlePane ? null : openBeside}
