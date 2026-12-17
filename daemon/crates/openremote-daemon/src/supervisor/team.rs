@@ -89,7 +89,8 @@ pub struct TeamSettings {
     /// Default worker workspace isolation (`"inherit"` or `"worktree"`).
     #[serde(default = "default_workspace_mode")]
     pub default_workspace: String,
-    /// Automatically remove clean unused worker worktrees after completion.
+    /// Remove a worker's worktree once the worker has stopped, when nothing
+    /// else works in it and git shows it holds nothing new.
     #[serde(default)]
     pub auto_clean_worktrees: bool,
     /// Expose consolidated context-lean `agents_query` / `agents_act` tools.
@@ -1362,6 +1363,7 @@ impl Supervisor {
         let tree = Tree::new(self.sessions());
         let target = self.member(&tree, caller, agent, &settings, false)?.clone();
         let stopped = self.stop_branch(&target.id, true).await;
+        self.auto_clean_soon(&target.id);
         Ok(match stopped {
             0 => format!("\"{}\" was not running.", name_of(&target)),
             1 => format!("Stopped \"{}\".", name_of(&target)),
@@ -1466,15 +1468,122 @@ impl Supervisor {
 
     /// Remove a worker's worktree. An idle worker is stopped first: its App
     /// still runs in that folder, and a worker without its folder cannot go
-    /// on. Work that is on no branch is kept unless `force` says to discard it.
+    /// on. Work that is on no branch is kept unless `force` says to discard
+    /// it, and so is a worktree git cannot read.
+    ///
+    /// The worktree is read before anyone is stopped, so a clean held back
+    /// leaves the worker as it was, and read again once nothing of the
+    /// worker's runs: that second look decides. A turn that begins while
+    /// git reads holds the clean back rather than being stopped by it (a
+    /// turn counts from the moment it is numbered, before its App hears of
+    /// it, since opening one can take a while).
     async fn clean_worker(&self, target: &Session, force: bool) -> Result<String, CleanError> {
         let name = name_of(target);
         let data_dir = self.with_store(|s| s.dir().to_path_buf());
         let place = worker_worktree(&data_dir, target).map_err(CleanError::Refused)?;
-        // Workers it started may share its folder: none of them may be mid-turn.
+        let recorded = place
+            .branch
+            .as_deref()
+            .map(|b| format!("branch {b}"))
+            .unwrap_or_else(|| "its branch".into());
+        let turns = self.clean_may_start(target, &place.top)?;
+        if !force {
+            unsaved_refusal(&name, &recorded, &unsaved_work(&place.top).await, false)?;
+            if self.clean_may_start(target, &place.top)? != turns {
+                return Err(CleanError::Refused(format!(
+                    "\"{name}\" began a turn while its worktree was being read; nothing was stopped or removed. Clean again once it is done."
+                )));
+            }
+        }
+        let stopped = self.stop_branch(&target.id, true).await > 0;
+        if !force && self.branch_turns(&target.id) != turns {
+            return Err(CleanError::Refused(format!(
+                "\"{name}\" began a turn just as it was stopped for the clean; that turn was stopped and the worktree kept. Look at what it holds, then clean again."
+            )));
+        }
+        let unsaved = unsaved_work(&place.top).await;
+        if !force {
+            unsaved_refusal(&name, &recorded, &unsaved, stopped)?;
+        }
+        // Nothing may have come back to the folder while git read it: a
+        // resume, or a chat opened there.
+        if let Some(user) = live_in(&self.sessions(), &place.top) {
+            return Err(CleanError::Refused(format!(
+                "\"{}\" is {} in that worktree; stop it before cleaning.",
+                name_of(user),
+                state_word(user.status)
+            )));
+        }
+        let removal = remove_worker_worktree(&data_dir, &place.repo, &place.top, 12)
+            .await
+            .map_err(CleanError::Refused)?;
+        let mut notes = vec![format!("{recorded} preserved")];
+        match &unsaved {
+            Ok(unsaved) => {
+                if let Some(on) = unsaved
+                    .branch
+                    .as_deref()
+                    .filter(|on| Some(*on) != place.branch.as_deref())
+                {
+                    notes.push(format!("its work is on branch {on}, also kept"));
+                }
+                if unsaved.uncommitted > 0 {
+                    notes.push(format!(
+                        "{} uncommitted change(s) discarded",
+                        unsaved.uncommitted
+                    ));
+                }
+                if unsaved.unreachable > 0 {
+                    notes.push(format!(
+                        "{} commit(s) on no branch discarded (HEAD was {})",
+                        unsaved.unreachable, unsaved.head
+                    ));
+                }
+            }
+            Err(_) => notes.push("git could not read it, so whatever it held was discarded".into()),
+        }
+        if stopped {
+            notes.push("the worker was stopped first".into());
+        }
+        Ok(match removal {
+            Removal::Removed => format!(
+                "Removed worktree {} for \"{name}\" ({}).",
+                place.top.display(),
+                notes.join("; ")
+            ),
+            Removal::AlreadyGone => {
+                format!("The worktree for \"{name}\" was already removed ({recorded} preserved).")
+            }
+        })
+    }
+
+    /// The turns `id` and the workers under it have begun, by chat.
+    fn branch_turns(&self, id: &SessionId) -> HashMap<SessionId, u64> {
         let tree = Tree::new(self.sessions());
-        let busy = std::iter::once(target)
-            .chain(tree.descendants(&target.id))
+        std::iter::once(*id)
+            .chain(tree.descendants(id).iter().map(|s| s.id))
+            .filter_map(|member| tree.get(&member).map(|s| (member, s.next_turn)))
+            .collect()
+    }
+
+    /// Whether a clean of `target`'s worktree may go on now, and if so the
+    /// turns its branch has begun. The worker and the workers it started
+    /// are stopped by the clean, so none of them may be mid-turn; any other
+    /// live chat in the folder holds the clean back.
+    fn clean_may_start(
+        &self,
+        target: &Session,
+        top: &Path,
+    ) -> Result<HashMap<SessionId, u64>, CleanError> {
+        let name = name_of(target);
+        let sessions = self.sessions();
+        let tree = Tree::new(sessions.clone());
+        let branch = std::iter::once(target.id)
+            .chain(tree.descendants(&target.id).iter().map(|s| s.id))
+            .collect::<HashSet<_>>();
+        let busy = sessions
+            .iter()
+            .filter(|s| branch.contains(&s.id))
             .find(|s| {
                 matches!(
                     s.status,
@@ -1492,41 +1601,21 @@ impl Supervisor {
                 state_word(busy.status)
             )));
         }
-        let on_branch = place
-            .branch
-            .as_deref()
-            .map(|b| format!("branch {b}"))
-            .unwrap_or_else(|| "its branch".into());
-        let unsaved = uncommitted_changes(&place.top).await;
-        if unsaved > 0 && !force {
-            return Err(CleanError::Uncommitted {
-                message: format!(
-                    "\"{name}\" has {unsaved} uncommitted change(s) in its worktree, and removing it would discard them: {on_branch} holds only what was committed. Commit them first, or clean again with force to discard them."
-                ),
-                changes: unsaved,
-            });
+        let outside: Vec<Session> = sessions
+            .into_iter()
+            .filter(|s| !branch.contains(&s.id))
+            .collect();
+        if let Some(user) = live_in(&outside, top) {
+            return Err(CleanError::Refused(format!(
+                "\"{}\" also works in \"{name}\"'s worktree and is {}; stop it before cleaning.",
+                name_of(user),
+                state_word(user.status)
+            )));
         }
-        let stopped = self.stop_branch(&target.id, true).await > 0;
-        let removal = remove_worker_worktree(&data_dir, &place.repo, &place.top, 12)
-            .await
-            .map_err(CleanError::Refused)?;
-        let mut notes = vec![format!("{on_branch} preserved")];
-        if unsaved > 0 {
-            notes.push(format!("{unsaved} uncommitted change(s) discarded"));
-        }
-        if stopped {
-            notes.push("the worker was stopped first".into());
-        }
-        Ok(match removal {
-            Removal::Removed => format!(
-                "Removed worktree {} for \"{name}\" ({}).",
-                place.top.display(),
-                notes.join("; ")
-            ),
-            Removal::AlreadyGone => {
-                format!("The worktree for \"{name}\" was already removed ({on_branch} preserved).")
-            }
-        })
+        Ok(branch
+            .iter()
+            .filter_map(|member| tree.get(member).map(|s| (*member, s.next_turn)))
+            .collect())
     }
 
     /// List machines visible to this daemon for team context.
@@ -1626,7 +1715,9 @@ impl Supervisor {
             .filter(|member| member.status.is_alive())
             .map(|member| member.id)
             .collect();
-        self.stop_all(running).await
+        let stopped = self.stop_all(running).await;
+        self.auto_clean_soon(lead);
+        stopped
     }
 
     /// Stop these chats together: each stop waits for its chat's last words
@@ -1667,6 +1758,7 @@ impl Supervisor {
         if self.team_settings().stop_with_lead {
             self.stop_branch(id, false).await;
         }
+        self.auto_clean_soon(id);
         Ok(session)
     }
 
@@ -1699,7 +1791,73 @@ impl Supervisor {
                 let _ = self.force_stop_only(&child.id).await;
             }
         }
+        self.auto_clean_soon(id);
         Ok(session)
+    }
+
+    /// With the user's auto-clean on, remove the worktrees of `id` and the
+    /// workers under it that a stop has left unused and unchanged. On its
+    /// own task, so a stop never waits on git, and one worktree after
+    /// another in the order the workers started.
+    fn auto_clean_soon(&self, id: &SessionId) {
+        if !self.team_settings().auto_clean_worktrees {
+            return;
+        }
+        let Some(supervisor) = self.this.upgrade() else {
+            return;
+        };
+        let tree = Tree::new(self.sessions());
+        let ids: Vec<SessionId> = std::iter::once(*id)
+            .chain(tree.descendants(id).iter().map(|s| s.id))
+            .collect();
+        tokio::spawn(async move {
+            for id in ids {
+                supervisor.auto_clean(&id).await;
+            }
+        });
+    }
+
+    /// Remove a worker's worktree when that provably loses nothing: no live
+    /// chat works in it (an idle worker is live, and its lead may still give
+    /// it work), git read it, and it holds no change, no commit past the
+    /// worker's base and no commit off every branch. Anything less leaves
+    /// it for the lead or the user to clean.
+    async fn auto_clean(&self, id: &SessionId) -> bool {
+        let Ok(worker) = self.session(id) else {
+            return false;
+        };
+        let Some(base) = worker.parent.as_ref().and_then(|p| p.worktree_base.clone()) else {
+            return false;
+        };
+        let data_dir = self.with_store(|s| s.dir().to_path_buf());
+        let Ok(place) = worker_worktree(&data_dir, &worker) else {
+            return false;
+        };
+        if !place.top.is_dir() || live_in(&self.sessions(), &place.top).is_some() {
+            return false;
+        }
+        if !unsaved_work(&place.top)
+            .await
+            .is_ok_and(|unsaved| unsaved.nothing())
+        {
+            return false;
+        }
+        // Commits on its branch are work the lead may want to look at there.
+        let ahead = run_git_in_worktree(
+            &place.top,
+            &["rev-list", "--count", &format!("{base}..HEAD")],
+        )
+        .await;
+        if !ahead.is_ok_and(|count| count.trim() == "0") {
+            return false;
+        }
+        // Nothing may have come back to the folder while git read it.
+        if live_in(&self.sessions(), &place.top).is_some() {
+            return false;
+        }
+        remove_worker_worktree(&data_dir, &place.repo, &place.top, 12)
+            .await
+            .is_ok()
     }
 
     /// Stop a chat and everything under it that runs. `include_self` false
@@ -1861,23 +2019,17 @@ impl Supervisor {
             {
                 let data_dir = self.with_store(|s| s.dir().to_path_buf());
                 let ws = &worktree_top(&data_dir, ws);
-                if let Some(summary) = git_worktree_summary(ws, base).await {
-                    let branch_label = parent.worktree_branch.as_deref().unwrap_or("worktree");
-                    full_body.push_str(&format!(
+                let branch_label = parent.worktree_branch.as_deref().unwrap_or("worktree");
+                match git_worktree_summary(ws, base).await {
+                    Ok(Some(summary)) => full_body.push_str(&format!(
                         "\n\nWorktree changes ({branch_label}):\n{summary}"
-                    ));
-                } else if self.team_settings().auto_clean_worktrees
-                    && matches!(
-                        end,
-                        End::Turn {
-                            coarse: TurnOutcome::Completed,
-                            ..
-                        }
-                    )
-                {
-                    if let Some(repo) = parent.worktree_repo.as_deref() {
-                        let _ = remove_worker_worktree(&data_dir, repo, ws, 1).await;
-                    }
+                    )),
+                    Ok(None) => {}
+                    // Silence would read as "nothing changed".
+                    Err(why) => full_body.push_str(&format!(
+                        "\n\nWorktree changes ({branch_label}) could not be read (git: {}).",
+                        one_line(&why, 200).trim_end_matches('.')
+                    )),
                 }
             }
         }
@@ -2631,16 +2783,57 @@ async fn run_git_args(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<String, S
     run_git_with(dir, args, &[]).await
 }
 
+/// How long one git command may take. Most answer from git's own records;
+/// reading a worktree (status, diff, marking new files in a scratch index)
+/// walks every file in it, and checking one out writes them all.
+const GIT_QUICK: Duration = Duration::from_secs(20);
+const GIT_SCAN: Duration = Duration::from_secs(45);
+/// Still inside the 60 seconds an App gives one tool call, so a spawn whose
+/// checkout is slow answers before its caller gives up on it.
+const GIT_CHECKOUT: Duration = Duration::from_secs(50);
+
+fn git_budget(args: &[&std::ffi::OsStr]) -> Duration {
+    let word = |at: usize| args.get(at).and_then(|arg| arg.to_str());
+    match (word(0), word(1)) {
+        (Some("worktree"), Some("add")) => GIT_CHECKOUT,
+        (Some("status" | "diff" | "add"), _) => GIT_SCAN,
+        _ => GIT_QUICK,
+    }
+}
+
 /// `git` in `dir`, with extra environment for this one run.
+///
+/// The daemon's git runs beside the user's own and the workers' in the same
+/// repositories. It takes none of the optional locks (a `status` would
+/// otherwise hold `index.lock` while it refreshes the index, and a worker's
+/// `git add` at that moment fails), never stops to ask for a password,
+/// never pages, and never waits on a file-system monitor hook. What a shell
+/// or hook around the daemon set cannot point it at another repository or
+/// index; a caller's own `envs` (a scratch index) still apply.
 async fn run_git_with(
     dir: &Path,
     args: &[&std::ffi::OsStr],
     envs: &[(&str, &std::ffi::OsStr)],
 ) -> Result<String, String> {
     let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C")
-        .arg(dir)
-        .args(args)
+    cmd.arg("-C").arg(dir).args([
+        "--no-pager",
+        "--no-optional-locks",
+        "-c",
+        "core.fsmonitor=false",
+    ]);
+    // A worktree under the data folder adds its own path to every file's:
+    // deep repositories pass the old 260-character limit without this.
+    #[cfg(windows)]
+    cmd.args(["-c", "core.longpaths=true"]);
+    cmd.args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
         .envs(envs.iter().copied())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -2648,25 +2841,55 @@ async fn run_git_with(
         .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(openremote_harness::creation_flags());
-    let output = tokio::time::timeout(Duration::from_secs(20), cmd.output())
-        .await
-        .map_err(|_| "git command timed out".to_string())?
-        .map_err(|e| format!("failed to run git: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut child = cmd.spawn().map_err(|e| format!("failed to run git: {e}"))?;
+    // Read both pipes while git runs: one it fills and nobody reads stalls it.
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let read = async {
+        use tokio::io::AsyncReadExt;
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let out = async {
+            if let Some(pipe) = stdout_pipe.as_mut() {
+                let _ = pipe.read_to_end(&mut stdout).await;
+            }
+        };
+        let err = async {
+            if let Some(pipe) = stderr_pipe.as_mut() {
+                let _ = pipe.read_to_end(&mut stderr).await;
+            }
+        };
+        tokio::join!(out, err);
+        (stdout, stderr)
+    };
+    let budget = git_budget(args);
+    let finished = tokio::time::timeout(budget, async {
+        let (stdout, stderr) = read.await;
+        child.wait().await.map(|status| (status, stdout, stderr))
+    })
+    .await;
+    let (status, stdout, stderr) = match finished {
+        Ok(done) => done.map_err(|e| format!("failed to run git: {e}"))?,
+        Err(_) => {
+            // A hook, filter or LFS helper git started goes with it.
+            openremote_harness::kill_tree(&mut child).await;
+            return Err(format!("git timed out after {} s", budget.as_secs()));
+        }
+    };
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr);
+        let stdout = String::from_utf8_lossy(&stdout);
         let detail = if stderr.trim().is_empty() {
             stdout.trim()
         } else {
             stderr.trim()
         };
         return Err(if detail.is_empty() {
-            format!("git exited with {}", output.status)
+            format!("git exited with {status}")
         } else {
             detail.to_string()
         });
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
 
 async fn run_git_str(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -2853,11 +3076,14 @@ async fn sweep_set_aside(wt_root: &Path) {
 /// A clean that did not happen.
 #[derive(Debug)]
 pub enum CleanError {
-    /// The worktree holds this many changes that are on no branch. A
-    /// forced clean discards them.
-    Uncommitted {
+    /// Removing the worktree would discard work no branch holds, or git
+    /// could not read it, so nobody knows. A forced clean discards it.
+    Unsaved {
         message: String,
-        changes: usize,
+        /// Uncommitted changes; none when git could not read the worktree.
+        uncommitted: Option<usize>,
+        /// Commits on a detached HEAD that no branch, tag or remote holds.
+        unreachable: usize,
     },
     Refused(String),
 }
@@ -2865,23 +3091,32 @@ pub enum CleanError {
 impl CleanError {
     pub fn message(&self) -> &str {
         match self {
-            CleanError::Uncommitted { message, .. } | CleanError::Refused(message) => message,
+            CleanError::Unsaved { message, .. } | CleanError::Refused(message) => message,
         }
     }
 
-    /// The name a client knows the refusal by, when it can act on it.
+    /// The name a client knows the refusal by, when it can act on it:
+    /// `uncommitted_changes` is answered by asking again with force.
     pub fn code(&self) -> Option<&'static str> {
         match self {
-            CleanError::Uncommitted { .. } => Some("uncommitted_changes"),
+            CleanError::Unsaved { .. } => Some("uncommitted_changes"),
             CleanError::Refused(_) => None,
         }
     }
 
-    /// How many uncommitted changes stood in the way.
+    /// How many uncommitted changes stood in the way, when git could count them.
     pub fn uncommitted(&self) -> Option<usize> {
         match self {
-            CleanError::Uncommitted { changes, .. } => Some(*changes),
+            CleanError::Unsaved { uncommitted, .. } => *uncommitted,
             CleanError::Refused(_) => None,
+        }
+    }
+
+    /// How many commits on no branch stood in the way.
+    pub fn unreachable(&self) -> Option<usize> {
+        match self {
+            CleanError::Unsaved { unreachable, .. } if *unreachable > 0 => Some(*unreachable),
+            _ => None,
         }
     }
 }
@@ -2916,16 +3151,128 @@ fn worker_worktree(data_dir: &Path, target: &Session) -> Result<WorkerWorktree, 
     })
 }
 
-/// How many changes a worktree holds that are on no branch: what removing
-/// it would discard. A folder git no longer knows counts what is in it.
-async fn uncommitted_changes(top: &Path) -> usize {
-    if !top.is_dir() {
-        return 0;
+/// What removing a worktree would lose, as git read it.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Unsaved {
+    /// Changes in the folder that no commit holds (`git status` lines).
+    uncommitted: usize,
+    /// Commits HEAD holds that no branch, tag or remote does: work done on a
+    /// detached HEAD, which the worktree's own records are all that keep.
+    unreachable: usize,
+    /// The commit HEAD is at, abbreviated.
+    head: String,
+    /// The branch HEAD is on; none when it is detached.
+    branch: Option<String>,
+}
+
+impl Unsaved {
+    fn nothing(&self) -> bool {
+        self.uncommitted == 0 && self.unreachable == 0
     }
-    match run_git_str(top, &["status", "--porcelain"]).await {
-        Ok(status) => status.lines().filter(|l| !l.trim().is_empty()).count(),
-        Err(_) => std::fs::read_dir(top).map(Iterator::count).unwrap_or(0),
+}
+
+/// Git in a worker's worktree, and only there: a worktree whose own record
+/// is gone must fail to read, not be read as part of a repository the data
+/// folder happens to sit in (a home folder kept in git that ignores
+/// everything would make any worktree look empty).
+async fn run_git_in_worktree(top: &Path, args: &[&str]) -> Result<String, String> {
+    let os_args: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
+    let ceiling = top.parent().unwrap_or(top).as_os_str();
+    run_git_with(top, &os_args, &[("GIT_CEILING_DIRECTORIES", ceiling)]).await
+}
+
+/// What removing a worktree would discard. Every git call has to answer:
+/// one that fails or times out makes the whole answer unknown (`Err`),
+/// never "nothing", because a folder git cannot read may hold anything. A
+/// folder that is not there holds nothing.
+async fn unsaved_work(top: &Path) -> Result<Unsaved, String> {
+    if !top.exists() {
+        return Ok(Unsaved::default());
     }
+    let status = run_git_in_worktree(top, &["status", "--porcelain"]).await?;
+    let head = run_git_in_worktree(top, &["rev-parse", "--short", "HEAD"]).await?;
+    let unreachable = run_git_in_worktree(
+        top,
+        &[
+            "rev-list",
+            "--count",
+            "HEAD",
+            "--not",
+            "--branches",
+            "--tags",
+            "--remotes",
+        ],
+    )
+    .await?;
+    let branch = run_git_in_worktree(top, &["branch", "--show-current"]).await?;
+    Ok(Unsaved {
+        uncommitted: status.lines().filter(|l| !l.trim().is_empty()).count(),
+        unreachable: unreachable
+            .trim()
+            .parse()
+            .map_err(|_| format!("unexpected commit count {:?}", unreachable.trim()))?,
+        head: head.trim().to_string(),
+        branch: Some(branch.trim().to_string()).filter(|b| !b.is_empty()),
+    })
+}
+
+/// Why a clean that would lose `unsaved` is held back, when it would.
+/// `stopped` says the worker was stopped before this look.
+fn unsaved_refusal(
+    name: &str,
+    recorded: &str,
+    unsaved: &Result<Unsaved, String>,
+    stopped: bool,
+) -> Result<(), CleanError> {
+    let then = if stopped {
+        format!(" \"{name}\" was stopped first, so nothing more changes there; resume it to go on.")
+    } else {
+        String::new()
+    };
+    let unsaved = match unsaved {
+        Ok(unsaved) if unsaved.nothing() => return Ok(()),
+        Ok(unsaved) => unsaved,
+        Err(why) => {
+            return Err(CleanError::Unsaved {
+                message: format!(
+                    "Git could not read \"{name}\"'s worktree ({}), so nobody knows what removing it would discard. Clean again once git can read it, or with force to discard whatever it holds.{then}",
+                    one_line(why, 200).trim_end_matches('.')
+                ),
+                uncommitted: None,
+                unreachable: 0,
+            });
+        }
+    };
+    let (n, m, head) = (unsaved.uncommitted, unsaved.unreachable, &unsaved.head);
+    let message = if m == 0 {
+        format!(
+            "\"{name}\" has {n} uncommitted change(s) in its worktree, and removing it would discard them: {recorded} holds only what was committed. Commit them first, or clean again with force to discard them.{then}"
+        )
+    } else if n == 0 {
+        format!(
+            "\"{name}\" has {m} commit(s) in its worktree that no branch holds (HEAD is detached at {head}), and removing it would lose them. Put them on a branch first (git branch <name> {head}), or clean again with force to discard them.{then}"
+        )
+    } else {
+        format!(
+            "\"{name}\" has {n} uncommitted change(s) and {m} commit(s) that no branch holds (HEAD is detached at {head}) in its worktree, and removing it would discard them. Commit them and put them on a branch first, or clean again with force to discard them.{then}"
+        )
+    };
+    Err(CleanError::Unsaved {
+        message,
+        uncommitted: Some(n),
+        unreachable: m,
+    })
+}
+
+/// The first live chat that works in this folder or below it.
+fn live_in<'s>(sessions: &'s [Session], top: &Path) -> Option<&'s Session> {
+    sessions.iter().find(|session| {
+        session.status.is_alive()
+            && session
+                .workspace
+                .as_deref()
+                .is_some_and(|ws| ws.starts_with(top))
+    })
 }
 
 fn cap_chars(text: &str, limit: usize, notice: &str) -> String {
@@ -2990,43 +3337,35 @@ async fn diff_against(ws: &Path, base: &str, stat_only: bool) -> Result<String, 
     run_git_str(ws, &args).await
 }
 
-async fn git_worktree_summary(wt_path: &Path, base_sha: &str) -> Option<String> {
+/// What a worker changed in its worktree, for its report: `None` when
+/// nothing did, and an error when git could not say.
+async fn git_worktree_summary(wt_path: &Path, base_sha: &str) -> Result<Option<String>, String> {
     if !wt_path.is_dir() {
-        return None;
+        return Ok(None);
     }
-    let status = run_git_str(wt_path, &["status", "--short"])
-        .await
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let diff_stat = diff_against(wt_path, base_sha, true)
-        .await
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let commits = run_git_str(wt_path, &["log", "--oneline", &format!("{base_sha}..HEAD")])
-        .await
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let status = run_git_in_worktree(wt_path, &["status", "--short"]).await?;
+    let diff_stat = diff_against(wt_path, base_sha, true).await?;
+    let commits =
+        run_git_in_worktree(wt_path, &["log", "--oneline", &format!("{base_sha}..HEAD")]).await?;
     let mut parts = Vec::new();
-    if let Some(c) = commits {
-        parts.push(format!("Commits:\n{c}"));
-    }
-    if let Some(d) = diff_stat {
-        parts.push(format!("Diff stat:\n{d}"));
-    }
-    if let Some(s) = status {
-        parts.push(format!("Status:\n{s}"));
+    for (title, text) in [
+        ("Commits", commits),
+        ("Diff stat", diff_stat),
+        ("Status", status),
+    ] {
+        let text = text.trim();
+        if !text.is_empty() {
+            parts.push(format!("{title}:\n{text}"));
+        }
     }
     if parts.is_empty() {
-        return None;
+        return Ok(None);
     }
-    Some(cap_chars(
+    Ok(Some(cap_chars(
         &parts.join("\n"),
         REPORT_DIFF_LIMIT,
         "\n[Truncated; use agents_query(action:\"diff\") for more.]",
-    ))
+    )))
 }
 
 async fn render_worker_diff(
@@ -3196,14 +3535,131 @@ Do the thing."
         assert!(!top.exists());
     }
 
+    /// Git the daemon runs takes no optional locks a user's own git would
+    /// trip over, and never stops to ask for a password.
+    #[tokio::test]
+    async fn git_runs_without_optional_locks_or_prompts() {
+        let dir = tempfile::tempdir().unwrap();
+        let said = run_git_str(
+            dir.path(),
+            &[
+                "-c",
+                "alias.said=!echo locks=$GIT_OPTIONAL_LOCKS prompt=$GIT_TERMINAL_PROMPT",
+                "said",
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(said.trim(), "locks=0 prompt=0");
+    }
+
+    fn git_sync(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// A repository with one commit and a worktree of it on `rma/w-1`.
+    fn a_repository_with_a_worktree(root: &Path) -> (PathBuf, PathBuf) {
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git_sync(&repo, &["init", "-b", "main"]);
+        git_sync(&repo, &["config", "user.email", "test@example.com"]);
+        git_sync(&repo, &["config", "user.name", "Test"]);
+        std::fs::write(repo.join("README.md"), "base\n").unwrap();
+        git_sync(&repo, &["add", "-A"]);
+        git_sync(&repo, &["commit", "-m", "initial"]);
+        let top = root.join("worktrees").join("w-1");
+        let path = top.to_string_lossy().into_owned();
+        git_sync(&repo, &["worktree", "add", "-b", "rma/w-1", &path]);
+        (repo, top)
+    }
+
+    #[tokio::test]
+    async fn commits_no_branch_holds_count_as_work() {
+        let root = tempfile::tempdir().unwrap();
+        let (_repo, top) = a_repository_with_a_worktree(root.path());
+        let clean = unsaved_work(&top).await.unwrap();
+        assert!(clean.nothing(), "{clean:?}");
+        assert_eq!(clean.branch.as_deref(), Some("rma/w-1"));
+        git_sync(&top, &["checkout", "--detach"]);
+        std::fs::write(top.join("fix.txt"), "a fix\n").unwrap();
+        git_sync(&top, &["add", "fix.txt"]);
+        git_sync(&top, &["commit", "-m", "a fix on no branch"]);
+        let detached = unsaved_work(&top).await.unwrap();
+        assert_eq!(detached.unreachable, 1, "{detached:?}");
+        assert_eq!(detached.uncommitted, 0);
+        assert_eq!(detached.branch, None);
+        assert_eq!(
+            detached.head,
+            git_sync(&top, &["rev-parse", "--short", "HEAD"])
+        );
+    }
+
+    /// A worktree whose own record is gone is not read as part of a
+    /// repository above it, even one that ignores everything.
+    #[tokio::test]
+    async fn a_worktree_is_never_read_through_a_repository_above_it() {
+        let home = tempfile::tempdir().unwrap();
+        git_sync(home.path(), &["init", "-b", "main"]);
+        git_sync(home.path(), &["config", "user.email", "test@example.com"]);
+        git_sync(home.path(), &["config", "user.name", "Test"]);
+        std::fs::write(home.path().join(".gitignore"), "*\n").unwrap();
+        git_sync(home.path(), &["add", "-f", ".gitignore"]);
+        git_sync(home.path(), &["commit", "-m", "dotfiles"]);
+        let top = a_worktree(&home.path().join(".openremote"), "w-above01");
+        assert!(unsaved_work(&top).await.is_err());
+    }
+
+    #[test]
+    fn a_folder_is_in_use_while_any_live_chat_works_in_it() {
+        let top = Path::new("data").join("worktrees").join("w-1234abcd");
+        let chat = |status: &str, ws: &Path| -> Session {
+            serde_json::from_value(json!({
+                "id": SessionId::new(), "harness": "claude", "status": status,
+                "workspace": ws, "created_at": 0, "updated_at": 0
+            }))
+            .unwrap()
+        };
+        let elsewhere = Path::new("data").join("worktrees").join("w-other000");
+        let sub = top.join("packages").join("web");
+        // Stopped and failed chats, and live ones in other folders, use nothing here.
+        let quiet = vec![
+            chat("stopped", &top),
+            chat("failed", &sub),
+            chat("idle", &elsewhere),
+        ];
+        assert!(live_in(&quiet, &top).is_none());
+        // An idle chat is live, and so is one in a subfolder (a worker that
+        // inherited its lead's folder).
+        for status in ["idle", "working", "starting", "waiting"] {
+            let mut sessions = quiet.clone();
+            sessions.push(chat(status, &sub));
+            assert!(live_in(&sessions, &top).is_some(), "{status}");
+        }
+    }
+
     #[tokio::test]
     async fn what_a_removal_would_discard_is_counted() {
         let data = tempfile::tempdir().unwrap();
         // No folder, nothing to lose.
-        assert_eq!(uncommitted_changes(&data.path().join("missing")).await, 0);
-        // A folder git does not know: what is in it would be lost.
+        assert_eq!(
+            unsaved_work(&data.path().join("missing")).await,
+            Ok(Unsaved::default())
+        );
+        // A folder git cannot read may hold anything: not known, never empty.
         let top = a_worktree(data.path(), "w-count001");
-        assert_eq!(uncommitted_changes(&top).await, 1);
+        assert!(unsaved_work(&top).await.is_err());
+        assert!(git_worktree_summary(&top, &"0".repeat(40)).await.is_err());
     }
 
     #[tokio::test]
