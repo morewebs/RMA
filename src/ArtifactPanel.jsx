@@ -787,6 +787,8 @@ export default function ArtifactPanel({
   const api = consoleState?.api ?? null
 
   const [artifacts, setArtifacts] = useState([])
+  // Whether the list has answered at all: until it has, an empty list is unknown.
+  const [listed, setListed] = useState(false)
   const [selectedId, setSelectedId] = useState(initialArtifactId ?? '')
   const [bundle, setBundle] = useState(null)
   const [versions, setVersions] = useState([])
@@ -827,6 +829,7 @@ export default function ArtifactPanel({
         ? [...list.filter((a) => a.session_id === sessionId), ...list.filter((a) => a.session_id !== sessionId)]
         : list
       setArtifacts(ordered)
+      setListed(true)
       setSelectedId((cur) => {
         if (cur && ordered.some((a) => a.id === cur)) return cur
         return ordered[0]?.id ?? ''
@@ -1256,12 +1259,16 @@ export default function ArtifactPanel({
         {loading ? (
           <p className="bs-empty-line">Loading artifact...</p>
         ) : !bundle || !meta ? (
-          <div className="bs-empty-box">
-            <FileText size={18} aria-hidden="true" />
-            <p>
-              No artifacts yet. Ask a Bot to draft a document, deck, dashboard, spreadsheet, diagram, or interactive page.
-            </p>
-          </div>
+          // Said only once the list answered empty: next to a load error the
+          // banner above speaks, and "none yet" would be a guess.
+          listed && artifacts.length === 0 && (
+            <div className="bs-empty-box">
+              <FileText size={18} aria-hidden="true" />
+              <p>
+                No artifacts yet. Ask a Bot to draft a document, deck, dashboard, spreadsheet, diagram, or interactive page.
+              </p>
+            </div>
+          )
         ) : meta.kind === 'document' ? (
           <DocumentRenderer
             content={bundle.content}
