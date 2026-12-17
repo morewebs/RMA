@@ -22,7 +22,10 @@ use crate::resolve::{resolve_chat_id, resolve_device_id, resolve_project_id};
 
 use super::policy::{McpPolicy, Toolset};
 
-const MAX_WAIT_SECONDS: u64 = 120;
+/// The longest a chat or prompt tool waits for a reply, kept under the
+/// one-minute tool limit some Apps hold calls to: a call they give up on is
+/// one they may make again. A longer turn is waited for with another call.
+const MAX_WAIT_SECONDS: u64 = 45;
 
 /// Build the MCP `tools/list` array respecting active toolsets and policy.
 pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
@@ -133,7 +136,8 @@ pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
                         "fast": { "type": "boolean" },
                         "synced": { "type": "boolean" },
                         "device": { "type": "string", "description": "Optional target Cloud device name or UUID." },
-                        "wait_seconds": { "type": "integer", "minimum": 0, "maximum": 120 }
+                        "wait_seconds": { "type": "integer", "minimum": 0, "maximum": 45 },
+                        "request_id": { "type": "string", "description": "Retry key: the same key never makes a second chat." }
                     },
                     "required": ["harness"],
                     "additionalProperties": false
@@ -153,7 +157,8 @@ pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
                         "text": { "type": "string" },
                         "mode": { "type": "string", "enum": ["prompt", "queue", "steer"] },
                         "dismiss_questions": { "type": "boolean" },
-                        "wait_seconds": { "type": "integer", "minimum": 0, "maximum": 120 }
+                        "wait_seconds": { "type": "integer", "minimum": 0, "maximum": 45 },
+                        "request_id": { "type": "string", "description": "Retry key: the same key never sends twice." }
                     },
                     "required": ["chat_id", "text"],
                     "additionalProperties": false
@@ -618,6 +623,14 @@ async fn tool_create_chat(
             body[target] = Value::String(v.to_string());
         }
     }
+    // The caller's key makes a retry the same request to the daemon, which
+    // answers it from the first one's receipt; the prompt gets a key of its
+    // own derived from it.
+    let key = opt_str(args, "request_id");
+    if let Some(key) = key {
+        body["request_id"] = Value::String(key.to_string());
+    }
+    let prompt_key = key.map(|k| format!("{k}:prompt"));
     let created = scoped.create_chat(body).await.map_err(|e| e.to_string())?;
     let id = extract_primary_id(&created)
         .ok_or_else(|| "daemon response missing chat id".to_string())?;
@@ -637,7 +650,7 @@ async fn tool_create_chat(
                 SendMode::Prompt,
                 &[],
                 false,
-                None,
+                prompt_key.as_deref(),
                 wait,
             ))
             .await
@@ -649,7 +662,14 @@ async fn tool_create_chat(
             }));
         }
         let sent = scoped
-            .send_prompt(&id, prompt)
+            .send_message(
+                &id,
+                prompt,
+                SendMode::Prompt,
+                &[],
+                false,
+                prompt_key.as_deref(),
+            )
             .await
             .map_err(|e| e.to_string())?;
         return Ok(json!({ "session": created, "prompt": sent }));
@@ -690,15 +710,15 @@ async fn tool_send_prompt(
         .and_then(Value::as_u64)
         .map(|s| s.min(MAX_WAIT_SECONDS))
         .unwrap_or(0);
+    let key = opt_str(args, "request_id");
     if wait > 0 {
-        let (sent, turn) =
-            Box::pin(client.send_and_wait(&id, text, mode, &[], dismiss, None, wait))
-                .await
-                .map_err(|e| e.to_string())?;
+        let (sent, turn) = Box::pin(client.send_and_wait(&id, text, mode, &[], dismiss, key, wait))
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(json!({ "sent": sent, "wait": turn.to_json() }))
     } else {
         let sent = client
-            .send_message(&id, text, mode, &[], dismiss, None)
+            .send_message(&id, text, mode, &[], dismiss, key)
             .await
             .map_err(|e| e.to_string())?;
         Ok(json!({ "sent": sent, "chat_id": id }))
