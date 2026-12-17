@@ -130,12 +130,13 @@ function InviteForm({ roles, domain, onSend, onClose, pending, outcome, onCopy, 
   )
 }
 
-function Confirm({ label, busy, onConfirm, onCancel }) {
+function Confirm({ label, busy, onConfirm, onCancel, tone = 'danger', note }) {
   // Cancel lands where the menu button was, so a double click cannot reach
-  // the destructive answer.
+  // the answer that changes something.
   return (
     <span className="teams-confirm">
-      <button type="button" className="teams-btn is-danger" disabled={busy} onClick={onConfirm}>{label}</button>
+      {note && <small className="teams-confirm-note">{note}</small>}
+      <button type="button" className={tone === 'danger' ? 'teams-btn is-danger' : 'teams-btn'} disabled={busy} onClick={onConfirm}>{label}</button>
       <button type="button" className="teams-btn is-quiet" onClick={onCancel}>Cancel</button>
     </span>
   )
@@ -233,6 +234,10 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
       return kept.size === current.size ? current : kept
     })
   }, [byKey])
+  // A bulk confirm belongs to the selection it was asked about.
+  useEffect(() => {
+    if (!selection.size && (armed === 'bulk' || armed === 'renew')) setArmed(null)
+  }, [selection, armed])
   const chosen = [...selection].map((key) => byKey.get(key)).filter(Boolean)
   const chosenMembers = chosen.filter((row) => row.kind === 'member')
   const bulkRoles = chosenMembers.length
@@ -338,7 +343,7 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
         setCopied('')
         const count = invites.length
         const parts = [count
-          ? `Renewed ${plural(count, 'invite', 'invites')} for 7 days. The ${count === 1 ? 'code sent before no longer works' : 'codes sent before no longer work'}.`
+          ? `Renewed ${plural(count, 'invite', 'invites')} for 7 days. The ${count === 1 ? 'old code no longer works' : 'old codes no longer work'}.`
           : 'Nothing was renewed.']
         if (skipped.length) parts.push(`${skipped.length} could not be renewed.`)
         if (stopped) parts.push(`The rest were not renewed: ${stopped}`)
@@ -402,7 +407,7 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
 
   const rowAction = async (row, action) => {
     setMenu(null)
-    if (action === 'renew') renew([row])
+    if (action === 'renew') setArmed('renew:' + row.key)
     else if (action === 'remove') setArmed(row.key)
     else if (action === 'copy') {
       const ok = await copy(row.email, row.key)
@@ -410,7 +415,7 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
     }
   }
   const actionsFor = (row) => [
-    ...(renewable(row) ? [{ id: 'renew', name: 'Renew invite', note: 'Sends a new code that lasts 7 days. The code sent before stops working.', icon: ArrowClockwise }] : []),
+    ...(renewable(row) ? [{ id: 'renew', name: 'Renew invite', note: 'Sends a new code that lasts 7 days. The old code stops working.', icon: ArrowClockwise }] : []),
     { id: 'copy', name: 'Copy email', icon: Copy },
     ...(removable(row) ? [{
       id: 'remove', tone: 'danger', icon: row.kind === 'member' && you(row) ? SignOut : Trash,
@@ -458,6 +463,10 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
               <span className="teams-bulk-count" aria-live="polite">{selection.size} selected</span>
               {armed === 'bulk' ? (
                 <Confirm label={`Remove ${selection.size}`} busy={Boolean(pending)} onConfirm={() => bulk('remove')} onCancel={() => setArmed(null)} />
+              ) : armed === 'renew' ? (
+                // A renewed invite gets a new code; any code already sent by hand stops working.
+                <Confirm label={`Renew ${chosen.length}`} tone="plain" note={chosen.length === 1 ? 'The old code stops working.' : 'The old codes stop working.'}
+                  busy={Boolean(pending)} onConfirm={() => { setArmed(null); renew(chosen) }} onCancel={() => setArmed(null)} />
               ) : (
                 <>
                   {bulkRoles.length > 0 && (
@@ -472,7 +481,7 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
                     </span>
                   )}
                   {allRenewable && (
-                    <button type="button" className="teams-btn" disabled={Boolean(pending)} onClick={() => renew(chosen)}>
+                    <button type="button" className="teams-btn" disabled={Boolean(pending)} onClick={() => setArmed('renew')}>
                       <ArrowClockwise size={14} aria-hidden="true" />Renew {chosen.length === 1 ? 'invite' : `${chosen.length} invites`}
                     </button>
                   )}
@@ -545,6 +554,11 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
                   <span className="teams-row-confirm">
                     <Confirm label={invite ? 'Revoke invite' : mine ? 'Leave team' : 'Remove from team'} busy={Boolean(pending)}
                       onConfirm={() => removeOne(row)} onCancel={() => setArmed(null)} />
+                  </span>
+                ) : armed === 'renew:' + row.key ? (
+                  <span className="teams-row-confirm">
+                    <Confirm label="Renew" tone="plain" note="The old code stops working." busy={Boolean(pending)}
+                      onConfirm={() => { setArmed(null); renew([row]) }} onCancel={() => setArmed(null)} />
                   </span>
                 ) : (
                   <>

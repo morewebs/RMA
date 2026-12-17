@@ -671,7 +671,8 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
 .teams-row-menu { display: flex; justify-content: flex-end; }
 .teams-row-confirm { grid-column: -4 / -1; display: flex; justify-content: flex-end; }
 .teams-row-confirm .teams-btn { min-height: 30px; padding: 0 10px; }
-.teams-confirm { display: inline-flex; gap: 6px; }
+.teams-confirm { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.teams-confirm-note { min-width: 0; margin-right: 4px; color: var(--tm-muted); font-size: 12px; line-height: 1.3; }
 .teams-more { display: flex; margin: 16px auto 0; }
 
 /* Apps */
@@ -919,8 +920,10 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
   .teams-people-tab.is-manager { --tm-cols: 20px 28px minmax(0, 1fr) auto 32px; }
   .teams-setup li { grid-template-columns: 18px minmax(0, 1fr); }
   /* The tab row keeps every tab in view: Export becomes an icon and Invite
-     loses a word. */
-  .teams-tabs > button { padding: 0 10px; }
+     loses a word. It keeps one height whether or not a tab has actions. */
+  .teams-tabbar { min-height: 48px; align-items: flex-end; }
+  .teams-tabs > button { min-height: 44px; padding: 0 10px; }
+  .teams-tab-actions { padding-bottom: 2px; }
   .teams-export { padding: 0 12px; }
   .teams-export > .teams-btn-label, .teams-btn-more { display: none; }
   .teams-setup li .teams-btn { grid-column: 2; justify-self: start; }
@@ -959,9 +962,9 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
   .teams-tabbar { gap: 8px; }
   .teams-tabs { gap: 0; }
   .teams-tabs > button { padding: 0 8px; }
-  /* The role control sits inside the row it belongs to; 36 px keeps it an
-     easy target without doubling the row. */
-  .teams-content .teams-row .teams-role-btn { min-height: 36px; }
+  /* The role control and a row's confirm sit inside the row; 36 px keeps them
+     easy targets without doubling the row. */
+  .teams-content .teams-row :is(.teams-role-btn, .teams-row-confirm .teams-btn) { min-height: 36px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
