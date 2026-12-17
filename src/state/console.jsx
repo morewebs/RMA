@@ -877,10 +877,10 @@ export function ConsoleProvider({ children }) {
   const createChat = useCallback(
     async (
       text, workspace, harness, model, fast, effort, permissionMode,
-      { deviceId = null, synced = false, mentionedChats = [], endpointId = null, appAccountId = null, attachments = [], returnDelivery = false, botId = null } = {},
+      { deviceId = null, synced = false, mentionedChats = [], endpointId = null, appAccountId = null, attachments = [], returnDelivery = false, botId = null, requestId = null } = {},
     ) => {
       const session = await api.createSession({
-        harness, workspace, model, effort, fast, permissionMode, endpointId, appAccountId, deviceId, synced, botId,
+        harness, workspace, model, effort, fast, permissionMode, endpointId, appAccountId, deviceId, synced, botId, requestId,
       })
       ensureChat(session)
       // Return a live chat ID before waiting on prompt delivery. The error
@@ -1349,9 +1349,12 @@ export function ConsoleProvider({ children }) {
     [api, applyArchived, askTeam, settleTeamAsk, stopTree],
   )
 
+  // `options.requestId` retries a prompt whose answer never came back under
+  // its own request id, so the daemon answers from its receipt rather than
+  // saying it twice.
   const sendPrompt = useCallback(
-    async (chatId, text, mentionedChats = [], attachments = []) => {
-      await api.prompt(chatId, text.trim(), mentionedChats, attachments)
+    async (chatId, text, mentionedChats = [], attachments = [], options = {}) => {
+      await api.prompt(chatId, text.trim(), mentionedChats, attachments, options)
     },
     [api],
   )

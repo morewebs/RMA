@@ -623,6 +623,7 @@ export function WebConsoleProvider({
         attachments = [],
         returnDelivery = false,
         botId = null,
+        requestId = null,
       } = {},
     ) => {
       const machine = deviceId ?? machineRef.current
@@ -638,6 +639,7 @@ export function WebConsoleProvider({
         appAccountId,
         botId,
         synced: !pairedMachine,
+        requestId,
       })
       ensureChat(session)
       setSessions((current) => [session, ...current.filter((row) => row.id !== session.id)])
@@ -667,9 +669,9 @@ export function WebConsoleProvider({
   )
 
   const sendPrompt = useCallback(
-    async (chatId, text, mentioned = [], attachments = []) => {
+    async (chatId, text, mentioned = [], attachments = [], options = {}) => {
       const executor = executorOf(chatId)
-      const reply = await apiFor(executor).prompt(chatId, text, mentioned, attachments)
+      const reply = await apiFor(executor).prompt(chatId, text, mentioned, attachments, options)
       catchUpChat(chatId)
       return reply
     },
