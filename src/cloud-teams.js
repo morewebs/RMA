@@ -143,6 +143,114 @@ export function rowWhen(row, now = Date.now()) {
   return 'Joined ' + date.toLocaleDateString(undefined, sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
+// What each role may do, from the rules the Cloud enforces today. Member and
+// viewer have the same rights in Teams, so the words do not invent one.
+export const ROLE_DETAIL = {
+  owner: 'Everything, including the domain and deleting the team',
+  admin: 'Invites people, manages members and viewers, edits team Apps',
+  member: 'Sees everyone on the team and how it signs in to Apps',
+  viewer: 'Sees everyone on the team. Same access as a member for now',
+}
+
+// The roster's order. People on the team come first, then invitations, and
+// each column sorts within those two groups. Ties fall back to the email.
+const SORT_START = { person: 'asc', role: 'asc', joined: 'desc' }
+export const DEFAULT_SORT = { key: 'role', dir: 'asc' }
+
+export function nextSort(sort, key) {
+  if (sort?.key === key) return { key, dir: sort.dir === 'asc' ? 'desc' : 'asc' }
+  return { key, dir: SORT_START[key] ?? 'asc' }
+}
+
+export function sortRoster(rows, { key = DEFAULT_SORT.key, dir = DEFAULT_SORT.dir } = {}) {
+  const rank = (role) => {
+    const at = ROLES.indexOf(role)
+    return at < 0 ? ROLES.length : at
+  }
+  const when = (row) => Number(row.kind === 'invite' ? row.expires_at : row.joined_at) || 0
+  const compare = {
+    person: (a, b) => a.email.localeCompare(b.email),
+    role: (a, b) => rank(a.role) - rank(b.role),
+    joined: (a, b) => when(a) - when(b),
+  }[key] ?? (() => 0)
+  const sign = dir === 'desc' ? -1 : 1
+  return [...rows].sort((a, b) =>
+    (a.kind === b.kind ? 0 : a.kind === 'invite' ? 1 : -1) || sign * compare(a, b) || a.email.localeCompare(b.email))
+}
+
+// "Nov 23, 2025": one shape down the whole column.
+export function joinedDate(row, locale) {
+  if (!Number.isFinite(row?.joined_at)) return ''
+  return new Date(row.joined_at * 1000).toLocaleDateString(locale, { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+const daysLeft = (row, now) => Math.ceil((row?.expires_at * 1000 - now) / 86400000)
+
+export function inviteEnds(row, now = Date.now()) {
+  const days = daysLeft(row, now)
+  if (!Number.isFinite(days)) return ''
+  if (days < 0) return 'Ended'
+  return days <= 1 ? 'Ends today' : `Ends in ${days} days`
+}
+
+export function expiringSoon(row, now = Date.now()) {
+  const days = daysLeft(row, now)
+  return Number.isFinite(days) && days <= 2
+}
+
+// Everyone on the team and everyone invited, for a spreadsheet. A cell that
+// starts like a formula is quoted, so a spreadsheet shows it as text.
+function csvCell(value) {
+  let text = String(value ?? '')
+  if (/^[=+\-@\t\r]/.test(text)) text = "'" + text
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+
+export function rosterCsv(rows) {
+  const day = (seconds) => Number.isFinite(seconds) ? new Date(seconds * 1000).toISOString().slice(0, 10) : ''
+  const lines = rows.map((row) => [
+    row.email, row.role, row.kind === 'invite' ? 'invited' : 'member',
+    row.kind === 'invite' ? '' : day(row.joined_at), row.kind === 'invite' ? day(row.expires_at) : '',
+  ])
+  return [['email', 'role', 'status', 'joined', 'invite_ends'], ...lines].map((cells) => cells.map(csvCell).join(',')).join('\r\n') + '\r\n'
+}
+
+export function csvFileName(name, date = new Date()) {
+  const slug = String(name ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'team'
+  return `${slug}-members-${date.toISOString().slice(0, 10)}.csv`
+}
+
+// The addresses in a dropped file, wherever they sit in it: a spreadsheet
+// export with names and other columns gives up only its emails.
+export function emailsInText(text) {
+  const found = String(text ?? '').match(/[^\s@<>"',;:()[\]]+@[^\s@<>"',;:()[\]]+\.[^\s@<>"',;:()[\]]+/g) ?? []
+  return parseEmails(found.join('\n')).emails
+}
+
+// Renewing sends each invitation again with its own role. The Cloud then
+// replaces it with a new code that lasts 7 days.
+export function renewParts(invites, size = 200) {
+  const byRole = new Map()
+  for (const row of invites) {
+    if (!byRole.has(row.role)) byRole.set(row.role, [])
+    byRole.get(row.role).push(row.email)
+  }
+  const parts = []
+  for (const [role, emails] of byRole) {
+    for (let start = 0; start < emails.length; start += size) parts.push({ role, emails: emails.slice(start, start + size) })
+  }
+  return parts
+}
+
+// What a new team still needs: people, and word on how it signs in to Apps.
+export function setupSteps(detail) {
+  const count = detail?.member_count ?? detail?.members?.length ?? 0
+  return [
+    { key: 'invite', done: count > 1 || (detail?.invites?.length ?? 0) > 0 },
+    { key: 'apps', done: (detail?.apps?.length ?? 0) > 0 },
+  ]
+}
+
 // What a bulk invite did, in words, and the codes for people to be sent
 // by hand. A single-address answer from an older Cloud has the same shape.
 export function inviteOutcome(answer) {

@@ -82,6 +82,15 @@ test('the Cloud scenario carries a large team and every Teams route the page use
   assert.equal(sent.invites.length, 1)
   assert.deepEqual(sent.skipped.map(({ reason }) => reason).sort(), ['already_member', 'invalid_email'])
 
+  // Renewing sends an invited address again: a new id and code replace the old ones.
+  const before = (await teams('GET', '/product')).invites.filter(({ email }) => email === 'a@example.test')
+  const renewed = await teams('POST', '/product/invites', { emails: ['a@example.test'], role: 'member' })
+  const now = (await teams('GET', '/product')).invites.filter(({ email }) => email === 'a@example.test')
+  assert.equal(now.length, 1)
+  assert.notEqual(now[0].id, before[0].id)
+  assert.equal(renewed.invites[0].id, now[0].id)
+  assert.ok(renewed.invites[0].code)
+
   const batch = await teams('PATCH', '/product/members', { account_ids: ['preview-10', 'preview-11'], role: 'viewer' })
   assert.deepEqual(batch.changed, ['preview-10', 'preview-11'])
   const removed = await teams('PATCH', '/product/members', { account_ids: ['preview-account', 'preview-12'], invite_ids: ['preview-invite-0'], remove: true })

@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  BATCH_PART, batchOutcome, batchParts, changeProblem, directoryAnswer, filterRoster, guideRows, initials, inviteOutcome, mayRemove,
+  BATCH_PART, ROLE_DETAIL, batchOutcome, batchParts, changeProblem, csvFileName, directoryAnswer, emailsInText, expiringSoon, filterRoster,
+  guideRows, initials, inviteEnds, inviteOutcome, joinedDate, mayRemove, nextSort, renewParts, rosterCsv, setupSteps, sortRoster,
   mergeBatches, methodsFor, needsUpdate, offerCount, parseEmails, roleChoices, roleLabel, rosterCounts, rosterRows, rowWhen,
   safeLink, standing, teamAnswer, teamChoice, teamHue, teamRoles, teamsProblem,
 } from './cloud-teams.js'
@@ -154,4 +155,76 @@ test('a team keeps one colour, and roles read as plain words', () => {
   assert.equal(roleLabel(undefined), '')
   assert.match(standing('owner'), /own this team/)
   assert.equal(standing('stranger'), '')
+})
+
+test('the roster sorts by person, role or date, with invites after the people on the team', () => {
+  const rows = rosterRows({
+    members: [
+      { account_id: 'a', email: 'zoe@example.test', role: 'member', joined_at: 300 },
+      { account_id: 'b', email: 'amy@example.test', role: 'owner', joined_at: 100 },
+      { account_id: 'c', email: 'bo@example.test', role: 'admin', joined_at: 200 },
+    ],
+    invites: [{ id: 'i', email: 'aaron@example.test', role: 'member', expires_at: 900 }],
+  })
+  const emails = (sort) => sortRoster(rows, sort).map((row) => row.email.split('@')[0])
+  assert.deepEqual(emails(), ['amy', 'bo', 'zoe', 'aaron'])
+  assert.deepEqual(emails({ key: 'person', dir: 'asc' }), ['amy', 'bo', 'zoe', 'aaron'])
+  assert.deepEqual(emails({ key: 'person', dir: 'desc' }), ['zoe', 'bo', 'amy', 'aaron'])
+  assert.deepEqual(emails({ key: 'joined', dir: 'desc' }), ['zoe', 'bo', 'amy', 'aaron'])
+  assert.deepEqual(emails({ key: 'role', dir: 'desc' }), ['zoe', 'bo', 'amy', 'aaron'])
+  assert.deepEqual(nextSort({ key: 'role', dir: 'asc' }, 'role'), { key: 'role', dir: 'desc' })
+  assert.deepEqual(nextSort({ key: 'role', dir: 'asc' }, 'joined'), { key: 'joined', dir: 'desc' })
+  assert.deepEqual(nextSort({ key: 'joined', dir: 'desc' }, 'person'), { key: 'person', dir: 'asc' })
+})
+
+test('dates read as a column: when someone joined, and when an invite ends', () => {
+  const now = Date.UTC(2026, 11, 17, 12)
+  assert.equal(joinedDate({ kind: 'member', joined_at: Date.UTC(2025, 10, 23) / 1000 }, 'en-US'), 'Nov 23, 2025')
+  assert.equal(joinedDate({ kind: 'member' }, 'en-US'), '')
+  const ends = (days) => ({ kind: 'invite', expires_at: (now + days * 86400000) / 1000 })
+  assert.equal(inviteEnds(ends(6), now), 'Ends in 6 days')
+  assert.equal(inviteEnds(ends(1.5), now), 'Ends in 2 days')
+  assert.equal(inviteEnds(ends(0.5), now), 'Ends today')
+  assert.equal(inviteEnds(ends(-1), now), 'Ended')
+  assert.equal(expiringSoon(ends(2), now), true)
+  assert.equal(expiringSoon(ends(3), now), false)
+})
+
+test('role descriptions say only what the Cloud enforces', () => {
+  assert.deepEqual(Object.keys(ROLE_DETAIL), ['owner', 'admin', 'member', 'viewer'])
+  assert.match(ROLE_DETAIL.viewer, /same access as a member/i)
+})
+
+test('an export lists everyone, and a cell never reads as a formula', () => {
+  const csv = rosterCsv(rosterRows({
+    members: [{ account_id: 'a', email: 'ana@example.test', role: 'owner', joined_at: Date.UTC(2026, 0, 2) / 1000 }],
+    invites: [{ id: 'i', email: '=cmd@example.test', role: 'viewer', expires_at: Date.UTC(2026, 0, 9) / 1000 }],
+  }))
+  assert.deepEqual(csv.trimEnd().split('\r\n'), [
+    'email,role,status,joined,invite_ends',
+    'ana@example.test,owner,member,2026-01-02,',
+    "'=cmd@example.test,viewer,invited,,2026-01-09",
+  ])
+  assert.equal(rosterCsv([{ kind: 'member', email: 'a,"b"@example.test', role: 'member' }]).split('\r\n')[1], '"a,""b""@example.test",member,member,,')
+  assert.equal(csvFileName('Product Team', new Date(Date.UTC(2026, 11, 17))), 'product-team-members-2026-12-17.csv')
+  assert.equal(csvFileName('  ', new Date(Date.UTC(2026, 11, 17))), 'team-members-2026-12-17.csv')
+})
+
+test('a dropped file gives up only its email addresses', () => {
+  assert.deepEqual(emailsInText('name,email\nAna Lima,Ana@Acme.dev\n"Bo",bo@acme.dev;bo@acme.dev\nnot-an-email'), ['ana@acme.dev', 'bo@acme.dev'])
+})
+
+test('renewing invites keeps each role and stays within one request\'s limit', () => {
+  const invites = [
+    ...Array.from({ length: 250 }, (_, n) => ({ kind: 'invite', email: `m${n}@example.test`, role: 'member' })),
+    { kind: 'invite', email: 'v@example.test', role: 'viewer' },
+  ]
+  const parts = renewParts(invites)
+  assert.deepEqual(parts.map((part) => [part.role, part.emails.length]), [['member', 200], ['member', 50], ['viewer', 1]])
+})
+
+test('a new team shows what is left to set up', () => {
+  assert.deepEqual(setupSteps({ member_count: 1, members: [{}], invites: [], apps: [] }).map((step) => step.done), [false, false])
+  assert.deepEqual(setupSteps({ member_count: 1, members: [{}], invites: [{}], apps: [] }).map((step) => step.done), [true, false])
+  assert.deepEqual(setupSteps({ member_count: 300, members: [], apps: [{ app: 'claude' }] }).map((step) => step.done), [true, true])
 })

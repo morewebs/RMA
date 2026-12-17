@@ -354,7 +354,10 @@ export function createMockBackend() {
           const batch = Array.isArray(body.emails)
           // The same limits as the Cloud: 200 addresses per request, 500 pending.
           if (batch && body.emails.length > 200) return refuse(400, 'batch_too_large', 'Invite up to 200 people at a time.')
-          if (team.invites.length + (batch ? body.emails.length : 1) > 500) return refuse(429, 'team_limit', 'This team has reached its limit.')
+          // Sending an address that already has an invite replaces it, so it does not count twice.
+          const asked = new Set((batch ? body.emails : [body.email]).map((raw) => String(raw ?? '').trim().toLowerCase()))
+          const replacing = team.invites.filter((invite) => asked.has(invite.email)).length
+          if (team.invites.length - replacing + asked.size > 500) return refuse(429, 'team_limit', 'This team has reached its limit.')
           const created = []
           const skipped = []
           const seen = new Set()

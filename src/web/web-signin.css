@@ -357,6 +357,8 @@
 
 /* Teams sits in the door's own column, on the door's surfaces. */
 .web-signin .panel.teams-panel {
+  /* The pinned controls let the door's glow show through, as its topbar does. */
+  --tm-canvas: rgb(5 6 8 / 86%);
   --tm-surface: var(--door-surface);
   --tm-surface-soft: rgb(255 255 255 / 2%);
   --tm-control: rgba(255, 255, 255, 0.05);

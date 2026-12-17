@@ -33,7 +33,8 @@ function PickerQuery({ inputRef, value, onInput, hint, label }) {
  *
  * A row may carry the catalog's own two extra facts, both rendered as the
  * harness sent them: `detail`, a muted second line under the name (a model's
- * cost tier), and `note`, the row's hover sentence.
+ * cost tier), and `note`, the row's hover sentence. `tone: 'danger'` marks a
+ * row that removes or ends something.
  */
 export default function PickerMenu({
   label,
@@ -294,7 +295,7 @@ export default function PickerMenu({
               return (
                 <button
                   key={item.id}
-                  className={`nc-item${item.detail ? ' has-detail' : ''}${
+                  className={`nc-item${item.detail ? ' has-detail' : ''}${item.tone === 'danger' ? ' is-danger' : ''}${
                     item.id === selectedId ? ' selected' : ''
                   }${i === cursor ? ' cursor' : ''}`}
                   role={actions ? 'menuitem' : 'option'}

@@ -131,7 +131,9 @@ export function useTeamAction(path, { refresh, reload }) {
       const result = await perform()
       if (live.current === from) {
         const said = done?.(result)
+        // A note may carry more than words, such as new invite codes to copy.
         if (typeof said === 'string') setNotice({ at, text: said })
+        else if (typeof said?.text === 'string') setNotice({ ...said, at })
         // After leaving, the directory picks the next team; refreshing this
         // one would only flash a "not available" error.
         if (!leaving) refresh()

@@ -5,8 +5,10 @@ import TeamPeople from './TeamPeople.jsx'
 import TeamApps from './TeamApps.jsx'
 import TeamSettings from './TeamSettings.jsx'
 import { useEffect, useId, useRef, useState } from 'react'
-import { CaretDown, Plus, SignIn, Ticket, UsersThree } from '@phosphor-icons/react'
-import { initials, standing, teamHue, teamsProblem } from './cloud-teams.js'
+import { CaretDown, Check, DownloadSimple, Plus, SignIn, Ticket, UserPlus, UsersThree, X } from '@phosphor-icons/react'
+import {
+  DEFAULT_SORT, csvFileName, initials, rosterCsv, rosterRows, setupSteps, sortRoster, standing, teamHue, teamsProblem,
+} from './cloud-teams.js'
 import { useTeamDetail } from './use-team.js'
 import { followSelection } from './surface-motion.js'
 import './cloud-teams.css'
@@ -26,10 +28,13 @@ const people = (count) => `${count} ${count === 1 ? 'member' : 'members'}`
 
 // Teams that are waiting for you: an invite to your verified email, or a
 // team open to your company's domain. One press joins, no code to copy.
+const OFFERS_SHOWN = 3
+
 function Offers({ invites, joinable, request, onJoined }) {
   const id = useId()
   const [pending, setPending] = useState(null)
   const [problem, setProblem] = useState(null)
+  const [everyOffer, setEveryOffer] = useState(false)
   const rows = [
     ...invites.map((row) => ({
       key: 'invite:' + row.id, team: row.team_id, name: row.team_name, count: row.member_count,
@@ -55,9 +60,9 @@ function Offers({ invites, joinable, request, onJoined }) {
   }
   return (
     <section className="teams-offers" aria-labelledby={id}>
-      <h2 id={id}>Waiting for you</h2>
+      <h2 id={id}>Waiting for you<span className="teams-count">{rows.length}</span></h2>
       <ul>
-        {rows.map((row) => (
+        {(everyOffer ? rows : rows.slice(0, OFFERS_SHOWN)).map((row) => (
           <li key={row.key}>
             <Mark name={row.name} hueKey={row.team} small />
             <div className="teams-offer-text">
@@ -71,7 +76,93 @@ function Offers({ invites, joinable, request, onJoined }) {
           </li>
         ))}
       </ul>
+      {rows.length > OFFERS_SHOWN && (
+        <button type="button" className="teams-btn is-quiet teams-offers-more" aria-expanded={everyOffer} onClick={() => setEveryOffer((open) => !open)}>
+          {everyOffer ? 'Show fewer' : `Show ${rows.length - OFFERS_SHOWN} more`}
+        </button>
+      )}
     </section>
+  )
+}
+
+// A new team's two steps: people, and word on how it signs in to Apps. It
+// shows only to the people who can do them, folds away once both are done,
+// and stays hidden on this device once dismissed.
+const STEPS = {
+  invite: { title: 'Invite your team', hint: 'Paste a list of emails, or drop a CSV file from your directory.', action: 'Invite people' },
+  apps: { title: 'Say how the team signs in to Apps', hint: 'A company plan, a gateway, Bedrock or Vertex. People sign in on their own machines.', action: 'Add App' },
+}
+const hiddenKey = (teamId) => 'rma.teams.setup-hidden.' + teamId
+
+function SetupGuide({ teamId, detail, onStep }) {
+  const id = useId()
+  const steps = setupSteps(detail)
+  const done = steps.filter((step) => step.done).length
+  const complete = done === steps.length
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return globalThis.localStorage?.getItem(hiddenKey(teamId)) === '1'
+    } catch {
+      return false
+    }
+  })
+  // A team that was already set up never shows it; one finished here keeps
+  // it a moment, so the last check is seen before it folds away.
+  const [needed] = useState(!complete)
+  const [finished, setFinished] = useState(false)
+  useEffect(() => {
+    if (!complete || !needed) return undefined
+    const timer = setTimeout(() => setFinished(true), 1200)
+    return () => clearTimeout(timer)
+  }, [complete, needed])
+  const hide = () => {
+    setHidden(true)
+    try {
+      globalThis.localStorage?.setItem(hiddenKey(teamId), '1')
+    } catch {
+      // Hidden for this visit only.
+    }
+  }
+  return (
+    <MotionFold open={needed && !hidden && !finished}>
+      <section className="teams-setup" aria-labelledby={id}>
+        <div className="teams-setup-head">
+          <h3 id={id}>Set up <span className="pv">{detail.name}</span></h3>
+          <span className="teams-setup-progress" aria-label={`${done} of ${steps.length} steps done`}>
+            <span className="teams-setup-meter" aria-hidden="true">
+              {steps.map((step) => <span key={step.key} data-done={step.done || undefined} />)}
+            </span>
+            {done} of {steps.length} done
+          </span>
+          <button type="button" className="teams-icon-btn" aria-label="Hide setup" title="Hide" onClick={hide}><X size={15} aria-hidden="true" /></button>
+        </div>
+        <ul>
+          {steps.map((step) => (
+            <li key={step.key} data-done={step.done || undefined}>
+              <span className="teams-setup-check" aria-hidden="true"><Check size={11} weight="bold" /></span>
+              <div>
+                <strong>{STEPS[step.key].title}</strong>
+                <small>{step.done ? 'Done' : STEPS[step.key].hint}</small>
+              </div>
+              {!step.done && <button type="button" className="teams-btn" onClick={() => onStep(step.key)}>{STEPS[step.key].action}</button>}
+            </li>
+          ))}
+        </ul>
+      </section>
+    </MotionFold>
+  )
+}
+
+// The roster's own shape while a team loads, so the rows that arrive land
+// where the placeholders were.
+function RosterSkeleton() {
+  return (
+    <div className="teams-skeleton" role="status" aria-label="Loading team">
+      <span className="teams-skeleton-bar" />
+      {Array.from({ length: 8 }, (_, index) => (
+        <span key={index} className="teams-skeleton-row"><i /><i /><i /></span>
+      ))}
+    </div>
   )
 }
 
@@ -108,10 +199,27 @@ function TeamSwitcher({ team, name, teams, onSelect, headingId }) {
 
 const TABS = [['people', 'People'], ['apps', 'Apps'], ['settings', 'Settings']]
 
+// Everyone on the team and everyone invited, whatever the filter, in the
+// roster's default order, as a file the browser saves.
+function exportRoster(detail) {
+  const link = document.createElement('a')
+  link.href = `data:text/csv;charset=utf-8,${encodeURIComponent('\ufeff' + rosterCsv(sortRoster(rosterRows(detail), DEFAULT_SORT)))}`
+  link.download = csvFileName(detail.name)
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+}
+
 function Team({ team, teams, onSelect, request, self, reload, harnesses, renderApps }) {
   const id = useId()
   const { path, detail, problem, refresh, retry } = useTeamDetail(request, team.id, `${team.role}:${team.member_count ?? ''}`)
   const [tab, setTab] = useState('people')
+  // The tab row carries each tab's main action. Apps opens its form through
+  // a one-shot ask the tab clears; People's invite form is held here so its
+  // button can say whether it is open.
+  const [asked, setAsked] = useState(null)
+  const [inviting, setInviting] = useState(false)
+  const [inviteFocus, setInviteFocus] = useState(0)
   const tabRefs = useRef({})
   const body = useRef(null)
   const held = useRef(0)
@@ -121,11 +229,23 @@ function Team({ team, teams, onSelect, request, self, reload, harnesses, renderA
   if (shown !== path) {
     held.current = body.current?.offsetHeight ?? 0
     setShown(path)
+    setInviting(false)
   }
   if (detail) held.current = 0
   const myRole = detail?.role ?? team.role
   const name = detail?.name ?? team.name
   const count = detail?.member_count ?? detail?.members?.length ?? team.member_count
+  const manager = myRole === 'owner' || myRole === 'admin'
+  const step = (key) => {
+    if (key === 'invite') {
+      setTab('people')
+      setInviting(true)
+      setInviteFocus((n) => n + 1)
+    } else {
+      setTab('apps')
+      setAsked('apps')
+    }
+  }
   const move = (event, index) => {
     const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
     const to = event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1 : (index + step + TABS.length) % TABS.length
@@ -143,15 +263,36 @@ function Team({ team, teams, onSelect, request, self, reload, harnesses, renderA
           {standing(myRole) && <span className="teams-standing">{standing(myRole)}</span>}
         </p>
       </header>
-      <div className="teams-tabs" role="tablist" aria-label={`${name} sections`} onClickCapture={followSelection}>
-        {TABS.map(([key, label], index) => (
-          <button key={key} type="button" role="tab" id={`${id}-tab-${key}`} aria-controls={`${id}-panel`}
-            aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} ref={(node) => { tabRefs.current[key] = node }}
-            onClick={() => setTab(key)} onKeyDown={(event) => move(event, index)}>
-            {label}
-            {key === 'people' && Number.isFinite(count) && <span className="teams-tab-count">{count}</span>}
-          </button>
-        ))}
+      <div className="teams-tabbar">
+        <div className="teams-tabs" role="tablist" aria-label={`${name} sections`} onClickCapture={followSelection}>
+          {TABS.map(([key, label], index) => (
+            <button key={key} type="button" role="tab" id={`${id}-tab-${key}`} aria-controls={`${id}-panel`}
+              aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} ref={(node) => { tabRefs.current[key] = node }}
+              onClick={() => setTab(key)} onKeyDown={(event) => move(event, index)}>
+              {label}
+              {key === 'people' && Number.isFinite(count) && <span className="teams-tab-count">{count}</span>}
+            </button>
+          ))}
+        </div>
+        {detail && manager && tab === 'people' && (
+          <div className="teams-tab-actions">
+            <button type="button" className="teams-btn teams-export" aria-label="Export" onClick={() => exportRoster(detail)}
+              title="Download everyone on the team as a CSV file">
+              <DownloadSimple size={15} aria-hidden="true" /><span className="teams-btn-label">Export</span>
+            </button>
+            <button type="button" className="teams-btn is-primary teams-invite-btn" aria-label="Invite people" aria-expanded={inviting}
+              onClick={() => setInviting((open) => !open)}>
+              <UserPlus size={15} aria-hidden="true" /><span className="teams-btn-label">Invite<span className="teams-btn-more"> people</span></span>
+            </button>
+          </div>
+        )}
+        {detail && manager && tab === 'apps' && (
+          <div className="teams-tab-actions">
+            <button type="button" className="teams-btn" onClick={() => setAsked('apps')}>
+              <Plus size={14} weight="bold" aria-hidden="true" />Add App
+            </button>
+          </div>
+        )}
       </div>
       <div ref={body} className="teams-tabpanel" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${tab}`}
         aria-busy={!detail && !problem} style={!detail && held.current ? { minHeight: held.current } : undefined}>
@@ -161,13 +302,20 @@ function Team({ team, teams, onSelect, request, self, reload, harnesses, renderA
             <button type="button" className="teams-btn" onClick={retry}>Retry</button>
           </div>
         ) : !detail ? (
-          <LoadingIndicator skeleton label="Loading team" />
-        ) : tab === 'people' ? (
-          <TeamPeople detail={detail} path={path} request={request} self={self} refresh={refresh} reload={reload} />
-        ) : tab === 'apps' ? (
-          <TeamApps detail={detail} path={path} request={request} refresh={refresh} reload={reload} harnesses={harnesses} renderApps={renderApps} />
+          <RosterSkeleton />
         ) : (
-          <TeamSettings detail={detail} path={path} request={request} self={self} refresh={refresh} reload={reload} />
+          <>
+            {manager && <SetupGuide key={team.id} teamId={team.id} detail={detail} onStep={step} />}
+            {tab === 'people' ? (
+              <TeamPeople detail={detail} path={path} request={request} self={self} refresh={refresh} reload={reload}
+                inviting={inviting} onInviting={setInviting} inviteFocus={inviteFocus} />
+            ) : tab === 'apps' ? (
+              <TeamApps detail={detail} path={path} request={request} refresh={refresh} reload={reload} harnesses={harnesses} renderApps={renderApps}
+                askAdd={asked === 'apps'} onAsked={() => setAsked(null)} />
+            ) : (
+              <TeamSettings detail={detail} path={path} request={request} self={self} refresh={refresh} reload={reload} />
+            )}
+          </>
         )}
       </div>
     </section>
@@ -229,7 +377,7 @@ export default function TeamsView({ directory, email, signedIn, onAccount, headi
         <header className="teams-head">
           <div>
             <h1 id={headingId}>Teams</h1>
-            <p>Your teams in one place: who is on them, how they sign in to Apps, and who can join.</p>
+            <p>Who is on your teams, how they sign in to Apps, and who can join.</p>
           </div>
           {signedIn && (
             <div className="teams-head-actions">

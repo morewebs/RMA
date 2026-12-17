@@ -250,6 +250,11 @@
   color: var(--text-1);
 }
 
+/* A row that removes or ends something keeps the warning colour, on hover
+   too, in the action menu's own styling as well. */
+.nc-item.is-danger,
+.nc-menu.ca-add-menu .nc-item.is-danger { color: var(--red); }
+
 .nc-item-path {
   margin-left: auto;
   color: var(--text-3);

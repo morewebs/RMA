@@ -32,10 +32,13 @@ test('one team page carries People, Apps and Settings', () => {
   assert.doesNotMatch(view, /Back to workspace|onWorkspace/)
 })
 
-test('only people who can invite see the invite and bulk controls', () => {
+test('only people who can invite see the invite, export and bulk controls', () => {
   const people = read('TeamPeople.jsx')
+  const view = read('TeamsView.jsx')
   assert.match(people, /const manager = inviteAs\.length > 0/)
-  assert.match(people, /\{manager && \(\s*<button[^>]*className="teams-btn is-primary"/)
+  // The tab row carries People's actions, for owners and admins only.
+  assert.match(view, /const manager = myRole === 'owner' \|\| myRole === 'admin'/)
+  assert.match(view, /\{detail && manager && tab === 'people' && \(\s*<div className="teams-tab-actions">/)
   assert.match(people, /\{manager && \(\s*<MotionFold open=\{inviting\}>/)
   assert.match(people, /const selectable = \(row\) => manager && !you\(row\)/)
   // Select-all on a big team spans more than one Cloud request.
@@ -47,4 +50,6 @@ test('team App guidance never holds a secret and opens only https links', () => 
   assert.match(apps, /Never paste a key or password here/)
   assert.match(apps, /const link = safeLink\(row\.url\)/)
   assert.match(apps, /renderApps\(\{ appId: focus\?\.app \?\? null, nonce: focus\?\.nonce \?\? 0 \}\)/)
+  // Hosts that cannot say which Apps this machine has show no strip and no state.
+  assert.match(apps, /const machine = renderApps && Array\.isArray\(harnesses\)/)
 })
