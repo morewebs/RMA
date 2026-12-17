@@ -18,6 +18,7 @@ import {
 import { loadArchived, saveArchived, withArchived } from '../archive.js'
 import { descendantsOf } from '../team.js'
 import { chatClient, stopTree as stopTreeOn } from '../stop-tree.js'
+import { answeredAsk, archiveTeam, deleteTeam, settledAsk } from '../team-teardown.js'
 import { errorCopy } from '../error-copy.js'
 import { createChatPageCache } from './chat-page-cache.js'
 import { advanceCursor, mergeSyncedSummaries, syncedSession } from './sync-view.js'
@@ -839,71 +840,78 @@ export function WebConsoleProvider({
     return saved
   }, [])
 
+  // The same question as on the desktop, with the same rules: the team is
+  // read after the answer, a stop or a delete keeps the question open on what
+  // did not go (team-teardown.js).
   const askTeam = useCallback((id, action) => new Promise((resolve) => setTeamAsk({ id, action, resolve })), [])
   const answerTeamAsk = useCallback((choice) => {
     setTeamAsk((current) => {
       current?.resolve(choice)
-      return null
+      return answeredAsk(current, choice)
     })
+  }, [])
+  const settleTeamAsk = useCallback((id, failures) => {
+    setTeamAsk((current) => settledAsk(current, id, failures))
   }, [])
 
   const setChatArchived = useCallback(
     (id, value) => {
       if (pairedMachine) return false
-      const team = value ? descendantsOf(sessionsRef.current, id) : []
-      if (team.length === 0) return applyArchived(id, value)
+      const asking = value ? descendantsOf(sessionsRef.current, id) : []
+      if (asking.length === 0) return applyArchived(id, value)
       return askTeam(id, 'archive').then(async (choice) => {
         if (choice == null) return false
-        if (choice === 'stop') {
-          try {
-            await stopTeam(id)
-          } catch {
-            /* workers that did not stop stay in the list */
-          }
+        const { archive, failures } = await archiveTeam({ id, choice, sessions: () => sessionsRef.current, stopTree })
+        settleTeamAsk(id, failures)
+        let saved = false
+        for (const one of archive) {
+          const ok = applyArchived(one, true)
+          if (one === id) saved = ok
         }
-        if (choice !== 'leave') for (const { session } of team) applyArchived(session.id, true)
-        return applyArchived(id, true)
+        return saved
       })
     },
-    [pairedMachine, applyArchived, askTeam, stopTeam],
+    [pairedMachine, applyArchived, askTeam, settleTeamAsk, stopTree],
   )
 
   const deleteChat = useCallback(
     async (id) => {
       if (pairedMachine) return UNAVAILABLE()
-      const team = descendantsOf(sessionsRef.current, id)
-      const gone = new Set([id])
-      if (team.length > 0) {
-        const choice = await askTeam(id, 'delete')
-        if (choice == null) return
-        if (choice === 'delete') {
-          for (const { session } of [...team].reverse()) {
-            try {
-            await apiFor(executorOf(session.id)).deleteSession(session.id)
-              gone.add(session.id)
-            } catch {
-              /* skip if unreachable */
-            }
-          }
+      const forget = (ids) => {
+        for (const one of ids) {
+          chatPolls.current.get(one)?.stop()
+          chatPolls.current.delete(one)
+          chatPages.drop(executorOf(one), one)
+          applyArchived(one, false)
+          hydrated.current.delete(one)
+          cursors.current.delete(one)
         }
+        setSessions((current) => current.filter((s) => !ids.has(s.id)))
+        setChats((current) => {
+          const next = { ...current }
+          for (const one of ids) delete next[one]
+          return next
+        })
       }
-      await apiFor(executorOf(id)).deleteSession(id)
-      for (const one of gone) {
-        chatPolls.current.get(one)?.stop()
-        chatPolls.current.delete(one)
-        chatPages.drop(executorOf(one), one)
-        applyArchived(one, false)
-        hydrated.current.delete(one)
-        cursors.current.delete(one)
+      const asking = descendantsOf(sessionsRef.current, id)
+      const choice = asking.length > 0 ? await askTeam(id, 'delete') : 'alone'
+      if (choice == null) return
+      if (choice !== 'delete') {
+        await apiFor(executorOf(id)).deleteSession(id)
+        forget(new Set([id]))
+        return
       }
-      setSessions((current) => current.filter((s) => !gone.has(s.id)))
-      setChats((current) => {
-        const next = { ...current }
-        for (const one of gone) delete next[one]
-        return next
+      const { gone, failures, leadError } = await deleteTeam({
+        id,
+        sessions: () => sessionsRef.current,
+        stopTree,
+        deleteOne: (one) => apiFor(executorOf(one)).deleteSession(one),
       })
+      forget(gone)
+      settleTeamAsk(id, failures)
+      if (leadError) throw leadError
     },
-    [pairedMachine, askTeam, apiFor, chatPages, executorOf, applyArchived],
+    [pairedMachine, askTeam, apiFor, chatPages, executorOf, applyArchived, settleTeamAsk, stopTree],
   )
 
   // ---- models & endpoints ----
