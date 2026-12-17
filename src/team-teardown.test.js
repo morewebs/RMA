@@ -133,6 +133,24 @@ test('a lead that did not stop is not deleted, and says so to the one who asked'
   assert.equal(second.leadError, refused)
 })
 
+test('a finished team on a machine that cannot be reached is deleted whole', async () => {
+  // Nothing is running, so there is nothing to stop; the stop request fails
+  // because the machine is offline, and that must not hold the lead back.
+  const { stopTree } = await import('./stop-tree.js')
+  const finished = [s('L', 'stopped'), s('w1', 'stopped', 'L', 1), s('w2', 'failed', 'L', 2)]
+  const offline = { stopTree: () => Promise.reject(Object.assign(new Error('Build box is offline'), { status: 503 })), stop: () => assert.fail('no per-member stops') }
+  const deleted = []
+  const out = await deleteTeam({
+    id: 'L',
+    sessions: () => finished,
+    stopTree: (id, options) => stopTree(offline, { chatId: id, sessions: finished, ...options }),
+    deleteOne: async (id) => deleted.push(id),
+  })
+  assert.deepEqual(deleted, ['w2', 'w1', 'L'])
+  assert.equal(out.leadError, null)
+  assert.deepEqual(out.failures, [])
+})
+
 test('the question stays open while a stop or a delete works, and closes when everything went', () => {
   const ask = { id: 'L', action: 'archive', resolve: () => {} }
   assert.equal(answeredAsk(ask, 'with'), null)

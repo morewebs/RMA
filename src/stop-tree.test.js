@@ -157,6 +157,34 @@ test('a stop that did not answer is not followed by a second round, and every me
   assert.ok(away.members.every((m) => m.outcome === 'failed'))
 })
 
+test('a refusal from the route itself is not a missing route: a chat the device does not run gets no second round', async () => {
+  // The peer gate answers a JSON 404 ("no such chat here") for a chat that is
+  // not synced and running there. Reading that as a missing route sent
+  // per-member stops whose 404s then read as "not running", and archive and
+  // delete acted on chats nobody had stopped. A missing route has no body.
+  const refused = Object.assign(fail(404, 'no such chat here'), { body: { error: 'no such chat here' } })
+  const client = fakeClient({ tree: () => Promise.reject(refused) })
+  const out = await stopTree(client, { chatId: 'L', sessions: team, includeSelf: true })
+  assert.deepEqual(client.calls.map((c) => c[0]), ['tree'])
+  assert.ok(out.members.every((m) => m.outcome === 'failed'))
+  // A bare 404 is a daemon without the route: per-member stops.
+  const old = fakeClient({ tree: () => Promise.reject(fail(404)) })
+  await stopTree(old, { chatId: 'L', sessions: team, includeSelf: true })
+  assert.deepEqual(old.calls.map((c) => c[0]), ['tree', 'stop', 'stop', 'stop', 'stop'])
+})
+
+test('when nobody knows what stopped, a chat the list shows down is not called a failure', async () => {
+  // A finished team on a machine that is offline: the stop cannot be made,
+  // and the lead (already stopped) must not read as one that did not stop.
+  const done = [s('L', 'stopped'), s('W', 'stopped', 'L')]
+  const offline = fakeClient({ tree: () => Promise.reject(fail(503, 'Build box is offline')) })
+  const out = await stopTree(offline, { chatId: 'L', sessions: done, includeSelf: true })
+  assert.deepEqual(out.members, [{ id: 'L', title: 'Chat L', outcome: 'not_running' }])
+  // A chat the list does not know at all is still unknown, so still a failure.
+  const ghost = await stopTree(offline, { chatId: 'ghost', sessions: [], includeSelf: true })
+  assert.equal(ghost.members[0].outcome, 'failed')
+})
+
 test('a stop already landing counts as stopped, and any other refusal is a failure with its reason', async () => {
   const client = fakeClient({
     stop: (id) => Promise.reject(id === 'a' ? fail(409, 'The chat is already stopping.') : fail(500, 'boom')),

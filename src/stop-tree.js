@@ -16,15 +16,16 @@
 //   itself is stopped on its own when it was asked for. When the count falls
 //   short of the members this console knew of, each of them is asked once
 //   more, so the ones that did not stop are named rather than guessed at.
-// - One that does not offer the route to this device at all (a refusal or a
-//   missing route) gets per-member stops: the chat first, then each level
-//   after the one above it, every member answering and none aborting the
-//   rest.
+// - One that does not offer the route to this device at all (the peer gate's
+//   refusal, or a route it does not have) gets per-member stops: the chat
+//   first, then each level after the one above it, every member answering
+//   and none aborting the rest.
 //
-// A stop that did not answer in time, or a device that could not be reached,
-// is neither: nobody knows what stopped, so every member is a failure that
-// says so, and no second round of stops is sent behind a first one that may
-// still be landing.
+// A stop that did not answer in time, a device that could not be reached, or
+// a refusal from the route itself (a chat the device does not run) is
+// neither: nobody knows what stopped, so every member the list shows live is
+// a failure that says so, and no second round of stops is sent behind a
+// first one that may still be landing.
 //
 // Pure apart from the client it is handed, so it is tested with a fake.
 
@@ -39,9 +40,13 @@ export const FAILED = 'failed'
 
 const OUTCOMES = [STOPPED, NOT_RUNNING, FAILED]
 
-// A route this device does not offer: refused by the peer gate, missing, or
-// answering another method. Anything else came from the route itself.
-const NO_ROUTE = [403, 404, 405]
+// A route this device does not offer: refused by the peer gate, absent (a
+// bare 404: a refusal from the route itself carries its words, like the
+// gate's "no such chat here"), or answering another method. Anything else
+// came from the route itself.
+function noRoute(err) {
+  return err?.status === 403 || err?.status === 405 || (err?.status === 404 && !err?.body)
+}
 
 /** Whether a member is down after a stop: stopped by it, or not running to begin with. */
 export function isDown(member) {
@@ -135,9 +140,16 @@ export async function stopTree(client, { chatId, sessions = [], includeSelf = fa
   try {
     answer = await client.stopTree(chatId, { includeSelf })
   } catch (err) {
-    if (NO_ROUTE.includes(err?.status)) return result(await stopEach(client, levels), true)
+    if (noRoute(err)) return result(await stopEach(client, levels), true)
+    // Unknown: a member the list shows live may still be running. The chat
+    // itself is in the levels whatever the list says, so one the list shows
+    // down is said as such, and one the list does not know stays unknown.
     const reason = errorCopy(err)
-    return result(levels.flat().map((session) => member(session, FAILED, reason)), false)
+    const unknown = (session) => session.status === undefined || isLive(session)
+    return result(
+      levels.flat().map((session) => (unknown(session) ? member(session, FAILED, reason) : member(session, NOT_RUNNING))),
+      false,
+    )
   }
   if (Array.isArray(answer?.members)) return result(answer.members.map((row) => fromDaemon(row, list)), false)
   // A daemon from before the per-member answer: it stopped everything under
