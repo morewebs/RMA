@@ -116,11 +116,15 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
   const canRetryAll = !busy && failed.length > 0 && panesWanted <= (free ?? RACE_MAX)
 
   // The folder every race chat starts in: the one the chat in focus runs in,
-  // or the home folder, said out loud so the answer is never a surprise.
+  // or the home folder, said out loud so the answer is never a surprise. It is
+  // fixed when the race starts: the race's own panes take the focus as they
+  // open, and a retry must start where the others did.
   const record = focusChat
     ? (chats?.[focusChat] ?? (sessions ?? []).find((session) => session.id === focusChat) ?? null)
     : null
-  const { workspace, elsewhere } = raceWorkspace(record, thisDevice)
+  const focusPlace = raceWorkspace(record, thisDevice)
+  const placeRef = useRef(null)
+  const { workspace, elsewhere } = placeRef.current ?? focusPlace
 
   const commit = (next) => {
     runRef.current = next
@@ -146,7 +150,8 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
     // The chat first, its prompt second: a prompt that fails then leaves a
     // chat the person can see and retry in, rather than a session created off
     // screen with nothing in it.
-    create: (harness, requestId) => createChat('', workspace, harness, null, false, null, null, { requestId }),
+    create: (harness, requestId) =>
+      createChat('', placeRef.current?.workspace ?? null, harness, null, false, null, null, { requestId }),
     prompt: (id, text, requestId) => sendPrompt(id, text, [], [], { requestId }),
     cancelled: () => cancelledRef.current,
     // A chat that came up after the race was called off never had the
@@ -179,6 +184,7 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
   const start = async () => {
     if (run || !plan.canStart) return
     textRef.current = String(prompt).trim()
+    placeRef.current = focusPlace
     const racers = racersFor(plan.chosen)
     commit(racers)
     // Every App starts at once: one slow boot holds up no other, and the

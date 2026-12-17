@@ -98,7 +98,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 18px;
+  height: 18px;
 }
 
 .race-state {
@@ -117,13 +117,14 @@
 }
 
 .race-retry {
-  height: 20px;
-  padding: 0 8px;
+  box-sizing: border-box;
+  height: 18px;
+  padding: 0 7px;
   border: 1px solid var(--line);
   border-radius: var(--radius-compact);
   background: transparent;
   color: var(--text-1);
-  font: 500 12px/18px var(--font-sans);
+  font: 500 11.5px/16px var(--font-sans);
   cursor: default;
 }
 
@@ -135,9 +136,19 @@
   opacity: 0.5;
 }
 
+/* A finger needs a bigger retry. Every row takes the touch height, switch
+   or outcome alike, so a row still does not grow when its App settles. */
 @media (max-width: 639px), (pointer: coarse) {
+  .race-row {
+    min-height: var(--control-touch);
+  }
+
+  .race-outcome,
   .race-retry {
-    height: var(--control-touch);
+    height: var(--control-standard);
+  }
+
+  .race-retry {
     padding: 0 14px;
   }
 }
