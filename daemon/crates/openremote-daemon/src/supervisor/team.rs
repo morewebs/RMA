@@ -1966,11 +1966,22 @@ impl Supervisor {
     }
 
     /// Resume a stopped or failed worker so it can accept follow-up messages.
+    ///
+    /// A worker brought back counts as one started: the resume takes its
+    /// team's turn, as a start does, and goes on only within what the user
+    /// allows now - the limits on running workers, the depth, and the Apps
+    /// workers may use. It comes back with no more permission than the user
+    /// now sets for workers on its App.
     pub async fn team_resume(
         self: &Arc<Self>,
         caller: &SessionId,
         agent: &str,
     ) -> Result<String, String> {
+        self.live_caller(caller)?;
+        // Held until the worker counts as running, so a start or another
+        // resume in the same team cannot pass the same limit beside it.
+        let root = Tree::new(self.sessions()).root(caller);
+        let _one_at_a_time = SpawnTurn::take(&self.team.spawn_gates, root).await;
         self.live_caller(caller)?;
         let settings = self.team_settings();
         let tree = Tree::new(self.sessions());
@@ -1999,6 +2010,7 @@ impl Supervisor {
                 });
             }
         }
+        self.may_come_back(&tree, caller, &target, &settings)?;
         let resumed = self
             .resume(&target.id)
             .await
@@ -2009,6 +2021,77 @@ impl Supervisor {
             self.harness_name(&resumed.harness),
             state_word(resumed.status)
         ))
+    }
+
+    /// Whether a stopped worker may run again under the user's settings as
+    /// they are now, as a new one could start: its App still allowed for
+    /// workers, its depth within the limit, and room under its lead and in
+    /// its team. Its permission is brought down to what the user now sets
+    /// for workers on its App, where that allows less than it had.
+    fn may_come_back(
+        &self,
+        tree: &Tree,
+        caller: &SessionId,
+        target: &Session,
+        settings: &TeamSettings,
+    ) -> Result<(), String> {
+        let name = name_of(target);
+        let harness = self
+            .worker_harness(&target.harness, settings)
+            .map_err(|why| {
+                format!(
+                    "\"{name}\" runs on {}, which workers cannot use now, so it cannot resume. {why}",
+                    self.harness_name(&target.harness)
+                )
+            })?;
+        let depth = tree.depth(&target.id);
+        if depth > settings.max_depth {
+            return Err(format!(
+                "\"{name}\" is {depth} steps below the user's own chat, deeper than the user's limit of {} (Settings > Agents), so it cannot resume.",
+                settings.max_depth
+            ));
+        }
+        let alive = |s: &&Session| s.status.is_alive();
+        let lead = target.parent.as_ref().map_or(*caller, |p| p.chat);
+        let beside = tree
+            .children
+            .get(&lead)
+            .into_iter()
+            .flatten()
+            .filter_map(|c| tree.get(c))
+            .filter(alive)
+            .count() as u32;
+        if beside >= settings.max_children {
+            return Err(if lead == *caller {
+                children_limit(beside, settings)
+            } else {
+                format!(
+                    "\"{}\" already has {beside} worker(s) running, which is the limit ({}), so \"{name}\" cannot resume under it.",
+                    tree.get(&lead).map(name_of).unwrap_or_default(),
+                    settings.max_children
+                )
+            });
+        }
+        let running = tree
+            .descendants(&tree.root(caller))
+            .into_iter()
+            .filter(alive)
+            .count() as u32;
+        if running >= settings.max_live {
+            return Err(team_limit(running, settings));
+        }
+        if let Some(word) = self.worker_permission(&harness, settings) {
+            let had = target.permission_mode.as_deref();
+            if had != Some(word.as_str()) && !allows_less(had, &word) {
+                let change = openremote_harness::SessionSettings {
+                    permission_mode: Some(word),
+                    ..Default::default()
+                };
+                self.store_settings(&target.id, &change)
+                    .map_err(|e| format!("Could not resume \"{name}\": {e}"))?;
+            }
+        }
+        Ok(())
     }
 
     /// Inspect git status and diff for a worker (against its worktree base when isolated).
@@ -3473,6 +3556,33 @@ fn worker_tree(data_dir: &Path, worker: &Session) -> Option<PathBuf> {
     } else {
         ws.to_path_buf()
     })
+}
+
+/// How much a permission word lets an agent do without asking, for the
+/// words every App shares: plan changes nothing, bypass runs everything.
+fn latitude(word: &str) -> Option<u8> {
+    use openremote_core::model::{
+        PERMISSION_ACCEPT_EDITS, PERMISSION_AUTO, PERMISSION_BYPASS, PERMISSION_MANUAL,
+        PERMISSION_PLAN, normalize_canonical_permission,
+    };
+    let rank = match normalize_canonical_permission(word)? {
+        PERMISSION_PLAN => 0,
+        PERMISSION_MANUAL => 1,
+        PERMISSION_ACCEPT_EDITS => 2,
+        PERMISSION_AUTO => 3,
+        PERMISSION_BYPASS => 4,
+        _ => return None,
+    };
+    Some(rank)
+}
+
+/// Whether a chat's permission word `had` surely allows less than `word`.
+/// A word of an App's own, or none, is not known to.
+fn allows_less(had: Option<&str>, word: &str) -> bool {
+    match (had.and_then(latitude), latitude(word)) {
+        (Some(had), Some(word)) => had < word,
+        _ => false,
+    }
 }
 
 /// The refusal of one more running worker under a lead that has as many
@@ -5028,5 +5138,16 @@ Do the thing."
             "{compact}"
         );
         assert_eq!(excerpt(&cut, 110, true).matches("[Shortened").count(), 1);
+    }
+
+    #[test]
+    fn a_permission_word_allows_less_only_where_both_are_known() {
+        assert!(allows_less(Some("plan"), "bypass_permissions"));
+        assert!(allows_less(Some("read-only"), "manual"));
+        assert!(!allows_less(Some("bypass_permissions"), "plan"));
+        assert!(!allows_less(Some("manual"), "default"));
+        // An App's own word, or none, is not known to allow less.
+        assert!(!allows_less(Some("ask"), "plan"));
+        assert!(!allows_less(None, "plan"));
     }
 }

@@ -2967,3 +2967,100 @@ async fn a_clean_holds_back_when_its_worker_starts_a_turn_while_git_looks() {
     std::fs::write(wt.join("fixture-release"), "").unwrap();
     until_status(&daemon, &worker, &["idle"]).await;
 }
+
+/// The user's team settings, changed as the console changes them.
+async fn set_team(daemon: &TestDaemon, patch: Value) {
+    let set = call(daemon, "POST", "/agents/settings", Some(patch)).await;
+    assert_eq!(set.status, 200, "raw: {}", set.raw);
+}
+
+/// Resuming a worker brings it back only within what the user allows now:
+/// the limit on running workers, the Apps workers may use, and the
+/// permission workers on its App run with.
+#[tokio::test]
+async fn a_resumed_worker_keeps_to_the_users_limits_apps_and_permission() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    set_team(&daemon, json!({"max_children": 1})).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "first", "title": "First"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let first = spawned(&text);
+    until_status(&daemon, &first, &["idle"]).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "stop", "agent": first}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    until_status(&daemon, &first, &["stopped"]).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "second", "title": "Second"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let second = spawned(&text);
+
+    // One worker runs, which is the limit: the stopped one stays stopped.
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "resume", "agent": first}),
+    )
+    .await;
+    assert!(err, "{text}");
+    assert!(text.contains("the limit (1)"), "{text}");
+    assert_eq!(session(&daemon, &first).await["status"], "stopped");
+
+    // Room again, but the user no longer lets workers run on its App.
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "stop", "agent": second}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    until_status(&daemon, &second, &["stopped"]).await;
+    set_team(&daemon, json!({"harnesses": ["codex"]})).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "resume", "agent": first}),
+    )
+    .await;
+    assert!(err, "{text}");
+    assert!(text.contains("claude"), "{text}");
+    assert_eq!(session(&daemon, &first).await["status"], "stopped");
+
+    // Allowed again, it comes back with the permission the user now sets
+    // for workers on its App.
+    set_team(
+        &daemon,
+        json!({"harnesses": null, "permissions": {"claude": "plan"}}),
+    )
+    .await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "resume", "agent": first}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let back = until_status(&daemon, &first, &["idle"]).await;
+    assert_eq!(back["permission_mode"], "plan", "{back}");
+}
