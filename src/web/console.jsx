@@ -21,7 +21,7 @@ import { chatClient, stopTree as stopTreeOn } from '../stop-tree.js'
 import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } from '../team-teardown.js'
 import { errorCopy } from '../error-copy.js'
 import { createChatPageCache } from './chat-page-cache.js'
-import { advanceCursor, mergeSyncedSummaries, syncedSession } from './sync-view.js'
+import { advanceCursor, mergeSyncedSummaries, refreshedSession, staleSummaryRows, syncedSession } from './sync-view.js'
 import { offlineWebApi, webApi } from './webapi.js'
 import { browserDeviceName } from './peer.js'
 import { accountFetch, accountTokens } from './account-session.js'
@@ -105,6 +105,9 @@ export function WebConsoleProvider({
 
   const alive = useRef(true)
   const hydrated = useRef(new Map())
+  // How far into each hydrated chat's log its row has been folded, so a row
+  // whose log moved on is read from there rather than from the start.
+  const foldedSeq = useRef(new Map())
   const chatPages = useMemo(createChatPageCache, [peer, pairedMachine])
   const cursors = useRef(new Map())
   const chatPolls = useRef(new Map())
@@ -271,32 +274,61 @@ export function WebConsoleProvider({
         const session = hydrated.current.get(row.id)
         return session?.executor === row.executor ? session : null
       }
+      // A row read before takes what the summary says now: its head and
+      // time, and its status, attention and team when the daemon sends them.
       setSessions(rows.map((row) => {
         const cached = cachedSession(row)
-        return cached
-          ? { ...cached, head: row.head, updated_at: Math.max(cached.updated_at, row.updatedAt) }
-          : syncedSession(row)
+        return cached ? refreshedSession(cached, row) : syncedSession(row)
       }))
       setSessionsAnswered(true)
       setSummariesError(null)
       if (warmInFlight.current) return
-      const missing = rows.filter((row) => row.executor && !cachedSession(row)).slice(0, 12)
-      if (!missing.length) return
+      // Rows never read are read from the start of their log. Rows read before
+      // whose log moved on, on a daemon whose summary does not say their status,
+      // are read from where they stopped: a worker's status moves only in its
+      // log there, and without this its row stayed at what it said when first
+      // read (starting, for a worker), so an approval it waited on never
+      // reached Needs you and its team bar never moved. A few rows a poll, the
+      // newest first, so a long list catches up without reading every log at once.
+      const missing = rows.filter((row) => row.executor && !cachedSession(row))
+      const stale = staleSummaryRows(rows, {
+        folded: foldedSeq.current,
+        cached: (row) => Boolean(cachedSession(row)),
+        limit: 12,
+      })
+      const work = [
+        ...missing.map((row) => ({ row, from: 0 })),
+        ...stale.map((row) => ({ row, from: (foldedSeq.current.get(row.id) ?? -1) + 1 })),
+      ].slice(0, 12)
+      if (!work.length) return
       let next = 0
       const worker = async () => {
-        while (alive.current && next < missing.length) {
-          const row = missing[next]
+        while (alive.current && next < work.length) {
+          const { row, from } = work[next]
           next += 1
           try {
-            const page = await readChatPage(row.executor, row.id, 0, { warm: true })
+            const page = await readChatPage(row.executor, row.id, from, { warm: from === 0 })
             if (!alive.current) return
             if (!page?.events?.length) continue
-            const session = syncedSession(row, page?.events ?? [])
+            foldedSeq.current.set(row.id, advanceCursor(from - 1, page))
+            if (from === 0) {
+              const session = syncedSession(row, page.events)
+              hydrated.current.set(row.id, session)
+              // Each row can show its label without waiting for other machines.
+              setSessions((current) => current.map((item) =>
+                item.id === row.id && item.executor === row.executor && !item.harness
+                  ? { ...session, head: item.head, updated_at: Math.max(item.updated_at, session.updated_at), title: item.title ?? session.title }
+                  : item,
+              ))
+              continue
+            }
+            const before = hydrated.current.get(row.id)
+            if (!before || before.executor !== row.executor) continue
+            const session = syncedSession(row, page.events, before)
             hydrated.current.set(row.id, session)
-            // Each row can show its label without waiting for other machines.
             setSessions((current) => current.map((item) =>
-              item.id === row.id && item.executor === row.executor && !item.harness
-                ? { ...session, head: item.head, updated_at: Math.max(item.updated_at, session.updated_at), title: item.title ?? session.title }
+              item.id === row.id && item.executor === row.executor
+                ? { ...item, ...session, head: Math.max(item.head ?? 0, session.head ?? 0), updated_at: Math.max(item.updated_at, session.updated_at), title: session.title ?? item.title }
                 : item,
             ))
           } catch {
@@ -306,7 +338,7 @@ export function WebConsoleProvider({
       }
       // Keep the list polling even if a machine is slow to serve its history.
       warmInFlight.current = true
-      void Promise.all(Array.from({ length: Math.min(3, missing.length) }, worker)).finally(() => {
+      void Promise.all(Array.from({ length: Math.min(3, work.length) }, worker)).finally(() => {
         warmInFlight.current = false
       })
     } catch (error) {
@@ -319,6 +351,7 @@ export function WebConsoleProvider({
           setChats({})
           setSessions([])
           hydrated.current.clear()
+          foldedSeq.current.clear()
           cursors.current.clear()
         }
       }
@@ -894,6 +927,7 @@ export function WebConsoleProvider({
           chatPages.drop(executorOf(one), one)
           applyArchived(one, false)
           hydrated.current.delete(one)
+          foldedSeq.current.delete(one)
           cursors.current.delete(one)
         }
         setSessions((current) => current.filter((s) => !ids.has(s.id)))

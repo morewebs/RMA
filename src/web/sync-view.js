@@ -6,6 +6,23 @@
 // own (`crate::sync::summary` and `crate::sync::range`), and nothing here reads
 // a field those routes do not send.
 
+/// What a summary row may say about a chat's state, beside its place in the
+/// log: its status, what waits on a person (`attention`, null when nothing
+/// does, read at `attention_head`), and the lead that started it (`parent`).
+/// A daemon that sends them keeps every row current on each poll; an older
+/// one sends none, and a row then knows only what its log said. A field that
+/// was not sent is left out rather than guessed.
+export function liveFields(session) {
+  const out = {}
+  if (typeof session?.status === 'string' && session.status) out.status = session.status
+  if (session?.attention === null || (session?.attention && typeof session.attention === 'object')) {
+    out.attention = session.attention
+  }
+  if (Number.isSafeInteger(session?.attention_head)) out.attention_head = session.attention_head
+  if (session?.parent && typeof session.parent === 'object') out.parent = session.parent
+  return out
+}
+
 /// One summary row, or null for a payload that is not a summary row.
 export function summaryRow(session, titles = {}) {
   if (!session || typeof session !== 'object') return null
@@ -18,6 +35,7 @@ export function summaryRow(session, titles = {}) {
     // The summary carries no title: a chat's name is in its log (a rename
     // event, or its first message), so it appears once the chat is opened.
     title: typeof titles[session.id] === 'string' ? titles[session.id] : null,
+    ...liveFields(session),
   }
 }
 
@@ -233,16 +251,28 @@ export function canSend(text) {
 }
 
 /// A synced summary row as the desktop Session the console's views read. The
-/// summary carries id, executor, head and time; the chat's own log's
-/// `session.created` and `session.updated` payloads carry the whole Session,
-/// so a browser can rebuild the same row the desktop daemon would send.
-export function syncedSession(row, events = []) {
+/// summary carries id, executor, head and time; the chat's own log carries the
+/// rest: `session.created` and `session.updated` hold the whole Session, and
+/// `session.status_changed` moves its status on (with the reason, when it
+/// stopped on an error). Events are folded in order onto `base`, the session
+/// already read from the log's earlier events, so a row can be brought up to
+/// date from the events after the ones it was first read from.
+export function syncedSession(row, events = [], base = null) {
   if (!row || typeof row.id !== 'string' || !row.id) return null
-  let session = null
+  let session = base && typeof base === 'object' ? { ...base } : null
   for (const event of events ?? []) {
     const payload = event?.payload ?? event
-    if (payload?.type !== 'session.created' && payload?.type !== 'session.updated') continue
-    if (payload.session && typeof payload.session === 'object') session = payload.session
+    if (payload?.type === 'session.created' || payload?.type === 'session.updated') {
+      if (!payload.session || typeof payload.session !== 'object') continue
+      // Who started a chat is fixed when it is created: an update from a
+      // device that predates teams carries no parent, and must not take the
+      // chat out of its team.
+      const parent = payload.session.parent ?? session?.parent
+      session = { ...(session ?? {}), ...payload.session }
+      if (parent) session.parent = parent
+    } else if (payload?.type === 'session.status_changed' && typeof payload.status === 'string') {
+      session = { ...(session ?? {}), status: payload.status, last_error: payload.reason ?? null }
+    }
   }
   const stamp = (value) => (Number.isFinite(value) ? value : 0)
   return {
@@ -255,7 +285,35 @@ export function syncedSession(row, events = []) {
     harness: session?.harness ?? null,
     workspace: session?.workspace ?? null,
     title: session?.title ?? null,
+    ...liveFields(row),
   }
+}
+
+/// A row already read from its log, after another summary poll: the head and
+/// the time move on, and whatever the summary says about the chat's state
+/// replaces what the row had. What only the log says (its title, its App,
+/// its folder) stays, and time never runs backwards.
+export function refreshedSession(cached, row) {
+  const stamp = (value) => (Number.isFinite(value) ? value : 0)
+  return {
+    ...cached,
+    head: Number.isFinite(row?.head) ? row.head : cached.head,
+    updated_at: Math.max(stamp(cached?.updated_at), stamp(row?.updatedAt)),
+    ...liveFields(row),
+  }
+}
+
+/// The rows worth reading again: read from their log before (`cached`), with
+/// events past the last one folded into them (`folded`, by id), and a summary
+/// that does not say their status itself, so the log is the only place it
+/// moves. Newest activity first, at most `limit`, so a long list catches up a
+/// few rows a poll instead of reading every log at once.
+export function staleSummaryRows(rows, { folded = new Map(), cached = () => false, limit = 12 } = {}) {
+  return (Array.isArray(rows) ? rows : [])
+    .filter((row) => row?.executor && row.status === undefined && cached(row))
+    .filter((row) => Number.isFinite(row.head) && row.head - 1 > (folded.get(row.id) ?? -1))
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+    .slice(0, limit)
 }
 
 /// The machine summaries merged into one list of chats, newest first. A chat
@@ -274,7 +332,7 @@ export function mergeSyncedSummaries(machines = []) {
       const head = Number.isFinite(row.head) ? row.head : 0
       const existing = byId.get(row.id)
       if (!existing || updatedAt > existing.updatedAt) {
-        byId.set(row.id, { id: row.id, executor: row.executor ?? null, head, updatedAt })
+        byId.set(row.id, { id: row.id, executor: row.executor ?? null, head, updatedAt, ...liveFields(row) })
       }
     }
   }

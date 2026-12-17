@@ -23,7 +23,9 @@ import {
   rowLine,
   rowTitle,
   mergeSyncedSummaries,
+  refreshedSession,
   shortId,
+  staleSummaryRows,
   summaryList,
   syncedSession,
   summaryRow,
@@ -313,4 +315,94 @@ test('machine summaries merge by chat id and drop a tombstone', () => {
   assert.deepEqual(rows.map((row) => row.id), ['c', 'a'])
   assert.equal(rows.find((row) => row.id === 'a').head, 4)
   assert.equal(rows.find((row) => row.id === 'a').updatedAt, 20)
+})
+
+// ---- a chat's status after it was first read ----
+
+// A log as the range route returns it: the payload flattened beside seq.
+const logged = (seq, type, extra = {}) => ({ seq, session_id: 'w1', type, ...extra })
+const created = (seq, status, more = {}) =>
+  logged(seq, 'session.created', {
+    session: { id: 'w1', harness: 'claude', status, parent: { chat: 'lead', spawned_at: 1 }, updated_at: 10, ...more },
+  })
+
+test('a row read from its log has the status the log ends on, not the one it was created with', () => {
+  // A worker's log: created while starting, then working, then waiting on an
+  // approval. The status changes travel as their own event, which carries
+  // no session, so a reader that kept only the last session payload stayed
+  // at "starting" for good.
+  const events = [
+    created(0, 'starting'),
+    logged(1, 'session.status_changed', { status: 'working' }),
+    logged(2, 'message.delta', { turn: 0, text: 'hi' }),
+    logged(3, 'session.status_changed', { status: 'waiting' }),
+  ]
+  const session = syncedSession({ id: 'w1', executor: 'm1', head: 4, updatedAt: 40 }, events)
+  assert.equal(session.status, 'waiting')
+  assert.deepEqual(session.parent, { chat: 'lead', spawned_at: 1 }, 'the team link comes from the created payload')
+})
+
+test('a summary row keeps the status, attention and parent a newer daemon sends', () => {
+  const attention = { id: 'd1', kind: 'approval', since: 30, count: 1, text: null }
+  const row = summaryRow({
+    id: 'w1', executor: 'm1', head: 9, updated_at: 30,
+    status: 'waiting', attention, attention_head: 9, parent: { chat: 'lead' },
+  })
+  assert.equal(row.status, 'waiting')
+  assert.deepEqual(row.attention, attention)
+  assert.equal(row.attention_head, 9)
+  assert.deepEqual(row.parent, { chat: 'lead' })
+  const none = summaryRow({ id: 'w1', executor: 'm1', head: 9, updated_at: 30, attention: null })
+  assert.equal(none.attention, null, 'null is an answer: nothing waits')
+  assert.equal('status' in none, false, 'a field the daemon did not send is not invented')
+  const merged = mergeSyncedSummaries([
+    { machine: 'm1', payload: { sessions: [{ id: 'w1', executor: 'm1', head: 9, updated_at: 30, status: 'waiting', parent: { chat: 'lead' } }] } },
+  ])
+  assert.equal(merged[0].status, 'waiting')
+  assert.deepEqual(merged[0].parent, { chat: 'lead' })
+})
+
+test('a cached row takes the status a summary carries, and keeps its own when it carries none', () => {
+  const cached = { id: 'w1', executor: 'm1', status: 'starting', head: 1, updated_at: 10, title: 'Fix it', parent: { chat: 'lead' } }
+  const fresh = refreshedSession(cached, { id: 'w1', executor: 'm1', head: 9, updatedAt: 30, status: 'waiting', attention: null })
+  assert.equal(fresh.status, 'waiting')
+  assert.equal(fresh.attention, null)
+  assert.equal(fresh.head, 9)
+  assert.equal(fresh.updated_at, 30)
+  assert.equal(fresh.title, 'Fix it', 'what only the log says stays')
+  const older = refreshedSession(cached, { id: 'w1', executor: 'm1', head: 9, updatedAt: 5 })
+  assert.equal(older.status, 'starting', 'an older daemon says nothing about status')
+  assert.equal(older.updated_at, 10, 'and time never runs backwards')
+})
+
+test('a cached row folds the events after the ones it was read from', () => {
+  const cached = syncedSession({ id: 'w1', executor: 'm1', head: 1, updatedAt: 10 }, [created(0, 'starting')])
+  const tail = [
+    logged(1, 'session.status_changed', { status: 'working' }),
+    logged(2, 'session.updated', { session: { id: 'w1', harness: 'claude', status: 'working', title: 'Renamed', updated_at: 20 } }),
+    logged(3, 'session.status_changed', { status: 'stopped', reason: 'the App exited' }),
+  ]
+  const folded = syncedSession({ id: 'w1', executor: 'm1', head: 4, updatedAt: 25 }, tail, cached)
+  assert.equal(folded.status, 'stopped')
+  assert.equal(folded.last_error, 'the App exited')
+  assert.equal(folded.title, 'Renamed')
+  assert.deepEqual(folded.parent, { chat: 'lead', spawned_at: 1 }, 'an update without a parent keeps the team link')
+  assert.equal(folded.harness, 'claude')
+})
+
+test('the rows whose log moved on are read again, newest first and a few at a time', () => {
+  const rows = [
+    { id: 'a', executor: 'm1', head: 10, updatedAt: 30 },
+    { id: 'b', executor: 'm1', head: 4, updatedAt: 20 },
+    { id: 'c', executor: 'm1', head: 7, updatedAt: 10, status: 'working' },
+    { id: 'd', executor: 'm1', head: 3, updatedAt: 5 },
+  ]
+  const folded = new Map([['a', 5], ['b', 3], ['c', 2], ['d', 0]])
+  const cached = (row) => row.id !== 'd'
+  assert.deepEqual(
+    staleSummaryRows(rows, { folded, cached, limit: 4 }).map((row) => row.id),
+    ['a'],
+    'b has folded all it has, c is told its status by the summary, d is not read yet at all',
+  )
+  assert.deepEqual(staleSummaryRows(rows, { folded: new Map(), cached: () => true, limit: 2 }).map((row) => row.id), ['a', 'b'])
 })

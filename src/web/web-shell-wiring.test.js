@@ -125,3 +125,13 @@ test('the web entry and shell share one full-window loading screen without stack
     assert.equal(text.includes('\u2013'), false, `en dash found in ${file}`)
   }
 })
+
+test('a chat read before keeps up with its status on every summary poll', () => {
+  // The rules are sync-view.js's, tested there: this pins that the provider
+  // uses them, so a worker's row cannot freeze at the status it was first
+  // read with.
+  const provider = read('console.jsx')
+  assert.match(provider, /cached \? refreshedSession\(cached, row\) : syncedSession\(row\)/)
+  assert.match(provider, /staleSummaryRows\(rows, \{/)
+  assert.match(provider, /syncedSession\(row, page\.events, before\)/)
+})
