@@ -227,7 +227,32 @@ async fn resolve_team_chat(
     ctx: &ExecContext,
 ) -> Result<String, ExecError> {
     let selector = chat_selector_or_env(explicit, ctx)?;
-    Ok(resolve_chat_id(&ctx.client, &selector).await?)
+    let id = resolve_chat_id(&ctx.client, &selector).await?;
+    refuse_another_chat(ctx, &id)?;
+    Ok(id)
+}
+
+/// The chat this process runs in, when it runs in one: the daemon sets the
+/// team depth and the chat id in a chat's own processes only.
+fn own_chat(ctx: &ExecContext) -> Option<String> {
+    ctx.env.get_first(&[ENV_TEAM_DEPTH])?;
+    ctx.env.get_first(&[ENV_RMA_CHAT_ID, ENV_CHAT_ID])
+}
+
+/// An agent's team commands act for its own chat only. Naming another chat
+/// would act from that chat's place in the team: past this one's depth and
+/// limits, and on chats outside its reach. A person or a script at a
+/// terminal may name any chat.
+///
+/// This keeps an agent from doing so by mistake; it is not a boundary
+/// against one that means to, which can reach the daemon by other means.
+fn refuse_another_chat(ctx: &ExecContext, id: &str) -> Result<(), ExecError> {
+    match own_chat(ctx) {
+        Some(own) if !own.eq_ignore_ascii_case(id) => Err(ExecError::Usage(format!(
+            "This runs inside chat {own}, so its team commands act for that chat only, not for {id}. Leave --chat out."
+        ))),
+        _ => Ok(()),
+    }
 }
 
 fn extract_tool_result(val: Value) -> Result<String, ExecError> {
@@ -522,6 +547,7 @@ pub async fn run_team(cmd: TeamCommand, ctx: &ExecContext) -> Result<CommandOutp
                 return worker_apps_without_a_chat(ctx, harness.as_deref()).await;
             };
             let id = resolve_chat_id(&ctx.client, &selector).await?;
+            refuse_another_chat(ctx, &id)?;
             let mut args = json!({ "action": "harnesses" });
             if let Some(h) = harness {
                 args["harness"] = Value::String(h);
@@ -754,5 +780,87 @@ pub async fn run_team(cmd: TeamCommand, ctx: &ExecContext) -> Result<CommandOutp
                 run_agent_call(ctx, &id, "agents_query", json!({ "action": "machines" })).await?;
             Ok(CommandOutput::new(val).with_human(human))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::DaemonClient;
+    use crate::config::{CliConfig, EnvLookup};
+
+    /// A context whose daemon is never there: a command that gets as far as
+    /// asking it fails with a connection error, not a refusal.
+    fn inside(env: &[(&str, &str)]) -> ExecContext {
+        let dir = tempfile::tempdir().unwrap();
+        let config = CliConfig::resolve(
+            Some("http://127.0.0.1:9"),
+            Some("token"),
+            Some(dir.path()),
+            &EnvLookup::from_pairs([]),
+            true,
+        )
+        .unwrap();
+        ExecContext {
+            client: DaemonClient::new(config),
+            env: EnvLookup::from_pairs(env.iter().copied()),
+            is_tty: false,
+            request_id: None,
+            output_format: OutputFormat::Json,
+        }
+    }
+
+    fn spawn_as(chat: Option<&str>) -> TeamCommand {
+        TeamCommand::Spawn {
+            harness: "codex".into(),
+            brief: "go".into(),
+            title: None,
+            model: None,
+            effort: None,
+            workspace: None,
+            branch: None,
+            base_branch: None,
+            start_id: None,
+            machine: None,
+            wait: None,
+            chat: chat.map(String::from),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_acts_for_its_own_chat_only() {
+        let own = "11111111-1111-4111-8111-111111111111";
+        let lead = "22222222-2222-4222-8222-222222222222";
+        let ctx = inside(&[(ENV_RMA_CHAT_ID, own), (ENV_TEAM_DEPTH, "2")]);
+        // Naming its lead is refused before anything is asked of the daemon.
+        match run_team(spawn_as(Some(lead)), &ctx).await {
+            Err(ExecError::Usage(why)) => assert!(why.contains(lead), "{why}"),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        let stop = TeamCommand::Stop {
+            chat_id: Some(lead.into()),
+            agent: None,
+            chat: None,
+        };
+        assert!(matches!(
+            run_team(stop, &ctx).await,
+            Err(ExecError::Usage(_))
+        ));
+        // Its own chat, named or not, goes on to the daemon.
+        for chat in [None, Some(own)] {
+            assert!(
+                !matches!(
+                    run_team(spawn_as(chat), &ctx).await,
+                    Err(ExecError::Usage(_))
+                ),
+                "{chat:?}"
+            );
+        }
+        // A person at a terminal may name any chat.
+        let terminal = inside(&[(ENV_RMA_CHAT_ID, own)]);
+        assert!(!matches!(
+            run_team(spawn_as(Some(lead)), &terminal).await,
+            Err(ExecError::Usage(_))
+        ));
     }
 }
