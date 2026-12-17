@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { DaemonApi, clearConnection, loadConnection, nextRetryDelay, sameDaemon, saveConnection, sessionGone } from '../api/daemon.js'
 import { chatFromSession, firstPromptText, foldEvents, mergeSessionIntoChat, titleFrom, vanishedChatIds } from './reducer.js'
 import { attachWorkspaceStream, createBeatLoop } from './beat.js'
+import { scheduleFold } from './fold-clock.js'
 import { samePayload } from './same.js'
 import { errorCopy } from '../error-copy.js'
 import { isMobile, openExternal } from '../platform.js'
@@ -31,17 +32,6 @@ const dial = (url, token, prefix = '') => new DaemonApi(url, token, prefix, webF
 // When to enable the waiting state's recovery poll on a slow startup.
 // Both states show the same startup indicator, not a failure.
 const BOOT_GRACE_MS = 2500
-
-// The frame the events wait for. A stream can deliver a replay of hundreds of
-// events in one tick (a chat reopened, a reconnect, a fast harness), and every
-// event used to copy the chat and its whole timeline. Queueing the events and
-// folding the frame's batch against one copy is the same fold in the same
-// order, published once per frame. The fallback keeps this working where
-// there is no frame clock (a test, a headless harness).
-const nextFrame =
-  typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16)
-const cancelFrame =
-  typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : (id) => clearTimeout(id)
 
 export function ConsoleProvider({ children }) {
   const [api, setApi] = useState(() => {
@@ -153,8 +143,9 @@ export function ConsoleProvider({ children }) {
   const [archived, setArchived] = useState(loadArchived)
   const streamsRef = useRef(new Map())
   const chatsRef = useRef({})
-  // The events of the frame being gathered, one queue per chat, and the frame
-  // that will fold them. See nextFrame above for why they wait.
+  // The events of the frame being gathered, one queue per chat, and the
+  // cancel of the fold that will take them. fold-clock.js says why they wait,
+  // and why a hidden window still folds them.
   const pendingRef = useRef(new Map())
   const frameRef = useRef(null)
   const sessionsRef = useRef([])
@@ -686,7 +677,7 @@ export function ConsoleProvider({ children }) {
       const list = queued.get(id)
       if (list) list.push(event)
       else queued.set(id, [event])
-      if (frameRef.current === null) frameRef.current = nextFrame(flushEvents)
+      if (frameRef.current === null) frameRef.current = scheduleFold(flushEvents)
     },
     [flushEvents],
   )
@@ -804,7 +795,7 @@ export function ConsoleProvider({ children }) {
       streams.clear()
       pendingRef.current.clear()
       if (frameRef.current !== null) {
-        cancelFrame(frameRef.current)
+        frameRef.current()
         frameRef.current = null
       }
     }
