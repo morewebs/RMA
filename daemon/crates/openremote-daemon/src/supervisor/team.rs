@@ -294,7 +294,7 @@ pub(super) fn joins_a_batch(message: &QueuedMessage) -> bool {
 /// Reports queued one after another, sent to the lead as one message: one
 /// turn reads them all. Each keeps its own line saying whose it is, cut to
 /// its share of what a wait would hand over.
-pub(super) fn one_turn_of(reports: Vec<QueuedMessage>) -> QueuedMessage {
+pub(super) fn one_turn_of(reports: Vec<QueuedMessage>, compact: bool) -> QueuedMessage {
     let count = reports.len();
     let mut workers: Vec<(SessionId, String)> = Vec::new();
     for origin in reports.iter().filter_map(|m| m.origin.as_ref()) {
@@ -315,7 +315,7 @@ pub(super) fn one_turn_of(reports: Vec<QueuedMessage>) -> QueuedMessage {
     };
     let body = reports
         .iter()
-        .map(|m| excerpt(&m.text, per_report))
+        .map(|m| excerpt(&m.text, per_report, compact))
         .collect::<Vec<_>>()
         .join("\n\n---\n\n");
     let first = reports.first();
@@ -699,20 +699,34 @@ pub fn state_word(status: SessionStatus) -> &'static str {
     }
 }
 
+/// The line a shortened note ends with.
+const NOTE_HINT: &str = "\n[Shortened; ask the worker for the omitted details.]";
+
+/// The line a shortened report ends with, naming the read the lead is
+/// listed (`compact`: `agents_query`, else `agents_read`).
+fn read_hint(compact: bool) -> String {
+    let read = crate::team::how_to(compact, "read").unwrap_or_default();
+    format!("\n[Shortened; use {read} for the worker transcript.]")
+}
+
 /// Keep the sender and the end, where a conclusion is. A wait can shorten
 /// a report already excerpted for delivery, without repeating the read hint.
-fn excerpt(text: &str, limit: usize) -> String {
+fn excerpt(text: &str, limit: usize, compact: bool) -> String {
     if text.chars().count() <= limit {
         return text.to_string();
     }
     let (head, body) = text.split_once('\n').unwrap_or(("", text));
     let hint = if head.starts_with("Note from ") {
-        "\n[Shortened; ask the worker for the omitted details.]"
+        NOTE_HINT.to_string()
     } else {
-        "\n[Shortened; use agents_read for the worker transcript.]"
+        read_hint(compact)
     };
     let body = body.trim_start();
-    let body = body.strip_suffix(hint).unwrap_or(body);
+    // A hint from an earlier cut, in either mode, is not said twice.
+    let body = [NOTE_HINT.to_string(), read_hint(true), read_hint(false)]
+        .iter()
+        .find_map(|earlier| body.strip_suffix(earlier.as_str()))
+        .unwrap_or(body);
     let keep = limit.saturating_sub(head.chars().count() + hint.chars().count() + 1);
     let start = body
         .char_indices()
@@ -723,11 +737,11 @@ fn excerpt(text: &str, limit: usize) -> String {
     format!("{head}\n{tail}{hint}")
 }
 
-fn wait_excerpts(reports: &[Pending]) -> impl Iterator<Item = String> + '_ {
+fn wait_excerpts(reports: &[Pending], compact: bool) -> impl Iterator<Item = String> + '_ {
     let per_report = (WAIT_EXCERPTS / reports.len().max(1)).min(REPORT_EXCERPT);
     reports
         .iter()
-        .map(move |pending| excerpt(&pending.text, per_report))
+        .map(move |pending| excerpt(&pending.text, per_report, compact))
 }
 
 /// One short line, for a title or a status.
@@ -1067,15 +1081,29 @@ impl Supervisor {
         let briefed = existing.next_turn > 0
             || existing.status == SessionStatus::Starting
             || self.is_starting(&existing.id);
+        let compact = self.team_settings().compact_tools;
+        let message = crate::team::how_to(compact, "message").unwrap_or_default();
+        // Only the compact tools can resume a worker.
+        let resume = crate::team::how_to(compact, "resume");
         if !briefed {
+            let send = match (existing.status.is_alive(), resume) {
+                (true, _) => format!("Send it one with {message}, or"),
+                (false, Some(resume)) => {
+                    format!("Resume it with {resume} and send it one with {message}, or")
+                }
+                (false, None) => "Instead,".to_string(),
+            };
             answer["note"] = json!(format!(
-                "This start already started \"{}\", which is {}, but its brief never reached it, so it has no task. Send it one with agents_message (resume it first if it is stopped), or use a new start_id to start another worker.",
+                "This start already started \"{}\", which is {}, but its brief never reached it, so it has no task. {send} use a new start_id to start another worker.",
                 name_of(existing),
                 state_word(existing.status)
             ));
         } else if !existing.status.is_alive() {
+            let resume = resume
+                .map(|resume| format!("Resume it with {resume}, or use"))
+                .unwrap_or_else(|| "Use".into());
             answer["note"] = json!(format!(
-                "This start already started \"{}\", which is {}. Resume it, or use a new start_id to start another worker.",
+                "This start already started \"{}\", which is {}. {resume} a new start_id to start another worker.",
                 name_of(existing),
                 state_word(existing.status)
             ));
@@ -1200,6 +1228,7 @@ impl Supervisor {
                 rides_mcp,
                 spawn: settings.tools && depth + 1 < settings.max_depth,
                 sideways: rides_mcp && settings.tools && settings.sideways,
+                compact: settings.compact_tools,
             },
             request.brief.trim(),
         );
@@ -1379,18 +1408,12 @@ impl Supervisor {
             .filter(alive)
             .count() as u32;
         if mine >= settings.max_children {
-            return Err(format!(
-                "You already have {mine} worker(s) running, which is the limit ({}). Stop one you are done with (agents_stop), or reuse an idle one (agents_message).",
-                settings.max_children
-            ));
+            return Err(children_limit(mine, &settings));
         }
         let root = tree.root(caller);
         let running = tree.descendants(&root).into_iter().filter(alive).count() as u32;
         if running >= settings.max_live {
-            return Err(format!(
-                "This team already has {running} agents running, which is the limit ({}). Wait for some to finish (agents_wait), or stop one you are done with (agents_stop).",
-                settings.max_live
-            ));
+            return Err(team_limit(running, &settings));
         }
         // A worker runs with the word the user set for its harness; a lead
         // can name it but never change it.
@@ -1850,10 +1873,15 @@ impl Supervisor {
             // Resuming keeps the worker's conversation and worktree; only
             // the compact tools offer it, and not for a sibling.
             let own = tree.descendants(caller).iter().any(|s| s.id == target.id);
-            let next = if settings.compact_tools && own {
-                "agents_act with action \"resume\" brings it back with its conversation, then message it"
-            } else {
-                "start a new worker with agents_spawn if the work goes on"
+            let compact = settings.compact_tools;
+            let next = match crate::team::how_to(compact, "resume").filter(|_| own) {
+                Some(resume) => {
+                    format!("{resume} brings it back with its conversation, then message it")
+                }
+                None => format!(
+                    "start a new worker with {} if the work goes on",
+                    crate::team::how_to(compact, "spawn").unwrap_or_default()
+                ),
             };
             return Err(format!(
                 "\"{}\" is {} and takes no messages; {next}.",
@@ -2688,7 +2716,11 @@ impl Supervisor {
             Pending {
                 from: *id,
                 title: name_of(&worker),
-                text: excerpt(&format!("{head}\n\n{full_body}"), REPORT_EXCERPT),
+                text: excerpt(
+                    &format!("{head}\n\n{full_body}"),
+                    REPORT_EXCERPT,
+                    self.team_settings().compact_tools,
+                ),
                 queueable: true,
                 note: false,
             },
@@ -2964,7 +2996,7 @@ impl Supervisor {
             }
         } else {
             out.push(format!("{} report(s):", got.len()));
-            out.extend(wait_excerpts(&got));
+            out.extend(wait_excerpts(&got, self.team_settings().compact_tools));
         }
         let team = tree.descendants(caller);
         if !team.is_empty() {
@@ -3114,8 +3146,11 @@ impl Supervisor {
             .ok_or_else(|| {
                 let names: Vec<&str> = allowed.iter().map(|h| h.id.as_str()).collect();
                 if names.is_empty() {
-                    "No harness is available for workers right now (see agents_harnesses)."
-                        .to_string()
+                    format!(
+                        "No harness is available for workers right now (see {}).",
+                        crate::team::how_to(settings.compact_tools, "harnesses")
+                            .unwrap_or_default()
+                    )
                 } else {
                     format!(
                         "\"{wanted}\" is not a harness you can start a worker on. You can use: {}.",
@@ -3335,10 +3370,13 @@ struct BriefTools {
     spawn: bool,
     /// It can message the other workers under its lead.
     sideways: bool,
+    /// Its team tools are the compact pair, not the classic tools.
+    compact: bool,
 }
 
 /// A worker's first message: the plain facts of its situation, then the
-/// brief. Nothing here is a role to play - each line is true.
+/// brief. Nothing here is a role to play - each line is true, and each tool
+/// it names is one the worker is listed.
 fn worker_brief(
     lead: &str,
     lead_harness: &str,
@@ -3350,11 +3388,13 @@ fn worker_brief(
     let mut text = format!(
         "You are a worker in an OpenRemote team led by \"{lead}\" ({lead_harness}). Put your result or blocker in your final reply to the lead."
     );
+    let how = |action| crate::team::how_to(tools.compact, action).unwrap_or_default();
     if tools.report {
         if tools.rides_mcp {
-            text.push_str(
-                " Use agents_act(action:\"report\") or agents_report if you need the lead during this turn.",
-            );
+            text.push_str(&format!(
+                " Use {} if you need the lead during this turn.",
+                how("report")
+            ));
         } else {
             text.push_str(
                 " Use `rma-cli team report \"...\"` if you need the lead during this turn.",
@@ -3363,13 +3403,16 @@ fn worker_brief(
     }
     if tools.spawn {
         if tools.rides_mcp {
-            text.push_str(" You can delegate with agents_act(action:\"spawn\").");
+            text.push_str(&format!(" You can delegate with {}.", how("spawn")));
         } else {
             text.push_str(" You can delegate with `rma-cli team spawn`.");
         }
     }
     if tools.sideways {
-        text.push_str(" Use agents_query(action:\"list\") to find siblings you may message.");
+        text.push_str(&format!(
+            " Use {} to find siblings you may message.",
+            how("list")
+        ));
     }
     if let Some(folder) = workspace {
         if let Some(branch) = worktree_branch {
@@ -3430,6 +3473,30 @@ fn worker_tree(data_dir: &Path, worker: &Session) -> Option<PathBuf> {
     } else {
         ws.to_path_buf()
     })
+}
+
+/// The refusal of one more running worker under a lead that has as many
+/// as the user allows, naming the tools that lead is listed.
+fn children_limit(mine: u32, settings: &TeamSettings) -> String {
+    let how = |action| crate::team::how_to(settings.compact_tools, action).unwrap_or_default();
+    format!(
+        "You already have {mine} worker(s) running, which is the limit ({}). Stop one you are done with ({}), or reuse an idle one ({}).",
+        settings.max_children,
+        how("stop"),
+        how("message")
+    )
+}
+
+/// The refusal of one more running agent in a team that has as many as
+/// the user allows.
+fn team_limit(running: u32, settings: &TeamSettings) -> String {
+    let how = |action| crate::team::how_to(settings.compact_tools, action).unwrap_or_default();
+    format!(
+        "This team already has {running} agents running, which is the limit ({}). Wait for some to finish ({}), or stop one you are done with ({}).",
+        settings.max_live,
+        how("wait"),
+        how("stop")
+    )
 }
 
 /// A start its team's stop reached before the worker existed.
@@ -4150,6 +4217,7 @@ mod tests {
                 rides_mcp: true,
                 spawn: true,
                 sideways: true,
+                compact: true,
             },
             "Do the thing.",
         );
@@ -4161,6 +4229,60 @@ Do the thing."
             ),
             "{text:?}"
         );
+    }
+
+    /// A tool an App was not listed is a call it refuses: what a worker is
+    /// told, and what a refusal says to do instead, name only the tools
+    /// that chat has, in compact mode and in classic.
+    #[test]
+    fn briefs_and_refusals_name_only_the_tools_the_chat_is_listed() {
+        use crate::team::tests::{listed, tools_named};
+        let worker = Offer {
+            spawn: true,
+            manage: true,
+            report: true,
+            sideways: true,
+        };
+        let lead = Offer {
+            spawn: true,
+            manage: true,
+            ..Offer::default()
+        };
+        for compact in [true, false] {
+            let brief = worker_brief(
+                "Lead",
+                "claude",
+                None,
+                None,
+                BriefTools {
+                    report: true,
+                    rides_mcp: true,
+                    spawn: true,
+                    sideways: true,
+                    compact,
+                },
+                "Do the thing.",
+            );
+            let settings = TeamSettings {
+                compact_tools: compact,
+                ..TeamSettings::default()
+            };
+            let refusals = [
+                children_limit(4, &settings),
+                team_limit(8, &settings),
+                read_hint(compact),
+            ];
+            for (text, offer) in
+                std::iter::once((&brief, worker)).chain(refusals.iter().map(|r| (r, lead)))
+            {
+                let tools = tools_named(text);
+                assert!(!tools.is_empty(), "{text}");
+                let listed = listed(offer, compact);
+                for tool in tools {
+                    assert!(listed.contains(&tool), "{tool} in {text:?}: {listed:?}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -4822,10 +4944,13 @@ Do the thing."
             images: Vec::new(),
         };
         let (alpha, beta) = (SessionId::new(), SessionId::new());
-        let both = one_turn_of(vec![
-            item(alpha, "Alpha", "the first finding"),
-            item(beta, "Beta", "the second finding"),
-        ]);
+        let both = one_turn_of(
+            vec![
+                item(alpha, "Alpha", "the first finding"),
+                item(beta, "Beta", "the second finding"),
+            ],
+            true,
+        );
         assert!(
             both.text.starts_with("Reports from 2 workers:"),
             "{}",
@@ -4836,10 +4961,13 @@ Do the thing."
         let origin = both.origin.expect("an origin");
         assert_eq!(origin.title, "2 workers");
         assert!(origin.report && !origin.note);
-        let twice = one_turn_of(vec![
-            item(alpha, "Alpha", "first"),
-            item(alpha, "Alpha", "second"),
-        ]);
+        let twice = one_turn_of(
+            vec![
+                item(alpha, "Alpha", "first"),
+                item(alpha, "Alpha", "second"),
+            ],
+            true,
+        );
         assert!(
             twice
                 .text
@@ -4885,12 +5013,20 @@ Do the thing."
     fn a_report_keeps_its_first_line_and_the_end_of_its_body() {
         let body = format!("{}\nthe conclusion", "x".repeat(200));
         let text = format!("Report from your worker \"w\":\n\n{body}");
-        let cut = excerpt(&text, 120);
+        let cut = excerpt(&text, 120, false);
         assert!(cut.chars().count() <= 120);
         assert!(cut.starts_with("Report from your worker"));
         assert!(cut.contains("the conclusion"));
         assert!(cut.contains("agents_read"));
-        assert_eq!(excerpt(&cut, 110).matches("agents_read").count(), 1);
-        assert_eq!(excerpt("short", 40), "short");
+        assert_eq!(excerpt(&cut, 110, false).matches("agents_read").count(), 1);
+        assert_eq!(excerpt("short", 40, false), "short");
+        // The hint names the read the lead is listed, and a later cut in
+        // the other mode does not add a second one.
+        let compact = excerpt(&text, 120, true);
+        assert!(
+            compact.ends_with("use agents_query(action:\"read\") for the worker transcript.]"),
+            "{compact}"
+        );
+        assert_eq!(excerpt(&cut, 110, true).matches("[Shortened").count(), 1);
     }
 }

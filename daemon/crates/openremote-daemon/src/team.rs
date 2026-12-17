@@ -180,6 +180,38 @@ pub const TOOLS: &[Tool] = &[
     },
 ];
 
+/// What `agents_query` does, by its `action`: each only reads.
+const QUERY_ACTIONS: &[&str] = &["harnesses", "list", "read", "wait", "diff", "machines"];
+
+/// How an agent calls one team action with the tools its chat is listed:
+/// an action of the compact pair, or a classic tool of its own. `None`
+/// where the classic tools have no way to do it. A chat with a lead is
+/// listed `agents_report` in both, so a note is always that tool.
+pub(crate) fn how_to(compact: bool, action: &str) -> Option<String> {
+    if action == "report" {
+        return Some("agents_report".into());
+    }
+    if compact {
+        let tool = if QUERY_ACTIONS.contains(&action) {
+            "agents_query"
+        } else {
+            "agents_act"
+        };
+        return Some(format!("{tool}(action:\"{action}\")"));
+    }
+    let classic = match action {
+        "harnesses" => "agents_harnesses",
+        "spawn" => "agents_spawn",
+        "list" => "agents_list",
+        "read" => "agents_read",
+        "wait" => "agents_wait",
+        "message" => "agents_message",
+        "stop" => "agents_stop",
+        _ => return None,
+    };
+    Some(classic.into())
+}
+
 pub const COMPACT_TOOLS: &[Tool] = &[
     Tool {
         name: "agents_query",
@@ -189,7 +221,7 @@ pub const COMPACT_TOOLS: &[Tool] = &[
         schema: || {
             object(
                 json!({
-                    "action": {"type": "string", "enum": ["harnesses", "list", "read", "wait", "diff", "machines"]},
+                    "action": {"type": "string", "enum": QUERY_ACTIONS},
                     "harness": {"type": "string"},
                     "agent": {"type": "string"},
                     "tail": {"type": "integer"},
@@ -285,25 +317,13 @@ pub fn listing(offer: Offer) -> Vec<Value> {
 /// The tools a chat is offered, choosing between the consolidated compact
 /// pair (`agents_query` + `agents_act`) and the classic 8-tool surface.
 /// Leaf workers that cannot spawn receive only `agents_report` in both modes.
+/// A worker that can also lead gets `agents_report` beside the pair: it
+/// only reads, so its notes run without asking, as a leaf's do.
 pub fn listing_for(offer: Offer, compact: bool) -> Vec<Value> {
-    if !compact {
-        return TOOLS
-            .iter()
-            .filter(|t| t.offered(offer))
-            .map(Tool::listing)
-            .collect();
-    }
-    let can_team = offer.spawn || offer.manage || offer.sideways;
-    if !can_team {
-        return COMPACT_TOOLS
-            .iter()
-            .filter(|t| t.group == Group::Report && t.offered(offer))
-            .map(Tool::listing)
-            .collect();
-    }
-    COMPACT_TOOLS
+    let tools = if compact { COMPACT_TOOLS } else { TOOLS };
+    tools
         .iter()
-        .filter(|t| t.group == Group::CompactTeam && t.offered(offer))
+        .filter(|t| t.offered(offer))
         .map(Tool::listing)
         .collect()
 }
@@ -713,7 +733,7 @@ async fn clean_worker(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -809,6 +829,17 @@ mod tests {
             }),
             ["agents_report"]
         );
+        // A worker that can also lead keeps its own note tool beside the
+        // pair: it only reads, so a note never waits for an approval.
+        assert_eq!(
+            compact_names(Offer {
+                spawn: true,
+                manage: true,
+                report: true,
+                ..Offer::default()
+            }),
+            ["agents_query", "agents_act", "agents_report"]
+        );
         assert!(names(Offer::default()).is_empty());
         assert!(compact_names(Offer::default()).is_empty());
         let managing: Vec<&str> = TOOLS
@@ -826,5 +857,72 @@ mod tests {
                 "agents_stop"
             ]
         );
+    }
+
+    /// Every team tool named in a text, like `agents_act` in
+    /// `agents_act(action:"stop")`.
+    pub(crate) fn tools_named(text: &str) -> Vec<String> {
+        text.match_indices("agents_")
+            .map(|(at, _)| {
+                text[at..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The names of the tools a chat with `offer` is listed.
+    pub(crate) fn listed(offer: Offer, compact: bool) -> Vec<String> {
+        listing_for(offer, compact)
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn an_action_is_named_by_a_tool_the_chat_is_listed() {
+        let lead = Offer {
+            spawn: true,
+            manage: true,
+            report: true,
+            sideways: true,
+        };
+        for compact in [true, false] {
+            let listed = listed(lead, compact);
+            for action in [
+                "harnesses",
+                "spawn",
+                "list",
+                "read",
+                "wait",
+                "message",
+                "stop",
+                "report",
+                "interrupt",
+                "resume",
+                "clean",
+                "diff",
+                "machines",
+            ] {
+                let Some(how) = how_to(compact, action) else {
+                    assert!(!compact, "{action} has no compact form");
+                    continue;
+                };
+                for tool in tools_named(&how) {
+                    assert!(listed.contains(&tool), "{how} in {listed:?}");
+                }
+            }
+        }
+        assert_eq!(
+            how_to(true, "stop").as_deref(),
+            Some("agents_act(action:\"stop\")")
+        );
+        assert_eq!(
+            how_to(true, "wait").as_deref(),
+            Some("agents_query(action:\"wait\")")
+        );
+        assert_eq!(how_to(false, "stop").as_deref(), Some("agents_stop"));
+        assert_eq!(how_to(false, "resume"), None);
     }
 }

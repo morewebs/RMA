@@ -4617,7 +4617,10 @@ impl Supervisor {
         // Workers' reports queued one after another are read in one turn.
         let reports = queue.iter().take_while(|m| team::joins_a_batch(m)).count();
         let next = if reports > 1 {
-            team::one_turn_of(queue.drain(..reports).collect())
+            team::one_turn_of(
+                queue.drain(..reports).collect(),
+                self.team_settings().compact_tools,
+            )
         } else {
             queue.remove(0)
         };

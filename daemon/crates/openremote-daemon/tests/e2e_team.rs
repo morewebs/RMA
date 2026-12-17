@@ -258,7 +258,11 @@ async fn the_users_limits_and_the_team_boundary_hold() {
         json!({"harness": "codex", "brief": "second"}),
     )
     .await;
-    assert!(error && text.contains("agents_stop"), "{text}");
+    // It names the tools the lead is listed: the compact pair by default.
+    assert!(
+        error && text.contains("agents_act(action:\"stop\")") && !text.contains("agents_stop"),
+        "{text}"
+    );
 
     // One level deep: the worker can only report up, and may not start more.
     let tools = call(
@@ -496,7 +500,10 @@ async fn discovery_and_unsolicited_reports_are_compact_but_details_remain_availa
         "report was {} characters",
         report.chars().count()
     );
-    assert!(report.contains("final conclusion") && report.contains("agents_read"));
+    assert!(
+        report.contains("final conclusion") && report.contains("agents_query(action:\"read\")"),
+        "{report}"
+    );
     assert!(!report.contains("EARLY DATA"));
     let (error, detail) = tool(
         &daemon,
@@ -600,6 +607,12 @@ async fn a_chats_mcp_server_carries_only_the_team_tools_it_can_use() {
         "{compact_names:?}"
     );
     assert!(compact_listing.contains("\"One\""), "{compact_listing}");
+    // A worker that may lead workers of its own keeps its note tool beside
+    // the pair, so a note runs without asking, as a leaf's does.
+    let (names, _) = tools_of(&daemon, &worker, false).await;
+    for wanted in ["agents_query", "agents_act", "agents_report"] {
+        assert!(names.contains(&wanted.to_string()), "{names:?}");
+    }
 
     // Classic 8-tool surface when compact_tools is turned off.
     let set_classic = call(
