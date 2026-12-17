@@ -14,6 +14,12 @@ test('Stop all reads the outcome and names each worker that did not stop on its 
   assert.match(bar, /const outcome = await stopTeam\(chat\.id\)/)
   assert.match(bar, /member\.outcome !== FAILED/)
   assert.match(bar, /onClick=\{stopAll\}/)
+  // The rows are read when the answer lands, not from the render the click
+  // came from: a stop can take many seconds, and a worker that did not stop
+  // has usually moved on from "starting" by then.
+  assert.match(bar, /const latest = useRef\(sessions\)\s+latest\.current = sessions/)
+  assert.match(bar, /const shown = descendantsOf\(latest\.current, chat\.id\)/)
+  assert.match(bar, /next\[member\.id\] = \{ text: member\.reason, status: row\.status, whileLive: true \}/)
 })
 
 test('a row keeps its own outcome in a slot under it, eased open, instead of one shared line', () => {
@@ -21,10 +27,14 @@ test('a row keeps its own outcome in a slot under it, eased open, instead of one
   // under the bar, with no name and no count.
   assert.match(bar, /<MotionFold open=\{Boolean\(note\)\}>/)
   assert.match(bar, /className="cv-team-note"/)
-  assert.match(bar, /act\(session, \(\) => stopChat\(session\.id\)\)/)
+  assert.match(bar, /act\(session, \(\) => stopChat\(session\.id\), \{ whileLive: true \}\)/)
   assert.match(bar, /act\(session, \(\) => interruptChat\(session\.id\)\)/)
-  // A note belongs to the state the row was in: it goes when the row moves on.
+  // A stop's note stays while the worker is still running, and goes when it
+  // is down. Any other note belongs to the state the row was in when the
+  // answer came: it goes when the row moves on.
+  assert.match(bar, /if \(note\?\.whileLive\) return isLive\(session\) \? note\.text : null/)
   assert.match(bar, /note && note\.status === session\.status \? note\.text : null/)
+  assert.match(bar, /status: statusNow\(session\.id\) \?\? session\.status/)
   const css = source('team.css')
   assert.match(css, /\.cv-team-note \{/)
 })
@@ -35,6 +45,10 @@ test('Clean runs on the daemon that runs the lead, never on a copy here', () => 
   assert.match(bar, /const teamApi = typeof chatApi === 'function' \? chatApi\(chat\.id\) : api/)
   assert.match(bar, /await teamApi\.cleanWorkerWorktree\(chat\.id, session\.id, \{ force \}\)/)
   assert.doesNotMatch(bar, /await api\.cleanWorkerWorktree\(/)
+  // Another device's daemon does not take a clean, so Clean is offered only
+  // for a lead this computer runs, rather than as a button that cannot work.
+  assert.match(bar, /const runsHere = !runsElsewhere\(executor, thisDevice \?\? null\)/)
+  assert.match(bar, /canAct &&\s+runsHere &&\s+isWorktree/)
 })
 
 test('a worker waiting for the user opens beside the lead at the decision it waits on', () => {

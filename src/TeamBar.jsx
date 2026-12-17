@@ -7,7 +7,7 @@ import AgentAvatar from './AgentAvatar.jsx'
 import MotionFold from './MotionFold.jsx'
 import { descendantsOf, discardCopy, isAlive, nameOf, stateWord, teamDot, teamSummary } from './team.js'
 import { requestBeside } from './team-placement.js'
-import { FAILED } from './stop-tree.js'
+import { FAILED, isLive, runsElsewhere } from './stop-tree.js'
 import './team.css'
 
 // The daemon's name for a clean it held back over uncommitted work.
@@ -40,14 +40,15 @@ function strayLine(strays) {
 /// workers. A worker is an ordinary chat - clicking its row opens it beside
 /// this one, where the user can steer, stop or take it over.
 export default function TeamBar({ chat, canAct }) {
-  const { api, chatApi, sessions, stopChat, stopTeam, interruptChat } = useConsole()
+  const { api, chatApi, sessions, stopChat, stopTeam, interruptChat, thisDevice } = useConsole()
   const [open, setOpen] = useState(true)
   // A failure no row owns: one the bar's own Stop all met as a whole.
   const [error, setError] = useState(null)
-  // Each row's own outcome: an action on it that failed, or a Stop all that
-  // did not stop it, with the state the row was in then. It shows in the slot
-  // under that row while the row stays in that state, and goes when it moves
-  // on (stopped after all, say).
+  // Each row's own outcome: an action on it that failed, or a stop that did
+  // not stop it. It shows in the slot under that row while it still holds: a
+  // stop's, while the worker is still running; any other, while the row
+  // stays in the state it was in when the answer came (read then, not when
+  // the button was pressed, since a stop can take many seconds).
   const [notes, setNotes] = useState({})
   const [cleaned, setCleaned] = useState(() => new Set())
   // A clean the daemon held back because it would delete work the worker
@@ -57,6 +58,9 @@ export default function TeamBar({ chat, canAct }) {
   // nothing, and hands it back to the button that asked.
   const keepButton = useRef(null)
   const asker = useRef(null)
+  // The list as of the latest render, for answers that land renders later.
+  const latest = useRef(sessions)
+  latest.current = sessions
   useEffect(() => {
     if (discard) keepButton.current?.focus({ preventScroll: true })
   }, [discard])
@@ -65,48 +69,56 @@ export default function TeamBar({ chat, canAct }) {
   // Team actions run on the daemon that runs this chat. A lead on another
   // machine is cleaned there: this computer's copy has no worktree to clean.
   const teamApi = typeof chatApi === 'function' ? chatApi(chat.id) : api
+  // That daemon does not take a clean from another device, so Clean is
+  // offered only for a lead this computer runs.
+  const executor = sessions.find((s) => s.id === chat.id)?.executor ?? chat.executor ?? null
+  const runsHere = !runsElsewhere(executor, thisDevice ?? null)
   const running = members.filter(({ session }) => isAlive(session))
   const roll = teamDot(sessions, chat.id)
   const summary = teamSummary(sessions, chat.id)
 
-  const setNote = (session, text) =>
+  const statusNow = (id) => latest.current?.find((s) => s.id === id)?.status
+  const setNote = (session, text, { whileLive = false } = {}) =>
     setNotes((prev) => {
       const next = { ...prev }
-      if (text) next[session.id] = { text, status: session.status }
+      if (text) next[session.id] = { text, status: statusNow(session.id) ?? session.status, whileLive }
       else delete next[session.id]
       return next
     })
   const noteOf = (session) => {
     const note = notes[session.id]
+    if (note?.whileLive) return isLive(session) ? note.text : null
     return note && note.status === session.status ? note.text : null
   }
 
   // One row's action: its failure is that row's to show.
-  const act = async (session, run) => {
+  const act = async (session, run, { whileLive = false } = {}) => {
     setError(null)
     setDiscard(null)
     setNote(session, null)
     try {
       await run()
     } catch (err) {
-      setNote(session, errorCopy(err))
+      setNote(session, errorCopy(err), { whileLive })
     }
   }
 
   // Everyone under this chat, in one stop on the daemon that runs it. Each
-  // worker that did not stop is named on its own row with why; one the list
-  // has not shown yet is counted on the bar's line.
+  // worker that did not stop is named on its own row with why, for as long
+  // as it is still running; one the list does not show yet is counted on the
+  // bar's line. The rows are the ones on screen when the answer lands.
   const stopAll = async () => {
     setError(null)
     setDiscard(null)
     try {
       const outcome = await stopTeam(chat.id)
+      const shown = descendantsOf(latest.current, chat.id)
       const next = {}
       const strays = []
       for (const member of outcome?.members ?? []) {
         if (member.outcome !== FAILED) continue
-        const row = members.find(({ session }) => session.id === member.id)?.session
-        if (row) next[member.id] = { text: member.reason, status: row.status }
+        const row = shown.find(({ session }) => session.id === member.id)?.session
+        if (row) next[member.id] = { text: member.reason, status: row.status, whileLive: true }
         else if (member.id !== chat.id) strays.push(member)
       }
       setNotes(next)
@@ -172,6 +184,7 @@ export default function TeamBar({ chat, canAct }) {
             const isBusy = ['starting', 'working', 'waiting'].includes(session.status)
             const canClean =
               canAct &&
+              runsHere &&
               isWorktree &&
               !isBusy &&
               !cleaned.has(session.id) &&
@@ -235,7 +248,7 @@ export default function TeamBar({ chat, canAct }) {
                       <button
                         type="button"
                         className="cv-team-btn"
-                        onClick={() => act(session, () => stopChat(session.id))}
+                        onClick={() => act(session, () => stopChat(session.id), { whileLive: true })}
                         title="Stop this worker"
                       >
                         <Stop size={14} weight="fill" />
