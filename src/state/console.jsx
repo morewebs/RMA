@@ -64,6 +64,9 @@ export function ConsoleProvider({ children }) {
   // beside it: both read the same lists and neither guards on recency, so the boot's
   // slower answer could land after the beat's and put a deleted chat back.
   const [bootSettled, setBootSettled] = useState(false)
+  // When the boot's own reads answered, so the beat's first catch-up does not
+  // read every list again straight after them.
+  const bootAnsweredAt = useRef(Number.NEGATIVE_INFINITY)
   // What the shell last said about the daemon, including why it is not
   // running. Null until it answers once.
   const [daemon, setDaemon] = useState(null)
@@ -186,6 +189,7 @@ export function ConsoleProvider({ children }) {
     // A new daemon means a new boot: the beat must wait for it again rather than
     // race it with the previous chain's flag still set.
     setBootSettled(false)
+    bootAnsweredAt.current = Number.NEGATIVE_INFINITY
     resetAnswered()
   }, [resetAnswered])
 
@@ -498,6 +502,7 @@ export function ConsoleProvider({ children }) {
         setAutomationsAnswered(true)
       }
       if (!ready) setConnection({ state: 'connected', error: null })
+      bootAnsweredAt.current = Date.now()
       // The beat can take over now that the initial reads cannot race it.
       setBootSettled(true)
     })()
@@ -524,6 +529,7 @@ export function ConsoleProvider({ children }) {
     if (!api.ready || !bootSettled) return undefined
     const beat = createBeatLoop({
       currentConnection: () => connectionRef.current,
+      answeredAt: bootAnsweredAt.current,
       run: async () => {
         // Chat metadata is time-sensitive. A slow capability or Cloud
         // probe must not hold up a session list that already arrived.

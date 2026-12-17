@@ -44,3 +44,10 @@ test('a beat that read the same chats keeps the list it had', () => {
   const beat = source.slice(source.indexOf('createBeatLoop({'))
   assert.match(beat, /setSessions\(\(current\) => \(samePayload\(current, list\) \? current : list \?\? \[\]\)\)/)
 })
+
+test('the beat knows when the boot last read the lists', () => {
+  // The first stream open catches up; straight after the boot's own reads
+  // that is the same lists again, so the loop is told when they answered.
+  assert.match(source, /bootAnsweredAt\.current = Date\.now\(\)\s*\/\/ The beat can take over/)
+  assert.match(source.slice(source.indexOf('createBeatLoop({')), /answeredAt: bootAnsweredAt\.current/)
+})

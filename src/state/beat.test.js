@@ -5,6 +5,7 @@ import {
   BEAT_STREAM_INTERVAL_MS,
   MISSES_TO_BANNER,
   NOTIFY_GAP_MS,
+  STREAM_PROVEN_MS,
   attachWorkspaceStream,
   classifyBeat,
   createBeatLoop,
@@ -305,7 +306,7 @@ function fakeStreams() {
 }
 
 test('a workspace stream that reopens runs a beat at once, and slows the poll only after it answers', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   let calls = 0
   let daemonUp = true
   let connection = 'connected'
@@ -467,5 +468,170 @@ test('a revision after a quiet spell is read at once', async (t) => {
   t.mock.timers.tick(NOTIFY_GAP_MS)
   await flush()
   assert.equal(calls, 3, 'the trailing beat survives the cadence change')
+  loop.stop()
+})
+
+test('a stream that opens and ends at once, ten times over, backs off and is no busier than the poll', async (t) => {
+  // A proxy that does not hold SSE open, or a daemon shedding subscribers:
+  // every dial answers and then ends. Each open used to start the ladder over
+  // and ask for a beat, so the lists were read every 800 ms.
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  let calls = 0
+  const loop = createBeatLoop({
+    run: async () => {
+      calls += 1
+      return answered()
+    },
+    onBeat: () => {},
+  })
+  loop.start()
+  const { api, dials } = fakeStreams()
+  const detach = attachWorkspaceStream(loop, api)
+  const waits = []
+  for (let i = 0; i < 10; i += 1) {
+    const dial = dials.at(-1)
+    dial.onOpen()
+    await flush()
+    dial.onClose(null)
+    let waited = 0
+    while (dials.at(-1) === dial && waited < 60000) {
+      t.mock.timers.tick(100)
+      waited += 100
+      await flush()
+    }
+    waits.push(waited)
+  }
+  const elapsed = waits.reduce((sum, ms) => sum + ms, 0)
+  assert.ok(waits.every((ms, i) => i === 0 || ms >= waits[i - 1]), `each re-dial waits at least as long as the last: ${waits}`)
+  assert.ok(waits.at(-1) >= 5000, 'and the waits climb to the ladder\'s top')
+  assert.ok(
+    calls <= Math.ceil(elapsed / BEAT_INTERVAL_MS) + waits.length,
+    `${calls} beats in ${elapsed} ms: no more than the normal pace and one catch-up per open`,
+  )
+  detach()
+  loop.stop()
+})
+
+test('a stream that stayed open a while starts the re-dial ladder over', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const loop = createBeatLoop({ run: async () => answered(), onBeat: () => {} })
+  const { api, dials } = fakeStreams()
+  const detach = attachWorkspaceStream(loop, api)
+  // Climb two steps: 800 ms, then 1600 ms.
+  for (const wait of [800, 1600]) {
+    dials.at(-1).onOpen()
+    dials.at(-1).onClose(null)
+    t.mock.timers.tick(wait)
+    await flush()
+  }
+  assert.equal(dials.length, 3)
+  dials.at(-1).onOpen()
+  t.mock.timers.tick(STREAM_PROVEN_MS)
+  await flush()
+  dials.at(-1).onClose(null)
+  t.mock.timers.tick(800)
+  await flush()
+  assert.equal(dials.length, 4, 'a stream that proved itself is dialed again at the first step')
+  detach()
+  loop.stop()
+})
+
+test('a reopen right after a beat answered reads once the gap is up, not at once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  let calls = 0
+  let release = null
+  const loop = createBeatLoop({
+    run: () => {
+      calls += 1
+      return new Promise((resolve) => {
+        release = (results = answered()) => resolve(results)
+      })
+    },
+    onBeat: () => {},
+  })
+  loop.start()
+  loop.kick()
+  release()
+  await flush()
+  assert.equal(calls, 1)
+  loop.catchUp(BEAT_STREAM_INTERVAL_MS)
+  await flush()
+  assert.equal(calls, 1, 'the beat that just answered read nearly all the open would')
+  t.mock.timers.tick(NOTIFY_GAP_MS)
+  await flush()
+  assert.equal(calls, 2, 'and what changed in between is still read')
+  release()
+  await flush()
+
+  // The same while a beat is out: one that answers makes the catch-up wait
+  // out the gap, one that heard nothing lets it run at once.
+  t.mock.timers.tick(NOTIFY_GAP_MS + 1)
+  loop.kick()
+  assert.equal(calls, 3)
+  loop.catchUp(BEAT_STREAM_INTERVAL_MS)
+  release()
+  await flush()
+  assert.equal(calls, 3)
+  t.mock.timers.tick(NOTIFY_GAP_MS)
+  await flush()
+  assert.equal(calls, 4)
+  release()
+  await flush()
+  t.mock.timers.tick(NOTIFY_GAP_MS + 1)
+  loop.kick()
+  assert.equal(calls, 5)
+  loop.catchUp(BEAT_STREAM_INTERVAL_MS)
+  release(silent())
+  await flush()
+  assert.equal(calls, 6, 'a daemon that just came back is read at once')
+  release()
+  await flush()
+  loop.stop()
+})
+
+test('the first open after the console\'s own first reads does not read everything again at once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  let calls = 0
+  const loop = createBeatLoop({
+    run: async () => {
+      calls += 1
+      return answered()
+    },
+    onBeat: () => {},
+    answeredAt: Date.now(),
+  })
+  loop.start()
+  loop.catchUp(BEAT_STREAM_INTERVAL_MS)
+  await flush()
+  assert.equal(calls, 0)
+  t.mock.timers.tick(NOTIFY_GAP_MS)
+  await flush()
+  assert.equal(calls, 1, 'one read once the gap is up covers what changed since')
+  loop.stop()
+})
+
+test('a sooner beat kept for a revision is not pushed back by a cadence change', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  let calls = 0
+  const loop = createBeatLoop({
+    run: async () => {
+      calls += 1
+      return answered()
+    },
+    onBeat: () => {},
+    intervalMs: 700,
+  })
+  loop.start()
+  loop.kick()
+  await flush()
+  assert.equal(calls, 1)
+  // The cadence beat is due at 700 ms; a revision at 600 ms asks for one at
+  // 750 ms, so the cadence beat is kept as the revision's read.
+  t.mock.timers.tick(600)
+  loop.notify()
+  loop.setIntervalMs(BEAT_STREAM_INTERVAL_MS)
+  t.mock.timers.tick(100)
+  await flush()
+  assert.equal(calls, 2, 'the revision is read when it was due, not 15 s later')
   loop.stop()
 })

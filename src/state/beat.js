@@ -39,6 +39,13 @@ export const BEAT_STREAM_INTERVAL_MS = 15000
 // takes everything the burst changed.
 export const NOTIFY_GAP_MS = 750
 
+// How long a reopened workspace stream must stay open before its re-dial
+// ladder starts over. A stream that answers and then ends at once (a proxy
+// that does not hold SSE open, a daemon shutting down or shedding
+// subscribers) otherwise re-dialed at the ladder's first step forever, and
+// every open asked for a beat.
+export const STREAM_PROVEN_MS = 5000
+
 // Consecutive beats with no answer before the connection is called dead.
 // Three beats is about 7.5 s: long enough that one wedged request is not an
 // incident, short enough that the banner is on screen while the user is
@@ -90,7 +97,13 @@ export function nextConnection(connection, { answered, misses }, threshold = MIS
 /// down was never announced, so a beat runs now (after the one in flight, if
 /// there is one), and the loop takes the slower cadence only once a beat has
 /// answered. Slowing down on the open alone kept a daemon that came back
-/// behind its banner for a whole slow interval.
+/// behind its banner for a whole slow interval. A beat that answered within
+/// `notifyGapMs` read nearly everything the open would, so the catch-up then
+/// waits out the gap like a revision does.
+///
+/// `answeredAt` is when the lists were last read before the loop starts (the
+/// console's own first reads), so the first stream open does not read them
+/// all again at once.
 export function createBeatLoop({
   run,
   onBeat,
@@ -98,6 +111,7 @@ export function createBeatLoop({
   intervalMs = BEAT_INTERVAL_MS,
   threshold = MISSES_TO_BANNER,
   notifyGapMs = NOTIFY_GAP_MS,
+  answeredAt: answeredBefore = Number.NEGATIVE_INFINITY,
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (id) => clearTimeout(id),
   now = () => Date.now(),
@@ -114,6 +128,8 @@ export function createBeatLoop({
   let pendingKick = false
   let pendingUrgent = false
   let settledAt = Number.NEGATIVE_INFINITY
+  // When a beat last heard from the daemon.
+  let answeredAt = Number.isFinite(answeredBefore) ? answeredBefore : Number.NEGATIVE_INFINITY
   let currentIntervalMs = intervalMs
   // The cadence a catch-up asked for, taken when a beat next answers.
   let intervalOnAnswer = null
@@ -147,13 +163,16 @@ export function createBeatLoop({
     const health = classifyBeat(results)
     const verdict = nextConnection(currentConnection(), { answered: health.answered, misses }, threshold)
     misses = verdict.misses
+    if (health.answered) answeredAt = settledAt
     if (health.answered && intervalOnAnswer != null) {
       currentIntervalMs = intervalOnAnswer
       intervalOnAnswer = null
     }
     onBeat?.({ ...health, misses, connection: verdict.state })
     if (pendingKick) {
-      const urgent = pendingUrgent
+      // A catch-up waits out the gap too when the beat that just settled
+      // answered; only one that heard nothing makes it run at once.
+      const urgent = pendingUrgent && !health.answered
       pendingKick = false
       pendingUrgent = false
       if (urgent) beat()
@@ -179,11 +198,15 @@ export function createBeatLoop({
   }
 
   // A beat once the gap is up: it takes the pending timer's place when it is
-  // sooner, and leaves a sooner one alone.
+  // sooner, and leaves a sooner one alone. A timer kept that way is now the
+  // beat the caller asked for, so a cadence change must not push it back.
   function trail(ms) {
     if (stopped) return
     if (timer != null) {
-      if (timerDue <= now() + ms) return
+      if (timerDue <= now() + ms) {
+        timerTrails = true
+        return
+      }
       clearTimer(timer)
       timer = null
     }
@@ -235,14 +258,16 @@ export function createBeatLoop({
     catchUp(nextMs) {
       if (stopped) return
       intervalOnAnswer = typeof nextMs === 'number' && nextMs > 0 ? nextMs : null
-      // A catch-up does not wait out the gap: the beat it runs is the first
-      // news since the stream was down.
+      // The beat it runs is the first news since the stream was down, so it
+      // does not wait out the gap, unless a beat answered within it.
       if (inFlight) {
         pendingKick = true
         pendingUrgent = true
         return
       }
-      runNow()
+      const wait = answeredAt + notifyGapMs - now()
+      if (wait > 0) trail(wait)
+      else runNow()
     },
     stop() {
       stopped = true
@@ -258,9 +283,10 @@ export function createBeatLoop({
 /// The daemon's workspace revision stream (`GET /stream`), wired to a beat
 /// loop: each revision asks for a beat, an open catches up at once, and the
 /// loop polls slowly while the stream is live and at the normal pace while it
-/// is down. A close re-dials on the same ladder a chat stream uses; an older
-/// daemon without the route (404 or 405) is left at the normal pace without
-/// retry spam. Returns the function that detaches it.
+/// is down. A close re-dials on the same ladder a chat stream uses, and the
+/// ladder starts over only once a stream has stayed open STREAM_PROVEN_MS; an
+/// older daemon without the route (404 or 405) is left at the normal pace
+/// without retry spam. Returns the function that detaches it.
 export function attachWorkspaceStream(
   loop,
   api,
@@ -272,13 +298,25 @@ export function attachWorkspaceStream(
   let stopStream = null
   let retryTimer = null
   let retryDelay = 0
+  let provenTimer = null
   let disposed = false
+  const unprove = () => {
+    if (provenTimer != null) clearTimer(provenTimer)
+    provenTimer = null
+  }
   const open = () => {
     if (disposed || typeof api?.workspaceStream !== 'function') return
     stopStream = api.workspaceStream({
       onOpen: () => {
         if (disposed) return
-        retryDelay = 0
+        // An answer alone does not prove the stream: one that ends at once
+        // keeps climbing the ladder, so its re-dials (and the beat each open
+        // asks for) space out instead of coming every 800 ms.
+        unprove()
+        provenTimer = setTimer(() => {
+          provenTimer = null
+          retryDelay = 0
+        }, STREAM_PROVEN_MS)
         // An open is a moment to catch up, not a reason to poll less: the
         // stream swallows its handshake revision, so nothing else would
         // announce what changed while it was down.
@@ -290,6 +328,7 @@ export function attachWorkspaceStream(
       },
       onClose: (err) => {
         stopStream = null
+        unprove()
         if (disposed) return
         loop.setIntervalMs(BEAT_INTERVAL_MS)
         if (err?.status === 404 || err?.status === 405) return
@@ -306,6 +345,7 @@ export function attachWorkspaceStream(
     disposed = true
     if (retryTimer != null) clearTimer(retryTimer)
     retryTimer = null
+    unprove()
     stopStream?.()
     stopStream = null
   }
