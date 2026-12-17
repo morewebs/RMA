@@ -487,6 +487,32 @@ html[data-reduce-motion] .kb-sheet {
   color: var(--text-3);
   line-height: 1.45;
 }
+
+/* A chat a stop could not end: its name, then why, wrapping to the line
+   under it when the reason is long. The name keeps the quiet colour of the
+   names above it; only the reason is red. */
+.kb-stop-failure {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.kb-stop-failure-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-stop-reason {
+  min-width: 0;
+  color: #f87171;
+  overflow-wrap: anywhere;
+}
 /* The one line after a copy: said inside the palette, where the row that did
    it still is. A sentence, not a toast, and it sits above the list so it
    never covers a row the person might choose next. */

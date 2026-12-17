@@ -13,7 +13,8 @@ import { finishSignInHandoff } from '../cloud-sign-in.js'
 import { relayAppSignIn } from '../app-signin.js'
 import { loadArchived, saveArchived, withArchived } from '../archive.js'
 import { webFetch } from '../web/transport.js'
-import { descendantsOf, isAlive } from '../team.js'
+import { descendantsOf } from '../team.js'
+import { chatClient, stopTree as stopTreeOn } from '../stop-tree.js'
 import { firstMessageDelivery } from '../first-message.js'
 
 export const ConsoleContext = createContext(null)
@@ -1246,24 +1247,30 @@ export function ConsoleProvider({ children }) {
     [api],
   )
 
-  // Stop everyone under a chat that is still running; the chat stays up.
-  // The daemon that runs the chat does it in one go. A chat running on
-  // another device is stopped worker by worker, since the daemon reaches
-  // that device through each chat's own stop.
-  const stopTeam = useCallback(
-    async (chatId) => {
-      const lead = sessions.find((s) => s.id === chatId)
-      const here = cloud?.device?.id ?? null
-      if (!lead?.executor || lead.executor === here) {
-        await api.stopTeam(chatId)
-        return
-      }
-      for (const { session } of descendantsOf(sessions, chatId)) {
-        if (isAlive(session)) await api.stop(session.id)
-      }
+  // The client for the daemon that runs a chat: this one for a chat it
+  // runs (or a private one), the chat's own device otherwise. A team route
+  // is not passed on by this daemon the way a chat's own stop is, so team
+  // actions (a team stop, a worktree clean) are aimed there directly.
+  const chatApi = useCallback(
+    (chatId) => {
+      const executor = sessionsRef.current.find((s) => s.id === chatId)?.executor ?? chatsRef.current[chatId]?.executor ?? null
+      return chatClient({ api, apiFor: (id) => api.device(id), thisDevice: cloud?.device?.id ?? null }, executor)
     },
-    [api, sessions, cloud],
+    [api, cloud],
   )
+
+  // Stop a chat's team, on the daemon that runs it: everything under the
+  // chat, and the chat itself with `includeSelf`. Every console stop of a
+  // team comes here (stop-tree.js); it resolves each member's outcome and
+  // never throws.
+  const stopTree = useCallback(
+    (chatId, { includeSelf = false } = {}) =>
+      stopTreeOn(chatApi(chatId), { chatId, sessions: sessionsRef.current, includeSelf }),
+    [chatApi],
+  )
+
+  // The team bar's Stop all: everyone under a chat; the chat stays up.
+  const stopTeam = useCallback((chatId) => stopTree(chatId), [stopTree])
 
   // Archiving is console-side: the chat leaves the sidebar, its transcript
   // and its other devices are untouched. The answer is whether the set reached storage,
@@ -1805,6 +1812,8 @@ export function ConsoleProvider({ children }) {
       answerDecision,
       stopChat,
       stopTeam,
+      stopTree,
+      chatApi,
       teamAsk,
       answerTeamAsk,
       interruptChat,
@@ -1909,6 +1918,8 @@ export function ConsoleProvider({ children }) {
       answerDecision,
       stopChat,
       stopTeam,
+      stopTree,
+      chatApi,
       teamAsk,
       answerTeamAsk,
       interruptChat,

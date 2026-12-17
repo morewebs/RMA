@@ -7,9 +7,12 @@
 // harness's chats.
 //
 // It does not re-implement the stop rules. `stopTargets` already answers
-// "which of these sessions can this daemon stop, and which are on another
+// "which of these sessions can this console stop, and which are on another
 // computer", for whatever list it is given, so each harness is that call over
-// that harness's own sessions. The question, the names under it and the
+// that harness's own sessions. Teams are read within the harness: an idle
+// lead goes with its running workers of the same app, and a worker under
+// another app's lead is a root of its own here, so the other app's work is
+// left alone. The question, the names under it and the
 // skipped-chats aside are the stop-all ones; only the sentences that name a
 // harness are new here.
 //
@@ -30,6 +33,9 @@ export const HARNESS_PICK_LINE = 'Only chats running on this computer can stop; 
 /** Said on the page when the work it was opened for has ended already. */
 export const HARNESS_EMPTY_LINE = 'Nothing is running on this computer any more.'
 
+/** The same, on a console that runs no chats of its own (the web, a phone). */
+export const HARNESS_EMPTY_LINE_EVERYWHERE = 'Nothing is running any more.'
+
 /** "2 chats" and "1 chat", the noun every sentence here carries. */
 function chats(n) {
   return n === 1 ? '1 chat' : `${n} chats`
@@ -41,8 +47,9 @@ function chats(n) {
  * The order is the count, because the harness spending the most is the one a
  * stop is usually about; ties fall to the console's own name for the harness,
  * so two polls of the same set never reshuffle the page under a cursor.
+ * `scope` is stopTargets' own (`thisDevice`, `everywhere`, `reachable`).
  */
-export function harnessStops(sessions, { thisDevice = null } = {}) {
+export function harnessStops(sessions, scope = {}) {
   const byHarness = new Map()
   for (const session of Array.isArray(sessions) ? sessions : []) {
     const id = session?.harness
@@ -53,8 +60,8 @@ export function harnessStops(sessions, { thisDevice = null } = {}) {
   }
   const rows = []
   for (const [id, list] of byHarness) {
-    const targets = stopTargets(list, { thisDevice })
-    // Nothing this daemon can stop: not offered, whatever runs elsewhere.
+    const targets = stopTargets(list, scope)
+    // Nothing this console can stop: not offered, whatever runs elsewhere.
     if (targets.stoppable.length === 0) continue
     rows.push({
       id,
@@ -92,8 +99,8 @@ export function harnessStopping(name, count) {
  * sentence only counts ("Stopped 2."), so this replaces that sentence with
  * the one that says whose work stopped.
  */
-export function harnessSummary({ name, stopped = 0, elsewhere = 0, gone = 0, failed = 0 } = {}) {
-  const rest = stopSummary({ stopped, elsewhere, gone, failed }).replace(/^[^.]*\.\s*/, '')
+export function harnessSummary({ name, stopped = 0, elsewhere = 0, unreachable = 0, gone = 0, failed = 0 } = {}) {
+  const rest = stopSummary({ stopped, elsewhere, unreachable, gone, failed }).replace(/^[^.]*\.\s*/, '')
   const head = stopped > 0 ? `Stopped ${chats(stopped)} in ${name}.` : `Nothing was stopped in ${name}.`
   return rest ? `${head} ${rest}` : head
 }

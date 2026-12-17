@@ -1335,6 +1335,7 @@ function Shell({
                 openInFocus(id)
               }}
               workspaceActions={!paired}
+              stopsEverywhere
               onOpenProject={openProject}
               onOpenMachine={
                 paired

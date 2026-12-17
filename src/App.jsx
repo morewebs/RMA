@@ -1780,6 +1780,7 @@ function Shell() {
       workspaceActions
       includeChats
       cloudChatsOnly={isMobile}
+      stopsEverywhere={isMobile}
       onOpenMachine={(id) => {
         setOpenDevice({ id, nonce: Date.now() })
         goView('machines')

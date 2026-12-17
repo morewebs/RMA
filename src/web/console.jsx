@@ -16,7 +16,8 @@ import {
   titleFrom,
 } from '../state/reducer.js'
 import { loadArchived, saveArchived, withArchived } from '../archive.js'
-import { descendantsOf, isAlive } from '../team.js'
+import { descendantsOf } from '../team.js'
+import { chatClient, stopTree as stopTreeOn } from '../stop-tree.js'
 import { errorCopy } from '../error-copy.js'
 import { createChatPageCache } from './chat-page-cache.js'
 import { advanceCursor, mergeSyncedSummaries, syncedSession } from './sync-view.js'
@@ -778,20 +779,30 @@ export function WebConsoleProvider({
     catchUpChat(id)
   }, [catchUpChat, chatAction])
 
-  const stopTeam = useCallback(
-    async (chatId) => {
-      try {
-        await chatAction(chatId, (client) => client.stopTeam(chatId))
-        return
-      } catch {
-        /* fallback for older daemons: stop each running worker */
-      }
-      for (const { session } of descendantsOf(sessionsRef.current, chatId)) {
-        if (isAlive(session)) await stopChat(session.id)
-      }
+  // The client for the machine that runs a chat: the chat's own executor,
+  // or the selected machine for a chat it lists as its own.
+  const chatApi = useCallback(
+    (chatId) => {
+      const executor = chatsRef.current[chatId]?.executor ?? sessionsRef.current.find((s) => s.id === chatId)?.executor ?? null
+      return chatClient({ api, apiFor, thisDevice: thisDeviceRef.current }, executor)
     },
-    [chatAction, stopChat],
+    [api, apiFor],
   )
+
+  // Stop a chat's team on the machine that runs it: everything under the
+  // chat, and the chat itself with `includeSelf` (stop-tree.js). Resolves
+  // each member's outcome and never throws.
+  const stopTree = useCallback(
+    async (chatId, { includeSelf = false } = {}) => {
+      const outcome = await stopTreeOn(chatApi(chatId), { chatId, sessions: sessionsRef.current, includeSelf })
+      catchUpChat(chatId)
+      return outcome
+    },
+    [chatApi, catchUpChat],
+  )
+
+  // The team bar's Stop all: everyone under a chat; the chat stays up.
+  const stopTeam = useCallback((chatId) => stopTree(chatId), [stopTree])
 
   const firstNameFor = useCallback(
     async (chatId) => {
@@ -1350,6 +1361,8 @@ export function WebConsoleProvider({
       answerDecision,
       stopChat,
       stopTeam,
+      stopTree,
+      chatApi,
       teamAsk,
       answerTeamAsk,
       interruptChat,
@@ -1459,6 +1472,8 @@ export function WebConsoleProvider({
       answerDecision,
       stopChat,
       stopTeam,
+      stopTree,
+      chatApi,
       teamAsk,
       answerTeamAsk,
       interruptChat,
