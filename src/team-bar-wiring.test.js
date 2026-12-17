@@ -33,6 +33,11 @@ test('a row keeps its own outcome in a slot under it, eased open, instead of one
   // is down. Any other note belongs to the state the row was in when the
   // answer came: it goes when the row moves on.
   assert.match(bar, /if \(note\?\.whileLive\) return isLive\(session\) \? note\.text : null/)
+  // And it is cleared once the worker is down, so a worker resumed later
+  // does not show the old reason again.
+  assert.match(bar, /if \(!note\.whileLive \|\| isLive\(\(sessions \?\? \[\]\)\.find\(\(s\) => s\.id === id\)\)\) continue/)
+  // Every hook comes before the bar's early return.
+  assert.ok(bar.indexOf('}, [sessions, notes])') < bar.indexOf('if (members.length === 0) return null'))
   assert.match(bar, /note && note\.status === session\.status \? note\.text : null/)
   assert.match(bar, /status: statusNow\(session\.id\) \?\? session\.status/)
   const css = source('team.css')

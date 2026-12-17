@@ -125,7 +125,7 @@ test("another app's workers under an app's chats go with them, and are named apa
   }))
   assert.equal(counts.stopped, 1)
   assert.equal(counts.others, 1)
-  assert.equal(harnessSummary({ name: 'Claude Code', ...counts }), 'Stopped 1 chat in Claude Code. One more worker under it stopped too.')
+  assert.equal(harnessSummary({ name: 'Claude Code', ...counts }), 'Stopped 1 chat in Claude Code. One more worker stopped too.')
 })
 
 test("an app's chat under another app's worker in its own team is stopped once, with the team", () => {
@@ -148,8 +148,8 @@ test('the aside names the other apps, and says nothing when there are none', () 
     harnessOthersAside([codex('a'), session({ id: 'g', harness: 'grok' })], 1),
     'Two workers of other apps under it will stop too.',
   )
-  assert.equal(harnessSummary({ name: 'Claude Code', stopped: 2, others: 3 }), 'Stopped 2 chats in Claude Code. Three more workers under them stopped too.')
-  assert.equal(harnessSummary({ name: 'Claude Code', stopped: 0, others: 1, gone: 1 }), 'Nothing was stopped in Claude Code. One worker under them stopped. One was already gone.')
+  assert.equal(harnessSummary({ name: 'Claude Code', stopped: 2, others: 3 }), 'Stopped 2 chats in Claude Code. Three more workers stopped too.')
+  assert.equal(harnessSummary({ name: 'Claude Code', stopped: 0, others: 1, gone: 1 }), 'Nothing was stopped in Claude Code. One worker stopped. One was already gone.')
 })
 
 test('a console that runs no chats offers every app whose chats it can reach', () => {

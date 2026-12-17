@@ -115,13 +115,13 @@ export function harnessOthersAside(others, count) {
 }
 
 // The outcome's sentence for the chats outside the app that stopped with
-// its chats: workers under them, of another app or started meanwhile.
+// its chats: workers under them, of another app or started meanwhile. The
+// question before the press said where they are, so this only counts.
 function othersLine(others, stopped) {
   if (!others) return ''
-  const under = stopped === 1 ? 'it' : 'them'
   const workers = others === 1 ? 'worker' : 'workers'
-  if (stopped === 0) return `${word(others)} ${workers} under ${under} stopped.`
-  return `${word(others)} more ${workers} under ${under} stopped too.`
+  if (stopped === 0) return `${word(others)} ${workers} stopped.`
+  return `${word(others)} more ${workers} stopped too.`
 }
 
 /** Said while the stops are still landing; the outcome follows. */

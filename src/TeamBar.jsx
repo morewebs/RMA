@@ -64,6 +64,19 @@ export default function TeamBar({ chat, canAct }) {
   useEffect(() => {
     if (discard) keepButton.current?.focus({ preventScroll: true })
   }, [discard])
+  // A stop's note goes for good once its worker is down, so a worker that
+  // is resumed later does not show the old reason again.
+  useEffect(() => {
+    setNotes((prev) => {
+      let next = null
+      for (const [id, note] of Object.entries(prev)) {
+        if (!note.whileLive || isLive((sessions ?? []).find((s) => s.id === id))) continue
+        next = next ?? { ...prev }
+        delete next[id]
+      }
+      return next ?? prev
+    })
+  }, [sessions, notes])
   const members = descendantsOf(sessions, chat.id)
   if (members.length === 0) return null
   // Team actions run on the daemon that runs this chat. A lead on another
