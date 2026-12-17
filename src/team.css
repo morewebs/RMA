@@ -208,6 +208,33 @@
   font-size: 12.5px;
 }
 
+/* A worker waiting for the user: its state is a button to what it waits
+   on, drawn like the state it replaces so the row does not change shape. */
+.cv-team-state--ask {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  transition: color 0.12s;
+}
+
+.cv-team-state--ask:hover {
+  color: var(--text-1);
+  text-decoration: underline;
+  text-decoration-color: var(--text-3);
+  text-underline-offset: 3px;
+}
+
+/* A row's own outcome (an action on it that failed, a stop that did not
+   reach it), under the row's name, in a fold that eases open. */
+.cv-team-note {
+  margin: 0 6px 4px 37px;
+  color: #f87171;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 /* A clean held back over work the worker never committed: the question and
    its two answers sit in the slot under the rows, so no row moves. The slot
    is a fold, so the thread below is eased down as it opens. */
@@ -406,6 +433,7 @@
   .cv-team-head,
   .cv-team-btn,
   .cv-team-row,
+  .cv-team-state--ask,
   .cv-origin {
     transition: none;
   }
@@ -424,6 +452,7 @@ html[data-reduce-motion] .chat-fold-caret,
 html[data-reduce-motion] .cv-team-head,
 html[data-reduce-motion] .cv-team-btn,
 html[data-reduce-motion] .cv-team-row,
+html[data-reduce-motion] .cv-team-state--ask,
 html[data-reduce-motion] .cv-origin {
   transition: none;
 }

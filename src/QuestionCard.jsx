@@ -157,7 +157,7 @@ export default function QuestionCard({ item, model, onAnswer, busy, reachable })
     if (!item.pending) questionDrafts.clear(item.id)
   }, [item.id, item.pending])
   return (
-    <section data-live-question={item.pending ? item.id : undefined} className="cv-node cv-question" tabIndex={-1}>
+    <section data-live-question={item.pending ? item.id : undefined} data-search-message={item.id} className="cv-node cv-question" tabIndex={-1}>
       {item.pending
         ? <QuestionForm item={item} model={model} onAnswer={onAnswer} busy={busy} reachable={reachable} />
         : <QuestionHistory item={item} model={model} />}

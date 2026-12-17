@@ -606,10 +606,11 @@ function Shell({
   }
 
   const besideRequest = useRef(null)
-  besideRequest.current = ({ from, chat: targetChat }) => {
+  besideRequest.current = ({ from, chat: targetChat, decision }) => {
     const session = (sessions ?? []).find((s) => s.id === targetChat)
     if (!session) return
     ensureChat(session)
+    if (decision) setSearchMessage({ chat: targetChat, message: decision })
     const holder = leaves(layout.root).find((l) => (l.view ?? view) === targetChat)
     if (holder) {
       setLayout((l) => focusLeaf(l, holder.id))
