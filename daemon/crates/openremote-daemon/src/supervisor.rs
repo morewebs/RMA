@@ -2379,6 +2379,43 @@ impl Supervisor {
         self.start_new_chat(new).await
     }
 
+    /// `record_new_chat` for a chat that starts out somewhere, as
+    /// `create_session_in` makes one: a team's worker is recorded while its
+    /// team's other starts wait, and started once they need not.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_chat_in(
+        self: &Arc<Self>,
+        harness: &str,
+        workspace: Option<std::path::PathBuf>,
+        model: Option<String>,
+        effort: Option<String>,
+        permission_mode: Option<String>,
+        fast: bool,
+        executor: Option<openremote_core::DeviceId>,
+        endpoint_id: Option<String>,
+        app_account_id: Option<String>,
+        parent: Option<ParentLink>,
+        title: Option<String>,
+        bot_id: Option<String>,
+    ) -> Result<NewChat, SupervisorError> {
+        self.record_new_chat(
+            harness,
+            workspace,
+            model,
+            effort,
+            permission_mode,
+            fast,
+            executor,
+            endpoint_id,
+            app_account_id,
+            parent,
+            title,
+            bot_id,
+            Vec::new(),
+            None,
+        )
+    }
+
     /// Record a new chat as `starting`: from here it is in every list, and
     /// a stop of it is kept for its start (see `ask_start_to_stop`). The
     /// caller goes on with `start_new_chat` whatever happens.

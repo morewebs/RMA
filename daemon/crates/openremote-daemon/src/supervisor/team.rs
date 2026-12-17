@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
@@ -380,6 +380,9 @@ pub(super) struct Team {
     /// worker still starting under one of them, too new for that stop to
     /// see, stops itself once it exists.
     tree_stops: StdMutex<HashMap<SessionId, u64>>,
+    /// Worker starts by the chat that asked and the key it asked by, under
+    /// way or ended within `RETRY_WINDOW`: asking again finds them.
+    starts: StdMutex<HashMap<(SessionId, String), Arc<Start>>>,
 }
 
 /// A team's turn to start a worker: its other starts wait until it ends.
@@ -424,6 +427,129 @@ impl Drop for SpawnTurn<'_> {
     }
 }
 
+/// How long a start's caller waits for its end before it is answered with
+/// what the start has come to: well inside the minute an App gives one tool
+/// call, so the App hears back instead of giving up and asking again.
+const SPAWN_ANSWER: Duration = Duration::from_secs(40);
+/// How long an ended start is still found by asking for it again: an App
+/// that gave up on a start asks again within its own timeout.
+const RETRY_WINDOW: Duration = Duration::from_secs(60);
+/// How long an ended start gives a caller still listening to take its end.
+const HEARD_WITHIN: Duration = Duration::from_secs(2);
+
+const STILL_STARTING: &str = "Its App is still starting; it gets its brief once it is up. If it cannot start or take its brief, you get a report.";
+const STILL_QUEUED: &str = "This start is still waiting for its team's other starts or preparing its worktree, so its worker has no id yet. It goes on without you: ask for the same start again (the same start_id, or the same arguments) to get its worker rather than a second one.";
+
+/// One worker start, from its request to its end, for the caller that
+/// asked and for any that ask again for the same start.
+struct Start {
+    progress: tokio::sync::watch::Sender<Progress>,
+    /// Whether a caller took the start's end.
+    heard: AtomicBool,
+    /// What the lead hears of a failed end that no caller took.
+    report: StdMutex<Option<Pending>>,
+    /// When the start ended.
+    ended: StdMutex<Option<Instant>>,
+}
+
+/// What a start has come to.
+#[derive(Clone, Debug)]
+enum Progress {
+    /// Waiting for its team's turn, checking, or preparing the folder.
+    Pending,
+    /// The worker is recorded and its App is starting: the answer so far.
+    Created(Value),
+    /// The start ended, with the worker it made if it made one.
+    Done(Option<SessionId>, Result<String, String>),
+}
+
+impl Start {
+    fn new() -> Self {
+        Self {
+            progress: tokio::sync::watch::Sender::new(Progress::Pending),
+            heard: AtomicBool::new(false),
+            report: StdMutex::new(None),
+            ended: StdMutex::new(None),
+        }
+    }
+
+    /// Still worth finding: under way, or ended within `RETRY_WINDOW`.
+    fn lasts(&self) -> bool {
+        lock_recovering(&self.ended).is_none_or(|at| at.elapsed() < RETRY_WINDOW)
+    }
+
+    fn created(&self, answer: Value) {
+        self.progress.send_replace(Progress::Created(answer));
+    }
+
+    fn report_failure(&self, report: Pending) {
+        *lock_recovering(&self.report) = Some(report);
+    }
+
+    /// The start's end, and whether a caller took it: one still waiting
+    /// is given a moment to.
+    async fn end(&self, worker: Option<SessionId>, result: Result<String, String>) -> bool {
+        self.progress.send_replace(Progress::Done(worker, result));
+        *lock_recovering(&self.ended) = Some(Instant::now());
+        let deadline = Instant::now() + HEARD_WITHIN;
+        while !self.heard.load(AtomicOrdering::SeqCst)
+            && self.progress.receiver_count() > 0
+            && Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        self.heard.load(AtomicOrdering::SeqCst)
+    }
+
+    /// What the start has come to within `limit`: its end, or else the
+    /// worker it has recorded so far, or else that it is still under way.
+    async fn answer_within(&self, limit: Duration) -> Progress {
+        let mut seen = self.progress.subscribe();
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            let now = seen.borrow_and_update().clone();
+            if matches!(now, Progress::Done(..)) {
+                self.heard.store(true, AtomicOrdering::SeqCst);
+                return now;
+            }
+            match tokio::time::timeout_at(deadline, seen.changed()).await {
+                Ok(Ok(())) => {}
+                // Out of time (the sender lives as long as this start).
+                _ => return now,
+            }
+        }
+    }
+}
+
+/// How a start's part under its team's turn ended.
+enum Begun {
+    /// An earlier start with this start_id made the worker: its answer.
+    Replayed(SessionId, String),
+    /// The worker is recorded; its App is still to start.
+    Recorded(Box<Recorded>),
+}
+
+/// A worker its start has recorded, and what the rest of the start needs.
+struct Recorded {
+    new: super::NewChat,
+    lead: Session,
+    settings: TeamSettings,
+    depth: u32,
+    harness: Harness,
+    title: String,
+    workspace_mode: &'static str,
+    worker_workspace: Option<PathBuf>,
+    created_wt: Option<WorktreeCreated>,
+    data_dir: PathBuf,
+}
+
+/// Remove the worktree a start made for a worker that did not come to be.
+async fn drop_worktree(data_dir: &Path, created: Option<&WorktreeCreated>) {
+    if let Some(wt) = created {
+        let _ = remove_worker_worktree(data_dir, &wt.repo, &wt.path, 1).await;
+    }
+}
+
 impl Team {
     pub(super) fn open(dir: &Path) -> Self {
         let file = dir.join("agents.json");
@@ -439,6 +565,7 @@ impl Team {
             spawn_gates: StdMutex::new(HashMap::new()),
             stop_seq: AtomicU64::new(0),
             tree_stops: StdMutex::new(HashMap::new()),
+            starts: StdMutex::new(HashMap::new()),
         }
     }
 }
@@ -809,7 +936,17 @@ impl Supervisor {
         ))
     }
 
-    /// `agents_spawn`: start a worker. Returns at once with its id.
+    /// `agents_spawn`: start a worker. Answers once the worker has its
+    /// brief, or after `SPAWN_ANSWER` with the id of a worker whose App is
+    /// still starting (it gets its brief once it is up, and a start that
+    /// fails from there reaches the lead as a report).
+    ///
+    /// The start runs on a task of its own: a caller that gives up on it
+    /// (an App's timeout, its MCP server stopped with it, a terminal's
+    /// patience) cannot cut it in half. Asking again for the same start,
+    /// by its start_id or without one by the same arguments in the same
+    /// turn of the lead, finds it under way or done rather than starting a
+    /// second worker.
     pub async fn team_spawn(
         self: &Arc<Self>,
         caller: &SessionId,
@@ -817,20 +954,323 @@ impl Supervisor {
     ) -> Result<String, String> {
         // A stop of the caller's branch from here on reaches this start.
         let began = self.team.stop_seq.load(AtomicOrdering::SeqCst);
-        let settings = self.team_settings();
-        if !settings.tools {
-            return Err("Team tools are turned off in Settings > Agents.".into());
+        let start_id = normalize_start_id(request.start_id.as_deref())?;
+        let key = match &start_id {
+            Some(id) => format!("id:{id}"),
+            None => self.implicit_start_key(caller, &request),
+        };
+        let (start, joined) = self.find_or_begin_start(caller, &key);
+        if !joined {
+            let this = Arc::clone(self);
+            let caller = *caller;
+            let running = Arc::clone(&start);
+            tokio::spawn(async move {
+                let (worker, result) = this
+                    .run_start(&caller, request, start_id, began, &running)
+                    .await;
+                this.end_start(&caller, &key, &running, worker, result)
+                    .await;
+            });
         }
+        match start.answer_within(SPAWN_ANSWER).await {
+            // Asked again: the worker as it is now.
+            Progress::Done(Some(worker), Ok(answer)) if joined => Ok(self
+                .session(&worker)
+                .map(|existing| self.replay_answer(&existing))
+                .unwrap_or(answer)),
+            Progress::Done(_, result) => result,
+            Progress::Created(answer) => Ok(answer.to_string()),
+            Progress::Pending => Ok(json!({"status": "queued", "note": STILL_QUEUED}).to_string()),
+        }
+    }
+
+    /// The key a start is found by when it was given no start_id: the same
+    /// arguments from the same chat in the same turn are the same start.
+    fn implicit_start_key(&self, caller: &SessionId, request: &SpawnRequest) -> String {
+        let turn = self.session(caller).map(|s| s.next_turn).unwrap_or(0);
+        let fields = json!([
+            turn,
+            request.harness.trim(),
+            request.brief.trim(),
+            request.title,
+            request.model,
+            request.effort,
+            request.permission,
+            request.workspace,
+            request.branch,
+            request.base_branch,
+            request.machine,
+        ]);
+        format!(
+            "auto:{}",
+            crate::receipts::hash_payload(fields.to_string().as_bytes())
+        )
+    }
+
+    /// The start a caller asks for again, under way or done within
+    /// `RETRY_WINDOW`; or a new one, which the caller then runs.
+    fn find_or_begin_start(&self, caller: &SessionId, key: &str) -> (Arc<Start>, bool) {
+        let mut starts = lock_recovering(&self.team.starts);
+        starts.retain(|_, start| start.lasts());
+        let key = (*caller, key.to_string());
+        if let Some(start) = starts.get(&key) {
+            return (Arc::clone(start), true);
+        }
+        let start = Arc::new(Start::new());
+        starts.insert(key, Arc::clone(&start));
+        (start, false)
+    }
+
+    /// A start has ended. One that failed is forgotten, so asking again
+    /// tries again. A failure after its worker was recorded that no caller
+    /// heard of (it gave up, or was answered while the App still started)
+    /// reaches the lead as a report.
+    async fn end_start(
+        &self,
+        caller: &SessionId,
+        key: &str,
+        start: &Arc<Start>,
+        worker: Option<SessionId>,
+        result: Result<String, String>,
+    ) {
+        if result.is_err() {
+            let mut starts = lock_recovering(&self.team.starts);
+            let key = (*caller, key.to_string());
+            if starts.get(&key).is_some_and(|s| Arc::ptr_eq(s, start)) {
+                starts.remove(&key);
+            }
+        }
+        let heard = start.end(worker, result).await;
+        let report = lock_recovering(&start.report).take();
+        if let (false, Some(report)) = (heard, report) {
+            self.deliver(caller, report).await;
+        }
+    }
+
+    /// The answer for a start asked for again whose worker already exists.
+    fn replay_answer(&self, existing: &Session) -> String {
+        let mode = existing
+            .parent
+            .as_ref()
+            .and_then(|p| p.workspace_mode.as_deref())
+            .unwrap_or("inherit");
+        let mut answer = json!({
+            "agent": existing.id.to_string(),
+            "title": name_of(existing),
+            "harness": existing.harness,
+            "workspace_mode": mode,
+            "replayed": true,
+            "status": state_word(existing.status),
+        });
+        // A retry must not read as a fresh start when the worker it
+        // already started has stopped, failed, or never got its brief.
+        let briefed = existing.next_turn > 0
+            || existing.status == SessionStatus::Starting
+            || self.is_starting(&existing.id);
+        if !briefed {
+            answer["note"] = json!(format!(
+                "This start already started \"{}\", which is {}, but its brief never reached it, so it has no task. Send it one with agents_message (resume it first if it is stopped), or use a new start_id to start another worker.",
+                name_of(existing),
+                state_word(existing.status)
+            ));
+        } else if !existing.status.is_alive() {
+            answer["note"] = json!(format!(
+                "This start already started \"{}\", which is {}. Resume it, or use a new start_id to start another worker.",
+                name_of(existing),
+                state_word(existing.status)
+            ));
+        }
+        if let Some(ws) = existing.workspace.as_ref() {
+            answer["workspace"] = json!(ws.to_string_lossy());
+        }
+        if let Some(branch) = existing
+            .parent
+            .as_ref()
+            .and_then(|p| p.worktree_branch.as_deref())
+        {
+            answer["branch"] = json!(branch);
+        }
+        answer.to_string()
+    }
+
+    /// A start, on its own task: the checks, the worktree and the worker's
+    /// record while it is its team's turn, then its App's start and its
+    /// brief. Returns the worker it made, if any, and the start's answer.
+    async fn run_start(
+        self: &Arc<Self>,
+        caller: &SessionId,
+        request: SpawnRequest,
+        start_id: Option<String>,
+        began: u64,
+        start: &Start,
+    ) -> (Option<SessionId>, Result<String, String>) {
+        let begun = match self.begin_start(caller, &request, start_id, began).await {
+            Ok(Begun::Replayed(worker, answer)) => return (Some(worker), Ok(answer)),
+            Ok(Begun::Recorded(begun)) => *begun,
+            Err(refused) => return (None, Err(refused)),
+        };
+        let Recorded {
+            new,
+            lead,
+            settings,
+            depth,
+            harness,
+            title,
+            workspace_mode,
+            worker_workspace,
+            created_wt,
+            data_dir,
+        } = begun;
+        let worker_id = new.id;
+        let mut answer = json!({
+            "agent": worker_id.to_string(),
+            "title": title,
+            "harness": harness.id,
+            "workspace_mode": workspace_mode,
+        });
+        if let Some(ws) = worker_workspace.as_ref() {
+            answer["workspace"] = json!(ws.to_string_lossy());
+        }
+        let mut notes = Vec::new();
+        if let Some(wt) = created_wt.as_ref() {
+            answer["branch"] = json!(wt.branch);
+            notes.extend(wt.notes.iter().cloned());
+        }
+        if !notes.is_empty() {
+            answer["note"] = json!(notes.join(" "));
+        }
+        let mut starting = answer.clone();
+        starting["status"] = json!("starting");
+        starting["note"] = json!(
+            std::iter::once(STILL_STARTING.to_string())
+                .chain(notes)
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        start.created(starting);
+
+        let worker = match self.start_new_chat(new).await {
+            Ok(session) => session,
+            Err(e) => {
+                drop_worktree(&data_dir, created_wt.as_ref()).await;
+                let why = format!("The worker could not be created: {e}");
+                start.report_failure(self.start_report(&worker_id, &title, &harness, &why));
+                return (Some(worker_id), Err(why));
+            }
+        };
+        // A stop of its team that came while it started: one that found it
+        // starting (its App is gone already), or one too early to see it.
+        let lead_gone = self.session(caller).map_or(true, |s| !s.status.is_alive());
+        let team_stopped = worker.status == SessionStatus::Stopped
+            || self.branch_stopped_since(caller, began)
+            || (lead_gone && self.team_settings().stop_with_lead);
+        if team_stopped {
+            if worker.status.is_alive() {
+                let _ = self.stop_only(&worker.id).await;
+            }
+            drop_worktree(&data_dir, created_wt.as_ref()).await;
+            return (Some(worker_id), Err(stopped_while_starting(&title)));
+        }
+        if !worker.status.is_alive() {
+            drop_worktree(&data_dir, created_wt.as_ref()).await;
+            let why = format!(
+                "The {} worker could not start: {}. It is in the user's chat list as a failed chat.",
+                harness.name,
+                worker
+                    .last_error
+                    .as_deref()
+                    .unwrap_or("its harness did not start")
+            );
+            start.report_failure(self.start_report(&worker_id, &title, &harness, &why));
+            return (Some(worker_id), Err(why));
+        }
+        let rides_mcp = match self.entry(&worker.id).await {
+            Ok(entry) => entry.driver.lock().await.rides_mcp(),
+            Err(_) => false,
+        };
+        let words = worker_brief(
+            &name_of(&lead),
+            &self.harness_name(&lead.harness),
+            worker_workspace.as_deref(),
+            created_wt.as_ref().map(|wt| wt.branch.as_str()),
+            // What this worker really has: the team tools ride MCP on
+            // harnesses that carry it, and `rma-cli team` works in any shell.
+            BriefTools {
+                report: settings.tools,
+                rides_mcp,
+                spawn: settings.tools && depth + 1 < settings.max_depth,
+                sideways: rides_mcp && settings.tools && settings.sideways,
+            },
+            request.brief.trim(),
+        );
+        let origin = Origin {
+            kind: "agent".into(),
+            chat: *caller,
+            title: name_of(&lead),
+            report: false,
+            note: false,
+        };
+        if let Err(e) = self.prompt_from(&worker.id, &words, &origin).await {
+            // A worker with no brief is no worker.
+            let _ = self.stop_only(&worker.id).await;
+            drop_worktree(&data_dir, created_wt.as_ref()).await;
+            if self.branch_stopped_since(caller, began) {
+                return (Some(worker_id), Err(stopped_while_starting(&title)));
+            }
+            let why =
+                format!("The worker started but could not take its brief ({e}); it was stopped.");
+            start.report_failure(self.start_report(&worker_id, &title, &harness, &why));
+            return (Some(worker_id), Err(why));
+        }
+        (Some(worker_id), Ok(answer.to_string()))
+    }
+
+    /// What the lead hears of a start that failed once its worker existed,
+    /// when nobody was there to answer.
+    fn start_report(
+        &self,
+        worker: &SessionId,
+        title: &str,
+        harness: &Harness,
+        why: &str,
+    ) -> Pending {
+        Pending {
+            from: *worker,
+            title: title.to_string(),
+            text: format!(
+                "Report from your worker \"{title}\" ({}, id {worker}): its start failed. {why} Investigate the failure or ask the user rather than blindly retrying.",
+                harness.name
+            ),
+            queueable: true,
+            note: false,
+        }
+    }
+
+    /// A start's part while it is its team's turn: the user's limits as
+    /// they are now, the model, the worktree, and the worker's record. The
+    /// team's next start waits only for this, not for the App.
+    async fn begin_start(
+        self: &Arc<Self>,
+        caller: &SessionId,
+        request: &SpawnRequest,
+        start_id: Option<String>,
+        began: u64,
+    ) -> Result<Begun, String> {
         // A chat's team never changes: its top chat is known before the
         // turn, and the team is read again once it is this start's turn.
         let root = Tree::new(self.sessions()).root(caller);
         let _one_at_a_time = SpawnTurn::take(&self.team.spawn_gates, root).await;
+        // Read now, not when the start was asked for: a limit the user
+        // lowered while it waited its turn holds for it.
+        let settings = self.team_settings();
+        if !settings.tools {
+            return Err("Team tools are turned off in Settings > Agents.".into());
+        }
         let lead = self.live_caller(caller)?;
         if self.branch_stopped_since(caller, began) {
             return Err(STOPPED_BEFORE_START.into());
         }
         let tree = Tree::new(self.sessions());
-        let start_id = normalize_start_id(request.start_id.as_deref())?;
         if let Some(ref key) = start_id {
             if let Some(existing) = tree
                 .children
@@ -840,39 +1280,7 @@ impl Supervisor {
                 .filter_map(|id| tree.get(id))
                 .find(|s| s.parent.as_ref().and_then(|p| p.start_id.as_deref()) == Some(key))
             {
-                let mode = existing
-                    .parent
-                    .as_ref()
-                    .and_then(|p| p.workspace_mode.as_deref())
-                    .unwrap_or("inherit");
-                let mut answer = json!({
-                    "agent": existing.id.to_string(),
-                    "title": name_of(existing),
-                    "harness": existing.harness,
-                    "workspace_mode": mode,
-                    "replayed": true,
-                    "status": state_word(existing.status),
-                });
-                // A retry must not read as a fresh start when the worker it
-                // already started has stopped or failed.
-                if !existing.status.is_alive() {
-                    answer["note"] = json!(format!(
-                        "This start_id already started \"{}\", which is {}. Resume it, or use a new start_id to start another worker.",
-                        name_of(existing),
-                        state_word(existing.status)
-                    ));
-                }
-                if let Some(ws) = existing.workspace.as_ref() {
-                    answer["workspace"] = json!(ws.to_string_lossy());
-                }
-                if let Some(branch) = existing
-                    .parent
-                    .as_ref()
-                    .and_then(|p| p.worktree_branch.as_deref())
-                {
-                    answer["branch"] = json!(branch);
-                }
-                return Ok(answer.to_string());
+                return Ok(Begun::Replayed(existing.id, self.replay_answer(existing)));
             }
         }
         if let Some(machine) = request
@@ -1057,27 +1465,24 @@ impl Supervisor {
             worktree_base: created_wt.as_ref().map(|wt| wt.base_sha.clone()),
             worktree_repo: created_wt.as_ref().map(|wt| wt.repo.clone()),
         };
-        let worker = match self
-            .create_session_in(
-                &harness.id,
-                worker_workspace.clone(),
-                model,
-                effort,
-                permission,
-                false,
-                // A synced lead's workers sync with it, and run here.
-                lead.executor,
-                // A worker never borrows its lead's model endpoint: it runs
-                // on the harness the lead named, with that harness's own login.
-                None,
-                None,
-                Some(parent),
-                Some(title.clone()),
-                None,
-            )
-            .await
-        {
-            Ok(session) => session,
+        let new = match self.record_chat_in(
+            &harness.id,
+            worker_workspace.clone(),
+            model,
+            effort,
+            permission,
+            false,
+            // A synced lead's workers sync with it, and run here.
+            lead.executor,
+            // A worker never borrows its lead's model endpoint: it runs
+            // on the harness the lead named, with that harness's own login.
+            None,
+            None,
+            Some(parent),
+            Some(title.clone()),
+            None,
+        ) {
+            Ok(new) => new,
             Err(e) => {
                 if let Some(wt) = created_wt.as_ref() {
                     let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path, 1).await;
@@ -1085,89 +1490,18 @@ impl Supervisor {
                 return Err(format!("The worker could not be created: {e}"));
             }
         };
-        // A stop of its team that came while it started: one that found it
-        // starting (its App is gone already), or one too early to see it.
-        let lead_gone = self.session(caller).map_or(true, |s| !s.status.is_alive());
-        let team_stopped = worker.status == SessionStatus::Stopped
-            || self.branch_stopped_since(caller, began)
-            || (lead_gone && self.team_settings().stop_with_lead);
-        if team_stopped {
-            if worker.status.is_alive() {
-                let _ = self.stop_only(&worker.id).await;
-            }
-            if let Some(wt) = created_wt.as_ref() {
-                let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path, 1).await;
-            }
-            return Err(stopped_while_starting(&title));
-        }
-        if !worker.status.is_alive() {
-            if let Some(wt) = created_wt.as_ref() {
-                let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path, 1).await;
-            }
-            return Err(format!(
-                "The {} worker could not start: {}. It is in the user's chat list as a failed chat.",
-                harness.name,
-                worker
-                    .last_error
-                    .as_deref()
-                    .unwrap_or("its harness did not start")
-            ));
-        }
-        let rides_mcp = match self.entry(&worker.id).await {
-            Ok(entry) => entry.driver.lock().await.rides_mcp(),
-            Err(_) => false,
-        };
-        let words = worker_brief(
-            &name_of(&lead),
-            &self.harness_name(&lead.harness),
-            worker_workspace.as_deref(),
-            created_wt.as_ref().map(|wt| wt.branch.as_str()),
-            // What this worker really has: the team tools ride MCP on
-            // harnesses that carry it, and `rma-cli team` works in any shell.
-            BriefTools {
-                report: settings.tools,
-                rides_mcp,
-                spawn: settings.tools && depth + 1 < settings.max_depth,
-                sideways: rides_mcp && settings.tools && settings.sideways,
-            },
-            request.brief.trim(),
-        );
-        let origin = Origin {
-            kind: "agent".into(),
-            chat: *caller,
-            title: name_of(&lead),
-            report: false,
-            note: false,
-        };
-        if let Err(e) = self.prompt_from(&worker.id, &words, &origin).await {
-            // A worker with no brief is no worker.
-            let _ = self.stop_only(&worker.id).await;
-            if let Some(wt) = created_wt.as_ref() {
-                let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path, 1).await;
-            }
-            if self.branch_stopped_since(caller, began) {
-                return Err(stopped_while_starting(&title));
-            }
-            return Err(format!(
-                "The worker started but could not take its brief ({e}); it was stopped."
-            ));
-        }
-        let mut answer = json!({
-            "agent": worker.id.to_string(),
-            "title": title,
-            "harness": harness.id,
-            "workspace_mode": workspace_mode,
-        });
-        if let Some(ws) = worker_workspace.as_ref() {
-            answer["workspace"] = json!(ws.to_string_lossy());
-        }
-        if let Some(wt) = created_wt.as_ref() {
-            answer["branch"] = json!(wt.branch);
-            if !wt.notes.is_empty() {
-                answer["note"] = json!(wt.notes.join(" "));
-            }
-        }
-        Ok(answer.to_string())
+        Ok(Begun::Recorded(Box::new(Recorded {
+            new,
+            lead,
+            settings,
+            depth,
+            harness,
+            title,
+            workspace_mode,
+            worker_workspace,
+            created_wt,
+            data_dir,
+        })))
     }
 
     /// `agents_list`: the caller's own team.
@@ -4129,6 +4463,67 @@ Do the thing."
         assert_eq!(lock_recovering(&gates).len(), 1);
         drop(later);
         assert!(lock_recovering(&gates).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_start_answers_with_what_it_has_come_to_and_knows_who_heard_its_end() {
+        let start = Start::new();
+        // Nothing yet: still under way.
+        assert!(matches!(
+            start.answer_within(Duration::from_millis(20)).await,
+            Progress::Pending
+        ));
+        // Its worker recorded: the answer so far.
+        start.created(json!({"agent": "w", "status": "starting"}));
+        match start.answer_within(Duration::from_millis(20)).await {
+            Progress::Created(answer) => assert_eq!(answer["status"], "starting"),
+            other => panic!("{other:?}"),
+        }
+        // Nobody waits for its end, so nobody heard it.
+        assert!(!start.end(None, Ok("done".into())).await);
+
+        // A caller already waiting takes the end when it comes.
+        let start = Arc::new(Start::new());
+        let waiting = {
+            let start = Arc::clone(&start);
+            tokio::spawn(async move { start.answer_within(Duration::from_secs(5)).await })
+        };
+        while start.progress.receiver_count() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(start.end(None, Err("refused".into())).await);
+        assert!(matches!(
+            waiting.await.unwrap(),
+            Progress::Done(None, Err(_))
+        ));
+        // An ended start is found for a while, then no more.
+        assert!(start.lasts());
+        *lock_recovering(&start.ended) =
+            Instant::now().checked_sub(RETRY_WINDOW + Duration::from_secs(1));
+        assert!(!start.lasts());
+    }
+
+    #[tokio::test]
+    async fn a_start_asked_again_in_the_same_turn_has_the_same_key() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "idle", None);
+        let asked = |brief: &str| SpawnRequest {
+            harness: "codex".into(),
+            brief: brief.into(),
+            title: Some("Worker".into()),
+            ..SpawnRequest::default()
+        };
+        let key = supervisor.implicit_start_key(&lead, &asked("do it"));
+        assert_eq!(key, supervisor.implicit_start_key(&lead, &asked(" do it ")));
+        assert_ne!(
+            key,
+            supervisor.implicit_start_key(&lead, &asked("do another"))
+        );
+        // The same words in a later turn of the lead are a new start.
+        supervisor
+            .with_store(|s| s.bump_turn(&lead))
+            .expect("a turn");
+        assert_ne!(key, supervisor.implicit_start_key(&lead, &asked("do it")));
     }
 
     #[test]
