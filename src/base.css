@@ -18,6 +18,9 @@
   --surface-field: #242424;
   --surface-raised: #292929;
   --surface-composer: #303030;
+  /* Menus float over the composer, so they sit one step lighter than it,
+     never darker: a menu darker than its host reads as a hole. */
+  --surface-menu: #333333;
   --surface-control: rgb(255 255 255 / 6%);
   --surface-hover: rgb(255 255 255 / 8%);
   --surface-pressed: rgb(255 255 255 / 19%);
@@ -52,6 +55,22 @@
   --radius-control: 8px;
   --radius-panel: 12px;
   --radius: var(--radius-panel);
+  /* Every dropdown shares one shell. The light edge and the dark ring
+     outside it give a crisp double line on any background; the shadow's
+     negative spread keeps it off the trigger the menu came from. Row radius
+     plus panel padding equals the panel radius, so the corners nest. */
+  --menu-pad: 4px;
+  --menu-radius: 10px;
+  --menu-row-radius: 6px;
+  --menu-edge: rgb(255 255 255 / 12%);
+  --menu-rule: rgb(255 255 255 / 8%);
+  --menu-fill: rgb(255 255 255 / 7%);
+  --menu-press: rgb(255 255 255 / 12%);
+  --menu-danger-fill: rgb(255 133 133 / 12%);
+  --menu-shadow:
+    0 0 0 1px rgb(0 0 0 / 40%),
+    0 6px 16px -4px rgb(0 0 0 / 45%),
+    0 16px 32px -8px rgb(0 0 0 / 35%);
   --control-compact: 28px;
   --control-standard: 32px;
   --control-touch: 44px;
@@ -65,6 +84,10 @@
   --workspace-reading-width: 896px;
   --motion-feedback: 120ms;
   --motion-menu: 160ms;
+  /* A dropdown is there almost at once: a short wipe from the trigger's
+     side, no fade-in, then a quick fade on the way out. */
+  --motion-menu-in: 90ms;
+  --motion-menu-out: 90ms;
   --motion-view: 180ms;
   --motion-dialog: 200ms;
   --motion-out: cubic-bezier(0.2, 0.65, 0.3, 1);
@@ -88,6 +111,18 @@
 /* Surface fades leave layout and hit targets in place. */
 @keyframes ui-settle {
   from { opacity: var(--motion-from, 0.35); }
+}
+
+/* Dropdowns open from the edge next to their trigger (`--menu-crop`, set
+   per edge) at full opacity, and fade out. Here rather than in one menu's
+   sheet because the composer's / menu and the effort panel use them too. */
+@keyframes menu-unroll {
+  from { clip-path: inset(var(--menu-crop, 0 0 45% 0) round var(--menu-radius)); }
+  to { clip-path: inset(-48px round var(--menu-radius)); }
+}
+
+@keyframes picker-fade-away {
+  to { opacity: 0; }
 }
 
 * {

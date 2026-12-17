@@ -149,13 +149,26 @@ button.nc-meta:not(:disabled) {
   opacity: 0.65;
 }
 
-.nc-meta--picker:hover:not(:disabled) .nc-picker-caret,
-.nc-meta--picker[aria-expanded='true'] .nc-picker-caret {
+/* While its menu is open a trigger stays lit, as on hover, and its caret
+   turns: the menu reads as coming from this control. */
+.nc-meta[aria-expanded='true']:not(.nc-meta--picker) {
+  background: var(--bg-hover);
+  color: var(--text-2);
+}
+
+.nc-meta:hover:not(:disabled) .nc-picker-caret,
+.nc-meta[aria-expanded='true'] .nc-picker-caret {
   opacity: 1;
 }
 
-.nc-meta--picker[aria-expanded='true'] .nc-picker-caret {
+:is(.nc-meta, .nc-compact-app)[aria-expanded='true'] .nc-picker-caret {
   transform: rotate(180deg);
+}
+
+/* A trigger that draws its own caret does not also take the generic
+   unset chevron (sidebar.css), which would show a second one. */
+:is(.nc-meta, .nc-compact-app):has(> .nc-picker-caret)::after {
+  display: none;
 }
 
 /* A harness's brand mark: the real logo, verbatim geometry in its own

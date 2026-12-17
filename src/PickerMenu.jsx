@@ -12,7 +12,7 @@ import { useDialog } from './dialog-focus.js'
 function PickerQuery({ inputRef, value, onInput, hint, label }) {
   return (
     <label className="nc-search">
-      <MagnifyingGlass size={16} aria-hidden="true" />
+      <MagnifyingGlass size={14} aria-hidden="true" />
       <input
         ref={inputRef}
         value={value}
@@ -26,8 +26,33 @@ function PickerQuery({ inputRef, value, onInput, hint, label }) {
   )
 }
 
+// The typed text inside a row's name, marked while searching. Names that are
+// not plain text (a mark, a component) are left as they are.
+function markMatch(name, query) {
+  const needle = query.trim()
+  if (!needle || typeof name !== 'string') return name
+  const at = name.toLowerCase().indexOf(needle.toLowerCase())
+  if (at < 0) return name
+  return (
+    <>
+      {name.slice(0, at)}
+      <span className="nc-match">{name.slice(at, at + needle.length)}</span>
+      {name.slice(at + needle.length)}
+    </>
+  )
+}
+
+// A list long enough to scroll when the menu first opens keeps its
+// scrollbar's room while the menu is open (see .nc-items in pickermenu.css):
+// filtering it shorter must not move the checks and paths sideways.
+function markScrolling(menu) {
+  if (menu.hasAttribute('data-scrolls')) return
+  const list = menu.querySelector('.nc-items')
+  if (list && list.scrollHeight > list.clientHeight + 1) menu.setAttribute('data-scrolls', '')
+}
+
 /**
- * The cozy dropdown engine shared by the model / harness / device pickers.
+ * The dropdown engine shared by the model / harness / device pickers.
  * Opens next to its trigger, searches, groups (optional), keyboard-navigates,
  * clamps to the viewport, scrolls internally.
  *
@@ -139,6 +164,7 @@ export default function PickerMenu({
       }
       const heightLimit = Math.max(0, Math.min(actions ? 620 : compact ? 280 : 380, viewport.height - 16))
       el.style.maxHeight = `${heightLimit}px`
+      markScrolling(el)
       if (actions && phone) {
         el.style.left = '0px'
         el.style.top = `${viewport.offsetTop + viewport.height - el.getBoundingClientRect().height}px`
@@ -149,7 +175,10 @@ export default function PickerMenu({
       const rect = openerRef.current?.getBoundingClientRect()
       const anchored = fitTriggerPicker(rect, size, viewport, { prefer: place, align })
       const position = anchored ?? fitPicker(spot, size, viewport, place)
-      if (anchored) el.style.maxHeight = `${Math.min(heightLimit, anchored.maxHeight)}px`
+      if (anchored) {
+        el.style.maxHeight = `${Math.min(heightLimit, anchored.maxHeight)}px`
+        markScrolling(el)
+      }
       el.style.left = `${position.left}px`
       const unanchoredTop = place === 'above'
         ? position.top - Math.min(size.height, position.maxHeight) - 8
@@ -212,6 +241,19 @@ export default function PickerMenu({
       return
     }
     if (actions && e.target.tagName === 'BUTTON' && e.key === 'Enter') return
+    // Home and End jump to the ends of the list, unless the search field
+    // has the keyboard: there they move the text caret, as in any field.
+    if ((e.key === 'Home' || e.key === 'End') && !typingInQuery) {
+      // In the order the rows are drawn, which groups can differ from the list's.
+      const rows = [...ref.current.querySelectorAll('.nc-item')]
+      const enabled = rows.flatMap((row, i) => (row.disabled ? [] : [i]))
+      if (!enabled.length) return
+      e.preventDefault()
+      const next = e.key === 'Home' ? enabled[0] : enabled[enabled.length - 1]
+      setCursor(next)
+      if (actions) rows[next].focus()
+      return
+    }
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setCursor((c) => Math.min(filtered.length - 1, c + 1))
@@ -303,19 +345,24 @@ export default function PickerMenu({
                   disabled={item.disabled || undefined}
                   title={item.note || undefined}
                   onClick={() => onChoose(item.id)}
-                  onMouseEnter={() => setCursor(i)}
+                  // On movement, not on entry: when the arrow keys scroll the
+                  // list under a resting pointer, the row arriving under it
+                  // must not take the cursor back.
+                  onMouseMove={() => {
+                    if (i !== cursor) setCursor(i)
+                  }}
                 >
                   <span className="nc-item-main">
                     {renderIcon?.(item)}
                     {/* an item marked veiled carries the user's own name for a thing
                         (a project, a machine): privacy mode blurs it */}
-                    <span className={item.veiled ? 'nc-item-name pv' : 'nc-item-name'}>{item.name}</span>
+                    <span className={item.veiled ? 'nc-item-name pv' : 'nc-item-name'}>{markMatch(item.name, query)}</span>
                     {/* the catalog's second fact about the row (a model's cost
                         tier): ordered after the marks so it takes the full
                         width under them, see nc-item-detail */}
                     {item.detail && <span className="nc-item-detail">{item.detail}</span>}
                     {renderTrailing?.(item)}
-                    {item.id === selectedId && <Check size={16} weight="bold" className="nc-check" aria-hidden="true" />}
+                    {item.id === selectedId && <Check size={14} weight="bold" className="nc-check" aria-hidden="true" />}
                   </span>
                   {renderSubline?.(item)}
                 </button>

@@ -1,53 +1,348 @@
+/*
+  The one dropdown look. Every picker, action menu and right-click menu
+  starts here; the variant sheets (contextmenu.css, composer-add.css,
+  project-picker.css, workspace-layouts.css) only say what differs.
+
+  Measures, on desktop: rows are 28px with 13px regular text, icons 16px
+  with an 8px gap, and a row's text starts 12px in from the panel edge -
+  the search field's icon and the footer's text start on the same line.
+  The shell (surface, edge, shadow, radii) comes from the --menu-* tokens
+  in base.css.
+*/
 .nc-menu {
   position: fixed;
   z-index: 120;
   display: flex;
   flex-direction: column;
-  width: 264px;
+  width: 240px;
   max-width: calc(100vw - 16px);
   max-height: 380px;
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface-raised);
-  box-shadow:
-    0 4px 10px rgba(0, 0, 0, 0.32),
-    0 16px 44px rgba(0, 0, 0, 0.44);
+  padding: var(--menu-pad);
+  border: 1px solid var(--menu-edge);
+  border-radius: var(--menu-radius);
+  background: var(--surface-menu);
+  box-shadow: var(--menu-shadow);
+  color: var(--text-1);
 }
 
-/* Unroll from the fitted edge. The menu's measured bounds stay fixed. */
+/* Open from the fitted edge at full opacity. The menu's measured bounds stay fixed. */
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .nc-menu:not(.is-out) {
-    animation: menu-unroll var(--motion-view) var(--motion-land);
+    animation: menu-unroll var(--motion-menu-in) var(--motion-land);
   }
 }
 
-.nc-menu[data-edge="bottom"] { --menu-crop: 78% 0 0 0; }
-.nc-menu[data-edge="left"] { --menu-crop: 0 80% 0 0; }
-.nc-menu[data-edge="right"] { --menu-crop: 0 0 0 80%; }
-@keyframes menu-unroll {
-  from { opacity: .3; clip-path: inset(var(--menu-crop, 0 0 78% 0) round var(--radius-panel)); }
-  to { clip-path: inset(-60px round var(--radius-panel)); }
+.nc-menu[data-edge="bottom"] { --menu-crop: 45% 0 0 0; }
+.nc-menu[data-edge="left"] { --menu-crop: 0 45% 0 0; }
+.nc-menu[data-edge="right"] { --menu-crop: 0 0 0 45%; }
+
+.nc-menu.is-out {
+  pointer-events: none;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .nc-menu.is-out {
+    animation: picker-fade-away var(--motion-menu-out) cubic-bezier(.4, 0, 1, 1) forwards;
+  }
+}
+
+/* ---- search field: flush with the panel's top, ruled off edge to edge ---- */
+
+.nc-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin: calc(-1 * var(--menu-pad)) calc(-1 * var(--menu-pad)) var(--menu-pad);
+  padding: 0 12px;
+  border-bottom: 1px solid var(--menu-rule);
+  color: var(--text-3);
+}
+
+.nc-search > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.nc-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text-1);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.nc-search input::placeholder {
+  color: var(--text-3);
+}
+
+/* ---- the list ---- */
+
+/* The list spans the panel edge to edge and pads its own rows back in, so
+   its scrollbar hugs the panel's edge and a group rule can run full width
+   without overflowing it.
+
+   No reserved scrollbar room: a list that fits keeps its rows centred in
+   the panel. A list long enough to scroll when the menu opens keeps its
+   scrollbar's room for as long as it is open (PickerMenu sets
+   data-scrolls), so filtering it down never moves the checks sideways. */
+.nc-items {
+  flex: 1;
+  min-height: 0;
+  margin-inline: calc(-1 * var(--menu-pad));
+  padding-inline: var(--menu-pad);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 14%) transparent;
+}
+
+.nc-menu[data-scrolls] .nc-items {
+  scrollbar-gutter: stable;
+}
+
+/* Picker groups are set apart by their labels; action menus have none, so
+   their groups are ruled off like the right-click menu's sections. */
+.nc-group + .nc-group {
+  margin-top: var(--menu-pad);
+}
+
+.nc-menu.ca-add-menu:not(.is-phone) .nc-group + .nc-group {
+  margin: var(--menu-pad) calc(-1 * var(--menu-pad)) 0;
+  padding: var(--menu-pad) var(--menu-pad) 0;
+  border-top: 1px solid var(--menu-rule);
+}
+
+.nc-group-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px 2px;
+  color: var(--text-3);
+  font: 500 11px/16px var(--font-sans);
+}
+
+.nc-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  inline-size: 100%;
+  min-block-size: var(--control-compact);
+  padding: 5px 8px;
+  border: none;
+  border-radius: var(--menu-row-radius);
+  background: transparent;
+  color: var(--text-1);
+  font: 400 var(--type-ui) var(--font-sans);
+  text-align: start;
+  cursor: default;
+}
+
+/* the item's main row (icon + name + trailing + check); the subline sits under */
+.nc-item-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 18px;
+}
+
+.nc-item-main > svg {
+  flex: none;
+}
+
+.nc-item-sub {
+  margin-top: 1px;
+  color: var(--text-3);
+  font: 400 11.5px/15px var(--font-sans);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A row that carries a second fact about itself (a model's cost tier): the
+   main line wraps so the fact can take the row's full width under the name
+   and its marks instead of pushing them aside. Only those rows wrap, so a
+   long name in any other picker keeps its single line. */
+.nc-item.has-detail .nc-item-main {
+  flex-wrap: wrap;
+  row-gap: 1px;
+}
+
+.nc-item-detail {
+  order: 1;
+  flex-basis: 100%;
+  color: var(--text-3);
+  font: 400 11.5px/15px var(--font-sans);
+}
+
+.nc-item-path {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+/* The typed part of a name while searching: colour only, so the name does
+   not change width under each keystroke. */
+.nc-match {
+  color: var(--text-accent);
+}
+
+/* ---- row states ---- */
+
+.nc-item.cursor {
+  background: var(--menu-fill);
+}
+
+/* Muted text would drop under reading contrast on the cursor's fill. */
+.nc-item.cursor :is(.nc-item-sub, .nc-item-detail, .nc-item-path) {
+  color: var(--text-2);
+}
+
+.nc-item:not(:disabled):active {
+  background: var(--menu-press);
+}
+
+/* Inset, so the scrolling list cannot clip the ring. */
+.nc-item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.nc-item:disabled {
+  opacity: 0.4;
+}
+
+.nc-item.cursor:disabled {
+  background: transparent;
+}
+
+/* A row that removes or ends something keeps the warning colour, on hover
+   too, in every menu that wears this look. */
+.nc-item:is(.is-danger, .ctx-danger) {
+  color: var(--red);
+}
+
+.nc-item:is(.is-danger, .ctx-danger).cursor {
+  background: var(--menu-danger-fill);
+}
+
+.nc-check {
+  flex: none;
+  margin-left: auto;
+  color: var(--accent);
+}
+
+.nc-item.cursor .nc-check {
+  color: var(--text-accent);
+}
+
+.nc-empty {
+  padding: 10px 8px;
+  color: var(--text-3);
+  font: 400 12px/16px var(--font-sans);
+  text-align: center;
+}
+
+/* One line under the search field, for a list the caller knows is the last one it saw
+   rather than the daemon's current answer. */
+.nc-note {
+  margin: 0;
+  padding: 2px 8px 6px;
+  color: var(--text-3);
+  font: 400 11.5px/16px var(--font-sans);
+}
+
+/* ---- the pinned footer row: stays visible while the item list scrolls,
+   and in the empty state it is the one affordance left ---- */
+
+.nc-footer {
+  flex: none;
+  margin: var(--menu-pad) calc(-1 * var(--menu-pad)) 0;
+  padding: var(--menu-pad) var(--menu-pad) 0;
+  border-top: 1px solid var(--menu-rule);
+}
+
+.nc-footer button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--control-compact);
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--menu-row-radius);
+  background: none;
+  color: var(--text-2);
+  font: 400 var(--type-ui) var(--font-sans);
+  cursor: default;
+  text-align: left;
+}
+
+.nc-footer button:hover {
+  background: var(--menu-fill);
+  color: var(--text-1);
+}
+
+.nc-footer button:active {
+  background: var(--menu-press);
+}
+
+.nc-footer button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  color: var(--text-1);
+}
+
+/* ---- sizes ---- */
+
+.nc-menu--wide {
+  width: 320px;
+}
+
+/* The model picker sits in tight composers: a little narrower, and long
+   model names end in an ellipsis instead of wrapping. */
+.nc-menu--compact {
+  width: 236px;
+}
+
+.nc-menu--compact .nc-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- phone: the same menu at touch size ---- */
 
 .nc-menu.is-phone {
   width: min(340px, calc(100vw - 20px));
-  padding: 6px;
+  border-radius: 12px;
 }
 
 .nc-menu.is-phone .nc-item,
-.nc-menu.is-phone .nc-footer button,
-.nc-menu.is-phone .nc-search {
-  min-height: 44px;
+.nc-menu.is-phone .nc-footer button {
+  min-height: var(--control-touch);
 }
 
 .nc-menu.is-phone .nc-item {
   padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 14.5px;
+}
+
+.nc-menu.is-phone .nc-footer button {
+  padding: 0 12px;
+  border-radius: 8px;
   font-size: 14.5px;
 }
 
 .nc-menu.is-phone .nc-search {
-  flex-shrink: 0;
+  height: var(--control-touch);
+  padding: 0 16px;
 }
 
 .nc-menu.is-phone .nc-search input {
@@ -61,267 +356,6 @@
 
 .nc-menu.is-phone .nc-items::-webkit-scrollbar {
   display: none;
-}
-
-.nc-menu.is-out {
-  pointer-events: none;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .nc-menu.is-out {
-    animation: picker-fade-away var(--motion-menu) ease-out forwards;
-  }
-}
-
-@keyframes picker-fade-away {
-  to { opacity: 0; }
-}
-
-.nc-search {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 30px;
-  margin-bottom: 4px;
-  padding: 0 8px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  color: var(--text-3);
-}
-
-.nc-search > svg,
-.nc-check {
-  flex: none;
-}
-
-.nc-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: none;
-  background: none;
-  color: var(--text-1);
-  font-family: inherit;
-  font-size: 12.5px;
-}
-
-.nc-search input::placeholder {
-  color: var(--text-3);
-}
-
-.nc-items {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-control) transparent;
-  padding-inline-end: 2px;
-}
-
-.nc-group + .nc-group {
-  margin-top: 6px;
-}
-
-.nc-group-label {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px 3px;
-  color: var(--text-3);
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-}
-
-.nc-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: center;
-  inline-size: 100%;
-  min-block-size: calc(var(--control-standard) + 2px);
-  padding: var(--space-1) var(--space-2);
-  border: none;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--text-secondary);
-  font: 500 var(--type-ui) var(--font-sans);
-  text-align: start;
-}
-
-/* the item's main row (name + trailing + check); the subline sits under */
-.nc-item-main {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 22px;
-}
-
-.nc-item-sub {
-  margin: 3px 2px 0;
-  color: var(--text-3);
-  font-size: 11.5px;
-  font-weight: 400;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* A row that carries a second fact about itself (a model's cost tier): the
-   main line wraps so the fact can take the row's full width under the name
-   and its marks instead of pushing them aside. Only those rows wrap, so a
-   long name in any other picker keeps its single line. */
-.nc-item.has-detail .nc-item-main {
-  flex-wrap: wrap;
-  row-gap: 2px;
-}
-
-.nc-item-detail {
-  order: 1;
-  flex-basis: 100%;
-  color: var(--text-3);
-  font-size: 11.5px;
-  font-weight: 400;
-  letter-spacing: 0.01em;
-}
-
-.nc-menu--wide {
-  width: 340px;
-}
-
-.nc-menu--compact {
-  width: 236px;
-  padding: 4px;
-}
-
-.nc-menu--compact:not(.is-phone) .nc-search {
-  height: 26px;
-  margin-bottom: 3px;
-  padding: 0 7px;
-  gap: 6px;
-}
-
-.nc-menu--compact:not(.is-phone) .nc-search input {
-  font-size: 12px;
-}
-
-.nc-menu--compact:not(.is-phone) .nc-group-label {
-  padding: 3px 8px 2px;
-}
-
-.nc-menu--compact:not(.is-phone) .nc-item {
-  min-height: 26px;
-  padding: 3px 8px;
-  border-radius: 7px;
-  font-size: 12.5px;
-}
-
-.nc-menu--compact:not(.is-phone) .nc-item-main {
-  min-height: 18px;
-  gap: 7px;
-}
-
-.nc-menu--compact .nc-item-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nc-menu--compact:not(.is-phone) .nc-footer {
-  margin-top: 3px;
-  padding-top: 4px;
-}
-
-.nc-menu--compact:not(.is-phone) .nc-footer button {
-  height: 26px;
-  padding: 0 8px;
-  font-size: 12px;
-}
-
-.nc-item.cursor {
-  background: var(--surface-hover);
-  color: var(--text-1);
-}
-
-.nc-item:not(:disabled):active { background: var(--surface-pressed); }
-
-.nc-item.selected {
-  color: var(--text-1);
-}
-
-/* A row that removes or ends something keeps the warning colour, on hover
-   too, in the action menu's own styling as well. */
-.nc-item.is-danger,
-.nc-menu.ca-add-menu .nc-item.is-danger { color: var(--red); }
-
-.nc-item-path {
-  margin-left: auto;
-  color: var(--text-3);
-  font-size: 11.5px;
-  font-weight: 400;
-}
-
-.nc-check {
-  margin-left: auto;
-  color: var(--accent);
-}
-
-.nc-item.cursor .nc-check {
-  color: var(--text-accent);
-}
-
-.nc-empty {
-  padding: 14px 10px;
-  color: var(--text-3);
-  font-size: 12.5px;
-  text-align: center;
-}
-
-/* One line under the search field, for a list the caller knows is the last one it saw
-   rather than the daemon's current answer. */
-.nc-note {
-  margin: 0;
-  padding: 4px 12px 8px;
-  color: var(--text-3);
-  font-size: 11.5px;
-  line-height: 1.35;
-}
-
-/* The pinned footer row: stays visible while the item list scrolls,
-   and in the empty state it is the one affordance left. */
-.nc-footer {
-  flex: none;
-  margin-top: 4px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.nc-footer button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  height: 30px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: var(--text-2);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: default;
-  text-align: left;
-}
-
-.nc-footer button:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-1);
-}
-
-.nc-footer button:focus-visible {
-  outline: 1px solid var(--accent);
-  color: var(--text-1);
 }
 
 /* The menu's entrance; both motion switches open it in place instead. The

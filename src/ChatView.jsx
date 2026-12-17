@@ -2195,7 +2195,7 @@ export default function ChatView({
               title="Switch App in this chat" aria-label={`App: ${harnessText}`}>
               <HarnessMark harness={chat.harness} size={16} />
               <span className="nc-control-label">{harnessText}</span>
-              <CaretDown size={13} aria-hidden="true" />
+              <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
             </button>}
             <div className="nc-pickers">
               {/* The App changes, not the chat or its composer. */}
@@ -2211,7 +2211,7 @@ export default function ChatView({
               >
                 <HarnessMark harness={chat.harness} size={16} />
                 {harnessText}
-                <CaretDown size={13} aria-hidden="true" />
+                <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
               </button>}
               {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
                 items={!appsOnExecutor && !appError ? [{ id: '__loading__', name: 'Loading Apps…', disabled: true }] : availableApps.map(app => ({ id: app.id, name: harnessLabel(app), disabled: app.id !== chat.harness && !appSwitch.allowed }))}

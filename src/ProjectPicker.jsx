@@ -52,7 +52,7 @@ export default function ProjectPicker({ projects, selectedId, note, opener, onCh
       onClose={onClose}
       footer={onAdd && (
         <button type="button" onClick={onAdd}>
-          <Plus size={15} weight="bold" aria-hidden="true" /> Add project…
+          <Plus size={16} aria-hidden="true" /> Add project…
         </button>
       )}
     />

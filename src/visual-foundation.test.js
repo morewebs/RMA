@@ -36,7 +36,7 @@ test('the startup canvas matches before the app bundle is loaded', () => {
 })
 
 test('reading ink and keyboard focus hold up on every shared dark surface', () => {
-  for (const surface of ['surface-canvas', 'surface-rail', 'surface-field', 'surface-raised', 'surface-composer']) {
+  for (const surface of ['surface-canvas', 'surface-rail', 'surface-field', 'surface-raised', 'surface-composer', 'surface-menu']) {
     for (const ink of ['text-primary', 'text-secondary', 'text-muted', 'text-accent']) {
       assert.ok(contrast(ink, surface) >= 4.5, `${ink} on ${surface}`)
     }

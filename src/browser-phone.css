@@ -858,10 +858,11 @@ button.bp-row:active {
   overflow-y: auto;
   scrollbar-width: none;
   padding: 4px 0;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  /* The shared dropdown shell (--menu-* in base.css) at touch size. */
+  border: 1px solid var(--menu-edge);
   border-radius: 12px;
-  background: var(--bg-side);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  background: var(--surface-menu);
+  box-shadow: var(--menu-shadow);
 }
 
 .bp-menu-top {
@@ -927,7 +928,7 @@ button.bp-row:active {
 .bp-menu-sep {
   height: 1px;
   margin: 4px 0;
-  background: var(--line);
+  background: var(--menu-rule);
 }
 
 .bp-starred {

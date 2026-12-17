@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CaretRight, Lightning } from '@phosphor-icons/react'
 import { fitTriggerPicker } from './picker-anchor.js'
+import { menuEdge } from './surface-motion.js'
 import { effortLabel, nextEffortIndex } from './effort-picker.js'
 import { usePhoneLayout } from './phone-layout.js'
 import { useBack } from './use-back.js'
@@ -27,7 +28,8 @@ function useEffortAnchor(panelRef, initialButton) {
         offsetLeft: viewport?.offsetLeft ?? 0,
         offsetTop: viewport?.offsetTop ?? 0,
       }
-      const position = fitTriggerPicker(initialButton.getBoundingClientRect(), {
+      const trigger = initialButton.getBoundingClientRect()
+      const position = fitTriggerPicker(trigger, {
         width: Math.min(panel.offsetWidth, Math.max(0, view.width - 16)),
         height: panel.scrollHeight + panel.offsetHeight - panel.clientHeight,
       }, view, { prefer: 'above', align: 'center' })
@@ -38,6 +40,7 @@ function useEffortAnchor(panelRef, initialButton) {
         maxWidth: `${Math.max(0, view.width - 16)}px`,
         maxHeight: `${position.maxHeight}px`,
       })
+      menuEdge(panel, trigger)
     }
     const track = new ResizeObserver(place)
     track.observe(initialButton)

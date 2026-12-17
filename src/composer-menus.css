@@ -1,5 +1,6 @@
-/* The / and @ menu over a composer: anchored above the input on RMA's
-   raised dark surface, with spacious two-line command rows and a quiet footer. */
+/* The / and @ menu over a composer: anchored above the input in the shared
+   dropdown shell (the --menu-* tokens in base.css), with two-line command
+   rows and a quiet footer. */
 
 .cm-menu {
   position: absolute;
@@ -11,24 +12,24 @@
   flex-direction: column;
   max-height: 356px;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface-raised);
-  box-shadow:
-    0 4px 12px rgba(0, 0, 0, 0.34),
-    0 18px 46px rgba(0, 0, 0, 0.48);
+  border: 1px solid var(--menu-edge);
+  border-radius: var(--menu-radius);
+  background: var(--surface-menu);
+  box-shadow: var(--menu-shadow);
 }
 
+/* It sits above the input, so it opens from its bottom edge. */
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .cm-menu {
-    animation: ui-settle var(--motion-menu) var(--motion-out);
+    --menu-crop: 45% 0 0 0;
+    animation: menu-unroll var(--motion-menu-in) var(--motion-land);
   }
 }
 
 .cm-list {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 6px;
+  padding: var(--menu-pad);
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-gutter: stable;
@@ -49,45 +50,35 @@
 }
 
 .cm-group {
-  padding: 8px 10px 4px;
+  padding: 6px 8px 2px;
   color: var(--text-3);
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font: 500 11px/16px var(--font-sans);
 }
 
 .cm-group:first-child {
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
 .cm-group--muted {
   margin-top: 4px;
   padding-top: 8px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--menu-rule);
   opacity: 0.8;
 }
 
 .cm-item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
-  padding: 7px 10px;
-  border-radius: var(--radius-control);
+  padding: 5px 8px;
+  border-radius: var(--menu-row-radius);
   color: var(--text-2);
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.cm-item.is-compact {
-  padding: 6px 10px;
 }
 
 .cm-item.on {
-  background: var(--surface-hover);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  background: var(--menu-fill);
   color: var(--text-1);
 }
 
@@ -173,7 +164,7 @@
 }
 
 .cm-note {
-  padding: 7px 10px 6px;
+  padding: 6px 8px;
   color: var(--text-3);
   font-family: var(--font-sans);
   font-size: 11.5px;
@@ -186,8 +177,8 @@
   justify-content: space-between;
   gap: 8px;
   flex: none;
-  padding: 6px 10px;
-  border-top: 1px solid var(--line);
+  padding: 6px 12px;
+  border-top: 1px solid var(--menu-rule);
   background: rgba(0, 0, 0, 0.14);
   color: var(--text-3);
   font-family: var(--font-sans);

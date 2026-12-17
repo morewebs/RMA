@@ -7,7 +7,8 @@
 }
 
 .effort-panel {
-  --effort-blue: #4c8dff;
+  /* 5.4:1 on --surface-menu, so the 16px level label reads at body contrast. */
+  --effort-blue: #7aaaff;
   position: fixed;
   z-index: 120;
   box-sizing: border-box;
@@ -15,10 +16,11 @@
   max-inline-size: calc(100vw - 16px);
   padding: 12px 14px 14px;
   overflow: auto;
-  border: 1px solid rgb(255 255 255 / 8%);
-  border-radius: 16px;
-  background: #1f2125;
-  box-shadow: 0 4px 12px rgb(0 0 0 / 36%), 0 16px 40px rgb(0 0 0 / 48%);
+  /* The shared dropdown shell, so it reads as one of the composer's menus. */
+  border: 1px solid var(--menu-edge);
+  border-radius: 12px;
+  background: var(--surface-menu);
+  box-shadow: var(--menu-shadow);
 }
 
 .effort-panel-summary {
@@ -206,13 +208,17 @@
   }
 }
 
+/* Opens from the edge facing its trigger, like the pickers beside it. */
+.effort-panel[data-edge="top"] { --menu-crop: 0 0 45% 0; }
+.effort-panel[data-edge="bottom"] { --menu-crop: 45% 0 0 0; }
+
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .effort-panel {
-    animation: ui-settle var(--motion-menu) var(--motion-out);
+    animation: menu-unroll var(--motion-menu-in) var(--motion-land);
   }
 
   html:not([data-reduce-motion]) .effort-panel[data-closing] {
-    animation: effort-dismiss 140ms ease-out forwards;
+    animation: effort-dismiss var(--motion-menu-out) cubic-bezier(.4, 0, 1, 1) forwards;
   }
 
   html:not([data-reduce-motion]) .effort-panel-slider:not(:has(.effort-panel-range:active)) .effort-panel-fill {

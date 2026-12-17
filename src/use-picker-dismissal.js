@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-const EXIT_MS = 160
+// The pickers' and the effort panel's fade-out: --motion-menu-out in base.css.
+const EXIT_MS = 90
 
 // One dismissal per workspace composer. A new menu can open before the old
 // fade ends; cancel its timer so it cannot close the new menu or open a modal.

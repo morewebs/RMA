@@ -1604,7 +1604,7 @@ export default function NewChat({
         <HarnessMark harness={currentHarness?.id} size={16} />
         <span className="nc-provider-name">{appName}</span>
       </span>
-      <CaretDown size={13} aria-hidden="true" />
+      <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
     </button>
   )
   const harnessPicker = (

@@ -1563,7 +1563,7 @@ html[data-reduce-motion] .app-frame .sidebar {
   padding-right: 26px;
 }
 
-.nc-meta[aria-haspopup='listbox'][data-unset]:not(.nc-meta--picker) {
+.nc-meta[aria-haspopup='listbox'][data-unset]:not(.nc-meta--picker, :has(> .nc-picker-caret)) {
   padding-right: 18px;
 }
 

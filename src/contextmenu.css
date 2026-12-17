@@ -1,5 +1,7 @@
+/* The right-click and row menus wear the picker's look (pickermenu.css);
+   this sheet holds only what an action menu adds: icons, hints, separators,
+   submenus and the inline icon row. */
 .ctx-menu {
-  width: 224px;
   max-height: calc(100dvh - 16px);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -30,25 +32,21 @@
   display: none;
 }
 
-.ctx-menu.is-phone .nc-item {
-  min-height: 44px;
-  font-size: 14.5px;
-  padding: 8px 12px;
-}
-
-.ctx-menu .nc-item:disabled {
-  opacity: 0.4;
-}
-
 .ctx-icon {
   display: grid;
   flex: none;
   place-items: center;
-  width: var(--icon-action);
+  width: var(--icon-ui);
   color: var(--text-2);
 }
 
 .ctx-icon > svg {
+  width: var(--icon-ui);
+  height: var(--icon-ui);
+}
+
+.ctx-menu.is-phone .ctx-icon,
+.ctx-menu.is-phone .ctx-icon > svg {
   width: var(--icon-action);
   height: var(--icon-action);
 }
@@ -57,17 +55,27 @@
   color: var(--text-1);
 }
 
+/* A shortcut or a consequence, right-aligned; figures keep one width so a
+   column of shortcuts lines up. */
 .ctx-hint {
+  flex: none;
   margin-left: auto;
+  padding-left: 12px;
   color: var(--text-3);
   font-size: 11.5px;
-  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 
+.nc-item.cursor .ctx-hint {
+  color: var(--text-2);
+}
+
+/* Edge to edge, like the search and footer rules. The menu is its own
+   scroller with --menu-pad of padding, so this stays inside it. */
 .ctx-sep {
   height: 1px;
-  margin: 5px 6px;
-  background: rgba(255, 255, 255, 0.06);
+  margin: var(--menu-pad) calc(-1 * var(--menu-pad));
+  background: var(--menu-rule);
 }
 
 /* A row that opens its own list says so at its end. */
@@ -88,37 +96,6 @@
 .ctx-sub {
   max-height: calc(100vh - 16px);
   overflow-y: auto;
-}
-
-.ctx-menu .nc-item-main {
-  min-width: 0;
-}
-
-/* Match the desktop attachment menu's compact action rows. */
-.ctx-menu.is-compact:not(.is-phone) {
-  padding: 5px;
-  border-radius: 14px;
-  background: #2d2d2d;
-}
-
-.ctx-menu.is-compact:not(.is-phone) .nc-item {
-  min-height: 28px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  font-size: 13px;
-  font-weight: 400;
-}
-
-.ctx-menu.is-compact:not(.is-phone) .nc-item:not(.ctx-danger) {
-  color: var(--text-1);
-}
-
-.ctx-menu.is-compact:not(.is-phone) .nc-item-main {
-  min-height: 20px;
-}
-
-.ctx-menu.is-compact:not(.is-phone) .ctx-sep {
-  margin: 3px 6px;
 }
 
 .ctx-menu .nc-item-name {
@@ -160,13 +137,9 @@ html[data-reduce-motion] .ctx-menu {
   animation: none;
 }
 
-.ctx-menu .nc-item.ctx-danger,
+/* The row's own warning colour and fill live with the shared row states. */
 .ctx-menu .nc-item.ctx-danger .ctx-icon {
-  color: var(--red, #f87171);
-}
-
-.ctx-menu .nc-item.ctx-danger.cursor {
-  background: rgba(248, 113, 113, 0.1);
+  color: var(--red);
 }
 
 .ctx-modal-actions {

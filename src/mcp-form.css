@@ -42,7 +42,6 @@
 }
 .mcp-form :is(input, button, summary):not(.nc-search input):focus-visible { outline: 2px solid var(--text-2); outline-offset: 1px; }
 .mcp-form .nc-search:focus-within { border-color: var(--line-control); }
-.mcp-fields .nc-menu .nc-items { scrollbar-gutter: auto; padding-inline-end: 0; }
 .mcp-types {
   display: grid;
   grid-template-columns: 1.5fr 1fr 1fr;

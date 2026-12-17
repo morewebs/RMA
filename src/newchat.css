@@ -872,7 +872,7 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   display: none;
 }
 
-.is-phone .nc-foot .nc-meta[aria-haspopup='listbox'][data-unset]:not(.nc-meta--picker) {
+.is-phone .nc-foot .nc-meta[aria-haspopup='listbox'][data-unset]:not(.nc-meta--picker, :has(> .nc-picker-caret)) {
   padding-right: 24px;
 }
 
