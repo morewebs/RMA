@@ -4,6 +4,23 @@ export function effortLabel(tier) {
 }
 
 /**
+ * What the effort panel says for a tier index. -1 is a chat that leaves
+ * effort to the App: it has no tier, so the panel must not name the first.
+ */
+export function effortPanelLabel(tiers, index) {
+  return index >= 0 && tiers?.[index] != null ? effortLabel(tiers[index]) : 'App default'
+}
+
+/**
+ * The tier to commit when the slider lands on `index`, or null. `chosen` is
+ * the chat's own tier index, -1 when unset, so the first tier is a choice
+ * like any other rather than a match for a value that was never set.
+ */
+export function effortChoice(tiers, index, chosen) {
+  return index !== chosen && tiers?.[index] != null ? tiers[index] : null
+}
+
+/**
  * Map a normalized horizontal ratio (0..1) along the slider track to a clamped
  * tier index (`0..total - 1`).
  */
@@ -20,7 +37,12 @@ export function effortIndexFromRatio(ratio, total) {
 export function nextEffortIndex(currentIndex, key, total) {
   if (!total || total < 1) return null
   const last = total - 1
-  const current = currentIndex >= 0 && currentIndex <= last ? currentIndex : 0
+  // Unset (-1) sits before the first stop: any step lands on it.
+  if (!(currentIndex >= 0 && currentIndex <= last)) {
+    if (key === 'End') return last
+    return ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home'].includes(key) ? 0 : null
+  }
+  const current = currentIndex
   switch (key) {
     case 'ArrowRight':
     case 'ArrowDown':

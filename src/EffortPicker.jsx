@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { CaretRight, Lightning } from '@phosphor-icons/react'
 import { fitTriggerPicker } from './picker-anchor.js'
 import { menuEdge } from './surface-motion.js'
-import { effortLabel, nextEffortIndex } from './effort-picker.js'
+import { effortChoice, effortPanelLabel, nextEffortIndex } from './effort-picker.js'
 import { usePhoneLayout } from './phone-layout.js'
 import { useBack } from './use-back.js'
 import './effort-panel.css'
@@ -32,7 +32,7 @@ function useEffortAnchor(panelRef, initialButton) {
       const position = fitTriggerPicker(trigger, {
         width: Math.min(panel.offsetWidth, Math.max(0, view.width - 16)),
         height: panel.scrollHeight + panel.offsetHeight - panel.clientHeight,
-      }, view, { prefer: 'above', align: 'center' })
+      }, view, { align: 'center' })
       if (!position) return
       Object.assign(panel.style, {
         left: `${position.left}px`,
@@ -71,11 +71,14 @@ export function EffortSlider({
   const panelRef = useRef(null)
   const rangeRef = useRef(null)
   const [button] = useState(opener)
-  const chosen = Math.max(0, tiers.indexOf(value))
+  // -1 while the chat leaves effort to the App: no stop is chosen, so the
+  // panel says so instead of naming the first tier.
+  const chosen = tiers.indexOf(value)
   const maximum = Math.max(0, tiers.length - 1)
   const [preview, setPreview] = useState(chosen)
-  const current = Math.min(preview, maximum)
-  const tier = effortLabel(tiers[current])
+  const current = preview < 0 ? -1 : Math.min(preview, maximum)
+  const unset = current < 0
+  const tier = effortPanelLabel(tiers, current)
   const pointerId = useRef(null)
   const showClose = useRef(onClose)
   showClose.current = onClose
@@ -99,7 +102,8 @@ export function EffortSlider({
 
   function commit(index) {
     setPreview(index)
-    if (index !== chosen && tiers[index] != null) onEffort(tiers[index])
+    const next = effortChoice(tiers, index, chosen)
+    if (next != null) onEffort(next)
   }
 
   function finishPointer(event, cancelled = false) {
@@ -154,8 +158,8 @@ export function EffortSlider({
           </button>
         )}
       </div>
-      <div className="effort-panel-slider" style={{
-        '--effort-position': maximum ? current / maximum : 0,
+      <div className="effort-panel-slider" data-unset={unset || undefined} style={{
+        '--effort-position': maximum && !unset ? current / maximum : 0,
         '--effort-thumb-size': `${THUMB_RADIUS * 2}px`,
       }}>
         <span className="effort-panel-track" aria-hidden="true" />
@@ -171,7 +175,7 @@ export function EffortSlider({
           step={1}
           min={0}
           max={maximum}
-          value={current}
+          value={unset ? 0 : current}
           ref={rangeRef}
           aria-label="Reasoning effort"
           aria-valuetext={tier}

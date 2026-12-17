@@ -1,7 +1,43 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { effortIndexFromRatio, nextEffortIndex } from './effort-picker.js'
+import { effortChoice, effortIndexFromRatio, effortPanelLabel, nextEffortIndex } from './effort-picker.js'
+
+const TIERS = ['low', 'medium', 'high']
+
+test('an unset effort reads as the App default in the panel, not as its first tier', () => {
+  assert.equal(effortPanelLabel(TIERS, -1), 'App default')
+  assert.equal(effortPanelLabel(TIERS, 0), 'low')
+  assert.equal(effortPanelLabel(TIERS, 2), 'high')
+})
+
+test('choosing the first tier from an unset effort commits it', () => {
+  assert.equal(effortChoice(TIERS, 0, -1), 'low')
+  assert.equal(effortChoice(TIERS, 1, -1), 'medium')
+})
+
+test('choosing the tier already chosen commits nothing', () => {
+  assert.equal(effortChoice(TIERS, 1, 1), null)
+  assert.equal(effortChoice(TIERS, 7, 1), null)
+})
+
+test('from an unset effort, the arrows land on the first stop and End on the last', () => {
+  assert.equal(nextEffortIndex(-1, 'ArrowRight', 3), 0)
+  assert.equal(nextEffortIndex(-1, 'ArrowLeft', 3), 0)
+  assert.equal(nextEffortIndex(-1, 'Home', 3), 0)
+  assert.equal(nextEffortIndex(-1, 'End', 3), 2)
+})
+
+test('the effort panel shows an unset effort as unset and opens below like the other pickers', () => {
+  const panel = readFileSync(new URL('./EffortPicker.jsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(panel, /Math\.max\(0, tiers\.indexOf\(value\)\)/)
+  assert.match(panel, /effortPanelLabel\(/)
+  assert.match(panel, /effortChoice\(/)
+  assert.match(panel, /data-unset=/)
+  assert.doesNotMatch(panel, /prefer: 'above'/)
+  const css = readFileSync(new URL('./effort-panel.css', import.meta.url), 'utf8')
+  assert.doesNotMatch(css, /text-transform: capitalize/, 'the panel spells a tier as the App does, like the trigger')
+})
 
 test('effortIndexFromRatio snaps cleanly across 2-6 tier scales', () => {
   assert.equal(effortIndexFromRatio(0, 6), 0)
