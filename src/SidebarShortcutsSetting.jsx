@@ -2,7 +2,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, DotsSixVertical } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import { hasTauri } from './platform.js'
-import { DEFAULT_SHORTCUTS, SHORTCUTS, moveSidebarShortcut } from './sidebar-tools.js'
+import { DEFAULT_SHORTCUTS, SHORTCUTS, moveSidebarShortcut, shortcutShown } from './sidebar-tools.js'
 import Toggle from './Toggle.jsx'
 import { useSidebarShortcutDrag } from './use-sidebar-shortcut-drag.js'
 
@@ -10,7 +10,7 @@ function allRows(tools) {
   return [...tools, ...Object.keys(SHORTCUTS).filter(id => !tools.includes(id))]
 }
 
-export default function SidebarShortcutsSetting({ tools, onChange }) {
+export default function SidebarShortcutsSetting({ tools, onChange, web = false }) {
   // Keep a switch under the pointer when it is turned off and back on.
   const [order, setOrder] = useState(() => allRows(tools))
   const [picker, setPicker] = useState(null)
@@ -18,7 +18,7 @@ export default function SidebarShortcutsSetting({ tools, onChange }) {
   const instructions = useId()
   const focusAfterMove = useRef(null)
   const closePicker = useCallback(() => setPicker(null), [])
-  const rows = order.filter(id => id !== 'browser' || hasTauri)
+  const rows = order.filter(id => (id !== 'browser' || hasTauri) && shortcutShown(id, { web }))
   const shown = rows.filter(id => tools.includes(id))
   const pickedIndex = picker ? shown.indexOf(picker.id) : -1
   function commit(next, id, grip) {

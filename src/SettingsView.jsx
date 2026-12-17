@@ -1239,7 +1239,7 @@ export default function SettingsView({
               {startupNote}
             </p>
           )}
-          <SidebarShortcutsSetting tools={prefs.sidebar_tools} onChange={tools => {
+          <SidebarShortcutsSetting tools={prefs.sidebar_tools} web={web} onChange={tools => {
             if (!setPref({ sidebar_tools: tools })) return false
             onSidebarToolsChange?.(tools)
             return true

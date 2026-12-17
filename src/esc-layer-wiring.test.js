@@ -13,9 +13,11 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
+import { consoleSources } from './console-sources.js'
 
-const FILES = readdirSync(new URL('.', import.meta.url)).filter((file) => file.endsWith('.jsx'))
+// Feature folders included (src/features/<id>/), so a feature's dialog is held to it too.
+const FILES = consoleSources((file) => file.endsWith('.jsx'))
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
 // `aria-modal` is the declaration that makes a thing a dialog. Matching it

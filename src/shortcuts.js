@@ -7,6 +7,8 @@
 // serves every desktop. `Ctrl` in a combo is only ever the literal
 // Control key on macOS (on the others it is `Mod`).
 
+import { FEATURES } from './features/views.js'
+
 const PREFS_KEY = 'openremote-shortcuts'
 
 // Every action that can carry a key, in the order the cheat sheet and the
@@ -48,6 +50,9 @@ export const ACTIONS = [
   { id: 'view-account', group: 'navigation', label: 'Account', keys: null, navigates: true },
   { id: 'view-mobile', group: 'navigation', label: 'Mobile', keys: null, navigates: true },
   { id: 'view-metrics', group: 'navigation', label: 'Metrics', keys: null, navigates: true },
+  // Feature views with a shortcut (src/features/<id>/manifest.js), wired by
+  // FeatureShortcuts in src/features/index.jsx.
+  ...FEATURES.actions,
   { id: 'focus-composer', group: 'chat', label: 'Focus the composer', keys: 'Mod+L' },
   { id: 'steer', group: 'chat', label: 'Steer', keys: 'Mod+Enter' },
   { id: 'interrupt', group: 'chat', label: 'Interrupt the turn', keys: 'Esc' },

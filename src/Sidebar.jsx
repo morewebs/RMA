@@ -1629,7 +1629,7 @@ export default function Sidebar({
       </div>
       <nav className="sb-list" aria-label="Workspace, projects and chats" ref={listRef} onClickCapture={followSelection}>
         <SidebarTools active={navigationHighlight} onSelect={onSelect}
-          tools={visibleToolsForMode(tools, capabilities)} onBrowser={onBrowser} browserOpen={browserOpen} paired={paired}>
+          tools={visibleToolsForMode(tools, capabilities)} onBrowser={onBrowser} browserOpen={browserOpen} paired={paired} web={web}>
           <div className={`machines-reveal${mode === 'cloud' ? '' : ' closed'}`}>
             <div className="machines-clip">
               <button type="button"

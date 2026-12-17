@@ -12,13 +12,13 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
+import { consoleSources } from './console-sources.js'
 
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
-const views = readdirSync(new URL('.', import.meta.url))
-  .filter((name) => name.endsWith('.jsx'))
-  .sort()
+// Feature folders included (src/features/<id>/), so a feature's view is held to it too.
+const views = consoleSources((name) => name.endsWith('.jsx'))
 
 test('no console view draws its own native select', () => {
   const offenders = views.filter((name) => /<select\b/.test(source(name)))

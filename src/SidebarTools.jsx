@@ -3,7 +3,8 @@ import {
   CalendarDots, ClockCounterClockwise, GitPullRequest, Globe, Kanban, PuzzlePiece, Robot,
 } from '@phosphor-icons/react'
 import { isMobile } from './platform.js'
-import { DEFAULT_SHORTCUTS, SHORTCUTS } from './sidebar-tools.js'
+import { DEFAULT_SHORTCUTS, SHORTCUTS, shortcutShown } from './sidebar-tools.js'
+import { FEATURE_ICONS } from './features/index.jsx'
 
 const ICONS = {
   bots: Robot,
@@ -13,15 +14,16 @@ const ICONS = {
   automations: CalendarDots,
   skills: PuzzlePiece,
   browser: Globe,
+  ...FEATURE_ICONS,
 }
 
 export default function SidebarTools({
-  active, onSelect, tools = DEFAULT_SHORTCUTS, onBrowser, browserOpen, paired, children,
+  active, onSelect, tools = DEFAULT_SHORTCUTS, onBrowser, browserOpen, paired, web = false, children,
 }) {
   if (paired) return children
   const current = active === 'plugins' ? 'skills' : active
   const browser = isMobile ? 'browser' : 'browser pane'
-  const visible = tools.filter(id => id !== 'browser' || onBrowser)
+  const visible = tools.filter(id => (id !== 'browser' || onBrowser) && shortcutShown(id, { web }))
   if (!visible.length) return null
   return (
     <div className="sb-tools" role="group" aria-label="Workspace tools">

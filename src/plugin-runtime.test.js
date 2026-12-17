@@ -262,8 +262,11 @@ test('words go in at the cursor with a space where they would touch', () => {
 test("a plugin view passes up only the app's moving-around keys, by name, and only while focused", async () => {
   const { PLUGIN_KEY_ACTIONS, keyPassesUp } = await import('./plugin-runtime.js')
   const { CATALOG } = await import('./shortcuts.js')
+  const { FEATURES } = await import('./features/views.js')
   // The list itself, so a change to it is a change someone made on purpose.
+  // Feature views' own keys (src/features/<id>/) join it as navigation.
   assert.deepEqual([...PLUGIN_KEY_ACTIONS].sort(), [
+    ...FEATURES.actions.map(({ id }) => id),
     'cheat-sheet',
     'first-chat',
     'focus-pane-1',
@@ -284,7 +287,7 @@ test("a plugin view passes up only the app's moving-around keys, by name, and on
     'view-mobile',
     'view-plugins',
     'view-settings',
-  ])
+  ].sort())
   // Every name is a real action, and every action that passes is on it.
   const ids = new Set(CATALOG.map((a) => a.id))
   for (const id of PLUGIN_KEY_ACTIONS) assert.ok(ids.has(id), id)

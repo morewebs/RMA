@@ -1,3 +1,6 @@
+import { FEATURES, featureById } from './features/views.js'
+
+// Feature views join the group their manifest names (src/features/<id>/).
 export const SIDEBAR_TOOL_GROUPS = [
   {
     label: 'Work',
@@ -5,6 +8,7 @@ export const SIDEBAR_TOOL_GROUPS = [
       { id: 'board', label: 'Board' },
       { id: 'feed', label: 'Activity feed' },
       { id: 'issues', label: 'Issues & pull requests' },
+      ...FEATURES.groups.Work,
     ],
   },
   {
@@ -13,6 +17,7 @@ export const SIDEBAR_TOOL_GROUPS = [
       { id: 'automations', label: 'Automations' },
       { id: 'skills', label: 'Skills' },
       { id: 'plugins', label: 'Plugins' },
+      ...FEATURES.groups.Setup,
     ],
   },
 ]
@@ -31,12 +36,21 @@ export const SHORTCUTS = {
   automations: 'Automations',
   issues: 'Issues & pull requests',
   browser: 'Browser',
+  // Feature views whose manifest says `tile`: offered, never on by default.
+  ...FEATURES.tiles,
 }
 export const DEFAULT_SHORTCUTS = ['board', 'bots', 'skills', 'machines']
 
 export function sidebarShortcuts(value) {
   if (!Array.isArray(value)) return DEFAULT_SHORTCUTS
   return [...new Set(value.filter(id => typeof id === 'string' && Object.hasOwn(SHORTCUTS, id)))]
+}
+
+// The web console routes only the feature views whose manifest says `web`,
+// so it never offers or draws a tile for one it could not open.
+export function shortcutShown(id, { web = false } = {}) {
+  const feature = featureById(id)
+  return !feature || !web || feature.web
 }
 
 export function moveSidebarShortcut(order, movable, id, target) {

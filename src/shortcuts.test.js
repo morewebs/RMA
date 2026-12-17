@@ -248,8 +248,16 @@ test('every action in the catalog is wired to the window', async () => {
   for (const text of sources) {
     for (const match of text.matchAll(/useShortcut\(\s*'([a-z0-9-]+)'/g)) wired.add(match[1])
   }
-  const missing = ACTIONS.filter((a) => !wired.has(a.id) && !/^model-\d+$/.test(a.id)).map((a) => a.id)
+  // A feature view's action (src/features/<id>/) is the other generated
+  // family: FeatureShortcuts wires one per view, and both shells mount it.
+  const { FEATURES } = await import('./features/views.js')
+  const featureActions = new Set(FEATURES.actions.map((a) => a.id))
+  const missing = ACTIONS.filter((a) => !wired.has(a.id) && !/^model-\d+$/.test(a.id) && !featureActions.has(a.id)).map((a) => a.id)
   assert.deepEqual(missing, [], `actions a key cannot reach: ${missing.join(', ')}`)
+  const index = readFileSync(new URL('features/index.jsx', dir), 'utf8')
+  assert.match(index, /useShortcut\(`view-\$\{id\}`, \(\) => onOpen\(id\), enabled\)/, 'feature views keep their generated wire')
+  assert.match(readFileSync(new URL('App.jsx', dir), 'utf8'), /<FeatureShortcuts onOpen=\{goView\}/)
+  assert.match(readFileSync(new URL('web/WebShell.jsx', dir), 'utf8'), /<FeatureShortcuts onOpen=\{goView\}/)
   // And the generated family has its one wire, in the views that own pickers.
   assert.ok(
     sources.some((text) => text.includes('useModelSwitches(')),

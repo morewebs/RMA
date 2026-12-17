@@ -101,6 +101,7 @@ import {
   runRule,
   subscribeRuleRun,
 } from './rule-run.js'
+import { FEATURE_ICONS } from './features/index.jsx'
 import './keyboard.css'
 
 const viewGlyph = {
@@ -117,6 +118,8 @@ const viewGlyph = {
   'skills': BookOpen,
   'bots': Robot,
   'teams': UsersThree,
+  // Feature views (src/features/<id>/) bring their own glyph.
+  ...FEATURE_ICONS,
 }
 
 const VIEW_ICONS = Object.fromEntries(

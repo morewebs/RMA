@@ -11,9 +11,11 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
+import { consoleSources } from './console-sources.js'
 
-const FILES = readdirSync(new URL('.', import.meta.url)).filter((file) => file.endsWith('.jsx'))
+// Feature folders included (src/features/<id>/), so a feature's view is held to it too.
+const FILES = consoleSources((file) => file.endsWith('.jsx'))
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
 // The shape that means a caught error is being shown in its own words. It keys
@@ -71,6 +73,6 @@ test('the scan reads code, not prose about code', () => {
 test('every view that calls the rule imports it, and the rule is the only place it lives', () => {
   const users = FILES.filter((file) => source(file).includes('errorCopy('))
   assert.ok(users.length > 10, 'the rule is in use')
-  const missing = users.filter((file) => !source(file).includes("from './error-copy.js'"))
+  const missing = users.filter((file) => !/from '(?:\.\/|(?:\.\.\/)+)error-copy\.js'/.test(source(file)))
   assert.deepEqual(missing, [], `views using errorCopy without importing it: ${missing.join(', ')}`)
 })

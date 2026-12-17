@@ -3,6 +3,7 @@ import test from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
+import { featureViews } from '../vite.features.js'
 import { SIDEBAR_TOOL_GROUPS, isSidebarTool, moveSidebarShortcut } from './sidebar-tools.js'
 
 test('secondary tools live in Work or Setup and every destination is unique', () => {
@@ -26,7 +27,8 @@ test('moving a shortcut across several positions preserves hidden and disabled r
 })
 
 test('sidebar combines skills and plugins and respects customized shortcuts', async (t) => {
-  const vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, watch: null },
+  // The feature views plugin serves the glyphs SidebarTools reads beside its own.
+  const vite = await createServer({ configFile: false, plugins: [featureViews()], server: { middlewareMode: true, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true }, oxc: { jsx: { runtime: 'automatic' } } })
   t.after(() => vite.close())
   const { default: Tools } = await vite.ssrLoadModule('/src/SidebarTools.jsx')

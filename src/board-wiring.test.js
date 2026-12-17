@@ -13,6 +13,8 @@ test('board is registered in STATIC_VIEWS and mounted by App.jsx', () => {
   const line = app.match(/const STATIC_VIEWS = \[([^\]]+)\]/)
   assert.ok(line, 'App.jsx declares STATIC_VIEWS')
   assert.match(line[1], /'board'/, 'board is registered in STATIC_VIEWS')
+  // Board stays a built-in; feature views join the same list from the registry.
+  assert.match(line[1], /\.\.\.BOT_SURFACE_VIEWS, \.\.\.FEATURES\.ids$/, 'feature views are routes too')
   assert.match(app, /import BoardView from '\.\/BoardView\.jsx'/)
   assert.match(app, /import \{ boardStartSeed \} from '\.\/board\.js'/)
   assert.match(app, /view === 'board' \? \(\s*<BoardView/)
