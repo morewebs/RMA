@@ -773,6 +773,183 @@ async fn a_staged_server_lists_the_manage_tools_once_the_chat_has_a_worker() {
     assert_eq!(gates.body["team"], true, "{}", gates.raw);
 }
 
+/// A chat's MCP server as its App runs it: newline-delimited JSON-RPC over
+/// stdio, read one frame at a time, in the order the server writes them.
+struct ChatServer {
+    _child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    lines: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+}
+
+impl ChatServer {
+    async fn start(daemon: &TestDaemon, chat: &str) -> Self {
+        use tokio::io::AsyncBufReadExt;
+        std::fs::write(daemon.data_dir().join("token"), &daemon.token).unwrap();
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_openremote-daemon"))
+            .args(["mcp-chat", "--session", chat, "--port"])
+            .arg(daemon.addr.port().to_string())
+            .arg("--data-dir")
+            .arg(daemon.data_dir())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut server = Self {
+            _child: child,
+            stdin,
+            lines,
+        };
+        server
+            .send(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}))
+            .await;
+        let hello = server.next(std::time::Duration::from_secs(30)).await;
+        assert_eq!(hello.map(|h| h["id"].clone()), Some(json!(1)));
+        server
+    }
+
+    async fn send(&mut self, frame: Value) {
+        use tokio::io::AsyncWriteExt;
+        self.stdin
+            .write_all(format!("{frame}\n").as_bytes())
+            .await
+            .unwrap();
+        self.stdin.flush().await.unwrap();
+    }
+
+    /// The next frame the server writes, or None when it writes nothing
+    /// within `limit`.
+    async fn next(&mut self, limit: std::time::Duration) -> Option<Value> {
+        let line = tokio::time::timeout(limit, self.lines.next_line())
+            .await
+            .ok()?
+            .unwrap()?;
+        Some(serde_json::from_str(&line).unwrap())
+    }
+}
+
+/// The server answers each request as it can: a wait that runs for
+/// seconds holds up nothing else the App asks meanwhile (Apps run reading
+/// tools side by side).
+#[tokio::test]
+async fn a_chats_mcp_server_answers_other_requests_while_a_wait_runs() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "hold on", "title": "Held worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_status(&daemon, &worker, &["working"]).await;
+
+    let mut server = ChatServer::start(&daemon, &lead).await;
+    server
+        .send(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "agents_query", "arguments": {"action": "wait", "timeout_s": 10}}}))
+        .await;
+    server
+        .send(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "agents_query", "arguments": {"action": "list"}}}))
+        .await;
+    server
+        .send(json!({"jsonrpc": "2.0", "id": 5, "method": "ping"}))
+        .await;
+    let mut answered = Vec::new();
+    while answered.len() < 2 {
+        let frame = server
+            .next(std::time::Duration::from_secs(5))
+            .await
+            .expect("the list and the ping are answered while the wait runs");
+        answered.push(frame);
+    }
+    let ids: Vec<Value> = answered.iter().map(|f| f["id"].clone()).collect();
+    assert!(
+        ids.contains(&json!(4)) && ids.contains(&json!(5)),
+        "{answered:?}"
+    );
+    let listed = answered.iter().find(|f| f["id"] == 4).unwrap();
+    assert!(
+        listed["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Held worker"),
+        "{listed}"
+    );
+    // The wait still ends with the report it waited for.
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    let waited = server
+        .next(std::time::Duration::from_secs(30))
+        .await
+        .expect("the wait answers");
+    assert_eq!(waited["id"], 3, "{waited}");
+    assert!(
+        waited["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Report from your worker \"Held worker\""),
+        "{waited}"
+    );
+}
+
+/// A wait the App cancelled (the user interrupted the lead) is dropped:
+/// it takes no report, the report reaches the lead the usual way, and the
+/// cancelled request gets no answer.
+#[tokio::test]
+async fn a_cancelled_wait_leaves_the_report_for_the_lead() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "hold on", "title": "Held worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_status(&daemon, &worker, &["working"]).await;
+
+    let mut server = ChatServer::start(&daemon, &lead).await;
+    server
+        .send(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "agents_query", "arguments": {"action": "wait", "timeout_s": 25}}}))
+        .await;
+    // The daemon has the wait before the App gives up on it.
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    server
+        .send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 3, "reason": "interrupted"}}))
+        .await;
+    // Nothing says when the daemon has let the wait go, so the test gives
+    // the closed request a moment to reach it before the report exists.
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    until_status(&daemon, &worker, &["idle"]).await;
+
+    // The idle lead is woken with the report, as if no wait had run.
+    let events = until_count(
+        &daemon,
+        &format!("/sessions/{lead}/events"),
+        "message.added",
+        1,
+    )
+    .await;
+    let report = user_messages(&events)
+        .into_iter()
+        .find(|m| m["origin"]["report"] == true)
+        .expect("the report reached the lead");
+    assert_eq!(report["origin"]["chat"], worker.as_str());
+    // And the cancelled wait never answers.
+    let late = server.next(std::time::Duration::from_secs(1)).await;
+    assert!(late.is_none(), "{late:?}");
+}
+
 #[tokio::test]
 async fn compact_team_tools_support_idempotent_spawn_worktree_diff_clean_and_lifecycle() {
     let daemon = start_daemon(&[]).await;

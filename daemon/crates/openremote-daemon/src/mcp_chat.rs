@@ -16,12 +16,17 @@
 //! manage them. What is listed only ever grows, so a tool the chat has used
 //! is never taken away. Without `--staged` everything is listed at once.
 
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
 /// The MCP revision this server speaks when the client names none.
 const PROTOCOL: &str = "2025-06-18";
@@ -156,131 +161,323 @@ pub async fn run(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut lines = BufReader::new(tokio::io::stdin()).lines();
-    let mut stdout = tokio::io::stdout();
-    // The gates seen open so far, and the ones the last listing was made
-    // through (None: the client has not listed yet, so there is nothing to
-    // say has changed).
     // Nothing here runs on a timer: the gates are read when the server
     // starts, when the client lists, and after each tool call while one is
     // still shut. A gate the user opens from Settings reaches a running chat
     // at its next tool call.
-    let mut open = if config.staged {
+    let open = if config.staged {
         gates(&config, &token).await
     } else {
         Gates::default()
     };
-    let mut listed: Option<Gates> = None;
-    while let Ok(Some(line)) = lines.next_line().await {
-        let Ok(message) = serde_json::from_str::<Value>(&line) else {
-            continue;
+    // One writer owns stdout, so the answers of requests that run side by
+    // side never interleave within a line.
+    let (out, frames) = mpsc::unbounded_channel();
+    let writer = tokio::spawn(write_frames(frames));
+    let server = Arc::new(Server {
+        config,
+        token,
+        seen: Mutex::new(Seen { open, listed: None }),
+        out,
+    });
+    let mut requests = Requests::default();
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    loop {
+        let line = match lines.next_line().await {
+            Ok(Some(line)) => line,
+            // A line that is not UTF-8 is skipped like any other unreadable
+            // line; the ones after it are still read.
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => continue,
+            Ok(None) | Err(_) => break,
         };
-        // A notification has no id and wants no answer.
-        let Some(id) = message.get("id").cloned() else {
+        if server.out.is_closed() {
+            break;
+        }
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
         let method = message.get("method").and_then(Value::as_str).unwrap_or("");
         let params = message.get("params").cloned().unwrap_or(Value::Null);
-        let reply = match method {
-            "initialize" => {
-                let mut answer = json!({
-                    "protocolVersion": params
-                        .get("protocolVersion")
-                        .and_then(Value::as_str)
-                        .unwrap_or(PROTOCOL),
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "openremote", "version": env!("CARGO_PKG_VERSION")},
-                });
-                if config.staged {
-                    answer["capabilities"]["tools"]["listChanged"] = json!(true);
-                    answer["instructions"] = json!(INSTRUCTIONS);
+        // A notification has no id and wants no answer. The one acted on is
+        // a cancellation: the App has given up on that request.
+        let Some(id) = message.get("id").cloned() else {
+            if method == "notifications/cancelled" {
+                if let Some(request) = params.get("requestId") {
+                    requests.cancel(request);
                 }
-                Ok(answer)
             }
-            "ping" => Ok(json!({})),
-            "tools/list" => {
-                let mut tools = vec![tool()];
-                let gate = async {
-                    if config.staged {
-                        gates(&config, &token).await
-                    } else {
-                        Gates::default()
-                    }
-                };
-                let (browser, agents, plugins, bots, current) = tokio::join!(
-                    browser_tools(&config, &token),
-                    agent_tools(&config, &token),
-                    plugin_tools(&config, &token),
-                    bot_tools(&config, &token),
-                    gate,
-                );
-                if config.staged {
-                    tools.extend(browser);
-                    tools.extend(agents);
-                    tools.extend(plugins);
-                    tools.extend(bots);
-                    open = open.with(current);
-                    listed = Some(open);
-                    tools = staged(tools, open);
-                } else {
-                    let (compressed_browser, compressed_any) = compact_browser_tools(browser);
-                    tools.extend(compressed_browser);
-                    tools.extend(agents);
-                    if compressed_any {
-                        tools.push(schema_tool());
-                    }
-                    tools.extend(plugins);
-                    tools.extend(bots);
-                }
-                Ok(json!({"tools": tools}))
-            }
-            "tools/call" => Ok(call(&config, &token, &params).await),
-            other => Err(json!({"code": -32601, "message": format!("no method {other}")})),
+            continue;
         };
-        let frame = match reply {
+        match method {
+            "initialize" => server.answer(id, Ok(server.hello(&params))),
+            "ping" => server.answer(id, Ok(json!({}))),
+            "tools/list" => {
+                let server = Arc::clone(&server);
+                requests.start(&id.clone(), true, move |_| async move {
+                    let tools = server.list().await;
+                    server.answer(id, Ok(tools));
+                });
+            }
+            "tools/call" => {
+                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                let droppable = !changes_the_team(name);
+                let server = Arc::clone(&server);
+                requests.start(&id.clone(), droppable, move |cancelled| async move {
+                    let result = call(&server.config, &server.token, &params).await;
+                    // A call is how a chat usually opens a gate (its first
+                    // browser tool, its first worker): the note that says so
+                    // follows the answer, before the agent's next request.
+                    let note = server.regate().await;
+                    if !cancelled.load(Ordering::SeqCst) {
+                        server.answer(id, Ok(result));
+                    }
+                    if let Some(note) = note {
+                        server.send(note);
+                    }
+                });
+            }
+            other => server.answer(
+                id,
+                Err(json!({"code": -32601, "message": format!("no method {other}")})),
+            ),
+        }
+    }
+    // Nobody reads an answer any more: what can be dropped is, and a change
+    // to the team that has begun is let finish.
+    requests.finish().await;
+    drop(server);
+    let _ = writer.await;
+    ExitCode::SUCCESS
+}
+
+/// What every request being answered shares.
+struct Server {
+    config: Config,
+    token: String,
+    seen: Mutex<Seen>,
+    /// To the one writer of stdout.
+    out: mpsc::UnboundedSender<Value>,
+}
+
+/// The gates seen open so far, and the ones the last listing was made
+/// through (None: the client has not listed yet, so there is nothing to say
+/// has changed).
+struct Seen {
+    open: Gates,
+    listed: Option<Gates>,
+}
+
+impl Server {
+    fn send(&self, frame: Value) {
+        let _ = self.out.send(frame);
+    }
+
+    fn answer(&self, id: Value, reply: Result<Value, Value>) {
+        self.send(match reply {
             Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
             Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
+        });
+    }
+
+    fn seen(&self) -> std::sync::MutexGuard<'_, Seen> {
+        crate::supervisor::lock_recovering(&self.seen)
+    }
+
+    fn hello(&self, params: &Value) -> Value {
+        let mut answer = json!({
+            "protocolVersion": params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or(PROTOCOL),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "openremote", "version": env!("CARGO_PKG_VERSION")},
+        });
+        if self.config.staged {
+            answer["capabilities"]["tools"]["listChanged"] = json!(true);
+            answer["instructions"] = json!(INSTRUCTIONS);
+        }
+        answer
+    }
+
+    async fn list(&self) -> Value {
+        let (config, token) = (&self.config, self.token.as_str());
+        let mut tools = vec![tool()];
+        let gate = async {
+            if config.staged {
+                gates(config, token).await
+            } else {
+                Gates::default()
+            }
         };
+        let (browser, agents, plugins, bots, current) = tokio::join!(
+            browser_tools(config, token),
+            agent_tools(config, token),
+            plugin_tools(config, token),
+            bot_tools(config, token),
+            gate,
+        );
+        if config.staged {
+            tools.extend(browser);
+            tools.extend(agents);
+            tools.extend(plugins);
+            tools.extend(bots);
+            let open = {
+                let mut seen = self.seen();
+                seen.open = seen.open.with(current);
+                seen.listed = Some(seen.open);
+                seen.open
+            };
+            tools = staged(tools, open);
+        } else {
+            let (compressed_browser, compressed_any) = compact_browser_tools(browser);
+            tools.extend(compressed_browser);
+            tools.extend(agents);
+            if compressed_any {
+                tools.push(schema_tool());
+            }
+            tools.extend(plugins);
+            tools.extend(bots);
+        }
+        json!({"tools": tools})
+    }
+
+    /// Ask the daemon for the gates again after a call; when one opened
+    /// since the client last listed, the note that tells it the list
+    /// changed (it lists again). Once every gate is open there is nothing
+    /// left to ask.
+    async fn regate(&self) -> Option<Value> {
+        if !self.config.staged {
+            return None;
+        }
+        {
+            let seen = self.seen();
+            if seen.listed.is_none() || seen.open.all_open() {
+                return None;
+            }
+        }
+        let now = gates(&self.config, &self.token).await;
+        let mut seen = self.seen();
+        seen.open = seen.open.with(now);
+        let open = seen.open;
+        if seen.listed.is_some_and(|was| was != open) {
+            seen.listed = Some(open);
+            return Some(json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
+        }
+        None
+    }
+}
+
+/// The requests being answered, by id, so a cancellation finds its own.
+#[derive(Default)]
+struct Requests {
+    running: Arc<Mutex<HashMap<String, Running>>>,
+    started: u64,
+}
+
+struct Running {
+    /// Which start of this id it is: a client that reuses an id once its
+    /// request is answered starts a new one.
+    start: u64,
+    task: JoinHandle<()>,
+    /// Dropped when the App cancels it. Otherwise it runs to its end and
+    /// only its answer is held back.
+    droppable: bool,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Requests {
+    fn start<F>(&mut self, id: &Value, droppable: bool, work: impl FnOnce(Arc<AtomicBool>) -> F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        self.started += 1;
+        let start = self.started;
+        let key = id.to_string();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let work = work(Arc::clone(&cancelled));
+        let running = Arc::clone(&self.running);
+        let done = key.clone();
+        // Held while the task is spawned, so the task's own removal (when
+        // it ends at once) finds its entry in place.
+        let mut book = crate::supervisor::lock_recovering(&self.running);
+        let task = tokio::spawn(async move {
+            work.await;
+            let mut book = crate::supervisor::lock_recovering(&running);
+            if book.get(&done).is_some_and(|r| r.start == start) {
+                book.remove(&done);
+            }
+        });
+        book.insert(
+            key,
+            Running {
+                start,
+                task,
+                droppable,
+                cancelled,
+            },
+        );
+    }
+
+    /// The App gave up on `id`: no answer goes out for it, and it stops
+    /// unless it is a change to the team that has to finish.
+    fn cancel(&self, id: &Value) {
+        let key = id.to_string();
+        let mut book = crate::supervisor::lock_recovering(&self.running);
+        let Some(running) = book.get(&key) else {
+            return;
+        };
+        running.cancelled.store(true, Ordering::SeqCst);
+        if running.droppable {
+            if let Some(running) = book.remove(&key) {
+                running.task.abort();
+            }
+        }
+    }
+
+    /// Drop what can be dropped and wait for the rest to end.
+    async fn finish(self) {
+        let tasks: Vec<JoinHandle<()>> = {
+            let mut book = crate::supervisor::lock_recovering(&self.running);
+            book.drain()
+                .map(|(_, running)| {
+                    if running.droppable {
+                        running.task.abort();
+                    }
+                    running.task
+                })
+                .collect()
+        };
+        for task in tasks {
+            let _ = task.await;
+        }
+    }
+}
+
+/// A team call that changes the team (starting a worker above all) runs to
+/// its end even when the App gives up on it: dropped halfway, the daemon
+/// could be left with a worker nobody was told about. Everything else is
+/// dropped on a cancellation, as MCP asks.
+fn changes_the_team(name: &str) -> bool {
+    route(name) == Route::Agents
+        && !matches!(
+            name,
+            "agents_query" | "agents_harnesses" | "agents_list" | "agents_read" | "agents_wait"
+        )
+}
+
+async fn write_frames(mut frames: mpsc::UnboundedReceiver<Value>) {
+    let mut stdout = tokio::io::stdout();
+    while let Some(frame) = frames.recv().await {
         if !write_frame(&mut stdout, &frame).await {
             break;
         }
-        // A call is how a chat usually opens a gate (its first browser tool,
-        // its first worker): say so before the agent's next request. Once
-        // every gate is open there is nothing left to ask.
-        if method == "tools/call"
-            && config.staged
-            && listed.is_some()
-            && !open.all_open()
-            && !regate(&config, &token, &mut open, &mut listed, &mut stdout).await
-        {
-            break;
-        }
     }
-    ExitCode::SUCCESS
 }
 
 async fn write_frame(stdout: &mut tokio::io::Stdout, frame: &Value) -> bool {
     let mut out = serde_json::to_string(frame).expect("a frame serializes");
     out.push('\n');
     stdout.write_all(out.as_bytes()).await.is_ok() && stdout.flush().await.is_ok()
-}
-
-/// Ask the daemon for the gates again; when one opened since the client last
-/// listed, tell it the list changed (it lists again). False when stdout is gone.
-async fn regate(
-    config: &Config,
-    token: &str,
-    open: &mut Gates,
-    listed: &mut Option<Gates>,
-    stdout: &mut tokio::io::Stdout,
-) -> bool {
-    *open = open.with(gates(config, token).await);
-    if listed.is_some_and(|was| was != *open) {
-        *listed = Some(*open);
-        let note = json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"});
-        return write_frame(stdout, &note).await;
-    }
-    true
 }
 
 /// The gates the daemon has open for this chat; all shut when it can't be
@@ -494,6 +691,23 @@ async fn call_daemon(config: &Config, token: &str, kind: &str, params: &Value) -
     // answer (even "the browser didn't answer in time") is what arrives;
     // a plugin tool may take up to ten minutes.
     let wait = if kind == "plugins" { 660 } else { 75 };
+    call_daemon_within(
+        config,
+        token,
+        kind,
+        params,
+        std::time::Duration::from_secs(wait),
+    )
+    .await
+}
+
+async fn call_daemon_within(
+    config: &Config,
+    token: &str,
+    kind: &str,
+    params: &Value,
+    limit: std::time::Duration,
+) -> Value {
     let url = format!(
         "http://127.0.0.1:{}/sessions/{}/{kind}/call",
         config.port(),
@@ -508,7 +722,7 @@ async fn call_daemon(config: &Config, token: &str, kind: &str, params: &Value) -
     let http = openremote_cloud::https::Http::new();
     match http
         .request_within(
-            std::time::Duration::from_secs(wait),
+            limit,
             "POST",
             &url,
             &[("authorization", bearer.as_str())],
@@ -526,8 +740,29 @@ async fn call_daemon(config: &Config, token: &str, kind: &str, params: &Value) -
                     .unwrap_or("OpenRemote refused the call"),
             )
         }
+        Err(openremote_cloud::https::HttpError::Timeout) => outlasted(
+            params.get("name").and_then(Value::as_str).unwrap_or(kind),
+            limit,
+        ),
         Err(e) => failure(&format!("OpenRemote is not reachable: {e}")),
     }
+}
+
+/// A call the daemon had not answered when its time was up. The daemon may
+/// still be doing it (a worker may still be starting), so the agent is told
+/// that, and for a change to the team where to look before it asks again.
+fn outlasted(name: &str, limit: std::time::Duration) -> Value {
+    let check = match name {
+        "agents_act" => "; check with agents_query list before calling it again",
+        "agents_spawn" | "agents_message" | "agents_stop" => {
+            "; check with agents_list before calling it again"
+        }
+        _ => "",
+    };
+    failure(&format!(
+        "{name} outlasted {} s and may still complete{check}.",
+        limit.as_secs()
+    ))
 }
 
 /// The tool's answer: the daemon's condensed chat, or its refusal as a
@@ -956,6 +1191,75 @@ mod tests {
             assert!(!name.contains("__"), "{name}");
             assert_ne!(route(&name), Route::Plugin, "{name}");
             assert_ne!(route(&name), Route::Unknown, "{name}");
+        }
+    }
+
+    /// A call the daemon has not answered when its time is up may still be
+    /// under way there (a worker still starting): the agent is told so, and
+    /// where to look, rather than that OpenRemote cannot be reached.
+    #[tokio::test]
+    async fn a_call_that_outlasts_its_limit_may_still_complete() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Accepts every request and never answers one.
+        let held = tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                open.push(socket);
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            session: "s1".into(),
+            port,
+            data_dir: dir.path().to_path_buf(),
+            staged: false,
+        };
+        let limit = std::time::Duration::from_secs(1);
+        let text = |answer: &Value| answer["content"][0]["text"].as_str().unwrap().to_string();
+        let spawn = json!({"name": "agents_act", "arguments": {"action": "spawn"}});
+        let answer = call_daemon_within(&config, "t", "agents", &spawn, limit).await;
+        assert_eq!(answer["isError"], true, "{answer}");
+        assert_eq!(
+            text(&answer),
+            "agents_act outlasted 1 s and may still complete; check with agents_query list before calling it again."
+        );
+        let classic = json!({"name": "agents_spawn", "arguments": {}});
+        let answer = call_daemon_within(&config, "t", "agents", &classic, limit).await;
+        assert!(text(&answer).ends_with("check with agents_list before calling it again."));
+        let click = json!({"name": "browser_click", "arguments": {}});
+        let answer = call_daemon_within(&config, "t", "browser", &click, limit).await;
+        assert_eq!(
+            text(&answer),
+            "browser_click outlasted 1 s and may still complete."
+        );
+        held.abort();
+    }
+
+    #[test]
+    fn a_change_to_the_team_runs_to_its_end_and_the_rest_is_dropped() {
+        for name in [
+            "agents_act",
+            "agents_spawn",
+            "agents_message",
+            "agents_stop",
+            "agents_report",
+        ] {
+            assert!(changes_the_team(name), "{name}");
+        }
+        for name in [
+            "agents_query",
+            "agents_wait",
+            "agents_list",
+            "agents_read",
+            "agents_harnesses",
+            "browser_click",
+            "notes__find",
+            "read_chat",
+        ] {
+            assert!(!changes_the_team(name), "{name}");
         }
     }
 
