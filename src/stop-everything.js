@@ -88,18 +88,40 @@ function byLevel(root, below) {
 }
 
 /**
- * The teams a stop takes down, oldest root first. A root is a live chat whose
- * lead is not live (a chat of its own, or a worker whose lead is down); its
- * team is everything live under it. A team is kept only when something in it
- * is busy: an idle chat, or an idle lead with idle workers, is not running.
+ * The teams a stop takes down, oldest root first. A root is a live chat with
+ * no live chat anywhere above it: the daemon's stop of a chat walks every
+ * chat under it, down ones included, so a live worker under a down one goes
+ * with the live lead above both, and each chat is in exactly one team. A
+ * team is everything live under its root. It is kept only when something in
+ * it is busy: an idle chat, or an idle lead with idle workers, is not
+ * running.
+ *
+ * `picked` narrows the work to some of the chats (one App's): a root is a
+ * picked chat with no live picked chat above it, a team is kept only when a
+ * picked member is busy, and the live chats under the root that are not
+ * picked are its `others`, which the root's stop takes down too.
  */
-export function stopTeams(sessions) {
-  const live = (Array.isArray(sessions) ? sessions : []).filter(isLive)
-  const ids = new Set(live.map((session) => session.id))
+export function stopTeams(sessions, { picked = null } = {}) {
+  const list = Array.isArray(sessions) ? sessions : []
+  const mine = typeof picked === 'function' ? picked : () => true
+  const byId = new Map(list.map((session) => [session.id, session]))
+  const counts = (session) => isLive(session) && mine(session)
+  // Whether a counted chat sits anywhere above this one. A loop in the
+  // links, which the daemon never makes, ends where it closes.
+  const under = (session) => {
+    const seen = new Set([session.id])
+    for (let id = session.parent?.chat; id && !seen.has(id); id = byId.get(id)?.parent?.chat) {
+      seen.add(id)
+      if (counts(byId.get(id))) return true
+    }
+    return false
+  }
   const teams = []
-  for (const root of orderForStop(live.filter((session) => !ids.has(session?.parent?.chat)))) {
-    const members = byLevel(root, descendantsOf(live, root.id))
-    if (members.some(busy)) teams.push({ root, members })
+  for (const root of orderForStop(list.filter((session) => counts(session) && !under(session)))) {
+    const below = descendantsOf(list, root.id).filter(({ session }) => isLive(session))
+    const members = byLevel(root, below.filter(({ session }) => mine(session)))
+    const others = orderForStop(below.filter(({ session }) => !mine(session)).map(({ session }) => session))
+    if (members.some(busy)) teams.push({ root, members, others })
   }
   return teams
 }
@@ -110,28 +132,35 @@ export function stopTeams(sessions) {
  * `teams` are the stops to make, one per root; `stoppable` is every chat
  * those stops end, roots first; `runningHere` is the running chats this
  * computer runs itself (what a restart stops). On a computer that runs
- * chats, a team whose root runs on another device is `elsewhere`; with
- * `everywhere`, for a console that runs none, every team is stopped where it
- * runs, except one the `reachable` rule says cannot be reached, which is
- * `unreachable`.
+ * chats, the running chats of a team whose root runs on another device are
+ * `elsewhere`; with `everywhere`, for a console that runs none, every team
+ * is stopped where it runs, except one the `reachable` rule says cannot be
+ * reached, whose running chats are `unreachable`.
+ *
+ * With `picked` (stopTeams' own), every count is of the picked chats, and
+ * `others` is every chat that is not picked that the stops end as well; the
+ * plan is `scoped`, so its outcome counts those apart.
  */
-export function stopTargets(sessions, { thisDevice = null, everywhere = false, reachable = null } = {}) {
+export function stopTargets(sessions, { thisDevice = null, everywhere = false, reachable = null, picked = null } = {}) {
   const list = Array.isArray(sessions) ? sessions : []
-  const running = orderForStop(list.filter(busy))
+  const mine = typeof picked === 'function' ? picked : () => true
+  const running = orderForStop(list.filter((session) => busy(session) && mine(session)))
   const teams = []
   const stoppable = []
+  const others = []
   const elsewhere = []
   const unreachable = []
-  for (const team of stopTeams(list)) {
-    if (!everywhere && runsElsewhere(team.root.executor, thisDevice)) elsewhere.push(...team.members)
-    else if (everywhere && typeof reachable === 'function' && !reachable(team.root)) unreachable.push(...team.members)
+  for (const team of stopTeams(list, { picked })) {
+    if (!everywhere && runsElsewhere(team.root.executor, thisDevice)) elsewhere.push(...team.members.filter(busy))
+    else if (everywhere && typeof reachable === 'function' && !reachable(team.root)) unreachable.push(...team.members.filter(busy))
     else {
       teams.push(team)
       stoppable.push(...team.members)
+      others.push(...team.others)
     }
   }
   const runningHere = running.filter((session) => !runsElsewhere(session.executor, thisDevice))
-  return { running, runningHere, teams, stoppable, elsewhere, unreachable }
+  return { running, runningHere, teams, stoppable, others, elsewhere, unreachable, scoped: typeof picked === 'function' }
 }
 
 /**
@@ -139,15 +168,19 @@ export function stopTargets(sessions, { thisDevice = null, everywhere = false, r
  * planned chat the daemon no longer had is already gone, not a failure; a
  * chat the plan never saw (a worker spawned after the list was read) counts
  * when it was stopped or could not be, since both are facts about work that
- * was running. Every chat that did not stop is named with its reason.
+ * was running. In a `scoped` plan such a chat, like the plan's `others`, is
+ * counted as `others` rather than `stopped`: it may not be the picked work.
+ * Every chat that did not stop is named with its reason.
  */
 export function stopOutcome(plan, results) {
   const planned = new Map((plan?.stoppable ?? []).map((session) => [session.id, session]))
+  const riders = new Map((plan?.others ?? []).map((session) => [session.id, session]))
   const said = new Map()
   for (const result of results ?? []) {
     for (const member of result?.members ?? []) if (member?.id) said.set(member.id, member)
   }
   let stopped = 0
+  let others = 0
   let gone = 0
   let failed = 0
   const failures = []
@@ -163,10 +196,12 @@ export function stopOutcome(plan, results) {
   }
   for (const [id, member] of said) {
     if (planned.has(id)) continue
-    if (member.outcome === STOPPED) stopped += 1
-    else if (member.outcome === FAILED) fail(member, null)
+    if (member.outcome === STOPPED) {
+      if (plan?.scoped) others += 1
+      else stopped += 1
+    } else if (member.outcome === FAILED) fail(member, riders.get(id) ?? null)
   }
-  return { stopped, gone, failed, failures }
+  return { stopped, others, gone, failed, failures }
 }
 
 /**

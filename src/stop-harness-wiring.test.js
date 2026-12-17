@@ -42,8 +42,11 @@ test('it reuses the stop rules: one team stop, their names, their aside', () => 
   assert.equal((palette.match(/stopChat\(/g) ?? []).length, 0, 'no per-chat loop')
   assert.equal((palette.match(/await runStop\(/g) ?? []).length, 2, 'stop-all and the harness page')
   assert.match(palette, /const counts = await runStop\(plan, stopTree\)/)
-  // The harness's plan is the same stopTargets call over its own sessions.
-  assert.match(palette, /stopTargets\(\(sessions \?\? \[\]\)\.filter\(\(s\) => s\.harness === r\.harnessPick\), stopScope\)/)
+  // The harness's plan is the same stop rules over the whole list, with that
+  // harness's chats as the work to stop, and another app's workers under
+  // them said before the press.
+  assert.match(palette, /harnessTargets\(sessions \?\? \[\], r\.harnessPick, stopScope\)/)
+  assert.match(palette, /harnessOthersAside\(harnessPlan\.others, harnessPlan\.stoppable\.length\)/)
   // Their sentences, not copies of them.
   assert.match(palette, /elsewhereAside\(harnessPlan\.elsewhere\.length\)/)
   assert.match(palette, /unreachableAside\(harnessPlan\.unreachable\.length\)/)

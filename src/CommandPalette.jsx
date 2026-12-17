@@ -80,11 +80,13 @@ import {
   HARNESS_EMPTY_LINE_EVERYWHERE,
   HARNESS_PICK_LINE,
   HARNESS_STOP_NAME,
+  harnessOthersAside,
   harnessQuestion,
   harnessStopSub,
   harnessStopping,
   harnessStops,
   harnessSummary,
+  harnessTargets,
 } from './stop-harness.js'
 import { harnessName } from './harness-names.js'
 import { HarnessMark } from './brand-marks.jsx'
@@ -1134,7 +1136,7 @@ export default function CommandPalette({
       // with what happened instead of asking about nothing.
       const picked = harnessStops(sessions ?? [], stopScope).find((row) => row.id === r.harnessPick)
       const name = picked?.name ?? harnessName(r.harnessPick)
-      const plan = stopTargets((sessions ?? []).filter((s) => s.harness === r.harnessPick), stopScope)
+      const plan = harnessTargets(sessions ?? [], r.harnessPick, stopScope)
       setHarnessStopId(r.harnessPick)
       setHarnessPlan(plan)
       setHarnessFailures([])
@@ -1416,6 +1418,9 @@ export default function CommandPalette({
                     ))}
                     {harnessNames.more > 0 && <div className="kb-stop-more">and {harnessNames.more} more</div>}
                   </div>
+                  {harnessPlan.others.length > 0 && (
+                    <p className="kb-stop-aside">{harnessOthersAside(harnessPlan.others, harnessPlan.stoppable.length)}</p>
+                  )}
                   {harnessPlan.elsewhere.length > 0 && (
                     <p className="kb-stop-aside">{elsewhereAside(harnessPlan.elsewhere.length)}</p>
                   )}

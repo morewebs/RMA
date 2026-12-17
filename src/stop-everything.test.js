@@ -145,6 +145,23 @@ test('a team deeper than one level keeps each level after the one above it', () 
   assert.deepEqual(plan.teams.map((t) => t.root.id), ['L'])
 })
 
+test('a live worker under a down one goes with the live lead above both, so each chat is in one team', () => {
+  // The daemon's stop of a lead walks every chat under it, down ones
+  // included, so A1 is taken down by L's stop. Made a root of its own, it
+  // was stopped twice at once.
+  const plan = stopTargets([
+    lead(),
+    worker('A', 'stopped', 'L', { created_at: 20 }),
+    worker('A1', 'working', 'A', { created_at: 30 }),
+    worker('w', 'working', 'L', { created_at: 40 }),
+  ])
+  assert.deepEqual(plan.teams.map((t) => t.root.id), ['L'])
+  assert.deepEqual(plan.stoppable.map((s) => s.id), ['L', 'w', 'A1'], 'each level after the one above it')
+  // With nothing live above it, such a worker is a root of its own.
+  const alone = stopTargets([session({ id: 'X', status: 'stopped' }), worker('X1', 'working', 'X')])
+  assert.deepEqual(alone.teams.map((t) => t.root.id), ['X1'])
+})
+
 test('the running chats this computer runs are counted apart, for what a restart would stop', () => {
   const plan = stopTargets(
     [lead(), worker('w1', 'working'), worker('w2', 'starting'), session({ id: 'far', executor: 'box' }), session({ id: 'mine', executor: 'me' })],
@@ -165,13 +182,21 @@ test('nothing busy, nothing stopped: an idle chat, an idle team, and the members
   assert.deepEqual(plan.running, [])
 })
 
-test('a team runs where its lead runs: a team on another computer is skipped whole', () => {
+test('a team runs where its lead runs: a team on another computer is skipped whole, and its running chats are counted', () => {
   const plan = stopTargets(
     [lead({ executor: 'box' }), worker('w1', 'working', 'L', { executor: 'box' }), session({ id: 'mine', created_at: 99 })],
     { thisDevice: 'me' },
   )
   assert.deepEqual(plan.stoppable.map((s) => s.id), ['mine'])
-  assert.deepEqual(plan.elsewhere.map((s) => s.id), ['L', 'w1'])
+  // "One more is on another computer and will keep running": the idle lead
+  // is not running, so it is not one of them.
+  assert.deepEqual(plan.elsewhere.map((s) => s.id), ['w1'])
+  const away = stopTargets([lead({ executor: 'gone-box' }), worker('w1', 'working', 'L', { executor: 'gone-box' })], {
+    thisDevice: 'phone',
+    everywhere: true,
+    reachable: () => false,
+  })
+  assert.deepEqual(away.unreachable.map((s) => s.id), ['w1'])
 })
 
 test('a console that runs no chats of its own stops them where they run, and names the ones it cannot reach', () => {
