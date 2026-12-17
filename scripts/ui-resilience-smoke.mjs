@@ -804,6 +804,10 @@ try {
     } finally {
       await evalPage("localStorage.removeItem('openremote-prefs')")
       await send('Emulation.clearDeviceMetricsOverride')
+      // The narrow sidebar was open as an overlay with its own history entry.
+      // Leaving the narrow layout traverses it back; let that finish so it
+      // cannot abort the next check's fixture navigation.
+      await wait('innerWidth > 390 && !history.state?.backDepth', 'desktop history settled')
       await resetPreview('default')
     }
   })
