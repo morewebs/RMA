@@ -48,7 +48,10 @@ is started with `--staged` for Claude Code only
   `agents_report` beside the pair, so its notes run without asking as a
   leaf's do. When `compact_tools` is off, Claude Code stages
   `agents_harnesses` and `agents_spawn` first and reveals the management tools
-  once a worker exists.
+  once a worker exists. A read-only chat (plan mode, or a scheduled Look
+  Around or Memory Upkeep run) is listed only the team tools that read, and
+  none at all until it has workers or a lead: a worker would do what it may
+  not.
 - Plugin agent tools, as before.
 
 The daemon answers what is open at `GET /sessions/{id}/tools/gates` and wakes

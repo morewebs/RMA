@@ -53,6 +53,10 @@ impl Tool {
     }
 
     fn offered(&self, offer: Offer) -> bool {
+        // A read-only chat sets no one to work.
+        if offer.read_only && !self.reads {
+            return false;
+        }
         match self.group {
             Group::Spawn => offer.spawn,
             Group::Manage => offer.manage || (offer.sideways && works_with_siblings(self.name)),
@@ -895,6 +899,7 @@ pub(crate) mod tests {
             manage: true,
             report: true,
             sideways: true,
+            ..Offer::default()
         };
         for compact in [true, false] {
             let listed = listed(lead, compact);

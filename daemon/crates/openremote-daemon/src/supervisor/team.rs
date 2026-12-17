@@ -861,13 +861,17 @@ impl Supervisor {
         let Some(session) = tree.get(id) else {
             return Offer::default();
         };
-        let spawn = tree.depth(id) < settings.max_depth;
+        // A worker would do what a read-only chat may not: it starts none,
+        // and sets none to work, but may still read its workers and report.
+        let read_only = read_only(session);
+        let spawn = !read_only && tree.depth(id) < settings.max_depth;
         let has_workers = tree.children.contains_key(id);
         Offer {
             spawn,
             manage: spawn || has_workers,
             report: session.parent.is_some(),
-            sideways: settings.sideways && session.parent.is_some(),
+            sideways: !read_only && settings.sideways && session.parent.is_some(),
+            read_only,
         }
     }
 
@@ -1216,6 +1220,8 @@ impl Supervisor {
             Ok(entry) => entry.driver.lock().await.rides_mcp(),
             Err(_) => false,
         };
+        // A worker the user runs read-only starts and messages no one.
+        let acts = !read_only(&worker);
         let words = worker_brief(
             &name_of(&lead),
             &self.harness_name(&lead.harness),
@@ -1226,8 +1232,8 @@ impl Supervisor {
             BriefTools {
                 report: settings.tools,
                 rides_mcp,
-                spawn: settings.tools && depth + 1 < settings.max_depth,
-                sideways: rides_mcp && settings.tools && settings.sideways,
+                spawn: acts && settings.tools && depth + 1 < settings.max_depth,
+                sideways: acts && rides_mcp && settings.tools && settings.sideways,
                 compact: settings.compact_tools,
             },
             request.brief.trim(),
@@ -1296,6 +1302,7 @@ impl Supervisor {
             return Err("Team tools are turned off in Settings > Agents.".into());
         }
         let lead = self.live_caller(caller)?;
+        refuse_read_only(&lead, "start workers")?;
         if self.branch_stopped_since(caller, began) {
             return Err(STOPPED_BEFORE_START.into());
         }
@@ -1874,6 +1881,7 @@ impl Supervisor {
         mode: Option<&str>,
     ) -> Result<String, String> {
         let sender = self.live_caller(caller)?;
+        refuse_read_only(&sender, "message other agents")?;
         let settings = self.team_settings();
         let tree = Tree::new(self.sessions());
         let target = self.member(&tree, caller, agent, &settings, true)?.clone();
@@ -2060,7 +2068,7 @@ impl Supervisor {
         caller: &SessionId,
         agent: &str,
     ) -> Result<String, String> {
-        self.live_caller(caller)?;
+        refuse_read_only(&self.live_caller(caller)?, "resume workers")?;
         // Held until the worker counts as running, so a start or another
         // resume in the same team cannot pass the same limit beside it.
         let root = Tree::new(self.sessions()).root(caller);
@@ -2207,7 +2215,7 @@ impl Supervisor {
         agent: &str,
         force: bool,
     ) -> Result<String, String> {
-        self.known_caller(caller)?;
+        refuse_read_only(&self.known_caller(caller)?, "remove a worker's worktree")?;
         let settings = self.team_settings();
         let tree = Tree::new(self.sessions());
         let target = self.member(&tree, caller, agent, &settings, false)?.clone();
@@ -3440,6 +3448,9 @@ pub struct Offer {
     pub report: bool,
     /// It may discover and message siblings.
     pub sideways: bool,
+    /// It may change nothing (`read_only`): of what it is offered, only
+    /// the tools that read.
+    pub read_only: bool,
 }
 
 /// A wait in flight: counted while it runs, and anything it was handed but
@@ -3640,6 +3651,29 @@ fn worker_tree(data_dir: &Path, worker: &Session) -> Option<PathBuf> {
     } else {
         ws.to_path_buf()
     })
+}
+
+/// A chat that may change nothing: one in plan mode (an App's read-only
+/// word counts as plan), or a scheduled Look Around or Memory Upkeep run.
+fn read_only(session: &Session) -> bool {
+    matches!(
+        session.brief_mode.as_deref(),
+        Some("look_around" | "memory_upkeep")
+    ) || session
+        .permission_mode
+        .as_deref()
+        .is_some_and(|word| latitude(word) == Some(0))
+}
+
+/// The refusal of a team action that would have workers do what a
+/// read-only chat may not do itself.
+fn refuse_read_only(caller: &Session, what: &str) -> Result<(), String> {
+    if read_only(caller) {
+        return Err(format!(
+            "You run read-only (plan mode, or a scheduled Look Around or Memory Upkeep run), so you cannot {what}: a worker would do what you may not. Say in your reply what should be done instead."
+        ));
+    }
+    Ok(())
 }
 
 /// How much a permission word lets an agent do without asking, for the
@@ -4436,6 +4470,7 @@ Do the thing."
             manage: true,
             report: true,
             sideways: true,
+            ..Offer::default()
         };
         let lead = Offer {
             spawn: true,
@@ -5267,5 +5302,52 @@ Do the thing."
             "{answer}"
         );
         assert!(answer.contains("held"), "{answer}");
+    }
+
+    /// A chat that may change nothing - plan mode, or a scheduled Look
+    /// Around or Memory Upkeep run - is offered no way to start or message
+    /// workers: a worker would run with more permission than its lead.
+    #[test]
+    fn a_read_only_chat_is_offered_no_way_to_start_or_message_workers() {
+        let supervisor = a_supervisor();
+        let chat = |extra: Value| {
+            let id = SessionId::new();
+            let mut session = json!({
+                "id": id,
+                "harness": "claude",
+                "status": "idle",
+                "title": "Chat",
+                "created_at": 1,
+                "updated_at": 1,
+            });
+            for (key, value) in extra.as_object().expect("fields") {
+                session[key] = value.clone();
+            }
+            supervisor
+                .import_session(
+                    serde_json::from_value(session).expect("a session"),
+                    Vec::new(),
+                )
+                .expect("imported");
+            id
+        };
+        let plain = chat(json!({}));
+        assert!(supervisor.team_offer(&plain).spawn);
+        for read_only in [
+            json!({"brief_mode": "look_around"}),
+            json!({"brief_mode": "memory_upkeep"}),
+            json!({"permission_mode": "plan"}),
+            json!({"permission_mode": "read-only"}),
+        ] {
+            let id = chat(read_only.clone());
+            let offer = supervisor.team_offer(&id);
+            assert!(!offer.spawn && !offer.sideways, "{read_only}: {offer:?}");
+            for compact in [true, false] {
+                assert!(
+                    crate::team::listing_for(offer, compact).is_empty(),
+                    "{read_only}"
+                );
+            }
+        }
     }
 }

@@ -927,6 +927,7 @@ mod tests {
                 manage: true,
                 report: false,
                 sideways: false,
+                read_only: false,
             },
             false,
         ));
@@ -943,6 +944,7 @@ mod tests {
                 manage: true,
                 report: false,
                 sideways: false,
+                read_only: false,
             },
             true,
         ));
@@ -1053,6 +1055,7 @@ mod tests {
                 manage: false,
                 report: true,
                 sideways: false,
+                read_only: false,
             },
             true,
         ));
@@ -1065,6 +1068,7 @@ mod tests {
                 manage: false,
                 report: true,
                 sideways: true,
+                read_only: false,
             },
             true,
         ));

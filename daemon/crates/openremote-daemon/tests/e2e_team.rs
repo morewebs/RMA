@@ -3151,3 +3151,96 @@ async fn a_message_to_a_worker_whose_queue_is_held_says_so_and_can_release_it() 
     };
     assert_eq!(first["origin"]["chat"], lead.as_str());
 }
+
+/// A chat that may change nothing (plan mode, as a scheduled Look Around or
+/// Memory Upkeep run is) is offered no way to start or message workers, and
+/// is refused when it asks anyway: a worker would run with more permission
+/// than its lead.
+#[tokio::test]
+async fn a_read_only_lead_cannot_start_or_message_workers() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "request_id": format!("t-plan-lead-{}", uuid::Uuid::new_v4()),
+            "harness": "claude",
+            "workspace": ws.path(),
+            "permission_mode": "plan",
+        })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let planner = created.body["id"].as_str().unwrap().to_string();
+    until_status(&daemon, &planner, &["idle"]).await;
+    let tools = call(
+        &daemon,
+        "GET",
+        &format!("/sessions/{planner}/agents/tools"),
+        None,
+    )
+    .await;
+    assert_eq!(tools.body["tools"], json!([]), "{}", tools.raw);
+    for (name, args) in [
+        (
+            "agents_act",
+            json!({"action": "spawn", "harness": "claude", "brief": "x"}),
+        ),
+        ("agents_spawn", json!({"harness": "claude", "brief": "x"})),
+    ] {
+        let (err, text) = tool(&daemon, &planner, name, args).await;
+        assert!(err && text.contains("read-only"), "{text}");
+    }
+    assert!(
+        workers_of(&daemon, &planner).await.is_empty(),
+        "a read-only chat started a worker"
+    );
+
+    // A lead the user turns to plan mode keeps reading its workers, and may
+    // no longer set them to work.
+    let lead = chat(&daemon, "claude", &ws).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "y", "title": "Worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_status(&daemon, &worker, &["idle"]).await;
+    let changed = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/settings"),
+        Some(json!({"request_id": "t-lead-to-plan", "permission_mode": "plan"})),
+    )
+    .await;
+    assert_eq!(changed.status, 200, "raw: {}", changed.raw);
+    let tools = call(
+        &daemon,
+        "GET",
+        &format!("/sessions/{lead}/agents/tools"),
+        None,
+    )
+    .await;
+    let names: Vec<&str> = tools.body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["agents_query"], "{}", tools.raw);
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "message", "agent": worker, "text": "go on"}),
+    )
+    .await;
+    assert!(err && text.contains("read-only"), "{text}");
+    let (err, text) = tool(&daemon, &lead, "agents_query", json!({"action": "list"})).await;
+    assert!(!err && text.contains("\"Worker\""), "{text}");
+}
