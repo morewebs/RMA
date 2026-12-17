@@ -3064,3 +3064,90 @@ async fn a_resumed_worker_keeps_to_the_users_limits_apps_and_permission() {
     let back = until_status(&daemon, &first, &["idle"]).await;
     assert_eq!(back["permission_mode"], "plan", "{back}");
 }
+
+/// A worker's queue that an interrupt, a stop or a failed turn holds runs
+/// nothing more until it is released: a lead's message says so rather than
+/// that it started, and the lead can release it.
+#[tokio::test]
+async fn a_message_to_a_worker_whose_queue_is_held_says_so_and_can_release_it() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    // The worker's turns park on an approval, so a message waits.
+    std::fs::write(ws.path().join("fixture-scenario"), "approve").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "look", "title": "Parked worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_status(&daemon, &worker, &["waiting"]).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "message", "agent": worker, "text": "first"}),
+    )
+    .await;
+    assert!(!err && text.contains("is working"), "{text}");
+
+    // The interrupt holds what was queued for the worker, and says so.
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "interrupt", "agent": worker}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert!(text.contains("held"), "{text}");
+    let held = until_session(&daemon, &worker, |s| s["status"] == "idle").await;
+    assert_eq!(held["queue_paused"], true, "{held}");
+
+    // A message queued behind the hold would never run: it is not sent,
+    // and the answer says how to send it.
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "message", "agent": worker, "text": "second"}),
+    )
+    .await;
+    assert!(err, "{text}");
+    assert!(!text.contains("started on your message"), "{text}");
+    assert!(text.contains("\"release\""), "{text}");
+    let still = session(&daemon, &worker).await;
+    assert_eq!(still["queue"].as_array().map(Vec::len), Some(1), "{still}");
+    assert_eq!(still["next_turn"], 1, "{still}");
+
+    // Released, the held message runs and the new one waits behind it.
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "message", "agent": worker, "text": "second", "mode": "release"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let running = until_session(&daemon, &worker, |s| s["next_turn"] == 2).await;
+    let queue = running["queue"].as_array().expect("a queue");
+    assert_eq!(queue.len(), 1, "{running}");
+    assert_eq!(queue[0]["text"], "second", "{running}");
+    assert_ne!(running["queue_paused"], true, "{running}");
+    let path = format!("/sessions/{worker}/events");
+    let mut count = 2;
+    let first = loop {
+        let events = until_count(&daemon, &path, "message.added", count).await;
+        if let Some(m) = user_messages(&events)
+            .into_iter()
+            .find(|m| m["text"] == "first")
+        {
+            break m;
+        }
+        count += 1;
+    };
+    assert_eq!(first["origin"]["chat"], lead.as_str());
+}

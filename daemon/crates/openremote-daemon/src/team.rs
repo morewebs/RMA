@@ -157,7 +157,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "agents_message",
-        description: "Message a worker or permitted sibling. Queues by default; steer delivers during its current turn.",
+        description: "Message a worker or permitted sibling. Queues by default; steer delivers during its current turn; release also sends what an interrupt, stop or failed turn held.",
         reads: false,
         group: Group::Manage,
         schema: || {
@@ -165,7 +165,7 @@ pub const TOOLS: &[Tool] = &[
                 json!({
                     "agent": agent_prop(),
                     "text": {"type": "string", "description": "The message."},
-                    "mode": {"type": "string", "enum": ["queue", "steer"]},
+                    "mode": {"type": "string", "enum": MESSAGE_MODES},
                 }),
                 &["agent", "text"],
             )
@@ -179,6 +179,10 @@ pub const TOOLS: &[Tool] = &[
         schema: || object(json!({"agent": agent_prop()}), &["agent"]),
     },
 ];
+
+/// How a message reaches a worker: behind its turn, into its turn, or
+/// behind its turn with what its held queue keeps sent on too.
+const MESSAGE_MODES: &[&str] = &["queue", "steer", "release"];
 
 /// What `agents_query` does, by its `action`: each only reads.
 const QUERY_ACTIONS: &[&str] = &["harnesses", "list", "read", "wait", "diff", "machines"];
@@ -254,7 +258,7 @@ pub const COMPACT_TOOLS: &[Tool] = &[
                     "machine": {"type": "string"},
                     "agent": {"type": "string"},
                     "text": {"type": "string"},
-                    "mode": {"type": "string", "enum": ["queue", "steer"]},
+                    "mode": {"type": "string", "enum": MESSAGE_MODES},
                     "status": {"type": "string"},
                     "force": {"type": "boolean"},
                 }),
@@ -421,8 +425,10 @@ pub async fn call(
                 }
                 "message" => match (need("agent"), need("text")) {
                     (Ok(agent), Ok(text)) => {
-                        let steer = text_arg(args, "mode").as_deref() == Some("steer");
-                        supervisor.team_message(caller, &agent, &text, steer).await
+                        let mode = text_arg(args, "mode");
+                        supervisor
+                            .team_message(caller, &agent, &text, mode.as_deref())
+                            .await
                     }
                     (Err(e), _) | (_, Err(e)) => Err(e),
                 },
@@ -510,8 +516,10 @@ pub async fn call(
         },
         "agents_message" => match (need("agent"), need("text")) {
             (Ok(agent), Ok(text)) => {
-                let steer = text_arg(args, "mode").as_deref() == Some("steer");
-                supervisor.team_message(caller, &agent, &text, steer).await
+                let mode = text_arg(args, "mode");
+                supervisor
+                    .team_message(caller, &agent, &text, mode.as_deref())
+                    .await
             }
             (Err(e), _) | (_, Err(e)) => Err(e),
         },

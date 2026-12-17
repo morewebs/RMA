@@ -1759,9 +1759,17 @@ impl Supervisor {
                     } else {
                         ""
                     };
+                    // A report that reaches a held queue once this turn
+                    // ends waits there: only a wait or the user takes it.
+                    let own_held = self.session(caller).is_ok_and(|s| s.queue_paused);
                     Some(if outside_turn {
                         format!(
                             "Nothing new in {} seconds{due}. Wait again to keep waiting.",
+                            timeout.as_secs()
+                        )
+                    } else if own_held {
+                        format!(
+                            "Nothing new in {} seconds{due}. Wait again to keep waiting: your own queue is held, so a report that reaches it after your turn ends waits there until the user releases it.",
                             timeout.as_secs()
                         )
                     } else {
@@ -1850,18 +1858,26 @@ impl Supervisor {
     }
 
     /// `agents_message`: words from the caller to a worker (or, where the
-    /// user allows it, a sibling).
+    /// user allows it, a sibling). `mode` is `queue` (the default: behind
+    /// its turn), `steer` (into its turn, or at once when it has none) or
+    /// `release` (behind its turn, with what its held queue keeps sent on).
+    ///
+    /// An interrupt, a stop or a failed turn holds a worker's queue: nothing
+    /// queued runs until the queue is released. A message queued behind a
+    /// hold would never run, so it is refused with the ways to send it; the
+    /// answer never says a worker started when it did not.
     pub async fn team_message(
         self: &Arc<Self>,
         caller: &SessionId,
         agent: &str,
         text: &str,
-        steer: bool,
+        mode: Option<&str>,
     ) -> Result<String, String> {
         let sender = self.live_caller(caller)?;
         let settings = self.team_settings();
         let tree = Tree::new(self.sessions());
         let target = self.member(&tree, caller, agent, &settings, true)?.clone();
+        let name = name_of(&target);
         let text = text.trim();
         if text.is_empty() {
             return Err("A message needs words.".into());
@@ -1869,10 +1885,22 @@ impl Supervisor {
         if text.chars().count() > MESSAGE_LIMIT {
             return Err(format!("A message is at most {MESSAGE_LIMIT} characters."));
         }
+        let (steer, release) = match mode.map(str::trim).filter(|m| !m.is_empty()) {
+            None | Some("queue") => (false, false),
+            Some("steer") => (true, false),
+            Some("release") => (false, true),
+            Some(other) => {
+                return Err(format!(
+                    "mode \"{other}\" is not one of \"queue\", \"steer\" or \"release\"."
+                ));
+            }
+        };
+        // Resuming and releasing a queue are for the worker's own leads,
+        // never a sibling's.
+        let own = tree.descendants(caller).iter().any(|s| s.id == target.id);
         if !target.status.is_alive() {
             // Resuming keeps the worker's conversation and worktree; only
-            // the compact tools offer it, and not for a sibling.
-            let own = tree.descendants(caller).iter().any(|s| s.id == target.id);
+            // the compact tools offer it.
             let compact = settings.compact_tools;
             let next = match crate::team::how_to(compact, "resume").filter(|_| own) {
                 Some(resume) => {
@@ -1884,9 +1912,25 @@ impl Supervisor {
                 ),
             };
             return Err(format!(
-                "\"{}\" is {} and takes no messages; {next}.",
-                name_of(&target),
+                "\"{name}\" is {} and takes no messages; {next}.",
                 state_word(target.status)
+            ));
+        }
+        if release && !own {
+            return Err(format!(
+                "Only the agents that lead \"{name}\" can release its queue. Send with mode \"steer\" to have it read your message now."
+            ));
+        }
+        let held = target.queue_paused && !target.queue.is_empty();
+        let waiting = target.queue.len();
+        if held && !steer && !release {
+            let ways = if own {
+                "Send it again with mode \"release\" to send them and then yours, or with mode \"steer\" to send yours now ahead of them."
+            } else {
+                "Send it again with mode \"steer\" to send yours now ahead of them."
+            };
+            return Err(format!(
+                "\"{name}\"'s queue is held after an interrupt, a stop or a failed turn: {waiting} message(s) wait in it and none runs until it is released, so yours was not sent. {ways}"
             ));
         }
         let origin = Origin {
@@ -1900,26 +1944,49 @@ impl Supervisor {
             target.status,
             SessionStatus::Working | SessionStatus::Waiting
         );
-        let sent = if steer && busy {
+        // With no turn running and the queue held, a steer is the message
+        // that runs now, past what the queue holds.
+        let sent = if steer && (busy || held) {
             self.steer_from(&target.id, text, &origin).await
         } else {
-            self.queue_add_from(&target.id, text, origin)
-                .await
-                .map(|_| ())
+            let queued = self.queue_add_from(&target.id, text, origin).await;
+            match queued {
+                Ok(_) if release && held => self.queue_resume(&target.id).await.map(|_| ()),
+                other => other.map(|_| ()),
+            }
         };
         sent.map_err(|e| format!("The message was not delivered: {e}"))?;
+        let held_now = self
+            .session(&target.id)
+            .is_ok_and(|s| s.queue_paused && !s.queue.is_empty());
         Ok(if steer && busy {
-            format!("Sent into \"{}\"'s turn that is running.", name_of(&target))
+            format!("Sent into \"{name}\"'s turn that is running.")
+        } else if steer && held {
+            format!(
+                "\"{name}\" started on your message; the {waiting} message(s) held in its queue still wait."
+            )
+        } else if release && held && busy {
+            format!(
+                "Released \"{name}\"'s queue: when its turn ends it reads the {waiting} message(s) held there, then yours."
+            )
+        } else if release && held {
+            format!(
+                "Released \"{name}\"'s queue: it started on the {waiting} message(s) held there and reads yours after them."
+            )
+        } else if held_now {
+            // Its turn failed or was interrupted just as the message went in.
+            let how = if own {
+                "Send another with mode \"release\" to send what it holds."
+            } else {
+                "Only its lead can release it."
+            };
+            format!(
+                "\"{name}\"'s queue was held just as your message reached it, so it waits there. {how}"
+            )
         } else if busy {
-            format!(
-                "\"{}\" is working; it reads your message when its turn ends.",
-                name_of(&target)
-            )
+            format!("\"{name}\" is working; it reads your message when its turn ends.")
         } else {
-            format!(
-                "\"{}\" was idle; it started on your message.",
-                name_of(&target)
-            )
+            format!("\"{name}\" was idle; it started on your message.")
         })
     }
 
@@ -1962,7 +2029,23 @@ impl Supervisor {
         self.interrupt(&target.id)
             .await
             .map_err(|e| format!("Could not interrupt \"{}\": {e}", name_of(&target)))?;
-        Ok(format!("Interrupted \"{}\".", name_of(&target)))
+        Ok(format!(
+            "Interrupted \"{}\".{}",
+            name_of(&target),
+            self.held_note(&target.id)
+        ))
+    }
+
+    /// What an answer about a worker adds when its queue is held: the
+    /// messages there run only once it is released.
+    fn held_note(&self, worker: &SessionId) -> String {
+        match self.session(worker) {
+            Ok(s) if s.queue_paused && !s.queue.is_empty() => format!(
+                " The {} message(s) queued for it are held and do not run: message it with mode \"release\" to send them on.",
+                s.queue.len()
+            ),
+            _ => String::new(),
+        }
     }
 
     /// Resume a stopped or failed worker so it can accept follow-up messages.
@@ -2016,10 +2099,11 @@ impl Supervisor {
             .await
             .map_err(|e| format!("Could not resume \"{}\": {e}", name_of(&target)))?;
         Ok(format!(
-            "Resumed \"{}\" ({}, {}).",
+            "Resumed \"{}\" ({}, {}).{}",
             name_of(&resumed),
             self.harness_name(&resumed.harness),
-            state_word(resumed.status)
+            state_word(resumed.status),
+            self.held_note(&resumed.id)
         ))
     }
 
@@ -4972,7 +5056,7 @@ Do the thing."
         let lead = a_chat(&supervisor, "Lead", "idle", None);
         let worker = a_chat(&supervisor, "Worker", "stopped", Some(lead));
         let refused = supervisor
-            .team_message(&lead, &worker.to_string(), "go on", false)
+            .team_message(&lead, &worker.to_string(), "go on", None)
             .await
             .expect_err("a stopped worker takes no messages");
         assert!(refused.contains("\"resume\""), "{refused}");
@@ -5149,5 +5233,39 @@ Do the thing."
         // An App's own word, or none, is not known to allow less.
         assert!(!allows_less(Some("ask"), "plan"));
         assert!(!allows_less(None, "plan"));
+    }
+
+    /// Reports that reach a lead whose own queue is held wait there: a wait
+    /// that runs out says so rather than that they arrive when its turn
+    /// ends.
+    #[tokio::test]
+    async fn a_wait_says_when_the_leads_own_queue_holds_its_reports() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "working", None);
+        a_chat(&supervisor, "Busy", "working", Some(lead));
+        supervisor
+            .emit_all(
+                &lead,
+                vec![EventPayload::QueueChanged {
+                    queue: vec![QueuedMessage {
+                        id: "held".into(),
+                        text: "from the user".into(),
+                        at: 1,
+                        origin: None,
+                        images: Vec::new(),
+                    }],
+                    paused: true,
+                }],
+            )
+            .expect("a held queue");
+        let answer = supervisor
+            .team_wait(&lead, Some(1), None, None, false)
+            .await
+            .expect("a wait");
+        assert!(
+            !answer.contains("reports arrive when your turn ends"),
+            "{answer}"
+        );
+        assert!(answer.contains("held"), "{answer}");
     }
 }

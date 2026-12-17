@@ -119,6 +119,10 @@ pub enum TeamCommand {
         /// Steer immediately into a running turn instead of queuing.
         #[arg(long)]
         steer: bool,
+        /// Queue it and release the worker's held queue (held after an
+        /// interrupt, a stop or a failed turn), so what waits there runs.
+        #[arg(long, conflicts_with = "steer")]
+        release: bool,
         #[arg(long)]
         chat: Option<String>,
     },
@@ -651,6 +655,7 @@ pub async fn run_team(cmd: TeamCommand, ctx: &ExecContext) -> Result<CommandOutp
             agent,
             text,
             steer,
+            release,
             chat,
         } => {
             let id = resolve_team_chat(chat, ctx).await?;
@@ -663,7 +668,13 @@ pub async fn run_team(cmd: TeamCommand, ctx: &ExecContext) -> Result<CommandOutp
                     "action": "message",
                     "agent": agent,
                     "text": msg,
-                    "mode": if steer { "steer" } else { "queue" },
+                    "mode": if steer {
+                        "steer"
+                    } else if release {
+                        "release"
+                    } else {
+                        "queue"
+                    },
                 }),
             )
             .await?;

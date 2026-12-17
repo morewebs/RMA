@@ -86,7 +86,10 @@ full schemas, the remaining 16 browser tools keep their exact names and
 read/write annotations with compact stubs, and `rma_tool_schema` returns any
 full schema on demand. Refusals, reports and worker briefs name the tools the
 chat is listed: `agents_act(action:"stop")` in compact mode, `agents_stop` in
-classic mode.
+classic mode. A message's `mode` is `queue` (the default), `steer`, or
+`release`, which also sends on what an interrupt, a stop or a failed turn
+held in the worker's queue; a queued message to a held queue is refused with
+those ways to send it, since it would never run.
 
 **Shorter definitions for every App.** The browser's 22 tools are 18:
 `browser_tabs` takes `select` or `downloads` (was `browser_tab_select`,
@@ -171,12 +174,12 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 
 | Chat | Before (`cad3ff6`) | Classic staged | Compact staged (Claude Code) | Compact unstaged (Codex / OpenCode / ACP / plugin Apps) |
 |---|---|---|---|---|
-| Plain chat (never browses, no workers) | 3,725 (30 tools) | 666 | 630 | 1,420 (21 tools with `rma_tool_schema`) |
-| Chat that browses | 3,725 | 2,266 | 2,230 | 1,420 |
-| Team lead (has workers, no browser) | 3,725 | 1,190 | 630 | 1,420 |
+| Plain chat (never browses, no workers) | 3,725 (30 tools) | 666 | 632 | 1,423 (21 tools with `rma_tool_schema`) |
+| Chat that browses | 3,725 | 2,266 | 2,232 | 1,423 |
+| Team lead (has workers, no browser) | 3,725 | 1,190 | 632 | 1,423 |
 | Worker (reports up, no browser) | - | 428 | 366 | - |
-| Worker with sibling messaging | - | 603 | 699 | - |
-| Bot session (interactive) | - | - | 1,258 | - |
+| Worker with sibling messaging | - | 603 | 702 | - |
+| Bot session (interactive) | - | - | 1,261 | - |
 | 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
 
 These are what the server sends. Claude Code's own default deferral on
