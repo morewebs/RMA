@@ -4,7 +4,7 @@
     "externalBin": [],
     "iOS": {
       "minimumSystemVersion": "15.0",
-      "bundleVersion": "32"
+      "bundleVersion": "33"
     }
   },
   "plugins": {
