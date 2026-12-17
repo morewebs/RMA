@@ -30,6 +30,7 @@ struct MockState {
     calls: Mutex<Vec<String>>,
     answered: Mutex<Vec<(String, Value)>>,
     prompts: Mutex<Vec<(String, Value)>>,
+    created: Mutex<Vec<Value>>,
 }
 
 fn check_auth(headers: &HeaderMap) -> bool {
@@ -248,6 +249,7 @@ async fn start_mock_daemon() -> (u16, Arc<MockState>) {
                     return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "unauth" })));
                 }
                 st.calls.lock().unwrap().push(format!("POST /sessions {}", body["harness"]));
+                st.created.lock().unwrap().push(body.clone());
                 (
                     StatusCode::CREATED,
                     Json(json!({
@@ -725,6 +727,82 @@ async fn mcp_stdio_end_to_end_and_security_guards() {
         .as_str()
         .unwrap();
     assert!(res_text.contains(CHAT_1));
+}
+
+/// An App that gives up on a slow rma_create_chat or rma_send_prompt and
+/// calls it again with the same key starts nothing new: every request of
+/// the retry carries the caller's key (the prompt that rides a new chat its
+/// own key derived from it), so the daemon answers it from the first one's
+/// receipt. And no call is asked to wait past what an App with a one-minute
+/// tool limit sits through.
+#[tokio::test]
+async fn mcp_retries_with_the_callers_key_start_nothing_new() {
+    let (port, state) = start_mock_daemon().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(PORT_FILE), port.to_string()).unwrap();
+    std::fs::write(dir.path().join(TOKEN_FILE), TEST_TOKEN).unwrap();
+    let env = EnvLookup::from_pairs([(ENV_DATA_DIR, dir.path().to_str().unwrap())]);
+    let args = McpArgs {
+        data_dir: Some(dir.path().to_path_buf()),
+        no_autostart: true,
+        ..Default::default()
+    };
+    let policy = args.build_policy(&env).unwrap();
+
+    let create = json!({"name":"rma_create_chat","arguments":{"harness":"codex","prompt":"fan out","request_id":"k1"}});
+    let send = json!({"name":"rma_send_prompt","arguments":{"chat_id":CHAT_2,"text":"again","request_id":"k2"}});
+    let requests = [
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":create}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":create}),
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":send}),
+        json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":send}),
+    ];
+    let input_bytes: Vec<u8> = requests
+        .iter()
+        .map(|r| format!("{r}\n"))
+        .collect::<String>()
+        .into_bytes();
+    let mut output_bytes = Vec::new();
+    serve_streams(
+        BufReader::new(input_bytes.as_slice()),
+        &mut output_bytes,
+        args,
+        policy,
+        &env,
+    )
+    .await
+    .unwrap();
+    let responses: Vec<Value> = String::from_utf8(output_bytes)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(responses.len(), 5, "{responses:?}");
+    for reply in &responses[1..] {
+        assert!(reply["result"].get("isError").is_none(), "{reply}");
+    }
+    for tool in responses[0]["result"]["tools"].as_array().unwrap() {
+        if let Some(wait) = tool["inputSchema"]["properties"].get("wait_seconds") {
+            assert!(wait["maximum"].as_u64().unwrap() <= 45, "{tool}");
+        }
+    }
+
+    let created = state.created.lock().unwrap().clone();
+    let keys: Vec<&Value> = created.iter().map(|b| &b["request_id"]).collect();
+    assert_eq!(keys, [&json!("k1"), &json!("k1")], "{created:?}");
+    let prompts = state.prompts.lock().unwrap().clone();
+    let keys: Vec<&Value> = prompts.iter().map(|(_, b)| &b["request_id"]).collect();
+    assert_eq!(
+        keys,
+        [
+            &json!("k1:prompt"),
+            &json!("k1:prompt"),
+            &json!("k2"),
+            &json!("k2")
+        ],
+        "{prompts:?}"
+    );
 }
 
 #[tokio::test]
@@ -1276,6 +1354,15 @@ async fn serve_scripted(mut stream: tokio::net::TcpStream, state: Arc<ScriptedSt
             )
             .await;
         }
+        // A prompt was taken once a prompt arrived: the receipt for it.
+        ("GET", p) if p.starts_with("/receipts/") => {
+            let status = if *state.prompted.borrow() {
+                "completed"
+            } else {
+                "unknown"
+            };
+            write_json(&mut stream, "200 OK", &json!({ "status": status })).await;
+        }
         ("GET", p) if p.starts_with("/sessions/") => {
             let mut session = script.session.clone();
             if state.running && !state.played.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1722,6 +1809,69 @@ async fn send_and_wait_separates_messages_but_not_the_pieces_of_one_message() {
     );
     assert_eq!(parsed["wait"]["failed"], false);
     assert_eq!(parsed["wait"]["coarse"], "completed");
+}
+
+/// An App that gave up on rma_send_prompt and calls it again with the same
+/// key is not left waiting out the whole wait: the daemon answers the
+/// prompt from its receipt and starts no turn, so the call says how the
+/// turn the first call started ended (its words are read with
+/// rma_read_chat).
+#[tokio::test]
+async fn mcp_a_retried_prompt_reads_the_turn_the_first_call_started() {
+    let port = start_scripted_daemon(Scripted {
+        session: idle_session("Retried"),
+        stored: vec![
+            user_message(0, 0, "do the thing"),
+            turn_started(1, 0),
+            assistant_message(2, 0, "Done the thing."),
+            turn_completed(3, 0, "success", "completed"),
+            status_changed(4, "idle"),
+        ],
+        live: vec![],
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(PORT_FILE), port.to_string()).unwrap();
+    std::fs::write(dir.path().join(TOKEN_FILE), TEST_TOKEN).unwrap();
+    let env = EnvLookup::from_pairs([(ENV_DATA_DIR, dir.path().to_str().unwrap())]);
+    let args = McpArgs {
+        data_dir: Some(dir.path().to_path_buf()),
+        no_autostart: true,
+        ..Default::default()
+    };
+    let policy = args.build_policy(&env).unwrap();
+    // The first call has already been made and taken: this is the retry.
+    let first = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"rma_send_prompt","arguments":{"chat_id":CHAT_1,"text":"do the thing","request_id":"k"}}});
+    let retry = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"rma_send_prompt","arguments":{"chat_id":CHAT_1,"text":"do the thing","request_id":"k","wait_seconds":10}}});
+    let input = format!("{first}\n{retry}\n").into_bytes();
+    let mut output = Vec::new();
+    let started = std::time::Instant::now();
+    serve_streams(
+        BufReader::new(input.as_slice()),
+        &mut output,
+        args,
+        policy,
+        &env,
+    )
+    .await
+    .unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "the retry waited out its wait: {:?}",
+        started.elapsed()
+    );
+    let responses: Vec<Value> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let text = responses[1]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    let answer: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(answer["wait"]["settled"], true, "{text}");
+    assert_eq!(answer["wait"]["timed_out"], false, "{text}");
+    assert_eq!(answer["wait"]["outcome"], "success", "{text}");
 }
 
 #[tokio::test]
