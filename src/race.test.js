@@ -10,7 +10,12 @@ import {
   raceLayout,
   racePlan,
   racePrompts,
-  raceRetry,
+  raceSummary,
+  raceWorkspace,
+  racersFor,
+  retryable,
+  runRace,
+  startRacer,
 } from './race.js'
 
 // What the daemon's capabilities list looks like, trimmed to the fields the
@@ -180,41 +185,194 @@ test('free panes are what the cap leaves, counting a pane the race can fill', ()
   assert.equal(refused.primary, null)
 })
 
-test('a failed race retries only the harnesses that produced no chat', () => {
-  // Three picked, the first two made chats, the third failed: retrying must
-  // race only the third, in its place, never the two whose panes are already
-  // on screen.
-  assert.deepEqual(raceRetry(['claude', 'codex', 'grok'], ['claude', 'codex']), ['grok'])
-  assert.deepEqual(
-    raceRetry(['claude', 'codex', 'grok'], []),
-    ['claude', 'codex', 'grok'],
-    'nothing created: the whole selection comes back, so a failure before the first chat retries everything',
-  )
-  assert.deepEqual(
-    raceRetry(['grok', 'claude'], ['claude']),
-    ['grok'],
-    'picking order is kept, not sorted',
-  )
-  assert.deepEqual(raceRetry([], ['claude']), [])
-  assert.deepEqual(raceRetry(undefined, ['claude']), [])
+test('an App retried on its own joins the race\'s row, at the same size', () => {
+  const race = raceLayout(newLayout(), ['a', 'b', 'c'])
+  const joined = raceLayout(race.layout, ['d'])
+  assert.equal(joined.primary, null, 'the primary already shows the first chat')
+  assert.deepEqual(leaves(joined.layout.root).map((leaf) => leaf.view), [null, 'b', 'c', 'd'], 'it reads last, beside the others')
+  for (const size of joined.layout.root.sizes) {
+    assert.ok(Math.abs(size - 0.25) < 0.001, 'four answers, one size')
+  }
 })
 
-test('a retry left with one harness is refused, so Start cannot fire over it', () => {
-  // The case the bug report named: two picked, one opened, one failed. The
-  // filter leaves one, and a race of one is a chat, so the same rules that
-  // disable Start for a single pick disable it here.
-  const left = raceRetry(['claude', 'codex'], ['claude'])
-  assert.deepEqual(left, ['codex'])
-  const plan = racePlan({ offerable: OFFERED, chosen: left, free: 4, prompt: 'which is right?' })
-  assert.equal(plan.canStart, false)
-  assert.equal(plan.refusal.code, 'too-few')
-  // And with two left it is a race again, which is the point of filtering.
-  const two = racePlan({
-    offerable: OFFERED,
-    chosen: raceRetry(['claude', 'codex', 'grok'], ['claude']),
-    free: 4,
-    prompt: 'which is right?',
+// ---- starting the Apps together ----
+
+// A daemon double for the two steps of one App's start. `boot` decides what
+// each App's create does (a chat id, or an error to throw), `send` what its
+// prompt does; every call is recorded with the request id it carried.
+const NAMES = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi', grok: 'Grok' }
+function daemon({ boot = {}, send = {} } = {}) {
+  const calls = []
+  const step = async (table, key, fallback) => {
+    const outcome = table[key]
+    const value = typeof outcome === 'function' ? await outcome() : outcome
+    if (value instanceof Error) throw value
+    return value ?? fallback
+  }
+  return {
+    calls,
+    deps: {
+      create: async (harness, requestId) => {
+        calls.push({ step: 'create', harness, requestId })
+        return step(boot, harness, `chat-${harness}`)
+      },
+      prompt: async (id, text, requestId) => {
+        calls.push({ step: 'prompt', id, text, requestId })
+        return step(send, id, null)
+      },
+      describe: (err) => err.message,
+      nameOf: (harness) => NAMES[harness] ?? harness,
+    },
+  }
+}
+const timeout = (requestId) => Object.assign(new Error('The daemon did not answer in time'), { status: 0, code: 'timeout', requestId })
+const refusal = (message) => Object.assign(new Error(message), { status: 409 })
+
+test('every App starts at once, and one slow boot holds up no other', async () => {
+  let release = null
+  const slow = new Promise((resolve) => {
+    release = resolve
   })
-  assert.equal(two.canStart, true)
-  assert.deepEqual(two.chosen, ['codex', 'grok'])
+  const { calls, deps } = daemon({ boot: { claude: () => slow } })
+  const run = runRace(racersFor(['claude', 'codex', 'pi']), 'compare', deps)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(
+    calls.filter((c) => c.step === 'create').map((c) => c.harness),
+    ['claude', 'codex', 'pi'],
+    'all three creates are out before the first one answers',
+  )
+  assert.deepEqual(
+    calls.filter((c) => c.step === 'prompt').map((c) => c.id),
+    ['chat-codex', 'chat-pi'],
+    'the fast ones already have their prompt',
+  )
+  release('chat-claude')
+  const done = await run
+  assert.deepEqual(done.map((r) => r.state), ['started', 'started', 'started'])
+  assert.deepEqual(done.map((r) => r.id), ['chat-claude', 'chat-codex', 'chat-pi'], 'in the order they were picked')
+})
+
+test('one App failing stops none of the others, and each outcome is its own', async () => {
+  const { deps } = daemon({ boot: { pi: refusal('pi is not signed in') } })
+  const done = await runRace(racersFor(['claude', 'codex', 'pi']), 'compare', deps)
+  assert.deepEqual(done.map((r) => r.state), ['started', 'started', 'failed'])
+  assert.equal(done[2].message, 'pi is not signed in')
+  assert.equal(done[2].id, null, 'no chat was made for it')
+  assert.equal(done[2].createRequest, null, 'a refusal is an answer: a retry is a new request')
+})
+
+test('a race left with one App after a partial failure offers that App a retry, not Start', async () => {
+  // The audit's case: claude and codex start, pi does not. What is left is a
+  // race of one, which racePlan refuses, so Start is off; the retry of pi on
+  // its own row is what remains, and the sentence must not point at Start.
+  const { deps } = daemon({ boot: { pi: refusal('pi took too long to start') } })
+  const done = await runRace(racersFor(['claude', 'codex', 'pi']), 'compare', deps)
+  const left = done.filter((r) => r.id == null).map((r) => r.harness)
+  assert.equal(racePlan({ offerable: OFFERED, chosen: left, free: 2, prompt: 'x' }).refusal.code, 'too-few')
+  const summary = raceSummary(done, { free: 2, nameOf: (h) => NAMES[h] })
+  assert.doesNotMatch(summary.text, /Press Start/)
+  assert.match(summary.text, /2 of 3 started/)
+  assert.match(summary.text, /behind this dialog/, 'the chats that opened are said to be there')
+  assert.equal(retryable(done[2], { free: 2 }), true, 'pi can be retried on its own, into the race')
+  assert.deepEqual(summary.failures, [{ harness: 'pi', name: 'Pi', reason: 'pi took too long to start' }])
+})
+
+test('a retry of a create that timed out sends the same request id', async () => {
+  const lost = timeout('req-pi-1')
+  const first = daemon({ boot: { pi: lost } })
+  const [pi] = await runRace(racersFor(['pi']), 'compare', first.deps)
+  assert.equal(pi.state, 'failed')
+  assert.equal(pi.createRequest, 'req-pi-1', 'the outcome is unknown, so the id is kept')
+  const second = daemon({ boot: { pi: 'chat-pi' } })
+  const again = await startRacer(pi, 'compare', second.deps)
+  assert.equal(again.state, 'started')
+  assert.equal(second.calls[0].requestId, 'req-pi-1', 'the daemon answers it from its receipt instead of starting a second chat')
+  assert.equal(again.createRequest, null)
+})
+
+test('a chat whose prompt did not send is retried with the prompt alone', async () => {
+  const first = daemon({ send: { 'chat-pi': timeout('req-prompt-1') } })
+  const [pi] = await runRace(racersFor(['pi']), 'compare', first.deps)
+  assert.equal(pi.state, 'failed')
+  assert.equal(pi.id, 'chat-pi', 'the chat exists, so it has a pane')
+  assert.equal(pi.promptRequest, 'req-prompt-1')
+  assert.equal(retryable(pi, { free: 0 }), true, 'it needs no new pane to try again')
+  const second = daemon()
+  const again = await startRacer(pi, 'compare', second.deps)
+  assert.equal(again.state, 'started')
+  assert.deepEqual(
+    second.calls.map((c) => [c.step, c.requestId]),
+    [['prompt', 'req-prompt-1']],
+    'no second chat, and the same prompt request',
+  )
+})
+
+test('an App still booting when the race is called off is stopped, and gets no prompt', async () => {
+  let release = null
+  const booting = new Promise((resolve) => {
+    release = resolve
+  })
+  let cancelled = false
+  const discarded = []
+  const { calls, deps } = daemon({ boot: { claude: () => booting } })
+  const run = runRace(racersFor(['claude', 'codex']), 'compare', {
+    ...deps,
+    cancelled: () => cancelled,
+    discard: async (id) => {
+      discarded.push(id)
+    },
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  cancelled = true
+  release('chat-claude')
+  const done = await run
+  assert.deepEqual(done.map((r) => r.state), ['cancelled', 'started'], 'what already started stays started')
+  assert.deepEqual(discarded, ['chat-claude'])
+  assert.equal(calls.some((c) => c.step === 'prompt' && c.id === 'chat-claude'), false, 'the called-off chat never hears the prompt')
+})
+
+test('each step is reported as it happens, so a row can say where its App is', async () => {
+  const steps = []
+  const { deps } = daemon()
+  await runRace(racersFor(['claude']), 'compare', { ...deps, onRacer: (r) => steps.push(r.state) })
+  assert.deepEqual(steps, ['creating', 'sending', 'started'])
+})
+
+test('a retry that needs a new pane waits for one', () => {
+  const [pi] = racersFor(['pi'])
+  const failed = { ...pi, state: 'failed', message: 'x' }
+  assert.equal(retryable(failed, { free: 0 }), false, 'no pane for a new chat')
+  assert.equal(retryable(failed, { free: 1 }), true)
+  assert.equal(retryable({ ...failed, state: 'started' }, { free: 4 }), false, 'only a failure is retried')
+  const summary = raceSummary(
+    [{ ...pi, harness: 'claude', state: 'started', id: 'a' }, failed],
+    { free: 0, nameOf: (h) => NAMES[h] },
+  )
+  assert.match(summary.text, /Close a pane to retry/)
+})
+
+test('a race where nothing started says so, and a race in progress says it can be cancelled', () => {
+  const none = raceSummary(
+    racersFor(['claude', 'codex']).map((r) => ({ ...r, state: 'failed', message: 'no' })),
+    { free: 4, nameOf: (h) => NAMES[h] },
+  )
+  assert.match(none.text, /None of the 2 started/)
+  assert.doesNotMatch(none.text, /behind this dialog/)
+  const going = raceSummary(
+    racersFor(['claude', 'codex']).map((r, i) => ({ ...r, state: i ? 'creating' : 'started' })),
+    { free: 4, nameOf: (h) => NAMES[h] },
+  )
+  assert.equal(going.busy, true)
+  assert.match(going.text, /Cancel/)
+})
+
+test('the race starts in the folder of the chat in focus, unless that chat runs elsewhere', () => {
+  assert.deepEqual(raceWorkspace(null, 'me'), { workspace: null, elsewhere: false })
+  assert.deepEqual(raceWorkspace({ workspace: '/w', executor: null }, 'me'), { workspace: '/w', elsewhere: false })
+  assert.deepEqual(raceWorkspace({ workspace: '/w', executor: 'me' }, 'me'), { workspace: '/w', elsewhere: false })
+  assert.deepEqual(
+    raceWorkspace({ workspace: '/w', executor: 'build-box' }, 'me'),
+    { workspace: null, elsewhere: true },
+    'a folder on another computer is not a folder here',
+  )
 })
