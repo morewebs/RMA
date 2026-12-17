@@ -7,7 +7,7 @@
 
 import { seg } from '../shape.js'
 import { TOO_LONG_SENTENCE } from '../send-bound.js'
-import { consoleError } from '../error-copy.js'
+import { STILL_WORKING, consoleError } from '../error-copy.js'
 
 const TOKEN_KEY = 'openremote-daemon-token'
 const URL_KEY = 'openremote-daemon-url'
@@ -73,10 +73,24 @@ function timedOut() {
 
 /// Whether a failed mutation's outcome is unknown: no answer came back (a
 /// timeout, a dropped connection), so the daemon may have done it or not. A
-/// status is an answer, and so is the console's own refusal before sending.
+/// status is an answer, and so is the console's own refusal before sending,
+/// with two exceptions: 502 and 504 are what a daemon answers when the
+/// device it passed the request to did not answer in time, so that device
+/// may have done it. 503 is a device that was offline, which did nothing.
 export function outcomeUnknown(err) {
   if (err == null || err.voice === 'console') return false
+  if (err.status === 502 || err.status === 504) return true
   return !(typeof err.status === 'number' && err.status > 0)
+}
+
+// A mutation still `accepted` when the console stopped asking is thrown with
+// this code (error-copy.js keeps it, since it writes the sentence).
+export { STILL_WORKING }
+
+// A receipt for this request that says the daemon took it and is still on
+// it: the answer to a repeated request id whose first run has not finished.
+function pendingReceipt(answer, requestId) {
+  return Boolean(answer) && typeof answer === 'object' && answer.request_id === requestId && answer.status === 'accepted'
 }
 
 // How often, and how far apart, the console asks for the receipt of a
@@ -460,7 +474,8 @@ export class DaemonApi {
   // never came back is asked about by its request id before it is called
   // failed, and a caller retrying one that stayed unknown passes the same id
   // back (`requestId`), so the daemon answers from its receipt instead of
-  // starting a second chat.
+  // starting a second chat. A create on another device (`deviceId`) keeps
+  // its receipt on that device, so this daemon is not asked for it.
   createSession({ harness, workspace, model, effort, permissionMode, fast, endpointId, appAccountId, deviceId, synced, botId, requestId = null }) {
     const id = requestId ?? newRequestId()
     const asked = this.call(
@@ -482,8 +497,11 @@ export class DaemonApi {
       },
       { timeoutMs: BOOT_TIMEOUT_MS },
     )
-    return this.settled(id, asked, (receipt) =>
-      receipt.status === 'completed' && receipt.result?.id ? receipt.result : null,
+    return this.settled(
+      id,
+      asked,
+      (receipt) => (receipt.status === 'completed' && receipt.result?.id ? receipt.result : null),
+      { ask: !deviceId },
     ).then(createdSession)
   }
 
@@ -507,32 +525,52 @@ export class DaemonApi {
   // request id on it, so a retry can send the same id and be answered from
   // the receipt rather than done twice. A definite answer carries no id: a
   // retry of a refusal is a new request.
-  async settled(requestId, asked, done) {
+  //
+  // `accepted` is not done: the daemon records it before it starts the work,
+  // so a prompt whose delivery stalled reads `accepted` until it lands or
+  // fails. The receipt is asked again while it says so, and one still
+  // `accepted` when the asks run out is a failure marked STILL_WORKING, with
+  // its id kept. A retry whose own answer is that receipt (its first run is
+  // still going) is met the same way.
+  //
+  // `ask: false` skips the receipt route: a request this daemon passed on to
+  // the device that runs the chat has its receipt there, and asking here
+  // would only hear "unknown" after a wait.
+  async settled(requestId, asked, done, { ask = true } = {}) {
+    let failure
     try {
-      return await asked
+      const answer = await asked
+      if (!pendingReceipt(answer, requestId)) return answer
+      failure = new Error('The daemon took this and has not finished it yet')
+      failure.status = 202
+      failure.body = answer
     } catch (err) {
       if (!outcomeUnknown(err)) throw err
-      for (let attempt = 0; attempt < RECEIPT_TRIES; attempt += 1) {
-        if (attempt > 0) await this.sleep(RECEIPT_DELAY_MS)
-        let receipt
-        try {
-          receipt = await this.receipt(requestId)
-        } catch {
-          // A daemon that cannot say is not asked again; the timeout stands.
-          break
-        }
-        const answer = receipt ? done(receipt) : null
-        if (answer != null) return answer
-        if (receipt?.status === 'failed') {
-          const refused = new Error(receipt.error || 'The daemon could not do this')
-          refused.status = 500
-          refused.body = receipt
-          throw refused
-        }
-      }
-      err.requestId = requestId
-      throw err
+      failure = err
     }
+    let pending = failure.status === 202
+    for (let attempt = 0; ask && attempt < RECEIPT_TRIES; attempt += 1) {
+      if (attempt > 0 || pending) await this.sleep(RECEIPT_DELAY_MS)
+      let receipt
+      try {
+        receipt = await this.receipt(requestId)
+      } catch {
+        // A daemon that cannot say is not asked again; the failure stands.
+        break
+      }
+      const answer = receipt ? done(receipt) : null
+      if (answer != null) return answer
+      if (receipt?.status === 'failed') {
+        const refused = new Error(receipt.error || 'The daemon could not do this')
+        refused.status = 500
+        refused.body = receipt
+        throw refused
+      }
+      pending = receipt?.status === 'accepted'
+    }
+    failure.requestId = requestId
+    if (pending) failure.code = STILL_WORKING
+    throw failure
   }
 
   /** Declarative ACP App configs stored in `<data_dir>/acp-harnesses.json`. */
@@ -661,18 +699,24 @@ export class DaemonApi {
   }
 
   // A prompt whose answer never came back is asked about by its request id:
-  // a receipt that says the daemon took it (or finished it) is a sent prompt,
-  // and sending it again would say it twice. One still unknown keeps its id
-  // on the failure, for a retry to pass back as `requestId`.
-  prompt(id, text, mentionedChats = [], attachments = [], { requestId = null } = {}) {
+  // a receipt that says the daemon delivered it is a sent prompt. One that
+  // says only that the daemon took it is still on its way, and may yet fail,
+  // so it is not called sent. One still unknown keeps its id on the failure,
+  // for a retry to pass back as `requestId`, which the daemon answers from
+  // its receipt rather than saying it twice. `elsewhere` is a chat another
+  // device runs: this daemon passes the prompt on and keeps no receipt of it.
+  prompt(id, text, mentionedChats = [], attachments = [], { requestId = null, elsewhere = false } = {}) {
     const body = this.messageBody(text, mentionedChats, attachments, requestId)
     const asked = this.sendMessage(
       `/sessions/${seg(id)}/prompts`,
       body,
       attachments.length ? UPLOAD_TIMEOUT_MS : CALL_TIMEOUT_MS,
     )
-    return this.settled(body.request_id, asked, (receipt) =>
-      receipt.status === 'completed' || receipt.status === 'accepted' ? receipt : null,
+    return this.settled(
+      body.request_id,
+      asked,
+      (receipt) => (receipt.status === 'completed' ? receipt : null),
+      { ask: !elsewhere },
     )
   }
 

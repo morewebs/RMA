@@ -15,7 +15,7 @@ import { relayAppSignIn } from '../app-signin.js'
 import { loadArchived, saveArchived, withArchived } from '../archive.js'
 import { webFetch } from '../web/transport.js'
 import { descendantsOf } from '../team.js'
-import { chatClient, stopTree as stopTreeOn } from '../stop-tree.js'
+import { chatClient, runsElsewhere, stopTree as stopTreeOn } from '../stop-tree.js'
 import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } from '../team-teardown.js'
 import { firstMessageDelivery } from '../first-message.js'
 
@@ -1344,12 +1344,16 @@ export function ConsoleProvider({ children }) {
 
   // `options.requestId` retries a prompt whose answer never came back under
   // its own request id, so the daemon answers from its receipt rather than
-  // saying it twice.
+  // saying it twice. A chat another device runs keeps that receipt there:
+  // this daemon only passes the prompt on, so it is not asked for one.
   const sendPrompt = useCallback(
     async (chatId, text, mentionedChats = [], attachments = [], options = {}) => {
-      await api.prompt(chatId, text.trim(), mentionedChats, attachments, options)
+      const thisDevice = cloud?.device?.id ?? null
+      const executor = sessionsRef.current.find((s) => s.id === chatId)?.executor ?? chatsRef.current[chatId]?.executor ?? null
+      const elsewhere = Boolean(thisDevice) && runsElsewhere(executor, thisDevice)
+      await api.prompt(chatId, text.trim(), mentionedChats, attachments, { ...options, elsewhere })
     },
-    [api],
+    [api, cloud],
   )
 
   // Model, effort, or fast on a live chat. The session.updated event folds
