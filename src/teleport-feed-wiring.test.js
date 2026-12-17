@@ -78,3 +78,12 @@ test('teleport-feed.css uses dark tokens, zero drop shadows, and dual reduced-mo
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/)
   assert.match(css, /html\[data-reduce-motion\]/)
 })
+
+test('the activity pills keep one-line labels and scroll sideways when the page is too narrow', () => {
+  const css = read('teleport-feed.css').replace(/\r\n/g, '\n')
+  const block = (selector) => css.slice(css.indexOf(`\n${selector} {`), css.indexOf('}', css.indexOf(`\n${selector} {`)))
+  assert.match(block('.tf-pill'), /white-space: nowrap;/)
+  assert.match(block('.tf-pill'), /flex: none;/)
+  assert.match(block('.tf-pills'), /max-width: 100%;/)
+  assert.match(block('.tf-pills'), /overflow-x: auto;/)
+})

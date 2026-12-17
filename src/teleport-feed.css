@@ -349,10 +349,16 @@
   color: var(--text-1);
 }
 
+/* On a narrow phone the four labels stay on one line each and the group
+   scrolls sideways, rather than each pill folding its label in two. */
 .tf-pills {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
   padding: 2px;
   border-radius: var(--radius-control);
   background: var(--surface-field);
@@ -361,8 +367,10 @@
 
 .tf-pill {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
   height: 26px;
   padding: 0 10px;
   border: 0;
