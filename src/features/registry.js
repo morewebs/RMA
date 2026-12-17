@@ -72,14 +72,18 @@ const text = (value, max) =>
 const exactKeys = (value, keys) => isObject(value) && Object.keys(value).every((key) => keys.includes(key))
 
 // What is wrong with one folder's manifest, one line per problem; an empty
-// list means it may join the registry. `entry` is { folder, manifest,
-// hasView, error }: `hasView` is false when Node found no View.jsx beside it
-// (the bundle cannot tell, and leaves it out), and `error` is why the file
-// could not be loaded at all.
-export function manifestProblems({ folder, manifest, hasView, error } = {}) {
+// list means it may join the registry. `entry` is { folder, hasManifest,
+// manifest, hasView, error }: `hasManifest` is false when the folder has no
+// manifest.js, `hasView` is false when Node found no View.jsx beside it (the
+// bundle cannot tell, and leaves it out), and `error` is why the file could
+// not be loaded at all.
+export function manifestProblems({ folder, manifest, hasManifest, hasView, error } = {}) {
   const where = `src/features/${folder}/manifest.js`
   const say = (line) => `${where}: ${line}`
   if (error) return [say(`could not be loaded (${error})`)]
+  if (hasManifest === false) {
+    return [say('is missing; a feature folder holds a view (manifest.js and View.jsx), settings (settings.js), or both')]
+  }
   if (!isObject(manifest)) return [say('needs a default export that is a plain object')]
   const problems = []
   for (const key of Object.keys(manifest)) {
@@ -148,6 +152,9 @@ export function manifestProblems({ folder, manifest, hasView, error } = {}) {
   return problems
 }
 
+export const isSettingsOnly = (entry) =>
+  entry?.hasManifest === false && entry.hasView !== true && entry.hasSettings === true
+
 const freezeFeature = (m) =>
   Object.freeze({
     ...m,
@@ -169,6 +176,9 @@ export function buildFeatureRegistry(entries = []) {
   const sorted = [...entries].sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0))
   const ids = new Set()
   for (const entry of sorted) {
+    // A folder that only adds settings (settings.js, no manifest.js and no
+    // View.jsx) is not a view; src/features/settings-registry.js reads it.
+    if (isSettingsOnly(entry)) continue
     const own = manifestProblems(entry)
     const m = entry?.manifest
     if (!own.length && ids.has(m.id)) own.push(`src/features/${entry.folder}/manifest.js: \`id\` "${m.id}" is taken twice`)

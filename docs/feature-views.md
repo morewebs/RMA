@@ -14,8 +14,11 @@ src/features/<id>/
 ```
 
 Anything else the feature needs (pure logic with its `.test.js`, a CSS file
-with its own class prefix, small components) may sit in the same folder. Every
-folder under `src/features/` is a feature view: it must hold both files.
+with its own class prefix, small components) may sit in the same folder. A
+folder under `src/features/` is a feature view when it holds either file, and
+then it must hold both. A folder may instead (or also) add Settings tabs with a
+`settings.js` and `Settings.jsx` ([feature-settings.md](feature-settings.md));
+one with settings only is not a view.
 
 ## manifest.js
 

@@ -164,3 +164,19 @@ test('the registry and the manifests it holds are frozen', () => {
   assert.ok(Object.isFrozen(registry.groups.Work))
   assert.deepEqual(buildFeatureRegistry().ids, [])
 })
+
+test('a folder with settings only is not a view; one with nothing is a problem', () => {
+  const settingsOnly = { folder: 'cues', hasManifest: false, hasView: false, hasSettings: true }
+  const built = buildFeatureRegistry([settingsOnly, entry()])
+  assert.deepEqual(built.problems, [])
+  assert.deepEqual(built.ids, ['pulse'])
+  // In the bundle hasView is unknown, and a folder with settings only is still skipped.
+  assert.deepEqual(buildFeatureRegistry([{ folder: 'cues', hasManifest: false, hasSettings: true }]).problems, [])
+  // A View.jsx without its manifest, or a folder with neither view nor settings.
+  for (const folder of [
+    { folder: 'cues', hasManifest: false, hasView: true, hasSettings: true },
+    { folder: 'cues', hasManifest: false, hasView: false, hasSettings: false },
+  ]) {
+    assert.match(buildFeatureRegistry([folder]).problems[0], /src\/features\/cues\/manifest\.js: is missing; a feature folder holds a view/)
+  }
+})
