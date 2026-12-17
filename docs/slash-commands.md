@@ -206,7 +206,7 @@ the app-server passes a `/` message to the model as words.
 | /delete |  |  | Delete the session | Refused | is done on the chat in OpenRemote's sidebar |
 | /resume |  |  | Resume a stopped chat | OpenRemote | resume a stopped chat |
 | /fork |  |  | Fork the chat | Refused | is how the terminal picks a saved conversation; OpenRemote keeps each one as a chat in the sidebar |
-| /worktree |  |  | Start in a new worktree | Refused | moves the session to another folder; in OpenRemote, move the chat to another project from its menu |
+| /worktree |  |  | Start in a new worktree | Refused | moves the session to another folder; in OpenRemote, start a new chat with New worktree on |
 | /app |  |  | Continue in the desktop app | Refused | only works in the App's own terminal window |
 | /init |  |  | Write an AGENTS.md for this project | App's own call | OpenRemote's AGENTS.md prompt |
 | /compact |  |  | Summarize the conversation to free context | App's own call | `thread/compact/start` |

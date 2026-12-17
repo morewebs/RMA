@@ -30,6 +30,8 @@ pub const CONSOLE_ACTIONS: &[&str] = &[
 const SIDEBAR: &str = "is how the terminal picks a saved conversation; OpenRemote keeps each one as a chat in the sidebar";
 /// Why a command that moves the session's folder is not run here.
 const MOVE_CHAT: &str = "moves the session to another folder; in OpenRemote, move the chat to another project from its menu";
+/// Why an App's own worktree command is not run here.
+const NEW_WORKTREE: &str = "moves the session to another folder; in OpenRemote, start a new chat with New worktree on";
 /// Why remote control is not run here.
 const ALREADY_REMOTE: &str = "hands the terminal to a remote client; this chat already runs through OpenRemote";
 /// Why an account step is not run here.
@@ -155,7 +157,7 @@ const CODEX: &[Builtin] = &[
     refuse("delete", "Delete the session", "is done on the chat in OpenRemote's sidebar"),
     console("resume", "resume", "Resume a stopped chat"),
     refuse("fork", "Fork the chat", SIDEBAR),
-    refuse("worktree", "Start in a new worktree", MOVE_CHAT),
+    refuse("worktree", "Start in a new worktree", NEW_WORKTREE),
     refuse("app", "Continue in the desktop app", TERMINAL_ONLY),
     driver("init", "init", "Write an AGENTS.md for this project"),
     driver("compact", "compact", "Summarize the conversation to free context"),

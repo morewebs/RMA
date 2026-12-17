@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRight, ArrowsClockwise, ArrowUp, CaretDown, CaretRight, Lightning, Plus, SlidersHorizontal, Star, TrashSimple, UserCircle, X } from '@phosphor-icons/react'
+import { ArrowRight, ArrowsClockwise, ArrowUp, CaretDown, CaretRight, GitBranch, Lightning, Plus, SlidersHorizontal, Star, TrashSimple, UserCircle, X } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import { rememberComposer } from './workspace-motion.js'
@@ -22,6 +22,7 @@ import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
 import { SIGNIN_HARNESSES, pickable, selectedAppUpdate } from './harness-manager.js'
 import { loadDefaults } from './defaults.js'
+import { loadWorktreeChoice, saveWorktreeChoice } from './worktree-choice.js'
 import { readCatalog } from './catalog-read.js'
 
 // The composer's line while the model list has not loaded: the picker is
@@ -259,6 +260,10 @@ export default function NewChat({
   const [manageModels, setManageModels] = useState(false)
   const [customDraft, setCustomDraft] = useState('')
   const [fast, setFast] = useState(false)
+  // Start the chat in a new git worktree of its folder. Remembered on this
+  // device; offered only when the folder is in a git repository.
+  const [worktree, setWorktree] = useState(loadWorktreeChoice)
+  const [inGit, setInGit] = useState(false)
   const [signInFor, setSignInFor] = useState(null)
   const [managingHarnesses, setManagingHarnesses] = useState(false)
   const [dismissedUpdates, setDismissedUpdates] = useState(() => {
@@ -725,6 +730,21 @@ export default function NewChat({
   // workspace - the chat runs in the home folder on its machine.
   const workspace = chosenProject?.folders[0] ?? null
   const unresolvedProject = Boolean(projectId) && !workspace
+  // Whether the chosen folder is in a git repository, read from git's own
+  // files on the machine the chat runs on.
+  useEffect(() => {
+    if (!workspace || connection.state !== 'connected' || missingMachine || targetOffline) {
+      setInGit(false)
+      return undefined
+    }
+    let cancelled = false
+    const targetApi = apiFor(target)
+    Promise.resolve(targetApi?.gitPlaces ? targetApi.gitPlaces([workspace]) : null)
+      .then((answer) => { if (!cancelled) setInGit(Boolean(answer?.places?.[workspace])) })
+      .catch(() => { if (!cancelled) setInGit(false) })
+    return () => { cancelled = true }
+  }, [apiFor, target, workspace, connection.state, missingMachine, targetOffline])
+  const startInWorktree = worktree && inGit && Boolean(workspace) && !botTarget
   const projectUnavailable = Boolean(projectRead?.rows || projectsFailed)
   const projectLabel = unresolvedProject
     ? projectUnavailable ? 'Project unavailable' : 'Loading project…'
@@ -1380,6 +1400,7 @@ export default function NewChat({
           attachments: payload.attachments,
           botId: resolvedBotId,
           ...(resolvedParticipants ? { participantBotIds: resolvedParticipants } : {}),
+          ...(startInWorktree && !resolvedBotId && !resolvedParticipants ? { worktree: true } : {}),
           returnDelivery: true,
         },
       )
@@ -2166,6 +2187,21 @@ export default function NewChat({
             </button>
           )}
           {savePreset}
+          {inGit && workspace && !botTarget && (
+            <button
+              type="button"
+              className="nc-meta nc-worktree"
+              aria-pressed={worktree}
+              data-on={worktree ? 'true' : undefined}
+              onClick={() => setWorktree((on) => saveWorktreeChoice(!on))}
+              title={worktree
+                ? 'The chat works in a new git worktree on a branch of its own; your folder stays as it is'
+                : 'The chat works in the project folder itself. Click to give it a worktree of its own'}
+            >
+              <GitBranch size={14} aria-hidden="true" />
+              <span className="nc-context-label">{worktree ? 'New worktree' : 'Project folder'}</span>
+            </button>
+          )}
         </div>
         <div className="nc-update-slot" data-open={appUpdate ? 'true' : undefined}>
           <div className="nc-update-inner">

@@ -40,7 +40,8 @@ test('it takes the numbers from the fold and the caps from the transcript budget
 
 test('it says what it is not, and says which kind of nothing', () => {
   const modal = source('ChangesModal.jsx')
-  assert.match(modal, /Not a git diff: nothing here stages, commits or reverts\./)
+  // The chat side reads what the App reported; committing is the Git side's.
+  assert.match(modal, /Not a git diff: the Git side shows the folder itself, and commits\./)
   // Two different empties: a transcript with no edits, and a chat whose
   // transcript is not in this window. The second must never read as the first.
   assert.match(modal, /folded\.empty === 'no-edit'/)
@@ -56,7 +57,7 @@ test('the shell can mount it with a chat and nothing else', () => {
   // Anything can ask it to open; App does not pass an open flag down. A
   // request for another chat is dropped, so one modal per pane later cannot
   // open the wrong review.
-  assert.match(modal, /export function openChanges\(chatId = null\)/)
+  assert.match(modal, /export function openChanges\(chatId = null, side = 'chat'\)/)
   assert.match(modal, /if \(chatId && chat\?\.id !== chatId\) return/)
   assert.match(modal, /listeners\.add\(ask\)/)
 })

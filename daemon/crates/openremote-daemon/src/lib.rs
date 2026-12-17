@@ -10,6 +10,7 @@ pub mod app_settings;
 pub mod app_updates;
 pub mod bots;
 pub mod browser;
+pub mod chat_git;
 pub mod cloud_http;
 pub mod command_watch;
 pub mod embedded;

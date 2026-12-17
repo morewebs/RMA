@@ -3855,7 +3855,29 @@ impl Supervisor {
                 Some(folder)
             }
         };
-        if target.is_none() && self.session(id)?.workspace.is_none() {
+        self.move_chat_to_folder(id, target).await
+    }
+
+    /// Move a chat into `target` (a folder on this machine), or into the
+    /// home folder when `target` is None, with the same rules as moving it
+    /// between projects: a running turn refuses, an idle App restarts there,
+    /// and the conversation follows. A chat leaving its own worktree takes
+    /// this path back to the folder it came from.
+    pub async fn move_chat_to_folder(
+        self: &Arc<Self>,
+        id: &SessionId,
+        target: Option<std::path::PathBuf>,
+    ) -> Result<Session, SupervisorError> {
+        self.ensure_here(id)?;
+        if let Some(folder) = &target {
+            if !folder.is_dir() {
+                return Err(SupervisorError::Conflict(format!(
+                    "{} isn't a folder on this machine any more",
+                    folder.display()
+                )));
+            }
+        }
+        if self.session(id)?.workspace == target {
             return self.session(id);
         }
         // A turn that opens while the project is looked up still wins: the

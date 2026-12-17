@@ -1,0 +1,207 @@
+/* The Git side of the Changes view. It borrows the review's list, buttons
+   and editor (changes.css) and adds only what git needs: the branch line,
+   the diff rows, the commit and pull request boxes, and a note slot that is
+   always there so a result or a refusal never moves what is above it. */
+
+.gp {
+  display: grid;
+  gap: 8px;
+}
+
+.gp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  margin-top: 10px;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.gp-branch {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.gp-tag {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.gp-refresh {
+  flex: none;
+  margin-left: auto;
+  min-height: 26px;
+  padding: 3px 7px;
+}
+
+.gp-empty {
+  margin: 12px 0;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.gp-files {
+  max-height: 220px;
+  overflow: auto;
+}
+
+.gp-file {
+  cursor: default;
+}
+
+.gp-op--added,
+.gp-op--untracked {
+  color: var(--green);
+}
+
+.gp-op--deleted,
+.gp-op--conflicted {
+  color: var(--red, #f87171);
+}
+
+.gp-diff-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.gp-diff {
+  max-height: 340px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.gp-row {
+  padding: 0 10px;
+  white-space: pre;
+  color: var(--text-2);
+}
+
+.gp-row--add {
+  background: color-mix(in srgb, var(--green) 20%, transparent);
+  color: var(--text-1);
+}
+
+.gp-row--del {
+  background: color-mix(in srgb, var(--red, #f87171) 18%, transparent);
+  color: var(--text-1);
+}
+
+.gp-row--file {
+  position: sticky;
+  top: 0;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-active);
+  color: var(--text-1);
+  font-weight: 500;
+}
+
+.gp-row--hunk,
+.gp-row--meta {
+  color: var(--text-3);
+}
+
+.gp-commit,
+.gp-pr {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.gp-label {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.gp-input {
+  min-height: 32px;
+  resize: none;
+}
+
+.gp-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gp-remove {
+  margin-left: auto;
+}
+
+.gp-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+/* Always present, one line tall when empty: a result appearing here never
+   pushes the boxes above it. */
+.gp-note {
+  min-height: 20px;
+  color: var(--text-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.gp-note[data-tone='error'] {
+  color: var(--red, #f87171);
+}
+
+.gp-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.chg-tabs {
+  display: flex;
+  gap: 2px;
+  margin-top: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.chg-tab {
+  padding: 6px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.chg-tab[aria-selected='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--text-1);
+}
+
+.chg-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}

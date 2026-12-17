@@ -418,7 +418,7 @@ export class DaemonApi {
 
   // Creating the chat boots the harness (up to 60 s of CLI cold start
   // daemon-side) - the boot budget, not the normal one.
-  createSession({ harness, workspace, model, effort, permissionMode, fast, endpointId, appAccountId, deviceId, synced, botId }) {
+  createSession({ harness, workspace, model, effort, permissionMode, fast, endpointId, appAccountId, deviceId, synced, botId, worktree }) {
     return this.call(
       'POST',
       appAccountId ? '/sessions/with-app-account' : '/sessions',
@@ -435,6 +435,8 @@ export class DaemonApi {
         ...(deviceId ? { device_id: deviceId } : {}),
         ...(synced ? { synced: true } : {}),
         ...(botId ? { bot_id: botId } : {}),
+        // A new git worktree of the folder, on a branch of its own.
+        ...(worktree && workspace ? { worktree: true } : {}),
       },
       { timeoutMs: BOOT_TIMEOUT_MS },
     )
@@ -919,6 +921,44 @@ export class DaemonApi {
   // detached, worktree, root, main } | null } }. Read from git's own files.
   gitPlaces(paths) {
     return this.call('POST', '/git/places', { paths })
+  }
+
+  // ---- a chat's own git (the Changes view's Git side) ----
+
+  // Branch, upstream, ahead/behind, changed files, remote, the commits a pull
+  // request would carry, and the chat's RMA worktree, read where the chat runs.
+  chatGit(id) {
+    return this.call('GET', `/sessions/${seg(id)}/git`)
+  }
+
+  // The real diff of the chat's folder against HEAD, untracked files included.
+  chatGitDiff(id) {
+    return this.call('GET', `/sessions/${seg(id)}/git/diff`, undefined, { timeoutMs: 130_000 })
+  }
+
+  // Stage every change in the chat's folder and commit it.
+  chatGitCommit(id, message) {
+    return this.call('POST', `/sessions/${seg(id)}/git/commit`, { message }, { timeoutMs: 130_000 })
+  }
+
+  // Push the chat's branch; the first push sets its upstream. Never forces.
+  chatGitPush(id) {
+    return this.call('POST', `/sessions/${seg(id)}/git/push`, {}, { timeoutMs: 200_000 })
+  }
+
+  // Push when needed, then open a GitHub pull request with this machine's gh.
+  chatGitPullRequest(id, { title, body = '', draft = false, base = null }) {
+    return this.call(
+      'POST',
+      `/sessions/${seg(id)}/git/pr`,
+      { title, body, draft, ...(base ? { base } : {}) },
+      { timeoutMs: 260_000 },
+    )
+  }
+
+  // Move a worktree chat back to its folder and remove its clean worktree.
+  chatGitRemoveWorktree(id) {
+    return this.call('POST', `/sessions/${seg(id)}/git/worktree/remove`, {}, { timeoutMs: 130_000 })
   }
 
   // A process plugin's page asking its program (`ui/request`); the daemon

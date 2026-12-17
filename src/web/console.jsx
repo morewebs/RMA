@@ -621,6 +621,7 @@ export function WebConsoleProvider({
         attachments = [],
         returnDelivery = false,
         botId = null,
+        worktree = false,
       } = {},
     ) => {
       const machine = deviceId ?? machineRef.current
@@ -635,6 +636,7 @@ export function WebConsoleProvider({
         endpointId,
         appAccountId,
         botId,
+        worktree,
         synced: !pairedMachine,
       })
       ensureChat(session)

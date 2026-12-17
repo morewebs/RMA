@@ -1316,3 +1316,33 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
     animation: nc-spin 1s linear infinite;
   }
 }
+
+/* "New worktree": appears once the folder is known to be in git, at the end
+   of the row so nothing already shown moves, and eases in. */
+.nc-below .nc-worktree {
+  animation: nc-worktree-in 180ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.nc-below .nc-worktree[data-on='true'] {
+  color: var(--text-1);
+}
+
+.nc-below .nc-worktree[data-on='true'] svg {
+  color: var(--accent);
+}
+
+@keyframes nc-worktree-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nc-below .nc-worktree {
+    animation: none;
+  }
+}
+
+html[data-reduce-motion] .nc-below .nc-worktree {
+  animation: none;
+}

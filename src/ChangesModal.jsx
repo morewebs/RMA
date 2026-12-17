@@ -5,9 +5,10 @@
 // loses the shape of it across turns, so reviewing a long chat means
 // scrolling and remembering. changes.js folds those same items by file;
 // this modal is the list that fold produces, plus one file's diff at a
-// time. It reads; it never stages, commits or reverts, and it says so,
-// because the numbers come from what a harness put in a tool input rather
-// than from the disk.
+// time. That side reads; it never stages, commits or reverts, and it says
+// so, because the numbers come from what a harness put in a tool input
+// rather than from the disk. The Git side (GitPanel.jsx) is the disk: the
+// chat's folder as git sees it, with commit, push and a pull request.
 //
 // Reviewers can attach inline line or line-range comments on any shown diff
 // row and send the whole batch into the chat's composer as structured Markdown
@@ -36,7 +37,9 @@ import {
   saveAnnotations,
   updateAnnotation,
 } from './diff-annotations.js'
+import GitPanel from './GitPanel.jsx'
 import { harnessName } from './harness-names.js'
+import { useConsole } from './state/console.jsx'
 import { MAX_RENDER_ROWS, capRows } from './render-budget.js'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
@@ -54,9 +57,12 @@ import './changes.css'
 // under this chat's name.
 const listeners = new Set()
 
-/** Open the review for a chat; without an id, for the chat this modal holds. */
-export function openChanges(chatId = null) {
-  for (const fn of listeners) fn(chatId)
+/**
+ * Open the review for a chat; without an id, for the chat this modal holds.
+ * `side` is 'chat' (what the App reported) or 'git' (the folder itself).
+ */
+export function openChanges(chatId = null, side = 'chat') {
+  for (const fn of listeners) fn(chatId, side)
 }
 
 const OP_WORD = { added: 'added', edited: 'edited', deleted: 'deleted' }
@@ -436,7 +442,18 @@ export default function ChangesModal({ chat }) {
   const [annotations, setAnnotations] = useState(() => loadAnnotations(chat?.id))
   const [composer, setComposer] = useState(null)
   const [editing, setEditing] = useState(null)
+  const [side, setSide] = useState('chat')
   const panelRef = useRef(null)
+  // Git is read where the chat runs: this computer, or the machine that
+  // executes a synced chat.
+  const { apiFor, thisDevice } = useConsole()
+  // One client per machine: `apiFor` makes a new one for another device on
+  // every call, and the Git side reloads when its client changes.
+  const gitDevice = chat?.executor && chat.executor !== thisDevice ? chat.executor : null
+  const gitApi = useMemo(
+    () => (typeof apiFor === 'function' ? apiFor(gitDevice) : null),
+    [apiFor, gitDevice],
+  )
 
   const commitAnnotations = useCallback(
     (updater) => {
@@ -450,8 +467,9 @@ export default function ChangesModal({ chat }) {
   )
 
   useEffect(() => {
-    const ask = (chatId) => {
+    const ask = (chatId, wanted = 'chat') => {
       if (chatId && chat?.id !== chatId) return
+      setSide(wanted === 'git' ? 'git' : 'chat')
       setSelected(null)
       setComposer(null)
       setEditing(null)
@@ -617,9 +635,34 @@ export default function ChangesModal({ chat }) {
           </button>
         </div>
 
+        <div className="chg-tabs" role="tablist" aria-label="Which changes">
+          <button
+            type="button"
+            role="tab"
+            className="chg-tab"
+            aria-selected={side === 'chat'}
+            onClick={() => setSide('chat')}
+          >
+            In this chat
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="chg-tab"
+            aria-selected={side === 'git'}
+            onClick={() => setSide('git')}
+          >
+            Git
+          </button>
+        </div>
+
+        {side === 'git' && <GitPanel chat={chat} api={gitApi} />}
+
+        {side === 'chat' && (
+        <>
         <p className="dv-modal-hint">
           As <span className="pv">{title}</span> reported them through {harness}&apos;s own tools.
-          Not a git diff: nothing here stages, commits or reverts.
+          Not a git diff: the Git side shows the folder itself, and commits.
         </p>
 
         {folded.files.length > 0 && !file && (
@@ -782,6 +825,8 @@ export default function ChangesModal({ chat }) {
               </button>
             </div>
           </div>
+        )}
+        </>
         )}
       </div>
     </div>

@@ -92,6 +92,10 @@ pub fn router(app: Arc<App>) -> Router {
         // Where each chat's folder stands in git (its branch, and whether it
         // is a linked worktree): this device's console only.
         .merge(crate::git_place::routes())
+        // A chat's own git: status, the real diff, commit, push, a pull
+        // request, and removing the worktree it started in (also on
+        // `peer_router` under `PEER_ROUTES`, Chat tier).
+        .merge(crate::chat_git::routes())
         // Per-turn shadow git snapshots, file revert, and local chat fork
         // (selected routes are also exposed on `peer_router` under `PEER_ROUTES`).
         .merge(crate::snapshots::routes())
@@ -152,6 +156,7 @@ pub fn peer_router(app: Arc<App>) -> Router {
         .merge(crate::team::routes())
         .merge(crate::plugin_runtime::routes::routes())
         .merge(crate::git_place::routes())
+        .merge(crate::chat_git::routes())
         .merge(crate::snapshots::routes())
         .with_state(Arc::clone(&app))
         .merge(crate::bots::router(app.bots.clone()))
@@ -432,7 +437,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/receipts/{request_id}", Tier::Machine),
     ("GET", "/diagnostics", Tier::Machine),
     ("POST", "/state/backup", Tier::Machine),
-    // Chat tier (28)
+    // Chat tier (34)
     ("DELETE", "/sessions/{id}", Tier::Chat),
     ("GET", "/sessions/{id}/decisions", Tier::Chat),
     ("POST", "/sessions/{id}/prompts", Tier::Chat),
@@ -458,6 +463,13 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sessions/{id}/snapshots", Tier::Chat),
     ("POST", "/sessions/{id}/turns/{turn_id}/revert", Tier::Chat),
     ("POST", "/sessions/{id}/fork", Tier::Chat),
+    // A chat's own git, where the chat runs.
+    ("GET", "/sessions/{id}/git", Tier::Chat),
+    ("GET", "/sessions/{id}/git/diff", Tier::Chat),
+    ("POST", "/sessions/{id}/git/commit", Tier::Chat),
+    ("POST", "/sessions/{id}/git/push", Tier::Chat),
+    ("POST", "/sessions/{id}/git/pr", Tier::Chat),
+    ("POST", "/sessions/{id}/git/worktree/remove", Tier::Chat),
     ("POST", "/sessions/{id}/wake", Tier::Chat),
     ("GET", "/sessions/{id}/recovery", Tier::Chat),
     ("GET", "/sessions/{id}/history", Tier::Chat),
@@ -2531,6 +2543,10 @@ struct CreateSessionBody {
     /// Additional participating Bot ids for multi-Bot Group Conversations.
     #[serde(default)]
     participant_bot_ids: Vec<String>,
+    /// Start the chat in a new git worktree of its folder, on a branch of
+    /// its own (`chat_git`).
+    #[serde(default)]
+    worktree: bool,
 }
 
 /// Older daemons cannot understand a selected App account, so an account-bearing
@@ -2612,6 +2628,22 @@ async fn create_session(
             return error(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "workspace must be an absolute path to an existing directory",
+            );
+        }
+    }
+    if body.worktree {
+        if workspace.is_none() {
+            return error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "choose a project folder to start a chat in its own worktree",
+            );
+        }
+        if body.bot_id.as_deref().is_some_and(|b| !b.trim().is_empty())
+            || !body.participant_bot_ids.is_empty()
+        {
+            return error(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "a Bot chat can't start in a worktree of its own",
             );
         }
     }
@@ -2704,7 +2736,24 @@ async fn create_session(
             })
             .await
     } else {
-        app.supervisor
+        // A worktree chat starts in a fresh worktree of its folder; one that
+        // then fails to start takes its worktree back with it.
+        let mut made = None;
+        let workspace = match (body.worktree, workspace) {
+            (true, Some(folder)) => {
+                match crate::chat_git::create_worktree(&app.data_dir, &folder).await {
+                    Ok(created) => {
+                        let start = created.start.clone();
+                        made = Some(created);
+                        Some(start)
+                    }
+                    Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, &e),
+                }
+            }
+            (_, workspace) => workspace,
+        };
+        let created = app
+            .supervisor
             .create_session(
                 &body.harness,
                 workspace,
@@ -2716,7 +2765,23 @@ async fn create_session(
                 body.endpoint_id.clone(),
                 body.app_account_id.clone(),
             )
-            .await
+            .await;
+        if let Some(made) = made {
+            match &created {
+                Ok(session) => {
+                    if let Err(e) =
+                        crate::chat_git::put_record(&app.data_dir, &session.id, made.record)
+                    {
+                        eprintln!("chat worktree record: {e}");
+                    }
+                    for note in made.notes {
+                        let _ = app.supervisor.append_note(&session.id, note);
+                    }
+                }
+                Err(_) => crate::chat_git::discard_worktree(&made.record).await,
+            }
+        }
+        created
     };
     match created {
         Ok(session) => {
@@ -2776,6 +2841,9 @@ impl CreateSessionBody {
         }
         if let Some(bot_id) = &self.bot_id {
             body["bot_id"] = json!(bot_id);
+        }
+        if self.worktree {
+            body["worktree"] = json!(true);
         }
         if !self.participant_bot_ids.is_empty() {
             body["participant_bot_ids"] = json!(self.participant_bot_ids);

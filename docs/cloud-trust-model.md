@@ -35,7 +35,7 @@ from a peer's client. That is a property of the design, not an oversight to patc
 
 ## The rows
 
-236 rows: 5 Sync, 202 Machine, 28 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
+242 rows: 5 Sync, 202 Machine, 34 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -78,7 +78,7 @@ sessions.
 | `POST /machines/{id}/harnesses` | Machine | install a harness CLI on this computer, running its owner's installer (and, with `with_runtime`, a Node runtime first) | install something that is not a known harness, or install one already present (409) |
 | `POST /machines/{id}/harnesses/{harness}/update` | Machine | update an installed built-in App on this computer using its owner's update command | update an uninstalled App, a plugin/custom ACP App, or an App already updating (409) |
 | `POST /harnesses/updates/check` | Machine | check upstream stable release versions for installed built-in Apps on this machine | mutate App binaries or read credentials |
-| `POST /sessions` | Machine | create a chat here: harness, folder, model, effort, model endpoint, bot, and the harness's permission word. A chat a peer creates is synced | name another device (400, a chat runs where it is created), create on a phone (409), use a folder that is not an existing absolute path (422), or create a private chat |
+| `POST /sessions` | Machine | create a chat here: harness, folder, model, effort, model endpoint, bot, and the harness's permission word, optionally in a new git worktree of that folder on a branch of its own (`worktree`). A chat a peer creates is synced | name another device (400, a chat runs where it is created), create on a phone (409), use a folder that is not an existing absolute path (422), or create a private chat |
 | `POST /sessions/with-app-account` | Machine | create a synced chat on this machine with a ready managed account for its App. The executor stores the account ID with the chat | use another machine's account, combine a managed account with a custom endpoint, or fall back to the App's existing login |
 | `GET /projects` | Machine | list this machine's projects | - |
 | `POST /projects` | Machine | add or update a project entry (store metadata only) | point a project at a folder that is not an absolute existing directory |
@@ -261,9 +261,9 @@ chat on it through `POST /sessions`. Installing a harness plugin is therefore
 also a choice about what this computer will run for every device of the
 account.
 
-### Chat tier (28)
+### Chat tier (34)
 
-All 28 require a machine, and a chat that is synced and executing here. What they share: none of them
+All 34 require a machine, and a chat that is synced and executing here. What they share: none of them
 can touch a private chat or point a chat at a folder this machine has not registered as a project.
 
 | route | tier | what a peer can do | what it cannot |
@@ -288,6 +288,12 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `GET /sessions/{id}/snapshots` | Chat | list recorded per-turn shadow git snapshots for a synced chat running here | inspect a private chat's snapshots (404) |
 | `POST /sessions/{id}/turns/{turn_id}/revert` | Chat | revert the working tree of a synced chat to a turn's shadow snapshot (`files_only`) | revert a private chat (404) or rewind a synced append-only log (`files_and_rewind` returns conflict on synced chats) |
 | `POST /sessions/{id}/fork` | Chat | fork a synced chat before a message into a new synced chat on this machine | fork a private chat (404) |
+| `GET /sessions/{id}/git` | Chat | read the git status of a synced chat's own folder: branch, upstream, ahead and behind, changed files, the remote (its URL without credentials), and the chat's RMA worktree | name a folder (the chat's own is the only one), or read a private chat (404) |
+| `GET /sessions/{id}/git/diff` | Chat | read the diff of that folder against `HEAD`, untracked files included, through a copy of the index (the staging area is untouched), capped at 512 KB | name a folder, or change anything |
+| `POST /sessions/{id}/git/commit` | Chat | stage every change in the chat's folder and commit it with a message (on stdin) | commit while a turn runs (409), or choose files or a folder |
+| `POST /sessions/{id}/git/push` | Chat | push the chat's branch to its upstream, or to `origin` with `-u` the first time, with no terminal prompt | force-push, push a detached HEAD (409), or name a remote or a refspec |
+| `POST /sessions/{id}/git/pr` | Chat | push when needed, then open a GitHub pull request (title, body on stdin, draft, base branch) with this machine's own `gh` sign-in | use any credential but this machine's `gh`, or reach a private chat (404) |
+| `POST /sessions/{id}/git/worktree/remove` | Chat | move a worktree chat back to the folder it came from, remove its clean worktree, and delete its branch only when merged | remove a worktree with uncommitted or untracked files (409), force anything, or remove a folder that is not the chat's RMA worktree |
 | `POST /sessions/{id}/wake` | Chat | wake an idle-sleeping synced chat on this machine | wake a private chat (404) |
 | `GET /sessions/{id}/recovery` | Chat | run recovery preflight on a synced chat's native session file | inspect a private chat (404) |
 | `GET /sessions/{id}/history` | Chat | read bounded transcript history and pending decisions for a synced chat running here | read a private chat (404) |
