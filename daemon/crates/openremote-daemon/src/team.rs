@@ -194,6 +194,62 @@ const MESSAGE_MODES: &[&str] = &["queue", "steer", "release"];
 /// What `agents_query` does, by its `action`: each only reads.
 const QUERY_ACTIONS: &[&str] = &["harnesses", "list", "read", "wait", "diff", "machines"];
 
+/// What `agents_act` does, by its `action`.
+const ACT_ACTIONS: &[&str] = &[
+    "spawn",
+    "message",
+    "interrupt",
+    "resume",
+    "stop",
+    "stop_all",
+    "clean",
+    "report",
+];
+
+/// What each action of the compact pair does, for the schema lookup: the
+/// classic tool that does the same where there is one (its schema has
+/// every argument), else a line of its own.
+const ACTIONS: &[(&str, &str, &str)] = &[
+    ("agents_query", "harnesses", "agents_harnesses"),
+    ("agents_query", "list", "agents_list"),
+    ("agents_query", "read", "agents_read"),
+    ("agents_query", "wait", "agents_wait"),
+    (
+        "agents_query",
+        "diff",
+        "A worker's git status and diff, against its worktree's base when it has one; stat gives the summary only.",
+    ),
+    (
+        "agents_query",
+        "machines",
+        "The machines this daemon knows. Workers start on this one only, for now.",
+    ),
+    ("agents_act", "spawn", "agents_spawn"),
+    ("agents_act", "message", "agents_message"),
+    (
+        "agents_act",
+        "interrupt",
+        "Interrupt a worker's running turn. It stays up, and what is queued for it is held until a message with mode release.",
+    ),
+    (
+        "agents_act",
+        "resume",
+        "Start a stopped or failed worker again on its conversation, within the user's limits.",
+    ),
+    ("agents_act", "stop", "agents_stop"),
+    (
+        "agents_act",
+        "stop_all",
+        "Stop every worker under you; you keep running.",
+    ),
+    (
+        "agents_act",
+        "clean",
+        "Remove a stopped or idle worker's git worktree and keep its branch. force also discards work no branch holds.",
+    ),
+    ("agents_act", "report", "agents_report"),
+];
+
 /// How an agent calls one team action with the tools its chat is listed:
 /// an action of the compact pair, or a classic tool of its own. `None`
 /// where the classic tools have no way to do it. A chat with a lead is
@@ -252,7 +308,7 @@ pub const COMPACT_TOOLS: &[Tool] = &[
         schema: || {
             object(
                 json!({
-                    "action": {"type": "string", "enum": ["spawn", "message", "interrupt", "resume", "stop", "stop_all", "clean", "report"]},
+                    "action": {"type": "string", "enum": ACT_ACTIONS},
                     "harness": {"type": "string"},
                     "brief": {"type": "string"},
                     "title": {"type": "string"},
@@ -337,6 +393,65 @@ pub fn listing_for(offer: Offer, compact: bool) -> Vec<Value> {
         .filter(|t| t.offered(offer))
         .map(Tool::listing)
         .collect()
+}
+
+/// The tools a chat is offered with all the listing leaves out, for the
+/// schema lookup (`rma_tool_schema`) only: it costs a request nothing. In
+/// compact mode each argument of the pair gets the words its classic tool
+/// gives it, each action says what it does, and the classic tools the pair
+/// stands for come after, each saying how to call it here.
+pub fn detailed_listing(offer: Offer, compact: bool) -> Vec<Value> {
+    let mut tools = listing_for(offer, compact);
+    if !compact {
+        return tools;
+    }
+    let mut words: serde_json::Map<String, Value> = serde_json::Map::new();
+    for tool in TOOLS {
+        let schema = (tool.schema)();
+        for (key, prop) in schema["properties"].as_object().into_iter().flatten() {
+            if let Some(said) = prop.get("description") {
+                words.entry(key.clone()).or_insert_with(|| said.clone());
+            }
+        }
+    }
+    let classic = |name: &str| TOOLS.iter().find(|t| t.name == name);
+    for listed in &mut tools {
+        let name = listed["name"].as_str().unwrap_or_default().to_string();
+        if let Some(props) = listed["inputSchema"]["properties"].as_object_mut() {
+            for (key, prop) in props.iter_mut() {
+                if prop.get("description").is_none() {
+                    if let Some(said) = words.get(key) {
+                        prop["description"] = said.clone();
+                    }
+                }
+            }
+        }
+        let actions: serde_json::Map<String, Value> = ACTIONS
+            .iter()
+            .filter(|(tool, _, _)| *tool == name)
+            .map(|(_, action, what)| {
+                let what = match classic(what) {
+                    Some(tool) => format!("As {}: {}", tool.name, tool.description),
+                    None => what.to_string(),
+                };
+                (action.to_string(), json!(what))
+            })
+            .collect();
+        if !actions.is_empty() {
+            listed["actions"] = Value::Object(actions);
+        }
+    }
+    for mut tool in listing_for(offer, false) {
+        let name = tool["name"].as_str().unwrap_or_default().to_string();
+        if tools.iter().any(|t| t["name"] == name.as_str()) {
+            continue;
+        }
+        if let Some((_, action, _)) = ACTIONS.iter().find(|(_, _, what)| *what == name) {
+            tool["call_as"] = json!(how_to(true, action));
+        }
+        tools.push(tool);
+    }
+    tools
 }
 
 fn text_result(text: String) -> Value {
@@ -574,15 +689,32 @@ async fn post_settings(
     }
 }
 
+#[derive(Deserialize, Default)]
+struct ToolListQuery {
+    /// Everything the listing leaves out, for the schema lookup.
+    #[serde(default)]
+    detail: bool,
+}
+
 /// The team tools one chat's MCP server lists: none where the user turned
-/// them off, and only the ones that chat can use.
-async fn tool_list(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
+/// them off, and only the ones that chat can use. `?detail=true` answers
+/// the same tools in full, for the schema lookup.
+async fn tool_list(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<ToolListQuery>,
+) -> Response {
     let Some(session) = SessionId::parse(&id) else {
         return bad(StatusCode::BAD_REQUEST, "bad session id");
     };
     let compact = app.supervisor.team_settings().compact_tools;
-    Json(json!({"tools": listing_for(app.supervisor.team_offer(&session), compact)}))
-        .into_response()
+    let offer = app.supervisor.team_offer(&session);
+    let tools = if query.detail {
+        detailed_listing(offer, compact)
+    } else {
+        listing_for(offer, compact)
+    };
+    Json(json!({"tools": tools})).into_response()
 }
 
 #[derive(Deserialize)]
@@ -893,6 +1025,37 @@ pub(crate) mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_string())
             .collect()
+    }
+
+    #[test]
+    fn the_schema_lookup_has_every_action_and_the_words_of_every_argument() {
+        let lead = Offer {
+            spawn: true,
+            manage: true,
+            ..Offer::default()
+        };
+        let detailed = detailed_listing(lead, true);
+        for (name, actions) in [("agents_query", QUERY_ACTIONS), ("agents_act", ACT_ACTIONS)] {
+            let tool = detailed.iter().find(|t| t["name"] == name).unwrap();
+            for action in actions {
+                assert!(tool["actions"][action].is_string(), "{name} {action}");
+            }
+        }
+        let act = detailed.iter().find(|t| t["name"] == "agents_act").unwrap();
+        assert!(
+            act["inputSchema"]["properties"]["start_id"]["description"]
+                .as_str()
+                .unwrap()
+                .starts_with("Retry key")
+        );
+        let spawn = detailed
+            .iter()
+            .find(|t| t["name"] == "agents_spawn")
+            .unwrap();
+        assert_eq!(spawn["call_as"], "agents_act(action:\"spawn\")");
+        // The listing a request pays for stays as it was.
+        assert_eq!(listing_for(lead, true).len(), 2);
+        assert_eq!(detailed_listing(lead, false), listing_for(lead, false));
     }
 
     #[test]

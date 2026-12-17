@@ -3298,3 +3298,76 @@ async fn the_machines_answer_offers_only_what_a_worker_can_start_on() {
         .unwrap_or_default();
     assert!(machine.contains("local"), "{act}");
 }
+
+/// The compact team tools list few words; the schema lookup gives an agent
+/// the rest: what each argument means, and the classic tool of each action.
+#[tokio::test]
+async fn the_schema_lookup_gives_the_details_the_compact_team_tools_leave_out() {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let daemon = start_daemon(&[]).await;
+    std::fs::write(daemon.data_dir().join("token"), &daemon.token).unwrap();
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_openremote-daemon"))
+        .args([
+            "mcp-chat",
+            "--session",
+            &lead,
+            "--port",
+            &daemon.addr.port().to_string(),
+            "--data-dir",
+        ])
+        .arg(daemon.data_dir())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut rpc = async |id: u64, method: &str, params: Value| -> Value {
+        let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        stdin
+            .write_all(format!("{frame}\n").as_bytes())
+            .await
+            .unwrap();
+        stdin.flush().await.unwrap();
+        let line = tokio::time::timeout(std::time::Duration::from_secs(60), lines.next_line())
+            .await
+            .expect("the server answers")
+            .unwrap()
+            .unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+    rpc(1, "initialize", json!({"protocolVersion": "2025-06-18"})).await;
+    let mut lookup = async |id: u64, name: &str| -> (bool, String) {
+        let answer = rpc(
+            id,
+            "tools/call",
+            json!({"name": "rma_tool_schema", "arguments": {"name": name}}),
+        )
+        .await;
+        (
+            answer["result"]["isError"] == true,
+            answer["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+        )
+    };
+    let (err, act) = lookup(2, "agents_act").await;
+    assert!(!err, "{act}");
+    assert!(
+        act.contains("start_id") && act.contains("Retry key"),
+        "{act}"
+    );
+    assert!(act.contains("agents_spawn"), "{act}");
+    let (err, query) = lookup(3, "agents_query").await;
+    assert!(!err, "{query}");
+    assert!(query.contains("1 to 40"), "{query}");
+    let (err, spawn) = lookup(4, "agents_spawn").await;
+    assert!(!err, "{spawn}");
+    assert!(spawn.contains("Retry key"), "{spawn}");
+}

@@ -87,7 +87,11 @@ orchestration via `rma-cli team`. When `mcp-chat` runs unstaged (Codex,
 OpenCode, ACP, plugin Apps), `browser_tabs` and `browser_tab_open` keep their
 full schemas, the remaining 16 browser tools keep their exact names and
 read/write annotations with compact stubs, and `rma_tool_schema` returns any
-full schema on demand. Refusals, reports and worker briefs name the tools the
+full schema on demand. For the team pair it also gives what their listing
+leaves out, at no cost per request (`GET /sessions/{id}/agents/tools?detail=true`):
+what each argument means (`start_id` is the retry key, a wait's `timeout_s`
+runs 1 to 40), what each action does, and the classic tool of each action,
+asked for by its own name (`agents_spawn`). Refusals, reports and worker briefs name the tools the
 chat is listed: `agents_act(action:"stop")` in compact mode, `agents_stop` in
 classic mode. A message's `mode` is `queue` (the default), `steer`, or
 `release`, which also sends on what an interrupt, a stop or a failed turn
