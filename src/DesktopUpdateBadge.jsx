@@ -14,7 +14,7 @@ export default function DesktopUpdateBadge() {
   const [confirming, setConfirming] = useState(false)
   useEffect(() => { checkForUpdates() }, [])
   const status = aboutUpdateStatus(state)
-  const runningChats = stopTargets(sessions ?? [], { thisDevice }).stoppable.length
+  const runningChats = stopTargets(sessions ?? [], { thisDevice }).runningHere.length
   const working = status === 'checking' || status === 'installing'
 
   return (

@@ -368,8 +368,10 @@ test('the copy has no em dashes', () => {
 
 test('the badge is the info button in the same place, counting only this computer\'s chats', () => {
   const badge = read('./InfoBadge.jsx')
-  // A restart stops the chats this computer runs; a chat on another device is not one.
-  assert.match(badge, /stopTargets\(sessions \?\? \[\], \{ thisDevice \}\)\.stoppable\.length/)
+  // A restart stops the chats this computer runs; a chat on another device is
+  // not one, and neither is an idle lead the stop plan takes down with its
+  // team (it is not running).
+  assert.match(badge, /stopTargets\(sessions \?\? \[\], \{ thisDevice \}\)\.runningHere\.length/)
   // The info button keeps its name while there is no update.
   assert.match(badge, /aria-label="About RMA"/)
   // The badge's name starts with its visible label.

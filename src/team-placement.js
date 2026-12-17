@@ -15,7 +15,9 @@ export function onBesideRequest(fn) {
 /**
  * Show `chat` beside `from`: in a pane of its own on the desktop (the pane
  * that already shows it, if one does), in the main view on the phone.
+ * `decision`, when given, is the pending decision to scroll to (a worker
+ * waiting for the user opens at what it waits on).
  */
-export function requestBeside({ from, chat }) {
-  for (const fn of handlers) fn({ from, chat })
+export function requestBeside({ from, chat, decision = null }) {
+  for (const fn of handlers) fn({ from, chat, decision })
 }

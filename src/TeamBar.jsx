@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { CaretDown, CaretRight, GitBranch, Pause, Stop, Trash } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { errorCopy } from './error-copy.js'
@@ -7,6 +7,7 @@ import AgentAvatar from './AgentAvatar.jsx'
 import MotionFold from './MotionFold.jsx'
 import { descendantsOf, discardCopy, isAlive, nameOf, stateWord, teamDot, teamSummary } from './team.js'
 import { requestBeside } from './team-placement.js'
+import { FAILED, isLive, runsElsewhere } from './stop-tree.js'
 import './team.css'
 
 // The daemon's name for a clean it held back over uncommitted work.
@@ -26,14 +27,29 @@ function DiscardQuestion({ discard }) {
   )
 }
 
+// "One more worker did not stop", for a worker the list has not shown yet.
+function strayLine(strays) {
+  const reason = strays[0]?.reason ? ` ${strays[0].reason}` : ''
+  return strays.length === 1
+    ? `One more worker did not stop.${reason}`
+    : `${strays.length} more workers did not stop.${reason}`
+}
+
 /// The team under a chat: its workers, each one's state in the sidebar's
 /// dot language, a way into each, and Stop. Shows only for a chat that has
 /// workers. A worker is an ordinary chat - clicking its row opens it beside
 /// this one, where the user can steer, stop or take it over.
 export default function TeamBar({ chat, canAct }) {
-  const { api, sessions, stopChat, stopTeam, interruptChat } = useConsole()
+  const { api, chatApi, sessions, stopChat, stopTeam, interruptChat, thisDevice } = useConsole()
   const [open, setOpen] = useState(true)
+  // A failure no row owns: one the bar's own Stop all met as a whole.
   const [error, setError] = useState(null)
+  // Each row's own outcome: an action on it that failed, or a stop that did
+  // not stop it. It shows in the slot under that row while it still holds: a
+  // stop's, while the worker is still running; any other, while the row
+  // stays in the state it was in when the answer came (read then, not when
+  // the button was pressed, since a stop can take many seconds).
+  const [notes, setNotes] = useState({})
   const [cleaned, setCleaned] = useState(() => new Set())
   // A clean the daemon held back because it would delete work the worker
   // never committed: the person decides, in the slot under the rows.
@@ -42,20 +58,84 @@ export default function TeamBar({ chat, canAct }) {
   // nothing, and hands it back to the button that asked.
   const keepButton = useRef(null)
   const asker = useRef(null)
+  // The list as of the latest render, for answers that land renders later.
+  const latest = useRef(sessions)
+  latest.current = sessions
   useEffect(() => {
     if (discard) keepButton.current?.focus({ preventScroll: true })
   }, [discard])
+  // A stop's note goes for good once its worker is down, so a worker that
+  // is resumed later does not show the old reason again.
+  useEffect(() => {
+    setNotes((prev) => {
+      let next = null
+      for (const [id, note] of Object.entries(prev)) {
+        if (!note.whileLive || isLive((sessions ?? []).find((s) => s.id === id))) continue
+        next = next ?? { ...prev }
+        delete next[id]
+      }
+      return next ?? prev
+    })
+  }, [sessions, notes])
   const members = descendantsOf(sessions, chat.id)
   if (members.length === 0) return null
+  // Team actions run on the daemon that runs this chat. A lead on another
+  // machine is cleaned there: this computer's copy has no worktree to clean.
+  const teamApi = typeof chatApi === 'function' ? chatApi(chat.id) : api
+  // That daemon does not take a clean from another device, so Clean is
+  // offered only for a lead this computer runs.
+  const executor = sessions.find((s) => s.id === chat.id)?.executor ?? chat.executor ?? null
+  const runsHere = !runsElsewhere(executor, thisDevice ?? null)
   const running = members.filter(({ session }) => isAlive(session))
   const roll = teamDot(sessions, chat.id)
   const summary = teamSummary(sessions, chat.id)
 
-  const act = async (run) => {
+  const statusNow = (id) => latest.current?.find((s) => s.id === id)?.status
+  const setNote = (session, text, { whileLive = false } = {}) =>
+    setNotes((prev) => {
+      const next = { ...prev }
+      if (text) next[session.id] = { text, status: statusNow(session.id) ?? session.status, whileLive }
+      else delete next[session.id]
+      return next
+    })
+  const noteOf = (session) => {
+    const note = notes[session.id]
+    if (note?.whileLive) return isLive(session) ? note.text : null
+    return note && note.status === session.status ? note.text : null
+  }
+
+  // One row's action: its failure is that row's to show.
+  const act = async (session, run, { whileLive = false } = {}) => {
+    setError(null)
+    setDiscard(null)
+    setNote(session, null)
+    try {
+      await run()
+    } catch (err) {
+      setNote(session, errorCopy(err), { whileLive })
+    }
+  }
+
+  // Everyone under this chat, in one stop on the daemon that runs it. Each
+  // worker that did not stop is named on its own row with why, for as long
+  // as it is still running; one the list does not show yet is counted on the
+  // bar's line. The rows are the ones on screen when the answer lands.
+  const stopAll = async () => {
     setError(null)
     setDiscard(null)
     try {
-      await run()
+      const outcome = await stopTeam(chat.id)
+      const shown = descendantsOf(latest.current, chat.id)
+      const next = {}
+      const strays = []
+      for (const member of outcome?.members ?? []) {
+        if (member.outcome !== FAILED) continue
+        const row = shown.find(({ session }) => session.id === member.id)?.session
+        if (row) next[member.id] = { text: member.reason, status: row.status, whileLive: true }
+        else if (member.id !== chat.id) strays.push(member)
+      }
+      setNotes(next)
+      if (strays.length) setError(strayLine(strays))
     } catch (err) {
       setError(errorCopy(err))
     }
@@ -63,8 +143,9 @@ export default function TeamBar({ chat, canAct }) {
 
   const clean = async (session, force) => {
     setError(null)
+    setNote(session, null)
     try {
-      await api.cleanWorkerWorktree(chat.id, session.id, { force })
+      await teamApi.cleanWorkerWorktree(chat.id, session.id, { force })
       setCleaned((prev) => new Set([...prev, session.id]))
       setDiscard(null)
     } catch (err) {
@@ -73,7 +154,7 @@ export default function TeamBar({ chat, canAct }) {
         return
       }
       setDiscard(null)
-      setError(errorCopy(err))
+      setNote(session, errorCopy(err))
     }
   }
 
@@ -100,7 +181,7 @@ export default function TeamBar({ chat, canAct }) {
           <button
             type="button"
             className="cv-team-btn"
-            onClick={() => act(() => stopTeam(chat.id))}
+            onClick={stopAll}
             title="Stop every worker that is still running - this chat stays up"
           >
             <Stop size={14} weight="fill" />
@@ -116,13 +197,15 @@ export default function TeamBar({ chat, canAct }) {
             const isBusy = ['starting', 'working', 'waiting'].includes(session.status)
             const canClean =
               canAct &&
+              runsHere &&
               isWorktree &&
               !isBusy &&
               !cleaned.has(session.id) &&
-              typeof api?.cleanWorkerWorktree === 'function'
+              typeof teamApi?.cleanWorkerWorktree === 'function'
+            const note = noteOf(session)
             return (
+              <Fragment key={session.id}>
               <div
-                key={session.id}
                 className="cv-team-row"
                 style={depth > 1 ? { paddingLeft: 6 + (depth - 1) * 16 } : undefined}
               >
@@ -144,16 +227,30 @@ export default function TeamBar({ chat, canAct }) {
                       <span>{branch}</span>
                     </span>
                   )}
-                  <span className="cv-team-state">
-                    <span className={`dot dot--${chatStatus(session.status)}`} />
-                    {stateWord(session.status)}
-                  </span>
+                  {session.status === 'waiting' ? (
+                    // Waiting for the user: the state is the way to what it
+                    // waits on, opened beside this chat at that decision.
+                    <button
+                      type="button"
+                      className="cv-team-state cv-team-state--ask"
+                      onClick={() => requestBeside({ from: chat.id, chat: session.id, decision: session.attention?.id ?? null })}
+                      title="Open this worker at what it is waiting for"
+                    >
+                      <span className={`dot dot--${chatStatus(session.status)}`} />
+                      {stateWord(session.status)}
+                    </button>
+                  ) : (
+                    <span className="cv-team-state">
+                      <span className={`dot dot--${chatStatus(session.status)}`} />
+                      {stateWord(session.status)}
+                    </span>
+                  )}
                   <div className="cv-team-actions">
                     {canAct && session.status === 'working' && (
                       <button
                         type="button"
                         className="cv-team-btn"
-                        onClick={() => act(() => interruptChat(session.id))}
+                        onClick={() => act(session, () => interruptChat(session.id))}
                         title="Interrupt current turn (keeps worker alive)"
                       >
                         <Pause size={13} weight="fill" />
@@ -164,7 +261,7 @@ export default function TeamBar({ chat, canAct }) {
                       <button
                         type="button"
                         className="cv-team-btn"
-                        onClick={() => act(() => stopChat(session.id))}
+                        onClick={() => act(session, () => stopChat(session.id), { whileLive: true })}
                         title="Stop this worker"
                       >
                         <Stop size={14} weight="fill" />
@@ -192,6 +289,16 @@ export default function TeamBar({ chat, canAct }) {
                   </div>
                 </div>
               </div>
+              {/* The row's own outcome, in a slot under it that eases open,
+                  so the rows below move down smoothly instead of jumping. */}
+              <MotionFold open={Boolean(note)}>
+                {note && (
+                  <p className="cv-team-note" role="status" style={depth > 1 ? { marginLeft: 37 + (depth - 1) * 16 } : undefined}>
+                    {note}
+                  </p>
+                )}
+              </MotionFold>
+              </Fragment>
             )
           })}
         </div>

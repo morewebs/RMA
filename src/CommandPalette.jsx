@@ -66,26 +66,31 @@ import { presetFromChat, savePreset } from './presets.js'
 import {
   elsewhereAside,
   namedChats,
+  namedFailures,
+  runStop,
   runningLabel,
   stopQuestion,
   stopSummary,
   stopTargets,
   stoppingLine,
+  unreachableAside,
 } from './stop-everything.js'
 import {
   HARNESS_EMPTY_LINE,
+  HARNESS_EMPTY_LINE_EVERYWHERE,
   HARNESS_PICK_LINE,
   HARNESS_STOP_NAME,
+  harnessOthersAside,
   harnessQuestion,
   harnessStopSub,
   harnessStopping,
   harnessStops,
   harnessSummary,
+  harnessTargets,
 } from './stop-harness.js'
-import { sessionGone } from './api/daemon.js'
 import { harnessName } from './harness-names.js'
 import { HarnessMark } from './brand-marks.jsx'
-import { isPhone, sessionsForMode } from './cloud.js'
+import { chatAccess, isPhone, sessionsForMode } from './cloud.js'
 import { chatStatus } from './state/reducer.js'
 import { loadSeen, recordSeen, storeSeen } from './unread.js'
 import { markAllSeen, movedLine, sinceLastLook, whatHappened, whenLabel } from './since-last-look.js'
@@ -137,21 +142,58 @@ const NO_ROWS = []
 // The pages with no keyboard source behind them, so the crumb has a name.
 const PAGE_TITLES = { since: 'Since your last look', 'caught-up': 'Since your last look', layouts: 'Layouts', 'rule-run': 'Rules' }
 
+// The ways a chat can be reached from here (cloud.js chatAccess): run here,
+// on a machine that takes requests now, or on a device the list has not
+// answered for yet, which is tried rather than written off.
+const REACHABLE = new Set(['here', 'remote', 'unknown'])
+
+// The chats a stop could not end, under the sentence that counts them: each
+// name with its reason, capped like the names under the question. They
+// arrive with the sentence, in the same render, so nothing already on the
+// page moves when they appear.
+function StopFailures({ missed }) {
+  if (!missed.rows.length) return null
+  return (
+    <div className="kb-stop-names">
+      {missed.rows.map((row) => (
+        <div className="kb-stop-failure" key={row.id}>
+          <span className="kb-stop-failure-name pv">{row.name}</span>
+          {row.reason ? <span className="kb-stop-reason">{row.reason}</span> : null}
+        </div>
+      ))}
+      {missed.more > 0 && <div className="kb-stop-more">and {missed.more} more</div>}
+    </div>
+  )
+}
+
 export default function CommandPalette({
   recentChatIds, onClose, onOpenChat, onOpenProject, onOpenMachine, onRace, raceFree,
   panes = 1, paneCapacity = 4, onSaveLayout, onRestoreLayout, onRenameChat = null,
   onNewWithSetup = null, focusedChatId = null, onWorkspaceLayout = null, canRestoreLayout = null,
   destinations = NO_ROWS, onOpenDestination, projectCatalog = null, workspaceActions = true,
   includeChats = true, cloudChatsOnly = false, nativeSessions = NO_ROWS, fromRail = false,
+  stopsEverywhere = false,
 }) {
   // One line on purpose: the stop-everything wiring test reads this call to
-  // prove the palette stops chats through the action a single chat already
-  // uses. The two new names sit before `stopChat`, which stays last.
-  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, stopChat } = useConsole()
+  // prove the palette stops teams through the console's one team stop. New
+  // names sit before `stopTree`, which stays last.
+  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, cloud, stopTree } = useConsole()
   const sessions = useMemo(() => {
     if (!includeChats) return NO_ROWS
     return cloudChatsOnly ? sessionsForMode(consoleSessions, 'cloud', thisDevice) : consoleSessions
   }, [cloudChatsOnly, consoleSessions, includeChats, thisDevice])
+  // Which running work the stop commands reach. A computer that runs chats
+  // stops its own and names the rest; a console that runs none (the web
+  // console, a phone) stops them where they run and names only the ones on a
+  // computer it cannot reach (see stop-everything.js).
+  const stopScope = useMemo(
+    () => ({
+      thisDevice,
+      everywhere: stopsEverywhere,
+      reachable: (session) => REACHABLE.has(chatAccess(session, devices, thisDevice, cloud)),
+    }),
+    [thisDevice, stopsEverywhere, devices, cloud],
+  )
   const projects = projectCatalog ?? consoleProjects
   const canOpenProjects = Boolean(onOpenProject)
   const canOpenMachines = Boolean(onOpenMachine)
@@ -169,6 +211,8 @@ export default function CommandPalette({
   const [stopPlan, setStopPlan] = useState(null)
   const [stopPhase, setStopPhase] = useState(null)
   const [stopResult, setStopResult] = useState(null)
+  // The chats that did not stop, named under the sentence with their reason.
+  const [stopFailures, setStopFailures] = useState([])
   // One harness's chats: the harness being confirmed, the plan it was built
   // from (pinned for the same reason), the phase, and the sentence that
   // settles it.
@@ -176,6 +220,7 @@ export default function CommandPalette({
   const [harnessPlan, setHarnessPlan] = useState(null)
   const [harnessPhase, setHarnessPhase] = useState(null)
   const [harnessResult, setHarnessResult] = useState(null)
+  const [harnessFailures, setHarnessFailures] = useState([])
   // The preset being named. It lives here, not in the shell, because the modal
   // is drawn over this list and the list stays open underneath it (see the
   // savePreset arm in choose).
@@ -415,7 +460,7 @@ export default function CommandPalette({
     // The one command that ends every running chat. Offered only while
     // something is running: a command that would end nothing is noise in
     // a list that is searched by name.
-    const targets = stopTargets(sessions ?? [], { thisDevice })
+    const targets = stopTargets(sessions ?? [], stopScope)
     const stopRow = targets.running.length
       ? [
           {
@@ -432,7 +477,7 @@ export default function CommandPalette({
     // can actually stop are listed, and the page is not offered when that
     // list is empty: a page of nothing is noise next to the command that
     // would have said the same thing in one row.
-    const harnessRows = harnessStops(sessions ?? [], { thisDevice })
+    const harnessRows = harnessStops(sessions ?? [], stopScope)
     const harnessRow = harnessRows.length
       ? [
           {
@@ -631,7 +676,7 @@ export default function CommandPalette({
       harnessRows,
       ruleRows: workspaceActions ? ruleRows : NO_ROWS,
     }
-  }, [kb, sessions, archived, projects, devices, thisDevice, capabilities, machines, raceFree, moved, panes, savedLayouts, onScreen, reviewChat, markdownChat, hasFileChanges, focusedChatId, onRenameChat, rowSetup, onNewWithSetup, rulesCanRun, automations, machinesAnswered, onWorkspaceLayout, canOpenProjects, canOpenMachines, workspaceActions, nativeSessions, includeChats, cloudChatsOnly])
+  }, [kb, sessions, archived, projects, devices, thisDevice, capabilities, machines, raceFree, moved, panes, savedLayouts, onScreen, reviewChat, markdownChat, hasFileChanges, focusedChatId, onRenameChat, rowSetup, onNewWithSetup, rulesCanRun, automations, machinesAnswered, onWorkspaceLayout, canOpenProjects, canOpenMachines, workspaceActions, nativeSessions, includeChats, cloudChatsOnly, stopScope])
 
   // Shell destinations and shortcuts can lead to the same view. Keep one
   // row, with the matching terms from the destination and the live key.
@@ -872,45 +917,29 @@ export default function CommandPalette({
     listRef.current?.querySelector('.kb-item.cursor')?.scrollIntoView({ block: 'nearest' })
   }, [active, query, scope])
 
-  // The stop itself, per chat, through the action a single chat already
-  // uses (`stopChat` calls the daemon's own stop route; no new route, no
-  // mesh call). A chat that is already gone is skipped rather than failed:
-  // the daemon answers 404 for a session it no longer has, which means the
-  // work this command was about has ended anyway. Both stops count the same
-  // way, so this is one loop, not two.
-  const stopChats = async (chats) => {
-    let stopped = 0
-    let gone = 0
-    let failed = 0
-    for (const chat of chats) {
-      try {
-        await stopChat(chat.id)
-        stopped += 1
-      } catch (err) {
-        if (sessionGone(err)) gone += 1
-        else failed += 1
-      }
-    }
-    return { stopped, gone, failed }
-  }
-
+  // The stops themselves: each team from its root, in one request to the
+  // daemon that runs it, all teams at once (stop-everything's runStop). A
+  // chat that is already gone is not a failure; a chat that did not stop is
+  // named with its reason rather than folded into a count.
   const runStopAll = async () => {
     const plan = stopPlan
     if (!plan) return
     setStopPhase('stopping')
-    const { stopped, gone, failed } = await stopChats(plan.stoppable)
-    setStopResult(stopSummary({ stopped, elsewhere: plan.elsewhere.length, gone, failed }))
+    const { stopped, gone, failed, failures } = await runStop(plan, stopTree)
+    setStopResult(stopSummary({ stopped, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length, gone, failed }))
+    setStopFailures(failures)
     setStopPhase('done')
   }
 
-  // The same loop over one harness's chats, with the sentence that names it.
+  // The same over one harness's chats, with the sentence that names it.
   const runStopHarness = async () => {
     const plan = harnessPlan
     const name = harnessName(harnessStopId)
     if (!plan || !harnessStopId) return
     setHarnessPhase('stopping')
-    const counts = await stopChats(plan.stoppable)
-    setHarnessResult(harnessSummary({ name, ...counts, elsewhere: plan.elsewhere.length }))
+    const counts = await runStop(plan, stopTree)
+    setHarnessResult(harnessSummary({ name, ...counts, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length }))
+    setHarnessFailures(counts.failures)
     setHarnessPhase('done')
   }
 
@@ -1060,10 +1089,13 @@ export default function CommandPalette({
       // shows: closing to ask elsewhere would lose the count and the names
       // the user is deciding on. With nothing stoppable, the command skips
       // the question and says what kept running.
-      const targets = stopTargets(sessions ?? [], { thisDevice })
+      const targets = stopTargets(sessions ?? [], stopScope)
       setStopPlan(targets)
+      setStopFailures([])
       setStopResult(
-        targets.stoppable.length === 0 ? stopSummary({ stopped: 0, elsewhere: targets.elsewhere.length }) : null,
+        targets.stoppable.length === 0
+          ? stopSummary({ stopped: 0, elsewhere: targets.elsewhere.length, unreachable: targets.unreachable.length })
+          : null,
       )
       setStopPhase(targets.stoppable.length === 0 ? 'done' : 'asking')
       setPage('stop-all')
@@ -1092,6 +1124,7 @@ export default function CommandPalette({
       setHarnessPlan(null)
       setHarnessPhase(null)
       setHarnessResult(null)
+      setHarnessFailures([])
       setQuery('')
       inputRef.current?.focus()
       return
@@ -1101,13 +1134,16 @@ export default function CommandPalette({
       // the list was showing (so the count cannot move between the ask and
       // the press). A harness whose chats all ended in the meantime answers
       // with what happened instead of asking about nothing.
-      const picked = harnessStops(sessions ?? [], { thisDevice }).find((row) => row.id === r.harnessPick)
+      const picked = harnessStops(sessions ?? [], stopScope).find((row) => row.id === r.harnessPick)
       const name = picked?.name ?? harnessName(r.harnessPick)
-      const plan = stopTargets((sessions ?? []).filter((s) => s.harness === r.harnessPick), { thisDevice })
+      const plan = harnessTargets(sessions ?? [], r.harnessPick, stopScope)
       setHarnessStopId(r.harnessPick)
       setHarnessPlan(plan)
+      setHarnessFailures([])
       setHarnessResult(
-        plan.stoppable.length === 0 ? harnessSummary({ name, elsewhere: plan.elsewhere.length }) : null,
+        plan.stoppable.length === 0
+          ? harnessSummary({ name, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length })
+          : null,
       )
       setHarnessPhase(plan.stoppable.length === 0 ? 'done' : 'asking')
       setQuery('')
@@ -1238,6 +1274,8 @@ export default function CommandPalette({
   let index = -1
   const stopNames = stopPlan ? namedChats(stopPlan.stoppable) : null
   const harnessNames = harnessPlan ? namedChats(harnessPlan.stoppable) : null
+  const stopMissed = namedFailures(stopFailures)
+  const harnessMissed = namedFailures(harnessFailures)
   const harnessNameNow = harnessStopId ? harnessName(harnessStopId) : null
   return (
     <div
@@ -1349,6 +1387,9 @@ export default function CommandPalette({
                   {stopPlan.elsewhere.length > 0 && (
                     <p className="kb-stop-aside">{elsewhereAside(stopPlan.elsewhere.length)}</p>
                   )}
+                  {stopPlan.unreachable.length > 0 && (
+                    <p className="kb-stop-aside">{unreachableAside(stopPlan.unreachable.length)}</p>
+                  )}
                 </>
               )}
               {stopPhase === 'stopping' && stopPlan && (
@@ -1359,6 +1400,7 @@ export default function CommandPalette({
                   {stopResult}
                 </p>
               )}
+              {stopPhase === 'done' && <StopFailures missed={stopMissed} />}
             </div>
           )}
           {page === 'stop-harness' && (
@@ -1376,8 +1418,14 @@ export default function CommandPalette({
                     ))}
                     {harnessNames.more > 0 && <div className="kb-stop-more">and {harnessNames.more} more</div>}
                   </div>
+                  {harnessPlan.others.length > 0 && (
+                    <p className="kb-stop-aside">{harnessOthersAside(harnessPlan.others, harnessPlan.stoppable.length)}</p>
+                  )}
                   {harnessPlan.elsewhere.length > 0 && (
                     <p className="kb-stop-aside">{elsewhereAside(harnessPlan.elsewhere.length)}</p>
+                  )}
+                  {harnessPlan.unreachable.length > 0 && (
+                    <p className="kb-stop-aside">{unreachableAside(harnessPlan.unreachable.length)}</p>
                   )}
                 </>
               )}
@@ -1391,10 +1439,13 @@ export default function CommandPalette({
                   {harnessResult}
                 </p>
               )}
+              {harnessPhase === 'done' && <StopFailures missed={harnessMissed} />}
               {!harnessPhase && (
                 <>
-                  <p className="kb-stop-aside">{HARNESS_PICK_LINE}</p>
-                  {flat.length === 0 && <p className="kb-stop-aside">{HARNESS_EMPTY_LINE}</p>}
+                  {!stopsEverywhere && <p className="kb-stop-aside">{HARNESS_PICK_LINE}</p>}
+                  {flat.length === 0 && (
+                    <p className="kb-stop-aside">{stopsEverywhere ? HARNESS_EMPTY_LINE_EVERYWHERE : HARNESS_EMPTY_LINE}</p>
+                  )}
                 </>
               )}
             </div>

@@ -766,3 +766,29 @@ test('a refusal carries the name and the details the daemon gave it', async () =
   assert.equal(seen[1].body, '{"force":true}')
   assert.match(seen[1].url, /\/sessions\/lead\/team\/clean\/worker$/)
 })
+
+// ---- stopping ----
+
+test('a stop and a team stop wait longer than the daemon takes to stop a chat and its branch', async () => {
+  // The daemon bounds one stop by its drain (10 s) plus the driver's
+  // shutdown (5 s), and a lead's stop then waits for its branch the same
+  // way. The ten seconds every other call gets cut that short, so a stop
+  // that succeeded read as one that did not answer.
+  const api = new DaemonApi('http://daemon', 'token')
+  const calls = []
+  api.call = (...args) => {
+    calls.push(args)
+    return Promise.resolve({ stopped: 0 })
+  }
+  await api.stop('s/1')
+  await api.stopTree('lead/1', { includeSelf: true })
+  await api.stopTree('lead2')
+  assert.equal(calls[0][1], '/sessions/s%2F1/stop')
+  assert.ok(calls[0][3]?.timeoutMs >= 31000, 'a stop outlasts the daemon worst case')
+  assert.equal(calls[1][0], 'POST')
+  assert.equal(calls[1][1], '/sessions/lead%2F1/team/stop', 'the id is a path segment')
+  assert.equal(calls[1][2].include_self, true)
+  assert.ok(calls[1][2].request_id, 'receipted')
+  assert.ok(calls[1][3]?.timeoutMs >= 31000, 'a team stop outlasts it too')
+  assert.equal(calls[2][2].include_self, false, 'the chat stays up unless asked')
+})

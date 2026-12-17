@@ -13,7 +13,9 @@ import { finishSignInHandoff } from '../cloud-sign-in.js'
 import { relayAppSignIn } from '../app-signin.js'
 import { loadArchived, saveArchived, withArchived } from '../archive.js'
 import { webFetch } from '../web/transport.js'
-import { descendantsOf, isAlive } from '../team.js'
+import { descendantsOf } from '../team.js'
+import { chatClient, stopTree as stopTreeOn } from '../stop-tree.js'
+import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } from '../team-teardown.js'
 import { firstMessageDelivery } from '../first-message.js'
 
 export const ConsoleContext = createContext(null)
@@ -1246,24 +1248,30 @@ export function ConsoleProvider({ children }) {
     [api],
   )
 
-  // Stop everyone under a chat that is still running; the chat stays up.
-  // The daemon that runs the chat does it in one go. A chat running on
-  // another device is stopped worker by worker, since the daemon reaches
-  // that device through each chat's own stop.
-  const stopTeam = useCallback(
-    async (chatId) => {
-      const lead = sessions.find((s) => s.id === chatId)
-      const here = cloud?.device?.id ?? null
-      if (!lead?.executor || lead.executor === here) {
-        await api.stopTeam(chatId)
-        return
-      }
-      for (const { session } of descendantsOf(sessions, chatId)) {
-        if (isAlive(session)) await api.stop(session.id)
-      }
+  // The client for the daemon that runs a chat: this one for a chat it
+  // runs (or a private one), the chat's own device otherwise. A team route
+  // is not passed on by this daemon the way a chat's own stop is, so team
+  // actions (a team stop, a worktree clean) are aimed there directly.
+  const chatApi = useCallback(
+    (chatId) => {
+      const executor = sessionsRef.current.find((s) => s.id === chatId)?.executor ?? chatsRef.current[chatId]?.executor ?? null
+      return chatClient({ api, apiFor: (id) => api.device(id), thisDevice: cloud?.device?.id ?? null }, executor)
     },
-    [api, sessions, cloud],
+    [api, cloud],
   )
+
+  // Stop a chat's team, on the daemon that runs it: everything under the
+  // chat, and the chat itself with `includeSelf`. Every console stop of a
+  // team comes here (stop-tree.js); it resolves each member's outcome and
+  // never throws.
+  const stopTree = useCallback(
+    (chatId, { includeSelf = false } = {}) =>
+      stopTreeOn(chatApi(chatId), { chatId, sessions: sessionsRef.current, includeSelf }),
+    [chatApi],
+  )
+
+  // The team bar's Stop all: everyone under a chat; the chat stays up.
+  const stopTeam = useCallback((chatId) => stopTree(chatId), [stopTree])
 
   // Archiving is console-side: the chat leaves the sidebar, its transcript
   // and its other devices are untouched. The answer is whether the set reached storage,
@@ -1279,7 +1287,8 @@ export function ConsoleProvider({ children }) {
   }, [])
 
   // Ask what becomes of a lead's workers; resolves with the answer's word,
-  // or null when the user changed their mind.
+  // or null when the user changed their mind. A stop or a delete keeps the
+  // question open while it works, and on what did not go (team-teardown.js).
   const askTeam = useCallback(
     (id, action) => new Promise((resolve) => setTeamAsk({ id, action, resolve })),
     [],
@@ -1287,67 +1296,89 @@ export function ConsoleProvider({ children }) {
   const answerTeamAsk = useCallback((choice) => {
     setTeamAsk((current) => {
       current?.resolve(choice)
-      return null
+      return answeredAsk(current, choice)
     })
+  }, [])
+  const settleTeamAsk = useCallback((id, failures) => {
+    setTeamAsk((current) => settledAsk(current, id, failures))
   }, [])
 
   // A chat that has workers is archived with a question: they go with it,
-  // are stopped and go with it, or stay where they are. A chat with none
-  // (and every unarchive) answers at once, whether the set reached storage;
-  // one that asks answers with a promise of the same, false when the user
-  // changed their mind - callers that wait wrap it in Promise.resolve.
+  // are stopped with it and go with it, or stay where they are. A chat with
+  // none (and every unarchive) answers at once, whether the set reached
+  // storage; one that asks answers with a promise of the same, false when the
+  // user changed their mind or the chat itself did not stop - callers that
+  // wait wrap it in Promise.resolve. The team is read after the answer, and a
+  // worker that did not stop stays in the list.
   const setChatArchived = useCallback(
     (id, value) => {
-      const team = value ? descendantsOf(sessionsRef.current, id) : []
-      if (team.length === 0) return applyArchived(id, value)
+      const asking = value ? descendantsOf(sessionsRef.current, id) : []
+      if (asking.length === 0) return applyArchived(id, value)
       return askTeam(id, 'archive').then(async (choice) => {
         if (choice == null) return false
-        if (choice === 'stop') {
-          try {
-            await stopTeam(id)
-          } catch {
-            /* the ones that did not stop stay in the list, as they were */
-          }
+        let plan
+        try {
+          plan = await archiveTeam({ id, choice, sessions: () => sessionsRef.current, stopTree })
+        } catch (err) {
+          // The question must not stay stuck on "Stopping": it says why.
+          settleTeamAsk(id, teardownFailure(id, sessionsRef.current, err))
+          return false
         }
-        if (choice !== 'leave') for (const { session } of team) applyArchived(session.id, true)
-        return applyArchived(id, true)
+        const { archive, failures } = plan
+        settleTeamAsk(id, failures)
+        let saved = false
+        for (const one of archive) {
+          const ok = applyArchived(one, true)
+          if (one === id) saved = ok
+        }
+        return saved
       })
     },
-    [applyArchived, askTeam, stopTeam],
+    [applyArchived, askTeam, settleTeamAsk, stopTree],
   )
 
   // Deleting a synced chat removes it from every device. A lead's workers
   // are asked about first: deleted with it, or kept (they go on as chats of
-  // their own).
+  // their own). Deleting them stops the lead with its team first, so it
+  // cannot start new ones while the rest goes; what did not go is named in
+  // the question.
   const deleteChat = useCallback(
     async (id) => {
-      const team = descendantsOf(sessionsRef.current, id)
-      const gone = new Set([id])
-      if (team.length > 0) {
-        const choice = await askTeam(id, 'delete')
-        if (choice == null) return
-        if (choice === 'delete') {
-          // The deepest first, so no worker is ever left under a deleted one.
-          for (const { session } of [...team].reverse()) {
-            try {
-              await api.deleteSession(session.id)
-              gone.add(session.id)
-            } catch {
-              /* a private worker cannot be deleted; it stays */
-            }
-          }
-        }
+      const forget = (ids) => {
+        for (const one of ids) applyArchived(one, false)
+        setSessions((current) => current.filter((s) => !ids.has(s.id)))
+        setChats((current) => {
+          const next = { ...current }
+          for (const one of ids) delete next[one]
+          return next
+        })
       }
-      await api.deleteSession(id)
-      for (const one of gone) applyArchived(one, false)
-      setSessions((current) => current.filter((s) => !gone.has(s.id)))
-      setChats((current) => {
-        const next = { ...current }
-        for (const one of gone) delete next[one]
-        return next
-      })
+      const asking = descendantsOf(sessionsRef.current, id)
+      const choice = asking.length > 0 ? await askTeam(id, 'delete') : 'alone'
+      if (choice == null) return
+      if (choice !== 'delete') {
+        await api.deleteSession(id)
+        forget(new Set([id]))
+        return
+      }
+      let result
+      try {
+        result = await deleteTeam({
+          id,
+          sessions: () => sessionsRef.current,
+          stopTree,
+          deleteOne: (one) => api.deleteSession(one),
+        })
+      } catch (err) {
+        settleTeamAsk(id, teardownFailure(id, sessionsRef.current, err))
+        throw err
+      }
+      const { gone, failures, leadError } = result
+      forget(gone)
+      settleTeamAsk(id, failures)
+      if (leadError) throw leadError
     },
-    [api, applyArchived, askTeam],
+    [api, applyArchived, askTeam, settleTeamAsk, stopTree],
   )
 
   const sendPrompt = useCallback(
@@ -1805,6 +1836,8 @@ export function ConsoleProvider({ children }) {
       answerDecision,
       stopChat,
       stopTeam,
+      stopTree,
+      chatApi,
       teamAsk,
       answerTeamAsk,
       interruptChat,
@@ -1909,6 +1942,8 @@ export function ConsoleProvider({ children }) {
       answerDecision,
       stopChat,
       stopTeam,
+      stopTree,
+      chatApi,
       teamAsk,
       answerTeamAsk,
       interruptChat,
