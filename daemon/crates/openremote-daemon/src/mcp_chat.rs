@@ -49,6 +49,8 @@ struct Config {
     data_dir: PathBuf,
     /// List tools as the chat comes to need them, and say when the list grew.
     staged: bool,
+    /// One client for every request to the daemon.
+    http: openremote_cloud::https::Http,
 }
 
 impl Config {
@@ -144,6 +146,7 @@ fn parse(args: &[String]) -> Option<Config> {
         port: value("--port")?.parse().ok()?,
         data_dir: PathBuf::from(value("--data-dir")?),
         staged: args.iter().any(|a| a == "--staged"),
+        http: openremote_cloud::https::Http::new(),
     })
 }
 
@@ -489,7 +492,7 @@ async fn gates(config: &Config, token: &str) -> Gates {
         encode(&config.session)
     );
     let bearer = format!("Bearer {token}");
-    let http = openremote_cloud::https::Http::new();
+    let http = &config.http;
     let Ok(response) = http
         .request("GET", &url, &[("authorization", bearer.as_str())], None)
         .await
@@ -591,86 +594,51 @@ fn tool() -> Value {
 /// The browser's tools, as the daemon offers them: none where no app hosts
 /// a browser.
 async fn browser_tools(config: &Config, token: &str) -> Vec<Value> {
-    let url = format!("http://127.0.0.1:{}/browser/tools", config.port());
-    let bearer = format!("Bearer {token}");
-    let http = openremote_cloud::https::Http::new();
-    let Ok(response) = http
-        .request("GET", &url, &[("authorization", bearer.as_str())], None)
-        .await
-    else {
-        return Vec::new();
-    };
-    serde_json::from_slice::<Value>(&response.body)
-        .ok()
-        .and_then(|v| v.get("tools").and_then(Value::as_array).cloned())
-        .unwrap_or_default()
+    tools_at(config, token, "/browser/tools").await
 }
 
 /// The team tools this chat is offered: none where the user turned them
 /// off, and only the ones this chat can use (a chat at the bottom of a team
 /// can only report up).
 async fn agent_tools(config: &Config, token: &str) -> Vec<Value> {
-    let url = format!(
-        "http://127.0.0.1:{}/sessions/{}/agents/tools",
-        config.port(),
-        encode(&config.session)
-    );
-    let bearer = format!("Bearer {token}");
-    let http = openremote_cloud::https::Http::new();
-    let Ok(response) = http
-        .request("GET", &url, &[("authorization", bearer.as_str())], None)
-        .await
-    else {
-        return Vec::new();
-    };
-    serde_json::from_slice::<Value>(&response.body)
-        .ok()
-        .and_then(|v| v.get("tools").and_then(Value::as_array).cloned())
-        .unwrap_or_default()
+    let path = format!("/sessions/{}/agents/tools", encode(&config.session));
+    tools_at(config, token, &path).await
 }
 
 /// The installed plugins' agent tools (`<plugin>__<tool>`), as the daemon
 /// lists them for this chat.
 async fn plugin_tools(config: &Config, token: &str) -> Vec<Value> {
-    let url = format!(
-        "http://127.0.0.1:{}/sessions/{}/plugins/tools",
-        config.port(),
-        encode(&config.session)
-    );
-    let bearer = format!("Bearer {token}");
-    let http = openremote_cloud::https::Http::new();
-    let Ok(response) = http
-        .request("GET", &url, &[("authorization", bearer.as_str())], None)
-        .await
-    else {
-        return Vec::new();
-    };
-    serde_json::from_slice::<Value>(&response.body)
-        .ok()
-        .and_then(|v| v.get("tools").and_then(Value::as_array).cloned())
-        .unwrap_or_default()
+    let path = format!("/sessions/{}/plugins/tools", encode(&config.session));
+    tools_at(config, token, &path).await
 }
 
 /// Self-scoped Bot MCP tools: empty for normal chats (0 tokens), populated
 /// only for sessions bound to a local RMA Bot.
 async fn bot_tools(config: &Config, token: &str) -> Vec<Value> {
-    let url = format!(
-        "http://127.0.0.1:{}/sessions/{}/bots/tools",
-        config.port(),
-        encode(&config.session)
-    );
+    let path = format!("/sessions/{}/bots/tools", encode(&config.session));
+    tools_at(config, token, &path).await
+}
+
+/// One family of tools as the daemon lists it at `path`. A request that
+/// fails is made once more (the daemon may have just moved to another
+/// port): many Apps list only once, at their start, and a family missing
+/// then stays missing for the chat's life.
+async fn tools_at(config: &Config, token: &str, path: &str) -> Vec<Value> {
     let bearer = format!("Bearer {token}");
-    let http = openremote_cloud::https::Http::new();
-    let Ok(response) = http
-        .request("GET", &url, &[("authorization", bearer.as_str())], None)
-        .await
-    else {
-        return Vec::new();
-    };
-    serde_json::from_slice::<Value>(&response.body)
-        .ok()
-        .and_then(|v| v.get("tools").and_then(Value::as_array).cloned())
-        .unwrap_or_default()
+    for _ in 0..2 {
+        let url = format!("http://127.0.0.1:{}{path}", config.port());
+        if let Ok(response) = config
+            .http
+            .request("GET", &url, &[("authorization", bearer.as_str())], None)
+            .await
+        {
+            return serde_json::from_slice::<Value>(&response.body)
+                .ok()
+                .and_then(|v| v.get("tools").and_then(Value::as_array).cloned())
+                .unwrap_or_default();
+        }
+    }
+    Vec::new()
 }
 
 /// A browser tool: the daemon runs it in the app's browser and answers the
@@ -719,7 +687,7 @@ async fn call_daemon_within(
         "arguments": params.get("arguments").cloned().unwrap_or_else(|| json!({})),
     });
     let body = serde_json::to_vec(&body).expect("a call serializes");
-    let http = openremote_cloud::https::Http::new();
+    let http = &config.http;
     match http
         .request_within(
             limit,
@@ -788,7 +756,7 @@ async fn call(config: &Config, token: &str, params: &Value) -> Value {
         encode(chat)
     );
     let bearer = format!("Bearer {token}");
-    let http = openremote_cloud::https::Http::new();
+    let http = &config.http;
     match http
         .request("GET", &url, &[("authorization", bearer.as_str())], None)
         .await
@@ -932,6 +900,7 @@ mod tests {
             session: "s1".into(),
             port: 4567,
             staged: true,
+            http: openremote_cloud::https::Http::new(),
         };
         assert_eq!(config.port(), 4567);
         write_port_file(dir.path(), 7890).unwrap();
@@ -1216,6 +1185,7 @@ mod tests {
             port,
             data_dir: dir.path().to_path_buf(),
             staged: false,
+            http: openremote_cloud::https::Http::new(),
         };
         let limit = std::time::Duration::from_secs(1);
         let text = |answer: &Value| answer["content"][0]["text"].as_str().unwrap().to_string();
@@ -1236,6 +1206,46 @@ mod tests {
             "browser_click outlasted 1 s and may still complete."
         );
         held.abort();
+    }
+
+    /// A family of tools the daemon failed to send (it was restarting) is
+    /// asked for once more: an App that lists once at its start would go
+    /// without it for the chat's whole life.
+    #[tokio::test]
+    async fn a_tool_list_the_daemon_failed_to_send_is_asked_for_again() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let served = tokio::spawn(async move {
+            drop(listener.accept().await.unwrap());
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut asked = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !asked.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(n > 0, "the request ended early");
+                asked.extend_from_slice(&buf[..n]);
+            }
+            let body = r#"{"tools":[{"name":"browser_tabs"}]}"#;
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(answer.as_bytes()).await.unwrap();
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            session: "s1".into(),
+            port,
+            data_dir: dir.path().to_path_buf(),
+            staged: false,
+            http: openremote_cloud::https::Http::new(),
+        };
+        let tools = browser_tools(&config, "t").await;
+        assert_eq!(names(&tools), ["browser_tabs"]);
+        served.await.unwrap();
     }
 
     #[test]
