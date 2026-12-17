@@ -153,12 +153,13 @@
   }
 }
 
-/* The one line under the list: a refusal, where a race stands, or how it
-   ended. It is always there, a line tall even when it says nothing, so it
-   never moves the buttons; the reasons an App did not start ease open
+/* The note under the list: a refusal, where a race stands, or how it
+   ended. It is always there, two lines tall even when it says nothing,
+   because its longest sentences wrap to a second line at the dialog's width,
+   so it never moves the buttons; the reasons an App did not start ease open
    below it. */
 .race-note {
-  min-height: 1.5em;
+  min-height: 3em;
   margin: 10px 0 0;
   font-size: 12.5px;
   line-height: 1.5;
