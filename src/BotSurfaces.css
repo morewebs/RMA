@@ -1397,6 +1397,12 @@ html[data-reduce-motion] .bs-art-drawer {
   transition: none;
 }
 
+/* On the phone the scope filter and the small buttons are the 44 px targets
+   the rest of the phone uses. */
+.is-mobile :is(.bs-seg-btn, .bs-btn--sm) {
+  min-height: 44px;
+}
+
 @media (max-width: 760px) {
   .bs-page,
   .bs-page--wide {

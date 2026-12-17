@@ -358,3 +358,8 @@ test('existing views cleanly integrate RoutineBox, MemoryView, ArtifactPanel, Ap
   assert.match(artifactPanel, /\/versions\/\$\{encodeURIComponent\(versionNum\)\}\/restore/)
   assert.match(artifactPanel, /\/export\?format=/)
 })
+
+test('on the phone, the scope filter and the small buttons are 44 px targets like the rest of the phone', () => {
+  const css = source('BotSurfaces.css')
+  assert.match(css, /\.is-mobile :is\(\.bs-seg-btn, \.bs-btn--sm\) \{\s*min-height: 44px;/)
+})
