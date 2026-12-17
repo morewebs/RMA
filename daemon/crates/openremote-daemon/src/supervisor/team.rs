@@ -2783,21 +2783,19 @@ async fn run_git_args(dir: &Path, args: &[&std::ffi::OsStr]) -> Result<String, S
     run_git_with(dir, args, &[]).await
 }
 
-/// How long one git command may take. Most answer from git's own records;
-/// reading a worktree (status, diff, marking new files in a scratch index)
-/// walks every file in it, and checking one out writes them all.
-const GIT_QUICK: Duration = Duration::from_secs(20);
-const GIT_SCAN: Duration = Duration::from_secs(45);
-/// Still inside the 60 seconds an App gives one tool call, so a spawn whose
-/// checkout is slow answers before its caller gives up on it.
+/// How long one git command may take. Checking a worktree out writes every
+/// file in it, so it gets most of the 60 seconds an App gives one tool call;
+/// everything else has to answer well inside that, since a clean or a spawn
+/// runs several in a row. A command that runs out is a failure, and a
+/// worktree git could not read is never taken for an empty one.
+const GIT_BUDGET: Duration = Duration::from_secs(20);
 const GIT_CHECKOUT: Duration = Duration::from_secs(50);
 
 fn git_budget(args: &[&std::ffi::OsStr]) -> Duration {
     let word = |at: usize| args.get(at).and_then(|arg| arg.to_str());
     match (word(0), word(1)) {
         (Some("worktree"), Some("add")) => GIT_CHECKOUT,
-        (Some("status" | "diff" | "add"), _) => GIT_SCAN,
-        _ => GIT_QUICK,
+        _ => GIT_BUDGET,
     }
 }
 
@@ -3189,7 +3187,9 @@ async fn unsaved_work(top: &Path) -> Result<Unsaved, String> {
     if !top.exists() {
         return Ok(Unsaved::default());
     }
-    let status = run_git_in_worktree(top, &["status", "--porcelain"]).await?;
+    // New files count whatever the repository's own status settings say.
+    let status =
+        run_git_in_worktree(top, &["status", "--porcelain", "--untracked-files=normal"]).await?;
     let head = run_git_in_worktree(top, &["rev-parse", "--short", "HEAD"]).await?;
     let unreachable = run_git_in_worktree(
         top,
@@ -3343,7 +3343,8 @@ async fn git_worktree_summary(wt_path: &Path, base_sha: &str) -> Result<Option<S
     if !wt_path.is_dir() {
         return Ok(None);
     }
-    let status = run_git_in_worktree(wt_path, &["status", "--short"]).await?;
+    let status =
+        run_git_in_worktree(wt_path, &["status", "--short", "--untracked-files=normal"]).await?;
     let diff_stat = diff_against(wt_path, base_sha, true).await?;
     let commits =
         run_git_in_worktree(wt_path, &["log", "--oneline", &format!("{base_sha}..HEAD")]).await?;
@@ -3603,6 +3604,19 @@ Do the thing."
             detached.head,
             git_sync(&top, &["rev-parse", "--short", "HEAD"])
         );
+    }
+
+    /// A repository set to leave new files out of its status still has them
+    /// counted: they are lost with the folder like any other change.
+    #[tokio::test]
+    async fn new_files_count_whatever_the_repository_shows_in_its_status() {
+        let root = tempfile::tempdir().unwrap();
+        let (repo, top) = a_repository_with_a_worktree(root.path());
+        git_sync(&repo, &["config", "status.showUntrackedFiles", "no"]);
+        std::fs::write(top.join("new.txt"), "work\n").unwrap();
+        assert_eq!(unsaved_work(&top).await.unwrap().uncommitted, 1);
+        let summary = git_worktree_summary(&top, "HEAD").await.unwrap();
+        assert!(summary.is_some_and(|s| s.contains("new.txt")));
     }
 
     /// A worktree whose own record is gone is not read as part of a
