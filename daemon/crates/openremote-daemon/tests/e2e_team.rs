@@ -2144,6 +2144,73 @@ fn hold_checkouts(repo: &std::path::Path, gate: &std::path::Path) {
     }
 }
 
+/// A worktree start whose caller gave up while git checked the worktree
+/// out still ends with a worker that records it: no folder or branch is
+/// left behind that no chat knows about.
+#[tokio::test]
+async fn a_worktree_start_its_caller_gave_up_on_leaves_no_orphan_worktree() {
+    let daemon = start_daemon(&[]).await;
+    let repo = repository(&[("README.md", "base\n")]);
+    let gate = tempfile::tempdir().unwrap();
+    hold_checkouts(repo.path(), gate.path());
+    let lead = chat(&daemon, "claude", &repo).await;
+    {
+        let asked = tool(
+            &daemon,
+            &lead,
+            "agents_act",
+            json!({"action": "spawn", "harness": "claude", "workspace": "worktree", "brief": "look around", "title": "Cut off"}),
+        );
+        tokio::pin!(asked);
+        let held = gate.path().join("checkout-held");
+        tokio::select! {
+            reply = &mut asked => panic!("the start answered before its checkout held: {reply:?}"),
+            () = until("the worktree's checkout", || held.is_file()) => {}
+        }
+    }
+    std::fs::write(gate.path().join("checkout-release"), "").unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let worker = loop {
+        let recorded = workers_of(&daemon, &lead)
+            .await
+            .into_iter()
+            .find(|w| w["parent"]["worktree_branch"].is_string());
+        if let Some(worker) = recorded {
+            break worker;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no worker recorded the worktree"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    // Every worktree folder is that worker's, and so is every branch made.
+    let folders: Vec<std::path::PathBuf> = std::fs::read_dir(daemon.data_dir().join("worktrees"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("w-"))
+        })
+        .collect();
+    assert_eq!(folders.len(), 1, "{folders:?}");
+    let workspace = worker["workspace"].as_str().unwrap();
+    assert!(
+        std::path::Path::new(workspace).starts_with(&folders[0]),
+        "{workspace} is not in {:?}",
+        folders[0]
+    );
+    let branch = worker["parent"]["worktree_branch"].as_str().unwrap();
+    let made = git(repo.path(), &["branch", "--list", "rma/w-*"]);
+    let made: Vec<&str> = made
+        .lines()
+        .map(|l| l.trim_start_matches(['*', '+', ' ']))
+        .collect();
+    assert_eq!(made, [branch], "{made:?}");
+}
+
 /// A start that waited its turn is held to the limits the user set while
 /// it waited, not to the ones it found when it asked.
 #[tokio::test]
