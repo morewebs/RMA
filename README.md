@@ -45,7 +45,7 @@ Start in **Local** on your computer. Pick a coding App you've already installed,
 
 ## Your agents, without the tab juggling
 
-- **Work side by side.** Split the workspace into up to four panes for Claude Code, Codex, Grok Build, Pi, OpenCode, Antigravity, Kilo Code, or [other Apps](docs/harness-plugins.md). Queue a follow-up or steer a turn while it runs.
+- **Work side by side.** Run as many chats as you like, and split the workspace into up to four panes to follow Claude Code, Codex, Grok Build, Pi, OpenCode, Antigravity, Kilo Code, or [other Apps](docs/harness-plugins.md) at once. Queue a follow-up or steer a turn while it runs.
 - **Step away without stopping the work.** With Cloud mode, resume a synced chat or answer an approval in a browser or on Android. Your agents still run on your own machines, and traffic is end-to-end encrypted.
 - **Keep it local if you prefer.** Local chat history stays on your computer. [Pair a phone browser](docs/guest-pairing.md) without an account to read and send messages, not approve commands.
 
@@ -62,9 +62,26 @@ Start in **Local** on your computer. Pick a coding App you've already installed,
 - **Kilo Code:** Open **Apps → Kilo Code → Install** on the machine that will run it. To set up a provider, launch Kilo in a terminal and run `/connect`. If Kilo isn't on your PATH yet, run `~/.kilo/bin/kilo` on macOS/Linux or `& "$HOME\.kilo\bin\kilo.exe"` in PowerShell. Then choose Kilo Code when starting a chat in RMA.
 - **Task Board and automations:** See what's running and what needs you, or schedule a chat to run on a machine you choose.
 - **Bots and Plugins:** Give bots persistent instructions and memory, or add tools, skills, views, and App drivers. [Browse plugins](https://github.com/morewebs/OpenRemote-plugins) · [Build with the SDK](https://github.com/morewebs/rma-sdk).
-- **Terminal and headless installs:** Use the [npm launcher](npm/README.md) on Windows x64, or set up a Linux host via **Cloud → Machines → Add a machine**. For other APKs or packages, see [all release files](https://github.com/morewebs/RMA/releases/latest).
+- **Headless installs:** Set up a Linux host via **Cloud → Machines → Add a machine**. The [npm launcher](npm/README.md) for Windows x64 is not on npm yet. For other APKs or packages, see [all release files](https://github.com/morewebs/RMA/releases/latest).
 
 </details>
+
+## What RMA does
+
+- **Runs the official tools.** Claude Code, Codex, Grok Build, Pi Agent, OpenCode and Antigravity each run through their own command-line tool and your own account. Kilo Code and any other Agent Client Protocol agent work too.
+- **No limit on chats.** Run as many chats and team workers as your machines can handle. Up to four share one window, and Race sends one prompt to two, three or four Apps.
+- **Approval modes per chat.** Manual, Accept edits, Plan, Auto or Bypass permissions, changeable mid-chat. Approval cards show the command or diff before it runs.
+- **Agent teams.** A chat's agent can start workers on any installed App, from any vendor, each optionally in its own git worktree on its own branch, and hear back when they finish.
+- **Review and undo.** The Changes view diffs every file a chat touched. Every turn is snapshotted, so you can put its files back or fork the chat.
+- **Every machine, no network setup.** Your laptop, a home server and a VPS join one account through an end-to-end encrypted relay that forwards ciphertext only. No VPN, Tailscale, SSH tunnel or port forwarding.
+- **Switch mid-chat.** Change the model, effort, fast mode or the App itself inside a chat. Each App's slash commands pass through, including `/goal` in Claude Code, Codex and Antigravity.
+- **Clients.** Windows, macOS and Linux desktop apps, an Android app and a web console. No iPhone app yet.
+
+Every feature, one line each: [rma.moreweb.space/features](https://rma.moreweb.space/features).
+
+## License
+
+Apache-2.0 since v0.6.17 (14 December 2026). Releases up to v0.6.16 were AGPL-3.0-only.
 
 <p align="center">
   <a href="https://rma.moreweb.space/">Website</a> ·
