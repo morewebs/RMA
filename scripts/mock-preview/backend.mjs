@@ -352,6 +352,9 @@ export function createMockBackend() {
         if (second === 'invites' && !third && method === 'POST') {
           if (!manages(own, body.role) || body.role === 'owner') return forbidden()
           const batch = Array.isArray(body.emails)
+          // The same limits as the Cloud: 200 addresses per request, 500 pending.
+          if (batch && body.emails.length > 200) return refuse(400, 'batch_too_large', 'Invite up to 200 people at a time.')
+          if (team.invites.length + (batch ? body.emails.length : 1) > 500) return refuse(429, 'team_limit', 'This team has reached its limit.')
           const created = []
           const skipped = []
           const seen = new Set()
@@ -376,6 +379,8 @@ export function createMockBackend() {
         }
         if (second === 'members' && !third && method === 'PATCH') {
           if (!editor) return forbidden()
+          const total = (body.account_ids ?? []).length + (body.invite_ids ?? []).length
+          if (total === 0 || total > 500) return refuse(400, 'invalid_batch', 'Select between 1 and 500 people.')
           const changed = []
           const skipped = []
           for (const id of body.account_ids ?? []) {

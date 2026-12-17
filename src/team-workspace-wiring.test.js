@@ -38,6 +38,8 @@ test('only people who can invite see the invite and bulk controls', () => {
   assert.match(people, /\{manager && \(\s*<button[^>]*className="teams-btn is-primary"/)
   assert.match(people, /\{manager && \(\s*<MotionFold open=\{inviting\}>/)
   assert.match(people, /const selectable = \(row\) => manager && !you\(row\)/)
+  // Select-all on a big team spans more than one Cloud request.
+  assert.match(people, /for \(const part of batchParts\(body\)\) answers\.push\(await request\('PATCH', path \+ '\/members', part\)\)/)
 })
 
 test('team App guidance never holds a secret and opens only https links', () => {

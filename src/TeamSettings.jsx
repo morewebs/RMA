@@ -1,16 +1,24 @@
+import MotionFold from './MotionFold.jsx'
 import { useId, useState } from 'react'
 import { X } from '@phosphor-icons/react'
 import { mayRemove, roleLabel } from './cloud-teams.js'
 import { seg } from './shape.js'
 import { useTeamAction } from './use-team.js'
 
+// A note eases open under the setting it answers, so nothing below jumps.
 function Note({ notice, at, onClose }) {
-  if (notice?.at !== at) return null
+  const open = notice?.at === at
   return (
-    <p className={notice.problem ? 'teams-notice is-problem' : 'teams-notice'} role="status">
-      <span>{notice.text}</span>
-      <button type="button" className="teams-notice-close" aria-label="Dismiss" onClick={onClose}><X size={13} aria-hidden="true" /></button>
-    </p>
+    <div className="teams-note-slot">
+      <MotionFold open={open}>
+        {open && (
+          <p className={notice.problem ? 'teams-notice is-problem' : 'teams-notice'} role="status">
+            <span>{notice.text}</span>
+            <button type="button" className="teams-notice-close" aria-label="Dismiss" onClick={onClose}><X size={13} aria-hidden="true" /></button>
+          </p>
+        )}
+      </MotionFold>
+    </div>
   )
 }
 

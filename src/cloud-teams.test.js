@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  batchOutcome, changeProblem, directoryAnswer, filterRoster, guideRows, initials, inviteOutcome, mayRemove,
-  methodsFor, needsUpdate, offerCount, parseEmails, roleChoices, roleLabel, rosterCounts, rosterRows, rowWhen,
+  BATCH_PART, batchOutcome, batchParts, changeProblem, directoryAnswer, filterRoster, guideRows, initials, inviteOutcome, mayRemove,
+  mergeBatches, methodsFor, needsUpdate, offerCount, parseEmails, roleChoices, roleLabel, rosterCounts, rosterRows, rowWhen,
   safeLink, standing, teamAnswer, teamChoice, teamHue, teamRoles, teamsProblem,
 } from './cloud-teams.js'
 
@@ -98,6 +98,23 @@ test('a bulk invite reports what it did and hands over codes for manual delivery
   assert.equal(inviteOutcome({ email: 'a@x.dev', code: 'ori_1' }).sent, 1)
   assert.equal(inviteOutcome({ invites: [], skipped: [] }).text, 'Nobody new to invite.')
   assert.equal(batchOutcome({ changed: ['1', '2'], skipped: [{}] }, 'Removed'), 'Removed 2 people. 1 could not be changed with your role.')
+})
+
+test('a selection of everyone on a large team goes in parts the Cloud accepts', () => {
+  const accounts = Array.from({ length: 999 }, (_, i) => `a${i}`)
+  const invites = Array.from({ length: 41 }, (_, i) => `i${i}`)
+  const parts = batchParts({ account_ids: accounts, invite_ids: invites, remove: true })
+  assert.equal(parts.length, 6)
+  assert.ok(parts.every((part) => part.account_ids.length + part.invite_ids.length <= BATCH_PART && part.remove === true))
+  assert.deepEqual(parts.flatMap((part) => part.account_ids), accounts)
+  assert.deepEqual(parts.flatMap((part) => part.invite_ids), invites)
+  const roles = batchParts({ account_ids: accounts.slice(0, 250), role: 'viewer' })
+  assert.deepEqual(roles.map((part) => [part.account_ids.length, part.role, 'invite_ids' in part]), [[200, 'viewer', false], [50, 'viewer', false]])
+  assert.deepEqual(batchParts({ account_ids: ['a'], role: 'member' }), [{ role: 'member', account_ids: ['a'] }])
+  const merged = mergeBatches([{ changed: ['a'], skipped: [] }, { changed: ['b'], skipped: [{ id: 'c', reason: 'forbidden' }] }])
+  assert.deepEqual(merged, { changed: ['a', 'b'], skipped: [{ id: 'c', reason: 'forbidden' }] })
+  assert.equal(batchOutcome({ ...merged, stopped: 'Could not reach RMA Teams. Try again.' }, 'Changed'),
+    'Changed 2 people. 1 could not be changed with your role. The rest were not changed: Could not reach RMA Teams. Try again.')
 })
 
 test('App guidance offers the ways each App can sign in, and only https links', () => {

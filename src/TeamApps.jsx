@@ -144,12 +144,14 @@ export default function TeamApps({ detail, path, request, refresh, reload, harne
           )}
         </div>
         {manager && <MotionFold open={editing === 'new'}>{editing === 'new' && editor}</MotionFold>}
-        {notice?.at === 'guides' && (
-          <p className={notice.problem ? 'teams-notice is-problem' : 'teams-notice'} role="status">
-            <span>{notice.text}</span>
-            <button type="button" className="teams-notice-close" aria-label="Dismiss" onClick={() => setNotice(null)}><X size={13} aria-hidden="true" /></button>
-          </p>
-        )}
+        <MotionFold open={notice?.at === 'guides'}>
+          {notice?.at === 'guides' && (
+            <p className={notice.problem ? 'teams-notice is-problem' : 'teams-notice'} role="status">
+              <span>{notice.text}</span>
+              <button type="button" className="teams-notice-close" aria-label="Dismiss" onClick={() => setNotice(null)}><X size={13} aria-hidden="true" /></button>
+            </p>
+          )}
+        </MotionFold>
         {rows.length === 0 ? (
           <p className="teams-empty">
             {manager

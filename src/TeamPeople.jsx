@@ -4,8 +4,8 @@ import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'r
 import { CaretDown, Check, Copy, MagnifyingGlass, UserPlus, X } from '@phosphor-icons/react'
 import { seg } from './shape.js'
 import {
-  batchOutcome, changeProblem, filterRoster, initials, inviteOutcome, mayRemove, needsUpdate, parseEmails,
-  roleChoices, roleLabel, rosterCounts, rosterRows, rowWhen, teamRoles,
+  batchOutcome, batchParts, changeProblem, filterRoster, initials, inviteOutcome, mayRemove, mergeBatches, needsUpdate,
+  parseEmails, roleChoices, roleLabel, rosterCounts, rosterRows, rowWhen, teamRoles,
 } from './cloud-teams.js'
 import { useTeamAction } from './use-team.js'
 
@@ -59,16 +59,20 @@ function InviteForm({ roles, domain, onSend, pending, outcome, onCopy, copied })
           {pending ? 'Inviting...' : emails.length > 1 ? `Invite ${emails.length} people` : 'Invite'}
         </button>
       </div>
-      {outcome && (
-        <div className={outcome.problem ? 'teams-notice is-problem' : 'teams-notice'} role="status">
-          <p>{outcome.text}</p>
-          {outcome.codes && (
-            <button type="button" className="teams-btn is-quiet" onClick={() => onCopy(outcome.codes)}>
-              {copied ? <><Check size={14} weight="bold" aria-hidden="true" />Copied</> : <><Copy size={14} aria-hidden="true" />Copy invite codes</>}
-            </button>
+      <div className="teams-note-slot">
+        <MotionFold open={Boolean(outcome)}>
+          {outcome && (
+            <div className={outcome.problem ? 'teams-notice is-problem' : 'teams-notice'} role="status">
+              <p>{outcome.text}</p>
+              {outcome.codes && (
+                <button type="button" className="teams-btn is-quiet" onClick={() => onCopy(outcome.codes)}>
+                  {copied ? <><Check size={14} weight="bold" aria-hidden="true" />Copied</> : <><Copy size={14} aria-hidden="true" />Copy invite codes</>}
+                </button>
+              )}
+            </div>
           )}
-        </div>
-      )}
+        </MotionFold>
+      </div>
     </form>
   )
 }
@@ -216,9 +220,13 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
         : { role: change }),
     }
     run('bulk', async () => {
+      const answers = []
       try {
-        return await request('PATCH', path + '/members', body)
+        for (const part of batchParts(body)) answers.push(await request('PATCH', path + '/members', part))
+        return mergeBatches(answers)
       } catch (error) {
+        // Parts already sent stay changed; say so, and what stopped the rest.
+        if (answers.length) return { ...mergeBatches(answers), stopped: changeProblem(error) }
         // An older Cloud removes one person per request.
         if (change !== 'remove' || needsUpdate(error) !== 'cloud') throw error
         const changed = []
@@ -317,7 +325,8 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
         )}
       </div>
 
-      {note}
+      {/* A note eases open, so the list below glides rather than jumps. */}
+      <MotionFold open={Boolean(note)}>{note}</MotionFold>
 
       {visible.length === 0 ? (
         <p className="teams-empty">{query.trim() ? `No one matches “${query.trim()}”.` : 'No one here yet.'}</p>

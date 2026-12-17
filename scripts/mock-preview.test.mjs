@@ -99,4 +99,9 @@ test('the Cloud scenario carries a large team and every Teams route the page use
   assert.deepEqual([after.invites.length, after.joinable.length], [0, 0])
 
   await assert.rejects(teams('DELETE', '/design/members/preview-ria'), (error) => error.status === 409 && error.code === 'last_owner')
+  // The Cloud's own limits, so the preview cannot hide an oversized request.
+  const many = Array.from({ length: 501 }, (_, i) => `preview-${i}`)
+  await assert.rejects(teams('PATCH', '/product/members', { account_ids: many, role: 'member' }), (error) => error.status === 400 && error.code === 'invalid_batch')
+  const emails = Array.from({ length: 201 }, (_, i) => `p${i}@example.test`)
+  await assert.rejects(teams('POST', '/product/invites', { emails, role: 'member' }), (error) => error.status === 400 && error.code === 'batch_too_large')
 })

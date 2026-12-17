@@ -355,7 +355,8 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
 .teams-toolbar .teams-btn { min-height: 40px; }
 
 .teams-invite {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
   margin-top: 12px;
   padding: 18px 20px;
@@ -371,7 +372,7 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
 .teams-invite-row .teams-btn { min-height: 40px; margin-left: auto; }
 .teams-invite-count { flex: 1; min-width: 120px; padding-bottom: 11px; color: var(--tm-subtle); font-size: 12.5px; }
 .teams-invite-count.is-problem { color: #ffc0a8; }
-.teams-invite .teams-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 0 !important; }
+.teams-invite .teams-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 
 .teams-seg { min-width: 0; margin: 0; padding: 0; border: 0; }
 .teams-seg legend { margin-bottom: 6px; padding: 0; color: var(--tm-muted); font: 500 12.5px/1.4 var(--font-sans); }
@@ -590,7 +591,7 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(260px, 360px);
   align-items: start;
-  gap: 12px 32px;
+  gap: 0 32px;
   padding: 22px 0;
   border-bottom: 1px solid var(--tm-line);
 }
@@ -601,7 +602,11 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
 .teams-setting-control.is-stacked { display: grid; justify-content: stretch; gap: 12px; }
 .teams-setting-control > .teams-field { flex: 1; }
 .teams-setting-actions { display: flex; justify-content: flex-end; }
-.teams-setting > .teams-notice { grid-column: 1 / -1; }
+/* A closed note slot takes no space: the invite form's column gives its gap
+   back, and a setting has no row gap. The spacing lives inside the note,
+   so it opens with it. */
+.teams-invite > .teams-note-slot { margin-top: -12px; }
+.teams-setting > .teams-note-slot { grid-column: 1 / -1; min-width: 0; }
 .teams-domain-row { display: flex; align-items: center; gap: 0; }
 .teams-domain-at {
   display: grid;
@@ -650,6 +655,7 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
 
 @container teams (width <= 720px) {
   .teams-setting { grid-template-columns: minmax(0, 1fr); }
+  .teams-setting-text + .teams-setting-control { margin-top: 12px; }
   .teams-setting-control { justify-content: flex-start; }
   .teams-setting-actions { justify-content: flex-start; }
 }

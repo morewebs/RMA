@@ -167,7 +167,31 @@ export function batchOutcome(answer, verb) {
   const changed = answer?.changed?.length ?? 0
   const skipped = answer?.skipped?.length ?? 0
   const head = `${verb} ${changed} ${changed === 1 ? 'person' : 'people'}.`
-  return skipped ? `${head} ${skipped} could not be changed with your role.` : head
+  const said = skipped ? `${head} ${skipped} could not be changed with your role.` : head
+  return answer?.stopped ? `${said} The rest were not changed: ${answer.stopped}` : said
+}
+
+// The Cloud takes up to 500 people in one change. A larger selection, such
+// as everyone on a big team, goes in parts of 200.
+export const BATCH_PART = 200
+
+export function batchParts(body, size = BATCH_PART) {
+  const { account_ids: accounts = [], invite_ids: invites, ...change } = body
+  const ids = [...accounts.map((id) => ['account_ids', id]), ...(invites ?? []).map((id) => ['invite_ids', id])]
+  const parts = []
+  for (let start = 0; start < ids.length; start += size) {
+    const part = { ...change, account_ids: [], ...(invites ? { invite_ids: [] } : {}) }
+    for (const [key, id] of ids.slice(start, start + size)) part[key].push(id)
+    parts.push(part)
+  }
+  return parts
+}
+
+export function mergeBatches(answers) {
+  return {
+    changed: answers.flatMap((answer) => answer?.changed ?? []),
+    skipped: answers.flatMap((answer) => answer?.skipped ?? []),
+  }
 }
 
 // How a team signs in to an App. Guidance only: the credential itself stays
