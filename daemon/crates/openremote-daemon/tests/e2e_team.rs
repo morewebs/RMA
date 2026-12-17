@@ -1665,11 +1665,26 @@ async fn auto_clean_leaves_a_live_workers_worktree_and_takes_it_once_the_worker_
     )
     .await;
     assert!(!err, "{stopped}");
+    // The folder is set aside first and git forgets it after.
     until("the stopped worker's unchanged worktree is removed", || {
-        !wt.exists()
+        !wt.exists() && !git(repo.path(), &["worktree", "list"]).contains(&branch)
     })
     .await;
     assert_eq!(git(repo.path(), &["branch", "--list", &branch]), branch);
+
+    // A lead that wants the worker back learns where its work went instead
+    // of starting it in a folder that is gone.
+    let (err, resumed) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "resume", "agent": worker}),
+    )
+    .await;
+    assert!(err, "{resumed}");
+    assert!(resumed.contains("worktree was removed"), "{resumed}");
+    assert!(resumed.contains(&branch), "{resumed}");
+    assert_eq!(session(&daemon, &worker).await["status"], "stopped");
 }
 
 #[tokio::test]

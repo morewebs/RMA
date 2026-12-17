@@ -1416,6 +1416,22 @@ impl Supervisor {
                 target.id
             ));
         }
+        // A cleaned worker's folder is gone: its App would start nowhere.
+        let data_dir = self.with_store(|s| s.dir().to_path_buf());
+        if let Ok(place) = worker_worktree(&data_dir, &target) {
+            if !place.top.is_dir() {
+                return Err(match place.branch {
+                    Some(branch) => format!(
+                        "\"{}\"'s worktree was removed (branch {branch} kept), so it cannot resume. To go on with its work, spawn a new worker with base_branch \"{branch}\".",
+                        name_of(&target)
+                    ),
+                    None => format!(
+                        "\"{}\"'s worktree was removed (its branch kept), so it cannot resume.",
+                        name_of(&target)
+                    ),
+                });
+            }
+        }
         let resumed = self
             .resume(&target.id)
             .await
@@ -3005,12 +3021,12 @@ async fn remove_worker_worktree(
     attempts: u32,
 ) -> Result<Removal, String> {
     let wt_root = data_dir.join("worktrees");
-    sweep_set_aside(&wt_root).await;
     if !wt_path.exists() {
         if !wt_path.starts_with(&wt_root) || wt_path == wt_root {
             return Err(OUTSIDE_WORKTREES.into());
         }
         let _ = run_git_str(repo, &["worktree", "prune"]).await;
+        sweep_set_aside(&wt_root).await;
         return Ok(Removal::AlreadyGone);
     }
     let canon_root = std::fs::canonicalize(&wt_root).unwrap_or_else(|_| wt_root.clone());
@@ -3046,6 +3062,8 @@ async fn remove_worker_worktree(
             aside.display()
         ));
     }
+    // Only now, so the folder goes the moment its caller found it unused.
+    sweep_set_aside(&wt_root).await;
     Ok(Removal::Removed)
 }
 
