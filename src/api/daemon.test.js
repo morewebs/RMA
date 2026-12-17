@@ -245,6 +245,93 @@ test('a stream that goes quiet after an event closes on the idle deadline', asyn
   }
 })
 
+// The stub above ignores the abort signal; a real fetch does not. Chrome,
+// WebView2 and Node all fail the pending body read with an AbortError the
+// moment the signal aborts, which is before the watchdog's own idle error can
+// settle the race. This stub does what they do.
+function stubAbortableStream(step) {
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (_url, init = {}) =>
+    new Response(
+      new ReadableStream({
+        start: (controller) => {
+          init.signal?.addEventListener('abort', () =>
+            controller.error(new DOMException('signal is aborted without reason', 'AbortError')),
+          )
+          step(controller)
+        },
+      }),
+      { status: 200 },
+    )
+  return () => {
+    globalThis.fetch = realFetch
+  }
+}
+
+test('a quiet chat stream re-dials even when the abort fails the read first', async () => {
+  // The lead waiting on its worker: its own stream says nothing while the
+  // worker's talks. The watchdog aborts, the real fetch rejects the read with
+  // AbortError, and a reader that took that for its own stop never called
+  // onClose - the chat never re-dialed and froze until a reload.
+  const restore = stubAbortableStream((controller) => {
+    controller.enqueue(new TextEncoder().encode('id: 1\ndata: {"seq":1,"type":"a"}\n\n'))
+  })
+  try {
+    const api = new DaemonApi('http://daemon', 'token')
+    const closed = await within(
+      new Promise((resolve) => {
+        api.events('s1', {
+          idleMs: 30,
+          onEvent: () => {},
+          onClose: (cursor, err) => resolve({ cursor, err }),
+        })
+      }),
+      400,
+      { cursor: 'never closed', err: null },
+    )
+    assert.equal(closed.cursor, 1)
+    assert.equal(closed.err?.idle, true, 'the idle close reaches the caller, so it re-dials')
+  } finally {
+    restore()
+  }
+})
+
+test('a quiet workspace stream re-dials even when the abort fails the read first', async () => {
+  const restore = stubAbortableStream((controller) => {
+    controller.enqueue(new TextEncoder().encode('id: 3\ndata: {"rev":3}\n\n'))
+  })
+  try {
+    const api = new DaemonApi('http://daemon', 'token')
+    const closed = await within(
+      new Promise((resolve) => {
+        api.workspaceStream({ idleMs: 30, onRevision: () => {}, onClose: (err) => resolve({ err }) })
+      }),
+      400,
+      { err: 'never closed' },
+    )
+    assert.equal(closed.err?.idle, true, 'the idle close reaches the caller, so it re-dials')
+  } finally {
+    restore()
+  }
+})
+
+test('stopping a stream on purpose still closes it quietly', async () => {
+  // The other half of the same catch: the handle's own stop is an abort too,
+  // and the caller that asked for it must not hear a close and re-dial.
+  const restore = stubAbortableStream(() => {})
+  try {
+    const api = new DaemonApi('http://daemon', 'token')
+    let closes = 0
+    const stop = api.events('s1', { idleMs: 1000, onEvent: () => {}, onClose: () => (closes += 1) })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    stop()
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    assert.equal(closes, 0)
+  } finally {
+    restore()
+  }
+})
+
 test('a stream that keeps sending keep-alives is never declared idle', async () => {
   // The keep-alive is the daemon saying the wire is alive. A reader that
   // watched for events instead of bytes would re-dial every deadline here.
