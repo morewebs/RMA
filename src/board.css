@@ -309,11 +309,13 @@
   padding: 2px 4px 4px;
 }
 
+/* As tall as the Pending column's + button, so all four titles sit on one line. */
 .bd-col-title {
   display: flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
+  min-height: 24px;
 }
 
 .bd-col-title h2 {
@@ -693,6 +695,20 @@ html[data-reduce-motion] .bd-editor {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* Stacked, an empty column is only its header and its one line, so the
+     first real card is not pushed down the screen. */
+  .bd-col:has(.bd-empty) {
+    min-height: 0;
+  }
+
+  .bd-col:has(.bd-empty) .bd-col-body {
+    padding-top: 2px;
+  }
+
+  .bd-col:has(.bd-empty) .bd-empty {
+    margin-block: 0;
+  }
+
   .bd-total {
     margin-inline-start: 0;
   }
@@ -710,6 +726,10 @@ html[data-reduce-motion] .bd-editor {
 
   .bd-icon-btn {
     min-width: 40px;
+    min-height: 40px;
+  }
+
+  .bd-col-title {
     min-height: 40px;
   }
 

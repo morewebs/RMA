@@ -65,3 +65,24 @@ test('board.css uses dark tokens, avoids shadows/em dashes, and respects reduced
   assert.match(css, /html\[data-reduce-motion\]/)
   assert.equal(css.includes('\u2014'), false, 'no em dashes in board.css')
 })
+
+// One block of CSS, from its selector line to the brace that closes it.
+const rule = (css, selector) => {
+  const start = css.indexOf(selector + ' {')
+  return start < 0 ? '' : css.slice(start, css.indexOf('}', start) + 1)
+}
+
+test('every column title is as tall as the Pending column\'s + button, so the four labels share a line', () => {
+  const css = source('board.css')
+  const button = rule(css, '.bd-icon-btn').match(/height: (\d+)px/)?.[1]
+  assert.match(rule(css, '.bd-col-title'), new RegExp(`min-height: ${button}px`))
+  const coarse = css.slice(css.indexOf('@media (pointer: coarse)'))
+  assert.match(rule(coarse, '  .bd-icon-btn'), /min-height: 40px/)
+  assert.match(coarse, /\.bd-col-title \{\s*min-height: 40px;/)
+})
+
+test('in one column, an empty column shrinks to its header and one line', () => {
+  const css = source('board.css')
+  const single = css.slice(css.indexOf('@container board (max-width: 560px)'))
+  assert.match(single, /\.bd-col:has\(\.bd-empty\) \{\s*min-height: 0;/)
+})
