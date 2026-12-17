@@ -110,6 +110,13 @@ function SetupGuide({ teamId, detail, onStep }) {
   // it a moment, so the last check is seen before it folds away.
   const [needed] = useState(!complete)
   const [finished, setFinished] = useState(false)
+  // It arrives with the team, after the rows took the skeleton's place, and
+  // unfolds above them rather than landing on top of where they were.
+  const [arrived, setArrived] = useState(false)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setArrived(true))
+    return () => cancelAnimationFrame(frame)
+  }, [])
   useEffect(() => {
     if (!complete || !needed) return undefined
     const timer = setTimeout(() => setFinished(true), 1200)
@@ -124,7 +131,7 @@ function SetupGuide({ teamId, detail, onStep }) {
     }
   }
   return (
-    <MotionFold open={needed && !hidden && !finished}>
+    <MotionFold open={arrived && needed && !hidden && !finished}>
       <section className="teams-setup" aria-labelledby={id}>
         <div className="teams-setup-head">
           <h3 id={id}>Set up <span className="pv">{detail.name}</span></h3>

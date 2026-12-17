@@ -183,6 +183,8 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
   const [copied, setCopied] = useState('')
   const [menu, setMenu] = useState(null)
   const [armed, setArmed] = useState(null)
+  // The selection a bulk question was asked about.
+  const [askedOn, setAskedOn] = useState(null)
   const { pending, notice, setNotice, run } = useTeamAction(path, { refresh, reload })
   const [team, setTeam] = useState(path)
   if (team !== path) {
@@ -234,16 +236,16 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
       return kept.size === current.size ? current : kept
     })
   }, [byKey])
-  // A bulk confirm belongs to the selection it was asked about.
-  useEffect(() => {
-    if (!selection.size && (armed === 'bulk' || armed === 'renew')) setArmed(null)
-  }, [selection, armed])
   const chosen = [...selection].map((key) => byKey.get(key)).filter(Boolean)
   const chosenMembers = chosen.filter((row) => row.kind === 'member')
   const bulkRoles = chosenMembers.length
     ? chosenMembers.map(choicesFor).reduce((common, list) => common.filter((role) => list.includes(role)))
     : []
   const allRenewable = chosen.length > 0 && chosen.every(renewable)
+  // A bulk question holds only for the selection it was asked about: choosing
+  // a row more or less puts it away, so Renew never reaches a member.
+  const bulkAsk = askedOn === selection ? armed : null
+  const ask = (what) => { setArmed(what); setAskedOn(selection) }
   const pageRows = visible.slice(0, shown)
   const pickable = visible.filter(selectable)
   const allPicked = pickable.length > 0 && pickable.every((row) => selection.has(row.key))
@@ -453,7 +455,7 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
         <div className="teams-filterbar">
           <label className="teams-search">
             <MagnifyingGlass size={15} aria-hidden="true" />
-            <input ref={search} type="search" value={query} placeholder={`Search ${plural(counts.all, 'person', 'people')}`}
+            <input ref={search} type="search" value={query} placeholder="Search people"
               aria-label="Search people" aria-keyshortcuts="/" onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => { if (event.key === 'Escape' && query) { event.preventDefault(); setQuery('') } }} />
             {!query && <kbd className="teams-kbd" aria-hidden="true">/</kbd>}
@@ -461,9 +463,9 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
           {selection.size > 0 ? (
             <div className="teams-bulk" role="group" aria-label="Change selected people">
               <span className="teams-bulk-count" aria-live="polite">{selection.size} selected</span>
-              {armed === 'bulk' ? (
+              {bulkAsk === 'bulk' ? (
                 <Confirm label={`Remove ${selection.size}`} busy={Boolean(pending)} onConfirm={() => bulk('remove')} onCancel={() => setArmed(null)} />
-              ) : armed === 'renew' ? (
+              ) : bulkAsk === 'renew' ? (
                 // A renewed invite gets a new code; any code already sent by hand stops working.
                 <Confirm label={`Renew ${chosen.length}`} tone="plain" note={chosen.length === 1 ? 'The old code stops working.' : 'The old codes stop working.'}
                   busy={Boolean(pending)} onConfirm={() => { setArmed(null); renew(chosen) }} onCancel={() => setArmed(null)} />
@@ -473,7 +475,7 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
                     <span className="teams-menu-anchor">
                       <button type="button" className="teams-btn" aria-haspopup="listbox" data-picker="bulk-role" aria-expanded={menu === 'bulk'}
                         disabled={Boolean(pending)} onClick={(event) => openMenu(event, 'bulk')}>
-                        Change role<CaretDown size={12} weight="bold" aria-hidden="true" />
+                        Set role<CaretDown size={12} weight="bold" aria-hidden="true" />
                       </button>
                       {menu === 'bulk' && (
                         <PickerMenu label="New role" items={roleItems(bulkRoles)} hideSearch portal wide opener={opener.current} onClose={() => setMenu(null)} onChoose={bulk} />
@@ -481,14 +483,16 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
                     </span>
                   )}
                   {allRenewable && (
-                    <button type="button" className="teams-btn" disabled={Boolean(pending)} onClick={() => setArmed('renew')}>
-                      <ArrowClockwise size={14} aria-hidden="true" />Renew {chosen.length === 1 ? 'invite' : `${chosen.length} invites`}
+                    <button type="button" className="teams-btn" disabled={Boolean(pending)} onClick={() => ask('renew')}>
+                      <ArrowClockwise size={14} aria-hidden="true" />Renew<span className="teams-btn-more"> {chosen.length === 1 ? 'invite' : `${chosen.length} invites`}</span>
                     </button>
                   )}
                   {chosen.every(removable) && (
-                    <button type="button" className="teams-btn" disabled={Boolean(pending)} onClick={() => setArmed('bulk')}>Remove</button>
+                    <button type="button" className="teams-btn" disabled={Boolean(pending)} onClick={() => ask('bulk')}>Remove</button>
                   )}
-                  <button type="button" className="teams-btn is-quiet" onClick={() => setSelection(new Set())}>Clear</button>
+                  <button type="button" className="teams-btn is-quiet teams-bulk-clear" aria-label="Clear selection" onClick={() => setSelection(new Set())}>
+                    <X size={14} aria-hidden="true" /><span className="teams-btn-label">Clear</span>
+                  </button>
                 </>
               )}
             </div>
