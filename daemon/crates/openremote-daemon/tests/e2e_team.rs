@@ -950,6 +950,56 @@ async fn a_cancelled_wait_leaves_the_report_for_the_lead() {
     assert!(late.is_none(), "{late:?}");
 }
 
+/// A worker start the App cancels (the user interrupted the lead) is let
+/// finish: the worker runs under its lead, and the cancelled request gets
+/// no answer.
+#[tokio::test]
+async fn a_cancelled_worker_start_still_finishes() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "hold-start").unwrap();
+    let mut server = ChatServer::start(&daemon, &lead).await;
+    server
+        .send(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "agents_act", "arguments": {"action": "spawn", "harness": "codex", "brief": "slow start", "title": "Slow worker"}}}))
+        .await;
+    let held = ws.path().join("fixture-start-held");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !held.is_file() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the start never began"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    server
+        .send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 3, "reason": "interrupted"}}))
+        .await;
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+
+    // The start finishes: the worker is there, under its lead, and running.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let sessions = call(&daemon, "GET", "/sessions", None).await.body;
+        let started = sessions.as_array().into_iter().flatten().any(|s| {
+            s["title"] == "Slow worker"
+                && s["parent"]["chat"] == lead.as_str()
+                && matches!(s["status"].as_str(), Some("idle" | "working"))
+        });
+        if started {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the worker never started: {sessions}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    // And the App, which gave up on the start, hears nothing of it.
+    let late = server.next(std::time::Duration::from_secs(2)).await;
+    assert!(late.is_none(), "{late:?}");
+}
+
 #[tokio::test]
 async fn compact_team_tools_support_idempotent_spawn_worktree_diff_clean_and_lifecycle() {
     let daemon = start_daemon(&[]).await;
