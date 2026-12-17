@@ -1271,7 +1271,16 @@ impl Supervisor {
                 .unwrap_or(false)
                 && self.current_turn(caller) == turn;
             if in_a_turn && !still_in_turn {
-                self.queue_reports_held(caller, guard.hand_over()).await;
+                // On a task of its own: a stop can drop this call while it
+                // waits its turn at the lead's queue, and the reports must
+                // still get there.
+                let supervisor = Arc::clone(self);
+                let chat = *caller;
+                let held = guard.hand_over();
+                let _ = tokio::spawn(async move {
+                    supervisor.queue_reports_held(&chat, held).await;
+                })
+                .await;
                 return Ok("Your turn ended while you were waiting; your workers' reports reach you as messages.".into());
             }
             // Reports handed to this wait, and any that reached the queue
