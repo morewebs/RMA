@@ -623,10 +623,15 @@ pub struct Origin {
     /// The chat that sent it, and its name when it did.
     pub chat: SessionId,
     pub title: String,
-    /// A worker's report to its lead. A newer report from the same worker
-    /// replaces an older one that has not been delivered yet.
+    /// A worker's report to its lead: its final report when a turn ends,
+    /// or a note it sent mid-way. A final report replaces the same
+    /// worker's earlier report or note still waiting to be read; a note
+    /// replaces only an earlier note, never a final report.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub report: bool,
+    /// A report that is a mid-way note, not the end of a turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note: bool,
 }
 
 /// One message in a chat's queue: sent on its own when the turn before it

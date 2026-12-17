@@ -43,8 +43,10 @@ test('the rows the palette already had are still offered', () => {
   for (const group of ['stopRow', 'review', 'jobRow', 'pages', 'actions']) {
     assert.match(list, new RegExp(`\\.\\.\\.${group}\\b`), `${group} is still spread into the list`)
   }
-  // The stop lane's own pin on this call (stopChat last) is kept.
-  assert.match(palette, /stopChat \} = useConsole\(\)/)
+  // The stop lane's own pin on this call is kept: stopTree last (the team
+  // stop Stop everything makes from each root, which replaced the per-chat
+  // stopChat).
+  assert.match(palette, /stopTree \} = useConsole\(\)/)
 })
 
 test('the Automations view collects a staged draft, or hears one while it is open', () => {

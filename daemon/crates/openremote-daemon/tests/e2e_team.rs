@@ -773,6 +773,254 @@ async fn a_staged_server_lists_the_manage_tools_once_the_chat_has_a_worker() {
     assert_eq!(gates.body["team"], true, "{}", gates.raw);
 }
 
+/// A chat's MCP server as its App runs it: newline-delimited JSON-RPC over
+/// stdio, read one frame at a time, in the order the server writes them.
+struct ChatServer {
+    _child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    lines: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+}
+
+impl ChatServer {
+    async fn start(daemon: &TestDaemon, chat: &str) -> Self {
+        use tokio::io::AsyncBufReadExt;
+        std::fs::write(daemon.data_dir().join("token"), &daemon.token).unwrap();
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_openremote-daemon"))
+            .args(["mcp-chat", "--session", chat, "--port"])
+            .arg(daemon.addr.port().to_string())
+            .arg("--data-dir")
+            .arg(daemon.data_dir())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut server = Self {
+            _child: child,
+            stdin,
+            lines,
+        };
+        server
+            .send(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}))
+            .await;
+        let hello = server.next(std::time::Duration::from_secs(30)).await;
+        assert_eq!(hello.map(|h| h["id"].clone()), Some(json!(1)));
+        server
+    }
+
+    async fn send(&mut self, frame: Value) {
+        use tokio::io::AsyncWriteExt;
+        self.stdin
+            .write_all(format!("{frame}\n").as_bytes())
+            .await
+            .unwrap();
+        self.stdin.flush().await.unwrap();
+    }
+
+    /// The next frame the server writes, or None when it writes nothing
+    /// within `limit`.
+    async fn next(&mut self, limit: std::time::Duration) -> Option<Value> {
+        let line = tokio::time::timeout(limit, self.lines.next_line())
+            .await
+            .ok()?
+            .unwrap()?;
+        Some(serde_json::from_str(&line).unwrap())
+    }
+}
+
+/// The server answers each request as it can: a wait that runs for
+/// seconds holds up nothing else the App asks meanwhile (Apps run reading
+/// tools side by side).
+#[tokio::test]
+async fn a_chats_mcp_server_answers_other_requests_while_a_wait_runs() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "hold on", "title": "Held worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_status(&daemon, &worker, &["working"]).await;
+
+    let mut server = ChatServer::start(&daemon, &lead).await;
+    server
+        .send(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "agents_query", "arguments": {"action": "wait", "timeout_s": 10}}}))
+        .await;
+    server
+        .send(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "agents_query", "arguments": {"action": "list"}}}))
+        .await;
+    server
+        .send(json!({"jsonrpc": "2.0", "id": 5, "method": "ping"}))
+        .await;
+    let mut answered = Vec::new();
+    while answered.len() < 2 {
+        let frame = server
+            .next(std::time::Duration::from_secs(5))
+            .await
+            .expect("the list and the ping are answered while the wait runs");
+        answered.push(frame);
+    }
+    let ids: Vec<Value> = answered.iter().map(|f| f["id"].clone()).collect();
+    assert!(
+        ids.contains(&json!(4)) && ids.contains(&json!(5)),
+        "{answered:?}"
+    );
+    let listed = answered.iter().find(|f| f["id"] == 4).unwrap();
+    assert!(
+        listed["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Held worker"),
+        "{listed}"
+    );
+    // The wait still ends with the report it waited for.
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    let waited = server
+        .next(std::time::Duration::from_secs(30))
+        .await
+        .expect("the wait answers");
+    assert_eq!(waited["id"], 3, "{waited}");
+    assert!(
+        waited["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Report from your worker \"Held worker\""),
+        "{waited}"
+    );
+}
+
+/// A wait the App cancelled (the user interrupted the lead) is dropped:
+/// it takes no report, the report reaches the lead the usual way, and the
+/// cancelled request gets no answer.
+#[tokio::test]
+async fn a_cancelled_wait_leaves_the_report_for_the_lead() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "hold on", "title": "Held worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_status(&daemon, &worker, &["working"]).await;
+
+    let mut server = ChatServer::start(&daemon, &lead).await;
+    server
+        .send(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "agents_query", "arguments": {"action": "wait", "timeout_s": 25}}}))
+        .await;
+    // The daemon has the wait before the App gives up on it.
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    server
+        .send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 3, "reason": "interrupted"}}))
+        .await;
+    // Nothing says when the daemon has let the wait go, so the test gives
+    // the closed request a moment to reach it before the report exists.
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    until_status(&daemon, &worker, &["idle"]).await;
+
+    // The idle lead is woken with the report, as if no wait had run.
+    let events = until_count(
+        &daemon,
+        &format!("/sessions/{lead}/events"),
+        "message.added",
+        1,
+    )
+    .await;
+    let report = user_messages(&events)
+        .into_iter()
+        .find(|m| m["origin"]["report"] == true)
+        .expect("the report reached the lead");
+    assert_eq!(report["origin"]["chat"], worker.as_str());
+    // And the cancelled wait never answers.
+    let late = server.next(std::time::Duration::from_secs(1)).await;
+    assert!(late.is_none(), "{late:?}");
+}
+
+/// A worker start the App cancels (the user interrupted the lead) is let
+/// finish: the worker runs under its lead, and the cancelled request gets
+/// no answer.
+#[tokio::test]
+async fn a_cancelled_worker_start_still_finishes() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "hold-start").unwrap();
+    let mut server = ChatServer::start(&daemon, &lead).await;
+    server
+        .send(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "agents_act", "arguments": {"action": "spawn", "harness": "codex", "brief": "slow start", "title": "Slow worker"}}}))
+        .await;
+    let held = ws.path().join("fixture-start-held");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !held.is_file() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the start never began"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    server
+        .send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 3, "reason": "interrupted"}}))
+        .await;
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+
+    // The start finishes: the worker is there, under its lead, and running.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let sessions = call(&daemon, "GET", "/sessions", None).await.body;
+        let started = sessions.as_array().into_iter().flatten().any(|s| {
+            s["title"] == "Slow worker"
+                && s["parent"]["chat"] == lead.as_str()
+                && matches!(s["status"].as_str(), Some("idle" | "working"))
+        });
+        if started {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the worker never started: {sessions}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    // And the App, which gave up on the start, hears nothing of it.
+    let late = server.next(std::time::Duration::from_secs(2)).await;
+    assert!(late.is_none(), "{late:?}");
+}
+
+/// A line that is not UTF-8 is skipped like any other line the server
+/// cannot read: the server stays up and answers the next request.
+#[tokio::test]
+async fn a_chats_mcp_server_skips_a_line_that_is_not_utf8() {
+    use tokio::io::AsyncWriteExt;
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    let mut server = ChatServer::start(&daemon, &lead).await;
+    server.stdin.write_all(b"\xff\xfe\n").await.unwrap();
+    server
+        .send(json!({"jsonrpc": "2.0", "id": 2, "method": "ping"}))
+        .await;
+    let pong = server
+        .next(std::time::Duration::from_secs(5))
+        .await
+        .expect("the server answers after the unreadable line");
+    assert_eq!(pong["id"], 2, "{pong}");
+    assert_eq!(pong["result"], json!({}), "{pong}");
+}
+
 #[tokio::test]
 async fn compact_team_tools_support_idempotent_spawn_worktree_diff_clean_and_lifecycle() {
     let daemon = start_daemon(&[]).await;
@@ -1283,6 +1531,88 @@ async fn a_wait_from_outside_the_leads_turn_waits_for_the_report() {
     assert_eq!(after["next_turn"].as_u64().unwrap_or(0), 0, "{after}");
 }
 
+/// A worker in a worktree of a project's repository still works on that
+/// project: its App is handed the project's MCP servers, as its lead's is.
+#[tokio::test]
+async fn a_worktree_worker_gets_its_projects_mcp_servers() {
+    let daemon = start_daemon(&[]).await;
+    let repo = repository(&[("README.md", "base\n")]);
+    let project = call(
+        &daemon,
+        "POST",
+        "/projects",
+        Some(json!({"request_id": uuid::Uuid::new_v4().to_string(), "folders": [repo.path()]})),
+    )
+    .await;
+    assert_eq!(project.status, 201, "{}", project.raw);
+    let machines = call(&daemon, "GET", "/machines", None).await;
+    let machine = machines
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["machine"]["this_machine"] == true)
+        .unwrap()["machine"]["id"]
+        .clone();
+    let added = call(
+        &daemon,
+        "POST",
+        "/mcp-servers",
+        Some(json!({
+            "request_id": uuid::Uuid::new_v4().to_string(),
+            "machine": machine,
+            "name": "ProjectNotes",
+            "detail": "Notes",
+            "command": "npx",
+            "connection": {
+                "transport": "stdio",
+                "args": ["-y", "notes"],
+                "timeout_ms": 30000,
+                "project": project.body["id"],
+            },
+        })),
+    )
+    .await;
+    assert_eq!(added.status, 201, "{}", added.raw);
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "request_id": format!("t-project-lead-{}", uuid::Uuid::new_v4()),
+            "harness": "claude",
+            "workspace": repo.path(),
+        })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let lead = created.body["id"].as_str().unwrap().to_string();
+    until_status(&daemon, &lead, &["idle"]).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({
+            "action": "spawn",
+            "harness": "claude",
+            "workspace": "worktree",
+            "brief": "say hello",
+            "title": "Worktree worker"
+        }),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let info: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    let worker = info["agent"].as_str().unwrap().to_string();
+    let worker_ws = std::path::PathBuf::from(info["workspace"].as_str().unwrap());
+    until_status(&daemon, &worker, &["idle"]).await;
+
+    let lead_argv = std::fs::read_to_string(repo.path().join("fixture-claude-argv")).unwrap();
+    assert!(lead_argv.contains("mcp-bridge"), "{lead_argv}");
+    let worker_argv = std::fs::read_to_string(worker_ws.join("fixture-claude-argv")).unwrap();
+    assert!(worker_argv.contains("mcp-bridge"), "{worker_argv}");
+}
+
 #[tokio::test]
 async fn a_wait_from_a_terminal_outlasts_a_turn_of_the_leads_own() {
     let daemon = start_daemon(&[]).await;
@@ -1538,4 +1868,642 @@ async fn a_slow_worker_start_holds_up_only_its_own_team() {
     let (err_b, text_b) = start_b.expect("team B's start waited for team A's");
     assert!(!err_b, "{text_b}");
     assert!(!err_a, "{text_a}");
+}
+
+/// Whether a queued item is `worker`'s final report.
+fn final_report_from(item: &Value, worker: &str) -> bool {
+    item["origin"]["chat"] == worker
+        && item["text"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("Report from your worker")
+}
+
+#[tokio::test]
+async fn a_note_never_replaces_a_final_report_waiting_in_the_queue() {
+    let daemon = start_daemon(&[]).await;
+    // The lead's turn stays open on a pending approval, so what its worker
+    // sends waits in its queue.
+    let ws = workspace(Some("approve"));
+    let lead = chat(&daemon, "claude", &ws).await;
+    let sent = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/prompts"),
+        Some(json!({"request_id": "t-note-go", "text": "go"})),
+    )
+    .await;
+    assert_eq!(sent.status, 200, "raw: {}", sent.raw);
+    until_status(&daemon, &lead, &["waiting"]).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "plain").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "say hello", "title": "Noted worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_session(&daemon, &lead, |s| {
+        s["queue"]
+            .as_array()
+            .is_some_and(|q| q.iter().any(|m| final_report_from(m, &worker)))
+    })
+    .await;
+
+    // The worker's next turn opens with a note: the lead hears both.
+    let (err, sent) = tool(
+        &daemon,
+        &worker,
+        "agents_report",
+        json!({"text": "progress note"}),
+    )
+    .await;
+    assert!(!err, "{sent}");
+    let after = session(&daemon, &lead).await;
+    let queue = after["queue"].as_array().cloned().unwrap_or_default();
+    assert!(
+        queue.iter().any(|m| final_report_from(m, &worker)),
+        "{after}"
+    );
+    assert!(
+        queue.iter().any(|m| m["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("progress note")),
+        "{after}"
+    );
+}
+
+#[tokio::test]
+async fn reports_queued_behind_a_long_turn_reach_the_lead_in_one_turn() {
+    let daemon = start_daemon(&[]).await;
+    // The lead's own turn runs until the test lets it go.
+    let ws = workspace(Some("hold"));
+    let lead = chat(&daemon, "claude", &ws).await;
+    let sent = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/prompts"),
+        Some(json!({"request_id": "t-batch-go", "text": "go"})),
+    )
+    .await;
+    assert_eq!(sent.status, 200, "raw: {}", sent.raw);
+    until_status(&daemon, &lead, &["working"]).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "plain").unwrap();
+
+    // Three workers finish one after another, well apart.
+    let titles: Vec<String> = (1..=3).map(|n| format!("Queued worker {n}")).collect();
+    for title in &titles {
+        let (err, text) = tool(
+            &daemon,
+            &lead,
+            "agents_act",
+            json!({"action": "spawn", "harness": "claude", "brief": "say hello", "title": title}),
+        )
+        .await;
+        assert!(!err, "{text}");
+        let worker = spawned(&text);
+        until_session(&daemon, &lead, |s| {
+            s["queue"]
+                .as_array()
+                .is_some_and(|q| q.iter().any(|m| final_report_from(m, &worker)))
+        })
+        .await;
+    }
+
+    // The lead's turn ends, and it reads the three reports in one turn.
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    let events = until_count(
+        &daemon,
+        &format!("/sessions/{lead}/events"),
+        "turn.completed",
+        2,
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let after = session(&daemon, &lead).await;
+    assert_eq!(after["status"], "idle", "{after}");
+    assert!(after["queue"].is_null(), "{after}");
+    assert_eq!(after["next_turn"], 2, "{after}");
+    let heard = user_messages(&events);
+    let batch = heard.last().expect("the reports").clone();
+    let words = batch["text"].as_str().unwrap_or_default();
+    for title in &titles {
+        assert_eq!(
+            words
+                .matches(&format!("Report from your worker \"{title}\""))
+                .count(),
+            1,
+            "{words}"
+        );
+    }
+    assert_eq!(batch["origin"]["report"], true, "{batch}");
+}
+
+#[tokio::test]
+async fn a_wait_cut_short_by_an_interrupt_gives_back_the_reports_it_took() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(Some("approve"));
+    let lead = chat(&daemon, "claude", &ws).await;
+    let sent = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/prompts"),
+        Some(json!({"request_id": "t-cut-go", "text": "go"})),
+    )
+    .await;
+    assert_eq!(sent.status, 200, "raw: {}", sent.raw);
+    until_status(&daemon, &lead, &["waiting"]).await;
+    // One worker has finished and its report waits in the lead's queue;
+    // the other is still at it.
+    std::fs::write(ws.path().join("fixture-scenario"), "plain").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "say hello", "title": "Quick worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let quick = spawned(&text);
+    until_session(&daemon, &lead, |s| {
+        s["queue"]
+            .as_array()
+            .is_some_and(|q| q.iter().any(|m| final_report_from(m, &quick)))
+    })
+    .await;
+    std::fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "hold on", "title": "Held worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let held = spawned(&text);
+    until_status(&daemon, &held, &["working"]).await;
+
+    // The lead waits for both, and the user interrupts it meanwhile.
+    let interrupt = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let cut = call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{lead}/interrupt"),
+            Some(json!({"request_id": "t-cut-interrupt"})),
+        )
+        .await;
+        assert_eq!(cut.status, 200, "raw: {}", cut.raw);
+    };
+    let ((err, answer), ()) = tokio::join!(
+        tool(
+            &daemon,
+            &lead,
+            "agents_query",
+            json!({"action": "wait", "wait_mode": "all", "timeout_s": 25})
+        ),
+        interrupt
+    );
+    assert!(!err, "{answer}");
+    assert!(answer.starts_with("Your turn ended"), "{answer}");
+
+    // The report the wait had taken is back in the queue, held as an
+    // interrupt holds what is queued.
+    let after = until_session(&daemon, &lead, |s| {
+        s["queue"]
+            .as_array()
+            .is_some_and(|q| q.iter().any(|m| final_report_from(m, &quick)))
+    })
+    .await;
+    assert_eq!(after["queue_paused"], true, "{after}");
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    until_status(&daemon, &held, &["idle"]).await;
+}
+
+#[tokio::test]
+async fn steering_a_worker_on_a_per_prompt_app_sends_its_lead_one_report() {
+    let daemon = start_daemon(&[("grok", fixture_agent())]).await;
+    // The worker's turn runs until the test lets it go; the lead is idle.
+    let ws = workspace(Some("hold"));
+    let lead = chat(&daemon, "claude", &ws).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "grok", "brief": "first", "title": "Steered worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_status(&daemon, &worker, &["working"]).await;
+
+    // The user steers the worker. Grok runs one process per prompt, so its
+    // turn is cut short and the steered message runs next: the worker goes
+    // on, and its lead hears from it when that turn ends.
+    let steered = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{worker}/steer"),
+        Some(json!({"request_id": "t-steer-worker", "text": "second"})),
+    )
+    .await;
+    assert_eq!(steered.status, 200, "raw: {}", steered.raw);
+    // The steered turn outlasts the moment in which reports that arrive
+    // together are merged, so a report of the cut-short turn would stand
+    // on its own.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    until_count(
+        &daemon,
+        &format!("/sessions/{worker}/events"),
+        "turn.completed",
+        2,
+    )
+    .await;
+    until_status(&daemon, &worker, &["idle"]).await;
+
+    let from_worker = |events: &[(u64, Value)]| -> Vec<String> {
+        user_messages(events)
+            .into_iter()
+            .filter(|m| m["origin"]["chat"] == worker.as_str())
+            .map(|m| m["text"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    let path = format!("/sessions/{lead}/events");
+    let mut want = 1;
+    let heard = loop {
+        let events = until_count(&daemon, &path, "message.added", want).await;
+        let heard = from_worker(&events);
+        if heard.iter().any(|t| t.contains("finished its turn")) {
+            break heard;
+        }
+        want = events
+            .iter()
+            .filter(|(_, e)| kind(e) == "message.added")
+            .count()
+            + 1;
+    };
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(
+        !heard.iter().any(|t| t.contains("was interrupted")),
+        "{heard:?}"
+    );
+    let after = until_session(&daemon, &lead, |s| s["status"] == "idle").await;
+    assert!(after["queue"].is_null(), "{after}");
+}
+
+/// Git in a folder, as a person at a terminal runs it: what it printed, and
+/// a failed test when it fails.
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A path as git and its shell read it on every platform.
+fn forward(path: &std::path::Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// A worktree worker's spawn answer: its id and the folder it works in.
+fn spawned_worktree(text: &str) -> (String, std::path::PathBuf) {
+    let info: Value =
+        serde_json::from_str(text.lines().next().unwrap_or("")).expect("a JSON first line");
+    (
+        info["agent"].as_str().expect("agent id").to_string(),
+        std::path::PathBuf::from(info["workspace"].as_str().expect("workspace")),
+    )
+}
+
+/// Wait for what the daemon does after it has answered.
+async fn until(what: &str, done: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !done() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{what} never happened"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// The report a worker's turn sent its lead, once it is in the lead's chat.
+async fn report_to(daemon: &TestDaemon, lead: &str, worker: &str) -> String {
+    let path = format!("/sessions/{lead}/events");
+    for count in 1..=8 {
+        let events = until_count(daemon, &path, "message.added", count).await;
+        let found = user_messages(&events).into_iter().find(|m| {
+            m["origin"]["chat"] == worker
+                && m["origin"]["report"] == true
+                && m["text"].as_str().is_some()
+        });
+        if let Some(report) = found {
+            return report["text"].as_str().unwrap().to_string();
+        }
+    }
+    panic!("no report from {worker} reached {lead}");
+}
+
+/// Grok runs one process per prompt, so between turns no program holds a
+/// worker's worktree open: what keeps the folder is the daemon's own care.
+#[tokio::test]
+async fn auto_clean_leaves_a_live_workers_worktree_and_takes_it_once_the_worker_stops() {
+    let daemon = start_daemon(&[]).await;
+    let set = call(
+        &daemon,
+        "POST",
+        "/agents/settings",
+        Some(json!({"auto_clean_worktrees": true})),
+    )
+    .await;
+    assert_eq!(set.status, 200, "raw: {}", set.raw);
+    let repo = repository(&[("README.md", "base\n")]);
+    let lead = chat(&daemon, "claude", &repo).await;
+
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "grok", "workspace": "worktree", "title": "Reader", "brief": "read, change nothing"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let (worker, wt) = spawned_worktree(&text);
+    let report = report_to(&daemon, &lead, &worker).await;
+    assert!(report.contains("finished its turn"), "{report}");
+    until_status(&daemon, &worker, &["idle"]).await;
+    // An idle worker is alive: its lead may give it more to do, in that folder.
+    assert!(
+        wt.is_dir(),
+        "{wt:?} was removed under a live worker: {report}"
+    );
+    let (err, sent) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "message", "agent": worker, "text": "once more"}),
+    )
+    .await;
+    assert!(!err, "{sent}");
+    let path = format!("/sessions/{worker}/events");
+    let events = until_count(&daemon, &path, "turn.completed", 2).await;
+    let (_, last) = events
+        .iter()
+        .rev()
+        .find(|(_, e)| kind(e) == "turn.completed")
+        .unwrap();
+    assert_eq!(last["coarse"], "completed", "{}", dump(&events));
+
+    // Stopped, it no longer uses the folder, and nothing in it is new: the
+    // folder goes and the branch stays.
+    let branch = session(&daemon, &worker).await["parent"]["worktree_branch"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (err, stopped) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "stop", "agent": worker}),
+    )
+    .await;
+    assert!(!err, "{stopped}");
+    // The folder is set aside first and git forgets it after.
+    until("the stopped worker's unchanged worktree is removed", || {
+        !wt.exists() && !git(repo.path(), &["worktree", "list"]).contains(&branch)
+    })
+    .await;
+    assert_eq!(git(repo.path(), &["branch", "--list", &branch]), branch);
+
+    // A lead that wants the worker back learns where its work went instead
+    // of starting it in a folder that is gone.
+    let (err, resumed) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "resume", "agent": worker}),
+    )
+    .await;
+    assert!(err, "{resumed}");
+    assert!(resumed.contains("worktree was removed"), "{resumed}");
+    assert!(resumed.contains(&branch), "{resumed}");
+    assert_eq!(session(&daemon, &worker).await["status"], "stopped");
+}
+
+#[tokio::test]
+async fn auto_clean_never_deletes_a_worktree_git_cannot_read() {
+    let daemon = start_daemon(&[]).await;
+    let set = call(
+        &daemon,
+        "POST",
+        "/agents/settings",
+        Some(json!({"auto_clean_worktrees": true})),
+    )
+    .await;
+    assert_eq!(set.status, 200, "raw: {}", set.raw);
+    let repo = repository(&[("README.md", "base\n"), ("fixture-scenario", "hold")]);
+    // The lead's own turns go straight through; its workers' wait for the test.
+    std::fs::write(repo.path().join("fixture-release"), "").unwrap();
+    let lead = chat(&daemon, "claude", &repo).await;
+
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "grok", "workspace": "worktree", "title": "Unreadable", "brief": "write a file"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let (broken, broken_wt) = spawned_worktree(&text);
+    until_status(&daemon, &broken, &["working"]).await;
+    let keep = broken_wt.join("keep.txt");
+    std::fs::write(&keep, "work no commit holds\n").unwrap();
+    // The repository moved, or its record of the worktree went: every git
+    // call in the worktree now fails.
+    let nowhere = forward(&repo.path().join("no-such-admin-folder"));
+    std::fs::write(broken_wt.join(".git"), format!("gitdir: {nowhere}\n")).unwrap();
+    std::fs::write(broken_wt.join("fixture-release"), "").unwrap();
+    let report = report_to(&daemon, &lead, &broken).await;
+    assert!(keep.is_file(), "the worker's file was deleted: {report}");
+    assert!(report.contains("could not be read"), "{report}");
+    until_status(&daemon, &broken, &["idle"]).await;
+
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "grok", "workspace": "worktree", "title": "Unchanged", "brief": "change nothing"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let (clean, clean_wt) = spawned_worktree(&text);
+    until_status(&daemon, &clean, &["working"]).await;
+    std::fs::write(clean_wt.join("fixture-release"), "").unwrap();
+    report_to(&daemon, &lead, &clean).await;
+    until_status(&daemon, &clean, &["idle"]).await;
+
+    // Both stop. The worktrees are looked at in the order the workers
+    // started, so once the unchanged one is gone the unreadable one has had
+    // its turn, and it stays, file and all.
+    let (err, stopped) = tool(&daemon, &lead, "agents_act", json!({"action": "stop_all"})).await;
+    assert!(!err, "{stopped}");
+    until("the unchanged worktree is removed", || !clean_wt.exists()).await;
+    assert!(keep.is_file(), "the unreadable worktree was removed");
+}
+
+#[tokio::test]
+async fn a_clean_keeps_commits_no_branch_holds_and_names_the_branch_that_does() {
+    let daemon = start_daemon(&[]).await;
+    let repo = repository(&[("README.md", "base\n")]);
+    let lead = chat(&daemon, "claude", &repo).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "codex", "workspace": "worktree", "branch": "feat/d", "title": "Detached worker", "brief": "commit a fix"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let (worker, wt) = spawned_worktree(&text);
+    until_status(&daemon, &worker, &["idle"]).await;
+
+    // The worker leaves its branch and commits on a detached HEAD, as a
+    // rebase or a bisect stopped half way does.
+    git(&wt, &["checkout", "--detach"]);
+    std::fs::write(wt.join("x.txt"), "a fix\n").unwrap();
+    git(&wt, &["add", "x.txt"]);
+    git(&wt, &["commit", "-m", "a fix on no branch"]);
+    let sha = git(&wt, &["rev-parse", "HEAD"]);
+
+    let (err, refused) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "clean", "agent": worker}),
+    )
+    .await;
+    assert!(err, "{refused}");
+    assert!(refused.contains(&sha[..7]), "{refused}");
+    assert!(wt.join("x.txt").is_file(), "{refused}");
+    // A refusal before anything was removed leaves the worker as it was.
+    assert_eq!(session(&daemon, &worker).await["status"], "idle");
+    let http = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/team/clean/{worker}"),
+        None,
+    )
+    .await;
+    assert_eq!(http.status, 409, "{}", http.raw);
+    assert_eq!(http.body["code"], "uncommitted_changes", "{}", http.raw);
+    assert_eq!(http.body["unreachable"], 1, "{}", http.raw);
+
+    // On a branch the commit is safe, and the answer names that branch.
+    git(&wt, &["switch", "-c", "rescued"]);
+    let (err, cleaned) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "clean", "agent": worker}),
+    )
+    .await;
+    assert!(!err, "{cleaned}");
+    assert!(cleaned.contains("rescued"), "{cleaned}");
+    assert!(!wt.exists(), "{cleaned}");
+    assert!(
+        git(repo.path(), &["branch", "--contains", &sha]).contains("rescued"),
+        "{cleaned}"
+    );
+}
+
+/// A clean reads the worktree before it stops the worker. A turn that
+/// starts while git reads must hold the clean back, not be killed by it.
+#[tokio::test]
+async fn a_clean_holds_back_when_its_worker_starts_a_turn_while_git_looks() {
+    let daemon = start_daemon(&[]).await;
+    let repo = repository(&[
+        ("README.md", "base\n"),
+        ("slow.txt", "slow\n"),
+        (".gitattributes", "slow.txt filter=slow\n"),
+        ("fixture-scenario", "hold"),
+    ]);
+    // Git reads slow.txt through this filter, slowly, whenever the file
+    // looks touched. Reading the worktree's own index, as a clean does,
+    // also leaves the marker; the snapshot taken as a turn opens reads
+    // through an index of its own, so a new turn is numbered seconds before
+    // its chat says it is working, as in a big repository.
+    let marker = repo.path().join("fixture-git-looked");
+    git(
+        repo.path(),
+        &[
+            "config",
+            "filter.slow.clean",
+            &format!(
+                "test -n \"$GIT_INDEX_FILE\" || touch '{}'; sleep 4; cat",
+                forward(&marker)
+            ),
+        ],
+    );
+    std::fs::write(repo.path().join("fixture-release"), "").unwrap();
+    let lead = chat(&daemon, "claude", &repo).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "workspace": "worktree", "title": "Busy worker", "brief": "start"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let (worker, wt) = spawned_worktree(&text);
+    until_status(&daemon, &worker, &["working"]).await;
+    std::fs::write(wt.join("fixture-release"), "").unwrap();
+    report_to(&daemon, &lead, &worker).await;
+    until_status(&daemon, &worker, &["idle"]).await;
+    // Its next turn holds until the test lets it go.
+    std::fs::remove_file(wt.join("fixture-release")).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(wt.join("slow.txt"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
+    let _ = std::fs::remove_file(&marker);
+
+    let clean_path = format!("/sessions/{lead}/team/clean/{worker}");
+    let cleaning = call(&daemon, "POST", &clean_path, None);
+    let meanwhile = async {
+        until("the clean's git began", || marker.is_file()).await;
+        let (err, sent) = tool(
+            &daemon,
+            &lead,
+            "agents_act",
+            json!({"action": "message", "agent": worker, "text": "go on"}),
+        )
+        .await;
+        assert!(!err, "{sent}");
+        until_status(&daemon, &worker, &["working"]).await;
+    };
+    let (answer, ()) = tokio::join!(cleaning, meanwhile);
+    assert_eq!(answer.status, 409, "{}", answer.raw);
+    assert!(wt.is_dir(), "{}", answer.raw);
+    assert_eq!(
+        session(&daemon, &worker).await["status"],
+        "working",
+        "{}",
+        answer.raw
+    );
+    std::fs::write(wt.join("fixture-release"), "").unwrap();
+    until_status(&daemon, &worker, &["idle"]).await;
 }

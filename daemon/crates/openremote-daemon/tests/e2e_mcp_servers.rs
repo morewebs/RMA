@@ -108,6 +108,192 @@ async fn project_template_omits_credentials_and_limits_the_server_to_its_project
     }
 }
 
+/// A connection's private launch profile, as the daemon saves it, for the
+/// fixture's MCP server.
+fn bridge_profile(dir: &std::path::Path, timeout_ms: u64, share: bool) -> std::path::PathBuf {
+    let path = dir.join("profile.json");
+    let profile = json!([fixture_agent(), {
+        "transport": "stdio",
+        "args": ["mcp-server"],
+        "timeout_ms": timeout_ms,
+        "protocol": null,
+        "project": null,
+        "share": share,
+        "values": {},
+    }]);
+    std::fs::write(&path, profile.to_string()).unwrap();
+    path
+}
+
+/// `openremote-daemon mcp-bridge` as a chat's App runs it: MCP over stdio.
+struct Bridge {
+    child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    lines: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+}
+
+impl Bridge {
+    fn start(profile: &std::path::Path, project: &str) -> Self {
+        use tokio::io::AsyncBufReadExt;
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_openremote-daemon"))
+            .arg("mcp-bridge")
+            .arg(profile)
+            .arg(project)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        Self {
+            child,
+            stdin,
+            lines,
+        }
+    }
+
+    async fn send(&mut self, frame: serde_json::Value) {
+        use tokio::io::AsyncWriteExt;
+        self.stdin
+            .write_all(format!("{frame}\n").as_bytes())
+            .await
+            .unwrap();
+        self.stdin.flush().await.unwrap();
+    }
+
+    /// The answer to one request; None when the bridge's stdout closed or
+    /// nothing answered in time.
+    async fn request(
+        &mut self,
+        id: u64,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+            .await;
+        let answer = async {
+            while let Ok(Some(line)) = self.lines.next_line().await {
+                let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+                if frame["id"] == id {
+                    return Some(frame);
+                }
+            }
+            None
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), answer)
+            .await
+            .ok()?
+    }
+
+    /// The App introduces itself, once, as MCP has it.
+    async fn introduce(&mut self) {
+        let hello = self
+            .request(
+                1,
+                "initialize",
+                json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}),
+            )
+            .await
+            .expect("the bridge answers initialize");
+        assert!(hello.get("result").is_some(), "{hello}");
+        self.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+            .await;
+    }
+}
+
+fn echoed(answer: &serde_json::Value) -> &str {
+    answer["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+}
+
+/// A call that outlasts the connection's limit ends the server it went to.
+/// The next call starts the server again and introduces the App to it
+/// first: the App introduced itself once and does not do it again.
+#[tokio::test]
+async fn a_bridged_server_started_again_meets_the_app_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = bridge_profile(dir.path(), 2_000, false);
+    let mut bridge = Bridge::start(&profile, "isolated");
+    bridge.introduce().await;
+    let slow = bridge
+        .request(
+            2,
+            "tools/call",
+            json!({"name": "sleep", "arguments": {"ms": 6_000}}),
+        )
+        .await
+        .expect("the bridge answers");
+    assert_eq!(slow["error"]["message"], "MCP request timed out", "{slow}");
+    let after = bridge
+        .request(
+            3,
+            "tools/call",
+            json!({"name": "echo", "arguments": {"text": "still here"}}),
+        )
+        .await
+        .expect("the bridge answers");
+    assert_eq!(echoed(&after), "still here", "{after}");
+}
+
+/// A project's shared server runs in the bridge of the chat that started
+/// first. When that chat goes (the user stops it), the other chats' bridges
+/// carry on: one of them takes the server over, the rest join it, and each
+/// App's calls reach the server again without the App introducing itself a
+/// second time.
+#[tokio::test]
+async fn a_shared_server_outlives_the_bridge_that_started_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = bridge_profile(dir.path(), 10_000, true);
+    let mut first = Bridge::start(&profile, "project-1");
+    first.introduce().await;
+    let mut others = Vec::new();
+    for name in ["second", "third"] {
+        let mut bridge = Bridge::start(&profile, "project-1");
+        bridge.introduce().await;
+        let before = bridge
+            .request(
+                2,
+                "tools/call",
+                json!({"name": "echo", "arguments": {"text": name}}),
+            )
+            .await
+            .expect("a joined bridge answers");
+        assert_eq!(echoed(&before), name, "{before}");
+        others.push(bridge);
+    }
+
+    first.child.kill().await.unwrap();
+    for bridge in &mut others {
+        // A call in flight as the server went is answered with an error, so
+        // the App asks again; one made once the bridges have sorted out who
+        // runs the server now works.
+        let mut id = 3;
+        loop {
+            let pong = bridge
+                .request(id, "ping", json!({}))
+                .await
+                .expect("the bridge still answers");
+            if pong.get("result").is_some() {
+                break;
+            }
+            assert!(id < 40, "the bridges never took over: {pong}");
+            id += 1;
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        let after = bridge
+            .request(
+                100,
+                "tools/call",
+                json!({"name": "echo", "arguments": {"text": "after"}}),
+            )
+            .await
+            .expect("the bridge answers");
+        assert_eq!(echoed(&after), "after", "{after}");
+    }
+}
+
 #[tokio::test]
 async fn a_hand_written_plugin_lives_its_lifecycle() {
     let daemon = start_daemon(&[]).await;

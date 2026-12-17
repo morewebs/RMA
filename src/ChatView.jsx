@@ -1843,7 +1843,7 @@ export default function ChatView({
     // The matching tool run already tells the story of a settled approval.
     if (!item.pending && item.toolName && toolCalls.has(`${item.toolName}|${JSON.stringify(item.input)}`)) return null
     return (
-      <section key={item.id} className={`cv-node cv-input-panel${item.pending ? ' is-pending' : ''}`}>
+      <section key={item.id} className={`cv-node cv-input-panel${item.pending ? ' is-pending' : ''}`} data-search-message={item.id} tabIndex={-1}>
         <div className="cv-tool-line">
           {item.pending && <span className="cv-tool-state" role="status">Needs approval</span>}
           <span className="cv-tool-name" title={isTeamTool(item.toolName) || isBrowserTool(item.toolName) ? item.toolName : undefined}>

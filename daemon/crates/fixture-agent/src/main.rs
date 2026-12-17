@@ -25,6 +25,7 @@
 mod agy;
 mod codex;
 mod grok;
+mod mcp_server;
 mod opencode;
 mod pi;
 mod sidecar;
@@ -164,6 +165,11 @@ fn main() {
     // Not a harness: the desktop app's side of the daemon sidecar.
     if argv.first().is_some_and(|a| a == "sidecar-host") {
         sidecar::main_sidecar_host(&argv);
+        return;
+    }
+    // Not a harness: a user's MCP server, behind the daemon's bridge.
+    if argv.first().is_some_and(|a| a == "mcp-server") {
+        mcp_server::main_mcp_server();
         return;
     }
     if std::env::var_os("FIXTURE_CODEX_DEVICE_AUTH").is_some()

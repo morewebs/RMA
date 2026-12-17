@@ -628,7 +628,10 @@ struct CleanBody {
 }
 
 /// Remove a worker's worktree. A refusal the caller can act on carries a
-/// `code`: `uncommitted_changes` is answered by asking again with `force`.
+/// `code`: `uncommitted_changes` (work no branch holds, or a worktree git
+/// could not read) is answered by asking again with `force`. `uncommitted`
+/// counts changes when git could, and `unreachable` counts commits on a
+/// detached HEAD.
 async fn clean_worker(
     State(app): State<Arc<App>>,
     AxumPath((id, worker_id)): AxumPath<(String, String)>,
@@ -654,6 +657,9 @@ async fn clean_worker(
             }
             if let Some(changes) = err.uncommitted() {
                 answer["uncommitted"] = json!(changes);
+            }
+            if let Some(commits) = err.unreachable() {
+                answer["unreachable"] = json!(commits);
             }
             (StatusCode::CONFLICT, Json(answer)).into_response()
         }

@@ -11,7 +11,7 @@
 
 use serde_json::{Value, json};
 
-use crate::client::{DaemonClient, SendMode};
+use crate::client::{DaemonClient, SendMode, TurnWaitResult};
 use crate::commands::{
     AccessKind, Command, CommandMeta, Domain, ExecContext, execute_command, parse_cli_args,
     render_command_help,
@@ -22,7 +22,10 @@ use crate::resolve::{resolve_chat_id, resolve_device_id, resolve_project_id};
 
 use super::policy::{McpPolicy, Toolset};
 
-const MAX_WAIT_SECONDS: u64 = 120;
+/// The longest a chat or prompt tool waits for a reply, kept under the
+/// one-minute tool limit some Apps hold calls to: a call they give up on is
+/// one they may make again. A longer turn is waited for with another call.
+const MAX_WAIT_SECONDS: u64 = 45;
 
 /// Build the MCP `tools/list` array respecting active toolsets and policy.
 pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
@@ -133,7 +136,8 @@ pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
                         "fast": { "type": "boolean" },
                         "synced": { "type": "boolean" },
                         "device": { "type": "string", "description": "Optional target Cloud device name or UUID." },
-                        "wait_seconds": { "type": "integer", "minimum": 0, "maximum": 120 }
+                        "wait_seconds": { "type": "integer", "minimum": 0, "maximum": 45 },
+                        "request_id": { "type": "string", "description": "Retry key: the same key never makes a second chat." }
                     },
                     "required": ["harness"],
                     "additionalProperties": false
@@ -153,7 +157,8 @@ pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
                         "text": { "type": "string" },
                         "mode": { "type": "string", "enum": ["prompt", "queue", "steer"] },
                         "dismiss_questions": { "type": "boolean" },
-                        "wait_seconds": { "type": "integer", "minimum": 0, "maximum": 120 }
+                        "wait_seconds": { "type": "integer", "minimum": 0, "maximum": 45 },
+                        "request_id": { "type": "string", "description": "Retry key: the same key never sends twice." }
                     },
                     "required": ["chat_id", "text"],
                     "additionalProperties": false
@@ -618,6 +623,14 @@ async fn tool_create_chat(
             body[target] = Value::String(v.to_string());
         }
     }
+    // The caller's key makes a retry the same request to the daemon, which
+    // answers it from the first one's receipt; the prompt gets a key of its
+    // own derived from it.
+    let key = retry_key(args)?;
+    if let Some(key) = key {
+        body["request_id"] = Value::String(key.to_string());
+    }
+    let prompt_key = key.map(|k| format!("{k}:prompt"));
     let created = scoped.create_chat(body).await.map_err(|e| e.to_string())?;
     let id = extract_primary_id(&created)
         .ok_or_else(|| "daemon response missing chat id".to_string())?;
@@ -631,17 +644,16 @@ async fn tool_create_chat(
             .map(|s| s.min(MAX_WAIT_SECONDS))
             .unwrap_or(0);
         if wait > 0 {
-            let (sent, turn) = Box::pin(scoped.send_and_wait(
+            let (sent, turn) = Box::pin(send_and_wait(
+                &scoped,
                 &id,
                 prompt,
                 SendMode::Prompt,
-                &[],
                 false,
-                None,
+                prompt_key.as_deref(),
                 wait,
             ))
-            .await
-            .map_err(|e| e.to_string())?;
+            .await?;
             return Ok(json!({
                 "session": created,
                 "prompt": sent,
@@ -649,7 +661,14 @@ async fn tool_create_chat(
             }));
         }
         let sent = scoped
-            .send_prompt(&id, prompt)
+            .send_message(
+                &id,
+                prompt,
+                SendMode::Prompt,
+                &[],
+                false,
+                prompt_key.as_deref(),
+            )
             .await
             .map_err(|e| e.to_string())?;
         return Ok(json!({ "session": created, "prompt": sent }));
@@ -690,19 +709,63 @@ async fn tool_send_prompt(
         .and_then(Value::as_u64)
         .map(|s| s.min(MAX_WAIT_SECONDS))
         .unwrap_or(0);
+    let key = retry_key(args)?;
     if wait > 0 {
         let (sent, turn) =
-            Box::pin(client.send_and_wait(&id, text, mode, &[], dismiss, None, wait))
-                .await
-                .map_err(|e| e.to_string())?;
+            Box::pin(send_and_wait(client, &id, text, mode, dismiss, key, wait)).await?;
         Ok(json!({ "sent": sent, "wait": turn.to_json() }))
     } else {
         let sent = client
-            .send_message(&id, text, mode, &[], dismiss, None)
+            .send_message(&id, text, mode, &[], dismiss, key)
             .await
             .map_err(|e| e.to_string())?;
         Ok(json!({ "sent": sent, "chat_id": id }))
     }
+}
+
+/// The caller's retry key, short enough that the key derived from it for a
+/// new chat's prompt is one the daemon accepts too.
+fn retry_key(args: &Value) -> Result<Option<&str>, String> {
+    match opt_str(args, "request_id") {
+        Some(key) if key.len() > 120 => Err("request_id is at most 120 characters".into()),
+        key => Ok(key),
+    }
+}
+
+/// Send a prompt and wait up to `wait` seconds for its turn. A prompt the
+/// daemon already took under `key` (an App's retry of a call it gave up
+/// on) starts no turn of its own when sent again, so the turn the first
+/// call started is waited for, or read once it has ended, instead of
+/// waiting out the whole wait for a turn that never comes.
+async fn send_and_wait(
+    client: &DaemonClient,
+    id: &str,
+    text: &str,
+    mode: SendMode,
+    dismiss: bool,
+    key: Option<&str>,
+    wait: u64,
+) -> Result<(Value, TurnWaitResult), String> {
+    let taken = match key {
+        Some(key) => client.get_receipt(key).await.ok().is_some_and(|receipt| {
+            receipt.get("status").and_then(Value::as_str) != Some("unknown")
+        }),
+        None => false,
+    };
+    if taken {
+        let sent = client
+            .send_message(id, text, mode, &[], dismiss, key)
+            .await
+            .map_err(|e| e.to_string())?;
+        let turn = client
+            .wait_for_turn(id, None, wait)
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok((sent, turn));
+    }
+    Box::pin(client.send_and_wait(id, text, mode, &[], dismiss, key, wait))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 async fn tool_control_chat(

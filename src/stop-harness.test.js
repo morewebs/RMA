@@ -5,24 +5,29 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { stopSummary } from './stop-everything.js'
+import { runStop, stopSummary } from './stop-everything.js'
 import {
+  HARNESS_EMPTY_LINE,
+  HARNESS_EMPTY_LINE_EVERYWHERE,
   HARNESS_PICK_LINE,
   HARNESS_STOP_NAME,
+  harnessOthersAside,
   harnessQuestion,
   harnessStopSub,
   harnessStopping,
   harnessStops,
   harnessSummary,
+  harnessTargets,
 } from './stop-harness.js'
 
 // A session as the daemon lists it: the harness that runs it, its status,
-// and the device a synced chat runs on (null for a private chat here).
+// and the device a synced chat runs on (`executor`, null for a private chat
+// here).
 const session = (over = {}) => ({
   id: 's1',
   harness: 'claude',
   status: 'working',
-  device_id: null,
+  executor: null,
   title: 'A task',
   created_at: 1,
   ...over,
@@ -33,11 +38,11 @@ test('only harnesses with a chat this computer can stop are offered', () => {
     [
       session({ id: 'a', harness: 'claude' }),
       // All of this one runs on another computer: nothing to stop here.
-      session({ id: 'b', harness: 'codex', device_id: 'box' }),
+      session({ id: 'b', harness: 'codex', executor: 'box' }),
       // Not running: not part of any stop.
       session({ id: 'c', harness: 'grok', status: 'idle' }),
       // A sync that the daemon holds for another computer only.
-      session({ id: 'd', harness: 'pi', status: 'waiting', device_id: 'box' }),
+      session({ id: 'd', harness: 'pi', status: 'waiting', executor: 'box' }),
     ],
     { thisDevice: 'me' },
   )
@@ -49,9 +54,9 @@ test('a harness keeps its chats that run elsewhere, counted apart', () => {
   const rows = harnessStops(
     [
       session({ id: 'a', harness: 'claude' }),
-      session({ id: 'b', harness: 'claude', device_id: 'box' }),
-      session({ id: 'c', harness: 'claude', device_id: 'me' }),
-      session({ id: 'd', harness: 'claude', device_id: 'box' }),
+      session({ id: 'b', harness: 'claude', executor: 'box' }),
+      session({ id: 'c', harness: 'claude', executor: 'me' }),
+      session({ id: 'd', harness: 'claude', executor: 'box' }),
     ],
     { thisDevice: 'me' },
   )
@@ -79,9 +84,82 @@ test('the empty case offers nothing at all', () => {
   assert.deepEqual(harnessStops([]), [])
   assert.deepEqual(harnessStops(null), [])
   // Running chats, all elsewhere: still nothing this page could stop.
-  assert.deepEqual(harnessStops([session({ device_id: 'box' })], { thisDevice: 'me' }), [])
+  assert.deepEqual(harnessStops([session({ executor: 'box' })], { thisDevice: 'me' }), [])
   // Not running, whatever the harness.
   assert.deepEqual(harnessStops([session({ status: 'idle' }), session({ status: 'stopped' })]), [])
+})
+
+test("an app's idle lead goes with its running workers, so their reports cannot start it again", () => {
+  const rows = [
+    session({ id: 'L', status: 'idle', created_at: 1 }),
+    session({ id: 'w', status: 'working', parent: { chat: 'L' }, created_at: 2 }),
+    // Another app's lead, idle, with this app's worker under it: that worker
+    // is stopped on its own, and the other app's lead is left alone.
+    session({ id: 'C', harness: 'codex', status: 'idle', created_at: 3 }),
+    session({ id: 'cw', status: 'starting', parent: { chat: 'C' }, created_at: 4 }),
+  ]
+  const [claude] = harnessStops(rows, { thisDevice: 'me' })
+  assert.equal(claude.id, 'claude')
+  assert.equal(claude.count, 3, 'the lead, its worker, and the starting worker under the other app')
+  assert.equal(harnessStops(rows).some((row) => row.id === 'codex'), false, 'nothing of Codex is running')
+})
+
+test("another app's workers under an app's chats go with them, and are named apart", async () => {
+  // A lead's stop takes down every chat under it, whatever App runs each,
+  // so the Codex worker under this Claude Code lead stops too. The question
+  // says so, and the outcome does not count it as Claude Code's.
+  const rows = [
+    session({ id: 'L', status: 'working', created_at: 1 }),
+    session({ id: 'b1', harness: 'codex', status: 'working', parent: { chat: 'L' }, created_at: 2 }),
+  ]
+  const plan = harnessTargets(rows, 'claude', { thisDevice: 'me' })
+  assert.deepEqual(plan.stoppable.map((s) => s.id), ['L'])
+  assert.deepEqual(plan.others.map((s) => s.id), ['b1'])
+  assert.equal(harnessQuestion('Claude Code', plan.stoppable.length), 'Stop 1 chat in Claude Code?')
+  assert.equal(harnessOthersAside(plan.others, plan.stoppable.length), 'One Codex worker under it will stop too.')
+  const counts = await runStop(plan, async () => ({
+    members: [
+      { id: 'L', outcome: 'stopped' },
+      { id: 'b1', outcome: 'stopped' },
+    ],
+  }))
+  assert.equal(counts.stopped, 1)
+  assert.equal(counts.others, 1)
+  assert.equal(harnessSummary({ name: 'Claude Code', ...counts }), 'Stopped 1 chat in Claude Code. One more worker stopped too.')
+})
+
+test("an app's chat under another app's worker in its own team is stopped once, with the team", () => {
+  const rows = [
+    session({ id: 'L', status: 'idle', created_at: 1 }),
+    session({ id: 'b1', harness: 'codex', status: 'working', parent: { chat: 'L' }, created_at: 2 }),
+    session({ id: 'c2', status: 'working', parent: { chat: 'b1' }, created_at: 3 }),
+  ]
+  const plan = harnessTargets(rows, 'claude')
+  assert.deepEqual(plan.teams.map((t) => t.root.id), ['L'], 'one stop, from the top')
+  assert.deepEqual(plan.stoppable.map((s) => s.id), ['L', 'c2'])
+  assert.deepEqual(plan.others.map((s) => s.id), ['b1'])
+})
+
+test('the aside names the other apps, and says nothing when there are none', () => {
+  const codex = (id) => session({ id, harness: 'codex' })
+  assert.equal(harnessOthersAside([], 2), '')
+  assert.equal(harnessOthersAside([codex('a'), codex('b')], 3), 'Two Codex workers under them will stop too.')
+  assert.equal(
+    harnessOthersAside([codex('a'), session({ id: 'g', harness: 'grok' })], 1),
+    'Two workers of other apps under it will stop too.',
+  )
+  assert.equal(harnessSummary({ name: 'Claude Code', stopped: 2, others: 3 }), 'Stopped 2 chats in Claude Code. Three more workers stopped too.')
+  assert.equal(harnessSummary({ name: 'Claude Code', stopped: 0, others: 1, gone: 1 }), 'Nothing was stopped in Claude Code. One worker stopped. One was already gone.')
+})
+
+test('a console that runs no chats offers every app whose chats it can reach', () => {
+  const rows = harnessStops([session({ id: 'a', executor: 'box' }), session({ id: 'b', harness: 'codex', executor: 'off' })], {
+    thisDevice: 'phone',
+    everywhere: true,
+    reachable: (s) => s.executor !== 'off',
+  })
+  assert.deepEqual(rows.map((r) => r.id), ['claude'])
+  assert.equal(rows[0].count, 1)
 })
 
 test('the root row says how much work the page would end', () => {
@@ -107,6 +185,9 @@ test('the page and the confirm say the scope and the count', () => {
   assert.equal(harnessQuestion('Claude Code', 3), 'Stop 3 chats in Claude Code?')
   assert.equal(harnessStopping('Claude Code', 1), 'Stopping 1 chat in Claude Code.')
   assert.equal(harnessStopping('Claude Code', 3), 'Stopping 3 chats in Claude Code.')
+  // A console that runs no chats has no "this computer" to speak of.
+  assert.equal(HARNESS_EMPTY_LINE, 'Nothing is running on this computer any more.')
+  assert.equal(HARNESS_EMPTY_LINE_EVERYWHERE, 'Nothing is running any more.')
 })
 
 test('the outcome names the harness and keeps stop-everything sentences verbatim', () => {
@@ -127,6 +208,10 @@ test('the outcome names the harness and keeps stop-everything sentences verbatim
     'Nothing was stopped in Claude Code. Two are on other computers, so they kept running.',
   )
   assert.equal(harnessSummary({ name: 'Claude Code' }), 'Nothing was stopped in Claude Code.')
+  assert.equal(
+    harnessSummary({ name: 'Claude Code', stopped: 1, unreachable: 1 }),
+    'Stopped 1 chat in Claude Code. One is on a computer that cannot be reached, so it was not stopped.',
+  )
 })
 
 test('every tail sentence is the one stop-everything composes for the same counts', () => {

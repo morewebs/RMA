@@ -747,6 +747,7 @@ fn a_workers_report_does_not_name_its_leads_chat() {
         chat: SessionId::new(),
         title: "calc".into(),
         report: true,
+        note: false,
     });
     store
         .append_batch(

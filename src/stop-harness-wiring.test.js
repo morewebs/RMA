@@ -12,7 +12,7 @@ const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'ut
 test('the palette offers the harness page only when a harness can stop', () => {
   const palette = source('CommandPalette.jsx')
   assert.match(palette, /harnessStops,/)
-  assert.match(palette, /const harnessRows = harnessStops\(sessions \?\? \[\], \{ thisDevice \}\)/)
+  assert.match(palette, /const harnessRows = harnessStops\(sessions \?\? \[\], stopScope\)/)
   assert.match(palette, /const harnessRow = harnessRows\.length/)
   assert.match(palette, /name: HARNESS_STOP_NAME/)
   assert.match(palette, /sub: harnessStopSub\(harnessRows\)/)
@@ -36,18 +36,22 @@ test('the page lists harnesses, asks once, and keeps the safe answer first', () 
   assert.ok(keep > 0 && stop > keep, 'cancel comes before stop')
 })
 
-test('it reuses the stop rules: one loop, their names, their aside', () => {
+test('it reuses the stop rules: one team stop, their names, their aside', () => {
   const palette = source('CommandPalette.jsx')
-  // One call site for the stop action, shared by both commands.
-  assert.equal((palette.match(/stopChat\(/g) ?? []).length, 1, 'one call site, in the shared loop')
-  assert.match(palette, /const stopChats = async \(chats\) => \{/)
-  assert.match(palette, /const counts = await stopChats\(plan\.stoppable\)/)
-  // The harness's plan is the same stopTargets call over its own sessions.
-  assert.match(palette, /stopTargets\(\(sessions \?\? \[\]\)\.filter\(\(s\) => s\.harness === r\.harnessPick\), \{ thisDevice \}\)/)
+  // One way to stop, shared by both commands: each team from its root.
+  assert.equal((palette.match(/stopChat\(/g) ?? []).length, 0, 'no per-chat loop')
+  assert.equal((palette.match(/await runStop\(/g) ?? []).length, 2, 'stop-all and the harness page')
+  assert.match(palette, /const counts = await runStop\(plan, stopTree\)/)
+  // The harness's plan is the same stop rules over the whole list, with that
+  // harness's chats as the work to stop, and another app's workers under
+  // them said before the press.
+  assert.match(palette, /harnessTargets\(sessions \?\? \[\], r\.harnessPick, stopScope\)/)
+  assert.match(palette, /harnessOthersAside\(harnessPlan\.others, harnessPlan\.stoppable\.length\)/)
   // Their sentences, not copies of them.
   assert.match(palette, /elsewhereAside\(harnessPlan\.elsewhere\.length\)/)
+  assert.match(palette, /unreachableAside\(harnessPlan\.unreachable\.length\)/)
   assert.match(palette, /namedChats\(harnessPlan\.stoppable\)/)
-  assert.match(palette, /harnessSummary\(\{ name, \.\.\.counts, elsewhere: plan\.elsewhere\.length \}\)/)
+  assert.match(palette, /harnessSummary\(\{ name, \.\.\.counts, elsewhere: plan\.elsewhere\.length, unreachable: plan\.unreachable\.length \}\)/)
 })
 
 test('the page is two levels deep, and the keys walk back one level', () => {
@@ -63,8 +67,10 @@ test('the page is two levels deep, and the keys walk back one level', () => {
 
 test('the empty case says so on the page instead of showing an empty group', () => {
   const palette = source('CommandPalette.jsx')
-  assert.match(palette, /HARNESS_PICK_LINE/)
-  assert.match(palette, /HARNESS_EMPTY_LINE/)
+  // The scope line is about this computer, so a console that runs no chats
+  // does not say it.
+  assert.match(palette, /!stopsEverywhere && <p className="kb-stop-aside">\{HARNESS_PICK_LINE\}<\/p>/)
+  assert.match(palette, /stopsEverywhere \? HARNESS_EMPTY_LINE_EVERYWHERE : HARNESS_EMPTY_LINE/)
   assert.match(palette, /flat\.length === 0 && page !== 'stop-all' && page !== 'stop-harness'/)
 })
 
@@ -85,6 +91,6 @@ test('every row the palette had is still offered', () => {
   for (const group of ['stopRow', 'harnessRow', 'raceRow', 'sinceRow', 'review', 'jobRow']) {
     assert.match(list, new RegExp(`\\.\\.\\.${group}\\b`), `${group} is spread into the list`)
   }
-  // The stop lane's pin: stopChat stays last in the console call.
-  assert.match(palette, /stopChat \} = useConsole\(\)/)
+  // The stop lane's pin: stopTree stays last in the console call.
+  assert.match(palette, /stopTree \} = useConsole\(\)/)
 })

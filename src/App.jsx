@@ -805,10 +805,13 @@ function Shell() {
   // pane that already shows it, else in a new one beside the asking chat's
   // pane (the main view where there are no panes, as on the phone).
   const besideRequest = useRef(null)
-  besideRequest.current = ({ from, chat }) => {
+  besideRequest.current = ({ from, chat, decision }) => {
     const session = (sessions ?? []).find((s) => s.id === chat)
     if (!session) return
     ensureChat(session)
+    // A worker waiting for the user opens at the decision it waits on: the
+    // same jump a search result makes to the message it found.
+    if (decision) setSearchMessage({ chat, message: decision })
     const holder = leaves(layout.root).find((l) => (l.view ?? view) === chat)
     if (holder) {
       setLayout((l) => focusLeaf(l, holder.id))
@@ -1790,6 +1793,7 @@ function Shell() {
       workspaceActions
       includeChats
       cloudChatsOnly={isMobile}
+      stopsEverywhere={isMobile}
       onOpenMachine={(id) => {
         setOpenDevice({ id, nonce: Date.now() })
         goView('machines')

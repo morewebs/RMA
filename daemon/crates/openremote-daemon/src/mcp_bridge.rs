@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
+    io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader, Lines},
     sync::Mutex,
     time::timeout,
 };
@@ -163,11 +163,31 @@ struct Session {
     command: String,
     config: Config,
     upstream: Option<Transport>,
+    /// The initialize a client introduced itself with. An upstream opened
+    /// again (after a failure, or by a bridge that took the session over)
+    /// is introduced to with it first: the clients did it once and will not
+    /// again.
+    hello: Option<Value>,
     init: Option<Value>,
-    initialized: bool,
+    /// A client said `notifications/initialized`.
+    ready: bool,
+    /// The upstream open now was told so.
+    told: bool,
 }
 
 impl Session {
+    fn new(command: String, config: Config) -> Self {
+        Self {
+            command,
+            config,
+            upstream: None,
+            hello: None,
+            init: None,
+            ready: false,
+            told: false,
+        }
+    }
+
     async fn exchange(&mut self, mut msg: Value) -> Result<Option<Value>> {
         let init = msg["method"] == "initialize";
         let ready = msg["method"] == "notifications/initialized";
@@ -180,30 +200,58 @@ impl Session {
                 msg["params"]["protocolVersion"] = json!(version);
             }
         }
-        if ready && self.initialized {
-            return Ok(None);
+        if ready {
+            self.ready = true;
         }
         if self.upstream.is_none() {
-            self.upstream = Some(Transport::open(&self.command, &self.config).await?);
+            let mut upstream = Transport::open(&self.command, &self.config).await?;
+            self.told = false;
+            if !init {
+                self.introduce(&mut upstream).await?;
+            }
+            self.upstream = Some(upstream);
+        }
+        if ready && self.told {
+            return Ok(None);
         }
         let response = self.upstream.as_mut().unwrap().exchange(&msg).await?;
         if init && response.as_ref().is_some_and(|v| v.get("result").is_some()) {
             self.init = response.clone();
+            self.hello = Some(msg);
         }
         if ready {
-            self.initialized = true
+            self.told = true;
         }
         Ok(response)
+    }
+
+    /// Bring a newly opened upstream to where the clients left the last
+    /// one: introduced to, and told so when they said it.
+    async fn introduce(&mut self, upstream: &mut Transport) -> Result<()> {
+        let Some(hello) = &self.hello else {
+            return Ok(());
+        };
+        let reply = upstream.exchange(hello).await?;
+        if !reply.as_ref().is_some_and(|v| v.get("result").is_some()) {
+            return Err("Server refused to initialize".into());
+        }
+        self.init = reply;
+        if self.ready {
+            upstream
+                .exchange(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+                .await?;
+            self.told = true;
+        }
+        Ok(())
     }
 }
 type Shared = Arc<Mutex<Session>>;
 
-async fn serve(
-    reader: impl AsyncRead + Unpin,
+async fn serve<R: AsyncBufRead + Unpin>(
+    mut lines: Lines<R>,
     mut out: impl AsyncWrite + Unpin,
     session: Shared,
 ) -> Result<()> {
-    let mut lines = BufReader::new(reader).lines();
     while let Some(line) = lines.next_line().await? {
         let msg: Value = serde_json::from_str(&line)?;
         if !msg.is_object() {
@@ -215,9 +263,9 @@ async fn serve(
         let reply = match timeout(duration, state.exchange(msg)).await {
             Ok(Ok(response)) => response,
             failure => {
+                // The next request opens the upstream again, introducing
+                // the clients to it before it goes.
                 state.upstream = None;
-                state.init = None;
-                state.initialized = false;
                 let reason = if failure.is_err() {
                     "MCP request timed out"
                 } else {
@@ -237,47 +285,159 @@ async fn serve(
     Ok(())
 }
 
+/// The App on this bridge's stdio: one reader for the life of the process,
+/// whichever bridge serves the session, and how the App introduced itself.
+struct Client {
+    lines: Lines<BufReader<tokio::io::Stdin>>,
+    hello: Option<Value>,
+    ready: bool,
+}
+
+impl Client {
+    fn new() -> Self {
+        Self {
+            lines: BufReader::new(tokio::io::stdin()).lines(),
+            hello: None,
+            ready: false,
+        }
+    }
+
+    /// Note what a line from the App says about its introduction.
+    fn heard(&mut self, msg: &Value) {
+        if msg["method"] == "initialize" && self.hello.is_none() {
+            self.hello = Some(msg.clone());
+        }
+        if msg["method"] == "notifications/initialized" {
+            self.ready = true;
+        }
+    }
+}
+
+/// How following a session's leader ended.
+enum Followed {
+    /// The App closed its side: this bridge is done.
+    AppLeft,
+    /// The leader went: the session is elected again.
+    LeaderLeft,
+}
+
+/// The id of the introduction a follower makes for its App to a new leader,
+/// whose answer the App, introduced long ago, must not see.
+const HELLO_AGAIN: &str = "openremote-bridge-hello";
+
+/// Relay the App's lines to the leader and the leader's back. Requests the
+/// leader took and never answered when it went are answered with an error,
+/// so the App asks again instead of waiting forever.
+async fn follow(socket: tokio::net::TcpStream, key: &str, app: &mut Client) -> Result<Followed> {
+    let (read, mut write) = socket.into_split();
+    let mut upstream = BufReader::new(read).lines();
+    let mut stdout = tokio::io::stdout();
+    write.write_all(key.as_bytes()).await?;
+    // A leader that took the session over has not met this App.
+    if let Some(hello) = &app.hello {
+        let mut again = hello.clone();
+        again["id"] = json!(HELLO_AGAIN);
+        write.write_all(format!("{again}\n").as_bytes()).await?;
+        if app.ready {
+            let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+            write.write_all(format!("{ready}\n").as_bytes()).await?;
+        }
+    }
+    let mut pending: Vec<Value> = Vec::new();
+    let left = loop {
+        tokio::select! {
+            line = app.lines.next_line() => {
+                let Some(line) = line? else { return Ok(Followed::AppLeft) };
+                if let Ok(msg) = serde_json::from_str::<Value>(&line) {
+                    app.heard(&msg);
+                    if let (Some(id), true) = (msg.get("id"), msg.get("method").is_some()) {
+                        pending.push(id.clone());
+                    }
+                }
+                if write.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+                    break Followed::LeaderLeft;
+                }
+            }
+            line = upstream.next_line() => {
+                let Ok(Some(line)) = line else { break Followed::LeaderLeft };
+                if let Ok(msg) = serde_json::from_str::<Value>(&line) {
+                    if msg["id"] == HELLO_AGAIN {
+                        continue;
+                    }
+                    if let Some(id) = msg.get("id") {
+                        pending.retain(|p| p != id);
+                    }
+                }
+                stdout.write_all(format!("{line}\n").as_bytes()).await?;
+                stdout.flush().await?;
+            }
+        }
+    };
+    for id in pending {
+        let error = json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": "The shared MCP server restarted; try again"}});
+        stdout.write_all(format!("{error}\n").as_bytes()).await?;
+    }
+    stdout.flush().await?;
+    Ok(left)
+}
+
 // A project-specific lock elects the first bridge. Its upstream lives until
 // the final App disconnects. Only holders of the private rendezvous key join.
-async fn shared(path: &Path, session: Shared) -> Result<()> {
-    use tokio::net::{TcpListener, TcpStream};
+// When the leader goes (its chat stopped), the bridges that followed it
+// elect a new one among themselves and carry on.
+async fn shared(path: &Path, command: String, config: Config) -> Result<()> {
+    use tokio::net::TcpStream;
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(path.with_extension("lock"))?;
-    let mut retries = 50;
+    let mut app = Client::new();
     loop {
-        match fs2::FileExt::try_lock_exclusive(&lock) {
-            Ok(()) => break,
-            Err(e) if e.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
-                let connect = async {
-                    let data = std::fs::read(path)?;
-                    let (port, key) = serde_json::from_slice::<(u16, String)>(&data)?;
-                    let socket = TcpStream::connect(("127.0.0.1", port)).await?;
-                    Ok::<_, std::io::Error>((socket, key))
-                };
-                if let Ok((mut socket, key)) = connect.await {
-                    socket.write_all(key.as_bytes()).await?;
-                    let (mut read, mut write) = socket.into_split();
-                    let mut stdin = tokio::io::stdin();
-                    let mut stdout = tokio::io::stdout();
-                    tokio::select! {
-                        result=tokio::io::copy(&mut stdin,&mut write)=>{result?;},
-                        result=tokio::io::copy(&mut read,&mut stdout)=>{result?;},
+        let mut retries = 50;
+        let followed = loop {
+            match fs2::FileExt::try_lock_exclusive(&lock) {
+                Ok(()) => break None,
+                Err(e) if e.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+                    let connect = async {
+                        let data = std::fs::read(path)?;
+                        let (port, key) = serde_json::from_slice::<(u16, String)>(&data)?;
+                        let socket = TcpStream::connect(("127.0.0.1", port)).await?;
+                        Ok::<_, std::io::Error>((socket, key))
+                    };
+                    if let Ok((socket, key)) = connect.await {
+                        break Some(follow(socket, &key, &mut app).await?);
                     }
-                    return Ok(());
+                    retries -= 1;
+                    if retries == 0 {
+                        return Err("Shared session unavailable".into());
+                    }
+                    tokio::time::sleep(Duration::from_millis(40)).await;
                 }
-                retries -= 1;
-                if retries == 0 {
-                    return Err("Shared session unavailable".into());
-                }
-                tokio::time::sleep(Duration::from_millis(40)).await;
-                continue;
+                Err(e) => return Err(e.into()),
             }
-            Err(e) => return Err(e.into()),
+        };
+        match followed {
+            Some(Followed::AppLeft) => return Ok(()),
+            Some(Followed::LeaderLeft) => continue,
+            None => break,
         }
     }
+    let mut session = Session::new(command, config);
+    session.hello = app.hello.take();
+    session.ready = app.ready;
+    lead(path, lock, app.lines, Arc::new(Mutex::new(session))).await
+}
+
+/// Serve the session for this bridge's App and every follower that joins,
+/// until the last of them is gone.
+async fn lead(
+    path: &Path,
+    lock: std::fs::File,
+    lines: Lines<BufReader<tokio::io::Stdin>>,
+    session: Shared,
+) -> Result<()> {
+    use tokio::net::TcpListener;
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let key = uuid::Uuid::new_v4().to_string();
     fsx::write_private(
@@ -285,11 +445,7 @@ async fn shared(path: &Path, session: Shared) -> Result<()> {
         &serde_json::to_vec(&(listener.local_addr()?.port(), &key))?,
     )?;
     let mut clients = tokio::task::JoinSet::new();
-    clients.spawn(serve(
-        tokio::io::stdin(),
-        tokio::io::stdout(),
-        session.clone(),
-    ));
+    clients.spawn(serve(lines, tokio::io::stdout(), session.clone()));
     while !clients.is_empty() {
         tokio::select! {
             _=clients.join_next()=>{},
@@ -303,7 +459,7 @@ async fn shared(path: &Path, session: Shared) -> Result<()> {
                     timeout(Duration::from_secs(2),socket.read_exact(&mut buf)).await??;
                     if buf!=key.as_bytes(){return Err("Invalid session key".into())}
                     let (read,write)=socket.into_split();
-                    serve(read,write,session).await
+                    serve(BufReader::new(read).lines(),write,session).await
                 });
             }
         }
@@ -321,18 +477,18 @@ async fn start(args: &[String]) -> Result<()> {
     let (command, config): (String, Config) = serde_json::from_slice(&std::fs::read(path)?)?;
     config.validate(&command)?;
     let share = config.settings.share && project != "isolated";
-    let session = Arc::new(Mutex::new(Session {
-        command,
-        config,
-        upstream: None,
-        init: None,
-        initialized: false,
-    }));
     if share {
         let key = format!("{:x}", Sha256::digest(project));
-        shared(&path.with_extension(format!("{key}.session")), session).await
+        shared(
+            &path.with_extension(format!("{key}.session")),
+            command,
+            config,
+        )
+        .await
     } else {
-        serve(tokio::io::stdin(), tokio::io::stdout(), session).await
+        let session = Arc::new(Mutex::new(Session::new(command, config)));
+        let lines = BufReader::new(tokio::io::stdin()).lines();
+        serve(lines, tokio::io::stdout(), session).await
     }
 }
 

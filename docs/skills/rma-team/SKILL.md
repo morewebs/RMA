@@ -26,7 +26,7 @@ When RMA spawns a session, `RMA_CHAT_ID` and `RMA_DATA_DIR` are already set in y
    `rma-cli team interrupt <id>` (pauses turn, keeps worker alive)
    `rma-cli team resume <id>` (resumes a stopped worker)
    `rma-cli team stop --agent <id>` / `rma-cli team stop-all`
-   `rma-cli team clean <id> [--force]` (stops an idle worker and removes its worktree directory; keeps branch. Clean refuses while the worktree holds work the worker never committed, because that work is not on the branch; `--force` deletes it)
+   `rma-cli team clean <id> [--force]` (stops an idle worker and removes its worktree directory; keeps branch. Clean refuses while the worktree holds work no branch keeps (uncommitted changes, or commits on a detached HEAD) or git cannot read it; `--force` deletes it)
 
 ## Worker workflow
 

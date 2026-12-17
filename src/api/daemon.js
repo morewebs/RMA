@@ -39,6 +39,15 @@ const INSTALL_TIMEOUT_MS = 601000
 // call's budget, still bounded.
 const UPLOAD_TIMEOUT_MS = 60000
 
+// A stop waits for the chat's last words to land: the daemon bounds that
+// by its drain (10 s) plus the driver's shutdown (5 s), and a lead's stop
+// then waits for its branch the same way, as does a team stop for the
+// members under its roots. The normal budget cut that short, so a stop that
+// succeeded read as one that did not answer. Above the daemon's worst case
+// and above the 30 s a request to another device is given, so whichever
+// daemon is slow answers for itself before this gives up.
+const STOP_TIMEOUT_MS = 35000
+
 /// What a 413 means when the message carried pictures. This daemon takes
 /// 72 MiB on the message routes, far over ten 5 MB pictures, so the refusal
 /// is the 4 MiB a request may carry to another device (`/devices/{id}`, or a
@@ -671,7 +680,7 @@ export class DaemonApi {
   }
 
   stop(id) {
-    return this.call('POST', `/sessions/${seg(id)}/stop`, { request_id: newRequestId() })
+    return this.call('POST', `/sessions/${seg(id)}/stop`, { request_id: newRequestId() }, { timeoutMs: STOP_TIMEOUT_MS })
   }
 
   // Agent teams. What the user lets teams do (this computer's: the daemon
@@ -685,9 +694,17 @@ export class DaemonApi {
     return this.call('POST', '/agents/settings', patch)
   }
 
-  // Stop everyone under a chat that is still running (the lead stays up).
-  stopTeam(id) {
-    return this.call('POST', `/sessions/${id}/team/stop`, {})
+  // Stop a chat's team in one request: everything under the chat that runs,
+  // and the chat itself with `includeSelf`. The daemon answers `{stopped}`
+  // and, from the version that stops roots first, `{members}` with each
+  // one's outcome; stop-tree.js reads both.
+  stopTree(id, { includeSelf = false } = {}) {
+    return this.call(
+      'POST',
+      `/sessions/${seg(id)}/team/stop`,
+      { include_self: Boolean(includeSelf), request_id: newRequestId() },
+      { timeoutMs: STOP_TIMEOUT_MS },
+    )
   }
 
   // Git status + diff for a worker under a lead chat.
