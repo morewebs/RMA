@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use openremote_core::{
-    EventPayload, Harness, MessageRole, Origin, ParentLink, Session, SessionId, SessionStatus,
-    TurnOutcome, now_ms, title_from,
+    EventPayload, Harness, MessageRole, Origin, ParentLink, QueuedMessage, Session, SessionId,
+    SessionStatus, TurnOutcome, now_ms, title_from,
 };
 use openremote_harness::{DriverEvent, ModelDescriptor};
 use serde::{Deserialize, Serialize};
@@ -261,6 +261,80 @@ struct Pending {
     text: String,
     /// May wake an idle lead. A failure may not: it is for the user to see.
     queueable: bool,
+    /// A note the worker sent mid-way, not the report of a turn's end.
+    note: bool,
+}
+
+impl Pending {
+    /// Whether this report, newer and still unread, takes the place of an
+    /// earlier one from `from`. A final report stands for everything its
+    /// worker sent before it; a note stands only for an earlier note, so a
+    /// final report is never lost to a note sent after it.
+    fn replaces(&self, from: &SessionId, note: bool) -> bool {
+        self.from == *from && (!self.note || note)
+    }
+
+    fn replaces_pending(&self, older: &Pending) -> bool {
+        self.replaces(&older.from, older.note)
+    }
+
+    fn replaces_queued(&self, older: &QueuedMessage) -> bool {
+        older
+            .origin
+            .as_ref()
+            .is_some_and(|o| o.report && self.replaces(&o.chat, o.note))
+    }
+}
+
+/// Whether a queued message is a worker's report that can share one turn
+/// of the lead's with the reports queued beside it.
+pub(super) fn joins_a_batch(message: &QueuedMessage) -> bool {
+    message.images.is_empty() && message.origin.as_ref().is_some_and(|o| o.report)
+}
+
+/// Reports queued one after another, sent to the lead as one message: one
+/// turn reads them all. Each keeps its own line saying whose it is, cut to
+/// its share of what a wait would hand over.
+pub(super) fn one_turn_of(reports: Vec<QueuedMessage>) -> QueuedMessage {
+    let count = reports.len();
+    let mut workers: Vec<(SessionId, String)> = Vec::new();
+    for origin in reports.iter().filter_map(|m| m.origin.as_ref()) {
+        if !workers.iter().any(|(id, _)| *id == origin.chat) {
+            workers.push((origin.chat, origin.title.clone()));
+        }
+    }
+    let per_report = (WAIT_EXCERPTS / count.max(1)).min(REPORT_EXCERPT);
+    let (head, title) = match workers.as_slice() {
+        [(_, title)] => (
+            format!("{count} reports from your worker \"{title}\":"),
+            title.clone(),
+        ),
+        _ => (
+            format!("Reports from {} workers:", workers.len()),
+            format!("{} workers", workers.len()),
+        ),
+    };
+    let body = reports
+        .iter()
+        .map(|m| excerpt(&m.text, per_report))
+        .collect::<Vec<_>>()
+        .join("\n\n---\n\n");
+    let first = reports.first();
+    QueuedMessage {
+        id: first.map_or_else(|| uuid::Uuid::new_v4().to_string(), |m| m.id.clone()),
+        text: format!("{head}\n\n{body}"),
+        at: first.map_or_else(now_ms, |m| m.at),
+        origin: Some(Origin {
+            kind: "agent".into(),
+            chat: workers.first().map_or_else(SessionId::new, |(id, _)| *id),
+            title,
+            report: true,
+            note: reports
+                .iter()
+                .all(|m| m.origin.as_ref().is_some_and(|o| o.note)),
+        }),
+        images: Vec::new(),
+    }
 }
 
 #[derive(Default)]
@@ -976,6 +1050,7 @@ impl Supervisor {
             chat: *caller,
             title: name_of(&lead),
             report: false,
+            note: false,
         };
         if let Err(e) = self.prompt_from(&worker.id, &words, &origin).await {
             // A worker with no brief is no worker.
@@ -1161,7 +1236,7 @@ impl Supervisor {
             let got = self.take_mailbox_for(caller, &team);
             if !got.is_empty() {
                 for pending in got {
-                    collected.retain(|p| p.from != pending.from);
+                    collected.retain(|p| !pending.replaces_pending(p));
                     collected.push(pending);
                 }
                 if !wait_all {
@@ -1195,7 +1270,7 @@ impl Supervisor {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
                 for pending in self.take_mailbox_for(caller, &team) {
-                    collected.retain(|p| p.from != pending.from);
+                    collected.retain(|p| !pending.replaces_pending(p));
                     collected.push(pending);
                 }
                 let note = collected
@@ -1289,6 +1364,7 @@ impl Supervisor {
                 title: name_of(&worker),
                 text: format!("{head}\n\n{text}"),
                 queueable: true,
+                note: true,
             },
         )
         .await;
@@ -1327,6 +1403,7 @@ impl Supervisor {
             chat: *caller,
             title: name_of(&sender),
             report: false,
+            note: false,
         };
         let busy = matches!(
             target.status,
@@ -1891,6 +1968,7 @@ impl Supervisor {
                 title: name_of(&worker),
                 text: excerpt(&format!("{head}\n\n{full_body}"), REPORT_EXCERPT),
                 queueable: true,
+                note: false,
             },
         )
         .await;
@@ -1915,16 +1993,16 @@ impl Supervisor {
     }
 
     /// Hand a report to a lead: to the wait it has running, else queued
-    /// behind its turn (an idle lead starts on it at once), coalescing burst
-    /// completions from multiple parallel workers into a single turn.
+    /// behind its turn (an idle lead starts on it at once). Reports from
+    /// workers that finish together are queued together, so one turn of
+    /// the lead's reads them all.
     async fn deliver(&self, lead: &SessionId, pending: Pending) {
         let should_flush = {
             let mut book = lock_recovering(&self.team.book);
             let waiting = book.waiting.get(lead).copied().unwrap_or(0) > 0;
             if waiting || !pending.queueable {
                 let list = book.mailbox.entry(*lead).or_default();
-                // The newer report replaces the older one it was not read for.
-                list.retain(|p| p.from != pending.from);
+                list.retain(|p| !pending.replaces_pending(p));
                 list.push(pending);
                 if let Some(notify) = book.notifiers.get(lead) {
                     notify.notify_waiters();
@@ -1932,7 +2010,7 @@ impl Supervisor {
                 return;
             }
             let buf = book.coalesce_queue.entry(*lead).or_default();
-            buf.retain(|p| p.from != pending.from);
+            buf.retain(|p| !pending.replaces_pending(p));
             buf.push(pending);
             book.coalesce_active.insert(*lead)
         };
@@ -1951,7 +2029,7 @@ impl Supervisor {
         if other_active {
             tokio::time::sleep(COALESCE_WINDOW).await;
         }
-        let (drained, waiting_now) = {
+        let drained = {
             let mut book = lock_recovering(&self.team.book);
             book.coalesce_active.remove(lead);
             let drained = book.coalesce_queue.remove(lead).unwrap_or_default();
@@ -1959,67 +2037,72 @@ impl Supervisor {
             if waiting_now && !drained.is_empty() {
                 let list = book.mailbox.entry(*lead).or_default();
                 for item in drained {
-                    list.retain(|p| p.from != item.from);
+                    list.retain(|p| !item.replaces_pending(p));
                     list.push(item);
                 }
                 if let Some(notify) = book.notifiers.get(lead) {
                     notify.notify_waiters();
                 }
-                (Vec::new(), true)
+                Vec::new()
             } else {
-                (drained, false)
+                drained
             }
         };
-        if waiting_now || drained.is_empty() {
-            return;
-        }
-        if drained.len() == 1 {
-            let one = drained.into_iter().next().expect("one");
-            self.queue_report(lead, one).await;
-        } else {
-            let count = drained.len();
-            let last_from = drained.last().expect("last").from;
-            let combined_text = format!(
-                "Reports from {count} workers:\n\n{}",
-                wait_excerpts(&drained)
-                    .collect::<Vec<_>>()
-                    .join("\n\n---\n\n")
-            );
-            self.queue_report(
-                lead,
-                Pending {
-                    from: last_from,
-                    title: format!("{count} workers"),
-                    text: combined_text,
-                    queueable: true,
-                },
-            )
-            .await;
-        }
+        self.queue_reports(lead, drained).await;
     }
 
-    /// Queue a report behind the lead's turn. A lead that is not running
-    /// keeps it in its queue, held, as a stop holds anything already
-    /// queued: the user sends it on by releasing the queue.
-    async fn queue_report(&self, lead: &SessionId, pending: Pending) {
-        if self.session(lead).is_err() {
+    /// Queue reports behind the lead's turn, one item per report, and send
+    /// them on together. A lead that is not running keeps them in its
+    /// queue, held, as a stop holds anything already queued: the user
+    /// sends them on by releasing the queue.
+    async fn queue_reports(&self, lead: &SessionId, reports: Vec<Pending>) {
+        if reports.is_empty() || self.session(lead).is_err() {
             return;
         }
-        let origin = Origin {
-            kind: "agent".into(),
-            chat: pending.from,
-            title: pending.title,
-            report: true,
-        };
-        if let Err(e) = self.queue_add_from(lead, &pending.text, origin).await {
+        if let Err(e) = self.queue_reports_now(lead, reports).await {
             eprintln!("team: a report for chat {lead} was not delivered: {e}");
             return;
+        }
+        if let Err(e) = self.drain_queue(lead).await {
+            eprintln!("team: chat {lead} did not start on its reports: {e}");
         }
         let running =
             self.session(lead).is_ok_and(|s| s.status.is_alive()) && self.entry(lead).await.is_ok();
         if !running {
             let _ = self.hold_queue(lead);
         }
+    }
+
+    async fn queue_reports_now(
+        &self,
+        lead: &SessionId,
+        reports: Vec<Pending>,
+    ) -> Result<(), SupervisorError> {
+        self.ensure_here(lead)?;
+        let order = self.order_of(lead).await;
+        let _guard = match &order {
+            Some(o) => Some(o.lock().await),
+            None => None,
+        };
+        let session = self.session(lead)?;
+        let mut queue = session.queue;
+        for pending in reports {
+            queue.retain(|m| !pending.replaces_queued(m));
+            queue.push(QueuedMessage {
+                id: uuid::Uuid::new_v4().to_string(),
+                text: pending.text,
+                at: now_ms(),
+                origin: Some(Origin {
+                    kind: "agent".into(),
+                    chat: pending.from,
+                    title: pending.title,
+                    report: true,
+                    note: pending.note,
+                }),
+                images: Vec::new(),
+            });
+        }
+        self.emit_queue(lead, queue, session.queue_paused)
     }
 
     /// A chat is deleted: what the team's books kept about it goes with it.
@@ -2100,6 +2183,7 @@ impl Supervisor {
                     title: origin.title,
                     text: m.text,
                     queueable: true,
+                    note: origin.note,
                 })
             })
             .collect()
@@ -2129,9 +2213,7 @@ impl Supervisor {
                 .or_default()
                 .extend(failures);
         }
-        for pending in queueable {
-            self.queue_report(lead, pending).await;
-        }
+        self.queue_reports(lead, queueable).await;
     }
 
     /// What a wait answers: the reports it holds (cut short), then where
@@ -3225,6 +3307,7 @@ Do the thing."
                     title: "w".into(),
                     text: "r".into(),
                     queueable: false,
+                    note: false,
                 }],
             );
             book.notifiers.insert(gone, Arc::new(Notify::new()));
@@ -3289,6 +3372,153 @@ Do the thing."
         // A folder outside the worktrees is its own top.
         let shared = Path::new("elsewhere").join("repo");
         assert_eq!(worktree_top(data, &shared), shared);
+    }
+
+    fn a_supervisor() -> Arc<Supervisor> {
+        let dir = std::env::temp_dir().join(format!("or-team-{}", uuid::Uuid::new_v4()));
+        let store = Arc::new(StdMutex::new(
+            openremote_core::store::Store::open(dir).expect("store opens"),
+        ));
+        Supervisor::new(store, crate::registry::HarnessRegistry::none())
+    }
+
+    /// A chat with no App process behind it: its queue keeps, held, what
+    /// it is given.
+    fn a_chat(
+        supervisor: &Supervisor,
+        title: &str,
+        status: &str,
+        lead: Option<SessionId>,
+    ) -> SessionId {
+        let id = SessionId::new();
+        let mut session = json!({
+            "id": id,
+            "harness": "claude",
+            "status": status,
+            "title": title,
+            "created_at": 1,
+            "updated_at": 1,
+        });
+        if let Some(lead) = lead {
+            session["parent"] = json!({"chat": lead, "depth": 1, "brief": "work", "spawned_at": 1});
+        }
+        supervisor
+            .import_session(
+                serde_json::from_value(session).expect("a session"),
+                Vec::new(),
+            )
+            .expect("imported");
+        id
+    }
+
+    fn report(from: SessionId, title: &str, body: &str) -> Pending {
+        Pending {
+            from,
+            title: title.into(),
+            text: format!("Report from your worker \"{title}\": finished its turn.\n\n{body}"),
+            queueable: true,
+            note: false,
+        }
+    }
+
+    fn queued(supervisor: &Supervisor, lead: &SessionId) -> Vec<String> {
+        supervisor
+            .session(lead)
+            .expect("the lead")
+            .queue
+            .into_iter()
+            .map(|m| m.text)
+            .collect()
+    }
+
+    #[test]
+    fn a_final_report_replaces_what_its_worker_sent_before_and_a_note_only_a_note() {
+        let worker = SessionId::new();
+        let done = report(worker, "W", "done");
+        let note = Pending {
+            note: true,
+            ..report(worker, "W", "half way")
+        };
+        assert!(done.replaces_pending(&note));
+        assert!(done.replaces_pending(&report(worker, "W", "an earlier turn")));
+        assert!(note.replaces_pending(&note.clone()));
+        assert!(!note.replaces_pending(&done));
+        assert!(!done.replaces_pending(&report(SessionId::new(), "O", "done")));
+    }
+
+    #[test]
+    fn reports_queued_together_open_one_turn_that_names_each() {
+        let item = |from: SessionId, title: &str, body: &str| QueuedMessage {
+            id: uuid::Uuid::new_v4().to_string(),
+            text: report(from, title, body).text,
+            at: 1,
+            origin: Some(Origin {
+                kind: "agent".into(),
+                chat: from,
+                title: title.into(),
+                report: true,
+                note: false,
+            }),
+            images: Vec::new(),
+        };
+        let (alpha, beta) = (SessionId::new(), SessionId::new());
+        let both = one_turn_of(vec![
+            item(alpha, "Alpha", "the first finding"),
+            item(beta, "Beta", "the second finding"),
+        ]);
+        assert!(
+            both.text.starts_with("Reports from 2 workers:"),
+            "{}",
+            both.text
+        );
+        assert!(both.text.contains("the first finding"), "{}", both.text);
+        assert!(both.text.contains("the second finding"), "{}", both.text);
+        let origin = both.origin.expect("an origin");
+        assert_eq!(origin.title, "2 workers");
+        assert!(origin.report && !origin.note);
+        let twice = one_turn_of(vec![
+            item(alpha, "Alpha", "first"),
+            item(alpha, "Alpha", "second"),
+        ]);
+        assert!(
+            twice
+                .text
+                .starts_with("2 reports from your worker \"Alpha\":"),
+            "{}",
+            twice.text
+        );
+        assert_eq!(twice.origin.expect("an origin").chat, alpha);
+    }
+
+    #[tokio::test]
+    async fn reports_that_arrive_together_stay_apart_per_worker() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "idle", None);
+        let alpha = a_chat(&supervisor, "Alpha", "idle", Some(lead));
+        let beta = a_chat(&supervisor, "Beta", "idle", Some(lead));
+        // A worker still at it keeps the burst window open, so Beta's
+        // report lands while Alpha's waits in it.
+        a_chat(&supervisor, "Gamma", "working", Some(lead));
+        tokio::join!(
+            supervisor.deliver(&lead, report(alpha, "Alpha", "alpha's findings")),
+            supervisor.deliver(&lead, report(beta, "Beta", "beta's findings")),
+        );
+        // Beta reports again before the lead has read anything.
+        supervisor
+            .deliver(&lead, report(beta, "Beta", "beta's second findings"))
+            .await;
+        let now = queued(&supervisor, &lead);
+        assert!(
+            now.iter().any(|t| t.contains("alpha's findings")),
+            "{now:?}"
+        );
+        // A wait on Alpha alone finds Alpha's report.
+        let answer = supervisor
+            .team_wait(&lead, Some(1), Some(&alpha.to_string()), None, true)
+            .await
+            .expect("a wait");
+        assert!(!answer.contains("nothing to wait for"), "{answer}");
+        assert!(answer.contains("alpha's findings"), "{answer}");
     }
 
     #[test]

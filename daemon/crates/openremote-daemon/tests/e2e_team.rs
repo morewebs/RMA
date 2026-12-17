@@ -1539,3 +1539,135 @@ async fn a_slow_worker_start_holds_up_only_its_own_team() {
     assert!(!err_b, "{text_b}");
     assert!(!err_a, "{text_a}");
 }
+
+/// Whether a queued item is `worker`'s final report.
+fn final_report_from(item: &Value, worker: &str) -> bool {
+    item["origin"]["chat"] == worker
+        && item["text"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("Report from your worker")
+}
+
+#[tokio::test]
+async fn a_note_never_replaces_a_final_report_waiting_in_the_queue() {
+    let daemon = start_daemon(&[]).await;
+    // The lead's turn stays open on a pending approval, so what its worker
+    // sends waits in its queue.
+    let ws = workspace(Some("approve"));
+    let lead = chat(&daemon, "claude", &ws).await;
+    let sent = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/prompts"),
+        Some(json!({"request_id": "t-note-go", "text": "go"})),
+    )
+    .await;
+    assert_eq!(sent.status, 200, "raw: {}", sent.raw);
+    until_status(&daemon, &lead, &["waiting"]).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "plain").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "say hello", "title": "Noted worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_session(&daemon, &lead, |s| {
+        s["queue"]
+            .as_array()
+            .is_some_and(|q| q.iter().any(|m| final_report_from(m, &worker)))
+    })
+    .await;
+
+    // The worker's next turn opens with a note: the lead hears both.
+    let (err, sent) = tool(
+        &daemon,
+        &worker,
+        "agents_report",
+        json!({"text": "progress note"}),
+    )
+    .await;
+    assert!(!err, "{sent}");
+    let after = session(&daemon, &lead).await;
+    let queue = after["queue"].as_array().cloned().unwrap_or_default();
+    assert!(
+        queue.iter().any(|m| final_report_from(m, &worker)),
+        "{after}"
+    );
+    assert!(
+        queue.iter().any(|m| m["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("progress note")),
+        "{after}"
+    );
+}
+
+#[tokio::test]
+async fn reports_queued_behind_a_long_turn_reach_the_lead_in_one_turn() {
+    let daemon = start_daemon(&[]).await;
+    // The lead's own turn runs until the test lets it go.
+    let ws = workspace(Some("hold"));
+    let lead = chat(&daemon, "claude", &ws).await;
+    let sent = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/prompts"),
+        Some(json!({"request_id": "t-batch-go", "text": "go"})),
+    )
+    .await;
+    assert_eq!(sent.status, 200, "raw: {}", sent.raw);
+    until_status(&daemon, &lead, &["working"]).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "plain").unwrap();
+
+    // Three workers finish one after another, well apart.
+    let titles: Vec<String> = (1..=3).map(|n| format!("Queued worker {n}")).collect();
+    for title in &titles {
+        let (err, text) = tool(
+            &daemon,
+            &lead,
+            "agents_act",
+            json!({"action": "spawn", "harness": "claude", "brief": "say hello", "title": title}),
+        )
+        .await;
+        assert!(!err, "{text}");
+        let worker = spawned(&text);
+        until_session(&daemon, &lead, |s| {
+            s["queue"]
+                .as_array()
+                .is_some_and(|q| q.iter().any(|m| final_report_from(m, &worker)))
+        })
+        .await;
+    }
+
+    // The lead's turn ends, and it reads the three reports in one turn.
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    let events = until_count(
+        &daemon,
+        &format!("/sessions/{lead}/events"),
+        "turn.completed",
+        2,
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let after = session(&daemon, &lead).await;
+    assert_eq!(after["status"], "idle", "{after}");
+    assert!(after["queue"].is_null(), "{after}");
+    assert_eq!(after["next_turn"], 2, "{after}");
+    let heard = user_messages(&events);
+    let batch = heard.last().expect("the reports").clone();
+    let words = batch["text"].as_str().unwrap_or_default();
+    for title in &titles {
+        assert_eq!(
+            words
+                .matches(&format!("Report from your worker \"{title}\""))
+                .count(),
+            1,
+            "{words}"
+        );
+    }
+    assert_eq!(batch["origin"]["report"], true, "{batch}");
+}

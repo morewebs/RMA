@@ -109,12 +109,18 @@ async fn spawn_many(daemon: &TestDaemon, lead: &str, titles: &[String]) -> Vec<(
     .await
 }
 
+/// The line a worker's final report opens with. A wait's answer also names
+/// every worker in its team list, so a bare title proves nothing.
+fn report_line(title: &str) -> String {
+    format!("Report from your worker \"{title}\"")
+}
+
 /// Wait for every report, in as many waits as it takes, and return what
 /// they said. A wait answers within 40 seconds, so a burst can span several.
 async fn collect_reports(daemon: &TestDaemon, lead: &str, titles: &[String]) -> String {
     let mut heard = String::new();
     let deadline = std::time::Instant::now() + Duration::from_secs(90);
-    while titles.iter().any(|t| !heard.contains(t.as_str())) {
+    while titles.iter().any(|t| !heard.contains(&report_line(t))) {
         assert!(
             std::time::Instant::now() < deadline,
             "not every report arrived; heard:\n{heard}"
@@ -168,7 +174,22 @@ async fn a_wide_team_hears_every_report_once_when_all_finish_together() {
     }
     // Every worker finishes in the same instant.
     std::fs::write(ws.path().join("fixture-release"), "").unwrap();
-    collect_reports(&daemon, &lead, &titles).await;
+    let heard = collect_reports(&daemon, &lead, &titles).await;
+
+    // The waits handed over eight reports, one from each worker.
+    let counted: usize = heard
+        .lines()
+        .filter_map(|line| line.strip_suffix(" report(s):"))
+        .map(|n| n.parse::<usize>().expect("a count"))
+        .sum();
+    assert_eq!(counted, 8, "{heard}");
+    for title in &titles {
+        assert_eq!(
+            heard.matches(&report_line(title)).count(),
+            1,
+            "{title} was not heard exactly once:\n{heard}"
+        );
+    }
 
     // Nothing is left over to arrive a second time.
     tokio::time::sleep(Duration::from_millis(1500)).await;

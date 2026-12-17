@@ -4077,9 +4077,7 @@ impl Supervisor {
     }
 
     /// Queue a message another agent sent: it waits behind the running
-    /// turn like any other, and the chat shows whose it is. A worker's
-    /// report replaces its own earlier one that is still waiting - the
-    /// lead wants where the worker stands now, once.
+    /// turn like any other, and the chat shows whose it is.
     pub async fn queue_add_from(
         &self,
         id: &SessionId,
@@ -4113,13 +4111,6 @@ impl Supervisor {
             let kept = self.keep_images(id, &images)?;
             let session = self.session(id)?;
             let mut queue = session.queue;
-            if let Some(report) = origin.as_ref().filter(|o| o.report) {
-                queue.retain(|m| {
-                    !m.origin
-                        .as_ref()
-                        .is_some_and(|o| o.report && o.chat == report.chat)
-                });
-            }
             queue.push(QueuedMessage {
                 id: Uuid::new_v4().to_string(),
                 text: text.to_string(),
@@ -4408,7 +4399,13 @@ impl Supervisor {
             return Ok(());
         }
         let mut queue = session.queue;
-        let next = queue.remove(0);
+        // Workers' reports queued one after another are read in one turn.
+        let reports = queue.iter().take_while(|m| team::joins_a_batch(m)).count();
+        let next = if reports > 1 {
+            team::one_turn_of(queue.drain(..reports).collect())
+        } else {
+            queue.remove(0)
+        };
         // Built before the queue changes: a picture that can't be read
         // leaves the message where it was.
         let pictures = self.harness_images(&entry, &next.images).await?;
