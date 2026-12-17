@@ -155,6 +155,30 @@ test('a device without the route gets per-member stops, roots first, and one gon
   assert.equal(out.stopped, 4)
 })
 
+test('a worker still starting that answers "not running" can still boot, so it is not called down', async () => {
+  // A daemon without the team stop route has no process to stop for a worker
+  // between its session record and its boot, and answers its 404. The worker
+  // then boots and runs its brief, so archive and delete must leave it in
+  // the list, and the outcome must name it.
+  const noRoute = fakeClient({
+    tree: () => Promise.reject(fail(404)),
+    stop: (id) => (id === 'W2' ? Promise.reject(gone(id)) : Promise.resolve({ id })),
+  })
+  const out = await stopTree(noRoute, { chatId: 'L', sessions: team, includeSelf: true })
+  const w2 = out.members.find((m) => m.id === 'W2')
+  assert.equal(w2.outcome, 'failed')
+  assert.match(w2.reason, /still starting/)
+  assert.equal(isDown(w2), false)
+  // The same after an older daemon's team stop whose count leaves it out,
+  // while a working member that answers "not running" is still down.
+  const legacy = fakeClient({ tree: { stopped: 2 }, stop: (id) => Promise.reject(gone(id)) })
+  const after = await stopTree(legacy, { chatId: 'L', sessions: team })
+  const by = Object.fromEntries(after.members.map((m) => [m.id, m]))
+  assert.equal(by.W1.outcome, 'not_running')
+  assert.equal(by.W2.outcome, 'failed')
+  assert.match(by.W2.reason, /still starting/)
+})
+
 test('a stop that did not answer is not followed by a second round, and every member says it did not answer', async () => {
   const client = fakeClient({
     tree: () => Promise.reject(Object.assign(new Error('The daemon did not answer in time'), { status: 0, code: 'timeout' })),

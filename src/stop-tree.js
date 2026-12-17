@@ -33,7 +33,7 @@
 
 import { sessionGone } from './api/daemon.js'
 import { errorCopy } from './error-copy.js'
-import { isActive } from './status-words.js'
+import { canonical, isActive } from './status-words.js'
 import { descendantsOf, isAlive, nameOf } from './team.js'
 
 export const STOPPED = 'stopped'
@@ -113,12 +113,27 @@ function settled(session, result) {
   return member(session, FAILED, errorCopy(err))
 }
 
-/** Stop these members level by level; every member answers, and none aborts the rest. */
-export async function stopEach(client, levels) {
+// A daemon without the team stop route has no process to stop for a worker
+// between its session record and its boot, so it answers "not running" for
+// one that can still boot and run its brief.
+const STILL_STARTING = 'It was still starting, so it could not be stopped yet.'
+
+/**
+ * Stop these members level by level; every member answers, and none aborts
+ * the rest. With `vouched`, a team stop has already taken every member down,
+ * so one that answers "not running" was stopped by it.
+ */
+export async function stopEach(client, levels, { vouched = false } = {}) {
   const members = []
   for (const level of levels) {
     const results = await Promise.allSettled(level.map((session) => client.stop(session.id)))
-    level.forEach((session, i) => members.push(settled(session, results[i])))
+    level.forEach((session, i) => {
+      const row = settled(session, results[i])
+      if (row.outcome !== NOT_RUNNING) members.push(row)
+      else if (vouched) members.push({ ...row, outcome: STOPPED })
+      else if (canonical(session.status) === 'starting') members.push(member(session, FAILED, STILL_STARTING))
+      else members.push(row)
+    })
   }
   return members
 }
@@ -168,8 +183,6 @@ export async function stopTree(client, { chatId, sessions = [], includeSelf = fa
   const members = await stopEach(client, own)
   const count = Number(answer?.stopped)
   const covered = Number.isFinite(count) && count >= below.flat().length
-  for (const row of await stopEach(client, below)) {
-    members.push(covered && row.outcome === NOT_RUNNING ? { ...row, outcome: STOPPED } : row)
-  }
+  members.push(...(await stopEach(client, below, { vouched: covered })))
   return result(members, true)
 }
