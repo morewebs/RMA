@@ -40,9 +40,6 @@ const NOTE_GAP: Duration = Duration::from_secs(15);
 /// MCP call out at 60 seconds).
 const WAIT_DEFAULT: u64 = 30;
 const WAIT_MAX: u64 = 40;
-/// How long a wait holds on for the report of a worker that has settled.
-/// With the longest wait it still answers inside those 60 seconds.
-const REPORT_PATIENCE: Duration = Duration::from_secs(10);
 /// How long a harness's model list is trusted.
 const MODELS_FRESH: Duration = Duration::from_secs(600);
 const MODELS_PATIENCE: Duration = Duration::from_secs(8);
@@ -1188,33 +1185,22 @@ impl Supervisor {
             }
         }
         let timeout = Duration::from_secs(timeout_s.unwrap_or(WAIT_DEFAULT).clamp(1, WAIT_MAX));
+        // A targeted worker is still at it, or its turn has ended and its
+        // report is being put together (it reads the worker's worktree
+        // first, which on a big repository takes a while).
         let active = |tree: &Tree| {
-            team.iter().any(|id| {
-                tree.get(id).is_some_and(|s| {
-                    matches!(
-                        s.status,
-                        SessionStatus::Working | SessionStatus::Starting | SessionStatus::Waiting
-                    )
+            self.any_report_due(&team)
+                || team.iter().any(|id| {
+                    tree.get(id).is_some_and(|s| {
+                        matches!(
+                            s.status,
+                            SessionStatus::Working
+                                | SessionStatus::Starting
+                                | SessionStatus::Waiting
+                        )
+                    })
                 })
-            })
         };
-        // What already waits: reports queued behind this very turn, and
-        // failures nobody queued.
-        let mut collected = self.take_queued_reports(caller, &team).await;
-        collected.extend(self.take_mailbox_for(caller, &team));
-        if !collected.is_empty() && (!wait_all || !active(&tree)) {
-            return Ok(self.wait_answer(caller, collected, None));
-        }
-        if !active(&tree) {
-            return Ok(self.wait_answer(
-                caller,
-                collected,
-                Some(
-                    "None of the targeted workers has a turn running, so there is nothing to wait for."
-                        .into(),
-                ),
-            ));
-        }
         // A wait the lead's agent makes runs inside its turn, and ends with
         // it. One from outside a turn (a script, or `rma-cli team` in a
         // terminal) has no turn to end: it waits for the report itself. The
@@ -1227,24 +1213,36 @@ impl Supervisor {
                 SessionStatus::Working | SessionStatus::Waiting | SessionStatus::Starting
             );
         let turn = self.current_turn(caller);
-        let guard = WaitGuard::new(self, *caller);
+        // From here on a report for this lead comes to this wait, and what
+        // the wait takes goes back to the lead if no answer carries it.
+        let mut guard = WaitGuard::new(self, *caller);
+        // What already waits: reports queued behind this very turn, and
+        // failures nobody queued.
+        guard.hold(self.take_queued_reports(caller, &team).await);
+        guard.hold(self.take_mailbox_for(caller, &team));
+        if !guard.held.is_empty() && (!wait_all || !active(&tree)) {
+            return Ok(self.wait_answer(caller, guard.hand_over(), None));
+        }
+        if !active(&tree) {
+            return Ok(self.wait_answer(
+                caller,
+                guard.hand_over(),
+                Some(
+                    "None of the targeted workers has a turn running, so there is nothing to wait for."
+                        .into(),
+                ),
+            ));
+        }
         let deadline = Instant::now() + timeout;
+        let notify = Arc::clone(&guard.notify);
         loop {
-            let notified = guard.notify.notified();
+            let notified = notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let got = self.take_mailbox_for(caller, &team);
-            if !got.is_empty() {
-                for pending in got {
-                    collected.retain(|p| !pending.replaces_pending(p));
-                    collected.push(pending);
-                }
-                if !wait_all {
-                    return Ok(self.wait_answer(caller, collected, None));
-                }
-            }
-            // The lead's own turn ended meanwhile (the user interrupted it):
-            // this answer would go nowhere, so nothing is taken for it.
+            // The lead's own turn ended meanwhile (the user interrupted or
+            // stopped it): an answer would go nowhere, so nothing more is
+            // taken for it. What this wait took goes back to the queue,
+            // held as an interrupt holds what is queued.
             let still_in_turn = self
                 .session(caller)
                 .map(|s| {
@@ -1256,39 +1254,45 @@ impl Supervisor {
                 .unwrap_or(false)
                 && self.current_turn(caller) == turn;
             if in_a_turn && !still_in_turn {
-                return Ok("Your turn ended while you were waiting; any report that arrives reaches you as a message.".into());
+                self.queue_reports_held(caller, guard.hand_over()).await;
+                return Ok("Your turn ended while you were waiting; your workers' reports reach you as messages.".into());
+            }
+            // Reports handed to this wait, and any that reached the queue
+            // instead (put back by a wait that ended as this one began).
+            guard.hold(self.take_mailbox_for(caller, &team));
+            guard.hold(self.take_queued_reports(caller, &team).await);
+            if !wait_all && !guard.held.is_empty() {
+                return Ok(self.wait_answer(caller, guard.hand_over(), None));
             }
             // Everyone targeted ended without a report for this wait (the
             // user stopped them): a report may still be a moment behind the
             // status that made it.
             if !active(&Tree::new(self.sessions())) {
                 tokio::time::sleep(Duration::from_millis(400)).await;
-                // A report that is being put together reads the worker's
-                // worktree first, which can take longer than that.
-                let patience = Instant::now() + REPORT_PATIENCE;
-                while self.any_report_due(&team) && Instant::now() < patience {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-                for pending in self.take_mailbox_for(caller, &team) {
-                    collected.retain(|p| !pending.replaces_pending(p));
-                    collected.push(pending);
-                }
-                let note = collected
+                guard.hold(self.take_mailbox_for(caller, &team));
+                guard.hold(self.take_queued_reports(caller, &team).await);
+                let note = guard
+                    .held
                     .is_empty()
                     .then(|| "None of your targeted workers has a turn running any more.".into());
-                return Ok(self.wait_answer(caller, collected, note));
+                return Ok(self.wait_answer(caller, guard.hand_over(), note));
             }
             let now = Instant::now();
             if now >= deadline {
-                let note = if collected.is_empty() {
+                let note = if guard.held.is_empty() {
+                    let due = if self.any_report_due(&team) {
+                        "; a report is still being put together"
+                    } else {
+                        ""
+                    };
                     Some(if outside_turn {
                         format!(
-                            "Nothing new in {} seconds. Wait again to keep waiting.",
+                            "Nothing new in {} seconds{due}. Wait again to keep waiting.",
                             timeout.as_secs()
                         )
                     } else {
                         format!(
-                            "Nothing new in {} seconds. Wait again to keep waiting, or carry on: reports arrive when your turn ends.",
+                            "Nothing new in {} seconds{due}. Wait again to keep waiting, or carry on: reports arrive when your turn ends.",
                             timeout.as_secs()
                         )
                     })
@@ -1298,7 +1302,7 @@ impl Supervisor {
                         timeout.as_secs()
                     ))
                 };
-                return Ok(self.wait_answer(caller, collected, note));
+                return Ok(self.wait_answer(caller, guard.hand_over(), note));
             }
             let slice = (deadline - now).min(Duration::from_secs(1));
             tokio::select! {
@@ -2056,10 +2060,20 @@ impl Supervisor {
     /// queue, held, as a stop holds anything already queued: the user
     /// sends them on by releasing the queue.
     async fn queue_reports(&self, lead: &SessionId, reports: Vec<Pending>) {
+        self.queue_reports_as(lead, reports, false).await;
+    }
+
+    /// Queue reports and hold the queue: for reports the lead's turn had
+    /// already taken when the user interrupted it.
+    async fn queue_reports_held(&self, lead: &SessionId, reports: Vec<Pending>) {
+        self.queue_reports_as(lead, reports, true).await;
+    }
+
+    async fn queue_reports_as(&self, lead: &SessionId, reports: Vec<Pending>, hold: bool) {
         if reports.is_empty() || self.session(lead).is_err() {
             return;
         }
-        if let Err(e) = self.queue_reports_now(lead, reports).await {
+        if let Err(e) = self.queue_reports_now(lead, reports, hold).await {
             eprintln!("team: a report for chat {lead} was not delivered: {e}");
             return;
         }
@@ -2077,6 +2091,7 @@ impl Supervisor {
         &self,
         lead: &SessionId,
         reports: Vec<Pending>,
+        hold: bool,
     ) -> Result<(), SupervisorError> {
         self.ensure_here(lead)?;
         let order = self.order_of(lead).await;
@@ -2102,7 +2117,7 @@ impl Supervisor {
                 images: Vec::new(),
             });
         }
-        self.emit_queue(lead, queue, session.queue_paused)
+        self.emit_queue(lead, queue, session.queue_paused || hold)
     }
 
     /// A chat is deleted: what the team's books kept about it goes with it.
@@ -2505,11 +2520,15 @@ pub struct Offer {
 }
 
 /// A wait in flight: counted while it runs, and anything it was handed but
-/// never read goes back to the lead's queue when it ends.
+/// never answered with goes back to the lead's queue when it ends - also
+/// when its caller goes away and the wait is dropped midway.
 struct WaitGuard {
     supervisor: Arc<Supervisor>,
     lead: SessionId,
     notify: Arc<Notify>,
+    /// Reports the wait has taken from the queue or the mailbox and not
+    /// yet handed over in an answer.
+    held: Vec<Pending>,
 }
 
 impl WaitGuard {
@@ -2527,18 +2546,45 @@ impl WaitGuard {
             supervisor: Arc::clone(supervisor),
             lead,
             notify,
+            held: Vec::new(),
         }
+    }
+
+    fn hold(&mut self, reports: Vec<Pending>) {
+        for pending in reports {
+            self.held.retain(|p| !pending.replaces_pending(p));
+            self.held.push(pending);
+        }
+    }
+
+    /// The reports for an answer: once handed over they are the answer's.
+    fn hand_over(&mut self) -> Vec<Pending> {
+        std::mem::take(&mut self.held)
     }
 }
 
 impl Drop for WaitGuard {
     fn drop(&mut self) {
+        let held = self.hand_over();
         {
             let mut book = lock_recovering(&self.supervisor.team.book);
             if let Some(count) = book.waiting.get_mut(&self.lead) {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
                     book.waiting.remove(&self.lead);
+                }
+            }
+            if !held.is_empty() {
+                // Back in the mailbox, older than what reached it since: a
+                // newer report there still replaces one this wait held.
+                let list = book.mailbox.entry(self.lead).or_default();
+                let newer = std::mem::replace(list, held);
+                for pending in newer {
+                    list.retain(|p| !pending.replaces_pending(p));
+                    list.push(pending);
+                }
+                if let Some(notify) = book.notifiers.get(&self.lead) {
+                    notify.notify_waiters();
                 }
             }
         }
@@ -3429,6 +3475,146 @@ Do the thing."
             .into_iter()
             .map(|m| m.text)
             .collect()
+    }
+
+    fn set_status(supervisor: &Supervisor, id: &SessionId, status: SessionStatus) {
+        supervisor
+            .emit_all(
+                id,
+                vec![EventPayload::SessionStatusChanged {
+                    status,
+                    reason: None,
+                }],
+            )
+            .expect("a status");
+    }
+
+    async fn until_queued(supervisor: &Supervisor, lead: &SessionId, wanted: &str) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let now = queued(supervisor, lead);
+            if now.iter().any(|t| t.contains(wanted)) {
+                return now;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{wanted:?} never reached the queue: {now:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// A wait on its own task, returned once it is under way.
+    async fn a_wait(
+        supervisor: &Arc<Supervisor>,
+        lead: SessionId,
+        timeout_s: u64,
+        outside_turn: bool,
+    ) -> tokio::task::JoinHandle<Result<String, String>> {
+        let running = Arc::clone(supervisor);
+        let wait = tokio::spawn(async move {
+            running
+                .team_wait(&lead, Some(timeout_s), None, None, outside_turn)
+                .await
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !lock_recovering(&supervisor.team.book)
+            .waiting
+            .contains_key(&lead)
+        {
+            assert!(Instant::now() < deadline, "the wait never began");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        wait
+    }
+
+    #[tokio::test]
+    async fn a_wait_given_up_midway_gives_back_the_reports_it_took() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "working", None);
+        let alpha = a_chat(&supervisor, "Alpha", "idle", Some(lead));
+        a_chat(&supervisor, "Beta", "working", Some(lead));
+        supervisor
+            .queue_reports(&lead, vec![report(alpha, "Alpha", "alpha's findings")])
+            .await;
+        // Waiting for both, the wait holds Alpha's report while Beta works
+        // on, and then the App gives up on the call.
+        let gave_up = tokio::time::timeout(
+            Duration::from_millis(300),
+            supervisor.team_wait(&lead, Some(25), None, Some("all"), false),
+        )
+        .await;
+        assert!(gave_up.is_err(), "{gave_up:?}");
+        until_queued(&supervisor, &lead, "alpha's findings").await;
+    }
+
+    #[tokio::test]
+    async fn a_wait_whose_turn_has_ended_leaves_a_late_report_for_the_queue() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "working", None);
+        let beta = a_chat(&supervisor, "Beta", "working", Some(lead));
+        let wait = a_wait(&supervisor, lead, 25, false).await;
+        // The user interrupts the lead, and in that moment its worker
+        // finishes: the call the report would go to is already abandoned.
+        set_status(&supervisor, &lead, SessionStatus::Idle);
+        supervisor
+            .deliver(&lead, report(beta, "Beta", "beta's findings"))
+            .await;
+        let answer = wait.await.expect("the wait ran").expect("an answer");
+        assert!(answer.starts_with("Your turn ended"), "{answer}");
+        until_queued(&supervisor, &lead, "beta's findings").await;
+    }
+
+    #[tokio::test]
+    async fn a_wait_holds_on_for_a_report_still_being_put_together() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "idle", None);
+        let worker = a_chat(&supervisor, "Worker", "idle", Some(lead));
+        // The worker's turn has ended, and its report reads its worktree
+        // before it goes.
+        supervisor.report_due(&worker);
+        let answer = supervisor
+            .team_wait(&lead, Some(2), None, None, true)
+            .await
+            .expect("an answer");
+        assert!(!answer.contains("nothing to wait for"), "{answer}");
+        assert!(answer.contains("still being put together"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn a_wait_holds_on_past_a_slow_report_until_it_lands() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "idle", None);
+        let worker = a_chat(&supervisor, "Worker", "working", Some(lead));
+        let wait = a_wait(&supervisor, lead, 20, true).await;
+        supervisor.report_due(&worker);
+        set_status(&supervisor, &worker, SessionStatus::Idle);
+        // Reading a big worktree on a busy machine takes longer than the
+        // ten seconds a wait used to give a report.
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        supervisor
+            .deliver(&lead, report(worker, "Worker", "the slow conclusion"))
+            .await;
+        supervisor.report_made(&worker);
+        let answer = wait.await.expect("the wait ran").expect("an answer");
+        assert!(answer.contains("the slow conclusion"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn a_wait_finds_a_report_queued_after_it_began() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "idle", None);
+        let worker = a_chat(&supervisor, "Worker", "working", Some(lead));
+        let wait = a_wait(&supervisor, lead, 5, true).await;
+        // A report that went to the queue, not to this wait: what an
+        // earlier wait put back as this one began.
+        supervisor
+            .queue_reports(&lead, vec![report(worker, "Worker", "queued meanwhile")])
+            .await;
+        set_status(&supervisor, &worker, SessionStatus::Idle);
+        let answer = wait.await.expect("the wait ran").expect("an answer");
+        assert!(answer.contains("queued meanwhile"), "{answer}");
     }
 
     #[test]

@@ -1671,3 +1671,84 @@ async fn reports_queued_behind_a_long_turn_reach_the_lead_in_one_turn() {
     }
     assert_eq!(batch["origin"]["report"], true, "{batch}");
 }
+
+#[tokio::test]
+async fn a_wait_cut_short_by_an_interrupt_gives_back_the_reports_it_took() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(Some("approve"));
+    let lead = chat(&daemon, "claude", &ws).await;
+    let sent = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/prompts"),
+        Some(json!({"request_id": "t-cut-go", "text": "go"})),
+    )
+    .await;
+    assert_eq!(sent.status, 200, "raw: {}", sent.raw);
+    until_status(&daemon, &lead, &["waiting"]).await;
+    // One worker has finished and its report waits in the lead's queue;
+    // the other is still at it.
+    std::fs::write(ws.path().join("fixture-scenario"), "plain").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "say hello", "title": "Quick worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let quick = spawned(&text);
+    until_session(&daemon, &lead, |s| {
+        s["queue"]
+            .as_array()
+            .is_some_and(|q| q.iter().any(|m| final_report_from(m, &quick)))
+    })
+    .await;
+    std::fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "hold on", "title": "Held worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let held = spawned(&text);
+    until_status(&daemon, &held, &["working"]).await;
+
+    // The lead waits for both, and the user interrupts it meanwhile.
+    let interrupt = async {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let cut = call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{lead}/interrupt"),
+            Some(json!({"request_id": "t-cut-interrupt"})),
+        )
+        .await;
+        assert_eq!(cut.status, 200, "raw: {}", cut.raw);
+    };
+    let ((err, answer), ()) = tokio::join!(
+        tool(
+            &daemon,
+            &lead,
+            "agents_query",
+            json!({"action": "wait", "wait_mode": "all", "timeout_s": 25})
+        ),
+        interrupt
+    );
+    assert!(!err, "{answer}");
+    assert!(answer.starts_with("Your turn ended"), "{answer}");
+
+    // The report the wait had taken is back in the queue, held as an
+    // interrupt holds what is queued.
+    let after = until_session(&daemon, &lead, |s| {
+        s["queue"]
+            .as_array()
+            .is_some_and(|q| q.iter().any(|m| final_report_from(m, &quick)))
+    })
+    .await;
+    assert_eq!(after["queue_paused"], true, "{after}");
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    until_status(&daemon, &held, &["idle"]).await;
+}
