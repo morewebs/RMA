@@ -915,3 +915,15 @@ test('a receipt that cannot be read either is not asked again', async () => {
   await assert.rejects(api.createSession({ harness: 'claude' }), (err) => err.code === 'timeout' && Boolean(err.requestId))
   assert.equal(seen.filter((path) => path.startsWith('/receipts/')).length, 1, 'a daemon that is not answering is asked once')
 })
+
+test('a receipt is asked for on a short budget, so a wedged daemon does not double the wait', async () => {
+  const api = Object.create(DaemonApi.prototype)
+  const calls = []
+  api.call = (...args) => {
+    calls.push(args)
+    return Promise.resolve({ request_id: 'r1', status: 'unknown' })
+  }
+  await api.receipt('r/1')
+  assert.equal(calls[0][1], '/receipts/r%2F1')
+  assert.ok(calls[0][3].timeoutMs <= 3000)
+})

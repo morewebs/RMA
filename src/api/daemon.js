@@ -84,6 +84,10 @@ export function outcomeUnknown(err) {
 // cross, so one ask is not enough; a few seconds in all is.
 const RECEIPT_TRIES = 3
 const RECEIPT_DELAY_MS = 1000
+// A receipt is one read from memory. A daemon that cannot answer it quickly
+// is the wedged daemon the mutation already timed out on, and the person has
+// waited once: a full call budget per ask would double that wait.
+const RECEIPT_TIMEOUT_MS = 3000
 
 /// A chat create's answer: the session itself, or, when the daemon answered
 /// a repeated request id from its receipt, the session that receipt keeps.
@@ -488,7 +492,7 @@ export class DaemonApi {
   // `{ status: 'unknown' }` when the daemon has no record of the id.
   async receipt(requestId) {
     try {
-      return await this.call('GET', `/receipts/${seg(requestId)}`)
+      return await this.call('GET', `/receipts/${seg(requestId)}`, null, { timeoutMs: RECEIPT_TIMEOUT_MS })
     } catch (err) {
       if (err?.body?.request_id === requestId && typeof err.body.status === 'string') return err.body
       throw err
