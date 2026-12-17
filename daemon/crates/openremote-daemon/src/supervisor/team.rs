@@ -1325,34 +1325,18 @@ impl Supervisor {
             .map(str::trim)
             .filter(|m| !m.is_empty())
         {
-            let local_id = self.this_machine.to_string();
             let is_local = machine.eq_ignore_ascii_case("local")
                 || machine.eq_ignore_ascii_case("this")
-                || machine == local_id
-                || self.machines().into_iter().any(|m| {
-                    m.machine.this_machine
-                        && (m.machine.name.eq_ignore_ascii_case(machine)
-                            || m.machine.id.to_string() == machine)
+                || machine == self.this_machine.to_string()
+                || self.with_store(|s| {
+                    s.machines().iter().any(|m| {
+                        m.this_machine
+                            && (m.name.eq_ignore_ascii_case(machine) || m.id.to_string() == machine)
+                    })
                 });
             if !is_local {
-                let available: Vec<String> = self
-                    .machines()
-                    .into_iter()
-                    .map(|m| {
-                        format!(
-                            "{} ({})",
-                            m.machine.name,
-                            if m.machine.this_machine {
-                                "local"
-                            } else {
-                                "remote"
-                            }
-                        )
-                    })
-                    .collect();
                 return Err(format!(
-                    "Target machine \"{machine}\" is not available for direct team spawn here (available: {}). Omit machine or pass \"local\".",
-                    available.join(", ")
+                    "Workers start on this machine only, for now, so \"{machine}\" cannot take one. Leave machine out, or pass \"local\"."
                 ));
             }
         }
@@ -2376,39 +2360,48 @@ impl Supervisor {
             .collect())
     }
 
-    /// List machines visible to this daemon for team context.
+    /// `agents_query machines`: the machines this daemon knows. Workers
+    /// start on this machine only, for now: another machine is listed as
+    /// one that cannot take them, and this one with the Apps the user lets
+    /// workers use.
     pub fn team_machines(&self, caller: &SessionId) -> Result<String, String> {
         self.live_caller(caller)?;
-        let machines = self.machines();
+        let settings = self.team_settings();
+        // The machines' own records: a console view of each would copy
+        // every chat in the store.
+        let machines: Vec<openremote_core::Machine> =
+            self.with_store(|s| s.machines().into_iter().cloned().collect());
         if machines.is_empty() {
             return Ok("No machines registered.".into());
         }
-        let lines: Vec<String> = machines
+        let apps: Vec<String> = self
+            .worker_harnesses(&settings)
             .into_iter()
+            .map(|h| h.id)
+            .collect();
+        let lines: Vec<String> = machines
+            .iter()
             .map(|m| {
-                let kind = if m.machine.this_machine {
-                    "local"
+                let status = format!("{:?}", m.status).to_ascii_lowercase();
+                if m.this_machine {
+                    format!(
+                        "- {} ({}, local, {status}): Apps for workers [{}]",
+                        m.name,
+                        m.id,
+                        apps.join(", ")
+                    )
                 } else {
-                    "remote"
-                };
-                let status = format!("{:?}", m.machine.status).to_ascii_lowercase();
-                let ready: Vec<String> = m
-                    .harnesses
-                    .into_iter()
-                    .filter(|h| h.available && h.enabled && h.signed_in != Some(false))
-                    .map(|h| h.id)
-                    .collect();
-                format!(
-                    "- {} ({}, {}, {}): harnesses [{}]",
-                    m.machine.name,
-                    m.machine.id,
-                    kind,
-                    status,
-                    ready.join(", ")
-                )
+                    format!(
+                        "- {} ({}, remote, {status}): cannot take workers from here yet",
+                        m.name, m.id
+                    )
+                }
             })
             .collect();
-        Ok(format!("Machines:\n{}", lines.join("\n")))
+        Ok(format!(
+            "Machines (workers start on this one only, for now):\n{}",
+            lines.join("\n")
+        ))
     }
 
     /// HTTP helper for the console UI to read a worker's diff.

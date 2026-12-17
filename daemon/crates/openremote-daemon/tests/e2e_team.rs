@@ -3244,3 +3244,57 @@ async fn a_read_only_lead_cannot_start_or_message_workers() {
     let (err, text) = tool(&daemon, &lead, "agents_query", json!({"action": "list"})).await;
     assert!(!err && text.contains("\"Worker\""), "{text}");
 }
+
+/// Workers start on this machine only, for now: the machines answer says
+/// so of every other machine, and lists here only the Apps the user lets
+/// workers use. The spawn schema says the same of its machine argument.
+#[tokio::test]
+async fn the_machines_answer_offers_only_what_a_worker_can_start_on() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    let added = call(
+        &daemon,
+        "POST",
+        "/machines",
+        Some(json!({"request_id": "t-team-machine", "name": "Build Box", "platform": "macos"})),
+    )
+    .await;
+    assert_eq!(added.status, 201, "raw: {}", added.raw);
+    set_team(&daemon, json!({"harnesses": ["claude"]})).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_query",
+        json!({"action": "machines"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let here = text
+        .lines()
+        .find(|l| l.contains(", local,"))
+        .unwrap_or_else(|| panic!("no local line in {text}"));
+    assert!(here.contains("claude") && !here.contains("codex"), "{text}");
+    let remote = text
+        .lines()
+        .find(|l| l.contains("build-box"))
+        .unwrap_or_else(|| panic!("no remote line in {text}"));
+    assert!(remote.contains("cannot take workers"), "{text}");
+    let tools = call(
+        &daemon,
+        "GET",
+        &format!("/sessions/{lead}/agents/tools"),
+        None,
+    )
+    .await;
+    let act = tools.body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "agents_act")
+        .expect("agents_act listed");
+    let machine = act["inputSchema"]["properties"]["machine"]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(machine.contains("local"), "{act}");
+}

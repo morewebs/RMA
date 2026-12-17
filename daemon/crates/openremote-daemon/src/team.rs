@@ -100,7 +100,7 @@ pub const TOOLS: &[Tool] = &[
                     "branch": {"type": "string"},
                     "base_branch": {"type": "string"},
                     "start_id": {"type": "string", "description": "Retry key: the same key returns the same worker."},
-                    "machine": {"type": "string"},
+                    "machine": {"type": "string", "description": MACHINE},
                 }),
                 &["harness", "brief"],
             )
@@ -184,6 +184,9 @@ pub const TOOLS: &[Tool] = &[
     },
 ];
 
+/// Where a worker starts: workers start on this machine only, for now.
+const MACHINE: &str = "Only \"local\" for now.";
+
 /// How a message reaches a worker: behind its turn, into its turn, or
 /// behind its turn with what its held queue keeps sent on too.
 const MESSAGE_MODES: &[&str] = &["queue", "steer", "release"];
@@ -259,7 +262,7 @@ pub const COMPACT_TOOLS: &[Tool] = &[
                     "branch": {"type": "string"},
                     "base_branch": {"type": "string"},
                     "start_id": {"type": "string"},
-                    "machine": {"type": "string"},
+                    "machine": {"type": "string", "description": MACHINE},
                     "agent": {"type": "string"},
                     "text": {"type": "string"},
                     "mode": {"type": "string", "enum": MESSAGE_MODES},
