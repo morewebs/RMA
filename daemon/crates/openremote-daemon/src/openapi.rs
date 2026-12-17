@@ -78,7 +78,11 @@ fn merge_objects(parts: Vec<Value>) -> Value {
 }
 
 fn schemas() -> Value {
-    merge_objects(vec![core_schemas(), extension_schemas()])
+    merge_objects(vec![
+        core_schemas(),
+        extension_schemas(),
+        crate::features::openapi_schemas(),
+    ])
 }
 
 fn core_schemas() -> Value {
@@ -561,6 +565,7 @@ fn paths() -> Value {
         extension_paths(),
         automation_and_bot_paths(),
         bot_parity_paths(),
+        crate::features::openapi_paths(),
     ])
 }
 
@@ -1711,6 +1716,7 @@ mod tests {
             "/pairing/phones",
             "/pairing/phones/{id}/revoke",
             "/openapi.json",
+            "/features",
         ];
         for path in required_paths {
             assert!(paths.contains_key(path), "missing OpenAPI path {path}");

@@ -125,6 +125,8 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(crate::push::router(app.push.clone()))
         .merge(crate::github::router(app.github.clone()))
         .merge(crate::skills::router(app.skills.clone()))
+        // Every feature module's routes and `GET /features` (features/mod.rs).
+        .merge(app.features.router(&app))
         .merge(crate::openapi::router())
         .layer(middleware::from_fn_with_state(Arc::clone(&app), auth));
     Router::new()
@@ -163,6 +165,8 @@ pub fn peer_router(app: Arc<App>) -> Router {
         .merge(crate::push::router(app.push.clone()))
         .merge(crate::github::router(app.github.clone()))
         .merge(crate::skills::router(app.skills.clone()))
+        // Feature routes: refused to peers unless `PEER_ROUTES` has a row.
+        .merge(app.features.router(&app))
         .route_layer(middleware::from_fn_with_state(app, peer_gate))
 }
 
