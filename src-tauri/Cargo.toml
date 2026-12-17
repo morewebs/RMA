@@ -6,6 +6,8 @@ edition = "2021"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+# build.rs reads the shell's feature manifests (features/<id>.json).
+serde_json = "1"
 
 [dependencies]
 # ~2.12: the built-in browser's tabs are child webviews, which Tauri ships

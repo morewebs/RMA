@@ -71,6 +71,13 @@ pub fn run() {
             crate::mobile_browser::browser_share_sheet,
             crate::mobile_browser::browser_download,
             crate::mobile_browser::browser_haptic,
+            // ---- feature commands ----
+            // Shell feature blocks (docs/shell-features.md): each mobile or
+            // all-platform feature appends its commands here, one per line, as
+            // crate::features::<module>::<command>, for every command its
+            // manifest (src-tauri/features/<id>.json) lists. Nothing else goes
+            // in this block; scripts/check-tab-acl.mjs holds it to the manifests.
+            // ---- end feature commands ----
         ]);
     // The iPhone: the daemon and the sign-in, nothing else of the shell's.
     #[cfg(target_os = "ios")]

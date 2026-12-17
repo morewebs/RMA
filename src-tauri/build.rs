@@ -2,6 +2,9 @@
 // command against the capabilities, which name the console's webview
 // ("main") only. Without one, any page at an app-local address could call
 // them - and the built-in browser's tabs are webviews in the same window.
+//
+// This list is the shell's own commands. A feature's commands are listed in
+// its manifest, `features/<id>.json`, and added below (docs/shell-features.md).
 const COMMANDS: &[&str] = &[
     "daemon_info",
     "daemon_restart",
@@ -61,10 +64,35 @@ const COMMANDS: &[&str] = &[
     "update_open_page",
 ];
 
+// Every field is read by the crate's tests; the build itself needs the
+// commands alone.
+#[allow(dead_code)]
+#[path = "build_features.rs"]
+mod build_features;
+
+/// The shell's commands followed by every feature manifest's, in file order.
+/// A bad manifest stops the build with the file and the reason.
+fn commands() -> &'static [&'static str] {
+    // Cargo watches the whole folder: a manifest added or edited
+    // regenerates the permissions.
+    println!("cargo:rerun-if-changed=features");
+    let manifests = build_features::read(std::path::Path::new("features"), COMMANDS)
+        .unwrap_or_else(|err| panic!("shell feature manifest: {err}"));
+    let mut all: Vec<&'static str> = COMMANDS.to_vec();
+    for manifest in manifests {
+        for command in manifest.commands {
+            // The app manifest takes a static list; a build script ends
+            // when this returns, so leaking the names costs nothing.
+            all.push(Box::leak(command.into_boxed_str()));
+        }
+    }
+    Box::leak(all.into_boxed_slice())
+}
+
 fn main() {
     tauri_build::try_build(
         tauri_build::Attributes::new()
-            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+            .app_manifest(tauri_build::AppManifest::new().commands(commands())),
     )
     .expect("failed to run the Tauri build script")
 }

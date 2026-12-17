@@ -1,0 +1,4 @@
+{
+  "commands": ["sample_ping", "sample_echo"],
+  "platform": "desktop"
+}

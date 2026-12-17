@@ -13,6 +13,9 @@ mod browser;
 mod chat_windows;
 #[cfg(desktop)]
 mod desktop;
+// Shell feature blocks: each feature's commands in their own module, which
+// gates itself to its platform (features/mod.rs).
+mod features;
 // Where the window opens and what it remembers. Desktop only: a phone has no
 // free-floating window.
 #[cfg(desktop)]
@@ -98,6 +101,13 @@ struct DaemonState {
 fn daemon_info(state: State<'_, DaemonState>) -> DaemonInfo {
     state.info.lock().expect("daemon state lock").clone()
 }
+
+// The rules for the feature manifests build.rs reads, under test.
+#[cfg(test)]
+#[path = "../build_features.rs"]
+mod build_features;
+#[cfg(test)]
+mod build_features_tests;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

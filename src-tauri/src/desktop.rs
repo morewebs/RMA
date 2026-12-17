@@ -305,7 +305,14 @@ pub fn run() {
             browser::browser_share,
             crate::updates::update_check,
             crate::updates::update_install,
-            crate::updates::update_open_page
+            crate::updates::update_open_page,
+            // ---- feature commands ----
+            // Shell feature blocks (docs/shell-features.md): each desktop or
+            // all-platform feature appends its commands here, one per line, as
+            // crate::features::<module>::<command>, for every command its
+            // manifest (src-tauri/features/<id>.json) lists. Nothing else goes
+            // in this block; scripts/check-tab-acl.mjs holds it to the manifests.
+            // ---- end feature commands ----
         ])
         .setup(|app| {
             // Before the first paint: fit the window to the screen it is on
