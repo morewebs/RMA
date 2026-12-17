@@ -8,6 +8,8 @@
 // what makes the cadence and the one-beat-at-a-time rule testable with the
 // runner's mocked timers (see beat.test.js) rather than with sleeps.
 
+import { nextRetryDelay } from '../api/daemon.js'
+
 // The lists that decide whether a beat heard from the daemon at all. One of
 // them answering is enough to keep the banner off: a daemon whose machines
 // route throws while its sessions answer is a busy daemon, not a gone one,
@@ -71,6 +73,12 @@ export function nextConnection(connection, { answered, misses }, threshold = MIS
 /// `kick` is the waiting screen's retry: it runs a beat now, but it takes
 /// the pending timer's place instead of adding a second loop, and it does
 /// nothing while a beat is in flight.
+///
+/// `catchUp(ms)` is a stream that just opened: what changed while it was
+/// down was never announced, so a beat runs now (after the one in flight, if
+/// there is one), and the loop takes the slower cadence only once a beat has
+/// answered. Slowing down on the open alone kept a daemon that came back
+/// behind its banner for a whole slow interval.
 export function createBeatLoop({
   run,
   onBeat,
@@ -85,6 +93,8 @@ export function createBeatLoop({
   let inFlight = false
   let pendingKick = false
   let currentIntervalMs = intervalMs
+  // The cadence a catch-up asked for, taken when a beat next answers.
+  let intervalOnAnswer = null
   let misses = 0
 
   const state = () => ({
@@ -114,6 +124,10 @@ export function createBeatLoop({
     const health = classifyBeat(results)
     const verdict = nextConnection(currentConnection(), { answered: health.answered, misses }, threshold)
     misses = verdict.misses
+    if (health.answered && intervalOnAnswer != null) {
+      currentIntervalMs = intervalOnAnswer
+      intervalOnAnswer = null
+    }
     onBeat?.({ ...health, misses, connection: verdict.state })
     if (pendingKick) {
       pendingKick = false
@@ -131,12 +145,27 @@ export function createBeatLoop({
     }, currentIntervalMs)
   }
 
+  function notify() {
+    if (stopped) return
+    if (inFlight) {
+      pendingKick = true
+      return
+    }
+    if (timer != null) {
+      clearTimer(timer)
+      timer = null
+    }
+    beat()
+  }
+
   return {
     start() {
       schedule()
     },
     setIntervalMs(nextMs) {
       if (stopped || typeof nextMs !== 'number' || nextMs <= 0) return
+      // A cadence set outright replaces one a catch-up was waiting to take.
+      intervalOnAnswer = null
       if (nextMs === currentIntervalMs) return
       currentIntervalMs = nextMs
       if (timer != null) {
@@ -153,17 +182,11 @@ export function createBeatLoop({
       }
       beat()
     },
-    notify() {
+    notify,
+    catchUp(nextMs) {
       if (stopped) return
-      if (inFlight) {
-        pendingKick = true
-        return
-      }
-      if (timer != null) {
-        clearTimer(timer)
-        timer = null
-      }
-      beat()
+      intervalOnAnswer = typeof nextMs === 'number' && nextMs > 0 ? nextMs : null
+      notify()
     },
     stop() {
       stopped = true
@@ -172,5 +195,61 @@ export function createBeatLoop({
       timer = null
     },
     state,
+  }
+}
+
+/// The daemon's workspace revision stream (`GET /stream`), wired to a beat
+/// loop: each revision asks for a beat, an open catches up at once, and the
+/// loop polls slowly while the stream is live and at the normal pace while it
+/// is down. A close re-dials on the same ladder a chat stream uses; an older
+/// daemon without the route (404 or 405) is left at the normal pace without
+/// retry spam. Returns the function that detaches it.
+export function attachWorkspaceStream(
+  loop,
+  api,
+  {
+    setTimer = (fn, ms) => setTimeout(fn, ms),
+    clearTimer = (id) => clearTimeout(id),
+  } = {},
+) {
+  let stopStream = null
+  let retryTimer = null
+  let retryDelay = 0
+  let disposed = false
+  const open = () => {
+    if (disposed || typeof api?.workspaceStream !== 'function') return
+    stopStream = api.workspaceStream({
+      onOpen: () => {
+        if (disposed) return
+        retryDelay = 0
+        // An open is a moment to catch up, not a reason to poll less: the
+        // stream swallows its handshake revision, so nothing else would
+        // announce what changed while it was down.
+        loop.catchUp(BEAT_STREAM_INTERVAL_MS)
+      },
+      onRevision: () => {
+        if (disposed) return
+        loop.notify()
+      },
+      onClose: (err) => {
+        stopStream = null
+        if (disposed) return
+        loop.setIntervalMs(BEAT_INTERVAL_MS)
+        if (err?.status === 404 || err?.status === 405) return
+        retryDelay = nextRetryDelay(retryDelay)
+        retryTimer = setTimer(() => {
+          retryTimer = null
+          open()
+        }, retryDelay)
+      },
+    })
+  }
+  open()
+  return () => {
+    disposed = true
+    if (retryTimer != null) clearTimer(retryTimer)
+    retryTimer = null
+    stopStream?.()
+    stopStream = null
   }
 }

@@ -4,6 +4,7 @@ import {
   BEAT_INTERVAL_MS,
   BEAT_STREAM_INTERVAL_MS,
   MISSES_TO_BANNER,
+  attachWorkspaceStream,
   classifyBeat,
   createBeatLoop,
   nextConnection,
@@ -278,5 +279,131 @@ test('setIntervalMs adjusts fallback cadence and notify coalesces while in fligh
   assert.equal(calls, 3)
   release()
   await flush()
+  loop.stop()
+})
+
+// A fake daemon client whose workspace stream the test opens and closes by
+// hand: each dial records its callbacks, and the newest one is the live one.
+function fakeStreams() {
+  const dials = []
+  return {
+    dials,
+    api: {
+      workspaceStream(callbacks) {
+        const dial = { ...callbacks, stopped: false }
+        dials.push(dial)
+        return () => {
+          dial.stopped = true
+        }
+      },
+    },
+  }
+}
+
+test('a workspace stream that reopens runs a beat at once, and slows the poll only after it answers', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let calls = 0
+  let daemonUp = true
+  let connection = 'connected'
+  const loop = createBeatLoop({
+    run: async () => {
+      calls += 1
+      return daemonUp ? answered() : silent()
+    },
+    currentConnection: () => connection,
+    onBeat: (beat) => {
+      if (beat.connection) connection = beat.connection
+    },
+  })
+  loop.start()
+  const { api, dials } = fakeStreams()
+  const detach = attachWorkspaceStream(loop, api)
+  assert.equal(dials.length, 1, 'the stream is dialed once')
+  dials[0].onOpen()
+  await flush()
+
+  // The daemon restarts on the same port: the stream closes, beats miss, and
+  // the banner comes on.
+  daemonUp = false
+  dials[0].onClose(new Error('connection reset'))
+  assert.equal(loop.state().intervalMs, BEAT_INTERVAL_MS, 'a closed stream polls at the normal pace')
+  for (let i = 0; i < MISSES_TO_BANNER; i += 1) {
+    t.mock.timers.tick(BEAT_INTERVAL_MS)
+    await flush()
+  }
+  assert.equal(connection, 'error')
+
+  // The daemon is back, and the stream's re-dial gets there before the next
+  // beat. The changes made while it was down were never announced (a fresh
+  // stream swallows its handshake), so the open itself has to catch up.
+  daemonUp = true
+  const before = calls
+  t.mock.timers.tick(800)
+  await flush()
+  assert.equal(dials.length >= 2, true, 'the stream re-dialed')
+  dials.at(-1).onOpen()
+  await flush()
+  assert.equal(calls, before + 1, 'the reopen runs a beat now, not 15 s from now')
+  assert.equal(connection, 'connected', 'so the banner goes as soon as the daemon answers')
+  assert.equal(loop.state().intervalMs, BEAT_STREAM_INTERVAL_MS, 'and only then does the poll slow down')
+  detach()
+  loop.stop()
+})
+
+test('a reopen whose catch-up beat hears nothing keeps the normal pace', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let daemonUp = false
+  const loop = createBeatLoop({
+    run: async () => (daemonUp ? answered() : silent()),
+    onBeat: () => {},
+  })
+  loop.start()
+  const { api, dials } = fakeStreams()
+  const detach = attachWorkspaceStream(loop, api)
+  dials[0].onOpen()
+  await flush()
+  assert.equal(
+    loop.state().intervalMs,
+    BEAT_INTERVAL_MS,
+    'a stream that opened while the daemon still does not answer is no reason to poll less',
+  )
+  daemonUp = true
+  t.mock.timers.tick(BEAT_INTERVAL_MS)
+  await flush()
+  assert.equal(loop.state().intervalMs, BEAT_STREAM_INTERVAL_MS, 'the first beat that answers slows it')
+  detach()
+  loop.stop()
+})
+
+test('an older daemon without the stream is left at the normal pace, and is not dialed again', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const loop = createBeatLoop({ run: async () => answered(), onBeat: () => {} })
+  loop.start()
+  const { api, dials } = fakeStreams()
+  const detach = attachWorkspaceStream(loop, api)
+  const missing = new Error('SSE HTTP 404')
+  missing.status = 404
+  dials[0].onClose(missing)
+  t.mock.timers.tick(60000)
+  await flush()
+  assert.equal(dials.length, 1, 'no retry spam against a route that is not there')
+  assert.equal(loop.state().intervalMs, BEAT_INTERVAL_MS)
+  detach()
+  loop.stop()
+})
+
+test('detaching stops the live stream and any re-dial that is waiting', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const loop = createBeatLoop({ run: async () => answered(), onBeat: () => {} })
+  const { api, dials } = fakeStreams()
+  const detach = attachWorkspaceStream(loop, api)
+  dials[0].onClose(new Error('gone'))
+  detach()
+  t.mock.timers.tick(60000)
+  await flush()
+  assert.equal(dials.length, 1, 'a waiting re-dial does not outlive the detach')
+  const second = attachWorkspaceStream(loop, api)
+  second()
+  assert.equal(dials.at(-1).stopped, true, 'and a live stream is closed by it')
   loop.stop()
 })

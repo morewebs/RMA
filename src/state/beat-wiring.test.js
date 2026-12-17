@@ -30,3 +30,10 @@ test('a beat carries capabilities, so a harness installed later appears', () => 
   const beat = source.slice(source.indexOf('createBeatLoop({'))
   assert.match(beat, /api\.capabilities\(\)/)
 })
+
+test('the workspace stream is wired through beat.js, where its reopen is tested', () => {
+  // A stream that reopens after a daemon restart must catch up at once; the
+  // rule is attachWorkspaceStream's, so the provider must not wire its own.
+  assert.match(source, /attachWorkspaceStream\(beat, api\)/)
+  assert.doesNotMatch(source, /api\.workspaceStream\(\{/)
+})
