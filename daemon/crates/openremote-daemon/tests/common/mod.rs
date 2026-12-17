@@ -617,13 +617,12 @@ pub fn dump(events: &[(u64, Value)]) -> String {
 /// Collect until the event kinds match the expected suffix, then return
 /// everything seen (diagnostics keep the full trace).
 ///
-/// The match steps over incidental `session.updated` events: the
-/// harness's model echo and settings fold ride as session.updated
-/// whenever the driver reports them (mid-turn, timing loose from the
-/// message stream), so an exact-suffix match races them on a loaded
-/// runner. Positional expectations (codex's tool grant) list their own
-/// session.updated and still hold - a match is always preferred over
-/// stepping over one.
+/// `session.updated` never has to sit in a particular place: the stream's
+/// own are stepped over, and the ones `wanted` lists are counted, not
+/// placed (see `suffix_with_slack`). The harness's model echo and settings
+/// fold ride as session.updated whenever the driver reports them, with
+/// timing loose from the message stream, so a position for one races the
+/// harness on a loaded runner.
 pub async fn until_kinds(daemon: &TestDaemon, path: &str, wanted: &[&str]) -> Vec<(u64, Value)> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let mut seen: Vec<(u64, Value)> = Vec::new();
@@ -652,27 +651,37 @@ pub async fn until_kinds(daemon: &TestDaemon, path: &str, wanted: &[&str]) -> Ve
     );
 }
 
-/// Whether `kinds` ends with `wanted`, stepping over any incidental
-/// `session.updated` in the matched window.
-fn suffix_with_slack(kinds: &[String], wanted: &[&str]) -> bool {
-    // Walk both ends, matching from the tail; an unmatched
-    // session.updated in `kinds` is stepped over, everything else fails.
+/// Whether `kinds` ends with `wanted`, with `session.updated` order-free.
+///
+/// Every other wanted kind must form the stream's tail, in order, and a
+/// session.updated between them is stepped over. A session.updated in
+/// `wanted` asks for that many anywhere in the stream, not for a place:
+/// the init's model echo is reported whenever the harness has booted, so
+/// a chat prompted right after it is created sees the echo inside its
+/// first turn when the prompt wins and ahead of `turn.started` when the
+/// init wins. Pinning it to either place made that race a test failure.
+/// A test that cares which update it got reads it from the returned
+/// events (codex's tool grant checks the grant on the last one).
+pub fn suffix_with_slack(kinds: &[String], wanted: &[&str]) -> bool {
+    const ORDER_FREE: &str = "session.updated";
+    // Match the placed kinds from the tail, stepping over updates.
     let mut ki = kinds.len();
-    let mut wi = wanted.len();
-    while wi > 0 {
-        if ki == 0 {
-            return false;
-        }
-        if kinds[ki - 1] == wanted[wi - 1] {
+    for want in wanted.iter().rev().filter(|w| **w != ORDER_FREE) {
+        loop {
+            if ki == 0 {
+                return false;
+            }
             ki -= 1;
-            wi -= 1;
-        } else if kinds[ki - 1] == "session.updated" {
-            ki -= 1;
-        } else {
-            return false;
+            if kinds[ki] == *want {
+                break;
+            }
+            if kinds[ki] != ORDER_FREE {
+                return false;
+            }
         }
     }
-    true
+    let updates_wanted = wanted.iter().filter(|w| **w == ORDER_FREE).count();
+    kinds.iter().filter(|k| *k == ORDER_FREE).count() >= updates_wanted
 }
 
 /// Wait until the stream holds at least `count` events of one kind - for
