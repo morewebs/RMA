@@ -1752,3 +1752,75 @@ async fn a_wait_cut_short_by_an_interrupt_gives_back_the_reports_it_took() {
     std::fs::write(ws.path().join("fixture-release"), "").unwrap();
     until_status(&daemon, &held, &["idle"]).await;
 }
+
+#[tokio::test]
+async fn steering_a_worker_on_a_per_prompt_app_sends_its_lead_one_report() {
+    let daemon = start_daemon(&[("grok", fixture_agent())]).await;
+    // The worker's turn runs until the test lets it go; the lead is idle.
+    let ws = workspace(Some("hold"));
+    let lead = chat(&daemon, "claude", &ws).await;
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "grok", "brief": "first", "title": "Steered worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_status(&daemon, &worker, &["working"]).await;
+
+    // The user steers the worker. Grok runs one process per prompt, so its
+    // turn is cut short and the steered message runs next: the worker goes
+    // on, and its lead hears from it when that turn ends.
+    let steered = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{worker}/steer"),
+        Some(json!({"request_id": "t-steer-worker", "text": "second"})),
+    )
+    .await;
+    assert_eq!(steered.status, 200, "raw: {}", steered.raw);
+    // The steered turn outlasts the moment in which reports that arrive
+    // together are merged, so a report of the cut-short turn would stand
+    // on its own.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    until_count(
+        &daemon,
+        &format!("/sessions/{worker}/events"),
+        "turn.completed",
+        2,
+    )
+    .await;
+    until_status(&daemon, &worker, &["idle"]).await;
+
+    let from_worker = |events: &[(u64, Value)]| -> Vec<String> {
+        user_messages(events)
+            .into_iter()
+            .filter(|m| m["origin"]["chat"] == worker.as_str())
+            .map(|m| m["text"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    let path = format!("/sessions/{lead}/events");
+    let mut want = 1;
+    let heard = loop {
+        let events = until_count(&daemon, &path, "message.added", want).await;
+        let heard = from_worker(&events);
+        if heard.iter().any(|t| t.contains("finished its turn")) {
+            break heard;
+        }
+        want = events
+            .iter()
+            .filter(|(_, e)| kind(e) == "message.added")
+            .count()
+            + 1;
+    };
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(
+        !heard.iter().any(|t| t.contains("was interrupted")),
+        "{heard:?}"
+    );
+    let after = until_session(&daemon, &lead, |s| s["status"] == "idle").await;
+    assert!(after["queue"].is_null(), "{after}");
+}

@@ -353,6 +353,8 @@ struct Book {
     /// together (it reads the worker's worktree first). A wait that sees
     /// the worker settle holds on for these.
     reports_due: HashMap<SessionId, u32>,
+    /// The last turn of each worker whose end its App reported.
+    closed: HashMap<SessionId, u64>,
 }
 
 /// What a harness said about its models, and when.
@@ -1820,6 +1822,19 @@ impl Supervisor {
         session.parent.as_ref()?;
         let turn = self.current_turn(id);
         let end = match event {
+            // A turn cut short to make way for a steered message: the
+            // worker goes on with it, and that turn's end is the report.
+            // One cut short by a stop is reported by the stop.
+            DriverEvent::TurnCompleted {
+                coarse: TurnOutcome::Interrupted,
+                ..
+            } if stopping
+                || lock_recovering(&self.steer_next)
+                    .get(id)
+                    .is_some_and(|steered| steered.turn == turn) =>
+            {
+                None
+            }
             DriverEvent::TurnCompleted {
                 coarse,
                 error_message,
@@ -1847,9 +1862,11 @@ impl Supervisor {
             _ => None,
         };
         // Said before the event settles the worker: a wait that sees it
-        // settled then knows its report is still on the way.
+        // settled then knows its report is still on the way, and a stop
+        // racing this end knows the turn is already reported.
         if end.is_some() {
             self.report_due(id);
+            lock_recovering(&self.team.book).closed.insert(*id, turn);
         }
         end
     }
@@ -1898,6 +1915,13 @@ impl Supervisor {
         let turn = match &end {
             End::Turn { turn, .. } | End::Died { turn, .. } | End::Stopped { turn } => *turn,
         };
+        // The App closed this turn itself just before the stop landed: its
+        // own end is the report.
+        if matches!(end, End::Stopped { .. })
+            && lock_recovering(&self.team.book).closed.get(id) == Some(&turn)
+        {
+            return;
+        }
         let (word, reason, failed) = match &end {
             End::Turn {
                 coarse: TurnOutcome::Completed,
@@ -2129,6 +2153,7 @@ impl Supervisor {
         book.mailbox.remove(id);
         book.coalesce_queue.remove(id);
         book.reports_due.remove(id);
+        book.closed.remove(id);
         if !book.waiting.contains_key(id) {
             book.notifiers.remove(id);
         }
@@ -3358,6 +3383,7 @@ Do the thing."
             );
             book.notifiers.insert(gone, Arc::new(Notify::new()));
             book.reports_due.insert(gone, 1);
+            book.closed.insert(gone, 3);
         }
         supervisor.team_forget(&gone);
         let book = lock_recovering(&supervisor.team.book);
@@ -3366,6 +3392,7 @@ Do the thing."
         assert!(book.mailbox.is_empty());
         assert!(book.notifiers.is_empty());
         assert!(book.reports_due.is_empty());
+        assert!(book.closed.is_empty());
     }
 
     #[tokio::test]
@@ -3615,6 +3642,38 @@ Do the thing."
         set_status(&supervisor, &worker, SessionStatus::Idle);
         let answer = wait.await.expect("the wait ran").expect("an answer");
         assert!(answer.contains("queued meanwhile"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn a_turn_its_app_closed_is_not_reported_again_as_stopped() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "idle", None);
+        let worker = a_chat(&supervisor, "Worker", "working", Some(lead));
+        // The App's own end of the turn is already on its way when the
+        // user's Stop lands: the stop's drain applies it, and the stop then
+        // reports the same turn.
+        let closed = DriverEvent::TurnCompleted {
+            subtype: "success".into(),
+            coarse: TurnOutcome::Completed,
+            is_error: false,
+            error_message: None,
+        };
+        let end = supervisor
+            .team_ending(&worker, &closed, true)
+            .expect("a worker's finished turn is reported");
+        supervisor.team_turn_ended(&worker, end).await;
+        supervisor.report_due(&worker);
+        supervisor
+            .team_turn_ended(&worker, End::Stopped { turn: 0 })
+            .await;
+        let now = queued(&supervisor, &lead);
+        assert_eq!(now.len(), 1, "{now:?}");
+        assert!(now[0].contains("finished its turn"), "{now:?}");
+        assert!(
+            lock_recovering(&supervisor.team.book)
+                .reports_due
+                .is_empty()
+        );
     }
 
     #[test]
