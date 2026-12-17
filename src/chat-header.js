@@ -3,7 +3,8 @@ import { displayWord } from './status-words.js'
 export const STATUS_LABEL = {
   starting: 'Starting',
   running: 'Running',
-  waiting: 'Needs your decision',
+  // The question card's own words, so one waiting chat is not called two things.
+  waiting: 'Needs your input',
   stopped: 'Stopped',
   failed: 'Failed',
 }

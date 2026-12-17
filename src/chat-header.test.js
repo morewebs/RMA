@@ -18,7 +18,7 @@ test('meta keeps the full folder and branch for hover, and lets idle stay quiet'
     { kind: 'folder', label: 'OpenRemote', title: 'C:/dev/OpenRemote' },
     { kind: 'branch', label: 'main', title: 'Branch main' },
     { kind: 'app', label: 'Codex', device: 'Studio PC' },
-    { kind: 'status', state: 'waiting', label: 'Needs your decision' },
+    { kind: 'status', state: 'waiting', label: 'Needs your input' },
   ])
   assert.equal(statusLine('idle'), null)
   assert.equal(statusLine('working').label, 'Running')
@@ -60,4 +60,9 @@ test('a failed chat reports the stop without painting the terminal log across th
   assert.deepEqual(notices({ ...chat, lastError: null }, {})[0], {
     kind: 'failure', text: 'This chat stopped unexpectedly.', details: '',
   })
+})
+
+test('a waiting chat says the same words in its header as on its question card', async () => {
+  const { questionOutcome } = await import('./chat-question.js')
+  assert.equal(statusLine('waiting').label, questionOutcome({ pending: true }).label)
 })
