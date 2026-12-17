@@ -68,7 +68,8 @@ pub enum TeamCommand {
         /// Target machine ("local" or machine name/id).
         #[arg(long)]
         machine: Option<String>,
-        /// Wait up to N seconds for the worker to finish after spawning.
+        /// Wait up to N seconds (at most 40) for the worker's report after
+        /// spawning; run `team wait` to keep waiting.
         #[arg(long)]
         wait: Option<u64>,
         /// Lead chat id (defaults to RMA_CHAT_ID / OPENREMOTE_CHAT_ID).

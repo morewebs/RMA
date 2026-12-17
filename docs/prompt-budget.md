@@ -166,9 +166,9 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 
 | Chat | Before (`cad3ff6`) | Classic staged | Compact staged (Claude Code) | Compact unstaged (Codex / OpenCode / ACP / plugin Apps) |
 |---|---|---|---|---|
-| Plain chat (never browses, no workers) | 3,725 (30 tools) | 605 | 623 | 1,413 (21 tools with `rma_tool_schema`) |
-| Chat that browses | 3,725 | 2,205 | 2,223 | 1,413 |
-| Team lead (has workers, no browser) | 3,725 | 1,100 | 623 | 1,413 |
+| Plain chat (never browses, no workers) | 3,725 (30 tools) | 666 | 623 | 1,413 (21 tools with `rma_tool_schema`) |
+| Chat that browses | 3,725 | 2,266 | 2,223 | 1,413 |
+| Team lead (has workers, no browser) | 3,725 | 1,190 | 623 | 1,413 |
 | Worker (reports up, no browser) | - | 428 | 366 | - |
 | Worker with sibling messaging | - | 603 | 623 | - |
 | Bot session (interactive) | - | - | 1,252 | - |

@@ -1357,3 +1357,185 @@ async fn a_wait_from_a_terminal_outlasts_a_turn_of_the_leads_own() {
         "{answer}"
     );
 }
+
+/// A session read again until `done` says it has what the test waits for.
+async fn until_session(daemon: &TestDaemon, id: &str, done: impl Fn(&Value) -> bool) -> Value {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        let now = session(daemon, id).await;
+        if done(&now) {
+            return now;
+        }
+        assert!(std::time::Instant::now() < deadline, "gave up on: {now}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_report_for_a_stopped_lead_waits_in_its_queue_held() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    // The user lets workers run on when their lead stops.
+    let set = call(
+        &daemon,
+        "POST",
+        "/agents/settings",
+        Some(json!({"stop_with_lead": false})),
+    )
+    .await;
+    assert_eq!(set.status, 200, "raw: {}", set.raw);
+    std::fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "hold on", "title": "Held worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_status(&daemon, &worker, &["working"]).await;
+
+    let stopped = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/stop"),
+        Some(json!({"request_id": "t-stopped-lead-stop"})),
+    )
+    .await;
+    assert_eq!(stopped.status, 200, "raw: {}", stopped.raw);
+    until_status(&daemon, &lead, &["stopped"]).await;
+    assert_eq!(session(&daemon, &worker).await["status"], "working");
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    until_status(&daemon, &worker, &["idle"]).await;
+
+    // The report waits in the stopped lead's queue, held for the user like
+    // anything queued when a chat stops.
+    let held = until_session(&daemon, &lead, |s| !s["queue"].is_null()).await;
+    let queue = held["queue"].as_array().unwrap();
+    assert_eq!(queue.len(), 1, "{held}");
+    assert_eq!(queue[0]["origin"]["chat"], worker.as_str());
+    assert_eq!(queue[0]["origin"]["report"], true);
+    assert!(
+        queue[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Report from your worker \"Held worker\""),
+        "{held}"
+    );
+    assert_eq!(held["queue_paused"], true, "{held}");
+
+    // Resuming the chat does not send it by itself.
+    let resumed = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/resume"),
+        Some(json!({"request_id": "t-stopped-lead-resume"})),
+    )
+    .await;
+    assert_eq!(resumed.status, 200, "raw: {}", resumed.raw);
+    let idle = until_status(&daemon, &lead, &["idle"]).await;
+    assert_eq!(idle["queue"].as_array().map(Vec::len), Some(1), "{idle}");
+    assert_eq!(idle["next_turn"].as_u64().unwrap_or(0), 0, "{idle}");
+
+    // Releasing the queue hands the report to the lead.
+    let released = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/queue/resume"),
+        Some(json!({"request_id": "t-stopped-lead-release"})),
+    )
+    .await;
+    assert_eq!(released.status, 200, "raw: {}", released.raw);
+    let events = until_count(
+        &daemon,
+        &format!("/sessions/{lead}/events"),
+        "message.added",
+        2,
+    )
+    .await;
+    let report = &user_messages(&events)[0];
+    assert_eq!(report["origin"]["chat"], worker.as_str());
+    assert_eq!(report["origin"]["report"], true);
+}
+
+#[tokio::test]
+async fn stopping_a_lead_with_its_workers_queues_no_reports_for_it() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "hold on", "title": "Held worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_status(&daemon, &worker, &["working"]).await;
+
+    // The user stops the lead, and with it (the default) its worker: a
+    // stopped lead's queue gets no report of a stop the user made.
+    let stopped = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/stop"),
+        Some(json!({"request_id": "t-team-stop"})),
+    )
+    .await;
+    assert_eq!(stopped.status, 200, "raw: {}", stopped.raw);
+    until_status(&daemon, &worker, &["stopped"]).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let after = session(&daemon, &lead).await;
+    assert_eq!(after["status"], "stopped", "{after}");
+    assert!(after["queue"].is_null(), "{after}");
+}
+
+#[tokio::test]
+async fn a_slow_worker_start_holds_up_only_its_own_team() {
+    let daemon = start_daemon(&[]).await;
+    let ws_a = workspace(None);
+    let ws_b = workspace(None);
+    let lead_a = chat(&daemon, "claude", &ws_a).await;
+    let lead_b = chat(&daemon, "claude", &ws_b).await;
+    // Team A's worker hangs in its start until the test lets go.
+    std::fs::write(ws_a.path().join("fixture-scenario"), "hold-start").unwrap();
+
+    let start_a = tool(
+        &daemon,
+        &lead_a,
+        "agents_act",
+        json!({"action": "spawn", "harness": "codex", "brief": "slow start", "title": "Slow worker"}),
+    );
+    let the_rest = async {
+        let held = ws_a.path().join("fixture-start-held");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !held.is_file() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "team A's start never began"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        // Another team starts a worker meanwhile, and does not wait for A's.
+        let start_b = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            tool(
+                &daemon,
+                &lead_b,
+                "agents_act",
+                json!({"action": "spawn", "harness": "claude", "brief": "say hello", "title": "Quick worker"}),
+            ),
+        )
+        .await;
+        std::fs::write(ws_a.path().join("fixture-release"), "").unwrap();
+        start_b
+    };
+    let ((err_a, text_a), start_b) = tokio::join!(start_a, the_rest);
+    let (err_b, text_b) = start_b.expect("team B's start waited for team A's");
+    assert!(!err_b, "{text_b}");
+    assert!(!err_a, "{text_a}");
+}

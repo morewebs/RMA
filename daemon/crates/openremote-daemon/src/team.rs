@@ -80,7 +80,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "agents_spawn",
-        description: "Start a worker for an independent task in your shared folder. Give a self-contained brief (goal, files, limits, deliverable); it has no conversation history. Returns its id. Its final reply comes back as a report.",
+        description: "Start a worker for an independent task, in your folder or its own git worktree. Give a self-contained brief (goal, files, limits, deliverable); it has no conversation history. Returns its id. Its final reply comes back as a report.",
         reads: false,
         group: Group::Spawn,
         schema: || {
@@ -92,7 +92,11 @@ pub const TOOLS: &[Tool] = &[
                     "model": {"type": "string", "description": "Default: the harness's own."},
                     "effort": {"type": "string", "description": "Default: the model's own."},
                     "permission": {"type": "string", "description": "Leave out: workers run with the permission the user set."},
-                    "workspace": {"type": "string", "description": "Only \"inherit\" (your folder)."},
+                    "workspace": {"type": "string", "enum": ["inherit", "worktree"], "description": "worktree: a new branch from your last commit."},
+                    "branch": {"type": "string"},
+                    "base_branch": {"type": "string"},
+                    "start_id": {"type": "string", "description": "Retry key: the same key returns the same worker."},
+                    "machine": {"type": "string"},
                 }),
                 &["harness", "brief"],
             )
@@ -127,7 +131,11 @@ pub const TOOLS: &[Tool] = &[
         group: Group::Manage,
         schema: || {
             object(
-                json!({"timeout_s": {"type": "integer", "description": "1 to 40; default 30."}}),
+                json!({
+                    "timeout_s": {"type": "integer", "description": "1 to 40; default 30."},
+                    "agent": {"type": "string", "description": "Only this worker's id."},
+                    "wait_mode": {"type": "string", "enum": ["any", "all"]},
+                }),
                 &[],
             )
         },
@@ -673,6 +681,36 @@ mod tests {
         for acting in ["agents_spawn", "agents_message", "agents_stop"] {
             assert!(!reading.contains(&format!("mcp__openremote__{acting}")));
         }
+    }
+
+    #[test]
+    fn the_classic_tools_list_every_argument_they_take() {
+        let properties = |name: &str| {
+            TOOLS.iter().find(|t| t.name == name).unwrap().listing()["inputSchema"]["properties"]
+                .clone()
+        };
+        let spawn = properties("agents_spawn");
+        for key in [
+            "harness",
+            "brief",
+            "title",
+            "model",
+            "effort",
+            "permission",
+            "workspace",
+            "branch",
+            "base_branch",
+            "start_id",
+            "machine",
+        ] {
+            assert!(spawn.get(key).is_some(), "agents_spawn lists no {key}");
+        }
+        assert_eq!(spawn["workspace"]["enum"], json!(["inherit", "worktree"]));
+        let wait = properties("agents_wait");
+        for key in ["timeout_s", "agent", "wait_mode"] {
+            assert!(wait.get(key).is_some(), "agents_wait lists no {key}");
+        }
+        assert_eq!(wait["wait_mode"]["enum"], json!(["any", "all"]));
     }
 
     #[test]

@@ -335,6 +335,8 @@ pub async fn apply_tombstone(app: &Arc<App>, id: SessionId, stone: Tombstone) {
     app.supervisor.forget_prompt_note(&id);
     // A held live-settings change belongs to the chat; it goes with it.
     crate::supervisor::forget_live_settings(&id);
+    // So does what the team machinery kept about it.
+    app.supervisor.team_forget(&id);
 }
 
 /// Whether a stop attempt reported the child gone. Only a stop that succeeded

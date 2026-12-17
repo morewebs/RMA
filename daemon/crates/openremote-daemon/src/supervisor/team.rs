@@ -294,9 +294,52 @@ pub(super) struct Team {
     settings: StdMutex<TeamSettings>,
     book: StdMutex<Book>,
     models: StdMutex<HashMap<String, Seen>>,
-    /// Starting a worker is one step at a time: the limits are checked and
-    /// the worker exists before the next start is checked.
-    spawn_gate: tokio::sync::Mutex<()>,
+    /// Starting a worker is one step at a time within a team: the limits
+    /// are checked and the worker exists before the team's next start is
+    /// checked. Teams, keyed by their top chat, never wait for each other.
+    spawn_gates: StdMutex<HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+/// A team's turn to start a worker: its other starts wait until it ends.
+struct SpawnTurn<'a> {
+    gates: &'a StdMutex<HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>>,
+    root: SessionId,
+    gate: Arc<tokio::sync::Mutex<()>>,
+    held: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl<'a> SpawnTurn<'a> {
+    async fn take(
+        gates: &'a StdMutex<HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>>,
+        root: SessionId,
+    ) -> Self {
+        // Gates are handed out only under the map's lock, so a count taken
+        // under it says truly whether another start holds or waits on one.
+        // A gate only the map has (its start gave up while waiting) goes.
+        let gate = {
+            let mut map = lock_recovering(gates);
+            map.retain(|_, gate| Arc::strong_count(gate) > 1);
+            Arc::clone(map.entry(root).or_default())
+        };
+        let held = Some(Arc::clone(&gate).lock_owned().await);
+        Self {
+            gates,
+            root,
+            gate,
+            held,
+        }
+    }
+}
+
+impl Drop for SpawnTurn<'_> {
+    fn drop(&mut self) {
+        self.held.take();
+        let mut gates = lock_recovering(self.gates);
+        // Only the map and this turn have it: no other start is waiting.
+        if Arc::strong_count(&self.gate) == 2 {
+            gates.remove(&self.root);
+        }
+    }
 }
 
 impl Team {
@@ -311,7 +354,7 @@ impl Team {
             settings: StdMutex::new(settings),
             book: StdMutex::new(Book::default()),
             models: StdMutex::new(HashMap::new()),
-            spawn_gate: tokio::sync::Mutex::new(()),
+            spawn_gates: StdMutex::new(HashMap::new()),
         }
     }
 }
@@ -635,7 +678,10 @@ impl Supervisor {
         if !settings.tools {
             return Err("Team tools are turned off in Settings > Agents.".into());
         }
-        let _one_at_a_time = self.team.spawn_gate.lock().await;
+        // A chat's team never changes: its top chat is known before the
+        // turn, and the team is read again once it is this start's turn.
+        let root = Tree::new(self.sessions()).root(caller);
+        let _one_at_a_time = SpawnTurn::take(&self.team.spawn_gates, root).await;
         let lead = self.live_caller(caller)?;
         let tree = Tree::new(self.sessions());
         let start_id = normalize_start_id(request.start_id.as_deref())?;
@@ -1952,13 +1998,11 @@ impl Supervisor {
         }
     }
 
+    /// Queue a report behind the lead's turn. A lead that is not running
+    /// keeps it in its queue, held, as a stop holds anything already
+    /// queued: the user sends it on by releasing the queue.
     async fn queue_report(&self, lead: &SessionId, pending: Pending) {
-        let alive = self
-            .session(lead)
-            .map(|s| s.status.is_alive())
-            .unwrap_or(false)
-            && self.entry(lead).await.is_ok();
-        if !alive {
+        if self.session(lead).is_err() {
             return;
         }
         let origin = Origin {
@@ -1969,6 +2013,26 @@ impl Supervisor {
         };
         if let Err(e) = self.queue_add_from(lead, &pending.text, origin).await {
             eprintln!("team: a report for chat {lead} was not delivered: {e}");
+            return;
+        }
+        let running =
+            self.session(lead).is_ok_and(|s| s.status.is_alive()) && self.entry(lead).await.is_ok();
+        if !running {
+            let _ = self.hold_queue(lead);
+        }
+    }
+
+    /// A chat is deleted: what the team's books kept about it goes with it.
+    /// A wait still running for it keeps its own count and notifier.
+    pub fn team_forget(&self, id: &SessionId) {
+        let mut book = lock_recovering(&self.team.book);
+        book.last_report.remove(id);
+        book.last_note.remove(id);
+        book.mailbox.remove(id);
+        book.coalesce_queue.remove(id);
+        book.reports_due.remove(id);
+        if !book.waiting.contains_key(id) {
+            book.notifiers.remove(id);
         }
     }
 
@@ -3140,6 +3204,80 @@ Do the thing."
         // A folder git does not know: what is in it would be lost.
         let top = a_worktree(data.path(), "w-count001");
         assert_eq!(uncommitted_changes(&top).await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_chat_leaves_nothing_in_the_teams_books() {
+        let dir = std::env::temp_dir().join(format!("or-team-forget-{}", uuid::Uuid::new_v4()));
+        let store = Arc::new(StdMutex::new(
+            openremote_core::store::Store::open(dir).expect("store opens"),
+        ));
+        let supervisor = Supervisor::new(store, crate::registry::HarnessRegistry::none());
+        let gone = SessionId::new();
+        {
+            let mut book = lock_recovering(&supervisor.team.book);
+            book.last_report.insert(gone, 1);
+            book.last_note.insert(gone, Instant::now());
+            book.mailbox.insert(
+                gone,
+                vec![Pending {
+                    from: SessionId::new(),
+                    title: "w".into(),
+                    text: "r".into(),
+                    queueable: false,
+                }],
+            );
+            book.notifiers.insert(gone, Arc::new(Notify::new()));
+            book.reports_due.insert(gone, 1);
+        }
+        supervisor.team_forget(&gone);
+        let book = lock_recovering(&supervisor.team.book);
+        assert!(book.last_report.is_empty());
+        assert!(book.last_note.is_empty());
+        assert!(book.mailbox.is_empty());
+        assert!(book.notifiers.is_empty());
+        assert!(book.reports_due.is_empty());
+    }
+
+    #[tokio::test]
+    async fn starts_in_one_team_take_turns_and_leave_no_gate_behind() {
+        let gates = StdMutex::new(HashMap::new());
+        let team = SessionId::new();
+        let other = SessionId::new();
+        let first = SpawnTurn::take(&gates, team).await;
+        // The same team's next start waits for this one; another team's does not.
+        let next = SpawnTurn::take(&gates, team);
+        tokio::pin!(next);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), next.as_mut())
+                .await
+                .is_err()
+        );
+        drop(SpawnTurn::take(&gates, other).await);
+        drop(first);
+        let second = tokio::time::timeout(Duration::from_secs(1), next)
+            .await
+            .expect("the team's next start goes once the first ends");
+        // A gate another start still waits on stays; none stays after.
+        assert_eq!(lock_recovering(&gates).len(), 1);
+        drop(second);
+        assert!(lock_recovering(&gates).is_empty());
+
+        // A start given up when its turn has just come (its caller went
+        // away) leaves its gate to the next start, which clears it.
+        let holding = SpawnTurn::take(&gates, team).await;
+        let mut given_up = Box::pin(SpawnTurn::take(&gates, team));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), given_up.as_mut())
+                .await
+                .is_err()
+        );
+        drop(holding);
+        drop(given_up);
+        let later = SpawnTurn::take(&gates, other).await;
+        assert_eq!(lock_recovering(&gates).len(), 1);
+        drop(later);
+        assert!(lock_recovering(&gates).is_empty());
     }
 
     #[test]

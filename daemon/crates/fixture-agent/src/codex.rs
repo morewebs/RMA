@@ -12,7 +12,9 @@
 //! dies on stdin EOF before answering `initialize` - the broken-install
 //! shape whose exit status is available in the first second (harness
 //! audit F13); `slow-start` answers `thread/start` late, the shape of a
-//! start that outlasts its caller's patience; `noisy-start` writes a
+//! start that outlasts its caller's patience; `hold-start` writes
+//! `fixture-start-held` and answers `thread/start` only once the test
+//! creates `fixture-release`; `noisy-start` writes a
 //! flood of log lines to stderr before it answers `thread/start`, as a
 //! Codex running with verbose logging does.
 
@@ -172,6 +174,12 @@ impl CodexFixture {
             ("thread/start", Some(id)) => {
                 if self.scenario == "slow-start" {
                     std::thread::sleep(std::time::Duration::from_millis(1500));
+                }
+                if self.scenario == "hold-start" {
+                    // Say the start is under way, then answer only when the
+                    // test lets go.
+                    let _ = std::fs::write("fixture-start-held", "");
+                    crate::wait_for_release();
                 }
                 if self.scenario == "noisy-start" {
                     // Far more than any pipe or queue holds: a host that
