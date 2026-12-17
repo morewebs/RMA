@@ -1870,6 +1870,228 @@ async fn a_slow_worker_start_holds_up_only_its_own_team() {
     assert!(!err_a, "{text_a}");
 }
 
+/// Every chat the daemon knows whose lead is `lead`.
+async fn workers_of(daemon: &TestDaemon, lead: &str) -> Vec<Value> {
+    let index = call(daemon, "GET", "/sessions", None).await;
+    index
+        .body
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s["parent"]["chat"] == lead)
+        .collect()
+}
+
+/// Wait until a worker's App (the codex fixture on `hold-start`) has begun
+/// its start in `ws` and holds it there.
+async fn until_start_held(ws: &tempfile::TempDir) {
+    let held = ws.path().join("fixture-start-held");
+    until("the worker's start", || held.is_file()).await;
+}
+
+/// The user stops a lead while its worker's App is still starting, and the
+/// worker goes with it (the default): it never gets its brief, and nothing
+/// of it runs on once its start ends. The spawn says so.
+async fn stop_a_lead_while_its_worker_starts(force: bool) {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "hold-start").unwrap();
+    let start = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "codex", "brief": "do the task", "title": "Late worker"}),
+    );
+    let stop = async {
+        until_start_held(&ws).await;
+        let stopped = call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{lead}/stop"),
+            Some(json!({"request_id": format!("t-stop-mid-start-{force}"), "force": force})),
+        )
+        .await;
+        assert_eq!(stopped.status, 200, "raw: {}", stopped.raw);
+        std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    };
+    let ((err, text), ()) = tokio::join!(start, stop);
+    assert!(err, "{text}");
+    assert!(text.contains("stopped while its App started"), "{text}");
+    let workers = workers_of(&daemon, &lead).await;
+    assert_eq!(workers.len(), 1, "{workers:?}");
+    let worker = workers[0]["id"].as_str().unwrap().to_string();
+    // A moment after its start ended it is still stopped, it never had a
+    // turn, and no App answers for it.
+    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+    let now = session(&daemon, &worker).await;
+    assert_eq!(now["status"], "stopped", "{now}");
+    assert_eq!(now["next_turn"].as_u64().unwrap_or(0), 0, "{now}");
+    let prompt = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{worker}/prompts"),
+        Some(json!({"request_id": format!("t-prompt-stopped-{force}"), "text": "go on"})),
+    )
+    .await;
+    assert_ne!(prompt.status, 200, "raw: {}", prompt.raw);
+}
+
+#[tokio::test]
+async fn a_lead_stopped_while_its_worker_starts_takes_the_worker_with_it() {
+    stop_a_lead_while_its_worker_starts(false).await;
+}
+
+#[tokio::test]
+async fn a_lead_force_stopped_while_its_worker_starts_takes_the_worker_with_it() {
+    stop_a_lead_while_its_worker_starts(true).await;
+}
+
+/// The team stop takes a whole branch down, the chat itself first, a
+/// worker still starting included, and names each member's outcome. No
+/// stop it makes reports "was stopped" to anyone.
+#[tokio::test]
+async fn a_team_stop_takes_down_a_worker_still_starting_and_names_each_member() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "hold on", "title": "Running worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let running = spawned(&text);
+    // Its App has read its scenario once it is in its held tool call: the
+    // next worker's can be written then.
+    until_count(
+        &daemon,
+        &format!("/sessions/{running}/events"),
+        "tool.started",
+        1,
+    )
+    .await;
+
+    std::fs::write(ws.path().join("fixture-scenario"), "hold-start").unwrap();
+    let start = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "codex", "brief": "do the task", "title": "Starting worker"}),
+    );
+    let stop = async {
+        until_start_held(&ws).await;
+        let stopped = call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{lead}/team/stop"),
+            Some(json!({"include_self": true, "request_id": "t-team-stop-mid-start"})),
+        )
+        .await;
+        std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+        stopped
+    };
+    let ((err, text), stopped) = tokio::join!(start, stop);
+    assert_eq!(stopped.status, 200, "raw: {}", stopped.raw);
+    assert!(err, "{text}");
+    assert!(text.contains("stopped while its App started"), "{text}");
+
+    let members = stopped.body["members"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(members.len(), 3, "{}", stopped.raw);
+    assert_eq!(
+        members[0]["id"],
+        lead.as_str(),
+        "roots first: {}",
+        stopped.raw
+    );
+    for member in &members {
+        assert_eq!(member["outcome"], "stopped", "{}", stopped.raw);
+    }
+    assert_eq!(stopped.body["stopped"], 3, "{}", stopped.raw);
+    let starting = workers_of(&daemon, &lead)
+        .await
+        .into_iter()
+        .find(|w| w["title"] == "Starting worker")
+        .expect("the worker that was starting");
+    assert!(
+        members.iter().any(|m| m["id"] == starting["id"]),
+        "{}",
+        stopped.raw
+    );
+
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    for worker in workers_of(&daemon, &lead).await {
+        let now = session(&daemon, worker["id"].as_str().unwrap()).await;
+        assert_eq!(now["status"], "stopped", "{now}");
+    }
+    let after = session(&daemon, &lead).await;
+    assert_eq!(after["status"], "stopped", "{after}");
+    assert!(after["queue"].is_null(), "{after}");
+}
+
+/// A stop that finds the lead already down still takes its team, when the
+/// user's setting says a lead takes its workers with it: a first stop cut
+/// short, or made under the other setting, is not the last word.
+#[tokio::test]
+async fn stopping_a_stopped_lead_again_takes_its_workers() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    let set = call(
+        &daemon,
+        "POST",
+        "/agents/settings",
+        Some(json!({"stop_with_lead": false})),
+    )
+    .await;
+    assert_eq!(set.status, 200, "raw: {}", set.raw);
+    std::fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "hold on", "title": "Held worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_status(&daemon, &worker, &["working"]).await;
+    let stopped = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/stop"),
+        Some(json!({"request_id": "t-first-stop"})),
+    )
+    .await;
+    assert_eq!(stopped.status, 200, "raw: {}", stopped.raw);
+    assert_eq!(session(&daemon, &worker).await["status"], "working");
+
+    let set = call(
+        &daemon,
+        "POST",
+        "/agents/settings",
+        Some(json!({"stop_with_lead": true})),
+    )
+    .await;
+    assert_eq!(set.status, 200, "raw: {}", set.raw);
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/stop"),
+        Some(json!({"request_id": "t-second-stop"})),
+    )
+    .await;
+    until_status(&daemon, &worker, &["stopped"]).await;
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+}
+
 /// Whether a queued item is `worker`'s final report.
 fn final_report_from(item: &Value, worker: &str) -> bool {
     item["origin"]["chat"] == worker

@@ -591,13 +591,59 @@ async fn call_tool(
     .into_response()
 }
 
-/// The user stops everyone under a chat (the team bar's Stop all).
-async fn stop_team(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
+/// The console also sends a `request_id`, which is not needed: a repeated
+/// stop finds its members down and changes nothing.
+#[derive(Deserialize, Default)]
+struct StopTeamBody {
+    /// Stop the chat itself too, first.
+    #[serde(default)]
+    include_self: bool,
+}
+
+/// The user stops a chat's team: everything under it that runs, workers
+/// still starting included, and the chat itself with `include_self`, roots
+/// first (the team bar's Stop all, Stop everything, archive and delete).
+/// No member stopped here reports "was stopped" to its lead. Answers how
+/// many stopped and each member's outcome.
+async fn stop_team(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    body: axum::body::Bytes,
+) -> Response {
     let Some(lead) = SessionId::parse(&id) else {
         return bad(StatusCode::BAD_REQUEST, "bad session id");
     };
-    let stopped = app.supervisor.stop_team_of(&lead).await;
-    Json(json!({"stopped": stopped})).into_response()
+    // The body is optional: a console from before it sends none.
+    let body = if body.is_empty() {
+        StopTeamBody::default()
+    } else {
+        match serde_json::from_slice::<StopTeamBody>(&body) {
+            Ok(body) => body,
+            Err(e) => return bad(StatusCode::BAD_REQUEST, &format!("bad body: {e}")),
+        }
+    };
+    if app.supervisor.session(&lead).is_err() {
+        return bad(StatusCode::NOT_FOUND, "no such chat");
+    }
+    // On a task of its own: a stop cut off halfway would leave part of the
+    // team running, and the client cannot tell which part.
+    let supervisor = Arc::clone(&app.supervisor);
+    let stop = tokio::spawn(async move {
+        let stopped = supervisor.stop_tree(&lead, body.include_self).await;
+        supervisor.auto_clean_soon(&lead);
+        stopped
+    });
+    match stop.await {
+        Ok(stopped) => Json(json!({
+            "stopped": stopped.stopped(),
+            "members": stopped.members,
+        }))
+        .into_response(),
+        Err(e) => bad(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("the stop ended early: {e}"),
+        ),
+    }
 }
 
 #[derive(Deserialize)]

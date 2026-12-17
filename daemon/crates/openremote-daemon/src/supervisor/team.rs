@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
@@ -372,6 +373,13 @@ pub(super) struct Team {
     /// are checked and the worker exists before the team's next start is
     /// checked. Teams, keyed by their top chat, never wait for each other.
     spawn_gates: StdMutex<HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>>,
+    /// Counts stops of whole branches, so a start can tell whether its
+    /// branch was stopped after it began.
+    stop_seq: AtomicU64,
+    /// The chats whose branch was last stopped, and at which count. A
+    /// worker still starting under one of them, too new for that stop to
+    /// see, stops itself once it exists.
+    tree_stops: StdMutex<HashMap<SessionId, u64>>,
 }
 
 /// A team's turn to start a worker: its other starts wait until it ends.
@@ -429,6 +437,8 @@ impl Team {
             book: StdMutex::new(Book::default()),
             models: StdMutex::new(HashMap::new()),
             spawn_gates: StdMutex::new(HashMap::new()),
+            stop_seq: AtomicU64::new(0),
+            tree_stops: StdMutex::new(HashMap::new()),
         }
     }
 }
@@ -614,6 +624,63 @@ pub(super) enum End {
     Stopped { turn: u64 },
 }
 
+/// What a stop of a branch did to one of its members.
+#[derive(Clone, Debug, Serialize)]
+pub struct StoppedMember {
+    pub id: SessionId,
+    pub title: String,
+    /// `stopped`, `not_running`, or `failed`.
+    pub outcome: &'static str,
+    /// Why a member did not stop, in words a person can read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl StoppedMember {
+    fn stopped(id: SessionId, title: String) -> Self {
+        Self {
+            id,
+            title,
+            outcome: "stopped",
+            reason: None,
+        }
+    }
+
+    fn not_running(id: SessionId, title: String) -> Self {
+        Self {
+            id,
+            title,
+            outcome: "not_running",
+            reason: None,
+        }
+    }
+
+    fn failed(id: SessionId, title: String, reason: String) -> Self {
+        Self {
+            id,
+            title,
+            outcome: "failed",
+            reason: Some(reason),
+        }
+    }
+}
+
+/// A stop of a branch: each member it reached, roots first.
+#[derive(Clone, Debug, Default)]
+pub struct TreeStop {
+    pub members: Vec<StoppedMember>,
+}
+
+impl TreeStop {
+    /// How many it stopped.
+    pub fn stopped(&self) -> usize {
+        self.members
+            .iter()
+            .filter(|m| m.outcome == "stopped")
+            .count()
+    }
+}
+
 impl Supervisor {
     // ---- the user's limits ----
 
@@ -748,6 +815,8 @@ impl Supervisor {
         caller: &SessionId,
         request: SpawnRequest,
     ) -> Result<String, String> {
+        // A stop of the caller's branch from here on reaches this start.
+        let began = self.team.stop_seq.load(AtomicOrdering::SeqCst);
         let settings = self.team_settings();
         if !settings.tools {
             return Err("Team tools are turned off in Settings > Agents.".into());
@@ -757,6 +826,9 @@ impl Supervisor {
         let root = Tree::new(self.sessions()).root(caller);
         let _one_at_a_time = SpawnTurn::take(&self.team.spawn_gates, root).await;
         let lead = self.live_caller(caller)?;
+        if self.branch_stopped_since(caller, began) {
+            return Err(STOPPED_BEFORE_START.into());
+        }
         let tree = Tree::new(self.sessions());
         let start_id = normalize_start_id(request.start_id.as_deref())?;
         if let Some(ref key) = start_id {
@@ -1013,6 +1085,21 @@ impl Supervisor {
                 return Err(format!("The worker could not be created: {e}"));
             }
         };
+        // A stop of its team that came while it started: one that found it
+        // starting (its App is gone already), or one too early to see it.
+        let lead_gone = self.session(caller).map_or(true, |s| !s.status.is_alive());
+        let team_stopped = worker.status == SessionStatus::Stopped
+            || self.branch_stopped_since(caller, began)
+            || (lead_gone && self.team_settings().stop_with_lead);
+        if team_stopped {
+            if worker.status.is_alive() {
+                let _ = self.stop_only(&worker.id).await;
+            }
+            if let Some(wt) = created_wt.as_ref() {
+                let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path, 1).await;
+            }
+            return Err(stopped_while_starting(&title));
+        }
         if !worker.status.is_alive() {
             if let Some(wt) = created_wt.as_ref() {
                 let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path, 1).await;
@@ -1054,9 +1141,12 @@ impl Supervisor {
         };
         if let Err(e) = self.prompt_from(&worker.id, &words, &origin).await {
             // A worker with no brief is no worker.
-            let _ = self.stop(&worker.id).await;
+            let _ = self.stop_only(&worker.id).await;
             if let Some(wt) = created_wt.as_ref() {
                 let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path, 1).await;
+            }
+            if self.branch_stopped_since(caller, began) {
+                return Err(stopped_while_starting(&title));
             }
             return Err(format!(
                 "The worker started but could not take its brief ({e}); it was stopped."
@@ -1477,7 +1567,7 @@ impl Supervisor {
         let settings = self.team_settings();
         let tree = Tree::new(self.sessions());
         let target = self.member(&tree, caller, agent, &settings, false)?.clone();
-        let stopped = self.stop_branch(&target.id, true).await;
+        let stopped = self.stop_tree(&target.id, true).await.stopped();
         self.auto_clean_soon(&target.id);
         Ok(match stopped {
             0 => format!("\"{}\" was not running.", name_of(&target)),
@@ -1626,7 +1716,7 @@ impl Supervisor {
                 )));
             }
         }
-        let stopped = self.stop_branch(&target.id, true).await > 0;
+        let stopped = self.stop_tree(&target.id, true).await.stopped() > 0;
         if !force && self.branch_turns(&target.id) != turns {
             return Err(CleanError::Refused(format!(
                 "\"{name}\" began a turn just as it was stopped for the clean; that turn was stopped and the worktree kept. Look at what it holds, then clean again."
@@ -1839,33 +1929,110 @@ impl Supervisor {
     /// The user stops everyone under a chat (the team bar's Stop all).
     /// Returns how many were running.
     pub async fn stop_team_of(&self, lead: &SessionId) -> usize {
-        let tree = Tree::new(self.sessions());
-        let running: Vec<SessionId> = tree
-            .descendants(lead)
-            .iter()
-            .filter(|member| member.status.is_alive())
-            .map(|member| member.id)
-            .collect();
-        let stopped = self.stop_all(running).await;
+        let stopped = self.stop_tree(lead, false).await.stopped();
         self.auto_clean_soon(lead);
         stopped
     }
 
-    /// Stop these chats together: each stop waits for its chat's last words
-    /// to land, and a team stopped one by one would outlast the console's
-    /// patience. Returns how many stopped.
-    async fn stop_all(&self, ids: Vec<SessionId>) -> usize {
-        futures_util::future::join_all(ids.iter().map(|id| self.stop_only(id)))
-            .await
-            .into_iter()
-            .filter(Result::is_ok)
-            .count()
+    /// Stop a chat's whole branch: everything under it that runs, workers
+    /// still starting included, and the chat itself with `include_self`.
+    /// Roots go first, a level at a time, so no worker stopped here can wake
+    /// a lead that is about to stop; and no stop made here reports "was
+    /// stopped" to anyone. A worker whose start is under way but not yet
+    /// recorded stops itself once it is (see `branch_stopped_since`).
+    pub async fn stop_tree(&self, id: &SessionId, include_self: bool) -> TreeStop {
+        self.note_branch_stop(id);
+        let tree = Tree::new(self.sessions());
+        let mut levels: Vec<Vec<Session>> = Vec::new();
+        if include_self {
+            levels.extend(tree.get(id).map(|chat| vec![chat.clone()]));
+        }
+        // Parents come before their own workers: one level per depth.
+        let mut depth = None;
+        for member in tree.descendants(id) {
+            if !member.status.is_alive() {
+                continue;
+            }
+            let at = tree.depth(&member.id);
+            if depth != Some(at) {
+                levels.push(Vec::new());
+                depth = Some(at);
+            }
+            if let Some(level) = levels.last_mut() {
+                level.push(member.clone());
+            }
+        }
+        let mut members = Vec::new();
+        for level in levels {
+            // A level together: each stop waits for its chat's last words
+            // to land, and one by one would outlast the console's patience.
+            members.extend(
+                futures_util::future::join_all(level.iter().map(|m| self.stop_member(m))).await,
+            );
+        }
+        TreeStop { members }
+    }
+
+    /// Stop one member of a branch, saying how it went.
+    async fn stop_member(&self, member: &Session) -> StoppedMember {
+        let name = name_of(member);
+        if !member.status.is_alive() {
+            return StoppedMember::not_running(member.id, name);
+        }
+        match self.stop_only(&member.id).await {
+            Ok(_) => StoppedMember::stopped(member.id, name),
+            Err(SupervisorError::NotFound(_)) => StoppedMember::not_running(member.id, name),
+            // Another stop of the same chat got there first.
+            Err(SupervisorError::Conflict(why)) if why.contains("already stopping") => {
+                StoppedMember::stopped(member.id, name)
+            }
+            Err(e) => StoppedMember::failed(member.id, name, e.to_string()),
+        }
+    }
+
+    /// The branch under `id` is being stopped: a start in it that began
+    /// before now stops its worker once it exists.
+    fn note_branch_stop(&self, id: &SessionId) {
+        let seq = self.team.stop_seq.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+        lock_recovering(&self.team.tree_stops).insert(*id, seq);
+    }
+
+    /// Whether the branch of `chat`, or of a chat above it, was stopped
+    /// after the count `began`: a worker started for `chat` since then is
+    /// one that stop could not see.
+    fn branch_stopped_since(&self, chat: &SessionId, began: u64) -> bool {
+        let mut line = vec![*chat];
+        while line.len() < 16 {
+            match self
+                .session(&line[line.len() - 1])
+                .ok()
+                .and_then(|s| s.parent)
+            {
+                Some(parent) => line.push(parent.chat),
+                None => break,
+            }
+        }
+        let stops = lock_recovering(&self.team.tree_stops);
+        line.iter()
+            .any(|at| stops.get(at).is_some_and(|seq| *seq > began))
     }
 
     /// Stop a chat, with the workers it still has running when the user's
     /// setting says a lead takes its team down with it, and tell the lead
     /// it was stopped when it was in the middle of a turn.
+    ///
+    /// On a task of its own: a stop cut off halfway (a client that gave up
+    /// on it) would leave the team running under a stopped lead, and a
+    /// second stop finds the lead already down.
     pub async fn stop(&self, id: &SessionId) -> Result<Session, SupervisorError> {
+        let Some(this) = self.this.upgrade() else {
+            return self.stop_here(id).await;
+        };
+        let id = *id;
+        super::outlive_the_caller(async move { this.stop_here(&id).await }).await
+    }
+
+    async fn stop_here(&self, id: &SessionId) -> Result<Session, SupervisorError> {
         let working = self
             .session(id)
             .map(|s| matches!(s.status, SessionStatus::Working | SessionStatus::Waiting))
@@ -1874,28 +2041,33 @@ impl Supervisor {
         if working {
             self.report_due(id);
         }
-        let session = match self.stop_only(id).await {
-            Ok(session) => session,
-            Err(e) => {
-                if working {
-                    self.report_made(id);
-                }
-                return Err(e);
-            }
-        };
-        if working {
-            self.team_turn_ended(id, End::Stopped { turn }).await;
+        let stopped = self.stop_only(id).await;
+        // The team goes before the lead's own report is put together (that
+        // reads its worktree), and goes too when the lead was down already.
+        if self.team_settings().stop_with_lead && self.ensure_here(id).is_ok() {
+            self.stop_tree(id, false).await;
         }
-        if self.team_settings().stop_with_lead {
-            self.stop_branch(id, false).await;
+        match &stopped {
+            Ok(_) if working => self.team_turn_ended(id, End::Stopped { turn }).await,
+            Err(_) if working => self.report_made(id),
+            _ => {}
         }
         self.auto_clean_soon(id);
-        Ok(session)
+        stopped
     }
 
     /// Force-stop an unresponsive chat immediately (and its running workers
     /// when `stop_with_lead` is enabled), bypassing graceful drain waits.
+    /// On a task of its own, like `stop`.
     pub async fn force_stop(&self, id: &SessionId) -> Result<Session, SupervisorError> {
+        let Some(this) = self.this.upgrade() else {
+            return self.force_stop_here(id).await;
+        };
+        let id = *id;
+        super::outlive_the_caller(async move { this.force_stop_here(&id).await }).await
+    }
+
+    async fn force_stop_here(&self, id: &SessionId) -> Result<Session, SupervisorError> {
         let working = self
             .session(id)
             .map(|s| matches!(s.status, SessionStatus::Working | SessionStatus::Waiting))
@@ -1904,33 +2076,35 @@ impl Supervisor {
         if working {
             self.report_due(id);
         }
-        let session = match self.force_stop_only(id).await {
-            Ok(session) => session,
-            Err(e) => {
-                if working {
-                    self.report_made(id);
-                }
-                return Err(e);
-            }
-        };
-        if working {
-            self.team_turn_ended(id, End::Stopped { turn }).await;
-        }
-        if self.team_settings().stop_with_lead {
+        let stopped = self.force_stop_only(id).await;
+        if self.team_settings().stop_with_lead && self.ensure_here(id).is_ok() {
+            self.note_branch_stop(id);
+            // Only what still runs or starts, all at once: a worker that
+            // ended long ago has nothing left to stop.
             let tree = Tree::new(self.sessions());
-            for child in tree.descendants(id) {
-                let _ = self.force_stop_only(&child.id).await;
-            }
+            let running: Vec<SessionId> = tree
+                .descendants(id)
+                .into_iter()
+                .filter(|child| child.status.is_alive())
+                .map(|child| child.id)
+                .collect();
+            futures_util::future::join_all(running.iter().map(|child| self.force_stop_only(child)))
+                .await;
+        }
+        match &stopped {
+            Ok(_) if working => self.team_turn_ended(id, End::Stopped { turn }).await,
+            Err(_) if working => self.report_made(id),
+            _ => {}
         }
         self.auto_clean_soon(id);
-        Ok(session)
+        stopped
     }
 
     /// With the user's auto-clean on, remove the worktrees of `id` and the
     /// workers under it that a stop has left unused and unchanged. On its
     /// own task, so a stop never waits on git, and one worktree after
     /// another in the order the workers started.
-    fn auto_clean_soon(&self, id: &SessionId) {
+    pub(crate) fn auto_clean_soon(&self, id: &SessionId) {
         if !self.team_settings().auto_clean_worktrees {
             return;
         }
@@ -1989,20 +2163,6 @@ impl Supervisor {
         remove_worker_worktree(&data_dir, &place.repo, &place.top, 12)
             .await
             .is_ok()
-    }
-
-    /// Stop a chat and everything under it that runs. `include_self` false
-    /// leaves the chat itself alone (it is already stopped). Returns how
-    /// many were running.
-    async fn stop_branch(&self, id: &SessionId, include_self: bool) -> usize {
-        let tree = Tree::new(self.sessions());
-        let mut order: Vec<SessionId> = Vec::new();
-        if include_self {
-            order.push(*id);
-        }
-        order.extend(tree.descendants(id).iter().map(|s| s.id));
-        order.retain(|member| tree.get(member).is_some_and(|s| s.status.is_alive()));
-        self.stop_all(order).await
     }
 
     // ---- reports ----
@@ -2357,6 +2517,8 @@ impl Supervisor {
         if !book.waiting.contains_key(id) {
             book.notifiers.remove(id);
         }
+        drop(book);
+        lock_recovering(&self.team.tree_stops).remove(id);
     }
 
     fn take_mailbox(&self, lead: &SessionId) -> Vec<Pending> {
@@ -2934,6 +3096,17 @@ fn worker_tree(data_dir: &Path, worker: &Session) -> Option<PathBuf> {
     } else {
         ws.to_path_buf()
     })
+}
+
+/// A start its team's stop reached before the worker existed.
+const STOPPED_BEFORE_START: &str =
+    "Your team was stopped while this start waited its turn, so no worker was started.";
+
+/// A start its team's stop reached while the worker's App started.
+fn stopped_while_starting(title: &str) -> String {
+    format!(
+        "\"{title}\" was stopped while its App started, with its team, so it never got its brief. It is in the user's chat list as a stopped chat."
+    )
 }
 
 fn normalize_start_id(raw: Option<&str>) -> Result<Option<String>, String> {
@@ -3905,7 +4078,9 @@ Do the thing."
             book.reports_due.insert(gone, 1);
             book.closed.insert(gone, 3);
         }
+        supervisor.note_branch_stop(&gone);
         supervisor.team_forget(&gone);
+        assert!(lock_recovering(&supervisor.team.tree_stops).is_empty());
         let book = lock_recovering(&supervisor.team.book);
         assert!(book.last_report.is_empty());
         assert!(book.last_note.is_empty());
