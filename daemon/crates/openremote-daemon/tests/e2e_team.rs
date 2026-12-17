@@ -3152,6 +3152,52 @@ async fn a_message_to_a_worker_whose_queue_is_held_says_so_and_can_release_it() 
     assert_eq!(first["origin"]["chat"], lead.as_str());
 }
 
+/// One agent may keep only a few messages waiting in a worker's queue: each
+/// is a whole turn of the worker's, so a lead in a loop cannot pile them up.
+#[tokio::test]
+async fn a_lead_keeps_only_a_few_messages_waiting_for_one_worker() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let lead = chat(&daemon, "claude", &ws).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "approve").unwrap();
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "claude", "brief": "look", "title": "Busy worker"}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    let worker = spawned(&text);
+    until_status(&daemon, &worker, &["waiting"]).await;
+    for n in 1..=3 {
+        let (err, text) = tool(
+            &daemon,
+            &lead,
+            "agents_act",
+            json!({"action": "message", "agent": worker, "text": format!("note {n}")}),
+        )
+        .await;
+        assert!(!err && text.contains("is working"), "{text}");
+    }
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "message", "agent": worker, "text": "note 4"}),
+    )
+    .await;
+    assert!(err, "{text}");
+    assert!(text.contains("already wait"), "{text}");
+    assert!(text.contains("\"steer\""), "{text}");
+    let queued = session(&daemon, &worker).await;
+    assert_eq!(
+        queued["queue"].as_array().map(Vec::len),
+        Some(3),
+        "{queued}"
+    );
+}
+
 /// A chat that may change nothing (plan mode, as a scheduled Look Around or
 /// Memory Upkeep run is) is offered no way to start or message workers, and
 /// is refused when it asks anyway: a worker would run with more permission

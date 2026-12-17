@@ -22,7 +22,7 @@ When RMA spawns a session, `RMA_CHAT_ID` and `RMA_DATA_DIR` are already set in y
    `rma-cli team diff <id> [--stat]`
    `rma-cli team read <id> [--tail 5]`
    `rma-cli team message <id> "Focus on edge cases" [--steer]`
-   An interrupt, a stop or a failed turn holds the worker's queue: nothing queued runs until it is released. `--release` queues your message and releases the queue; `--steer` sends yours now and leaves the held ones waiting.
+   An interrupt, a stop or a failed turn holds the worker's queue: nothing queued runs until it is released. `--release` queues your message and releases the queue; `--steer` sends yours now and leaves the held ones waiting. At most 3 of your messages wait in one worker's queue at a time; wait for it to read them, or use `--steer`.
 5. Lifecycle & cleanup:
    `rma-cli team interrupt <id>` (pauses turn, keeps worker alive, holds its queue)
    `rma-cli team resume <id>` (resumes a stopped worker)

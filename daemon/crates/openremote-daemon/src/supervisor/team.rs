@@ -34,6 +34,9 @@ const WAIT_EXCERPTS: usize = 12_000;
 /// Progress notes wake the lead; direct handoffs intentionally allow more.
 const NOTE_LIMIT: usize = 4_000;
 const MESSAGE_LIMIT: usize = 20_000;
+/// Messages from one agent that may wait in a worker's queue at once: each
+/// is a turn of the worker's own, paid for when it comes.
+const QUEUED_PER_SENDER: usize = 3;
 const BRIEF_LIMIT: usize = 30_000;
 /// Mid-way notes closer than this are refused: each one can wake an idle lead.
 const NOTE_GAP: Duration = Duration::from_secs(15);
@@ -1923,6 +1926,20 @@ impl Supervisor {
             };
             return Err(format!(
                 "\"{name}\"'s queue is held after an interrupt, a stop or a failed turn: {waiting} message(s) wait in it and none runs until it is released, so yours was not sent. {ways}"
+            ));
+        }
+        let mine = target
+            .queue
+            .iter()
+            .filter(|m| {
+                m.origin
+                    .as_ref()
+                    .is_some_and(|o| o.chat == *caller && !o.report)
+            })
+            .count();
+        if !steer && !release && mine >= QUEUED_PER_SENDER {
+            return Err(format!(
+                "{mine} of your messages already wait in \"{name}\"'s queue, each a turn of its own, so this one was not sent. Wait for it to read them, or send with mode \"steer\" to put it into its turn now."
             ));
         }
         let origin = Origin {
