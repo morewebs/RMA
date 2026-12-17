@@ -8,16 +8,25 @@
 // "Stop and archive all" and "Delete all" stop the lead with its whole team
 // first, in one request (stop-tree.js), so the lead cannot start new workers
 // while the rest is taken down, and the stopped workers' reports cannot start
-// it again. Only the members whose stop left them down are then hidden or
-// deleted: a worker that is still running stays in the list, where it can be
-// seen, and is named with its reason in the question's own slot, which stays
-// open until those names are read.
+// it again. Only the members that are down after it are then hidden or
+// deleted: one the stop left down, or one it never reached that the list
+// shows down. Every other member is still running, a worker started while
+// the team was stopping included. It stays in the list, where it can be
+// seen, and is named with its reason in the question's own slot, which
+// stays open until those names are read.
 //
 // Pure apart from the actions it is handed, so it is tested with fakes.
 
 import { errorCopy } from './error-copy.js'
-import { FAILED } from './stop-tree.js'
+import { isDown, isLive } from './stop-tree.js'
 import { descendantsOf, nameOf } from './team.js'
+
+/** Why a worker the stop never reached stays: the list shows it running. */
+export const STARTED_DURING_STOP = 'It was started while the team was stopping, and is still running.'
+
+// The same for the chat the stop started from, which no answer should leave
+// out: it was not started meanwhile, so it is not said to have been.
+const NOT_REACHED = 'The stop did not reach it, and it is still running.'
 
 /** "1 chat" and "6 chats". */
 function chats(n) {
@@ -35,19 +44,33 @@ function outcomes(outcome) {
   return new Map((outcome?.members ?? []).filter((m) => m?.id).map((m) => [m.id, m]))
 }
 
-function failuresOf(said, list) {
-  return [...said.values()]
-    .filter((m) => m.outcome === FAILED)
-    .map((m) => ({ id: m.id, name: nameFor(m.id, list, said), reason: m.reason ?? null }))
+// Which of these chats are down after the stop, and which stayed, each with
+// why. A chat the stop named is what the stop said. One it never named (a
+// worker started after the stop read the team) is what the list read after
+// it shows: down, or still running. `lead` is the chat the stop started from.
+function settle(ids, said, list, lead) {
+  const down = new Set()
+  const failures = []
+  for (const one of ids) {
+    const member = said.get(one)
+    if (member ? isDown(member) : !isLive(list.find((s) => s.id === one))) {
+      down.add(one)
+      continue
+    }
+    const reason = member ? (member.reason ?? null) : one === lead ? NOT_REACHED : STARTED_DURING_STOP
+    failures.push({ id: one, name: nameFor(one, list, said), reason })
+  }
+  return { down, failures }
 }
 
 /**
  * The chats an archive answer hides, from the list read after the answer:
  * - 'leave': the chat alone;
  * - 'with': the chat and everyone under it now;
- * - 'stop': the chat and every member the stop left down, the workers it
- *   found that the list had not shown yet included. A member that did not
- *   stop (the chat itself too) is not hidden, and is named in `failures`.
+ * - 'stop': the chat and every member that is down after the stop, the
+ *   workers it found that the list had not shown yet included. A member
+ *   that is still running (the chat itself too) is not hidden, and is named
+ *   in `failures`.
  */
 export function archivePlan(choice, id, sessions, outcome = null) {
   const list = Array.isArray(sessions) ? sessions : []
@@ -55,10 +78,9 @@ export function archivePlan(choice, id, sessions, outcome = null) {
   if (choice === 'leave') return { archive: [id], failures: [] }
   if (choice !== 'stop') return { archive: [id, ...team], failures: [] }
   const said = outcomes(outcome)
-  const failures = failuresOf(said, list)
-  const failed = new Set(failures.map((f) => f.id))
-  const archive = [...new Set([id, ...team, ...said.keys()])].filter((one) => !failed.has(one))
-  return { archive, failures }
+  const ids = [...new Set([id, ...team, ...said.keys()])]
+  const { down, failures } = settle(ids, said, list, id)
+  return { archive: ids.filter((one) => down.has(one)), failures }
 }
 
 /** Answer an archive question: stop first when the answer says so, then read the list. */
@@ -69,22 +91,21 @@ export async function archiveTeam({ id, choice, sessions, stopTree }) {
 
 /**
  * "Delete all": stop the lead with its team, read the list, then delete
- * every member the stop left down, each before the one that started it
- * (workers found only by the stop first, being the newest), and the lead
- * last. Resolves `{ gone, failures, leadError }`: the ids deleted, every
- * chat that stayed with its reason, and what to tell the one who asked when
- * the lead itself stayed.
+ * every member that is down after the stop, each before the one that
+ * started it (workers found only by the stop first, being the newest), and
+ * the lead last. Resolves `{ gone, failures, leadError }`: the ids deleted,
+ * every chat that stayed with its reason, and what to tell the one who
+ * asked when the lead itself stayed.
  */
 export async function deleteTeam({ id, sessions, stopTree, deleteOne }) {
   const outcome = await stopTree(id, { includeSelf: true })
   const list = sessions()
   const said = outcomes(outcome)
-  const failures = failuresOf(said, list)
-  const failed = new Set(failures.map((f) => f.id))
   const tree = descendantsOf(list, id).map(({ session }) => session.id)
-  const known = new Set(tree)
-  const found = [...said.keys()].filter((one) => one !== id && !known.has(one))
-  const order = [...found, ...[...tree].reverse()].filter((one) => !failed.has(one))
+  const known = new Set([id, ...tree])
+  const found = [...said.keys()].filter((one) => !known.has(one))
+  const { down, failures } = settle([id, ...tree, ...found], said, list, id)
+  const order = [...found, ...[...tree].reverse()].filter((one) => down.has(one))
   const gone = new Set()
   for (const one of order) {
     try {
@@ -95,7 +116,7 @@ export async function deleteTeam({ id, sessions, stopTree, deleteOne }) {
     }
   }
   let leadError = null
-  if (failed.has(id)) {
+  if (!down.has(id)) {
     leadError = new Error('This chat did not stop, so it was not deleted')
   } else {
     try {
@@ -106,6 +127,16 @@ export async function deleteTeam({ id, sessions, stopTree, deleteOne }) {
     }
   }
   return { gone, failures, leadError }
+}
+
+/**
+ * The question's one row when the work behind an answer threw before it
+ * could say what went: the chat itself, and why. Nothing was hidden or
+ * deleted by then that the list would not show.
+ */
+export function teardownFailure(id, sessions, err) {
+  const list = Array.isArray(sessions) ? sessions : []
+  return [{ id, name: nameFor(id, list, new Map()), reason: errorCopy(err) }]
 }
 
 /**

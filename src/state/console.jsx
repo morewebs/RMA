@@ -15,7 +15,7 @@ import { loadArchived, saveArchived, withArchived } from '../archive.js'
 import { webFetch } from '../web/transport.js'
 import { descendantsOf } from '../team.js'
 import { chatClient, stopTree as stopTreeOn } from '../stop-tree.js'
-import { answeredAsk, archiveTeam, deleteTeam, settledAsk } from '../team-teardown.js'
+import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } from '../team-teardown.js'
 import { firstMessageDelivery } from '../first-message.js'
 
 export const ConsoleContext = createContext(null)
@@ -1316,7 +1316,15 @@ export function ConsoleProvider({ children }) {
       if (asking.length === 0) return applyArchived(id, value)
       return askTeam(id, 'archive').then(async (choice) => {
         if (choice == null) return false
-        const { archive, failures } = await archiveTeam({ id, choice, sessions: () => sessionsRef.current, stopTree })
+        let plan
+        try {
+          plan = await archiveTeam({ id, choice, sessions: () => sessionsRef.current, stopTree })
+        } catch (err) {
+          // The question must not stay stuck on "Stopping": it says why.
+          settleTeamAsk(id, teardownFailure(id, sessionsRef.current, err))
+          return false
+        }
+        const { archive, failures } = plan
         settleTeamAsk(id, failures)
         let saved = false
         for (const one of archive) {
@@ -1353,12 +1361,19 @@ export function ConsoleProvider({ children }) {
         forget(new Set([id]))
         return
       }
-      const { gone, failures, leadError } = await deleteTeam({
-        id,
-        sessions: () => sessionsRef.current,
-        stopTree,
-        deleteOne: (one) => api.deleteSession(one),
-      })
+      let result
+      try {
+        result = await deleteTeam({
+          id,
+          sessions: () => sessionsRef.current,
+          stopTree,
+          deleteOne: (one) => api.deleteSession(one),
+        })
+      } catch (err) {
+        settleTeamAsk(id, teardownFailure(id, sessionsRef.current, err))
+        throw err
+      }
+      const { gone, failures, leadError } = result
       forget(gone)
       settleTeamAsk(id, failures)
       if (leadError) throw leadError
