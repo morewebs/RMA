@@ -68,6 +68,14 @@ fi
 grep -q 'TARGETED_DEVICE_FAMILY: "1"' "$spec" \
   || die "could not set TARGETED_DEVICE_FAMILY in $spec (the Tauri template changed?)"
 
+# New projects get this from tauri.ios.conf.json. Update existing projects
+# in place too: the Rust static library cannot link an SDK framework itself.
+if ! grep -q 'sdk: AuthenticationServices.framework' "$spec"; then
+  perl -0pi -e 's/^([ \t]+- sdk: )UIKit\.framework$/$&\n$1AuthenticationServices.framework/m' "$spec"
+fi
+grep -q 'sdk: AuthenticationServices.framework' "$spec" \
+  || die "could not add AuthenticationServices to $spec (the Tauri template changed?)"
+
 # The project file is made from project.yml: make it again so the manifest
 # (a file in the *_iOS folder, which project.yml lists as sources) and the
 # device family are in it.
@@ -82,6 +90,7 @@ say "xcodegen"
 pbx="$(find "$GEN" -maxdepth 2 -name project.pbxproj -path '*.xcodeproj/*' | head -n 1)"
 [ -n "$pbx" ] || die "no project.pbxproj under $GEN"
 grep -q 'PrivacyInfo.xcprivacy in Resources' "$pbx" || die "the privacy manifest is not in the app's resources ($pbx)"
+grep -q 'AuthenticationServices.framework in Frameworks' "$pbx" || die "AuthenticationServices is not linked ($pbx)"
 grep -Eq 'TARGETED_DEVICE_FAMILY = "?1"?;' "$pbx" || die "the project is not iPhone only ($pbx)"
 if grep -Eq 'TARGETED_DEVICE_FAMILY = "1,2";' "$pbx"; then die "a build setting still targets iPad ($pbx)"; fi
 

@@ -5,6 +5,7 @@ license = "Apache-2.0"
 edition = "2021"
 
 [build-dependencies]
+cc = "1"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
@@ -86,11 +87,8 @@ tokio = { version = "1", features = ["time", "sync"] }
 android_system_properties = "0.1"
 
 [target.'cfg(target_os = "ios")'.dependencies]
-# UIKit messages the shell sends itself: the web view edge to edge, and the
-# sign-in's Safari sheet closed once it has come back. Both already ship
-# with Tauri on iOS.
+# UIKit messages for fitting the web view to the safe area.
 objc2 = "0.6"
-block2 = "0.6"
 
 [lib]
 name = "openremote_ui_desktop_lib"

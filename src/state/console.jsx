@@ -10,6 +10,7 @@ import { samePayload } from './same.js'
 import { errorCopy } from '../error-copy.js'
 import { isMobile, openExternal } from '../platform.js'
 import { finishSignInHandoff } from '../cloud-sign-in.js'
+import MobileCloudSignIn from '../MobileCloudSignIn.jsx'
 import { relayAppSignIn } from '../app-signin.js'
 import { loadArchived, saveArchived, withArchived } from '../archive.js'
 import { webFetch } from '../web/transport.js'
@@ -1172,15 +1173,38 @@ export function ConsoleProvider({ children }) {
     }
   }, [api, stillCurrent])
 
-  // Sign-in happens in the system browser, which the daemon opens; the
-  // poll picks up the result when the browser comes back. On a phone the
-  // shell opens it instead, in a browser tab that returns to the app.
-  const signInCloud = useCallback(async () => {
-    const started = await api.cloudSignIn({ open: !isMobile })
+  const [mobileSignIn, setMobileSignIn] = useState(null)
+  const mobileSignInRef = useRef(null)
+  const browserSignIn = useCallback(async (provider) => {
+    const started = await api.cloudSignIn({ open: !isMobile, provider })
     const handoff = await finishSignInHandoff(started, isMobile ? openExternal : null)
     await refreshCloud()
     return handoff
   }, [api, refreshCloud])
+
+  const signInCloud = useCallback(() => {
+    if (!isMobile || !hasTauri) return browserSignIn()
+    if (mobileSignInRef.current) return mobileSignInRef.current.promise
+    let finish
+    const promise = new Promise((resolve) => { finish = resolve })
+    const attempt = { api, promise, finish }
+    mobileSignInRef.current = attempt
+    setMobileSignIn(attempt)
+    return promise
+  }, [api, browserSignIn])
+
+  const finishMobileSignIn = useCallback((attempt, result) => {
+    if (mobileSignInRef.current !== attempt) return
+    mobileSignInRef.current = null
+    setMobileSignIn(null)
+    attempt.finish(result)
+  }, [])
+
+  useEffect(() => {
+    if (mobileSignIn && (mobileSignIn.api !== api || connection.state !== 'connected')) {
+      finishMobileSignIn(mobileSignIn)
+    }
+  }, [api, connection.state, mobileSignIn, finishMobileSignIn])
 
   const cancelCloudSignIn = useCallback(async () => {
     setCloud(await api.cloudSignInCancel())
@@ -1976,7 +2000,22 @@ export function ConsoleProvider({ children }) {
       retryDaemon,
     ],
   )
-  return <ConsoleContext.Provider value={value}>{children}</ConsoleContext.Provider>
+  return (
+    <ConsoleContext.Provider value={value}>
+      {children}
+      {mobileSignIn && mobileSignIn.api === api && (
+        <MobileCloudSignIn
+          requestCode={(email) => api.cloudEmailStart(email)}
+          verifyCode={async (id, code) => {
+            await api.cloudEmailVerify(id, code)
+            await refreshCloud()
+          }}
+          openProvider={browserSignIn}
+          onFinish={(result) => finishMobileSignIn(mobileSignIn, result)}
+        />
+      )}
+    </ConsoleContext.Provider>
+  )
 }
 
 export function useConsole() {

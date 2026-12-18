@@ -79,6 +79,10 @@ pub enum Phase {
 pub enum CloudError {
     #[error("that sign-in expired or was already used - start again")]
     StaleSignIn,
+    #[error("email sign-in is only available in the RMA phone app")]
+    EmailPhoneOnly,
+    #[error("{message}")]
+    EmailSignIn { status: u16, message: String },
     #[error("this computer is already in OpenRemote Cloud")]
     AlreadyEnrolled,
     #[error("sign in to OpenRemote Cloud first")]
@@ -103,6 +107,14 @@ struct Pending {
     verifier: String,
     redirect_uri: String,
     started: Instant,
+    email_id: Option<String>,
+}
+
+fn email_service_unavailable() -> CloudError {
+    CloudError::EmailSignIn {
+        status: 503,
+        message: "Email sign-in is unavailable. Try again or use browser sign-in.".into(),
+    }
 }
 
 /// Sign-ins the browser may still finish. Every click on "Sign in" opens its
@@ -284,6 +296,17 @@ impl Cloud {
             &state,
             &pkce.challenge,
         );
+        let revision = self.remember_signin(Pending {
+            state,
+            verifier: pkce.verifier,
+            redirect_uri,
+            started: Instant::now(),
+            email_id: None,
+        });
+        (url, revision)
+    }
+
+    fn remember_signin(&self, pending: Pending) -> u64 {
         let mut inner = self.inner();
         inner
             .pending
@@ -291,20 +314,115 @@ impl Cloud {
         if inner.pending.len() >= MAX_PENDING_SIGN_INS {
             inner.pending.remove(0);
         }
-        inner.pending.push(Pending {
-            state,
-            verifier: pkce.verifier,
-            redirect_uri,
-            started: Instant::now(),
-        });
-        inner.error = None;
-        if matches!(
-            inner.phase,
-            Phase::SignedOut | Phase::Relink | Phase::Revoked
-        ) {
+        if pending.email_id.is_none()
+            && matches!(
+                inner.phase,
+                Phase::SignedOut | Phase::Relink | Phase::Revoked
+            )
+        {
             inner.phase = Phase::SigningIn;
         }
-        (url, inner.sign_in_revision)
+        inner.error = None;
+        inner.pending.push(pending);
+        inner.sign_in_revision
+    }
+
+    pub async fn request_email_signin(&self, email: &str) -> Result<Value, CloudError> {
+        self.require_email_phone()?;
+        let pkce = oauth::Pkce::new();
+        let started = Instant::now();
+        let body = self
+            .email_signin_request(
+                "start",
+                json!({
+                    "email": email, "challenge": pkce.challenge,
+                }),
+                202,
+            )
+            .await?;
+        let id = body["id"]
+            .as_str()
+            .filter(|id| id.len() == 32)
+            .ok_or_else(email_service_unavailable)?;
+        self.remember_signin(Pending {
+            state: oauth::new_state(),
+            verifier: pkce.verifier,
+            redirect_uri: config::APP_REDIRECT.into(),
+            started,
+            email_id: Some(id.to_owned()),
+        });
+        Ok(json!({"id": id, "retry_after": body["retry_after"]}))
+    }
+
+    pub async fn verify_email_signin(&self, id: &str, code: &str) -> Result<SignedIn, CloudError> {
+        self.require_email_phone()?;
+        let (state, verifier) = {
+            let inner = self.inner();
+            let pending = inner
+                .pending
+                .iter()
+                .find(|p| p.email_id.as_deref() == Some(id) && p.started.elapsed() < SIGN_IN_WINDOW)
+                .ok_or(CloudError::StaleSignIn)?;
+            (pending.state.clone(), pending.verifier.clone())
+        };
+        let body = self
+            .email_signin_request(
+                "verify",
+                json!({
+                    "id": id, "code": code, "verifier": verifier,
+                }),
+                200,
+            )
+            .await?;
+        let code = body["code"]
+            .as_str()
+            .filter(|code| !code.is_empty())
+            .ok_or_else(email_service_unavailable)?;
+        self.finish_signin(code, &state).await
+    }
+
+    fn require_email_phone(&self) -> Result<(), CloudError> {
+        if config::is_phone(&self.config.platform)
+            && self.config.redirect_uri.as_deref() == Some(config::APP_REDIRECT)
+            && self.config.client_id == config::CLIENT_ID
+        {
+            Ok(())
+        } else {
+            Err(CloudError::EmailPhoneOnly)
+        }
+    }
+
+    async fn email_signin_request(
+        &self,
+        step: &str,
+        data: Value,
+        success: u16,
+    ) -> Result<Value, CloudError> {
+        let response = self
+            .http
+            .json(
+                "POST",
+                &format!("{}/oauth/mobile/email/{step}", self.config.auth_issuer),
+                None,
+                Some(&data),
+            )
+            .await
+            .map_err(|_| email_service_unavailable())?;
+        if response.status == success {
+            Ok(response.json())
+        } else if matches!(response.status, 400 | 429) {
+            Err(CloudError::EmailSignIn {
+                status: response.status,
+                message: match (step, response.status) {
+                    (_, 429) => "Too many code requests. Wait before trying again.",
+                    ("start", _) => "Enter a valid email address.",
+                    _ => "That code is wrong, expired, or used. Check it or request a new one.",
+                }
+                .into(),
+            })
+        } else {
+            Err(email_service_unavailable())
+        }
     }
 
     pub fn cancel_signin(&self) {

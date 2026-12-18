@@ -90,6 +90,11 @@ export default function AddMachineModal({ onClose }) {
     setError(null)
     try {
       const started = await signInCloud()
+      if (!started) return
+      if (started.completed) {
+        await mint()
+        return
+      }
       const url = webLink(started?.authorize_url)
       if (!url) throw consoleError('No Cloud sign-in link was returned.')
       setSignInPage({ url, opened: Boolean(started.opened), revision: started.sign_in_revision })

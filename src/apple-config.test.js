@@ -34,6 +34,16 @@ test('the iPhone app hears the same sign-in return address as Android', () => {
   assert.match(read('../src-tauri/Info.ios.plist'), new RegExp(`<string>${name.replaceAll('.', '\\.')}</string>`))
 })
 
+test('iPhone Cloud sign-in uses AuthenticationServices, not the generic browser opener', () => {
+  assert.ok(ios.bundle.iOS.frameworks.includes('AuthenticationServices'))
+  const shell = read('../src-tauri/src/mobile.rs')
+  assert.match(shell, /#\[cfg\(target_os = "ios"\)\]\s*return ios::start_sign_in\(&app, url\)\.await/)
+  const session = read('../src-tauri/apple/WebAuthentication.m')
+  assert.match(session, /\[\[ASWebAuthenticationSession alloc\]\s+initWithURL:/)
+  assert.match(session, /callbackURLScheme:scheme/)
+  assert.match(session, /returned\(callbackURL\.absoluteString\.UTF8String\)/)
+})
+
 test('no config the iPhone build loads carries the dev identifier', () => {
   const dev = json('../src-tauri/tauri.dev.conf.json')
   assert.notEqual(ios.identifier, dev.identifier)

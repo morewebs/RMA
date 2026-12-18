@@ -62,6 +62,16 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+        println!("cargo:rerun-if-changed=apple/WebAuthentication.m");
+        cc::Build::new()
+            .file("apple/WebAuthentication.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("rma_web_authentication");
+        println!("cargo:rustc-link-lib=framework=AuthenticationServices");
+    }
+
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),

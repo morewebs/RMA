@@ -3,6 +3,7 @@
   "bundle": {
     "externalBin": [],
     "iOS": {
+      "frameworks": ["AuthenticationServices"],
       "minimumSystemVersion": "15.0",
       "bundleVersion": "33"
     }

@@ -14,6 +14,48 @@ fn rid() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+#[tokio::test]
+async fn a_phone_signs_in_with_email_without_a_browser_callback() {
+    let cloud = FakeCloud::start().await;
+    let mut config = config(&cloud, "iPhone");
+    config.platform = "ios".into();
+    config.redirect_uri = Some(openremote_cloud::config::APP_REDIRECT.into());
+    let (daemon, _) = start_embedded(config).await;
+    let start = "/cloud/signin/email/start";
+    let verify = "/cloud/signin/email/verify";
+    let started = call(
+        &daemon,
+        "POST",
+        start,
+        Some(json!({"email": "phone@example.test"})),
+    )
+    .await;
+    assert_eq!(started.status, 200, "{}", started.raw);
+    assert!(started.body.get("authorize_url").is_none());
+    let id = started.body["id"].as_str().unwrap();
+    assert_eq!(
+        call(
+            &daemon,
+            "POST",
+            verify,
+            Some(json!({"id": id, "code": "000000"}))
+        )
+        .await
+        .status,
+        400
+    );
+    let correct = json!({"id": id, "code": fake_cloud::TEST_EMAIL_CODE});
+    let finished = call(&daemon, "POST", verify, Some(correct.clone())).await;
+    assert_eq!(finished.status, 200, "{}", finished.raw);
+    assert_eq!(finished.body["sign_in_revision"], 1);
+    assert_eq!(finished.body["device"]["platform"], "ios");
+    assert_eq!(finished.body["account"]["email"], "phone@example.test");
+    assert_eq!(
+        call(&daemon, "POST", verify, Some(correct)).await.status,
+        400
+    );
+}
+
 /// A phone signed in the way the app does it: the browser lands on the
 /// app's scheme, and the OS hands that address to the app.
 async fn phone(

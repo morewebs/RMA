@@ -71,6 +71,7 @@ struct World {
     accounts: HashMap<String, String>,
     current_user: String,
     codes: HashMap<String, Code>,
+    email_signins: HashMap<String, Code>,
     access: HashMap<String, String>,
     refresh: HashMap<String, String>,
     devices: HashMap<String, Device>,
@@ -288,6 +289,8 @@ fn router(cloud: FakeCloud) -> Router {
     Router::new()
         .route("/v1/auth/oauth/authorize", get(authorize))
         .route("/v1/auth/oauth/token", post(token_endpoint))
+        .route("/v1/auth/oauth/mobile/email/start", post(email_start))
+        .route("/v1/auth/oauth/mobile/email/verify", post(email_verify))
         .route("/v1/auth/oauth/revoke", post(revoke))
         .route("/v1/openremote/devices", get(list_devices).post(register))
         .route(
@@ -348,6 +351,60 @@ struct TokenForm {
     client_id: Option<String>,
     code_verifier: Option<String>,
     refresh_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct EmailStart {
+    email: String,
+    challenge: String,
+}
+
+// Test backend only: the real issuer emails an unpredictable code.
+pub const TEST_EMAIL_CODE: &str = "123456";
+
+async fn email_start(State(cloud): State<FakeCloud>, Json(body): Json<EmailStart>) -> Response {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let account = cloud.account_id(&body.email);
+    cloud.world().email_signins.insert(
+        id.clone(),
+        Code {
+            account,
+            redirect_uri: "space.moreweb.openremote:/cloud/callback".into(),
+            challenge: body.challenge,
+        },
+    );
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({"id": id, "retry_after": 60})),
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct EmailVerify {
+    id: String,
+    code: String,
+    verifier: String,
+}
+
+async fn email_verify(State(cloud): State<FakeCloud>, Json(body): Json<EmailVerify>) -> Response {
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(body.verifier.as_bytes()));
+    let mut world = cloud.world();
+    if body.code != TEST_EMAIL_CODE
+        || !world
+            .email_signins
+            .get(&body.id)
+            .is_some_and(|code| code.challenge == challenge)
+    {
+        return error(StatusCode::BAD_REQUEST, "invalid_code");
+    }
+    let grant = world
+        .email_signins
+        .remove(&body.id)
+        .expect("checked under lock");
+    let code = token("code_");
+    world.codes.insert(code.clone(), grant);
+    Json(json!({"code": code})).into_response()
 }
 
 fn tokens(cloud: &FakeCloud, account: String) -> Response {

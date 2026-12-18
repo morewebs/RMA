@@ -39,6 +39,14 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/cloud", get(crate::cloud_http::view))
         .route("/cloud/signin", post(crate::cloud_http::sign_in))
         .route(
+            "/cloud/signin/email/start",
+            post(crate::cloud_http::email_start),
+        )
+        .route(
+            "/cloud/signin/email/verify",
+            post(crate::cloud_http::email_verify),
+        )
+        .route(
             "/cloud/signin/cancel",
             post(crate::cloud_http::cancel_sign_in),
         )

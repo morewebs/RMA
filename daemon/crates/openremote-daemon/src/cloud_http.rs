@@ -25,6 +25,7 @@ pub struct SignInBody {
     /// Open the sign-in page in the system browser from here.
     #[serde(default)]
     open: bool,
+    provider: Option<String>,
 }
 
 /// Starts a sign-in and hands back the page to open in the browser; with
@@ -38,12 +39,69 @@ pub async fn sign_in(State(app): State<Arc<App>>, body: axum::body::Bytes) -> Re
         )
             .into_response();
     };
-    let (url, sign_in_revision) = app.cloud.begin_signin(port);
+    let (mut url, sign_in_revision) = app.cloud.begin_signin(port);
     // An empty body is a plain start (no browser opened here).
     let body: SignInBody = serde_json::from_slice(&body).unwrap_or_default();
+    if let Some(provider @ ("google" | "github" | "apple")) = body.provider.as_deref() {
+        url.push_str("&provider=");
+        url.push_str(provider);
+    }
     let opened = body.open && open_browser(&url);
     Json(json!({"authorize_url": url, "opened": opened, "sign_in_revision": sign_in_revision}))
         .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct EmailStart {
+    email: String,
+}
+
+#[derive(Deserialize)]
+pub struct EmailVerify {
+    id: String,
+    code: String,
+}
+
+pub async fn email_start(State(app): State<Arc<App>>, Json(body): Json<EmailStart>) -> Response {
+    match app.cloud.request_email_signin(&body.email).await {
+        Ok(challenge) => ([(header::CACHE_CONTROL, "no-store")], Json(challenge)).into_response(),
+        Err(e) => email_error(e),
+    }
+}
+
+pub async fn email_verify(State(app): State<Arc<App>>, Json(body): Json<EmailVerify>) -> Response {
+    match app.cloud.verify_email_signin(&body.id, &body.code).await {
+        Ok(signed_in) if after_sign_in(&app, signed_in.device_id) => (
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(app.cloud.view()),
+        )
+            .into_response(),
+        Ok(_) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Signed in, but older synced chats could not be removed. Sign in again to retry cleanup.",
+        ),
+        Err(e) => email_error(e),
+    }
+}
+
+fn email_error(error: CloudError) -> Response {
+    let status = match &error {
+        CloudError::EmailSignIn { status, .. } => {
+            StatusCode::from_u16(*status).unwrap_or(StatusCode::BAD_GATEWAY)
+        }
+        CloudError::EmailPhoneOnly => StatusCode::FORBIDDEN,
+        CloudError::StaleSignIn => StatusCode::BAD_REQUEST,
+        _ => StatusCode::BAD_GATEWAY,
+    };
+    match error {
+        CloudError::EmailSignIn { .. } | CloudError::EmailPhoneOnly | CloudError::StaleSignIn => {
+            json_error(status, &error.to_string())
+        }
+        _ => json_error(
+            status,
+            "Sign-in did not finish. Request a new code and try again.",
+        ),
+    }
 }
 
 /// Opens `url` in the default browser. Only ever the sign-in page this
@@ -146,7 +204,6 @@ pub async fn callback(State(app): State<Arc<App>>, Query(q): Query<CallbackQuery
             // on, so the loop that makes that true on the wire starts before
             // anything can send the person away: a page must never describe a
             // machine that is not in the state it claims.
-            app.start_cloud();
             // The one call that makes an account switch safe, so it is not a
             // footnote: an earlier account's synced chats must be gone before
             // this one is announced. Purged on every sign-in rather than only
@@ -155,14 +212,7 @@ pub async fn callback(State(app): State<Arc<App>>, Query(q): Query<CallbackQuery
             // thing that knows what is on disk. A failure here stops the
             // announcement: the page below is the only place the person would
             // ever hear that another account's chats stayed behind.
-            let purged = {
-                let mut store = crate::supervisor::lock_recovering(&app.store);
-                store.purge_synced()
-            };
-            if let Err(e) = purged {
-                eprintln!(
-                    "openremote-daemon: signed in, but the chats copied here by an earlier account could not be removed: {e}"
-                );
+            if !after_sign_in(&app, signed_in.device_id) {
                 return page(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Signed in, but not cleaned up",
@@ -171,10 +221,6 @@ pub async fn callback(State(app): State<Arc<App>>, Query(q): Query<CallbackQuery
                         escape(&signed_in.account.email)
                     ),
                 );
-            }
-            {
-                let mut store = crate::supervisor::lock_recovering(&app.store);
-                let _ = store.set_this_device(Some(signed_in.device_id));
             }
             page(
                 StatusCode::OK,
@@ -194,6 +240,21 @@ pub async fn callback(State(app): State<Arc<App>>, Query(q): Query<CallbackQuery
             ),
         ),
     }
+}
+
+fn after_sign_in(app: &Arc<App>, device_id: DeviceId) -> bool {
+    {
+        let mut store = crate::supervisor::lock_recovering(&app.store);
+        if let Err(e) = store.purge_synced() {
+            eprintln!(
+                "openremote-daemon: signed in, but earlier synced chats could not be removed: {e}"
+            );
+            return false;
+        }
+        let _ = store.set_this_device(Some(device_id));
+    }
+    app.start_cloud();
+    true
 }
 
 fn escape(text: &str) -> String {

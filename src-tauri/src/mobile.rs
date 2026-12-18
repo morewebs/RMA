@@ -80,17 +80,16 @@ pub fn run() {
             start_daemon(app.handle().clone(), app.path().app_data_dir()?);
             #[cfg(target_os = "ios")]
             ios::fit_to_safe_area(app.handle());
-            let handle = app.handle().clone();
-            app.deep_link().on_open_url(move |event| {
+            app.deep_link().on_open_url(|event| {
                 for url in event.urls() {
-                    sign_in_returned(&handle, url.to_string());
+                    sign_in_returned(url.to_string());
                 }
             });
             // The return address can also be what started the app: the OS
             // may have stopped it while the browser was in front.
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 for url in urls {
-                    sign_in_returned(app.handle(), url.to_string());
+                    sign_in_returned(url.to_string());
                 }
             }
             Ok(())
@@ -208,16 +207,13 @@ fn device_name() -> String {
 /// The browser came back to the app's scheme: hand the address to the
 /// daemon, which finishes the sign-in as its loopback callback would. The
 /// console's poll sees the result.
-fn sign_in_returned(app: &tauri::AppHandle, url: String) {
-    if !url.starts_with(APP_REDIRECT) {
+fn sign_in_returned(url: String) {
+    if !url
+        .split_once('?')
+        .is_some_and(|(target, _)| target == APP_REDIRECT)
+    {
         return;
     }
-    // On the iPhone the sign-in page is a Safari sheet over the console,
-    // and the way back into the app leaves it open: close it.
-    #[cfg(target_os = "ios")]
-    ios::close_sign_in_sheet(app);
-    #[cfg(not(target_os = "ios"))]
-    let _ = app;
     tauri::async_runtime::spawn(async move {
         // The address can arrive before the daemon is up (a cold start).
         for _ in 0..300 {
@@ -236,11 +232,10 @@ fn sign_in_returned(app: &tauri::AppHandle, url: String) {
     });
 }
 
-/// Opens a web page outside the app: Cloud's sign-in page in an in-app
-/// browser tab (it comes back through the app's scheme), anything else (a
-/// link in a chat) in the phone's browser.
+/// Cloud sign-in uses an authentication session on iOS and a custom tab on
+/// Android. Ordinary links open in the phone's browser.
 #[tauri::command]
-fn open_url(app: tauri::AppHandle, url: String, sign_in: Option<bool>) -> Result<(), String> {
+async fn open_url(app: tauri::AppHandle, url: String, sign_in: Option<bool>) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("only web pages open from here".into());
     }
@@ -256,8 +251,13 @@ fn open_url(app: tauri::AppHandle, url: String, sign_in: Option<bool>) -> Result
                     .into(),
             );
         }
+        #[cfg(target_os = "ios")]
+        return ios::start_sign_in(&app, url).await;
     }
+    #[cfg(target_os = "android")]
     let with = sign_in.unwrap_or(false).then_some("inAppBrowser");
+    #[cfg(target_os = "ios")]
+    let with = None::<&str>;
     app.opener().open_url(url, with).map_err(|e| e.to_string())
 }
 
@@ -265,9 +265,64 @@ fn open_url(app: tauri::AppHandle, url: String, sign_in: Option<bool>) -> Result
 /// view controller (UIKit, on the main thread: `with_webview` runs there).
 #[cfg(target_os = "ios")]
 mod ios {
+    use std::ffi::{c_char, c_void, CStr, CString};
+
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
     use tauri::Manager;
+
+    extern "C" {
+        fn rma_start_web_authentication(
+            view: *mut c_void,
+            address: *const c_char,
+            callback_scheme: *const c_char,
+            returned: extern "C" fn(*const c_char),
+        ) -> bool;
+    }
+
+    pub async fn start_sign_in(app: &tauri::AppHandle, url: String) -> Result<(), String> {
+        let window = app.get_webview_window("main").ok_or("no sign-in window")?;
+        let address = CString::new(url).map_err(|_| "invalid sign-in address")?;
+        let (scheme, _) = super::APP_REDIRECT
+            .split_once(':')
+            .ok_or("no callback scheme")?;
+        let scheme = CString::new(scheme).map_err(|_| "invalid callback scheme")?;
+        let (send, receive) = tokio::sync::oneshot::channel();
+        window
+            .with_webview(move |platform| {
+                let view = platform.inner();
+                // SAFETY: with_webview supplies a live WKWebView on the main
+                // thread. The bridge copies both strings before returning.
+                let started = !view.is_null()
+                    && unsafe {
+                        rma_start_web_authentication(
+                            view,
+                            address.as_ptr(),
+                            scheme.as_ptr(),
+                            returned,
+                        )
+                    };
+                let _ = send.send(started);
+            })
+            .map_err(|e| e.to_string())?;
+        // Report whether the system opened the session, not whether the user
+        // has finished. The console keeps polling the daemon for that.
+        if receive.await.unwrap_or(false) {
+            Ok(())
+        } else {
+            Err("iOS could not start the sign-in session".into())
+        }
+    }
+
+    extern "C" fn returned(url: *const c_char) {
+        if !url.is_null() {
+            // SAFETY: the bridge supplies a NUL-terminated UTF-8 string
+            // valid for this call. Copy it before handing it to the daemon.
+            if let Ok(url) = unsafe { CStr::from_ptr(url) }.to_str() {
+                super::sign_in_returned(url.to_owned());
+            }
+        }
+    }
 
     /// UIScrollViewContentInsetAdjustmentNever.
     const INSET_ADJUSTMENT_NEVER: isize = 2;
@@ -315,29 +370,6 @@ mod ios {
                 pin(msg_send![webview, bottomAnchor], msg_send![keyboard, topAnchor]);
             }
             eprintln!("openremote: the web view follows the safe area and the keyboard");
-        });
-    }
-
-    /// The opener plugin shows the sign-in page in an SFSafariViewController
-    /// presented over the console. Once the sign-in has come back through
-    /// the app's scheme, nothing is left for the sheet to do.
-    pub fn close_sign_in_sheet(app: &tauri::AppHandle) {
-        let Some(window) = app.get_webview_window("main") else {
-            return;
-        };
-        let _ = window.with_webview(|platform| {
-            let controller = platform.view_controller().cast::<AnyObject>();
-            if controller.is_null() {
-                return;
-            }
-            // SAFETY: a live UIViewController, messaged on the main thread.
-            unsafe {
-                let presented: *mut AnyObject = msg_send![controller, presentedViewController];
-                if !presented.is_null() {
-                    let done: Option<&block2::Block<dyn Fn()>> = None;
-                    let () = msg_send![controller, dismissViewControllerAnimated: true, completion: done];
-                }
-            }
         });
     }
 }

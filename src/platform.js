@@ -37,10 +37,9 @@ export function webLink(url) {
 }
 
 /**
- * Opens a web page outside the app. In the Android app the shell does it
- * (Cloud's sign-in in an in-app browser tab, anything else in the phone's
- * browser); elsewhere a new tab. Anything that is not a web address is
- * refused here rather than at each caller, so no surface can hand a
+ * Opens a web page outside the console. On phones the shell handles Cloud
+ * sign-in and opens ordinary links in the phone's browser. Anything that is
+ * not a web address is refused here rather than at each caller, so no surface can hand a
  * `file:` link to the system; the refusal throws, so a caller that meant
  * to open a page reports it instead of pretending it did.
  *

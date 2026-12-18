@@ -160,9 +160,8 @@ xcrun simctl shutdown "$udid" 2> /dev/null || true
 
 note "screenshots: $out/iphone.png, $out/iphone-after-sign-in-return.png; log: $out/log.txt"
 grep -h 'openremote:' "$out/log.txt" | sed 's/^.*openremote:/    openremote:/' | head -n 20 || true
-# The sign-in page is a sheet inside the app, so the app stays in front
-# while it is open: a return that has to start the app is the rare case
-# (iOS stopped it meanwhile). Reported, not fatal.
+# The usual sign-in comes back to the authentication session. This cold
+# deep link exercises the external browser fallback. Reported, not fatal.
 [ "$cold" = 1 ] || warn "the sign-in address started the app but did not reach the sign-in (a cold start; see $out/log.txt)"
 [ "$alive" = 1 ] || die "the app was not running after the sign-in address started it (a crash? see $out/log.txt)"
 grep -q 'the web view follows the safe area and the keyboard' "$out/log.txt" \
