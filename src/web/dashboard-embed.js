@@ -65,7 +65,13 @@ export function dashboardPopup(state, win = window) {
   if (!STATE.test(state) || typeof win.BroadcastChannel !== 'function') {
     throw new Error('This browser cannot open the sign-in window. Open the console in a new tab instead.')
   }
-  const popup = win.open('about:blank', '_blank', 'popup,width=560,height=760')
+  const width = 560
+  const height = 760
+  // Use the browser window's bounds, not the embedded console's viewport.
+  const left = Math.round(win.screenX + (win.outerWidth - width) / 2)
+  const top = Math.round(win.screenY + (win.outerHeight - height) / 2)
+  const position = Number.isFinite(left) && Number.isFinite(top) ? `,left=${left},top=${top}` : ''
+  const popup = win.open('about:blank', '_blank', `popup,width=${width},height=${height}${position}`)
   if (!popup) throw new Error('Allow pop-ups for RMA, then try again.')
   let channel
   try {

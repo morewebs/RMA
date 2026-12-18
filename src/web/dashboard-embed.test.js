@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { assertDashboardAccount, dashboardContext, DASHBOARD_ORIGIN } from './dashboard-embed.js'
+import { assertDashboardAccount, dashboardContext, dashboardPopup, DASHBOARD_ORIGIN } from './dashboard-embed.js'
 import { configureDashboardSession, loadTokens, saveTokens } from './session.js'
 
 test('embedded console only takes an account from its trusted parent window', async () => {
@@ -34,6 +34,27 @@ test('embedded console only takes an account from its trusted parent window', as
   const standalone = {}
   standalone.parent = standalone
   assert.equal(await dashboardContext(standalone), null)
+})
+
+test('the sign-in popup opens centered on the dashboard browser window, not the iframe', () => {
+  const win = {
+    screenX: 140,
+    screenY: 100,
+    outerWidth: 1300,
+    outerHeight: 900,
+    innerWidth: 760,
+    innerHeight: 420,
+    BroadcastChannel: class { close() {} },
+    open(url, target, features) {
+      assert.equal(url, 'about:blank')
+      assert.equal(target, '_blank')
+      const options = new URLSearchParams(features.replaceAll(',', '&'))
+      assert.equal(options.get('left'), '510')
+      assert.equal(options.get('top'), '170')
+      return { sessionStorage: { setItem() {} }, close() {} }
+    },
+  }
+  dashboardPopup('a'.repeat(22), win).close()
 })
 
 test('console authorization must belong to the dashboard account', async () => {
