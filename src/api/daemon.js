@@ -1348,11 +1348,16 @@ export class DaemonApi {
       // rather than only aborted, because only a real fetch ties the
       // response body to the signal - the read itself must end either way.
       let quiet = null
+      // The watchdog's own error, kept where the catch can find it: aborting
+      // a real fetch fails the pending read with an AbortError at once, so
+      // that error, not this one, is the one that settles the race below.
+      let idleError = null
       const readOrQuiet = async (reader) => {
         const deadline = new Promise((_, reject) => {
           quiet = setTimeout(() => {
             const error = new Error('the event stream went quiet')
             error.idle = true
+            idleError = error
             controller.abort()
             reject(error)
           }, idleMs)
@@ -1438,11 +1443,12 @@ export class DaemonApi {
         }
         onClose?.(cursor)
       } catch (err) {
-        if (err?.idle) {
+        if (idleError || err?.idle) {
           // The watchdog's own close: the caller must see it, or the chat
-          // never re-dials and never says anything again.
+          // never re-dials and never says anything again. Whichever error
+          // won the race, the idle one is the reason.
           reader?.cancel?.().catch(() => {})
-          onClose?.(cursor, err)
+          onClose?.(cursor, idleError ?? err)
         } else if (err?.name !== 'AbortError') {
           // Anything that is not this handle's stop reports the last
           // cursor, and the error itself rides along as the second
@@ -1466,11 +1472,15 @@ export class DaemonApi {
     const controller = new AbortController()
     const run = async () => {
       let quiet = null
+      // As in events(): the abort fails the read first, so the catch needs
+      // the watchdog's own error to know this close was the watchdog's.
+      let idleError = null
       const readOrQuiet = async (reader) => {
         const deadline = new Promise((_, reject) => {
           quiet = setTimeout(() => {
             const error = new Error('the workspace stream went quiet')
             error.idle = true
+            idleError = error
             controller.abort()
             reject(error)
           }, idleMs)
@@ -1531,9 +1541,9 @@ export class DaemonApi {
         }
         onClose?.(null)
       } catch (err) {
-        if (err?.idle) {
+        if (idleError || err?.idle) {
           reader?.cancel?.().catch(() => {})
-          onClose?.(err)
+          onClose?.(idleError ?? err)
         } else if (err?.name !== 'AbortError') {
           onClose?.(err)
         }

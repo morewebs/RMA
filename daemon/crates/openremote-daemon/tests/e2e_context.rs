@@ -282,7 +282,8 @@ async fn the_usage_events_of_a_turn_carry_its_turn() {
     let id = created.body["id"].as_str().expect("session id").to_string();
     let path = format!("/sessions/{id}/events");
     until_kinds(&daemon, &path, &["session.status_changed"]).await;
-    for (request, text) in [("t-p1", "first turn"), ("t-p2", "second turn")] {
+    let mut events = Vec::new();
+    for (request, text, ended) in [("t-p1", "first turn", 1), ("t-p2", "second turn", 2)] {
         call(
             &daemon,
             "POST",
@@ -290,8 +291,13 @@ async fn the_usage_events_of_a_turn_carry_its_turn() {
             Some(json!({"request_id": request, "text": text})),
         )
         .await;
+        // The turn ends before the next prompt goes. A message that reaches
+        // Claude while its turn is still working is steered into that turn,
+        // which then ends once: sent back to back, the second prompt joins
+        // turn 0 whenever it beats the first result, and the second
+        // turn.completed never comes.
+        events = until_count(&daemon, &path, "turn.completed", ended).await;
     }
-    let events = until_count(&daemon, &path, "turn.completed", 2).await;
 
     let turns_of = |name: &str| -> Vec<Option<u64>> {
         events

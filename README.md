@@ -145,6 +145,13 @@ Teams are tested with Claude Code, Codex and OpenCode as leads and workers.
 
 A Task Board, automations on a schedule or webhook, bots with editable instructions and memory, a built-in browser agents can drive, and plugins. [Browse plugins](https://github.com/morewebs/OpenRemote-plugins) · [Build with the SDK](https://github.com/morewebs/rma-sdk)
 
+- **Work side by side.** Run as many chats as your machines can handle. Follow up to four in one window, or use Race to send the same prompt to multiple Apps.
+- **Review and undo.** See the changes a chat made and restore a turn's snapshot or fork the chat.
+- **Switch mid-chat.** Change the model, effort, approval mode, or even the App itself. Each App's slash commands pass through.
+- **Install on a headless machine.** Use **Cloud > Machines > Add a machine** on a Linux host. The Windows [npm launcher](npm/README.md) is not published to npm yet.
+
+[See all features](https://rma.moreweb.space/features).
+
 <details>
 <summary>Four Apps side by side</summary>
 
@@ -226,6 +233,10 @@ The desktop installers aren't code-signed yet, so SmartScreen asks you to choose
 ## Contributing
 
 Build and test from source with [docs/development.md](docs/development.md). Bugs and ideas go in [Issues](https://github.com/morewebs/RMA/issues). Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
+
+## License
+
+Apache-2.0 since v0.6.17 (14 December 2026). Releases up to v0.6.16 were AGPL-3.0-only.
 
 <p align="center">
   <a href="https://rma.moreweb.space/">Website</a> ·

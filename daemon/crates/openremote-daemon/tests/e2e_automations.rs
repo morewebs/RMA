@@ -136,7 +136,8 @@ async fn run_now_opens_the_chat_and_records_it() {
         &[
             "turn.started",
             "message.added",
-            // the init's model echo rides as session.updated
+            // the init's model echo rides as session.updated, ahead of the
+            // prompt or inside the turn (order-free in the match)
             "session.updated",
             "message.added",
             "context.used",
@@ -298,7 +299,8 @@ async fn webhooks_fire_only_with_their_own_key() {
         &[
             "turn.started",
             "message.added",
-            // the init's model echo rides as session.updated
+            // the init's model echo rides as session.updated, ahead of the
+            // prompt or inside the turn (order-free in the match)
             "session.updated",
             "message.added",
             "context.used",
@@ -664,7 +666,8 @@ async fn the_clock_fires_schedules_on_the_machines_own_wall_time() {
         &[
             "turn.started",
             "message.added",
-            // the init's model echo rides as session.updated
+            // the init's model echo rides as session.updated, ahead of the
+            // prompt or inside the turn (order-free in the match)
             "session.updated",
             "message.added",
             "context.used",
@@ -691,6 +694,66 @@ async fn the_clock_fires_schedules_on_the_machines_own_wall_time() {
         "one fire per minute; raw: {}",
         sessions.raw
     );
+}
+
+/// A fired chat's init echo has no fixed place in its stream. The chat is
+/// created and then prompted, and the harness reports its init whenever it
+/// has booted: the echo lands inside the first turn when the prompt wins, and
+/// ahead of it, after an idle status, when the init wins. The second order is
+/// the one a loaded runner produced; the wanted list the fired-chat tests
+/// share must match both, and must still want the echo and the turn's end.
+#[test]
+fn a_fired_chats_init_echo_matches_before_the_prompt_or_inside_the_turn() {
+    let wanted = [
+        "turn.started",
+        "message.added",
+        "session.updated",
+        "message.added",
+        "context.used",
+        "usage.cost",
+        "turn.completed",
+        "session.status_changed",
+    ];
+    let prompt_first = [
+        "session.created",
+        "session.status_changed",
+        "turn.started",
+        "message.added",
+        "session.updated",
+        "message.added",
+        "context.used",
+        "usage.cost",
+        "turn.completed",
+        "session.status_changed",
+    ];
+    let init_first = [
+        "session.created",
+        "session.status_changed",
+        "session.updated",
+        "session.status_changed",
+        "turn.started",
+        "message.added",
+        "message.added",
+        "context.used",
+        "usage.cost",
+        "turn.completed",
+        "session.status_changed",
+    ];
+    let kinds = |list: &[&str]| list.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+    assert!(suffix_with_slack(&kinds(&prompt_first), &wanted));
+    assert!(suffix_with_slack(&kinds(&init_first), &wanted));
+    // Still a suffix: a turn that has not ended yet does not match.
+    assert!(!suffix_with_slack(
+        &kinds(&init_first[..init_first.len() - 2]),
+        &wanted
+    ));
+    // And the echo is still wanted: a stream without one does not match.
+    let no_echo: Vec<&str> = init_first
+        .iter()
+        .copied()
+        .filter(|k| *k != "session.updated")
+        .collect();
+    assert!(!suffix_with_slack(&kinds(&no_echo), &wanted));
 }
 
 /// An effort picked on the rule rides into the chat it fires. Codex's own

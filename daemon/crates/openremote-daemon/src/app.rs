@@ -825,6 +825,30 @@ pub fn event_stream(
     session_id: SessionId,
     after: Option<u64>,
 ) -> impl Stream<Item = Result<Vec<u8>, std::convert::Infallible>> + Send + 'static {
+    event_stream_every(app, session_id, after, SSE_KEEP_ALIVE)
+}
+
+/// How often a stream writes a keep-alive comment. The console takes two
+/// missed ones and a margin (35 s) for a dead socket and re-dials.
+const SSE_KEEP_ALIVE: Duration = Duration::from_secs(15);
+
+/// The keep-alive clock for one stream. It ticks on its own schedule: a sleep
+/// made fresh on each pass of the loop started over at every broadcast, and
+/// the broadcast carries every chat's events, so a quiet chat beside a busy
+/// one (a lead waiting on its worker) never got a keep-alive and the console
+/// took the silence for a dead socket.
+fn keep_alive_clock(every: Duration) -> tokio::time::Interval {
+    let mut clock = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+    clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    clock
+}
+
+fn event_stream_every(
+    app: Arc<App>,
+    session_id: SessionId,
+    after: Option<u64>,
+    keep_alive_every: Duration,
+) -> impl Stream<Item = Result<Vec<u8>, std::convert::Infallible>> + Send + 'static {
     let (tx, rx) = mpsc::channel::<Vec<u8>>(64);
     tokio::spawn(async move {
         let mut live = app.supervisor.subscribe();
@@ -862,10 +886,8 @@ pub fn event_stream(
             Lagged,
             Closed,
         }
+        let mut keep_alive = keep_alive_clock(keep_alive_every);
         loop {
-            let keep_alive = async {
-                tokio::time::sleep(Duration::from_secs(15)).await;
-            };
             let incoming = async {
                 match live.recv().await {
                     Ok(raw) => match serde_json::from_str::<openremote_core::Event>(&raw) {
@@ -880,7 +902,7 @@ pub fn event_stream(
             };
             tokio::select! {
                 biased;
-                _ = keep_alive => {
+                _ = keep_alive.tick() => {
                     if tx.send(b": keep-alive\n\n".to_vec()).await.is_err() {
                         return;
                     }
@@ -939,6 +961,13 @@ fn sse_frame(event: &openremote_core::Event) -> Vec<u8> {
 pub fn workspace_stream(
     app: Arc<App>,
 ) -> impl Stream<Item = Result<Vec<u8>, std::convert::Infallible>> + Send + 'static {
+    workspace_stream_every(app, SSE_KEEP_ALIVE)
+}
+
+fn workspace_stream_every(
+    app: Arc<App>,
+    keep_alive_every: Duration,
+) -> impl Stream<Item = Result<Vec<u8>, std::convert::Infallible>> + Send + 'static {
     let (tx, rx) = mpsc::channel::<Vec<u8>>(32);
     tokio::spawn(async move {
         let mut live = app.supervisor.subscribe_workspace();
@@ -955,8 +984,8 @@ pub fn workspace_stream(
         {
             return;
         }
+        let mut keep_alive = keep_alive_clock(keep_alive_every);
         loop {
-            let keep_alive = tokio::time::sleep(Duration::from_secs(15));
             let flush_wait = async {
                 if let Some(deadline) = flush_deadline {
                     tokio::time::sleep_until(deadline).await;
@@ -981,7 +1010,7 @@ pub fn workspace_stream(
                         }
                     }
                 }
-                _ = keep_alive => {
+                _ = keep_alive.tick() => {
                     if tx.send(b": keep-alive\n\n".to_vec()).await.is_err() {
                         return;
                     }
@@ -1306,6 +1335,62 @@ mod tests {
         assert!(!next_str.contains("foreign-note"), "got: {next_str}");
 
         let _ = stream;
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_quiet_session_stream_keeps_its_keep_alive_while_another_chat_talks() {
+        use futures_util::StreamExt;
+
+        // The team lead waiting on its worker: the lead's own stream has
+        // nothing to say while the worker's events reach the broadcast every
+        // few moments. The keep-alive must still arrive on time, or the
+        // console takes the quiet stream for a dead socket.
+        let dir = std::env::temp_dir().join(format!("or-app-ka-{}", uuid::Uuid::new_v4()));
+        let app = App::new(AppOptions {
+            token: "test-token".into(),
+            data_dir: dir.clone(),
+            cloud: openremote_cloud::CloudConfig::from_env(),
+        })
+        .await;
+        let quiet_id = SessionId::new();
+        let busy_id = SessionId::new();
+        let every = Duration::from_millis(200);
+        let mut stream =
+            std::pin::pin!(event_stream_every(Arc::clone(&app), quiet_id, None, every));
+
+        let talker = {
+            let app = Arc::clone(&app);
+            tokio::spawn(async move {
+                for seq in 1..=40u64 {
+                    let event = openremote_core::Event {
+                        seq,
+                        session_id: busy_id,
+                        at: None,
+                        actor_device_id: None,
+                        payload: openremote_core::EventPayload::NoteAdded {
+                            text: "the worker is busy".into(),
+                        },
+                    };
+                    app.supervisor
+                        .announce(serde_json::to_string(&event).unwrap());
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+        };
+
+        // Four broadcasts land inside every keep-alive period. Before the
+        // clock was the stream's own, each one started the wait over and
+        // nothing arrived here at all.
+        let frame = tokio::time::timeout(every * 4, stream.next())
+            .await
+            .expect("a keep-alive within the period, despite the other chat")
+            .expect("frame")
+            .unwrap();
+        assert_eq!(frame, b": keep-alive\n\n".to_vec());
+
+        talker.abort();
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }
