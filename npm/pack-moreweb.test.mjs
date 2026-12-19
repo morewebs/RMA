@@ -33,6 +33,7 @@ test("the packed moreweb CLI can be resolved and run by npm without dependencies
   assert.equal(manifest.dependencies, undefined);
   assert.equal(manifest.scripts, undefined);
   assert.deepEqual(extract("bin/openremote.mjs"), readFileSync(source));
+  assert.deepEqual(extract("LICENSE"), readFileSync(new URL("./moreweb/LICENSE", import.meta.url)), "the published launcher retains its license notice");
 
   const { runNpm } = await import("./pack-moreweb.mjs");
   const help = runNpm([

@@ -1,9 +1,17 @@
 # Third-party notices
 
-RMA is Copyright (C) 2026 moreweb, licensed Apache-2.0; the
-license lives in LICENSE beside this file. This file credits the
-third-party software and fonts that ship inside its artifacts, and
-carries the license texts at the end.
+This file credits the third-party software and fonts that ship inside
+RMA's artifacts, and carries their license texts at the end.
+
+## RMA license notice
+
+Copyright (C) 2026 moreweb
+
+SPDX-License-Identifier: Apache-2.0
+
+The [Apache 2.0 license text](LICENSE) is in LICENSE beside this file.
+
+Boratech (boratech.uk) is granted permission to commercially release this app.
 
 ## What ships where
 

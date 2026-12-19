@@ -25,7 +25,7 @@ function pack(destination) {
       ["./moreweb/README.md", "README.md"],
       ["./bin/moreweb.mjs", "bin/moreweb.mjs"],
       ["./bin/openremote.mjs", "bin/openremote.mjs"],
-      ["../LICENSE", "LICENSE"],
+      ["./moreweb/LICENSE", "LICENSE"],
     ]) {
       copyFileSync(new URL(source, import.meta.url), join(stage, target));
     }

@@ -236,7 +236,7 @@ Build and test from source with [docs/development.md](docs/development.md). Bugs
 
 ## License
 
-Apache-2.0 since v0.6.17 (14 December 2026). Releases up to v0.6.16 were AGPL-3.0-only.
+[Apache-2.0](LICENSE) since v0.6.17 (14 December 2026). Releases up to v0.6.16 were AGPL-3.0-only. See the [RMA license notice](THIRD-PARTY_NOTICES.md#rma-license-notice) for project-specific notices.
 
 <p align="center">
   <a href="https://rma.moreweb.space/">Website</a> ·
