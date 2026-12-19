@@ -10,7 +10,7 @@ use common::*;
 use openremote_core::PluginPower;
 use openremote_core::model::PermissionWord;
 use openremote_daemon::plugins::{HarnessSpec, HarnessTraits};
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// The driver fixture, built once per test process - the same rescue the
 /// agent fixture uses when CI has not built it up front.
@@ -820,6 +820,85 @@ async fn a_plugin_harness_approval_can_be_answered() {
         .find(|(_, payload)| kind(payload) == "turn.completed")
         .expect("the turn completes");
     assert_eq!(completed.1["coarse"], "completed");
+}
+
+#[tokio::test]
+async fn a_plugin_harness_ask_it_closes_itself_is_retired_and_the_turn_goes_on() {
+    let folder = tempfile::tempdir().expect("plugin folder");
+    let mut closing = spec(folder.path());
+    closing.args = vec!["closes-ask".into()];
+    let daemon = start_daemon_with_plugins(&[], &[closing]).await;
+
+    let workspace = tempfile::tempdir().expect("workspace");
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "request_id": "ph-close-create",
+            "harness": "fixture-harness",
+            "workspace": workspace.path(),
+        })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let id = created.body["id"].as_str().expect("session id").to_string();
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "ph-close-p1", "text": "write it"})),
+    )
+    .await;
+
+    let events = until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["message.added", "turn.completed", "session.status_changed"],
+    )
+    .await;
+    let position = |wanted: &dyn Fn(&Value) -> bool| {
+        events
+            .iter()
+            .position(|(_, payload)| wanted(payload))
+            .unwrap_or_else(|| panic!("missing an event: {}", dump(&events)))
+    };
+    let requested = position(&|payload| kind(payload) == "decision.requested");
+    let decision_id = events[requested].1["decision"]["id"]
+        .as_str()
+        .expect("decision id")
+        .to_string();
+    let retired = position(&|payload| {
+        kind(payload) == "decision.retired" && payload["decision_id"] == decision_id.as_str()
+    });
+    let waiting = position(&|payload| {
+        kind(payload) == "session.status_changed" && payload["status"] == "waiting"
+    });
+    let completed = position(&|payload| kind(payload) == "turn.completed");
+    assert!(
+        requested < waiting && waiting < retired && retired < completed,
+        "asked, waited, retired, then finished: {}",
+        dump(&events)
+    );
+    assert!(
+        events[retired..completed].iter().any(|(_, payload)| {
+            kind(payload) == "session.status_changed" && payload["status"] == "working"
+        }),
+        "the chat goes back to working once the ask is gone: {}",
+        dump(&events)
+    );
+    assert_eq!(events[completed].1["coarse"], "completed");
+
+    // The retired card can't be answered: nothing is written to a driver
+    // that no longer waits for it.
+    let answered = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{decision_id}/answer"),
+        Some(json!({"request_id": "ph-close-answer", "choice": "allow"})),
+    )
+    .await;
+    assert_ne!(answered.status, 200, "raw: {}", answered.raw);
 }
 
 /// The query string's form of a folder path.
