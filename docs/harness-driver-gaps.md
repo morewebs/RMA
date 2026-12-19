@@ -11,6 +11,14 @@ plugin driver seam.
 
 ---
 
+## Status on 2026-12-19
+
+| Item | Now |
+|---|---|
+| G19 (Plugin seam) | Closed. The driver contract carries `thinking_tokens` and `decision_closed` events, pictures on `tool_result` (`images`), and pictures on `prompt` for a driver whose manifest says `"attachments": true`, which also sets `honors.attachments` so the composer offers its attach button. A driver that says nothing gets the same lines it always did. Verified by unit tests and the `fixture-driver` e2e suites (`e2e_plugin_harness`, `e2e_images`). |
+
+---
+
 ## Status on 2026-12-08 (Harness Engineering Sweep)
 
 Re-verified against `RMA-app` `main`:

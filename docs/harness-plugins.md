@@ -54,7 +54,8 @@ my-harness/
     "mcp": true,
     "commands": true,
     "one_prompt_at_a_time": true,
-    "steers_mid_turn": false
+    "steers_mid_turn": false,
+    "attachments": false
   }
 }
 ```
@@ -132,6 +133,11 @@ my-harness/
   run with one `turn_completed`; the daemon files it under the running turn.
   It implies `one_prompt_at_a_time: false`, and saying both `true` is refused
   at install.
+- `attachments` is optional (default `false`). `true` says the driver reads
+  the pictures a message carries (`prompt.images`, below), and the composer
+  offers its attach button for the harness. Without it the composer offers
+  none, and a message that carries pictures is refused before it reaches the
+  driver, in a sentence naming the harness.
 
 ## Probe
 
@@ -209,7 +215,7 @@ Commands from OpenRemote:
 | type | fields | meaning |
 |------|--------|---------|
 | `spawn` | `cwd`, `model`, `permission_mode`, `effort`, `resume`, `fast`, `mcp_servers`, `allowed_tools` | start the harness for this chat; `cwd` is the chat's workspace, `resume` is a `session_ref` from an earlier run |
-| `prompt` | `text` | send a user prompt |
+| `prompt` | `text`, `images` | send a user prompt; `images` only when the message carries pictures |
 | `interrupt` | none | cancel the turn in progress |
 | `answer` | `harness_ref`, `choice` | answer an approval the driver reported |
 | `settings` | `model`, `effort`, `fast` | apply a live change, or refuse with `settings_refused` |
@@ -226,9 +232,11 @@ Events from the driver:
 | `text` | `text` |
 | `text_delta` | `text` |
 | `reasoning`, `reasoning_delta` | `text` |
+| `thinking_tokens` | `tokens` |
 | `tool_started` | `tool_use_id`, `name`, `input` |
-| `tool_result` | `tool_use_id`, `name`, `text`, `is_error` |
+| `tool_result` | `tool_use_id`, `name`, `text`, `is_error`, `images` |
 | `approval_requested` | `harness_ref`, `request`, `kind`, `options`, `tool_name`, `summary`, `interrupts_turn`, `session_grant` |
+| `decision_closed` | `harness_ref` |
 | `turn_completed` | `subtype`, `coarse`, `is_error`, `error_message` |
 | `context_used` | `used`, `window` |
 | `turn_cost` | `cost_usd` |
@@ -251,6 +259,27 @@ Rules:
   `mcp__<server>__<tool>`. What they hold depends on the manifest's `mcp` and
   the approved powers (see `mcp` above); both are always lists, empty when
   nothing is handed. Hand them to your CLI's own MCP configuration.
+- `prompt.images` is a list of `{"mime", "data"}`: the picture's type
+  (`image/png`, `image/jpeg`, `image/gif` or `image/webp`, read from its
+  bytes) and its bytes in base64, up to 10 pictures of 5 MB each. It is sent
+  only to a driver whose manifest says `attachments`, and only when the
+  message carries pictures, so a prompt of words alone is the same
+  `{"type":"prompt","text":"..."}` line it always was. Hand the pictures to
+  your CLI in its own image form.
+- `thinking_tokens.tokens` is the turn's thinking-token count, as the harness
+  reported it. Send it once a turn, before that turn's `turn_completed`; the
+  console shows it beside the turn. It is optional.
+- `tool_result.images` is optional: a list of `{"mime", "data"}` (MCP's
+  `mimeType` is read too) for the pictures a tool answered with, such as a
+  screenshot. The daemon keeps each one whose bytes are a PNG, JPEG, GIF or
+  WebP of up to 25 MB, and drops the rest; the result's `text` still says
+  what happened.
+- `decision_closed.harness_ref` names an ask from an earlier
+  `approval_requested` that the harness settled without the console's
+  answer: it timed out, or the user answered in the harness's own window.
+  The console retires the card, a chat that was waiting on it goes back to
+  working, and no `answer` is written for it. Send it only for an ask you
+  reported and have not been answered.
 - `commands_listed.names` are the command names the harness listed as the chat
   started. It is optional; it only tells the daemon its cached `/` menu is
   behind.

@@ -93,10 +93,9 @@ impl SessionDriver {
             SessionDriver::Opencode(driver) => driver.send_prompt(prompt).await,
             SessionDriver::Agy(driver) => driver.send_prompt(prompt).await,
             SessionDriver::Freehand(driver) => driver.send_prompt(prompt).await,
-            // The plugin contract's prompt carries words alone.
-            SessionDriver::Plugin(driver) => {
-                driver.send_prompt(prompt.text_only("This app")?).await
-            }
+            // A plugin's prompt carries pictures only when its manifest
+            // says the driver reads them; the driver refuses them otherwise.
+            SessionDriver::Plugin(driver) => driver.send_prompt(prompt).await,
             SessionDriver::Acp(driver) => driver.send_prompt(prompt).await,
         }
     }
@@ -577,8 +576,8 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
 }
 
 /// A plugin harness declares no honors object. Its models' own effort tiers
-/// say whether an effort picker exists; its manifest's `fast` and `mcp` say
-/// whether the driver reads those. Nothing else is claimed.
+/// say whether an effort picker exists; its manifest's `fast`, `mcp` and
+/// `attachments` say whether the driver reads those. Nothing else is claimed.
 fn plugin_honors(spec: &HarnessSpec) -> openremote_core::HarnessHonors {
     let effort = spec.models.as_ref().is_some_and(|models| {
         models
@@ -590,6 +589,7 @@ fn plugin_honors(spec: &HarnessSpec) -> openremote_core::HarnessHonors {
         fast: spec.traits.fast,
         mcp: spec.traits.mcp,
         tools: spec.traits.takes_openremote_tools(),
+        attachments: spec.traits.attachments,
         ..Default::default()
     }
 }
@@ -1531,6 +1531,12 @@ mod tests {
         let row = plugin_honors(&spec);
         assert!(row.fast && row.mcp);
         assert!(!row.effort && !row.plugins && !row.tools && !row.attachments);
+        // A manifest that says `attachments` gets the composer's attach
+        // button, and nothing else changes.
+        spec.traits.attachments = true;
+        let row = plugin_honors(&spec);
+        assert!(row.attachments && row.fast && row.mcp);
+        assert!(!row.effort && !row.plugins && !row.tools);
     }
 
     #[tokio::test]
