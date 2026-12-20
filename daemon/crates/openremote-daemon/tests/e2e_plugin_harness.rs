@@ -901,6 +901,103 @@ async fn a_plugin_harness_ask_it_closes_itself_is_retired_and_the_turn_goes_on()
     assert_ne!(answered.status, 200, "raw: {}", answered.raw);
 }
 
+#[tokio::test]
+async fn a_reused_ask_reference_is_a_new_card_and_the_old_one_takes_no_answer() {
+    let folder = tempfile::tempdir().expect("plugin folder");
+    let mut reusing = spec(folder.path());
+    reusing.args = vec!["reuses-ask".into()];
+    let daemon = start_daemon_with_plugins(&[], &[reusing]).await;
+
+    let workspace = tempfile::tempdir().expect("workspace");
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "request_id": "ph-reuse-create",
+            "harness": "fixture-harness",
+            "workspace": workspace.path(),
+        })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let id = created.body["id"].as_str().expect("session id").to_string();
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "ph-reuse-p1", "text": "write both"})),
+    )
+    .await;
+
+    // Asked, closed (back to working), asked again (waiting).
+    let events = until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &[
+            "decision.retired",
+            "session.status_changed",
+            "decision.requested",
+            "session.status_changed",
+        ],
+    )
+    .await;
+    let cards: Vec<&Value> = events
+        .iter()
+        .filter(|(_, payload)| kind(payload) == "decision.requested")
+        .map(|(_, payload)| &payload["decision"])
+        .collect();
+    assert_eq!(cards.len(), 2, "two cards: {}", dump(&events));
+    let (first, second) = (
+        cards[0]["id"].as_str().expect("first id").to_string(),
+        cards[1]["id"].as_str().expect("second id").to_string(),
+    );
+    assert!(
+        events.iter().any(|(_, payload)| {
+            kind(payload) == "decision.retired" && payload["decision_id"] == first.as_str()
+        }),
+        "the closed card is retired and the new one is not: {}",
+        dump(&events)
+    );
+
+    // The retired card takes no answer; the new one reaches the driver
+    // under the driver's own reference.
+    let stale = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{first}/answer"),
+        Some(json!({"request_id": "ph-reuse-a1", "choice": "allow"})),
+    )
+    .await;
+    assert_ne!(stale.status, 200, "raw: {}", stale.raw);
+    let answered = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{second}/answer"),
+        Some(json!({"request_id": "ph-reuse-a2", "choice": "deny"})),
+    )
+    .await;
+    assert_eq!(answered.status, 200, "raw: {}", answered.raw);
+    let events = until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["message.added", "turn.completed"],
+    )
+    .await;
+    let reply = events
+        .iter()
+        .find(|(_, payload)| {
+            kind(payload) == "message.added" && payload["message"]["role"] == "assistant"
+        })
+        .expect("the reply");
+    assert_eq!(
+        reply.1["message"]["text"],
+        "fixture answered fixture-reused with deny",
+        "{}",
+        dump(&events)
+    );
+}
+
 /// The query string's form of a folder path.
 fn encode(path: &Path) -> String {
     path.to_string_lossy()

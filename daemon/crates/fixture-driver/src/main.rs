@@ -18,7 +18,9 @@
 //! (`fixture-driver-prompts.jsonl`), answers with a tool result that carries
 //! a picture and a thinking-token count, and says how many pictures the
 //! prompt brought. The `closes-ask` argument opens an ask and closes it by
-//! itself, the way a harness settles a request in its own window.
+//! itself, the way a harness settles a request in its own window. The
+//! `reuses-ask` argument closes an ask and opens a new one under the same
+//! reference, and its answer names the reference and the choice it got.
 //!
 //! `--plugin-rpc` makes it a process plugin's program instead: OpenRemote's
 //! plugin protocol (JSON-RPC lines) with two agent tools - `echo`, which
@@ -79,6 +81,7 @@ fn main() {
     let approval_scenario = std::env::args().any(|argument| argument == "approval");
     let pictures = args.iter().any(|argument| argument == "pictures");
     let closes_ask = args.iter().any(|argument| argument == "closes-ask");
+    let reuses_ask = args.iter().any(|argument| argument == "reuses-ask");
 
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -189,6 +192,50 @@ fn main() {
                     serde_json::json!({
                         "type": "text",
                         "text": format!("fixture saw {} picture(s)", images.len())
+                    }),
+                );
+                emit(
+                    &mut stdout,
+                    serde_json::json!({
+                        "type": "turn_completed",
+                        "subtype": "finished",
+                        "coarse": "completed",
+                        "is_error": false
+                    }),
+                );
+            }
+            "prompt" if reuses_ask => {
+                for (summary, event) in [
+                    ("Write c.py", "approval_requested"),
+                    ("", "decision_closed"),
+                    ("Write d.py", "approval_requested"),
+                ] {
+                    let line = if event == "decision_closed" {
+                        serde_json::json!({"type": event, "harness_ref": "fixture-reused"})
+                    } else {
+                        serde_json::json!({
+                            "type": event,
+                            "harness_ref": "fixture-reused",
+                            "tool_name": "write_file",
+                            "summary": summary,
+                            "kind": "approval",
+                            "options": [{"id": "allow"}, {"id": "deny"}],
+                            "request": {"summary": summary}
+                        })
+                    };
+                    emit(&mut stdout, line);
+                }
+            }
+            "answer" if reuses_ask => {
+                emit(
+                    &mut stdout,
+                    serde_json::json!({
+                        "type": "text",
+                        "text": format!(
+                            "fixture answered {} with {}",
+                            value["harness_ref"].as_str().unwrap_or_default(),
+                            value["choice"].as_str().unwrap_or_default()
+                        )
                     }),
                 );
                 emit(

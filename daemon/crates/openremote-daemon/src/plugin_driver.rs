@@ -335,26 +335,76 @@ impl AskTerms {
     }
 }
 
-/// The asks a chat's driver reported, by the driver's own reference: the
-/// ones still open, with their terms, and the ones the driver closed by
-/// itself, which no answer may reach.
+/// The asks a chat's driver reported. A driver may reuse its own reference
+/// for a new ask, so each ask the console sees gets a reference of its own:
+/// the driver's, the first time, and the driver's with `~2`, `~3` and so on
+/// after. An answer names the console's reference, so an answer meant for
+/// an ask the driver closed or replaced is refused before it is written, and
+/// never reaches the newer ask under the same driver reference.
 #[derive(Debug, Default)]
 struct Asks {
-    open: HashMap<String, AskTerms>,
+    /// Open asks by the console's reference: the driver's reference and the
+    /// ask's terms.
+    open: HashMap<String, (String, AskTerms)>,
+    /// The console's reference of each driver reference's newest ask.
+    current: HashMap<String, String>,
+    /// Console references no answer may reach: closed or replaced.
     closed: std::collections::HashSet<String>,
 }
 
 impl Asks {
-    /// The driver opened an ask. A reference it reuses is open again.
-    fn opened(&mut self, harness_ref: &str, terms: AskTerms) {
-        self.closed.remove(harness_ref);
-        self.open.insert(harness_ref.to_string(), terms);
+    /// The driver opened an ask: the reference the console knows it by. An
+    /// older ask under the same driver reference is replaced, so its card
+    /// can no longer be answered.
+    fn opened(&mut self, driver_ref: &str, terms: AskTerms) -> String {
+        if let Some(older) = self.current.remove(driver_ref) {
+            self.open.remove(&older);
+            self.closed.insert(older);
+        }
+        let mut ours = driver_ref.to_string();
+        let mut generation = 1u64;
+        while self.closed.contains(&ours) || self.open.contains_key(&ours) {
+            generation += 1;
+            ours = format!("{driver_ref}~{generation}");
+        }
+        self.open
+            .insert(ours.clone(), (driver_ref.to_string(), terms));
+        self.current.insert(driver_ref.to_string(), ours.clone());
+        ours
     }
 
-    /// The driver settled an ask without the console's answer.
-    fn closed(&mut self, harness_ref: &str) {
-        self.open.remove(harness_ref);
-        self.closed.insert(harness_ref.to_string());
+    /// The driver settled its newest ask under this reference without the
+    /// console's answer: the reference the console knows it by.
+    fn closed(&mut self, driver_ref: &str) -> String {
+        match self.current.remove(driver_ref) {
+            Some(ours) => {
+                self.open.remove(&ours);
+                self.closed.insert(ours.clone());
+                ours
+            }
+            None => driver_ref.to_string(),
+        }
+    }
+
+    /// The console answers the ask it knows by `ours`: the driver's
+    /// reference to write and the ask's terms, or the reason it is refused.
+    fn answered(&mut self, ours: &str) -> Result<(String, AskTerms), DriverError> {
+        if self.closed.contains(ours) {
+            return Err(DriverError::Harness(
+                "this app already closed that request".into(),
+            ));
+        }
+        match self.open.remove(ours) {
+            Some((driver_ref, terms)) => {
+                if self.current.get(&driver_ref).map(String::as_str) == Some(ours) {
+                    self.current.remove(&driver_ref);
+                }
+                Ok((driver_ref, terms))
+            }
+            // An ask this process never reported (one from before a
+            // restart) is answered as its own reference, with no terms.
+            None => Ok((ours.to_string(), AskTerms::default())),
+        }
     }
 }
 
@@ -597,25 +647,19 @@ impl PluginDriver {
         _request: &Value,
         tool_name: Option<&str>,
     ) -> Result<AnswerOutcome, DriverError> {
-        // The pump may have read the driver's close while the console's
-        // answer was on its way: the driver no longer waits for it, so it
-        // is refused before anything is written. An answer that gets here
-        // first keeps its terms; a close that follows it changes nothing.
-        let terms = {
-            let mut asks = self
-                .asks
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if asks.closed.contains(harness_ref) {
-                return Err(DriverError::Harness(
-                    "this app already closed that request".into(),
-                ));
-            }
-            asks.open.remove(harness_ref).unwrap_or_default()
-        };
+        // The pump may have read the driver's close, or a newer ask under
+        // the same reference, while the console's answer was on its way: the
+        // driver no longer waits for it, so it is refused before anything is
+        // written. An answer that gets here first keeps its terms; a close
+        // that follows it changes nothing.
+        let (driver_ref, terms) = self
+            .asks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .answered(harness_ref)?;
         self.write(&json!({
             "type": "answer",
-            "harness_ref": harness_ref,
+            "harness_ref": driver_ref,
             "choice": choice,
         }))
         .await?;
@@ -672,21 +716,24 @@ async fn pump_stdout(
                     continue;
                 }
                 let event = match parse_line(line) {
-                    Ok((event, terms)) => {
+                    Ok((mut event, terms)) => {
                         // Kept before the ask is sent on, so an answer can
-                        // never be written before its terms are known.
+                        // never be written before its terms are known. The
+                        // event carries the console's own reference.
                         if let (DriverEvent::ApprovalRequested { approval }, Some(terms)) =
-                            (&event, terms)
+                            (&mut event, terms)
                         {
-                            asks.lock()
+                            approval.harness_ref = asks
+                                .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .opened(&approval.harness_ref, terms);
                         }
                         // An ask the driver closed by itself is never
                         // answered: its terms go, and a late answer is
                         // refused before it is written.
-                        if let DriverEvent::DecisionClosed { harness_ref } = &event {
-                            asks.lock()
+                        if let DriverEvent::DecisionClosed { harness_ref } = &mut event {
+                            *harness_ref = asks
+                                .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .closed(harness_ref);
                         }
@@ -968,21 +1015,58 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_ask_takes_no_answer_and_a_reopened_one_does() {
-        let mut asks = Asks::default();
-        let terms = AskTerms {
+    fn a_closed_or_replaced_ask_takes_no_answer_and_a_reused_reference_is_its_own_ask() {
+        let deny = AskTerms {
             interrupts_turn: vec!["deny".into()],
             session_grant: Vec::new(),
         };
-        asks.opened("ask-1", terms.clone());
-        assert_eq!(asks.open.get("ask-1"), Some(&terms));
-        asks.closed("ask-1");
-        assert!(asks.open.is_empty(), "a closed ask keeps no terms");
-        assert!(asks.closed.contains("ask-1"), "a late answer is refused");
-        // A driver that reuses the reference for a new ask can be answered.
-        asks.opened("ask-1", terms.clone());
-        assert!(!asks.closed.contains("ask-1"));
-        assert_eq!(asks.open.get("ask-1"), Some(&terms));
+        let always = AskTerms {
+            interrupts_turn: Vec::new(),
+            session_grant: vec!["always".into()],
+        };
+        let refused = |result: Result<(String, AskTerms), DriverError>| matches!(result, Err(DriverError::Harness(message)) if message.contains("closed"));
+
+        // An answer that arrives first is written under the driver's own
+        // reference, with its terms.
+        let mut asks = Asks::default();
+        assert_eq!(asks.opened("ask-1", deny.clone()), "ask-1");
+        assert_eq!(
+            asks.answered("ask-1").expect("answered"),
+            ("ask-1".to_string(), deny.clone())
+        );
+
+        // A close the pump read first refuses the answer.
+        let mut asks = Asks::default();
+        assert_eq!(asks.opened("ask-1", deny.clone()), "ask-1");
+        assert_eq!(asks.closed("ask-1"), "ask-1");
+        assert!(refused(asks.answered("ask-1")), "a late answer is refused");
+
+        // The driver reuses its reference at once: the new ask is its own
+        // card, and the old card's answer never reaches it.
+        assert_eq!(asks.opened("ask-1", always.clone()), "ask-1~2");
+        assert!(
+            refused(asks.answered("ask-1")),
+            "the closed card's answer is still refused"
+        );
+        assert_eq!(
+            asks.answered("ask-1~2").expect("the new ask"),
+            ("ask-1".to_string(), always.clone()),
+            "written under the driver's reference with the new ask's terms"
+        );
+
+        // A reference reused with no close replaces the older ask.
+        let mut asks = Asks::default();
+        assert_eq!(asks.opened("ask-1", deny.clone()), "ask-1");
+        assert_eq!(asks.opened("ask-1", always.clone()), "ask-1~2");
+        assert!(
+            refused(asks.answered("ask-1")),
+            "the replaced card is refused"
+        );
+        // A close names the newest ask under the reference.
+        assert_eq!(asks.closed("ask-1"), "ask-1~2");
+        assert!(refused(asks.answered("ask-1~2")));
+        // A close for a reference never reported passes through unchanged.
+        assert_eq!(asks.closed("unknown"), "unknown");
     }
 
     #[test]

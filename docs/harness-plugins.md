@@ -281,6 +281,11 @@ Rules:
   to working. An answer the user gives after the daemon has read the close is
   refused and never written; one already written before the close arrived
   stands. Send it only for an ask you reported and have not been answered.
+- A `harness_ref` may be reused for a new ask, after a `decision_closed` or
+  in place of an older ask that was never answered. The console shows the
+  new ask as a card of its own; an answer to the older card is refused, so
+  every `answer` the driver reads is for its newest ask under that
+  reference.
 - `commands_listed.names` are the command names the harness listed as the chat
   started. It is optional; it only tells the daemon its cached `/` menu is
   behind.
