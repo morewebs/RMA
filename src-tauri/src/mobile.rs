@@ -223,7 +223,12 @@ fn sign_in_returned(url: String) {
         for _ in 0..300 {
             if let Some(daemon) = DAEMON.get() {
                 let accepted = openremote_daemon::embedded::sign_in_returned(daemon, &url).await;
+                // Wake the console now instead of waiting for its fallback poll.
+                daemon.supervisor.bump_workspace_rev();
                 // Never the address: it carries the sign-in code.
+                #[cfg(target_os = "ios")]
+                ios::log_sign_in_return(accepted);
+                #[cfg(target_os = "android")]
                 eprintln!(
                     "openremote: the sign-in came back to the app ({})",
                     if accepted { "accepted" } else { "refused" }
@@ -277,12 +282,18 @@ mod ios {
 
     extern "C" {
         fn rma_take_launch_urls(returned: extern "C" fn(*const c_char));
+        fn rma_log_sign_in_return(accepted: bool);
         fn rma_start_web_authentication(
             view: *mut c_void,
             address: *const c_char,
             callback_scheme: *const c_char,
             returned: extern "C" fn(*const c_char),
         ) -> bool;
+    }
+
+    pub fn log_sign_in_return(accepted: bool) {
+        // SAFETY: the bridge logs only this boolean and can run on any thread.
+        unsafe { rma_log_sign_in_return(accepted) };
     }
 
     pub async fn start_sign_in(app: &tauri::AppHandle, url: String) -> Result<(), String> {
@@ -323,6 +334,7 @@ mod ios {
         if url.is_null() {
             if let Some(daemon) = super::DAEMON.get() {
                 daemon.cloud.cancel_signin();
+                daemon.supervisor.bump_workspace_rev();
             }
         } else {
             // SAFETY: the bridge supplies a NUL-terminated UTF-8 string

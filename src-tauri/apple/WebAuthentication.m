@@ -30,6 +30,11 @@ void rma_take_launch_urls(void (*returned)(const char *)) {
     }
 }
 
+// On device, a release app's stderr need not reach the unified log.
+void rma_log_sign_in_return(bool accepted) {
+    NSLog(@"openremote: the sign-in came back to the app (%@)", accepted ? @"accepted" : @"refused");
+}
+
 @interface RMAWebAuthenticationContext : NSObject <ASWebAuthenticationPresentationContextProviding>
 @property(nonatomic, strong) UIWindow *window;
 @end
