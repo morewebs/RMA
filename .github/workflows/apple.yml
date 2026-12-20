@@ -110,6 +110,8 @@ jobs:
           printf 'RMA_SIM_AXE=%s/axe\n' "$dir" >> "$GITHUB_ENV"
       - name: the App Store app on an iPhone simulator
         run: PATH="/bin:$PATH" scripts/apple/ios-sim-check.sh store "$RUNNER_TEMP/ios-sim-check/store"
+        env:
+          RMA_SIM_KEEP_BOOTED: '1'
       - name: the dev app on an iPhone simulator
         run: PATH="/bin:$PATH" scripts/apple/ios-sim-check.sh dev "$RUNNER_TEMP/ios-sim-check/dev"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

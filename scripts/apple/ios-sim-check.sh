@@ -91,6 +91,12 @@ log_since() {
   xcrun simctl spawn "$udid" log show --start "$1" --style compact \
     --predicate "process == \"$exe\"" 2> /dev/null || true
 }
+
+callback_seen() {
+  xcrun simctl spawn "$udid" log show --start "$1" --style compact \
+    --predicate "process == \"$exe\" AND eventMessage CONTAINS \"the sign-in came back to the app\"" 2> /dev/null \
+    | grep -F 'the sign-in came back to the app' > /dev/null
+}
 # The installed copy runs from the simulator's own folders, not the build's.
 app_pid() {
   pgrep -f "Devices/$udid/data/Containers/Bundle/Application/[^/]*/$(basename "$app")/$exe" 2> /dev/null | head -n 1 || true
@@ -104,25 +110,34 @@ open_callback() {
   # SpringBoard can ask for confirmation before delivering a custom scheme.
   # Where consent was already given the button is absent; the log assertion
   # below still has to see a fresh callback in either case.
-  if "$axe" --output json tap --label Open --element-type Button --wait-timeout 5 --udid "$udid" > "$out/$1-open-prompt.txt" 2>&1; then
-    note "confirmed the simulator's Open prompt"
-    return
-  fi
-  local screenshot="$out/$1-open-prompt.png" point display
-  xcrun simctl io "$udid" screenshot "$screenshot" > /dev/null
-  if point="$(swift "$ROOT/scripts/apple/ios-open-prompt.swift" "$screenshot")"; then
-    display="$("$axe" --output json displays --udid "$udid")"
-    set -- $(node -e '
+  local phase="$1" since="$2" attempt screenshot point display coords
+  for attempt in 1 2 3; do
+    if callback_seen "$since"; then return; fi
+    if "$axe" --output json tap --label Open --element-type Button --wait-timeout 5 --udid "$udid" >> "$out/$phase-open-prompt.txt" 2>&1; then
+      note "confirmed the simulator's Open prompt"
+      return
+    fi
+    screenshot="$out/$phase-open-prompt.png"
+    xcrun simctl io "$udid" screenshot "$screenshot" > /dev/null
+    if ! point="$(swift "$ROOT/scripts/apple/ios-open-prompt.swift" "$screenshot")"; then
+      return 0
+    fi
+    if display="$("$axe" --output json displays --udid "$udid")" && coords="$(node -e '
       const screen = JSON.parse(process.argv[1]).data.result.activeScreen
       const [x, y] = process.argv[2].split(" ").map(Number)
       if (![screen.width, screen.height, x, y].every(Number.isFinite) ||
           screen.width <= 0 || screen.height <= 0 || x <= 0 || x >= 1 || y <= 0 || y >= 1) process.exit(1)
       console.log(x * screen.width, y * screen.height)
-    ' "$display" "$point")
-    [ "$#" = 2 ] || die "cannot locate the simulator's Open prompt"
-    "$axe" tap -x "$1" -y "$2" --udid "$udid"
-    note "confirmed the simulator's Open prompt by position"
-  fi
+    ' "$display" "$point")"; then
+      set -- $coords
+      if [ "$#" = 2 ] && "$axe" --output json tap -x "$1" -y "$2" --udid "$udid" >> "$out/$phase-open-prompt.txt" 2>&1; then
+        note "confirmed the simulator's Open prompt by position"
+        return
+      fi
+    fi
+    sleep 2
+  done
+  warn "could not confirm the Open prompt (see $out/$phase-open-prompt.txt)"
 }
 
 say "install and launch"
@@ -151,10 +166,10 @@ sleep 20
 xcrun simctl io "$udid" screenshot "$out/iphone.png" > /dev/null
 
 say "the sign-in comes back to the running app"
-open_callback warm
+open_callback warm "$started"
 warm=0
 for _ in $(seq 1 30); do
-  if log_since "$started" | grep -F 'the sign-in came back to the app' > /dev/null; then
+  if callback_seen "$started"; then
     warm=1
     break
   fi
@@ -171,10 +186,10 @@ say "the sign-in starts the app when it is not running"
 xcrun simctl terminate "$udid" "$IDENTIFIER" 2> /dev/null || true
 sleep 3
 cold_started="$(date '+%Y-%m-%d %H:%M:%S')"
-open_callback cold
+open_callback cold "$cold_started"
 cold=0
 for _ in $(seq 1 45); do
-  if log_since "$cold_started" | grep -F 'the sign-in came back to the app' > /dev/null; then
+  if callback_seen "$cold_started"; then
     cold=1
     break
   fi
@@ -189,7 +204,9 @@ alive=0
 log_since "$started" > "$out/log.txt"
 trap - EXIT
 xcrun simctl terminate "$udid" "$IDENTIFIER" 2> /dev/null || true
-xcrun simctl shutdown "$udid" 2> /dev/null || true
+if [ "${RMA_SIM_KEEP_BOOTED:-0}" != 1 ]; then
+  xcrun simctl shutdown "$udid" 2> /dev/null || true
+fi
 
 note "screenshots: $out/iphone.png, $out/iphone-after-sign-in-return.png; log: $out/log.txt"
 grep -h 'openremote:' "$out/log.txt" | sed 's/^.*openremote:/    openremote:/' | head -n 20 || true
