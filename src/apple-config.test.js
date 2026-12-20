@@ -44,6 +44,14 @@ test('iPhone Cloud sign-in uses AuthenticationServices, not the generic browser 
   assert.match(session, /returned\(callbackURL\.absoluteString\.UTF8String\)/)
 })
 
+test('the iPhone sign-in sheet uses the remaining monotonic deadline without timer leeway', () => {
+  const session = read('../src-tauri/apple/WebAuthentication.m')
+  assert.match(session, /dispatch_time\(DISPATCH_TIME_NOW,\s*\(int64_t\)\(remainingSeconds \* NSEC_PER_SEC\)\)/)
+  assert.match(session, /dispatch_source_set_timer\(\w+, deadline, DISPATCH_TIME_FOREVER, 0\)/)
+  assert.match(session, /activeContext == weakContext/)
+  assert.match(session, /dispatch_source_cancel\(context\.timer\)/)
+})
+
 test('the system delivers external URLs through the single iPhone scene', () => {
   const plist = read('../src-tauri/Info.ios.plist')
   assert.match(plist, /<key>UIApplicationSceneManifest<\/key>\s*<dict>\s*<key>UIApplicationSupportsMultipleScenes<\/key>\s*<false\/>/)

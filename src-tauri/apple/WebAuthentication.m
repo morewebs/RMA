@@ -11,6 +11,7 @@ void rma_log_sign_in_return(bool accepted) {
 @interface RMAWebAuthenticationContext : NSObject <ASWebAuthenticationPresentationContextProviding>
 @property(nonatomic, strong) UIWindow *window;
 @property(nonatomic, copy) NSString *state;
+@property(nonatomic, strong) dispatch_source_t timer;
 @end
 
 @implementation RMAWebAuthenticationContext
@@ -27,6 +28,8 @@ static RMAWebAuthenticationContext *activeContext;
 bool rma_start_web_authentication(void *view, const char *address, const char *callbackScheme,
                                   double remainingSeconds,
                                   void (*returned)(const char *), void (*cancelled)(const char *)) {
+    // Match the daemon's elapsed time even when the user adjusts the clock.
+    dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remainingSeconds * NSEC_PER_SEC));
     UIView *webView = (__bridge UIView *)view;
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:address]];
     NSString *scheme = [NSString stringWithUTF8String:callbackScheme];
@@ -55,6 +58,7 @@ bool rma_start_web_authentication(void *view, const char *address, const char *c
                 if (activeContext != context) {
                     return;
                 }
+                dispatch_source_cancel(context.timer);
                 activeContext = nil;
                 if (!error && callbackURL) {
                     returned(callbackURL.absoluteString.UTF8String);
@@ -74,14 +78,18 @@ bool rma_start_web_authentication(void *view, const char *address, const char *c
     // session or let its timer dismiss a subsequent sign-in.
     __weak ASWebAuthenticationSession *weakSession = session;
     __weak RMAWebAuthenticationContext *weakContext = context;
-    dispatch_after(dispatch_walltime(NULL, (int64_t)(remainingSeconds * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    context.timer = timer;
+    dispatch_source_set_timer(timer, deadline, DISPATCH_TIME_FOREVER, 0);
+    dispatch_source_set_event_handler(timer, ^{
         if (activeContext && activeContext == weakContext) {
             NSString *state = activeContext.state;
+            dispatch_source_cancel(activeContext.timer);
             activeContext = nil;
             [weakSession cancel];
             cancelled(state.UTF8String);
         }
     });
+    dispatch_activate(timer);
     return true;
 }
