@@ -44,9 +44,14 @@ is started with `--staged` for Claude Code only
   tabs and browser tools (`agent_tabs`).
 - `agents_query` and `agents_act` when the chat can start or manage workers
   (when `compact_tools` is on, the default); leaf workers that cannot spawn
-  receive only `agents_report`. When `compact_tools` is off, Claude Code stages
+  receive only `agents_report`, and a worker that can also start workers gets
+  `agents_report` beside the pair, so its notes run without asking as a
+  leaf's do. When `compact_tools` is off, Claude Code stages
   `agents_harnesses` and `agents_spawn` first and reveals the management tools
-  once a worker exists.
+  once a worker exists. A read-only chat (plan mode, or a scheduled Look
+  Around or Memory Upkeep run) is listed only the team tools that read, and
+  none at all until it has workers or a lead: a worker would do what it may
+  not.
 - Plugin agent tools, as before.
 
 The daemon answers what is open at `GET /sessions/{id}/tools/gates` and wakes
@@ -75,13 +80,26 @@ orchestration defaults (`compact_tools: true`) consolidate the 8 `agents_*`
 tools into two action-routed tools: `agents_query` (read-only: `harnesses`,
 `list`, `read`, `wait`, `diff`, `machines`) and `agents_act` (mutating: `spawn`,
 `message`, `interrupt`, `resume`, `stop`, `stop_all`, `clean`, `report`), while
-leaf workers receive only `agents_report` and all harnesses also get
+every worker also receives `agents_report` (leaf workers receive only that) and
+all harnesses also get
 `RMA_CHAT_ID` / `RMA_DATA_DIR` in their environment for zero-schema-cost
 orchestration via `rma-cli team`. When `mcp-chat` runs unstaged (Codex,
 OpenCode, ACP, plugin Apps), `browser_tabs` and `browser_tab_open` keep their
 full schemas, the remaining 16 browser tools keep their exact names and
 read/write annotations with compact stubs, and `rma_tool_schema` returns any
-full schema on demand.
+full schema on demand. For the team pair it also gives what their listing
+leaves out, at no cost per request (`GET /sessions/{id}/agents/tools?detail=true`):
+what each argument means (`start_id` is the retry key, a wait's `timeout_s`
+runs 1 to 40), what each action does, and the classic tool of each action,
+asked for by its own name (`agents_spawn`). Refusals, reports and worker briefs name the tools the
+chat is listed: `agents_act(action:"stop")` in compact mode, `agents_stop` in
+classic mode. A message's `mode` is `queue` (the default), `steer`, or
+`release`, which also sends on what an interrupt, a stop or a failed turn
+held in the worker's queue; a queued message to a held queue is refused with
+those ways to send it, since it would never run. Workers start on this
+machine only for now: `machine` says so in its schema ("local" is the one
+value that works), and `agents_query` `machines` lists this machine with the
+Apps workers may use and says other machines cannot take workers yet.
 
 **Shorter definitions for every App.** The browser's 22 tools are 18:
 `browser_tabs` takes `select` or `downloads` (was `browser_tab_select`,
@@ -166,12 +184,12 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 
 | Chat | Before (`cad3ff6`) | Classic staged | Compact staged (Claude Code) | Compact unstaged (Codex / OpenCode / ACP / plugin Apps) |
 |---|---|---|---|---|
-| Plain chat (never browses, no workers) | 3,725 (30 tools) | 666 | 623 | 1,413 (21 tools with `rma_tool_schema`) |
-| Chat that browses | 3,725 | 2,266 | 2,223 | 1,413 |
-| Team lead (has workers, no browser) | 3,725 | 1,190 | 623 | 1,413 |
+| Plain chat (never browses, no workers) | 3,725 (30 tools) | 666 | 642 | 1,433 (21 tools with `rma_tool_schema`) |
+| Chat that browses | 3,725 | 2,266 | 2,242 | 1,433 |
+| Team lead (has workers, no browser) | 3,725 | 1,190 | 642 | 1,433 |
 | Worker (reports up, no browser) | - | 428 | 366 | - |
-| Worker with sibling messaging | - | 603 | 623 | - |
-| Bot session (interactive) | - | - | 1,252 | - |
+| Worker with sibling messaging | - | 603 | 712 | - |
+| Bot session (interactive) | - | - | 1,271 | - |
 | 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
 
 These are what the server sends. Claude Code's own default deferral on
