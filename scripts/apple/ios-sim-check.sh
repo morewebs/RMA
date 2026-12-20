@@ -39,6 +39,8 @@ plist="$app/Info.plist"
 id="$(plutil -extract CFBundleIdentifier raw "$plist")"
 [ "$id" = "$IDENTIFIER" ] || die "bundle id is $id, not $IDENTIFIER"
 note "bundle id: $id"
+[ "$(plutil -extract UIApplicationSceneManifest.UIApplicationSupportsMultipleScenes raw "$plist")" = false ] \
+  || die "the app does not declare its single-window scene lifecycle"
 # The scheme is the same in both modes: the sign-in returns to
 # openremote_cloud::config::APP_REDIRECT whatever the bundle id.
 plutil -extract CFBundleURLTypes xml1 -o - "$plist" 2> /dev/null \
@@ -124,14 +126,17 @@ say "the sign-in comes back to the running app"
 xcrun simctl openurl "$udid" "$callback"
 warm=0
 for _ in $(seq 1 30); do
-  if log_since "$started" | grep -q 'the sign-in came back to the app'; then
+  if log_since "$started" | grep -F 'the sign-in came back to the app' > /dev/null; then
     warm=1
     break
   fi
   sleep 1
 done
 kill -0 "$pid" 2> /dev/null || die "the app died when the sign-in address came back"
-[ "$warm" = 1 ] || die "the running app never got the sign-in address"
+if [ "$warm" != 1 ]; then
+  xcrun simctl io "$udid" screenshot "$out/iphone-sign-in-timeout.png" > /dev/null || true
+  die "the running app never got the sign-in address (see $out)"
+fi
 note "delivered, and the app is still running"
 
 say "the sign-in starts the app when it is not running"
@@ -141,7 +146,7 @@ cold_started="$(date '+%Y-%m-%d %H:%M:%S')"
 xcrun simctl openurl "$udid" "$callback"
 cold=0
 for _ in $(seq 1 45); do
-  if log_since "$cold_started" | grep -q 'the sign-in came back to the app'; then
+  if log_since "$cold_started" | grep -F 'the sign-in came back to the app' > /dev/null; then
     cold=1
     break
   fi
