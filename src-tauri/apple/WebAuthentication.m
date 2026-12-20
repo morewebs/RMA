@@ -3,6 +3,33 @@
 #import <dispatch/dispatch.h>
 #include <stdbool.h>
 
+// Tao 0.37 delivers openURLContexts on an existing scene but drops the
+// connection options on the first one. Keep its delegate and take the
+// launch URLs once, when the Rust handler is ready on the main thread.
+static NSSet<UIOpenURLContext *> *launchURLs;
+
+@interface RMAWindowScene : UIWindowScene
+@end
+
+@implementation RMAWindowScene
+- (instancetype)initWithSession:(UISceneSession *)session
+              connectionOptions:(UISceneConnectionOptions *)options {
+    self = [super initWithSession:session connectionOptions:options];
+    if (self) {
+        launchURLs = options.URLContexts;
+    }
+    return self;
+}
+@end
+
+void rma_take_launch_urls(void (*returned)(const char *)) {
+    NSSet<UIOpenURLContext *> *urls = launchURLs;
+    launchURLs = nil;
+    for (UIOpenURLContext *context in urls) {
+        returned(context.URL.absoluteString.UTF8String);
+    }
+}
+
 @interface RMAWebAuthenticationContext : NSObject <ASWebAuthenticationPresentationContextProviding>
 @property(nonatomic, strong) UIWindow *window;
 @end
@@ -40,10 +67,11 @@ bool rma_start_web_authentication(void *view, const char *address, const char *c
                     return;
                 }
                 activeContext = nil;
-                // Cancellation leaves the console's existing Cancel/retry
-                // controls available. Only a callback can complete sign-in.
                 if (!error && callbackURL) {
                     returned(callbackURL.absoluteString.UTF8String);
+                } else if ([error.domain isEqualToString:ASWebAuthenticationSessionErrorDomain]
+                           && error.code == ASWebAuthenticationSessionErrorCodeCanceledLogin) {
+                    returned(NULL);
                 }
             });
         }];

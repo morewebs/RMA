@@ -208,10 +208,14 @@ fn device_name() -> String {
 /// daemon, which finishes the sign-in as its loopback callback would. The
 /// console's poll sees the result.
 fn sign_in_returned(url: String) {
-    if !url
-        .split_once('?')
-        .is_some_and(|(target, _)| target == APP_REDIRECT)
-    {
+    let Some((target, _)) = url.split_once('?') else {
+        return;
+    };
+    #[cfg(target_os = "ios")]
+    let matches = crate::signin::matches_ios_redirect(target, APP_REDIRECT);
+    #[cfg(target_os = "android")]
+    let matches = target == APP_REDIRECT;
+    if !matches {
         return;
     }
     tauri::async_runtime::spawn(async move {
@@ -272,6 +276,7 @@ mod ios {
     use tauri::Manager;
 
     extern "C" {
+        fn rma_take_launch_urls(returned: extern "C" fn(*const c_char));
         fn rma_start_web_authentication(
             view: *mut c_void,
             address: *const c_char,
@@ -315,7 +320,11 @@ mod ios {
     }
 
     extern "C" fn returned(url: *const c_char) {
-        if !url.is_null() {
+        if url.is_null() {
+            if let Some(daemon) = super::DAEMON.get() {
+                daemon.cloud.cancel_signin();
+            }
+        } else {
             // SAFETY: the bridge supplies a NUL-terminated UTF-8 string
             // valid for this call. Copy it before handing it to the daemon.
             if let Ok(url) = unsafe { CStr::from_ptr(url) }.to_str() {
@@ -339,6 +348,8 @@ mod ios {
             return;
         };
         let _ = window.with_webview(|platform| {
+            // SAFETY: UIKit created the scene on this thread before setup.
+            unsafe { rma_take_launch_urls(returned) };
             let webview = platform.inner().cast::<AnyObject>();
             if webview.is_null() {
                 return;

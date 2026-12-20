@@ -10,6 +10,7 @@
 pub mod config;
 pub mod https;
 pub mod identity;
+mod ios_signin;
 pub mod link;
 pub mod mesh;
 pub mod oauth;
@@ -203,6 +204,7 @@ impl Cloud {
             (Stored::Value(_), Stored::Unreadable) => (Phase::Relink, Some(IDENTITY_BROKEN)),
             (Stored::Missing, _) => (Phase::SignedOut, None),
         };
+        let pending = ios_signin::take(&config, data_dir).into_iter().collect();
         Arc::new(Self {
             registry: Registry::new(http.clone(), &config.api_base),
             data_dir: data_dir.to_path_buf(),
@@ -212,7 +214,7 @@ impl Cloud {
             inner: Mutex::new(Inner {
                 identity: identity.value(),
                 credentials: credentials.value().unwrap_or_default(),
-                pending: Vec::new(),
+                pending,
                 sign_in_revision: 0,
                 phase,
                 error: error.map(str::to_string),
@@ -323,6 +325,9 @@ impl Cloud {
             inner.phase = Phase::SigningIn;
         }
         inner.error = None;
+        if pending.email_id.is_none() {
+            ios_signin::save(&self.config, &self.data_dir, &pending);
+        }
         inner.pending.push(pending);
         inner.sign_in_revision
     }
@@ -428,6 +433,7 @@ impl Cloud {
     pub fn cancel_signin(&self) {
         let mut inner = self.inner();
         inner.pending.clear();
+        ios_signin::clear(&self.config, &self.data_dir);
         if inner.phase == Phase::SigningIn {
             inner.phase = if inner.credentials.device_credential.is_some() {
                 Phase::Connecting
@@ -448,7 +454,14 @@ impl Cloud {
                 .pending
                 .retain(|p| p.started.elapsed() < SIGN_IN_WINDOW);
             match inner.pending.iter().position(|p| p.state == state) {
-                Some(i) => inner.pending.remove(i),
+                Some(i) => {
+                    if inner.pending[i].email_id.is_none()
+                        && inner.pending[i + 1..].iter().all(|p| p.email_id.is_some())
+                    {
+                        ios_signin::clear(&self.config, &self.data_dir);
+                    }
+                    inner.pending.remove(i)
+                }
                 None => return Err(CloudError::StaleSignIn),
             }
         };
@@ -458,6 +471,7 @@ impl Cloud {
             Ok(_) => {
                 // The account is in; every other tab's flow is spent.
                 inner.pending.clear();
+                ios_signin::clear(&self.config, &self.data_dir);
                 inner.sign_in_revision += 1;
                 inner.phase = Phase::Connecting;
                 inner.error = None;
@@ -668,6 +682,7 @@ impl Cloud {
     /// device credential dropped. The identity stays, so signing in again is
     /// the same device, and synced chats stay on this computer.
     pub async fn signout(&self) -> Result<(), CloudError> {
+        self.cancel_signin();
         self.stop();
         let refresh = self.inner().credentials.refresh_token.clone();
         if let Some(token) = refresh {
@@ -850,6 +865,7 @@ impl Cloud {
     /// This device was removed from the account: its credential is gone for
     /// good, and the daemon wipes the synced chats it held.
     pub(crate) fn removed(&self, host: &dyn CloudHost) {
+        self.cancel_signin();
         // The run's tasks stop with the credential: the refresher would
         // otherwise keep waking every few minutes for an account this
         // device no longer belongs to.
@@ -900,6 +916,7 @@ impl Cloud {
         }
         // The row is gone or never existed: nothing may keep talking to the
         // relay with a credential that no longer names a device.
+        self.cancel_signin();
         self.stop();
         let refresh = self.inner().credentials.refresh_token.clone();
         if let Some(token) = refresh {

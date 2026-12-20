@@ -15,6 +15,47 @@ fn rid() -> String {
 }
 
 #[tokio::test]
+async fn ios_finishes_a_browser_signin_after_relaunch_only_once() {
+    let cloud = FakeCloud::start().await;
+    let mut cfg = config(&cloud, "iPhone");
+    cfg.platform = "ios".into();
+    cfg.redirect_uri = Some(openremote_cloud::config::APP_REDIRECT.into());
+    let dir = tempfile::tempdir().unwrap();
+    let first = openremote_cloud::Cloud::open(cfg.clone(), dir.path());
+    let (url, _) = first.begin_signin(0);
+    drop(first);
+    let page = Http::new().request("GET", &url, &[], None).await.unwrap();
+    let callback = page.headers["location"].to_str().unwrap();
+    let restarted = openremote_daemon::embedded::start(dir.path().into(), cfg)
+        .await
+        .unwrap();
+    let deliver = |url| openremote_daemon::embedded::sign_in_returned(&restarted.app, url);
+    assert!(!deliver("space.moreweb.openremote:/cloud/callback?state=other&code=other").await);
+    assert!(deliver(callback).await);
+    assert!(restarted.app.cloud.enrolled());
+    assert!(!deliver(callback).await);
+}
+
+#[tokio::test]
+async fn ios_does_not_restore_a_cancelled_browser_signin() {
+    let cloud = FakeCloud::start().await;
+    let mut cfg = config(&cloud, "iPhone");
+    cfg.platform = "ios".into();
+    cfg.redirect_uri = Some(openremote_cloud::config::APP_REDIRECT.into());
+    let dir = tempfile::tempdir().unwrap();
+    let first = openremote_cloud::Cloud::open(cfg.clone(), dir.path());
+    let (url, _) = first.begin_signin(0);
+    first.cancel_signin();
+    drop(first);
+    let page = Http::new().request("GET", &url, &[], None).await.unwrap();
+    let callback = page.headers["location"].to_str().unwrap();
+    let restarted = openremote_daemon::embedded::start(dir.path().into(), cfg)
+        .await
+        .unwrap();
+    assert!(!openremote_daemon::embedded::sign_in_returned(&restarted.app, callback).await);
+}
+
+#[tokio::test]
 async fn a_phone_signs_in_with_email_without_a_browser_callback() {
     let cloud = FakeCloud::start().await;
     let mut config = config(&cloud, "iPhone");
