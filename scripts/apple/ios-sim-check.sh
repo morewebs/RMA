@@ -73,9 +73,9 @@ udid="$(xcrun simctl list devices available -j | node -e '
   const phones = Object.entries(all)
     .filter(([runtime]) => runtime.includes("iOS"))
     .sort(([a], [b]) => b.localeCompare(a, undefined, { numeric: true }))
-    .flatMap(([, list]) => list.filter((d) => d.name.startsWith("iPhone") && !d.name.includes("SE")))
+    .flatMap(([, list]) => list.filter((d) => d.name.startsWith("iPhone")))
   const target = process.env.RMA_SIM_UDID
-  const phone = target ? phones.find(d => d.udid === target) : phones[0]
+  const phone = target ? phones.find(d => d.udid === target) : phones.find(d => !d.name.includes("SE")) ?? phones[0]
   if (phone) console.log(phone.udid + " " + phone.name)
 ')"
 [ -n "$udid" ] || die "no iPhone simulator is available (Xcode > Settings > Components)"

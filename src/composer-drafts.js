@@ -6,6 +6,7 @@ const PHONE_PREFIX = 'openremote-ios-draft:'
 // Plain text only. Attachments retain their separate ownership and lifecycle.
 export function createDraftStore(storage, { accountScoped = false } = {}) {
   let prefix = accountScoped ? null : PREFIX
+  let accountSession = 0
   const values = new Map()
   const revisions = new Map()
   const listeners = new Set()
@@ -22,6 +23,7 @@ export function createDraftStore(storage, { accountScoped = false } = {}) {
     } catch { /* Storage may be denied entirely. */ }
     if (next === prefix) return
     prefix = next
+    accountSession++
     values.clear()
     revisions.clear()
     for (const listener of listeners) listener()
@@ -47,9 +49,9 @@ export function createDraftStore(storage, { accountScoped = false } = {}) {
   }
   return {
     read, write, setAccount,
-    snapshot: key => ({ text: read(key), revision: revisions.get(key) ?? 0, prefix }),
+    snapshot: key => ({ text: read(key), revision: revisions.get(key) ?? 0, accountSession }),
     acknowledge: (key, sent) => {
-      if (prefix === sent.prefix && read(key) === sent.text && (revisions.get(key) ?? 0) === sent.revision) write(key, '')
+      if (accountSession === sent.accountSession && read(key) === sent.text && (revisions.get(key) ?? 0) === sent.revision) write(key, '')
     },
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener) },
   }

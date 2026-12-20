@@ -54,6 +54,22 @@ test('drafts survive store recreation and stay isolated per chat and pane', () =
   assert.equal(createDraftStore(disk).read('chat'), '')
 })
 
+test('an acknowledgement from before iPhone sign-out cannot clear a new draft for the same account', () => {
+  const disk = storage()
+  const drafts = createDraftStore(disk, { accountScoped: true })
+  drafts.setAccount('a')
+  drafts.write('chat', 'same text')
+  const sent = drafts.snapshot('chat')
+  drafts.setAccount(null)
+  drafts.setAccount('a')
+  drafts.write('chat', 'same text')
+  drafts.acknowledge('chat', sent)
+  assert.equal(drafts.read('chat'), 'same text')
+  assert.equal(disk.getItem('openremote-ios-draft:a:chat'), 'same text')
+  drafts.acknowledge('chat', drafts.snapshot('chat'))
+  assert.equal(drafts.read('chat'), '')
+})
+
 test('late acknowledgement clears only the sent revision, even if later text is identical', () => {
   const drafts = createDraftStore(storage())
   drafts.write('chat', 'send this')
