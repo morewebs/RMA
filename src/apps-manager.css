@@ -473,25 +473,6 @@
   line-height: 1.5;
 }
 
-.dv-modal.dv-apps {
-  transition: width 180ms ease, height 180ms ease;
-}
-
-.dv-modal.dv-apps.dv-apps--wide {
-  width: min(920px, calc(100vw - 32px));
-  height: min(650px, calc(100vh - 32px));
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dv-modal.dv-apps {
-    transition: none;
-  }
-}
-
-html[data-reduce-motion] .dv-modal.dv-apps {
-  transition: none;
-}
-
 .dv-as-root {
   display: flex;
   flex-direction: column;
@@ -1255,15 +1236,73 @@ html[data-reduce-motion] .dv-modal.dv-apps {
   }
 }
 
-/* The Apps window lists Apps beside the details. Settings > Apps and phone
-   screens use the single-column dropdown layout above. */
-.dv-modal.dv-apps:not(.dv-apps--embedded):not([data-phone-screen]) {
-  --apps-surface: #222123;
+/* Size the window to the viewport, not to the selected App. Settings > Apps
+   and phone screens keep their single-column presentation above. */
+.dv-modal.dv-apps.dv-apps--window {
+  --apps-surface: var(--surface-field);
+  --apps-nav: var(--surface-rail);
+  --apps-selected: var(--surface-selected);
+  --apps-scroll: color-mix(in srgb, var(--text-3) 38%, transparent);
+  --apps-inset: clamp(20px, 3.4vw, 38px);
+  width: 1000px;
+  height: 680px;
+  border-color: var(--line-control);
+}
+
+.dv-apps--window .dv-apps-head {
+  min-height: 66px;
+  gap: clamp(8px, 1.5vw, 18px);
+  padding: 8px 16px 8px 24px;
+  background: var(--apps-nav);
+}
+
+.dv-apps--window .dv-modal-title {
+  margin-inline-end: 0;
+  font-size: 18px;
+}
+
+.dv-apps--window .dv-apps-machine {
+  margin-inline-end: auto;
+}
+
+.dv-apps--window :is(.dv-apps-picker, .dv-apps-target) {
+  max-width: min(100%, 260px);
+  font: 500 var(--type-ui) var(--font-sans);
+}
+
+.dv-apps--window .dv-apps-check-btn {
+  justify-content: center;
+  min-width: 174px;
+}
+
+.dv-apps--window :is(.dv-apps-check-btn, .dv-apps-app-actions .dv-act) {
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.dv-apps--window .dv-act:disabled { cursor: default; }
+
+.dv-apps--window .dv-modal-close {
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+
+/* Keep the active app's heading anchored when a background check fails. */
+.dv-apps--window .dv-apps-check-note {
+  order: 1;
+  flex: none;
+  max-height: 25%;
+  margin: 0;
+  padding: 10px var(--apps-inset);
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  background: var(--apps-nav);
 }
 
 .dv-apps-layout {
   display: grid;
-  grid-template-columns: 198px minmax(0, 1fr);
+  grid-template-columns: clamp(172px, 24%, 238px) minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
@@ -1271,14 +1310,15 @@ html[data-reduce-motion] .dv-modal.dv-apps {
 .dv-apps-nav {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
+  min-width: 0;
   min-height: 0;
-  padding: 12px 10px;
+  padding: 14px 12px 20px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--apps-scroll) transparent;
-  border-right: 1px solid var(--line);
   background: var(--apps-nav);
 }
 
@@ -1286,11 +1326,11 @@ html[data-reduce-motion] .dv-modal.dv-apps {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 10px;
-  min-height: 41px;
-  padding: 7px 9px 7px 10px;
+  gap: 11px;
+  min-height: 48px;
+  padding: 6px 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-2);
   text-align: left;
@@ -1304,16 +1344,20 @@ html[data-reduce-motion] .dv-modal.dv-apps {
 
 .dv-apps-nav-item[aria-current] {
   background: var(--apps-selected);
-  box-shadow: inset 2px 0 var(--accent);
   color: var(--text-1);
+}
+
+.dv-apps-nav-mark {
+  display: grid;
+  flex: none;
+  width: 24px;
+  place-items: center;
 }
 
 .dv-apps-nav-copy {
   display: grid;
   min-width: 0;
-  gap: 3px;
-  font-size: 13px;
-  font-weight: 550;
+  font: 550 var(--type-label) var(--font-sans);
 }
 
 .dv-apps-nav-copy > span {
@@ -1323,24 +1367,33 @@ html[data-reduce-motion] .dv-modal.dv-apps {
 }
 
 .dv-apps-nav-copy > small {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--text-2);
+  overflow: hidden;
+  color: var(--text-3);
+  font: 400 var(--type-caption) var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.dv-apps-layout .dv-apps-app-mark {
-  width: 44px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--apps-nav);
+.dv-apps--window .dv-apps-app-head {
+  gap: 14px;
+  min-height: 106px;
+  margin: 0;
+  padding: 20px var(--apps-inset);
+  border: 0;
+}
+
+.dv-apps--window .dv-apps-app-mark {
+  width: 49px;
+  height: 49px;
+  border-radius: 12px;
+  background: var(--surface-control);
 }
 
 .dv-apps-app-title h3 {
   margin: 0;
   color: var(--text-1);
-  font-size: 20px;
-  font-weight: 650;
-  line-height: 1.2;
+  font: 650 clamp(20px, 2.4vw, 28px)/1.15 var(--font-sans);
+  letter-spacing: -0.025em;
   overflow-wrap: anywhere;
 }
 
@@ -1348,39 +1401,95 @@ html[data-reduce-motion] .dv-modal.dv-apps {
   display: none;
 }
 
-.dv-apps-layout .dv-apps-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 4px 0 0;
-  line-height: inherit;
+.dv-apps--window .dv-apps-status {
+  margin-top: 5px;
+  color: var(--text-3);
+  font: 500 var(--type-ui) var(--font-sans);
 }
 
-.dv-apps-layout .dv-apps-status > span {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-3);
+.dv-apps--window .dv-apps-app-actions {
+  flex-shrink: 1;
+  max-width: 45%;
 }
 
-.dv-apps-layout .dv-apps-status.ready > span {
-  background: var(--green);
+.dv-apps--window .dv-apps-app-actions span { overflow-wrap: anywhere; }
+
+.dv-apps--window .dv-apps-pane-scroll {
+  scrollbar-gutter: stable;
 }
 
-.dv-apps-layout .dv-apps-account-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: var(--bg-hover);
+.dv-apps--window .dv-apps-detail {
+  padding: 0 var(--apps-inset) 28px;
 }
 
-.dv-apps-layout .dv-apps-account-status {
-  font-size: 11.5px;
+.dv-apps--window .dv-apps-overview {
+  padding-top: 4px;
+  font: 400 var(--type-label) var(--font-sans);
 }
 
-.dv-apps-layout .dv-apps-account-help {
-  margin: 0 0 10px;
-  font-size: 13px;
+.dv-apps--window .dv-apps-account-head {
+  padding: 0 0 10px;
+}
+
+.dv-apps--window .dv-apps-account-head h4 {
+  font: 650 var(--type-section) var(--font-sans);
+}
+
+.dv-apps--window .dv-apps-account-help {
+  margin: 0 0 12px;
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.dv-apps--window :is(.dv-apps-overview > p, .dv-apps-account-help, .manager-usage > small, .usage-status) {
+  max-width: 62ch;
+}
+
+.dv-apps--window .manager-usage > small {
+  display: block;
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.dv-apps--window .manager-usage .usage-details {
+  gap: 14px 28px;
+}
+
+.dv-apps--window .manager-usage .usage-window > div {
+  font: 500 var(--type-ui) var(--font-sans);
+}
+
+/* A slow usage response can replace a line of copy with quota meters. */
+.dv-apps--window .dv-apps-usage > .manager-usage {
+  min-height: 60px;
+}
+
+.dv-apps--window .dv-apps-account-row:last-child { border-bottom: 0; }
+.dv-apps--window .dv-apps-account-status.ready { color: var(--text-2); }
+
+.dv-apps--window .dv-install-more {
+  margin-top: 12px;
+}
+
+.dv-apps--window .dv-install-more > summary {
+  gap: 7px;
+  min-height: 34px;
+  margin-inline-start: -6px;
+  padding-inline: 6px 9px;
+  border-radius: var(--radius-compact);
+  font: 500 var(--type-ui) var(--font-sans);
+}
+
+.dv-apps--window .dv-install-more > summary:hover {
+  background: var(--surface-hover);
+}
+
+@media (max-height: 520px) {
+  .dv-apps--window .dv-apps-head { min-height: 55px; }
+  .dv-apps--window .dv-apps-app-head { min-height: 80px; padding-block: 12px; }
+}
+
+@media (max-height: 620px) {
+  .dv-apps-nav { padding-block: 10px 12px; }
+  .dv-apps-nav-item { min-height: 42px; padding-block: 3px; }
 }
 
 @media (max-width: 639px) {

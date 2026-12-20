@@ -2,15 +2,15 @@
 // a fixture daemon. Run: node scripts/ui-resilience-smoke.mjs <browser exe>
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import react from '@vitejs/plugin-react'
-import { createServer } from 'vite'
+import { createServer, searchForWorkspaceRoot } from 'vite'
 import { featureViews } from '../vite.features.js'
 import { workspaceBoot } from '../vite.workspace-boot.js'
-import { createMockBackend } from './mock-preview/backend.mjs'
+import { createMockBackend, harnesses } from './mock-preview/backend.mjs'
 
 const browserBin = process.argv[2]
 assert.ok(browserBin, 'Pass the path to Chrome, Chromium or Edge')
@@ -37,6 +37,8 @@ let refuseQueueEditOnce = false
 let questionDraftPosts = 0
 let questionAnswerPosts = 0
 let turnStops = 0
+let appsFixture = false
+let delayedAppUsage = false
 const server = await createServer({
   configFile: false,
   plugins: [{
@@ -66,6 +68,35 @@ const server = await createServer({
         }
         if (!req.url.startsWith('/__fixture/')) return next()
         req.url = req.url.slice('/__fixture'.length)
+        if (appsFixture) {
+          const json = (body, status = 200) => {
+            res.writeHead(status, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify(body))
+          }
+          if (req.url === '/machines') {
+            return json([{
+              machine: { id: 'preview-desktop', this_machine: true },
+              harnesses: [
+                ...harnesses.map(app => ({ ...app, update_command: 'fixture-update', signed_in: !['grok', 'pi'].includes(app.id) })),
+                ...[['kilo', 'Kilo Code'], ['freehand', 'Freehand'], ['freebuff', 'Freebuff']].map(([id, name]) => ({
+                  id, name, available: id !== 'freehand', enabled: true,
+                })),
+              ],
+              installable: [{ harness_id: 'freehand', command: 'fixture-install' }],
+            }])
+          }
+          if (req.url === '/harnesses/codex/accounts' && req.method === 'GET') {
+            return json({ accounts: [{ id: 'work', label: 'Work', status: 'ready' }] })
+          }
+          if (req.url === '/harnesses/updates/check' && req.method === 'POST') {
+            return json({ error: 'Fixture update check did not reach this machine' }, 503)
+          }
+          if (req.url === '/app-usage' && delayedAppUsage) {
+            const timer = setTimeout(() => json({ accounts: [{ app: 'claude', plan: 'Team', windows: [], status: 'rate_limited' }] }), 1400)
+            res.once('close', () => clearTimeout(timer))
+            return
+          }
+        }
         if (req.method === 'POST' && req.url === '/sessions/design-review/interrupt') turnStops++
         if (req.method === 'POST' && /\/sessions\/design-review\/(prompts|queue|steer)$/.test(req.url)) {
           questionDraftPosts += 1
@@ -210,7 +241,11 @@ const server = await createServer({
     },
   }, workspaceBoot(), featureViews(), react()],
   optimizeDeps: { entries: ['index.html', 'web.html'], include: ['@tauri-apps/api/mocks'] },
-  server: { host: '127.0.0.1', port: 0, hmr: false, watch: null, forwardConsole: false },
+  server: {
+    host: '127.0.0.1', port: 0, hmr: false, watch: null, forwardConsole: false,
+    // Worktrees may share dependencies through a junction. Keep screenshots on the actual app fonts.
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), await realpath('node_modules/@fontsource')] },
+  },
 })
 await server.listen()
 const origin = `http://127.0.0.1:${server.httpServer.address().port}`
@@ -770,6 +805,114 @@ try {
       await wait("!document.querySelector('.wst') && !history.state?.backDepth")
     } finally {
       await send('Emulation.clearDeviceMetricsOverride')
+    }
+  })
+  await check('Apps window stays anchored across app changes, delayed usage and update failures', async () => {
+    appsFixture = true
+    delayedAppUsage = true
+    const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+    const press = (selector) => evalPage(
+      `void document.querySelector(${JSON.stringify(selector)}).click()`
+    )
+    const shot = async (name) => {
+      const dir = process.env.OPENREMOTE_APPS_SCREENSHOTS
+      if (!dir) return
+      const { data } = await send('Page.captureScreenshot', { format: 'png' })
+      await writeFile(join(dir, `rma-apps-${name}.png`), Buffer.from(data, 'base64'))
+    }
+    const bounds = (selector) => evalPage(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().toJSON()`)
+    const open = async ({ web = false } = {}) => {
+      if (web) {
+        await navigate('/web.html', '#fixture-settings')
+        const account = '.sb-foot [data-labeled]'
+        await wait(visible(account))
+        await press(account)
+      } else {
+        await navigate('/', '#account')
+      }
+      const manageApps = "[...document.querySelectorAll('.account-link .pn-btn')].find(button => button.textContent.includes('Manage Apps'))"
+      await wait(`Boolean(${manageApps}?.getClientRects().length)`)
+      await evalPage(`${manageApps}.click()`)
+      await wait(visible('.dv-apps-app-head'))
+    }
+    const windowSelector = '.dv-apps--window'
+    const heading = '.dv-apps-app-head'
+    const disclosure = '.dv-install-more > summary'
+    const choose = (app) => evalPage(`[...document.querySelectorAll('.dv-apps-nav-item')].find(el => el.textContent.startsWith(${JSON.stringify(app)})).click()`)
+    try {
+      for (const [width, height] of [[1280, 800], [816, 576], [760, 430]]) {
+        await resize(width, height)
+        await open()
+        await wait("document.querySelector('.dv-apps-usage .manager-usage')?.textContent === 'Checking limits…'")
+        await sleep(250) // Let the opening transition finish before measuring the layout.
+        const frame = await bounds(windowSelector)
+        const appTitle = await bounds(heading)
+        const detailsAnchor = await bounds(disclosure)
+        assert.equal(frame.width, Math.min(1000, width - 48), 'the window uses the available width up to its desktop size')
+        assert.ok(frame.x >= 0 && frame.y >= 0 && frame.right <= width && frame.bottom <= height)
+        await wait("document.querySelector('.dv-apps-usage .manager-usage')?.textContent.includes('RMA will retry automatically')")
+        assert.deepEqual(await bounds(disclosure), detailsAnchor)
+        assert.equal(await evalPage("document.querySelector('.dv-apps-status').childElementCount"), 0)
+        if (width !== 760) await shot(width === 1280 ? 'desktop' : 'compact')
+        await press('.dv-apps-check-btn')
+        await wait(visible('.dv-apps-check-note'))
+        assert.deepEqual(await bounds(windowSelector), frame)
+        assert.deepEqual(await bounds(heading), appTitle)
+        await press(disclosure)
+        assert.equal(await evalPage("document.querySelector('.dv-install-more').open"), true)
+        await choose('OpenCode')
+        await wait("document.querySelector('.dv-apps-app-title h3').textContent === 'OpenCode'")
+        assert.deepEqual(await bounds(windowSelector), frame, 'native settings do not resize or move the window')
+        assert.deepEqual(await bounds(heading), appTitle)
+        const nav = '.dv-apps-nav'
+        if (width === 760) {
+          assert.equal(await evalPage(`(() => { const el = document.querySelector(${JSON.stringify(nav)}); el.scrollTop = el.scrollHeight; return el.scrollTop > 0 })()`), true, 'the directory scrolls independently on a short screen')
+        }
+        if (width === 1280) {
+          delayedAppUsage = false
+          await choose('Codex')
+          await wait("document.querySelector('.dv-apps-accounts')?.textContent.includes('Work')")
+          await wait(visible('.dv-apps-accounts meter'))
+          assert.deepEqual(await bounds(heading), appTitle)
+          delayedAppUsage = true
+        }
+        await choose('Custom ACP')
+        await wait("document.querySelector('.dv-apps-nav-item[aria-current]').textContent.includes('Custom ACP')")
+        assert.deepEqual(await bounds(windowSelector), frame)
+        await press('[aria-label="Close Apps"]')
+        await wait("!document.querySelector('.dv-apps')")
+      }
+
+      delayedAppUsage = false
+      await resize(390, 720)
+      await open()
+      await wait(visible('.dv-apps[data-phone-screen] .dv-apps-app-picker'))
+      await wait(visible('.dv-apps-usage meter'))
+      assert.equal(await evalPage(visible('.dv-apps-nav')), false)
+      const phone = await bounds('.dv-apps')
+      assert.equal(phone.width, 390)
+      assert.equal(phone.height, 720)
+      await shot('phone')
+      await press('.dv-apps-app-picker')
+      await wait(visible('[role="listbox"][aria-label="Choose app"]'))
+      await evalPage("[...document.querySelectorAll('[role=option]')].find(option => option.textContent.includes('OpenCode')).click()")
+      await wait("document.querySelector('.dv-apps-app-picker').textContent.includes('OpenCode')")
+      await press('.dv-apps .screen-back')
+      await wait("!document.querySelector('.dv-apps')")
+      await resize(1280, 800)
+      await wait('innerWidth === 1280 && !history.state?.backDepth', 'desktop history settled')
+      await open({ web: true })
+      await wait("document.querySelector('.dv-apps-target')?.textContent.includes('Fixture computer')")
+      await choose('Codex')
+      await wait(visible('.dv-apps-accounts meter'))
+      await shot('accounts')
+      await press('[aria-label="Close Apps"]')
+      await wait("!document.querySelector('.dv-apps')")
+    } finally {
+      delayedAppUsage = false
+      appsFixture = false
+      await send('Emulation.clearDeviceMetricsOverride')
+      await wait('!history.state?.backDepth', 'desktop history settled')
     }
   })
   await check('Stop reply ends the current turn in one click', async () => {

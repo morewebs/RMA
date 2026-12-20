@@ -300,7 +300,9 @@ export function AppsManager({
   const pane = (app || acpSelected) ? (
     <div className="dv-apps-pane">
       <div className="dv-apps-app-head" data-stg={app ? `harness-${app.id}` : undefined}>
-        <span className="dv-apps-app-mark">{acpSelected ? <Plug size={24} aria-hidden="true" /> : <HarnessMark harness={app.id} size={24} />}</span>
+        <span className="dv-apps-app-mark" aria-hidden="true">
+          {acpSelected ? <Plug size={listLayout ? 28 : 24} /> : <HarnessMark harness={app.id} size={listLayout ? 32 : 24} />}
+        </span>
         <div className="dv-apps-app-title">
           {listLayout && <h3>{app?.name ?? 'Custom ACP'}</h3>}
           <button
@@ -317,7 +319,6 @@ export function AppsManager({
           </button>
           {app && <AppStatus
             row={app}
-            dot={listLayout}
             installing={activeInstall?.busy === app.id || app.installing}
             updating={activeUpdate?.busy === app.id || app.updating}
           />}
@@ -386,7 +387,7 @@ export function AppsManager({
   return (
     <>
       <div
-        className={`dv-modal dv-apps${embedded ? ' dv-apps--embedded' : ''}${app?.nativeSettings ? ' dv-apps--wide' : ''}`}
+        className={`dv-modal dv-apps${embedded ? ' dv-apps--embedded' : listLayout ? ' dv-apps--window' : ''}`}
         ref={refNode}
         aria-label="Apps"
         {...rootProps}
@@ -413,13 +414,13 @@ export function AppsManager({
                 data-picker="machine"
                 aria-label={`Machine · ${target?.name ?? 'Choose a machine'}`}
               >
-                <Desktop size={16} />
+                <Desktop size={16} aria-hidden="true" />
                 <span className={target?.here ? '' : 'pv'}>{target?.name ?? 'Choose a machine'}</span>
-                <CaretDown size={12} />
+                <CaretDown size={12} aria-hidden="true" />
               </button>
             ) : (
               <span className="dv-apps-target">
-                <Desktop size={16} />
+                <Desktop size={16} aria-hidden="true" />
                 <span className={target.here ? '' : 'pv'}>{target.name}</span>
               </span>
             )}
@@ -506,7 +507,7 @@ export function AppsManager({
                     aria-current={!acpSelected && row.id === app?.id ? 'true' : undefined}
                     onClick={() => chooseApp(row.id)}
                   >
-                    <HarnessMark harness={row.id} size={17} />
+                    <span className="dv-apps-nav-mark" aria-hidden="true"><HarnessMark harness={row.id} size={19} /></span>
                     <span className="dv-apps-nav-copy">
                       <span>{row.name}</span>
                       {showStatus && <small>{status}</small>}
@@ -521,7 +522,7 @@ export function AppsManager({
                   aria-current={acpSelected ? 'true' : undefined}
                   onClick={() => chooseApp('__acp__')}
                 >
-                  <Plug size={17} aria-hidden="true" />
+                  <span className="dv-apps-nav-mark" aria-hidden="true"><Plug size={19} /></span>
                   <span className="dv-apps-nav-copy">
                     <span>Custom ACP</span>
                     <small>Local config</small>
@@ -540,7 +541,7 @@ export function AppsManager({
   )
 }
 
-function AppStatus({ row, dot, installing, updating }) {
+function AppStatus({ row, installing, updating }) {
   const managesAccounts = row.action === 'accounts'
   const status = updating
     ? 'Updating…'
@@ -549,13 +550,7 @@ function AppStatus({ row, dot, installing, updating }) {
       : managesAccounts
         ? 'Installed'
         : row.defaultSignin ?? row.statusLabel
-  if (!dot) return <p className="dv-apps-status" role="status">{status}</p>
-  const ready = !installing && !updating && (managesAccounts || row.ready)
-  return (
-    <p className={`dv-apps-status${ready ? ' ready' : ''}`} role="status">
-      <span aria-hidden="true" />{status}
-    </p>
-  )
+  return <p className="dv-apps-status" role="status">{status}</p>
 }
 
 function AppDetails({ row, listLayout, installBlocked, installError, updating, updateError, onInstall, onSignIn, onSaved, deviceId, apiFor, accountRevision }) {
@@ -612,12 +607,14 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
         </div>
       ) : null}
       {!managesAccounts && showUsage && (
-        <section aria-label={`${row.name} usage`}>
+        <section className="dv-apps-usage" aria-label={`${row.name} usage`}>
           <div className="dv-apps-account-head">
             <h4>Usage</h4>
             <UsagePlan account={accountUsage(usage.accounts, row.id)} />
             <button type="button" className="dv-apps-icon-button" aria-label="Refresh usage" title="Refresh usage"
-              disabled={usage.busy} onClick={usage.refresh}><ArrowsClockwise size={16} /></button>
+              disabled={usage.busy} onClick={usage.refresh}>
+              <ArrowsClockwise size={16} className={usage.busy ? 'dv-spin' : undefined} aria-hidden="true" />
+            </button>
           </div>
           <ManagerUsage usage={usage} app={row.id} />
         </section>
