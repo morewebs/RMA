@@ -29,14 +29,15 @@ fn fixture_driver() -> PathBuf {
                 "fixture-driver"
             };
             let path = target.join("debug").join(name);
-            if !path.is_file() {
-                let status = std::process::Command::new("cargo")
-                    .args(["build", "-p", "fixture-driver"])
-                    .current_dir(env!("CARGO_MANIFEST_DIR"))
-                    .status()
-                    .expect("spawn cargo to build the fixture driver");
-                assert!(status.success(), "cargo build -p fixture-driver failed");
-            }
+            // Built every test process, not only when missing: `cargo test`
+            // does not rebuild another package's binary, so a binary left
+            // from an older run would be tested in place of today's source.
+            let status = std::process::Command::new("cargo")
+                .args(["build", "-p", "fixture-driver"])
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .status()
+                .expect("spawn cargo to build the fixture driver");
+            assert!(status.success(), "cargo build -p fixture-driver failed");
             assert!(
                 path.is_file(),
                 "fixture driver binary not found at {}",

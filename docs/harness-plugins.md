@@ -277,9 +277,10 @@ Rules:
 - `decision_closed.harness_ref` names an ask from an earlier
   `approval_requested` that the harness settled without the console's
   answer: it timed out, or the user answered in the harness's own window.
-  The console retires the card, a chat that was waiting on it goes back to
-  working, and no `answer` is written for it. Send it only for an ask you
-  reported and have not been answered.
+  The console retires the card and a chat that was waiting on it goes back
+  to working. An answer the user gives after the daemon has read the close is
+  refused and never written; one already written before the close arrived
+  stands. Send it only for an ask you reported and have not been answered.
 - `commands_listed.names` are the command names the harness listed as the chat
   started. It is optional; it only tells the daemon its cached `/` menu is
   behind.
