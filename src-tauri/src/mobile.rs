@@ -12,7 +12,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use openremote_cloud::config::APP_REDIRECT;
+use openremote_cloud::config::{app_redirect_query, APP_REDIRECT};
 use openremote_cloud::CloudConfig;
 use openremote_daemon::app::App;
 use tauri::{Manager, RunEvent};
@@ -112,8 +112,16 @@ pub fn run() {
             // URL carrying a sign-in code to the webview.
             #[cfg(target_os = "ios")]
             if let RunEvent::Opened { ref urls, .. } = event {
-                eprintln!("openremote: iOS delivered an external URL");
                 for url in urls {
+                    // Diagnostics describe the URL's shape, never its
+                    // address or parameters, which may carry credentials.
+                    eprintln!(
+                        "openremote: iOS URL matches sign-in scheme={}, hostless={}, callback path={}, query={}",
+                        url.scheme() == "space.moreweb.openremote",
+                        url.host_str().is_none_or(str::is_empty),
+                        url.path() == "/cloud/callback",
+                        url.query().is_some()
+                    );
                     sign_in_returned(url.to_string());
                 }
             }
@@ -228,12 +236,12 @@ fn device_name() -> String {
 /// daemon, which finishes the sign-in as its loopback callback would. The
 /// console's poll sees the result.
 fn sign_in_returned(url: String) {
-    if !url
-        .split_once('?')
-        .is_some_and(|(target, _)| target == APP_REDIRECT)
-    {
+    let Some(query) = app_redirect_query(&url) else {
         return;
-    }
+    };
+    let url = format!("{APP_REDIRECT}?{query}");
+    #[cfg(target_os = "ios")]
+    eprintln!("openremote: iOS sign-in return accepted for daemon dispatch");
     tauri::async_runtime::spawn(async move {
         // The address can arrive before the daemon is up (a cold start).
         for _ in 0..300 {

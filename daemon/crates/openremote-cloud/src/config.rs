@@ -25,6 +25,20 @@ pub const CLIENT_ID: &str = "openremote-desktop";
 /// after the app's id (RFC 8252 7.1), which the OS hands to the app.
 pub const APP_REDIRECT: &str = "space.moreweb.openremote:/cloud/callback";
 
+/// Return the query of a native sign-in callback. Apple URL delivery can
+/// serialize a hostless URL with an explicit empty authority (three slashes).
+/// The registered redirect URI is unchanged; no host or other path is allowed.
+pub fn app_redirect_query(url: &str) -> Option<&str> {
+    let (target, query) = url.split_once('?')?;
+    let (scheme, path) = target.split_once(':')?;
+    let (expected_scheme, expected_path) = APP_REDIRECT.split_once(':')?;
+    (scheme.eq_ignore_ascii_case(expected_scheme)
+        && (path == expected_path || path.strip_prefix("//") == Some(expected_path))
+        && !query.is_empty()
+        && !query.contains('#'))
+    .then_some(query)
+}
+
 /// A phone drives machines and is never one: it can't run harnesses.
 pub fn is_phone(platform: &str) -> bool {
     matches!(platform, "android" | "ios")
@@ -61,5 +75,35 @@ impl CloudConfig {
             self.api_base.clone()
         };
         format!("{base}/relay")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::app_redirect_query;
+
+    #[test]
+    fn app_callback_accepts_only_the_registered_scheme_and_hostless_path() {
+        let query = "code=an%2Bexample&state=test";
+        for target in [
+            "space.moreweb.openremote:/cloud/callback",
+            "space.moreweb.openremote:///cloud/callback",
+            "SPACE.MOREWEB.OPENREMOTE:/cloud/callback",
+        ] {
+            assert_eq!(
+                app_redirect_query(&format!("{target}?{query}")),
+                Some(query)
+            );
+        }
+        for url in [
+            "space.moreweb.openremote://cloud/callback?code=x",
+            "space.moreweb.openremote://example.test/cloud/callback?code=x",
+            "space.moreweb.openremote:/other?code=x",
+            "https://example.test/cloud/callback?code=x",
+            "space.moreweb.openremote:/cloud/callback?",
+            "space.moreweb.openremote:/cloud/callback?code=x#fragment",
+        ] {
+            assert_eq!(app_redirect_query(url), None);
+        }
     }
 }
