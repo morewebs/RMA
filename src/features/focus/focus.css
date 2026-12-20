@@ -1,0 +1,73 @@
+.focus-card {
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+}
+
+.focus-card-reading {
+  flex: 1 0 11ch;
+}
+
+.focus-clock {
+  color: var(--text-1);
+  font: 600 var(--type-title) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.focus-card-actions {
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+}
+
+.focus-primary {
+  min-inline-size: 10ch;
+}
+
+/* Keep both action slots and the notice line in the layout when empty. */
+.focus-stop[data-active='false'] {
+  visibility: hidden;
+}
+
+.focus-notice {
+  flex: 0 0 100%;
+  min-inline-size: 0;
+  min-block-size: 1lh;
+  overflow: hidden;
+  color: var(--text-2);
+  font: 500 var(--type-caption) var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.focus-length {
+  inline-size: 8ch;
+  min-block-size: var(--control-standard);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-field);
+  color: var(--text-1);
+  font: 500 var(--type-ui) var(--font-mono);
+}
+
+.focus-length:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.focus-settings [aria-disabled='true']:not(.tg-switch),
+.focus-card-actions [aria-disabled='true'] {
+  color: var(--text-3);
+}
+
+.focus-feedback {
+  min-block-size: calc(2 * 1lh);
+}
+
+.focus-feedback .pn-btn {
+  margin-block-start: var(--space-2);
+}

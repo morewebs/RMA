@@ -312,6 +312,12 @@ pub fn run() {
             // crate::features::<module>::<command>, for every command its
             // manifest (src-tauri/features/<id>.json) lists. Nothing else goes
             // in this block; scripts/check-tab-acl.mjs holds it to the manifests.
+            crate::features::focus::focus_state,
+            crate::features::focus::focus_start,
+            crate::features::focus::focus_pause,
+            crate::features::focus::focus_resume,
+            crate::features::focus::focus_stop,
+            crate::features::focus::focus_set,
             // ---- end feature commands ----
         ])
         .setup(|app| {
@@ -325,6 +331,7 @@ pub fn run() {
             // on every launch, so a flag left behind is corrected here.
             window_prefs::load(app.handle());
             window_prefs::apply(app.handle());
+            crate::features::focus::install(app.handle());
             // The console's webview gets no engine context menu: every action
             // on the console is a control the app draws (browser/mod.rs has
             // the longer reason). Tab pages keep theirs on purpose.
