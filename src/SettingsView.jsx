@@ -136,7 +136,9 @@ export default function SettingsView({
   extraAppearance = null,
   nativeHistory = null,
   nativeArchived = [],
+  embeddedSection = null, onSelectEmbeddedSection = null,
 }) {
+  const embedded = embeddedSection !== null
   const categories = useMemo(() => visibleSettingGroups(isMobile, { web }), [web])
   const sections = useMemo(() => categories.flatMap((category) => category.sections), [categories])
   const sectionIds = useMemo(() => new Set(sections.map(({ id }) => id)), [sections])
@@ -535,7 +537,8 @@ export default function SettingsView({
     }
   }, [connection.state, focusTick])
 
-  const [active, setActive] = useState(() => sections[0]?.id ?? 'appearance')
+  const [localActive, setActive] = useState(() => sections[0]?.id ?? 'appearance')
+  const active = embeddedSection ?? localActive
   const phone = usePhoneLayout()
   const [compact, setCompact] = useState(phone)
   const [categoryOpen, setCategoryOpen] = useState(false)
@@ -555,8 +558,8 @@ export default function SettingsView({
     onClose?.()
   }
   const inSection = categoryOpen || query !== ''
-  useBack(inSection, backToDirectory)
-  useEscLayer(phone && inSection, backToDirectory)
+  useBack(!embedded && inSection, backToDirectory)
+  useEscLayer(!embedded && phone && inSection, backToDirectory)
   const [shortcutQuery, setShortcutQuery] = useState('')
   const [flash, setFlash] = useState(null)
   // The project waiting on a "remove?" answer. Removing one keeps its chats
@@ -699,6 +702,7 @@ export default function SettingsView({
   const focusNext = useRef(null)
   const searchRef = useRef(null)
   useLayoutEffect(() => {
+    if (embedded) return
     if (phone) {
       setCompact(true)
       return
@@ -710,9 +714,9 @@ export default function SettingsView({
     const observer = new ResizeObserver(measure)
     observer.observe(view)
     return () => observer.disconnect()
-  }, [phone])
+  }, [phone, embedded])
   const currentCategory = categories.find((category) => category.sections.some(({ id }) => id === active)) ?? categories[0]
-  const directoryOpen = compact && !categoryOpen && !query
+  const directoryOpen = !embedded && compact && !categoryOpen && !query
 
   // The rows whose list is daemon data are built by the module from these same
   // arrays (settings-search.js), so a seventh harness or a freshly archived
@@ -830,7 +834,8 @@ export default function SettingsView({
 
   const selectSection = (id, key = null) => {
     if (!sectionIds.has(id)) return
-    setActive(id)
+    if (embedded) onSelectEmbeddedSection?.({ section: id, key })
+    else setActive(id)
     setCategoryOpen(true)
     setQuery('')
     setShortcutQuery('')
@@ -848,9 +853,16 @@ export default function SettingsView({
 
   useEffect(() => {
     if (!target?.section || !sectionIds.has(target.section)) return
-    focusNext.current = 'panel'
-    selectSection(target.section, target.key ?? null)
-  }, [target, sectionIds])
+    if (embedded) {
+      setFlash(target.key ?? null)
+      if (target.key?.startsWith('harness-')) {
+        setSelectedAppTarget({ id: target.key.slice('harness-'.length), nonce: Date.now() })
+      }
+    } else {
+      focusNext.current = 'panel'
+      selectSection(target.section, target.key ?? null)
+    }
+  }, [target, sectionIds, embedded])
 
   const openResult = (entry) => {
     focusNext.current = 'panel'
@@ -895,6 +907,7 @@ export default function SettingsView({
   // "/" reaches the settings search from anywhere in the window, except
   // from a field that is already typing and while a key is being bound.
   useEffect(() => {
+    if (embedded) return
     const onKey = (e) => {
       if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
       if (capturing || pickerOpen || deleting || about) return
@@ -917,11 +930,11 @@ export default function SettingsView({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [capturing, pickerOpen, deleting, about, compact, categoryOpen])
+  }, [capturing, pickerOpen, deleting, about, compact, categoryOpen, embedded])
 
   return (
-    <div ref={viewRef} className={`settings${compact ? ' settings--compact' : ''}`}>
-      <aside className="stg-side" hidden={compact && categoryOpen && !query}>
+    <div ref={viewRef} className={`settings${embedded ? ' settings--embedded' : ''}${compact ? ' settings--compact' : ''}`}>
+      {!embedded && <aside className="stg-side" hidden={compact && categoryOpen && !query}>
         <header className="stg-side-head">
           {phone && onClose && (
             <button type="button" className="stg-back" onClick={backToDirectory} aria-label={query ? 'Clear the search' : 'Close settings'}>
@@ -989,10 +1002,10 @@ export default function SettingsView({
           focusNext={focusNext}
           selectSection={selectSection}
         />
-      </aside>
+      </aside>}
       <div className="panel stg-panel" ref={panelRef} tabIndex={-1} role="region" aria-label="Settings content" hidden={directoryOpen}>
         <div className={`stg-content${active === 'harnesses' && !query ? ' stg-content--wide' : ''}`} data-browsing={categoryOpen || undefined}>
-          {!query && (
+          {!embedded && !query && (
             <SettingsCategoryHeader
               compact={compact}
               currentCategory={currentCategory}
@@ -1632,7 +1645,7 @@ export default function SettingsView({
             <h2 className="stg-title" id="stg-title-agents">Agent delegation</h2>
           </header>
           {machineControl}
-          <AgentsSection />
+          {(!embedded || active === 'agents') && <AgentsSection />}
         </section>
 
         <section

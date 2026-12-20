@@ -81,7 +81,7 @@ export default function WebSettingsView({
   openDevice = null,
 }) {
   if (!paired) {
-    const preferences = (
+    const preferences = (selection, onSelectEmbeddedSection) => (
       <SettingsView
         web
         onClose={onClose}
@@ -90,15 +90,17 @@ export default function WebSettingsView({
         onBrowsePlugins={onBrowsePlugins}
         onSidebarSearchChange={onSidebarSearchChange}
         onSidebarToolsChange={onSidebarToolsChange}
-        target={target?.section?.startsWith('workspace-') ? null : target}
+        target={selection ?? target}
+        embeddedSection={selection?.section ?? null}
+        onSelectEmbeddedSection={onSelectEmbeddedSection}
         extraAppearance={<ConnectedWebPushSection />}
       />
     )
     return gateway ? <WorkspaceSettings
-      target={target?.section?.startsWith('workspace-') ? target : target ? { section: 'workspace-machine' } : null}
+      target={target} onClose={onClose}
       gateway={gateway} activeMachineId={activeMachineId} onPickMachine={onPickMachine} openDevice={openDevice}
-      machineSettings={preferences}
-    /> : preferences
+      renderPreference={preferences}
+    /> : preferences()
   }
 
   return (

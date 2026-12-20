@@ -1,154 +1,248 @@
-import { useEffect, useRef, useState } from 'react'
-import MachinesView from '../MachinesView.jsx'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Archive, ArrowLeft, ArrowSquareOut, CaretRight, DesktopTower, FolderSimple, GearSix, Info, Keyboard,
+  MagnifyingGlass, Monitor, Plugs, ShieldCheck, SlidersHorizontal, UserCircle, X,
+} from '@phosphor-icons/react'
+import CloudLegalSettings from '../CloudLegalSettings.jsx'
+import ComponentBoundary from '../ComponentBoundary.jsx'
+import SearchResetButton from '../SearchResetButton.jsx'
+import Toggle from '../Toggle.jsx'
+import { signOutNote } from '../cloud.js'
+import { focusables } from '../dialog-focus.js'
+import { useEscLayer } from '../esc-layer.js'
+import { usePhoneLayout } from '../phone-layout.js'
+import { searchSettings } from '../settings-search.js'
 import { useConsole } from '../state/console.jsx'
-import { accountFetch } from './account-session.js'
-import { machinesOf } from './devices.js'
+import { useBack } from '../use-back.js'
+import { usePlugins } from '../plugins-host.jsx'
+import { archivedSessions } from '../archive.js'
+import { isMobile } from '../platform.js'
+import { WorkspaceMcp, WorkspacePrivacy, useAccountSettings } from './WorkspaceAccountSettings.jsx'
+import WorkspaceDevices from './WorkspaceDevices.jsx'
+import { workspaceSettingGroups, workspaceSettingIndex, workspaceSettingTarget } from './workspace-settings.js'
+import './workspace-settings.css'
 
-const permissions = [
-  ['machines:read', 'See devices'], ['chats:read', 'Read chats'], ['chats:prompt', 'Send messages'],
-  ['chats:create', 'Start chats'], ['chats:control', 'Control running chats'], ['approvals:answer', 'Answer approvals'],
-]
-const sections = [['general', 'General'], ['devices', 'Devices'], ['security', 'Security & integrations'], ['machine', 'Workspace preferences']]
-
-async function json(target, path, options) {
-  const response = await accountFetch(target, path, { signal: AbortSignal.timeout(15000), ...options })
-  if (response.status === 204) return null
-  const payload = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(payload?.message || payload?.error || 'RMA settings could not be reached.')
-  return payload
+const icons = {
+  'workspace-general': UserCircle, 'workspace-devices': DesktopTower, 'workspace-security': ShieldCheck,
+  'workspace-integrations': Plugs, appearance: Monitor, 'new-tasks': SlidersHorizontal,
+  confirmations: FolderSimple, archived: Archive, keyboard: Keyboard, 'this-install': Info,
 }
 
-function EndpointEditor({ endpoint, devices, busy, onSave, onCancel }) {
-  const [selected, setSelected] = useState(() => new Set(endpoint?.machine_ids ?? []))
-  const [mode, setMode] = useState(endpoint?.machine_scope ?? 'selected')
-  return <form className="rma-endpoint-editor" onSubmit={(event) => {
-    event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    onSave({ name: form.get('name'), client_hint: form.get('client'), machine_scope: mode,
-      machine_ids: mode === 'all' ? [] : [...selected], scopes: form.getAll('permission'), instructions: form.get('instructions') })
-  }}>
-    <h3>{endpoint ? 'Edit endpoint' : 'New endpoint'}</h3>
-    <label>Name <input name="name" required maxLength={64} defaultValue={endpoint?.name} /></label>
-    <label>Client <select name="client" defaultValue={endpoint?.client_hint ?? 'custom'}><option value="custom">Any MCP client</option><option value="claude">Claude</option><option value="gemini">Gemini</option></select></label>
-    <label>Devices <select value={mode} onChange={(event) => setMode(event.currentTarget.value)}><option value="selected">Selected devices</option><option value="all">All devices</option></select></label>
-    {mode === 'selected' && <fieldset><legend>Allowed devices</legend>
-      {devices.length ? devices.map((device) => <label key={device.id} className="pv"><input type="checkbox" checked={selected.has(device.id)} onChange={(event) => {
-        const next = new Set(selected)
-        if (event.currentTarget.checked) next.add(device.id); else next.delete(device.id)
-        setSelected(next)
-      }} />{device.name}</label>) : <p>Link a device first.</p>}
-    </fieldset>}
-    <fieldset><legend>Permissions</legend>{permissions.map(([id, label]) => <label key={id}>
-      <input name="permission" type="checkbox" value={id} defaultChecked={endpoint ? endpoint.scopes.includes(id) : id === 'machines:read'} />{label}
-    </label>)}</fieldset>
-    <label>Instructions <textarea name="instructions" maxLength={1000} defaultValue={endpoint?.instructions} /></label>
-    <div className="rma-setting-actions"><button type="submit" disabled={busy || (mode === 'selected' && !selected.size)}>Save endpoint</button><button type="button" onClick={onCancel}>Cancel</button></div>
-  </form>
-}
-
-export default function WorkspaceSettings({ target, gateway, activeMachineId, onPickMachine, openDevice, machineSettings }) {
-  const sectionFor = (section) => section === 'workspace-integrations' ? 'security' : section?.slice('workspace-'.length) ?? 'general'
-  const [section, setSection] = useState(() => sectionFor(target?.section))
-  const { devices, cloud, signOutCloud } = useConsole()
-  const [prefs, setPrefs] = useState(null)
-  const [endpoints, setEndpoints] = useState(null)
-  const [problem, setProblem] = useState(null)
-  const [notice, setNotice] = useState(null)
-  const [retry, setRetry] = useState(0)
-  const [busy, setBusy] = useState(false)
-  const [editor, setEditor] = useState(null)
-  const [confirmation, setConfirmation] = useState(null)
-  const locked = useRef(false)
-  const needsPrefs = section === 'general' || section === 'security'
-  const needsEndpoints = section === 'security'
-  useEffect(() => { setSection(sectionFor(target?.section)) }, [target?.section])
-  useEffect(() => {
-    const controller = new AbortController()
-    const options = { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) }
-    const reads = []
-    if (needsPrefs) reads.push(json(gateway, '/prefs', options).then((data) => { if (!controller.signal.aborted) setPrefs(data) }))
-    if (needsEndpoints) reads.push(json(gateway, '/mcp/endpoints', options).then((data) => { if (!controller.signal.aborted) setEndpoints(data?.endpoints ?? []) }))
-    void Promise.all(reads).catch((error) => { if (!controller.signal.aborted) setProblem(error.message) })
-    return () => controller.abort()
-  }, [gateway, needsPrefs, needsEndpoints, retry])
-
-  async function write(path, method, body, message, done) {
-    if (locked.current) return
-    locked.current = true
-    setBusy(true)
-    setProblem(null)
-    setNotice(null)
-    try {
-      const result = await json(gateway, path, { method, body })
-      if (path === '/prefs') setPrefs(result)
-      if (needsEndpoints) {
-        if (method === 'DELETE') setEndpoints((current) => current?.filter((row) => row.id !== path.split('/').at(-1)))
-        else if (path === '/prefs' && result?.privacy_mode === 'e2ee') setEndpoints((current) => current?.map((row) => ({ ...row, enabled: false })))
-      }
-      setRetry((current) => current + 1)
-      setNotice(message)
-      done?.()
-    } catch (error) { setProblem(error.message) }
-    finally { locked.current = false; setBusy(false) }
+function AccountPage({ settings, onSignOut, cloud }) {
+  const { prefs, prefsError, reloadPrefs, busy, write, report } = settings
+  const [confirm, setConfirm] = useState(false)
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutError, setSignOutError] = useState(false)
+  const signOutTrigger = useRef(null)
+  const cancel = useRef(null)
+  const closeConfirm = () => {
+    if (signingOut) return
+    setConfirm(false)
+    requestAnimationFrame(() => signOutTrigger.current?.focus())
   }
-  return <div className="rma-settings">
-    <h1>Settings</h1>
-    <nav className="rma-setting-tabs" aria-label="Settings sections">{sections.map(([id, label]) =>
-      <button type="button" key={id} aria-current={section === id ? 'page' : undefined} onClick={() => {
-        setSection(id); setProblem(null); setNotice(null); setConfirmation(null); setEditor(null)
-      }}>{label}</button>)}</nav>
-    {problem && <p role="alert">{problem} <button type="button" onClick={() => { setProblem(null); setRetry((current) => current + 1) }}>Reload settings</button></p>}
-    {notice && <p role="status">{notice}</p>}
-    {section === 'devices' && <MachinesView web embedded activeMachineId={activeMachineId} onPickMachine={onPickMachine} openDevice={openDevice} />}
-    {section === 'general' && <div className="rma-setting-group">
-      <h2>Moreweb account</h2><p className="pv">{cloud?.account?.email ?? 'Signed in'}</p>
-      <div className="rma-setting-actions"><a href="https://dash.moreweb.space/#account" target="_blank" rel="noreferrer">Manage account</a><button type="button" onClick={signOutCloud}>Sign out</button></div>
-      <h2>Updates</h2>
-      {prefs ? <label><input type="checkbox" checked={Boolean(prefs.auto_update)} disabled={busy} onChange={(event) => {
-        void write('/prefs', 'PUT', { auto_update: event.currentTarget.checked }, 'Update preference saved.')
-      }} /> Update linked apps automatically</label> : !problem && <p role="status">Loading update settings...</p>}
-    </div>}
-    {section === 'security' && <div className="rma-setting-group">
-      <h2>Connection mode</h2>
-      {prefs ? <><p>{prefs.privacy_mode === 'cloud_features' ? 'Cloud features enabled. Live requests to hosted endpoints pass through moreweb.' : 'End-to-end encrypted. Hosted endpoints are disabled.'}</p>
-        <button type="button" disabled={busy} onClick={() => setConfirmation({ kind: 'mode', enable: prefs.privacy_mode !== 'cloud_features' })}>{prefs.privacy_mode === 'cloud_features' ? 'Turn off Cloud features' : 'Enable Cloud features'}</button>
-      </> : !problem && <p role="status">Loading connection settings...</p>}
-      <h2>Cloud MCP</h2>
-      <p>Connect an MCP client to selected devices with only the permissions you choose.</p>
-      {prefs?.privacy_mode === 'cloud_features' && !editor && <button type="button" onClick={() => setEditor({ endpoint: null })}>New endpoint</button>}
-      {editor && <EndpointEditor endpoint={editor.endpoint} devices={machinesOf({ devices })} busy={busy} onCancel={() => setEditor(null)} onSave={(body) => {
-        if (!body.scopes.length) { setProblem('Choose at least one permission.'); return }
-        const id = editor.endpoint?.id
-        void write(id ? '/mcp/endpoints/' + encodeURIComponent(id) : '/mcp/endpoints', id ? 'PATCH' : 'POST', body, 'Endpoint saved.', () => setEditor(null))
-      }} />}
-      {endpoints?.length === 0 && <p>No endpoints configured.</p>}
-      {endpoints === null && !problem && <p role="status">Loading endpoints...</p>}
-      {endpoints?.map((endpoint) => {
-        const path = '/mcp/endpoints/' + encodeURIComponent(endpoint.id)
-        return <section className="rma-endpoint" key={endpoint.id}>
-          <h3>{endpoint.name}</h3><p>{endpoint.enabled ? 'Enabled' : 'Paused'}</p>
-          <div className="rma-setting-actions">
-            <button type="button" onClick={async () => {
-              try { await navigator.clipboard.writeText(gateway.api + '/mcp/' + encodeURIComponent(endpoint.slug)); setNotice('Endpoint URL copied.') }
-              catch { setProblem('Could not copy the endpoint URL.') }
-            }}>Copy URL</button>
-            {prefs?.privacy_mode === 'cloud_features' && <>
-              <button type="button" disabled={busy} onClick={() => setEditor({ endpoint })}>Edit</button>
-              <button type="button" disabled={busy} onClick={() => write(path, 'PATCH', { enabled: !endpoint.enabled }, endpoint.enabled ? 'Endpoint paused.' : 'Endpoint enabled.')}>{endpoint.enabled ? 'Pause' : 'Enable'}</button>
-            </>}
-            <button type="button" disabled={busy} onClick={() => setConfirmation({ kind: 'delete', path, name: endpoint.name })}>Delete</button>
-          </div>
-        </section>
-      })}
-      {confirmation && <div className="rma-endpoint" role="group" aria-label="Confirm change">
-        <p>{confirmation.kind === 'delete' ? 'Delete ' + confirmation.name + '?' : confirmation.enable ? 'Enable hosted endpoints? Live MCP requests will pass through moreweb.' : 'Turn off Cloud features? This pauses every hosted endpoint.'}</p>
-        <div className="rma-setting-actions"><button type="button" disabled={busy} onClick={() => {
-          const clear = () => setConfirmation(null)
-          if (confirmation.kind === 'delete') void write(confirmation.path, 'DELETE', null, 'Endpoint deleted.', clear)
-          else void write('/prefs', 'PUT', { privacy_mode: confirmation.enable ? 'cloud_features' : 'e2ee' }, 'Connection mode saved.', clear)
-        }}>{confirmation.kind === 'delete' ? 'Delete endpoint' : confirmation.enable ? 'Enable Cloud features' : 'Turn off Cloud features'}</button><button type="button" onClick={() => setConfirmation(null)}>Cancel</button></div>
-      </div>}
-    </div>}
-    {section === 'machine' && machineSettings}
+  useEffect(() => { if (confirm) cancel.current?.focus() }, [confirm])
+  useEscLayer(confirm, closeConfirm)
+  useBack(confirm, closeConfirm)
+
+  return <>
+    <div className="wst-profile" data-wst="cloud-account">
+      <span className="wst-profile-icon"><UserCircle size={29} weight="light" aria-hidden="true" /></span>
+      <div><h3>Moreweb account</h3><p className="pv">{cloud?.account?.email || 'Signed in'}</p></div>
+      <a className="wst-button" href="https://dash.moreweb.space/#account" target="_blank" rel="noreferrer">Manage account <ArrowSquareOut size={14} aria-hidden="true" /></a>
+    </div>
+    <section className="wst-section" data-wst="workspace-updates">
+      <div className="wst-section-bar"><h3>Updates</h3></div>
+      <div className="wst-list">
+        <div className="wst-row">
+          <div><h4>Update linked apps automatically</h4><p>Keep coding apps on your linked machines up to date.</p></div>
+          {prefs ? <Toggle label="Update linked apps automatically" checked={Boolean(prefs.auto_update)} pending={busy}
+            onChange={async () => {
+              const problem = await write('/prefs', 'PUT', { auto_update: !prefs.auto_update }, 'Update preference saved.')
+              if (problem) report(problem, true)
+            }} />
+            : <span className="wst-row-state" role="status">{prefsError ? 'Unavailable' : 'Loading…'}</span>}
+        </div>
+      </div>
+      {prefsError && <div className="wst-feedback" role="alert"><span>{prefsError}</span><button type="button" className="wst-button" onClick={reloadPrefs}>Try again</button></div>}
+    </section>
+    <section className="wst-section">
+      <div className="wst-section-bar"><h3>This browser</h3></div>
+      <div className="wst-list">
+        <div className="wst-row">
+          <div><h4>Sign out of RMA Web</h4><p>Your chats stay on your computers.</p></div>
+          <button type="button" ref={signOutTrigger} className="wst-button" aria-expanded={confirm} onClick={() => confirm ? closeConfirm() : setConfirm(true)}>Sign out</button>
+        </div>
+        {confirm && <div className="wst-inline-confirm">
+          <p>{signOutNote('browser')}</p>
+          {signOutError && <p role="alert">Couldn't sign out. Try again.</p>}
+          <div className="wst-actions"><button type="button" className="wst-button" ref={cancel} disabled={signingOut} onClick={closeConfirm}>Cancel</button>
+            <button type="button" className="wst-button wst-danger" disabled={signingOut} onClick={async () => {
+              setSignOutError(false)
+              setSigningOut(true)
+              try { await onSignOut() } catch { setSignOutError(true); setSigningOut(false) }
+            }}>{signingOut ? 'Signing out…' : 'Confirm sign out'}</button></div>
+        </div>}
+      </div>
+    </section>
+    <section className="wst-section">
+      <div className="wst-section-bar"><h3>Policies</h3></div>
+      <div className="wst-list wst-policy"><CloudLegalSettings /></div>
+    </section>
+  </>
+}
+
+export default function WorkspaceSettings({ target, gateway, onClose, activeMachineId, onPickMachine, openDevice, renderPreference }) {
+  const phone = usePhoneLayout()
+  const groups = workspaceSettingGroups(isMobile)
+  const available = groups.flatMap(group => group.sections)
+  const first = workspaceSettingTarget(target, available)
+  const [selection, setSelection] = useState(first)
+  const [compact, setCompact] = useState(phone)
+  const [directory, setDirectory] = useState(true)
+  const [query, setQuery] = useState('')
+  const [advanced, setAdvanced] = useState(null)
+  const [scrollReset, setScrollReset] = useState(0)
+  const frame = useRef(null)
+  const panel = useRef(null)
+  const rail = useRef(null)
+  const search = useRef(null)
+  const focusNext = useRef(null)
+  const { cloud, signOutCloud, sessions, archived, chats, capabilities, mcpServers } = useConsole()
+  const pluginHost = usePlugins()
+  const setting = available.find(section => section.id === selection.section) ?? available[0]
+  const isCloud = setting.id.startsWith('workspace-')
+  const inAdvanced = groups[2].sections.includes(setting)
+  const advancedOpen = advanced ?? inAdvanced
+  const hasQuery = Boolean(query.trim())
+  const atDirectory = compact && directory && !hasQuery
+  const showRail = !compact || directory
+  const showContent = !atDirectory
+  const settings = useAccountSettings(gateway, setting.id, showContent && !hasQuery)
+  const results = hasQuery ? searchSettings(query, workspaceSettingIndex({
+    harnesses: capabilities?.harnesses, mcpServers, archived: archivedSessions(sessions, archived), chats,
+    plugins: pluginHost?.settingsPlugins?.map(({ plugin, name, ui }) => ({ id: plugin.id, name, settings: ui.settings })),
+  }, isMobile)).slice(0, 18) : []
+
+  useLayoutEffect(() => {
+    if (!frame.current) return undefined
+    const node = frame.current
+    const measure = () => setCompact(phone || node.clientWidth < 680)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [phone])
+
+  const show = (next, focus = true) => {
+    const destination = workspaceSettingTarget(next, available)
+    if (groups[2].sections.some(({ id }) => id === destination.section)) setAdvanced(true)
+    if (focus) focusNext.current = 'panel'
+    setSelection(destination)
+    setQuery('')
+    setDirectory(false)
+    setScrollReset(value => value + 1)
+    settings.clearFeedback()
+  }
+  useEffect(() => { if (target) show(target) }, [target])
+
+  const backToDirectory = () => {
+    focusNext.current = hasQuery ? 'search' : 'nav'
+    setQuery('')
+    setDirectory(true)
+  }
+  const clearQuery = () => {
+    setQuery('')
+    search.current?.focus({ preventScroll: true })
+  }
+  useBack(compact && !directory, backToDirectory)
+  useEscLayer(compact && !directory, backToDirectory)
+  useBack(hasQuery, clearQuery)
+  useEscLayer(hasQuery, clearQuery)
+
+  useLayoutEffect(() => {
+    if (panel.current) panel.current.scrollTop = 0
+    const next = focusNext.current
+    if (!next) return
+    focusNext.current = null
+    if (next === 'search') search.current?.focus({ preventScroll: true })
+    if (next === 'nav') rail.current?.querySelector('[aria-current="page"]')?.focus({ preventScroll: true })
+    if (next === 'panel') {
+      const row = isCloud && selection.key && panel.current?.querySelector('[data-wst="' + CSS.escape(selection.key) + '"], [data-stg="' + CSS.escape(selection.key) + '"]')
+      const fallback = panel.current?.querySelector('h2') ?? panel.current
+      const destination = (row && focusables(row)[0]) || fallback
+      destination?.focus({ preventScroll: true })
+      if (row) row.scrollIntoView({ block: 'nearest' })
+    }
+  }, [selection, scrollReset, atDirectory, directory, hasQuery, isCloud])
+
+  const navButton = ({ id, label, detail }) => {
+    const Icon = icons[id] ?? GearSix
+    return <button type="button" key={id} className="wst-nav-button" aria-current={!hasQuery && setting.id === id ? 'page' : undefined}
+      onClick={() => show({ section: id }, compact)}>
+      <Icon size={18} aria-hidden="true" /><span><strong>{label}</strong>{detail && <small>{detail}</small>}</span>
+      <CaretRight size={14} className="wst-nav-arrow" aria-hidden="true" />
+    </button>
+  }
+
+  return <div className="wst" ref={frame} data-compact={compact || undefined} onKeyDown={(event) => {
+    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.defaultPrevented) return
+    if (event.target.closest('input, textarea, select, [contenteditable], .dv-modal-backdrop') || document.querySelector('.dv-modal[aria-modal="true"]')) return
+    event.preventDefault()
+    if (!showRail) {
+      focusNext.current = 'search'
+      setDirectory(true)
+    } else search.current?.focus()
+  }}>
+    <header className="wst-frame-head">
+      {compact && !directory && <button type="button" className="wst-icon-button" aria-label="Back to settings" onClick={backToDirectory}><ArrowLeft size={19} aria-hidden="true" /></button>}
+      <h1>{compact && !directory ? setting.label : 'Settings'}</h1>
+      {onClose && <button type="button" className="wst-icon-button wst-close" aria-label="Close settings" onClick={onClose}><X size={18} aria-hidden="true" /></button>}
+    </header>
+    <div className="wst-layout">
+      <aside className="wst-rail" ref={rail} hidden={!showRail}>
+        <div className="wst-search">
+          <MagnifyingGlass size={17} aria-hidden="true" />
+          <input ref={search} type="search" value={query} spellCheck={false} autoComplete="off" aria-label="Search settings" placeholder="Search settings" onChange={event => setQuery(event.currentTarget.value)}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return
+              if (event.key === 'Enter' && results[0]) { event.preventDefault(); show({ section: results[0].section, key: results[0].key }) }
+              if (event.key === 'ArrowDown' && results.length) { event.preventDefault(); panel.current?.querySelector('.wst-result')?.focus() }
+            }} />
+          {query ? <SearchResetButton onClear={clearQuery} inputRef={search} /> : !compact && <kbd aria-hidden="true">/</kbd>}
+        </div>
+        <nav aria-label="Settings sections" hidden={compact && hasQuery}>
+          {groups.slice(0, 2).map(group => <section className="wst-nav-group" key={group.id}>
+            <h2>{group.label}</h2>{group.sections.map(navButton)}
+          </section>)}
+          <section className="wst-nav-group wst-nav-advanced">
+            <button type="button" className="wst-advanced-button" aria-expanded={advancedOpen} onClick={() => setAdvanced(!advancedOpen)}>
+              <CaretRight size={13} aria-hidden="true" /> Advanced
+            </button>
+            {advancedOpen && groups[2].sections.map(navButton)}
+          </section>
+        </nav>
+      </aside>
+      <div className="wst-content" ref={panel} hidden={!showContent} tabIndex={-1} role="region" aria-label="Settings content">
+        <div className="wst-content-inner">
+          {hasQuery ? <>
+            <header className="wst-heading"><h2 tabIndex={-1}>Search results</h2><p aria-live="polite">{results.length ? 'Choose a setting to open it.' : 'No settings match your search.'}</p></header>
+            {results.length > 0 && <div className="wst-list">{results.map(entry => <button type="button" className="wst-result" key={entry.key} onClick={() => show({ section: entry.section, key: entry.key })}>
+              <span><strong className="pv">{entry.label}</strong><small className="pv">{entry.detail}</small></span>
+              <span>{available.find(({ id }) => id === entry.section)?.label}</span><CaretRight size={14} aria-hidden="true" />
+            </button>)}</div>}
+          </> : isCloud ? <>
+            <header className="wst-heading">
+              {!compact && <h2 tabIndex={-1}>{setting.label}</h2>}
+              <p>{setting.detail}.</p>
+            </header>
+            {setting.id === 'workspace-general' && <AccountPage settings={settings} cloud={cloud} onSignOut={signOutCloud} />}
+            {setting.id === 'workspace-devices' && <WorkspaceDevices activeMachineId={activeMachineId} onPickMachine={onPickMachine} openDevice={openDevice} />}
+            {setting.id === 'workspace-security' && <WorkspacePrivacy settings={settings} openMcp={() => show({ section: 'workspace-integrations' })} />}
+            {setting.id === 'workspace-integrations' && <WorkspaceMcp settings={settings} gateway={gateway} openPrivacy={() => show({ section: 'workspace-security' })} />}
+          </> : <ComponentBoundary key={setting.id} label={setting.label}>{renderPreference(selection, show)}</ComponentBoundary>}
+        </div>
+      </div>
+      {showContent && !hasQuery && settings.feedback && <p className="wst-announcement" data-error={settings.feedback.error || undefined} role={settings.feedback.error ? 'alert' : 'status'}>{settings.feedback.text}</p>}
+    </div>
   </div>
 }

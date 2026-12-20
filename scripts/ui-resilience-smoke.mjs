@@ -52,9 +52,17 @@ const server = await createServer({
           res.writeHead(200, { 'Content-Type': 'application/json' })
           return res.end(JSON.stringify({
             // An empty account shows the device-link prompt, not NewChat.
-            devices: [{ id: 'fixture-machine', name: 'Fixture computer', kind: 'machine', online: true }],
+            devices: [
+              { id: 'fixture-machine', name: 'Fixture computer', kind: 'machine', online: true },
+              { id: 'fixture-browser', name: 'Current browser', kind: 'web', platform: 'web', online: true },
+              { id: 'other-browser', name: 'Older browser', kind: 'web', platform: 'web', online: false },
+            ],
             account: { id: 'fixture' },
           }))
+        }
+        if (req.url === '/__fixture-web/prefs') {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          return res.end(JSON.stringify({ auto_update: true, privacy_mode: 'e2ee' }))
         }
         if (!req.url.startsWith('/__fixture/')) return next()
         req.url = req.url.slice('/__fixture'.length)
@@ -181,7 +189,7 @@ const server = await createServer({
       let faults = '\nif (location.hash === "#fixture-crash") { window.fixtureCrashed = true; throw new Error("Fixture shell render failed") }'
       if (id.endsWith('/web-main.jsx')) {
         faults += `
-          if (location.hash === '#fixture-pane-crash') {
+          if (location.hash === '#fixture-pane-crash' || location.hash === '#fixture-settings') {
             const fixtureTokens = { access: 'fixture-web-token', expiresAt: Date.now() + 3600_000 }
             try { localStorage.setItem('openremote-web-tokens', JSON.stringify(fixtureTokens)) } catch {}
             const fixturePeer = {
@@ -720,6 +728,46 @@ try {
       assert.equal(await evalPage(newChatTop), before)
       await evalPage(`${segment('Cloud')}.click()`)
       await wait("!document.querySelector('.teams-panel')", 'the Teams page closed')
+    } finally {
+      await send('Emulation.clearDeviceMetricsOverride')
+    }
+  })
+  await check('web settings use one phone directory, keep browsers collapsed, and open the searched preference', async () => {
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 670, deviceScaleFactor: 1, mobile: true })
+    const nav = 'document.querySelector(".wst nav")'
+    const setting = label => `[...${nav}.querySelectorAll('button')].find(button => button.querySelector('strong')?.textContent === '${label}')`
+    try {
+      await navigate('/web.html', '#fixture-settings')
+      await wait(visible('.web-tb-toggle'))
+      await evalPage("document.querySelector('.web-tb-toggle').click()")
+      await wait(visible('.sb-foot [aria-label="Settings"]'))
+      await evalPage(`document.querySelector('.sb-foot [aria-label="Settings"]').click()`)
+      await wait(visible('.wst nav'))
+      assert.equal(await evalPage(visible('.wst-content')), false)
+      await evalPage(`${setting('Devices')}.click()`)
+      await wait(visible('.wst-browser-list'))
+      assert.equal(await evalPage(visible('.wst nav')), false)
+      assert.equal(await evalPage("document.querySelector('.wst-device strong').textContent"), 'Fixture computer')
+      assert.equal(await evalPage("document.querySelector('.wst-browser-list').open"), false)
+      await evalPage("document.querySelector('.wst-browser-list summary').click()")
+      await wait(visible('.wst-browser-list .wst-device'))
+      await evalPage(`document.querySelector('[aria-label="Back to settings"]').click()`)
+      await wait(visible('.wst nav'))
+      await evalPage(`(() => {
+        const search = document.querySelector('.wst-search input')
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, 'reduce motion')
+        search.dispatchEvent(new Event('input', { bubbles: true }))
+      })()`)
+      await wait(visible('.wst-result'))
+      await evalPage("document.querySelector('.wst-result').click()")
+      await wait(visible('.wst [role="switch"][aria-label="Reduce motion"]'))
+      assert.equal(await evalPage("document.activeElement.getAttribute('aria-label')"), 'Reduce motion')
+      assert.equal(await evalPage("Boolean(document.querySelector('.wst .stg-side'))"), false)
+      await wait('history.state?.backDepth === 2')
+      await evalPage('history.back()')
+      await wait(visible('.wst nav'))
+      await evalPage(`document.querySelector('[aria-label="Close settings"]').click()`)
+      await wait("!document.querySelector('.wst') && !history.state?.backDepth")
     } finally {
       await send('Emulation.clearDeviceMetricsOverride')
     }
