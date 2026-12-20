@@ -112,3 +112,44 @@ that the console calls only commands declared here, or that a command does
 what its name says. On the JavaScript side, guard every call with `hasTauri`
 (`src/platform.js`) and invoke lazily, as `callShell` does in
 `src/chat-windows.js`.
+
+## Desktop overlays
+
+Desktop features own their `crate::overlays::Overlay`. Call `Overlay::create`
+from an async command or worker with a unique kind and an `include_str!` HTML
+page. The helper derives the `ovl-<kind>` label and creates the window hidden.
+It loads only the feature's compiled-in document through the overlay protocol
+(including in dev builds). No remote navigation, popups, script, network or
+IPC permissions are available to the page. The console does not mount in it.
+There is no overlay on startup and no generic webview command to open one.
+
+Call `show` with a monitor (or use the main window's monitor), a logical size,
+anchor and inset. The helper places the window inside the monitor's physical
+work area, scales its dimensions using that monitor's DPI, and never takes
+focus. Pick `ClickMode::Through`, `Interactive`, or `Region(HitRegion)` in
+logical window coordinates. Only a visible regional overlay has a pointer
+worker. It applies the hit test in the same UI tick as the pointer read.
+`hide` cancels the worker before hiding; dropping the handle destroys the
+window. macOS uses an opaque window rather than enabling private APIs.
+
+## Desktop global shortcuts
+
+Use `src/global-keys.js` from the desktop main console. Mark a product action
+with `scope: 'global'` and no default keys; it stays out of the in-app keydown
+scope. Subscribe with `onGlobalKey` and retain the returned disposer. Then
+call `globalKeysHandlers` with ordered IDs for the available handlers, the
+current in-app overrides and the platform. Resend when the available actions
+or overrides change. An ID missing from the list cannot take a key.
+
+`globalKeysSave(id, keys, enabled)` explicitly enables or disables a binding;
+pass `null` for `keys` to remove it. `globalKeysReset` removes all preferences.
+The preferences live in `global-keys.json` beside `tray.json`. The report
+distinguishes unbound, disabled, suspended, invalid, reserved, in-app,
+duplicate, active and OS-refused bindings. Native failures carry details;
+release failures are separate and suppress dispatch until recovered.
+`globalKeysSuspend` releases keys temporarily without modifying preferences.
+
+Only a registered native press emits `{ id }` to the main webview. The plugin
+has no direct IPC grants, starts on the first actual registration attempt, and
+uses the native desktop backend (X11 on Linux, not a Wayland portal). No action
+or default chord is installed by this foundation.

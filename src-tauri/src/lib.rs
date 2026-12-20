@@ -20,8 +20,12 @@ mod features;
 // free-floating window.
 #[cfg(desktop)]
 mod geometry;
+// Native-only foundation: owning features create the windows they need.
 #[cfg(mobile)]
 mod mobile;
+#[cfg(desktop)]
+#[allow(dead_code, reason = "overlay consumers are added by desktop features")]
+mod overlays;
 // The Android phone's built-in browser: the Kotlin plugin's pages, under the
 // desktop's browser_* commands and browser:* events. The iPhone app has no
 // built-in browser yet; its console leaves the browser out.

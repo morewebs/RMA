@@ -235,7 +235,7 @@ fn reveal_in_folder(path: String) -> Result<(), String> {
 }
 
 pub fn run() {
-    let builder = tauri::Builder::default();
+    let builder = crate::overlays::install(tauri::Builder::default());
     // First, so a second launch is answered before anything else starts.
     #[cfg(any(windows, target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -251,6 +251,7 @@ pub fn run() {
         // only from the endpoint configured there (updates.rs).
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_shell::init())
+        .manage(crate::features::global_keys::GlobalKeys::default())
         .manage(DaemonState::default())
         .manage(Sidecar::default())
         .manage(tray::TrayState::default())
@@ -306,12 +307,17 @@ pub fn run() {
             crate::updates::update_check,
             crate::updates::update_install,
             crate::updates::update_open_page,
-            // ---- feature commands ----
             // Shell feature blocks (docs/shell-features.md): each desktop or
             // all-platform feature appends its commands here, one per line, as
             // crate::features::<module>::<command>, for every command its
             // manifest (src-tauri/features/<id>.json) lists. Nothing else goes
             // in this block; scripts/check-tab-acl.mjs holds it to the manifests.
+            // ---- feature commands ----
+            crate::features::global_keys::global_keys_report,
+            crate::features::global_keys::global_keys_handlers,
+            crate::features::global_keys::global_keys_save,
+            crate::features::global_keys::global_keys_reset,
+            crate::features::global_keys::global_keys_suspend,
             // ---- end feature commands ----
         ])
         .setup(|app| {
@@ -342,6 +348,7 @@ pub fn run() {
                 browser::selftest::start(app.handle().clone(), out.into());
             }
             tray::load(app.handle());
+            crate::features::global_keys::load(app.handle());
             tray::apply(app.handle());
             spawn_daemon(app.handle().clone());
             // A tab nobody has looked at for five minutes is suspended: it keeps its page

@@ -8,7 +8,8 @@
 // webview scopes: "main" (default.json) or "chat-win-*" (chat-window.json,
 // standalone pop-out chat windows that host no built-in browser tabs).
 // Built-in browser tabs are labeled "tab-<n>" inside the main window, so
-// neither scope can ever match a tab webview.
+// neither scope can ever match a tab webview. Desktop overlays use their own
+// ovl-* scope and are intentionally denied every IPC permission.
 // The phone app has one window and no tabs, so a window scope there is
 // not a widening and its capability is exempt.
 //
@@ -109,6 +110,25 @@ const ALLOWED_WEBVIEW_SCOPES = new Map([
 // One capability, from either place it can be declared.
 function judge(cap, where, failures) {
   const platforms = Array.isArray(cap.platforms) ? cap.platforms : []
+  if (Array.isArray(cap.permissions) && cap.permissions.some((entry) => {
+    const id = typeof entry === 'string' ? entry : entry?.identifier
+    return typeof id === 'string' && id.startsWith('global-shortcut:')
+  })) {
+    failures.push(`${where}: native global shortcut plugin permissions are not granted; use the validated main-webview commands`)
+  }
+  if (cap.identifier === 'overlay') {
+    if (
+      'windows' in cap || 'remote' in cap || cap.local === false ||
+      JSON.stringify(cap.webviews) !== '["ovl-*"]' ||
+      platforms.length !== DESKTOP.length || !DESKTOP.every((platform) => platforms.includes(platform))
+    ) {
+      failures.push(`${where}: overlay capability is local desktop webviews only`)
+    }
+    if (!Array.isArray(cap.permissions) || cap.permissions.length) {
+      failures.push(`${where}: overlay capability grants no permissions`)
+    }
+    return
+  }
   const phoneOnly = platforms.length > 0 && platforms.every((platform) => phone.has(platform))
   if (phoneOnly) return
 
@@ -623,6 +643,25 @@ function selfTest() {
   const redExit = runOn(scratch)
   expect('a copy with an ungranted command exits non-zero', redExit.status !== 0, `exit ${redExit.status}`)
 
+  const overlay = (change) => write(join(CAPS, 'overlay.json'), JSON.stringify({
+    identifier: 'overlay', webviews: ['ovl-*'], platforms: DESKTOP, permissions: [], ...change,
+  }))
+  red(
+    'an overlay with daemon credentials turns it red',
+    () => overlay({ permissions: ['allow-daemon-info'] }),
+    'overlay capability grants no permissions',
+  )
+  red(
+    'a phone platform cannot excuse a remote overlay grant',
+    () => overlay({ platforms: ['android'], remote: { urls: ['https://example.test'] } }),
+    'overlay capability is local desktop webviews only',
+  )
+  red(
+    'a raw global shortcut plugin grant turns it red',
+    () => edit(join(CAPS, console_capability), (cap) => cap.permissions.push('global-shortcut:allow-register')),
+    'native global shortcut plugin permissions are not granted',
+  )
+
   // Shell feature blocks.
   reset(true)
   const withFeatures = checkAt(scratch)
@@ -630,7 +669,7 @@ function selfTest() {
   expect(
     'the fixture features (desktop, mobile, all) pass with their commands declared, granted once and registered',
     withFeatures.failures.length === 0 &&
-      withFeatures.features.length === sampleManifests.length &&
+      withFeatures.features.length === clean.features.length + sampleManifests.length &&
       sampleManifests.length >= 3 &&
       sampleCommands.every((command) => withFeatures.commands.includes(command)),
     withFeatures.failures.join('; '),
