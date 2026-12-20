@@ -204,7 +204,13 @@ impl Cloud {
             (Stored::Value(_), Stored::Unreadable) => (Phase::Relink, Some(IDENTITY_BROKEN)),
             (Stored::Missing, _) => (Phase::SignedOut, None),
         };
-        let pending = ios_signin::take(&config, data_dir).into_iter().collect();
+        let pending = ios_signin::restore(&config, data_dir);
+        let (phase, error) =
+            if pending.is_some() && matches!(phase, Phase::SignedOut | Phase::Relink) {
+                (Phase::SigningIn, None)
+            } else {
+                (phase, error)
+            };
         Arc::new(Self {
             registry: Registry::new(http.clone(), &config.api_base),
             data_dir: data_dir.to_path_buf(),
@@ -214,7 +220,7 @@ impl Cloud {
             inner: Mutex::new(Inner {
                 identity: identity.value(),
                 credentials: credentials.value().unwrap_or_default(),
-                pending,
+                pending: pending.into_iter().collect(),
                 sign_in_revision: 0,
                 phase,
                 error: error.map(str::to_string),

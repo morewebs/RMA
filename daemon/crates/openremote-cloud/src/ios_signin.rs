@@ -56,11 +56,20 @@ pub(super) fn clear(config: &CloudConfig, dir: &Path) {
     }
 }
 
-pub(super) fn take(config: &CloudConfig, dir: &Path) -> Option<Pending> {
+pub(super) fn restore(config: &CloudConfig, dir: &Path) -> Option<Pending> {
     let file = path(config, dir)?;
     let bytes = std::fs::read(&file).ok()?;
-    std::fs::remove_file(file).ok()?;
-    let saved: Handoff = serde_json::from_slice(&bytes).ok()?;
+    // iOS may reclaim us again before the browser returns. Keep the original
+    // deadline until the callback is consumed or the user cancels.
+    let pending = decode(config, &bytes);
+    if pending.is_none() {
+        let _ = std::fs::remove_file(file);
+    }
+    pending
+}
+
+fn decode(config: &CloudConfig, bytes: &[u8]) -> Option<Pending> {
+    let saved: Handoff = serde_json::from_slice(bytes).ok()?;
     let elapsed = openremote_core::now_ms().checked_sub(saved.started_ms)?;
     let age = Duration::from_millis(elapsed.try_into().ok()?);
     if age >= SIGN_IN_WINDOW || saved.issuer != config.auth_issuer || saved.api != config.api_base {

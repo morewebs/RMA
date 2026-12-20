@@ -14,6 +14,18 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
 need_mac
+axe="${RMA_SIM_AXE:-axe}"
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ -z "${RMA_SIM_AXE:-}" ]; then
+  # The store and dev checks share one verified simulator driver per job.
+  driver="$RUNNER_TEMP/rma-axe"
+  mkdir -p "$driver"
+  if [ ! -f "$driver/axe.tar.gz" ]; then
+    curl -fsSL --retry 3 https://github.com/cameroncooke/AXe/releases/download/v2.3.0/AXe-macOS-v2.3.0-universal.tar.gz -o "$driver/axe.tar.gz"
+  fi
+  printf '30ce35792b98bf65374383ff68c764a55241402b4948f8bf660b156ddcb0357a  %s\n' "$driver/axe.tar.gz" | shasum -a 256 -c -
+  tar -xzf "$driver/axe.tar.gz" -C "$driver"
+  axe="$driver/axe"
+fi
 case "${1:-}" in
   store | dev)
     set_mode "$1"
@@ -95,13 +107,34 @@ app_pid() {
 # which is the point: it got them.
 callback="space.moreweb.openremote:/cloud/callback?code=ios-sim-check&state=ios-sim-check"
 
+screenshot() {
+  # Multi-display phones need an explicit port. Single-display runtimes
+  # may reject the name "primary" and require the default instead.
+  xcrun simctl io "$udid" screenshot --display=primary "$1" > /dev/null 2>&1 ||
+    xcrun simctl io "$udid" screenshot "$1" > /dev/null
+}
+
 open_callback() {
   xcrun simctl openurl "$udid" "$callback"
-  # SpringBoard can ask before delivering a custom scheme on a fresh install.
-  # The log assertion still has to see the callback even if no prompt appears.
-  if [ -n "${RMA_SIM_AXE:-}" ]; then
-    "$RMA_SIM_AXE" tap --label Open --element-type Button --wait-timeout 15 \
-      --udid "$udid" > "$out/$1-open-prompt.txt" 2>&1 || true
+  # With prior consent no prompt appears. The log must still show delivery.
+  command -v "$axe" > /dev/null || return 0
+  if "$axe" --output json tap --label Open --element-type Button --wait-timeout 5 --udid "$udid" > "$out/$1-open-prompt.txt" 2>&1; then
+    note "confirmed the simulator's Open prompt"
+    return
+  fi
+  local image="$out/$1-open-prompt.png" point display coords
+  screenshot "$image"
+  if point="$(swift "$ROOT/scripts/apple/ios-open-prompt.swift" "$image")"; then
+    display="$("$axe" --output json displays --udid "$udid")"
+    coords="$(node -e '
+      const screen = JSON.parse(process.argv[1]).data.result.activeScreen
+      const [x, y] = process.argv[2].split(" ").map(Number)
+      if (![screen.width, screen.height, x, y].every(Number.isFinite) ||
+          screen.width <= 0 || screen.height <= 0 || x <= 0 || x >= 1 || y <= 0 || y >= 1) process.exit(1)
+      console.log(x * screen.width, y * screen.height)
+    ' "$display" "$point")" || die "cannot locate the simulator's Open prompt"
+    "$axe" tap -x "${coords% *}" -y "${coords#* }" --udid "$udid"
+    note "confirmed the simulator's Open prompt by position"
   fi
 }
 
@@ -128,7 +161,7 @@ done
 note "the in-app daemon listens on loopback"
 # Time for the console to draw.
 sleep 20
-xcrun simctl io "$udid" screenshot --display=primary "$out/iphone.png" > /dev/null
+screenshot "$out/iphone.png"
 
 say "the sign-in comes back to the running app"
 open_callback warm
@@ -141,7 +174,10 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 kill -0 "$pid" 2> /dev/null || die "the app died when the sign-in address came back"
-[ "$warm" = 1 ] || die "the running app never got the sign-in address"
+if [ "$warm" != 1 ]; then
+  screenshot "$out/iphone-sign-in-timeout.png" || true
+  die "the running app never got the sign-in address (see $out)"
+fi
 note "delivered, and the app is still running"
 
 say "the sign-in starts the app when it is not running"
@@ -158,7 +194,7 @@ for _ in $(seq 1 45); do
   sleep 1
 done
 sleep 5
-xcrun simctl io "$udid" screenshot --display=primary "$out/iphone-after-sign-in-return.png" > /dev/null
+screenshot "$out/iphone-after-sign-in-return.png"
 pid="$(app_pid)"
 alive=0
 [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null && alive=1

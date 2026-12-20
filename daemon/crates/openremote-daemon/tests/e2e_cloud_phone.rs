@@ -1,4 +1,4 @@
-//! The Android app: a phone runs the daemon in-process with no harnesses,
+//! The phone apps run the daemon in-process with no harnesses. A phone
 //! signs in through the app's own return address, and drives chats that
 //! run on the user's machines. It is never a machine itself.
 
@@ -15,7 +15,7 @@ fn rid() -> String {
 }
 
 #[tokio::test]
-async fn ios_finishes_a_browser_signin_after_relaunch_only_once() {
+async fn ios_finishes_a_browser_signin_after_multiple_relaunches_only_once() {
     let cloud = FakeCloud::start().await;
     let mut cfg = config(&cloud, "iPhone");
     cfg.platform = "ios".into();
@@ -24,6 +24,12 @@ async fn ios_finishes_a_browser_signin_after_relaunch_only_once() {
     let first = openremote_cloud::Cloud::open(cfg.clone(), dir.path());
     let (url, _) = first.begin_signin(0);
     drop(first);
+    let handoff = dir.path().join("rma-ios-signin.json");
+    let original = std::fs::read(&handoff).unwrap();
+    let interim = openremote_cloud::Cloud::open(cfg.clone(), dir.path());
+    assert_eq!(interim.phase(), openremote_cloud::Phase::SigningIn);
+    drop(interim);
+    assert!(std::fs::read(&handoff).unwrap() == original);
     let page = Http::new().request("GET", &url, &[], None).await.unwrap();
     let callback = page.headers["location"].to_str().unwrap();
     let restarted = openremote_daemon::embedded::start(dir.path().into(), cfg)
@@ -31,8 +37,10 @@ async fn ios_finishes_a_browser_signin_after_relaunch_only_once() {
         .unwrap();
     let deliver = |url| openremote_daemon::embedded::sign_in_returned(&restarted.app, url);
     assert!(!deliver("space.moreweb.openremote:/cloud/callback?state=other&code=other").await);
+    assert!(handoff.exists());
     assert!(deliver(callback).await);
     assert!(restarted.app.cloud.enrolled());
+    assert!(!handoff.exists());
     assert!(!deliver(callback).await);
 }
 
@@ -45,14 +53,39 @@ async fn ios_does_not_restore_a_cancelled_browser_signin() {
     let dir = tempfile::tempdir().unwrap();
     let first = openremote_cloud::Cloud::open(cfg.clone(), dir.path());
     let (url, _) = first.begin_signin(0);
-    first.cancel_signin();
     drop(first);
+    let interim = openremote_cloud::Cloud::open(cfg.clone(), dir.path());
+    interim.cancel_signin();
+    drop(interim);
     let page = Http::new().request("GET", &url, &[], None).await.unwrap();
     let callback = page.headers["location"].to_str().unwrap();
     let restarted = openremote_daemon::embedded::start(dir.path().into(), cfg)
         .await
         .unwrap();
     assert!(!openremote_daemon::embedded::sign_in_returned(&restarted.app, callback).await);
+    assert_eq!(
+        restarted.app.cloud.phase(),
+        openremote_cloud::Phase::SignedOut
+    );
+}
+
+#[tokio::test]
+async fn ios_discards_expired_or_invalid_browser_signins_on_launch() {
+    let cloud = FakeCloud::start().await;
+    let mut cfg = config(&cloud, "iPhone");
+    cfg.platform = "ios".into();
+    cfg.redirect_uri = Some(openremote_cloud::config::APP_REDIRECT.into());
+    let dir = tempfile::tempdir().unwrap();
+    let handoff = dir.path().join("rma-ios-signin.json");
+    openremote_cloud::Cloud::open(cfg.clone(), dir.path()).begin_signin(0);
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&handoff).unwrap()).unwrap();
+    saved["started_ms"] = json!(0);
+    for bytes in [serde_json::to_vec(&saved).unwrap(), b"{".to_vec()] {
+        std::fs::write(&handoff, bytes).unwrap();
+        let restored = openremote_cloud::Cloud::open(cfg.clone(), dir.path());
+        assert_eq!(restored.phase(), openremote_cloud::Phase::SignedOut);
+        assert!(!handoff.exists());
+    }
 }
 
 #[tokio::test]
