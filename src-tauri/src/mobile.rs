@@ -281,7 +281,6 @@ mod ios {
     use tauri::Manager;
 
     extern "C" {
-        fn rma_take_launch_urls(returned: extern "C" fn(*const c_char));
         fn rma_log_sign_in_return(accepted: bool);
         fn rma_start_web_authentication(
             view: *mut c_void,
@@ -360,8 +359,6 @@ mod ios {
             return;
         };
         let _ = window.with_webview(|platform| {
-            // SAFETY: UIKit created the scene on this thread before setup.
-            unsafe { rma_take_launch_urls(returned) };
             let webview = platform.inner().cast::<AnyObject>();
             if webview.is_null() {
                 return;

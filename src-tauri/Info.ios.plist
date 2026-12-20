@@ -20,16 +20,6 @@
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
-		<key>UISceneConfigurations</key>
-		<dict>
-			<key>UIWindowSceneSessionRoleApplication</key>
-			<array>
-				<dict>
-					<key>UISceneClassName</key>
-					<string>RMAWindowScene</string>
-				</dict>
-			</array>
-		</dict>
 	</dict>
 	<key>CFBundleURLTypes</key>
 	<array>
