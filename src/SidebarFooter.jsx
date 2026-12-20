@@ -45,7 +45,7 @@ function MobileShortcut({ devices, open, onClick }) {
 // Teams is a place, not a utility: it lives in the switch at the top of the
 // sidebar, which keeps this row to Account and three controls.
 export default function SidebarFooter({
-  active, chat, web, paired = false, devices, onSelect, hideSettings = false,
+  active, chat, web, paired = false, devices, onSelect,
 }) {
   return (
     <footer className="sb-foot">
@@ -62,14 +62,14 @@ export default function SidebarFooter({
           {!web && (
             <MobileShortcut devices={devices} open={active === 'mobile'} onClick={() => onSelect('mobile')} />
           )}
-          {!hideSettings && <Shortcut
+          <Shortcut
             icon={Gear}
             label="Settings"
             aria-current={paired && active === 'settings' ? 'page' : undefined}
             aria-haspopup={paired ? undefined : 'dialog'}
             aria-expanded={paired ? undefined : active === 'settings'}
             onClick={() => onSelect('settings')}
-          />}
+          />
         </div>
       </div>
     </footer>

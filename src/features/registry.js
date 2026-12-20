@@ -16,7 +16,6 @@
 // The console's own views and the sidebar's browser toggle. A feature view
 // takes none of these ids: the routes would no longer know which is meant.
 export const RESERVED_VIEW_IDS = new Set([
-  'workspace-chats',
   'new',
   'board',
   'feed',

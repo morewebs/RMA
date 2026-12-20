@@ -84,8 +84,8 @@ import { resolveWebBootState, SLOW_BOOT_MS } from './boot-state.js'
 import WorkspacePane from '../WorkspacePane.jsx'
 import WebTitleBar from './WebTitleBar.jsx'
 import WebMachinesView from './WebMachinesView.jsx'
-import WorkspaceChats from './WorkspaceChats.jsx'
 import { workspaceMachine } from './workspace-route.js'
+import DeviceScopePicker from './DeviceScopePicker.jsx'
 import WebAccountView from './WebAccountView.jsx'
 import TeamsView, { useTeams } from '../TeamsView.jsx'
 import { webTeamsRequest } from './teams-api.js'
@@ -97,7 +97,6 @@ import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } f
 import './web-shell.css'
 
 const STATIC_VIEWS = [
-  'workspace-chats',
   'new',
   'board',
   'feed',
@@ -203,6 +202,15 @@ function Shell({
     slow: slowBoot,
   })
   const shellReady = !boot.screen
+  const startupDraft = useRef(null)
+  const startupChecked = useRef(false)
+  useLayoutEffect(() => {
+    if (!shellReady || !bootDraftEnabled || startupChecked.current) return
+    startupChecked.current = true
+    startupDraft.current = readStartupDraft()
+    setDraftReady(true)
+  }, [shellReady, bootDraftEnabled])
+  const [draftReady, setDraftReady] = useState(!bootDraftEnabled)
 
   useEffect(() => {
     if (boot.ready && !everReady) setEverReady(true)
@@ -249,22 +257,10 @@ function Shell({
   const [cloudNoticeTarget, setCloudNoticeTarget] = useState(null)
   const [botSidebar, setBotSidebar] = useState(null)
 
-  const [startupDraft, setStartupDraft] = useState(null)
-  const startView = paired ? 'new' : initialView === 'teams' ? 'teams' : 'workspace-chats'
+  const startView = initialView === 'teams' ? 'teams' : 'new'
   const [view, setView] = useState(startView)
   const [history, setHistory] = useState([startView])
   const [index, setIndex] = useState(0)
-  const startupChecked = useRef(false)
-  useLayoutEffect(() => {
-    if (!shellReady || !bootDraftEnabled || startupChecked.current) return
-    startupChecked.current = true
-    const draft = readStartupDraft()
-    if (!draft) return
-    setStartupDraft(draft)
-    setView('new')
-    setHistory(['workspace-chats', 'new'])
-    setIndex(1)
-  }, [shellReady, bootDraftEnabled])
   const [layout, setLayout] = useState(() => loadWebLayout(singlePane, layoutKey))
   const [layoutControl, setLayoutControl] = useState(null)
   const [draftUsage, setDraftUsage] = useState(null)
@@ -947,8 +943,6 @@ function Shell({
   )
 
   const primaryStaticView = () => {
-    if (view === 'workspace-chats') return <WorkspaceChats scope={deviceScope} onOpen={openSession}
-      onNew={() => go('new')} onDevices={() => showPopup('settings', { section: 'workspace-devices' })} onRetry={retryBoot} />
     if (view === 'skills' || view === 'plugins') {
       return (
         <SkillsPluginsPage view={view} onSelect={goView}>
@@ -1086,7 +1080,7 @@ function Shell({
     if (isPluginView(paneView)) return <PluginView viewKey={paneView} />
     if (primary && STATIC.has(paneView) && paneView !== 'new') return primaryStaticView()
     if (paneView === 'new') {
-      if (primary && machineLoading) {
+      if (primary && (machineLoading || !draftReady)) {
         return (
           <NewChatSkeleton phone={phone}>
             {activeMachineName ? (
@@ -1128,7 +1122,7 @@ function Shell({
           mode="cloud"
           web
           paired={paired}
-          bootDraft={primary ? startupDraft : null}
+          bootDraft={primary ? startupDraft.current : null}
           machinesOnly
           composerScope={scope}
           compact={paneCount(layout) > 1}
@@ -1157,7 +1151,7 @@ function Shell({
         composerScope={scope}
         onOpenPlugins={paired ? null : () => goView('plugins')}
         onRename={paired ? null : () => openRename(paneChat.id)}
-        onBack={() => (primary ? go(paired ? 'new' : 'workspace-chats') : setLayout((l) => setLeafView(l, leaf.id, 'new')))}
+        onBack={() => (primary ? go('new') : setLayout((l) => setLeafView(l, leaf.id, 'new')))}
         searchMessage={searchMessage?.chat === paneChat.id ? searchMessage : null}
         onSearchMessageRevealed={clearSearchMessage}
       />
@@ -1196,11 +1190,11 @@ function Shell({
         // or Teams: Teams opens the Teams page, Cloud leaves it.
         onMode={(next) => {
           if (next === 'teams') select('teams')
-          else if (!paired) select('workspace-chats')
+          else if (sidebarActive === 'teams') select('new')
         }}
         onSelect={select}
-        hideMachineShortcut={!paired}
-        webWorkspace={!paired}
+        machineShortcut={paired ? null : <DeviceScopePicker scope={deviceScope} onSelect={onWorkspaceChange}
+          missingSources={missingSources} onManage={() => showPopup('settings', { section: 'workspace-devices' })} />}
         onSplit={singlePane ? null : openBeside}
         canSplitChat={singlePane ? null : canSplitChat}
         onAddProject={paired ? null : addProject}
@@ -1269,11 +1263,6 @@ function Shell({
               onNewChat={() => select('new')}
               onSplit={!singlePane ? openWorkspaceLayout : null}
               workspaceLayoutOpen={Boolean(layoutControl)}
-              scope={deviceScope}
-              onScope={paired ? null : onWorkspaceChange}
-              onChats={() => go('workspace-chats')}
-              onSettings={() => showPopup('settings', { section: 'workspace-general' })}
-              onDevices={() => showPopup('settings', { section: 'workspace-devices' })}
             />
             <FeatureShortcuts onOpen={goView} enabled={full} web />
             <div className="app-body" inert={phone && sidebarOpen}>
@@ -1282,9 +1271,6 @@ function Shell({
                 {!paired && (
                   <CloudNotices reviewTarget={sidebarOpen && !phone ? cloudNoticeTarget : null} />
                 )}
-                {!paired && !deviceScope && <div className="rma-source-status" role="status" data-visible={missingSources > 0}>
-                  {missingSources > 0 ? (missingSources === 1 ? 'Chats from 1 device are unavailable.' : 'Chats from ' + missingSources + ' devices are unavailable.') : ''}
-                </div>}
                 <div className="main-row">
                   {workspaceNotice && (
                     <div className="workspace-notice" role="status">

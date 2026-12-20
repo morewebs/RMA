@@ -31,7 +31,7 @@ test('Teams is chosen in the switch at the top of the sidebar, never in the foot
   assert.match(app, /if \(next === 'teams'\) \{\s*setBrowserOpen\(false\)\s*openInFocus\('teams'\)[\s\S]*?return\s*\}\s*const fromTeams[^\n]*\n\s*keepMode\(next\)/)
   assert.match(app, /if \(paneCount\(layout\) === 1 \|\| fromTeams\)/)
   const web = read('web/WebShell.jsx')
-  assert.match(web, /onMode=\{\(next\) => \{\s*if \(next === 'teams'\) select\('teams'\)\s*else if \(!paired\) select\('workspace-chats'\)/)
+  assert.match(web, /onMode=\{\(next\) => \{\s*if \(next === 'teams'\) select\('teams'\)\s*else if \(sidebarActive === 'teams'\) select\('new'\)/)
 })
 
 test('one team page carries People, Apps and Settings', () => {
