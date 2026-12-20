@@ -14,6 +14,8 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
 need_mac
+axe="${RMA_SIM_AXE:-axe}"
+command -v "$axe" > /dev/null || die "AXe is required to confirm the simulator's Open prompt"
 case "${1:-}" in
   store | dev)
     set_mode "$1"
@@ -97,6 +99,16 @@ app_pid() {
 # which is the point: it got them.
 callback="space.moreweb.openremote:/cloud/callback?code=ios-sim-check&state=ios-sim-check"
 
+open_callback() {
+  xcrun simctl openurl "$udid" "$callback"
+  # SpringBoard can ask for confirmation before delivering a custom scheme.
+  # Where consent was already given the button is absent; the log assertion
+  # below still has to see a fresh callback in either case.
+  if "$axe" tap --label Open --element-type Button --wait-timeout 15 --udid "$udid" > "$out/$1-open-prompt.txt" 2>&1; then
+    note "confirmed the simulator's Open prompt"
+  fi
+}
+
 say "install and launch"
 xcrun simctl install "$udid" "$app"
 started="$(date '+%Y-%m-%d %H:%M:%S')"
@@ -123,7 +135,7 @@ sleep 20
 xcrun simctl io "$udid" screenshot "$out/iphone.png" > /dev/null
 
 say "the sign-in comes back to the running app"
-xcrun simctl openurl "$udid" "$callback"
+open_callback warm
 warm=0
 for _ in $(seq 1 30); do
   if log_since "$started" | grep -F 'the sign-in came back to the app' > /dev/null; then
@@ -143,7 +155,7 @@ say "the sign-in starts the app when it is not running"
 xcrun simctl terminate "$udid" "$IDENTIFIER" 2> /dev/null || true
 sleep 3
 cold_started="$(date '+%Y-%m-%d %H:%M:%S')"
-xcrun simctl openurl "$udid" "$callback"
+open_callback cold
 cold=0
 for _ in $(seq 1 45); do
   if log_since "$cold_started" | grep -F 'the sign-in came back to the app' > /dev/null; then
