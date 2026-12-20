@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { addDays, previousWeekStart } from '../../src/recap-summary.js'
 
 // A large team, so the Teams page can be read at the size it is built for.
 const FIRST = ['sam', 'jo', 'kim', 'ria', 'noor', 'lee', 'ana', 'ben', 'chen', 'dara', 'eli', 'fay', 'gus', 'hana', 'ivan', 'jules', 'kai', 'lena', 'milo', 'nia']
@@ -42,6 +43,7 @@ export const harnesses = [
 
 export function createMockBackend() {
   let scenario, sessions, projects, automations, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams
+  let recap
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
   const streams = new Map()
   const timers = new Set()
@@ -53,6 +55,16 @@ export function createMockBackend() {
     streams.clear()
     pairingInvite = null
     const stamp = Date.now() / 1000
+    const monday = previousWeekStart(new Date())
+    const at = (day, hour) => addDays(monday, day).setHours(hour) / 1000
+    recap = {
+      turns: [
+        { start: at(0, 10), end: at(0, 12), app: 'codex', project: 'Workbench', files_changed: 4, lines_added: 88, lines_removed: 32, commands_run: 5, questions: 1 },
+        { start: at(3, 13), end: at(3, 14), app: 'claude', project: 'Workbench', files_changed: 2, lines_added: 36, lines_removed: 7, commands_run: 2, questions: 0 },
+      ],
+      decisions: [{ app: 'codex', date: at(0, 11), decision: 'allow' }],
+      prefs: { enabled: true, hide_projects: false, last_shown_week: '' },
+    }
     teams = next === 'cloud' ? [
       { id: 'product', name: 'Product Team', domain: 'example.test', join_role: 'member', ...previewCrowd(previewSelf, 299, 40), apps: [
         { app: 'claude', method: 'company_plan', note: 'Sign in with your work Google account. The company plan covers everyone on the team.', url: 'https://claude.ai/login', recommended: true, updated_at: stamp - 3 * DAY },
@@ -237,6 +249,27 @@ export function createMockBackend() {
         Object.assign(chat, { model: body.model, effort: body.effort, permission_mode: body.permission_mode ?? 'default' })
         sessions.unshift(chat)
         return reply(res, chat)
+      }
+      if (path === '/recap/history' && method === 'GET') {
+        const since = Number(url.searchParams.get('since')) || 0
+        // Give the real Metrics view a loading frame to exercise in preview.
+        const timer = setTimeout(() => reply(res, {
+          turns: recap.turns.filter((t) => t.start >= since),
+          decisions: recap.decisions.filter((d) => d.date >= since),
+          prefs: recap.prefs,
+        }), 500)
+        res.once('close', () => clearTimeout(timer))
+        return
+      }
+      if (path === '/recap/prefs' && method === 'PUT') {
+        if (typeof body.enabled === 'boolean') recap.prefs.enabled = body.enabled
+        return reply(res, recap.prefs)
+      }
+      if (path === '/recap/history' && method === 'DELETE') {
+        recap.turns = []
+        recap.decisions = []
+        res.writeHead(204)
+        return res.end()
       }
       if (path === '/projects' && method === 'GET') return reply(res, projects)
       if (path === '/projects' && method === 'POST') {

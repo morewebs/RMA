@@ -272,7 +272,7 @@ function handlerBlock(root, platform, failures) {
   }
   const entries = []
   const body = source.slice(start + BLOCK_START.length, end)
-  for (const line of body.split('\n')) {
+  for (const line of body.split(/\r?\n/)) {
     const code = line.replace(/\/\/.*$/, '')
     for (const item of code.split(',')) {
       const entry = item.trim()
@@ -630,13 +630,19 @@ function selfTest() {
   expect(
     'the fixture features (desktop, mobile, all) pass with their commands declared, granted once and registered',
     withFeatures.failures.length === 0 &&
-      withFeatures.features.length === sampleManifests.length &&
+      withFeatures.features.length === clean.features.length + sampleManifests.length &&
       sampleManifests.length >= 3 &&
       sampleCommands.every((command) => withFeatures.commands.includes(command)),
     withFeatures.failures.join('; '),
   )
   const featuresExit = runOn(scratch)
   expect('the copy with the fixture features exits 0', featuresExit.status === 0, `exit ${featuresExit.status}`)
+
+  for (const file of HANDLERS.values()) {
+    write(file, read(file).replace(/\r?\n/g, '\r\n'))
+  }
+  const windowsCheckout = checkAt(scratch)
+  expect('handler blocks with Windows line endings pass', windowsCheckout.failures.length === 0, windowsCheckout.failures.join('; '))
 
   const sampleCap = join(CAPS, 'feature-sample.json')
   const sampleManifest = join(FEATURES, 'sample.json')

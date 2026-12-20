@@ -1457,6 +1457,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "openremote-recap"
+version = "0.4.0"
+dependencies = [
+ "openremote-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "openremote-relay"
 version = "0.4.0"
 dependencies = [
