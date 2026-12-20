@@ -103,6 +103,7 @@ export function loadPending(state) {
     redirect: String(entry.redirect ?? ''),
     api: String(entry.api ?? ''),
     issuer: String(entry.issuer ?? ''),
+    ...(typeof entry.destination === 'string' ? { destination: entry.destination } : {}),
   }
 }
 

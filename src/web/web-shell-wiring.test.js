@@ -61,7 +61,8 @@ test('narrow browsers reuse the native phone layout without becoming a native ap
 test('dashboard drafts stay in the dashboard account scope', () => {
   assert.match(read('../web-main.jsx'), /composerScope=\{embeddedAccount \?/)
   const shell = read('WebShell.jsx')
-  assert.match(shell, /composerScope=\{composerScope\}/)
+  assert.match(shell, /composerScope=\{scopedComposer\}/)
+  assert.match(shell, /const scopedComposer = activeScope \?/)
   assert.match(shell, /composerScope=\{scope\}/)
   assert.match(shell, /scopedComposerKey\('new', composerScope\)/)
 })

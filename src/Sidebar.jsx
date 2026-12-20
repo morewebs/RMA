@@ -136,6 +136,7 @@ export default function Sidebar({
   onMode,
   onSelect,
   machinesLabel = 'Machines',
+  machineShortcut = null,
   onSplit,
   onAddProject,
   onNewChatIn,
@@ -1632,7 +1633,7 @@ export default function Sidebar({
       <nav className="sb-list" aria-label="Workspace, projects and chats" ref={listRef} onClickCapture={followSelection}>
         <SidebarTools active={navigationHighlight} onSelect={onSelect}
           tools={visibleToolsForMode(tools, capabilities)} onBrowser={onBrowser} browserOpen={browserOpen} paired={paired} web={web}>
-          <div className={`machines-reveal${mode === 'cloud' ? '' : ' closed'}`}>
+          {machineShortcut ?? <div className={`machines-reveal${mode === 'cloud' ? '' : ' closed'}`}>
             <div className="machines-clip">
               <button type="button"
                 className={`side-tile sb-tool-tile${navigationHighlight === 'machines' ? ' on' : ''}`}
@@ -1643,7 +1644,7 @@ export default function Sidebar({
                 {machinesLabel}
               </button>
             </div>
-          </div>
+          </div>}
         </SidebarTools>
         <div key={mode} className="sb-mode-fade">
         {/* The views plugins add, each a tile that opens in a pane. A plugin

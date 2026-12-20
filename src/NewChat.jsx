@@ -114,6 +114,7 @@ export default function NewChat({
   paired = false,
   machinesOnly = false,
   defaultTarget = null,
+  lockedTarget = null,
   addProjectOpen = false,
   onAddProjectDone,
   presetProject = null,
@@ -140,11 +141,12 @@ export default function NewChat({
   const clashing = !paired ? clashes(plugins?.installed) : []
   // In Cloud a chat can run on this computer or one of the account's
   // machines; in Local it always runs here.
-  const [target, setTarget] = useState(() => {
+  const [draftTarget, setTarget] = useState(() => {
     if (mode !== 'cloud') return null
     return setupSeed && Object.hasOwn(setupSeed, 'target')
       ? setupSeed.target : presetProject?.target ?? (web ? defaultTarget : null)
   })
+  const target = lockedTarget ?? draftTarget
   const [botTarget, setBotTarget] = useState(() =>
     !paired && setupSeed?.botId
       ? {
@@ -185,9 +187,10 @@ export default function NewChat({
   const [addProjectError, setAddProjectError] = useState(null)
   const cloudMode = mode === 'cloud'
   // A phone runs no chats: its list is the machines alone.
-  const machineOptions = cloudMode
+  const unscopedMachineOptions = cloudMode
     ? machinePickerItems(devices, thisDevice, { phone: phone || machinesOnly })
     : []
+  const machineOptions = lockedTarget ? unscopedMachineOptions.filter((device) => device.id === lockedTarget) : unscopedMachineOptions
   const targetItem = machineOptions.find((m) => m.id === target) ?? null
   const targetOffline = Boolean(target && targetItem && !targetItem.online)
   const needsMachine = cloudMode && (phone || machinesOnly)
@@ -2170,19 +2173,20 @@ export default function NewChat({
               <button
                 type="button"
                 className="nc-meta"
+                disabled={Boolean(lockedTarget)}
                 onClick={openPicker('machine')}
                 data-picker="machine"
-                aria-haspopup="listbox"
-                aria-expanded={picker?.kind === 'machine'}
+                aria-haspopup={lockedTarget ? undefined : 'listbox'}
+                aria-expanded={lockedTarget ? undefined : picker?.kind === 'machine'}
                 title={targetOffline ? 'Offline' : missingMachine ? 'Choose a computer to run this chat' : 'Where the chat runs'}
               >
                 <ComputerMark status={machineStatus} />
                 <span className={targetItem && !targetItem.here ? 'nc-context-label pv' : 'nc-context-label'}>
                   {targetItem?.name ?? (target ? 'Computer unavailable' : 'Choose a computer')}{targetOffline ? ' (offline)' : ''}
                 </span>
-                <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />
+                {!lockedTarget && <CaretDown className="nc-context-caret" size={13} aria-hidden="true" />}
               </button>
-              {picker?.kind === 'machine' && (
+              {!lockedTarget && picker?.kind === 'machine' && (
                 <PickerMenu
                   label="Run on"
                   portal

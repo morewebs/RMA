@@ -7,6 +7,7 @@ import SettingsView from '../SettingsView.jsx'
 import Toggle from '../Toggle.jsx'
 import SidebarSearchSetting from '../SidebarSearchSetting.jsx'
 import WebPushSection from './WebPushSection.jsx'
+import WorkspaceSettings from './WorkspaceSettings.jsx'
 import { useConsole } from '../state/console.jsx'
 import { browserDeviceName } from './peer.js'
 import {
@@ -74,9 +75,13 @@ export default function WebSettingsView({
   onSidebarSearchChange,
   onSidebarToolsChange = null,
   target = null,
+  gateway = null,
+  onPickMachine = null,
+  activeMachineId = null,
+  openDevice = null,
 }) {
   if (!paired) {
-    return (
+    const preferences = (
       <SettingsView
         web
         onClose={onClose}
@@ -85,10 +90,15 @@ export default function WebSettingsView({
         onBrowsePlugins={onBrowsePlugins}
         onSidebarSearchChange={onSidebarSearchChange}
         onSidebarToolsChange={onSidebarToolsChange}
-        target={target}
+        target={target?.section?.startsWith('workspace-') ? null : target}
         extraAppearance={<ConnectedWebPushSection />}
       />
     )
+    return gateway ? <WorkspaceSettings
+      target={target?.section?.startsWith('workspace-') ? target : target ? { section: 'workspace-machine' } : null}
+      gateway={gateway} activeMachineId={activeMachineId} onPickMachine={onPickMachine} openDevice={openDevice}
+      machineSettings={preferences}
+    /> : preferences
   }
 
   return (

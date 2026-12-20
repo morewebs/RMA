@@ -50,7 +50,11 @@ const server = await createServer({
         }
         if (req.url === '/__fixture-web/devices') {
           res.writeHead(200, { 'Content-Type': 'application/json' })
-          return res.end(JSON.stringify({ devices: [], account: { id: 'fixture' } }))
+          return res.end(JSON.stringify({
+            // An empty account shows the device-link prompt, not NewChat.
+            devices: [{ id: 'fixture-machine', name: 'Fixture computer', kind: 'machine', online: true }],
+            account: { id: 'fixture' },
+          }))
         }
         if (!req.url.startsWith('/__fixture/')) return next()
         req.url = req.url.slice('/__fixture'.length)
@@ -183,6 +187,10 @@ const server = await createServer({
             const fixturePeer = {
               ensureDevice: async () => ({ id: 'fixture-browser', name: 'RMA Web' }),
               knowDevices: () => {},
+              fetchFor: () => (url, init) => {
+                const { pathname, search } = new URL(url)
+                return fetch(location.origin + '/__fixture' + pathname + search, init)
+              },
               close: () => {},
             }
             const fixtureTarget = { api: location.origin + '/__fixture-web', issuer: location.origin + '/__fixture-web' }
@@ -462,22 +470,8 @@ try {
     })
     try {
       await navigate('/web.html', '#fixture-pane-crash')
-      // This is the first signed-in web visit. Allow Vite to compile the
-      // lazy workspace separately from the check for pane recovery.
-      try {
-        await until(() => evalPage(visible('.web-titlebar')), 'the web workspace did not mount', 30000)
-        await wait(visible('main .vb'), 'the broken pane did not render its fallback')
-      } catch (error) {
-        const state = await evalPage(`({
-          ready: document.readyState,
-          root: document.getElementById('root')?.childElementCount,
-          titlebar: ${visible('.web-titlebar')},
-          recovery: ${recovery},
-          alert: document.querySelector('[role=alert]')?.textContent.slice(0, 180)
-        })`)
-        throw new Error(`${error.message}: ${JSON.stringify(state)}`)
-      }
-      assert.ok(await evalPage(visible('.web-titlebar')))
+      await wait(`${visible('.web-titlebar')} && ${visible('main .vb')}`)
+      assert.equal(await evalPage("document.querySelector('main .vb-detail-msg')?.textContent"), 'Error: Fixture pane render failed')
       assert.equal(await evalPage(recovery), false)
       await evalPage('void document.querySelector(\'.web-tb-toggle[aria-label="Expand the sidebar"]\').click()')
       await wait(visible('.sidebar'))

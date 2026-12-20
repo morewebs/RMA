@@ -20,7 +20,13 @@ export function createBackStack(history, { enabled = true } = {}) {
   // mid-unwind must not be read as a second unwind.
   let pendingPops = 0
   let pendingHash = null
+  let afterLayers = null
   const depthOf = (state) => (state && typeof state.backDepth === 'number' ? state.backDepth : 0)
+
+  function afterBackLayers(action) {
+    if (enabled && (registered.size || pendingPops)) afterLayers = action
+    else action()
+  }
 
   // A navigation can close the drawer in the same render. Write the view
   // on the surviving history entry, not the drawer entry being discarded.
@@ -103,6 +109,11 @@ export function createBackStack(history, { enabled = true } = {}) {
           pendingHash = null
         }
         registerPending()
+        if (afterLayers && !registered.size) {
+          const action = afterLayers
+          afterLayers = null
+          action()
+        }
       }
       return
     }
@@ -124,5 +135,5 @@ export function createBackStack(history, { enabled = true } = {}) {
     if (!ran && landed > 0) popEntry()
   }
 
-  return { push, onPop, setEnabled, replaceHash }
+  return { push, onPop, setEnabled, replaceHash, afterBackLayers }
 }

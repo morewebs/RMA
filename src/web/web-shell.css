@@ -87,6 +87,47 @@
   min-height: 0;
 }
 
+.rma-scope-shortcut { width: 100%; text-align: start; }
+.rma-scope-shortcut span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rma-scope-shortcut .rma-scope-caret { margin-inline-start: auto; }
+.rma-workspace-state { margin: auto; max-width: 34rem; padding: 20px 26px; text-align: start; align-self: center; }
+.rma-workspace-state h2 { font-size: clamp(20px, 4vw, 27px); letter-spacing: -.035em; margin: 0; }
+.rma-workspace-state p { color: var(--text-3); line-height: 1.5; margin-block: 8px 18px; }
+.rma-workspace-state > div, .rma-setting-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rma-workspace-state button, .rma-settings button:not(.machines-row) {
+  background: var(--surface-field);
+  color: var(--text-1);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  padding: 6px 10px;
+  min-height: 34px;
+  cursor: pointer;
+}
+.rma-workspace-state button:first-child { color: var(--text-accent); }
+.rma-settings button:disabled { opacity: .55; cursor: default; }
+.rma-settings { width: min(100%, 920px); height: 100%; margin-inline: auto; padding: 24px; overflow: auto; }
+.rma-settings > h1 { margin: 0 0 12px; font-size: 24px; letter-spacing: -.025em; }
+.rma-setting-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding-block-end: 12px; border-bottom: 1px solid var(--line); }
+.rma-setting-tabs button[aria-current='page'] { color: var(--text-accent); border-color: var(--text-accent); }
+.rma-setting-group { max-width: 620px; margin-top: 16px; }
+.rma-setting-group h2 { font-size: 16px; margin: 20px 0 8px; }
+.rma-setting-group h3 { margin: 0; font-size: 14px; }
+.rma-setting-group p { color: var(--text-3); margin: 7px 0 12px; line-height: 1.5; }
+.rma-setting-actions a { color: var(--text-accent); padding: 6px 0; margin-inline-end: 8px; }
+.rma-settings .machines { height: auto; min-height: 0; }
+.rma-settings .machines-content { padding-inline: 0; }
+.rma-endpoint, .rma-endpoint-editor { border-block-start: 1px solid var(--line); padding-block: 12px; margin-top: 10px; }
+.rma-endpoint-editor { display: grid; gap: 8px; }
+.rma-endpoint-editor label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.rma-endpoint-editor :is(input:not([type='checkbox']), select, textarea) { min-height: 32px; background: var(--surface-field); border: 1px solid var(--line-control); border-radius: 6px; color: var(--text-1); padding: 4px 7px; }
+.rma-endpoint-editor textarea { flex: 1 1 100%; }
+.rma-endpoint-editor fieldset { border: 1px solid var(--line-control); display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.rma-settings input[type='checkbox'] { accent-color: var(--accent); }
+@media (max-width: 620px) {
+  .rma-settings { padding: 16px; }
+  .rma-settings button:not(.machines-row) { min-height: 44px; }
+}
+
 .web-shell .main {
   flex: 1;
   min-width: 0;

@@ -18,17 +18,17 @@ test('a callback reads and clears only the state it came back with', () => {
 
 test('the sign-in button cannot start two sign-ins', () => {
   const source = view()
-  assert.match(source, /if \(starting\) return/)
+  assert.match(source, /if \(busy.current\) return/)
   assert.match(source, /disabled=\{starting\}/)
   assert.match(source, /const saved = savePending\(/)
   assert.match(source, /if \(!saved\)/)
 })
 
-test('legacy pre-auth sidebar panel is removed and nav only renders once signed in', () => {
+test('sign-in goes straight to the workspace without a machine or a second set of tabs', () => {
   const source = view()
   const paired = readFileSync(new URL('./PairedEntry.jsx', import.meta.url), 'utf8')
   assert.doesNotMatch(source, /web-signin-sidebar/)
   assert.doesNotMatch(paired, /web-signin-sidebar/)
-  assert.match(source, /const isDoor = step !== 'devices'/)
-  assert.match(source, /\{!isDoor && \([\s\S]*?<header className="web-signin-topbar">/)
+  assert.doesNotMatch(source, /web-signin-topbar|listMachines|requestedMachine/)
+  assert.match(source, /onReady\(gateway, next\)/)
 })
