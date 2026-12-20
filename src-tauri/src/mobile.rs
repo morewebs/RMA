@@ -16,6 +16,7 @@ use openremote_cloud::config::APP_REDIRECT;
 use openremote_cloud::CloudConfig;
 use openremote_daemon::app::App;
 use tauri::{Manager, RunEvent};
+#[cfg(target_os = "android")]
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -26,7 +27,6 @@ static DAEMON: OnceLock<Arc<App>> = OnceLock::new();
 
 pub fn run() {
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .manage(DaemonState {
             info: std::sync::Mutex::new(DaemonInfo {
@@ -38,6 +38,7 @@ pub fn run() {
     // browser_* commands and browser:* events as the desktop.
     #[cfg(target_os = "android")]
     let builder = builder
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(crate::mobile_browser::init())
         .plugin(crate::mobile_updates::init())
         .invoke_handler(tauri::generate_handler![
@@ -87,16 +88,18 @@ pub fn run() {
             start_daemon(app.handle().clone(), app.path().app_data_dir()?);
             #[cfg(target_os = "ios")]
             ios::fit_to_safe_area(app.handle());
-            app.deep_link().on_open_url(|event| {
-                for url in event.urls() {
-                    sign_in_returned(url.to_string());
-                }
-            });
-            // The return address can also be what started the app: the OS
-            // may have stopped it while the browser was in front.
-            if let Ok(Some(urls)) = app.deep_link().get_current() {
-                for url in urls {
-                    sign_in_returned(url.to_string());
+            #[cfg(target_os = "android")]
+            {
+                app.deep_link().on_open_url(|event| {
+                    for url in event.urls() {
+                        sign_in_returned(url.to_string());
+                    }
+                });
+                // The return address can also be what started the app.
+                if let Ok(Some(urls)) = app.deep_link().get_current() {
+                    for url in urls {
+                        sign_in_returned(url.to_string());
+                    }
                 }
             }
             Ok(())
@@ -104,6 +107,16 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building OpenRemote")
         .run(|_app, event| {
+            // iOS delivers external URLs directly through the event loop.
+            // Keep the sign-in callback native, rather than broadcasting a
+            // URL carrying a sign-in code to the webview.
+            #[cfg(target_os = "ios")]
+            if let RunEvent::Opened { ref urls, .. } = event {
+                eprintln!("openremote: iOS delivered an external URL");
+                for url in urls {
+                    sign_in_returned(url.to_string());
+                }
+            }
             // Back in front: the relay link may have died while the OS had
             // the app frozen. Check it now rather than when the backoff
             // says, so the chats catch up as the screen appears.
