@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
+import { signOutNote } from './cloud.js'
 
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
@@ -77,7 +78,12 @@ test('Settings: signing out puts Cancel first and says what stays', () => {
       settings.indexOf('await signOutCloud()'),
     'Cancel comes before Sign out',
   )
-  assert.match(settings, /Synced chats stay on/)
+  assert.match(settings, /signOutNote\(/)
+  assert.match(source('CloudStateRow.jsx'), /signOutNote\(/)
+  assert.match(signOutNote('computer'), /Synced chats stay on this computer/)
+  assert.match(signOutNote('phone', true), /Synced chats stay on this phone.*drafts.*deleted/)
+  assert.doesNotMatch(signOutNote('phone'), /deleted/)
+  assert.match(signOutNote('browser'), /disconnects this browser/)
 })
 
 test('Settings: Reset every shortcut is one press and says what it clears', () => {

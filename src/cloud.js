@@ -11,6 +11,13 @@ export function signedIn(cloud) {
   return SIGNED_IN.has(cloud?.state)
 }
 
+export function signOutNote(device, ios = false) {
+  if (device === 'browser') return 'Signing out disconnects this browser from your Cloud. Your chats stay on your computers.'
+  const where = device === 'phone' ? 'this phone' : 'this computer'
+  const note = `Synced chats stay on ${where} and stop syncing until you sign in again.`
+  return ios && device === 'phone' ? `${note} Unsent message drafts on this phone are deleted.` : note
+}
+
 /** The states the Cloud area answers with its sign-in screen. */
 export function needsSignIn(cloud) {
   return !signedIn(cloud)

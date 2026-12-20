@@ -10,6 +10,7 @@
 #
 # Usage: scripts/apple/ios-sim-check.sh [store|dev] [output folder]
 #        (defaults: store, ios-sim-check/<mode>)
+# Set RMA_SIM_UDID to test a specific available iPhone simulator.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
@@ -81,7 +82,9 @@ udid="$(xcrun simctl list devices available -j | node -e '
     .filter(([runtime]) => runtime.includes("iOS"))
     .sort(([a], [b]) => b.localeCompare(a, undefined, { numeric: true }))
     .flatMap(([, list]) => list.filter((d) => d.name.startsWith("iPhone") && !d.name.includes("SE")))
-  if (phones[0]) console.log(phones[0].udid + " " + phones[0].name)
+  const target = process.env.RMA_SIM_UDID
+  const phone = target ? phones.find(d => d.udid === target) : phones[0]
+  if (phone) console.log(phone.udid + " " + phone.name)
 ')"
 [ -n "$udid" ] || die "no iPhone simulator is available (Xcode > Settings > Components)"
 name="${udid#* }"
@@ -114,14 +117,34 @@ screenshot() {
     xcrun simctl io "$udid" screenshot "$1" > /dev/null
 }
 
+tap_open() {
+  local log="$1" attempt
+  shift
+  # A busy simulator can reject input before dispatch. Only retry when
+  # AXe explicitly confirms that no touch was sent.
+  for attempt in 1 2 3; do
+    if "$axe" --output json tap "$@" --udid "$udid" > "$log" 2>&1; then
+      return 0
+    fi
+    grep -q '"code":"rejectedBeforeInput"' "$log" || return 1
+    [ "$attempt" -lt 3 ] || return 1
+    note "simulator refused input before dispatch; retrying ($attempt/2)"
+    cp "$log" "$log.$attempt"
+    sleep "$attempt"
+  done
+}
+
 open_callback() {
   xcrun simctl openurl "$udid" "$callback"
   # With prior consent no prompt appears. The log must still show delivery.
   command -v "$axe" > /dev/null || return 0
-  if "$axe" --output json tap --label Open --element-type Button --wait-timeout 5 --udid "$udid" > "$out/$1-open-prompt.txt" 2>&1; then
+  if tap_open "$out/$1-open-prompt.txt" --label Open --element-type Button --wait-timeout 5; then
     note "confirmed the simulator's Open prompt"
     return
   fi
+  # An ambiguous failure might already have delivered a touch. Do not
+  # tap again unless the selector missed or input was explicitly refused.
+  grep -Eq '"code":"(elementNotFound|rejectedBeforeInput)"' "$out/$1-open-prompt.txt" || return 0
   local image="$out/$1-open-prompt.png" point display coords
   screenshot "$image"
   if point="$(swift "$ROOT/scripts/apple/ios-open-prompt.swift" "$image")"; then
@@ -133,7 +156,8 @@ open_callback() {
           screen.width <= 0 || screen.height <= 0 || x <= 0 || x >= 1 || y <= 0 || y >= 1) process.exit(1)
       console.log(x * screen.width, y * screen.height)
     ' "$display" "$point")" || die "cannot locate the simulator's Open prompt"
-    "$axe" tap -x "${coords% *}" -y "${coords#* }" --udid "$udid"
+    tap_open "$out/$1-open-position.txt" --tap-style physical -x "${coords% *}" -y "${coords#* }" \
+      || die "the simulator did not confirm Open (see $out/$1-open-position.txt)"
     note "confirmed the simulator's Open prompt by position"
   fi
 }

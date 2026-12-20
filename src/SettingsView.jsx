@@ -54,8 +54,8 @@ import { adblockLine, listLabel, loadAdblock, setAdblock, setAdblockSite, siteOf
 import { useBack } from './use-back.js'
 import { useEscLayer } from './esc-layer.js'
 import { useConsole } from './state/console.jsx'
-import { signedIn } from './cloud.js'
-import { isMobile } from './platform.js'
+import { signedIn, signOutNote } from './cloud.js'
+import { isIOS, isMobile } from './platform.js'
 import { usePhoneLayout } from './phone-layout.js'
 import { archivedSessions } from './archive.js'
 import { harnessName } from './harness-names.js'
@@ -1524,9 +1524,7 @@ export default function SettingsView({
             <div className="pn-detail">
               {inCloud
                 ? confirmSignOut
-                  ? web
-                    ? 'Signing out disconnects this browser from your Cloud. Your chats stay on your computers.'
-                    : `Synced chats stay on ${isMobile ? 'this phone' : 'this computer'}; they stop syncing until you sign in again.`
+                  ? signOutNote(web ? 'browser' : isMobile ? 'phone' : 'computer', isIOS)
                   : web
                     ? `This browser is ${cloud.device?.name ?? 'here'}.`
                     : isMobile
