@@ -99,17 +99,16 @@ test('nonsense matches nothing rather than guessing', () => {
   assert.deepEqual(searchSettings('zzzxq'), [])
 })
 
-test('a phone and web console see every non-browser tab, and desktop sees them all', () => {
-  const expectedRemote = SECTIONS.filter((s) => s.id !== 'browser').map((s) => s.id)
-  assert.deepEqual(
-    visibleSections(true).map((s) => s.id),
-    expectedRemote,
-  )
-  assert.deepEqual(
-    visibleSections(false, { web: true }).map((s) => s.id),
-    expectedRemote,
-  )
-  assert.deepEqual(visibleSections(false), SECTIONS)
+test('desktop-only settings are not listed on phone or web', () => {
+  const desktop = visibleSections(false)
+  assert.deepEqual(desktop, SECTIONS)
+  for (const remote of [visibleSections(true), visibleSections(false, { web: true })]) {
+    const ids = remote.map((s) => s.id)
+    assert.ok(ids.includes('appearance'), 'shared preferences remain reachable')
+    assert.ok(!ids.includes('browser'), 'a remote console does not manage desktop tabs')
+    assert.ok(!ids.includes('recap'), 'weekly history is local to the desktop console')
+  }
+  assert.ok(desktop.some((s) => s.id === 'recap'))
 })
 
 test('both layouts share the same destinations without exposing empty categories', () => {

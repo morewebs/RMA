@@ -9,6 +9,7 @@ import { useConsole } from './state/console.jsx'
 import { isMobile } from './platform.js'
 import LoadingIndicator from './LoadingIndicator.jsx'
 import QuotaBar from './QuotaBar.jsx'
+import WeekReview from './features/recap/WeekReview.jsx'
 import { harnessName } from './harness-names.js'
 import {
   createdPerDay,
@@ -65,6 +66,8 @@ export default function MetricsView({ web = false }) {
           <h1 className="dv-title">Metrics</h1>
         </div>
       </header>
+
+      {!web && !isMobile && <WeekReview />}
 
       {/* "Nothing on record yet" is a claim about the daemon's answer, so it is
           only made once the record has answered: a cold start would otherwise
