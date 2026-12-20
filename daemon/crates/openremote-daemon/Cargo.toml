@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 openremote-core = { path = "../openremote-core" }
+openremote-recap = { path = "../openremote-recap" }
 openremote-harness = { path = "../openremote-harness" }
 openremote-claude = { path = "../openremote-claude" }
 openremote-codex = { path = "../openremote-codex" }

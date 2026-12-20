@@ -83,8 +83,18 @@ pub struct HistoryView {
 impl History {
     pub fn view(&self, since: i64) -> HistoryView {
         HistoryView {
-            turns: self.turns.iter().filter(|t| t.start >= since).cloned().collect(),
-            decisions: self.decisions.iter().filter(|d| d.date >= since).cloned().collect(),
+            turns: self
+                .turns
+                .iter()
+                .filter(|t| t.start >= since)
+                .cloned()
+                .collect(),
+            decisions: self
+                .decisions
+                .iter()
+                .filter(|d| d.date >= since)
+                .cloned()
+                .collect(),
             prefs: self.prefs.clone(),
         }
     }
@@ -131,9 +141,15 @@ pub(crate) fn clean(name: &str) -> String {
 }
 
 fn basename(path: &str) -> String {
-    clean(path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default())
+    clean(
+        path.trim_end_matches(['/', '\\'])
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default(),
+    )
 }
 
+#[derive(Clone)]
 pub struct Origin {
     pub(crate) app: String,
     pub(crate) project: String,
@@ -141,14 +157,18 @@ pub struct Origin {
 
 impl Origin {
     pub fn new(app: &str, project_path: &str) -> Self {
-        Self { app: clean(app), project: basename(project_path) }
+        Self {
+            app: clean(app),
+            project: basename(project_path),
+        }
     }
 }
 
 /// Shape of a local calendar date; the HTTP layer also validates the date.
 pub fn is_week_key(week: &str) -> bool {
-    week.len() == 10 && week.bytes().enumerate().all(|(i, ch)| match i {
-        4 | 7 => ch == b'-',
-        _ => ch.is_ascii_digit(),
-    })
+    week.len() == 10
+        && week.bytes().enumerate().all(|(i, ch)| match i {
+            4 | 7 => ch == b'-',
+            _ => ch.is_ascii_digit(),
+        })
 }

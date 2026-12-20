@@ -44,9 +44,15 @@ impl Draft {
     }
 
     fn result(&mut self, call: Call, success: bool, patch: Option<Value>, hash: &RandomState) {
-        let Some(i) = self.pending.iter().position(|(key, _)| *key == call) else { return };
-        let Some((_, preview)) = self.pending.remove(i) else { return };
-        if !success { return; }
+        let Some(i) = self.pending.iter().position(|(key, _)| *key == call) else {
+            return;
+        };
+        let Some((_, preview)) = self.pending.remove(i) else {
+            return;
+        };
+        if !success {
+            return;
+        }
         let completed = patch.and_then(|value| match value {
             Value::String(s) => serde_json::from_str::<Value>(&s).ok(),
             value => Some(value),
@@ -81,25 +87,40 @@ pub struct Recorder {
 
 impl Recorder {
     pub fn new(history: History) -> Self {
-        Self { history, drafts: HashMap::new(), requests: VecDeque::new(), hash: RandomState::new() }
+        Self {
+            history,
+            drafts: HashMap::new(),
+            requests: VecDeque::new(),
+            hash: RandomState::new(),
+        }
     }
 
-    pub fn history(&self) -> &History { &self.history }
+    pub fn history(&self) -> &History {
+        &self.history
+    }
 
-    pub fn prune(&mut self, now: i64) -> bool { self.history.prune(now) }
+    pub fn prune(&mut self, now: i64) -> bool {
+        self.history.prune(now)
+    }
 
     pub fn patch_prefs(&mut self, enabled: Option<bool>, hide_projects: Option<bool>) -> bool {
         let old = self.history.prefs.clone();
         if let Some(enabled) = enabled {
             self.history.prefs.enabled = enabled;
-            if !enabled { self.discard_drafts(); }
+            if !enabled {
+                self.discard_drafts();
+            }
         }
-        if let Some(hide) = hide_projects { self.history.prefs.hide_projects = hide; }
+        if let Some(hide) = hide_projects {
+            self.history.prefs.hide_projects = hide;
+        }
         self.history.prefs != old
     }
 
     pub fn mark_shown(&mut self, week: &str) -> bool {
-        if !is_week_key(week) || self.history.prefs.last_shown_week == week { return false; }
+        if !is_week_key(week) || self.history.prefs.last_shown_week == week {
+            return false;
+        }
         self.history.prefs.last_shown_week = week.to_owned();
         true
     }
@@ -116,7 +137,15 @@ impl Recorder {
     }
 
     fn close(&mut self, session: SessionId, end: Option<i64>) -> bool {
-        let Some(Draft { mut turn, last_event, paths, .. }) = self.drafts.remove(&session) else { return false };
+        let Some(Draft {
+            mut turn,
+            last_event,
+            paths,
+            ..
+        }) = self.drafts.remove(&session)
+        else {
+            return false;
+        };
         self.requests.retain(|r| r.session != session);
         turn.end = end.unwrap_or(last_event).max(last_event);
         turn.files_changed = paths.len() as u32;
@@ -126,41 +155,73 @@ impl Recorder {
 
     pub fn close_stale(&mut self, now: i64) -> bool {
         let cutoff = now.saturating_sub(STALE_SECS);
-        let stale: Vec<_> = self.drafts.iter()
-            .filter_map(|(id,draft)| (draft.last_event < cutoff).then_some(*id)).collect();
+        let stale: Vec<_> = self
+            .drafts
+            .iter()
+            .filter_map(|(id, draft)| (draft.last_event < cutoff).then_some(*id))
+            .collect();
         let dirty = !stale.is_empty();
-        for id in stale { self.close(id, None); }
+        for id in stale {
+            self.close(id, None);
+        }
         dirty
     }
 
     /// A missed or disabled begin is not a turn. Never construct a partial
     /// turn from a late tool event after clear, re-enable, or a dropped batch.
-    pub fn observe(&mut self, session: SessionId, event: Capture, origin: impl FnOnce() -> Option<Origin>) -> bool {
-        if !self.history.prefs.enabled { return false; }
+    pub fn observe(
+        &mut self,
+        session: SessionId,
+        event: Capture,
+        origin: impl FnOnce() -> Option<Origin>,
+    ) -> bool {
+        if !self.history.prefs.enabled {
+            return false;
+        }
         let at = event.at;
         let mut dirty = self.close_stale(at);
         let open = self.drafts.get(&session).map(|draft| draft.number);
         let turn = match &event.signal {
-            Signal::Start(n) | Signal::Finish(n) | Signal::Question(n) | Signal::Approval(n, ..)
-                | Signal::Tool { turn: n, .. } | Signal::Result { turn: n, .. } => Some(*n),
+            Signal::Start(n)
+            | Signal::Finish(n)
+            | Signal::Question(n)
+            | Signal::Approval(n, ..)
+            | Signal::Tool { turn: n, .. }
+            | Signal::Result { turn: n, .. } => Some(*n),
             _ => None,
         };
         match event.signal {
             Signal::Start(number) => {
                 if let Some(open) = open {
-                    if open >= number { return dirty; }
+                    if open >= number {
+                        return dirty;
+                    }
                     dirty |= self.close(session, None);
                 }
-                let Some(Origin { app, project }) = origin() else { return dirty };
+                let Some(Origin { app, project }) = origin() else {
+                    return dirty;
+                };
                 if self.drafts.len() == MAX_DRAFTS {
-                    if let Some((&oldest, _)) = self.drafts.iter().min_by_key(|(_,d)| d.last_event) {
+                    if let Some((&oldest, _)) = self.drafts.iter().min_by_key(|(_, d)| d.last_event)
+                    {
                         dirty |= self.close(oldest, None);
                     }
                 }
-                self.drafts.insert(session, Draft {
-                    number, last_event: at, paths: HashSet::new(), pending: VecDeque::new(),
-                    turn: Turn { app, project, start: at, ..Turn::default() },
-                });
+                self.drafts.insert(
+                    session,
+                    Draft {
+                        number,
+                        last_event: at,
+                        paths: HashSet::new(),
+                        pending: VecDeque::new(),
+                        turn: Turn {
+                            app,
+                            project,
+                            start: at,
+                            ..Turn::default()
+                        },
+                    },
+                );
                 return dirty;
             }
             Signal::Stop => return dirty | self.close(session, Some(at)),
@@ -168,29 +229,60 @@ impl Recorder {
             _ if turn.is_some() && turn != open => return dirty,
             _ => {}
         }
-        let Some(draft) = self.drafts.get_mut(&session) else { return dirty };
+        let Some(draft) = self.drafts.get_mut(&session) else {
+            return dirty;
+        };
         draft.last_event = draft.last_event.max(at);
         match event.signal {
-            Signal::Tool { command, call, input, .. } => {
-                if command { draft.turn.commands_run = draft.turn.commands_run.saturating_add(1); }
+            Signal::Tool {
+                command,
+                call,
+                input,
+                ..
+            } => {
+                if command {
+                    draft.turn.commands_run = draft.turn.commands_run.saturating_add(1);
+                }
                 if let (Some(call), Some(input)) = (call, input) {
                     draft.staged(call, count_changes(&input, &self.hash));
                 }
             }
-            Signal::Result { call, success, completed_patch, .. } => draft.result(call, success, completed_patch, &self.hash),
+            Signal::Result {
+                call,
+                success,
+                completed_patch,
+                ..
+            } => draft.result(call, success, completed_patch, &self.hash),
             Signal::Question(_) => draft.turn.questions = draft.turn.questions.saturating_add(1),
             Signal::Approval(_, id, choices) => {
-                if self.requests.len() == MAX_REQUESTS { self.requests.clear(); }
-                self.requests.push_back(Approval { id, session, choices });
+                if self.requests.len() == MAX_REQUESTS {
+                    self.requests.clear();
+                }
+                self.requests.push_back(Approval {
+                    id,
+                    session,
+                    choices,
+                });
             }
             Signal::Retire(id) => self.requests.retain(|r| r.id != id || r.session != session),
             Signal::Answer(id, choice) => {
-                let index = self.requests.iter().position(|r| r.id == id && r.session == session);
+                let index = self
+                    .requests
+                    .iter()
+                    .position(|r| r.id == id && r.session == session);
                 if let Some(request) = index.and_then(|i| self.requests.remove(i)) {
-                    let label_denies = request.choices.iter().any(|(id,label)| *id == choice && refusal(label));
+                    let label_denies = request
+                        .choices
+                        .iter()
+                        .any(|(id, label)| *id == choice && refusal(label));
                     self.history.decisions.push(Decision {
-                        app: draft.turn.app.clone(), date: at,
-                        decision: if refusal(&choice) || label_denies { Answer::Deny } else { Answer::Allow },
+                        app: draft.turn.app.clone(),
+                        date: at,
+                        decision: if refusal(&choice) || label_denies {
+                            Answer::Deny
+                        } else {
+                            Answer::Allow
+                        },
                     });
                     dirty = true;
                 }
@@ -208,13 +300,29 @@ fn refusal(text: &str) -> bool {
         if !c.is_ascii_alphanumeric() {
             words.push(' ');
         } else {
-            if lower && c.is_ascii_uppercase() { words.push(' '); }
+            if lower && c.is_ascii_uppercase() {
+                words.push(' ');
+            }
             words.push(c.to_ascii_lowercase());
         }
         lower = c.is_ascii_lowercase();
     }
-    words.split_ascii_whitespace().any(|word| matches!(word,
-        "deny" | "denied" | "decline" | "declined" | "reject" | "rejected"
-        | "refuse" | "refused" | "cancel" | "cancelled" | "canceled" | "abort" | "aborted"
-    ))
+    words.split_ascii_whitespace().any(|word| {
+        matches!(
+            word,
+            "deny"
+                | "denied"
+                | "decline"
+                | "declined"
+                | "reject"
+                | "rejected"
+                | "refuse"
+                | "refused"
+                | "cancel"
+                | "cancelled"
+                | "canceled"
+                | "abort"
+                | "aborted"
+        )
+    })
 }

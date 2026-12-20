@@ -53,12 +53,18 @@ pub(crate) enum Signal {
 
 impl Capture {
     pub fn relevant(payload: &EventPayload) -> bool {
-        matches!(payload,
-            EventPayload::TurnStarted { .. } | EventPayload::TurnCompleted { .. }
-                | EventPayload::ToolStarted { .. } | EventPayload::ToolResult { .. }
-                | EventPayload::DecisionRequested { .. } | EventPayload::DecisionResponded { .. }
-                | EventPayload::DecisionRetired { .. } | EventPayload::SessionStatusChanged {
-                    status: SessionStatus::Stopped | SessionStatus::Failed, ..
+        matches!(
+            payload,
+            EventPayload::TurnStarted { .. }
+                | EventPayload::TurnCompleted { .. }
+                | EventPayload::ToolStarted { .. }
+                | EventPayload::ToolResult { .. }
+                | EventPayload::DecisionRequested { .. }
+                | EventPayload::DecisionResponded { .. }
+                | EventPayload::DecisionRetired { .. }
+                | EventPayload::SessionStatusChanged {
+                    status: SessionStatus::Stopped | SessionStatus::Failed,
+                    ..
                 }
         )
     }
@@ -70,13 +76,33 @@ impl Capture {
             EventPayload::TurnStarted { turn } => Signal::Start(*turn),
             EventPayload::TurnCompleted { turn, .. } => Signal::Finish(*turn),
             EventPayload::SessionStatusChanged {
-                status: SessionStatus::Stopped | SessionStatus::Failed, ..
+                status: SessionStatus::Stopped | SessionStatus::Failed,
+                ..
             } => Signal::Stop,
-            EventPayload::ToolStarted { turn, name, input, call_id, .. } => {
+            EventPayload::ToolStarted {
+                turn,
+                name,
+                input,
+                call_id,
+                ..
+            } => {
                 let ask = name.eq_ignore_ascii_case("AskUserQuestion");
-                let shell = ["bash", "shell", "commandexecution", "run_shell_command", "exec_command", "powershell", "terminal", "run_command"];
-                let command = !ask && (shell.iter().any(|tool| name.eq_ignore_ascii_case(tool))
-                    || input.get("command").and_then(Value::as_str).is_some_and(|s| !s.is_empty()));
+                let shell = [
+                    "bash",
+                    "shell",
+                    "commandexecution",
+                    "run_shell_command",
+                    "exec_command",
+                    "powershell",
+                    "terminal",
+                    "run_command",
+                ];
+                let command = !ask
+                    && (shell.iter().any(|tool| name.eq_ignore_ascii_case(tool))
+                        || input
+                            .get("command")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.is_empty()));
                 let call = Call::new(call_id.as_deref(), name);
                 // Explicit content/diff fields are what RMA's transcript recognizes as edits.
                 // Do not inspect or copy other arguments, such as command or prompt text.
@@ -85,32 +111,61 @@ impl Capture {
                 } else {
                     None
                 };
-                Signal::Tool { turn: *turn, command, call, input: edit }
+                Signal::Tool {
+                    turn: *turn,
+                    command,
+                    call,
+                    input: edit,
+                }
             }
-            EventPayload::ToolResult { turn, name, output, is_error, call_id, .. } => {
+            EventPayload::ToolResult {
+                turn,
+                name,
+                output,
+                is_error,
+                call_id,
+                ..
+            } => {
                 let completed_patch = if !is_error && name == "fileChange" {
                     match output {
                         Value::String(_) => clone_bounded(output, &mut weight),
                         Value::Object(_) => edit_input(output, &mut weight),
                         _ => None,
                     }
-                } else { None };
-                Signal::Result { turn: *turn, call: Call::new(call_id.as_deref(), name)?, success: !is_error, completed_patch }
+                } else {
+                    None
+                };
+                Signal::Result {
+                    turn: *turn,
+                    call: Call::new(call_id.as_deref(), name)?,
+                    success: !is_error,
+                    completed_patch,
+                }
             }
             EventPayload::DecisionRequested { decision } => match decision.kind {
                 DecisionKind::Question => Signal::Question(decision.turn),
                 DecisionKind::Approval => {
-                    let choices = decision.options.iter().take(MAX_OPTIONS)
+                    let choices = decision
+                        .options
+                        .iter()
+                        .take(MAX_OPTIONS)
                         .filter(|opt| opt.id.len() <= MAX_KEY_BYTES && opt.label.len() <= 1024)
                         .map(|opt| {
                             weight += 64 + opt.id.len() + opt.label.len();
                             (opt.id.clone(), opt.label.clone())
-                        }).collect();
+                        })
+                        .collect();
                     Signal::Approval(decision.turn, decision.id, choices)
                 }
             },
-            EventPayload::DecisionResponded { decision_id, choice, .. } => {
-                if choice.len() > MAX_KEY_BYTES { return None; }
+            EventPayload::DecisionResponded {
+                decision_id,
+                choice,
+                ..
+            } => {
+                if choice.len() > MAX_KEY_BYTES {
+                    return None;
+                }
                 Signal::Answer(*decision_id, choice.clone())
             }
             EventPayload::DecisionRetired { decision_id } => Signal::Retire(*decision_id),
@@ -119,11 +174,25 @@ impl Capture {
         Some(Self { at, signal, weight })
     }
 
-    pub fn weight(&self) -> usize { self.weight }
+    pub fn weight(&self) -> usize {
+        self.weight
+    }
 }
 
 fn edit_input(value: &Value, weight: &mut usize) -> Option<Value> {
-    let fields = ["file_path", "path", "TargetFile", "content", "CodeContent", "old_string", "oldText", "new_string", "newText", "edits", "changes"];
+    let fields = [
+        "file_path",
+        "path",
+        "TargetFile",
+        "content",
+        "CodeContent",
+        "old_string",
+        "oldText",
+        "new_string",
+        "newText",
+        "edits",
+        "changes",
+    ];
     let mut edit = Map::new();
     let mut budget = MAX_TOOL_BYTES;
     for field in fields {
@@ -144,17 +213,21 @@ fn clone_bounded(value: &Value, weight: &mut usize) -> Option<Value> {
 }
 
 fn measure(value: &Value, budget: &mut usize, depth: usize) -> Option<()> {
-    if depth == 6 { return None; }
+    if depth == 6 {
+        return None;
+    }
     *budget = budget.checked_sub(96)?;
     match value {
         Value::String(s) => *budget = budget.checked_sub(s.len())?,
         Value::Array(items) => {
-            for v in items { measure(v, budget, depth+1)?; }
+            for v in items {
+                measure(v, budget, depth + 1)?;
+            }
         }
         Value::Object(fields) => {
             for (key, v) in fields {
                 *budget = budget.checked_sub(key.len())?;
-                measure(v, budget, depth+1)?;
+                measure(v, budget, depth + 1)?;
             }
         }
         _ => {}

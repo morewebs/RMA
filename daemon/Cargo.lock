@@ -1379,6 +1379,7 @@ dependencies = [
  "openremote-harness",
  "openremote-opencode",
  "openremote-pi",
+ "openremote-recap",
  "reqwest",
  "ring",
  "semver",

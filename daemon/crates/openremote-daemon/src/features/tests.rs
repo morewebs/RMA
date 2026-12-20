@@ -137,7 +137,10 @@ async fn features_route_needs_the_token_and_lists_what_is_mounted() {
     let listed: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(
         listed,
-        json!({ "features": [{ "id": "hub-probe", "loops": ["tick"] }] })
+        json!({ "features": [
+            { "id": "recap", "loops": [] },
+            { "id": "hub-probe", "loops": ["tick"] }
+        ] })
     );
 }
 
@@ -304,24 +307,57 @@ async fn recap_history_and_mutations_are_console_only() {
     let peer = crate::http::peer_router(Arc::clone(&app));
     for (method, uri, body) in [
         (Method::GET, "/recap/history", None),
-        (Method::PUT, "/recap/prefs", Some(json!({"hide_projects": true}))),
-        (Method::POST, "/recap/shown", Some(json!({"week": "2026-12-14"}))),
+        (
+            Method::PUT,
+            "/recap/prefs",
+            Some(json!({"hide_projects": true})),
+        ),
+        (
+            Method::POST,
+            "/recap/shown",
+            Some(json!({"week": "2026-12-14"})),
+        ),
         (Method::DELETE, "/recap/history", None),
     ] {
-        assert_eq!(call(&console, method.clone(), uri, false, body.clone()).await.0, StatusCode::UNAUTHORIZED);
-        assert_eq!(call(&peer, method.clone(), uri, true, body).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(
+            call(&console, method.clone(), uri, false, body.clone())
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            call(&peer, method.clone(), uri, true, body).await.0,
+            StatusCode::FORBIDDEN
+        );
     }
 
-    let (status, body) = call(&console, Method::GET, "/recap/history?since=invalid", true, None).await;
+    let (status, body) = call(
+        &console,
+        Method::GET,
+        "/recap/history?since=invalid",
+        true,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), json!({
-        "turns": [], "decisions": [],
-        "prefs": {"enabled": true, "hide_projects": false, "last_shown_week": ""},
-    }));
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({
+            "turns": [], "decisions": [],
+            "prefs": {"enabled": true, "hide_projects": false, "last_shown_week": ""},
+        })
+    );
     assert!(!tmp.path().join("features/recap/recap.json").exists());
 
     let revision = app.supervisor.workspace_rev();
-    let (status, _) = call(&console, Method::PUT, "/recap/prefs", true, Some(json!({"hide_projects": true, "enabled": false}))).await;
+    let (status, _) = call(
+        &console,
+        Method::PUT,
+        "/recap/prefs",
+        true,
+        Some(json!({"hide_projects": true, "enabled": false})),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert!(app.supervisor.workspace_rev() > revision);
 
@@ -330,21 +366,39 @@ async fn recap_history_and_mutations_are_console_only() {
         ("2026-12-14", StatusCode::OK, Some(true)),
         ("2026-12-14", StatusCode::OK, Some(false)),
     ] {
-        let (actual, body) = call(&console, Method::POST, "/recap/shown", true, Some(json!({"week": week}))).await;
+        let (actual, body) = call(
+            &console,
+            Method::POST,
+            "/recap/shown",
+            true,
+            Some(json!({"week": week})),
+        )
+        .await;
         assert_eq!(actual, status, "{body}");
         if let Some(marked) = marked {
-            assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), json!({"marked": marked}));
+            assert_eq!(
+                serde_json::from_str::<Value>(&body).unwrap(),
+                json!({"marked": marked})
+            );
         }
     }
-    assert_eq!(call(&console, Method::DELETE, "/recap/history", true, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        call(&console, Method::DELETE, "/recap/history", true, None)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
     drop(console);
     drop(peer);
     drop(app);
     let console = crate::http::router(assemble(tmp.path()));
     let (_, body) = call(&console, Method::GET, "/recap/history", true, None).await;
-    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["prefs"], json!({
-        "enabled": false, "hide_projects": true, "last_shown_week": "2026-12-14"
-    }));
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["prefs"],
+        json!({
+            "enabled": false, "hide_projects": true, "last_shown_week": "2026-12-14"
+        })
+    );
 }
 
 #[tokio::test]
@@ -357,12 +411,27 @@ async fn recap_quarantines_corrupt_history_and_clear_removes_the_backup() {
     let console = crate::http::router(assemble(tmp.path()));
     let (status, body) = call(&console, Method::GET, "/recap/history", true, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path()).collect();
+    let files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
     assert_eq!(files.len(), 1);
-    assert!(files[0].file_name().unwrap().to_string_lossy().starts_with("recap.json.corrupt-"));
+    assert!(
+        files[0]
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("recap.json.corrupt-")
+    );
     assert_eq!(std::fs::read(&files[0]).unwrap(), corrupt);
-    assert_eq!(call(&console, Method::DELETE, "/recap/history", true, None).await.0, StatusCode::NO_CONTENT);
-    let clean: Value = serde_json::from_slice(&std::fs::read(dir.join("recap.json")).unwrap()).unwrap();
+    assert_eq!(
+        call(&console, Method::DELETE, "/recap/history", true, None)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    let clean: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("recap.json")).unwrap()).unwrap();
     assert_eq!(clean["schema_version"], 1);
     assert_eq!(clean["turns"], json!([]));
     assert!(!files[0].exists());

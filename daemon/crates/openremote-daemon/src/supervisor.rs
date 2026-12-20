@@ -261,6 +261,7 @@ pub struct Supervisor {
     store: Arc<StdMutex<Store>>,
     sessions: AsyncMutex<HashMap<SessionId, SessionEntry>>,
     events: broadcast::Sender<String>,
+    pub(crate) recap: StdMutex<crate::features::recap::LocalRecap>,
     /// Swappable: an install re-probes the machine and trades the set in.
     registry: StdRwLock<HarnessRegistry>,
     /// Live sign-in relays, one per harness: the console polls their view
@@ -438,6 +439,7 @@ impl Supervisor {
             store,
             sessions: AsyncMutex::new(HashMap::new()),
             events: broadcast::channel(1024).0,
+            recap: StdMutex::new(crate::features::recap::LocalRecap::new(&data_dir)),
             registry: StdRwLock::new(registry),
             signins: StdMutex::new(HashMap::new()),
             app_accounts: crate::app_accounts::AppAccounts::open(&data_dir),
@@ -778,6 +780,7 @@ impl Supervisor {
     }
 
     fn publish_batch(&self, id: &SessionId, events: &[Event]) {
+        crate::features::recap::record(self, id, events);
         let mut structural = false;
         for event in events {
             if !matches!(
