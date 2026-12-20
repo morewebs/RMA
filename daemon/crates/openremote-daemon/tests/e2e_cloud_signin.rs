@@ -100,7 +100,13 @@ async fn a_desktop_signs_in_through_the_browser_and_stays_the_same_device() {
 async fn a_wrong_or_cancelled_callback_changes_nothing() {
     let cloud = FakeCloud::start().await;
     let daemon = start_cloud_daemon(&[], Some(config(&cloud, "desk-2"))).await;
-    call(&daemon, "POST", "/cloud/signin", None).await;
+    let started = call(&daemon, "POST", "/cloud/signin", None).await;
+    let authorize = reqwest::Url::parse(started.body["authorize_url"].as_str().unwrap()).unwrap();
+    let state = authorize
+        .query_pairs()
+        .find(|(key, _)| key == "state")
+        .unwrap()
+        .1;
 
     let forged = raw_http(
         &daemon,
@@ -117,10 +123,19 @@ async fn a_wrong_or_cancelled_callback_changes_nothing() {
         "a forged state doesn't cancel the real sign-in"
     );
 
+    let missing = raw_http(
+        &daemon,
+        "GET",
+        "/cloud/callback?error=access_denied",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(missing.status, 400);
     let cancelled = raw_http(
         &daemon,
         "GET",
-        "/cloud/callback?error=access_denied&state=x",
+        &format!("/cloud/callback?error=access_denied&state={state}"),
         &[],
         None,
     )

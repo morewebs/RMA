@@ -480,19 +480,49 @@ impl Cloud {
         inner.pending.retain(|p| p.email_id.is_some());
         ios_signin::clear(&self.config, &self.data_dir);
         if inner.phase == Phase::SigningIn {
-            inner.phase = if inner.credentials.device_credential.is_some() {
-                Phase::Connecting
-            } else {
-                Phase::SignedOut
-            };
+            Self::leave_signin(inner);
             inner.error = Some(CloudError::StaleSignIn.to_string());
         }
+    }
+
+    /// A browser can decline an earlier request after another one has opened.
+    /// Only the console's explicit Cancel action should cancel every request.
+    pub fn cancel_browser_signin(&self, state: &str) -> bool {
+        let mut inner = self.inner();
+        self.expire_ios_signin(&mut inner);
+        let Some(index) = inner.pending.iter().position(|p| {
+            p.email_id.is_none() && p.state == state && p.started.elapsed() < SIGN_IN_WINDOW
+        }) else {
+            return false;
+        };
+        self.take_signin(&mut inner, index);
+        if !inner
+            .pending
+            .iter()
+            .any(|p| p.email_id.is_none() && p.started.elapsed() < SIGN_IN_WINDOW)
+        {
+            Self::leave_signin(&mut inner);
+        }
+        true
+    }
+
+    fn take_signin(&self, inner: &mut Inner, index: usize) -> Pending {
+        let request = inner.pending.remove(index);
+        if request.email_id.is_none() && inner.pending[index..].iter().all(|p| p.email_id.is_some())
+        {
+            ios_signin::clear(&self.config, &self.data_dir);
+        }
+        request
     }
 
     pub fn cancel_signin(&self) {
         let mut inner = self.inner();
         inner.pending.clear();
         ios_signin::clear(&self.config, &self.data_dir);
+        Self::leave_signin(&mut inner);
+    }
+
+    fn leave_signin(inner: &mut Inner) {
         if inner.phase == Phase::SigningIn {
             inner.phase = if inner.credentials.device_credential.is_some() {
                 Phase::Connecting
@@ -514,14 +544,7 @@ impl Cloud {
                 .pending
                 .retain(|p| p.started.elapsed() < SIGN_IN_WINDOW);
             match inner.pending.iter().position(|p| p.state == state) {
-                Some(i) => {
-                    if inner.pending[i].email_id.is_none()
-                        && inner.pending[i + 1..].iter().all(|p| p.email_id.is_some())
-                    {
-                        ios_signin::clear(&self.config, &self.data_dir);
-                    }
-                    inner.pending.remove(i)
-                }
+                Some(i) => self.take_signin(&mut inner, i),
                 None => return Err(CloudError::StaleSignIn),
             }
         };

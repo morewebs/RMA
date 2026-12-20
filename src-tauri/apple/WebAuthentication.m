@@ -10,6 +10,7 @@ void rma_log_sign_in_return(bool accepted) {
 
 @interface RMAWebAuthenticationContext : NSObject <ASWebAuthenticationPresentationContextProviding>
 @property(nonatomic, strong) UIWindow *window;
+@property(nonatomic, copy) NSString *state;
 @end
 
 @implementation RMAWebAuthenticationContext
@@ -25,7 +26,7 @@ static RMAWebAuthenticationContext *activeContext;
 
 bool rma_start_web_authentication(void *view, const char *address, const char *callbackScheme,
                                   double remainingSeconds,
-                                  void (*returned)(const char *)) {
+                                  void (*returned)(const char *), void (*cancelled)(const char *)) {
     UIView *webView = (__bridge UIView *)view;
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:address]];
     NSString *scheme = [NSString stringWithUTF8String:callbackScheme];
@@ -36,6 +37,15 @@ bool rma_start_web_authentication(void *view, const char *address, const char *c
 
     RMAWebAuthenticationContext *context = [RMAWebAuthenticationContext new];
     context.window = window;
+    for (NSURLQueryItem *item in [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].queryItems) {
+        if ([item.name isEqualToString:@"state"]) {
+            context.state = item.value;
+            break;
+        }
+    }
+    if (!context.state.length) {
+        return false;
+    }
     // The callback-object initializer requires iOS 17.4; RMA supports iOS 15.
     ASWebAuthenticationSession *session = [[ASWebAuthenticationSession alloc]
         initWithURL:url
@@ -50,7 +60,7 @@ bool rma_start_web_authentication(void *view, const char *address, const char *c
                     returned(callbackURL.absoluteString.UTF8String);
                 } else if ([error.domain isEqualToString:ASWebAuthenticationSessionErrorDomain]
                            && error.code == ASWebAuthenticationSessionErrorCodeCanceledLogin) {
-                    returned(NULL);
+                    cancelled(context.state.UTF8String);
                 }
             });
         }];
@@ -67,9 +77,10 @@ bool rma_start_web_authentication(void *view, const char *address, const char *c
     dispatch_after(dispatch_walltime(NULL, (int64_t)(remainingSeconds * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         if (activeContext && activeContext == weakContext) {
+            NSString *state = activeContext.state;
             activeContext = nil;
             [weakSession cancel];
-            returned(NULL);
+            cancelled(state.UTF8String);
         }
     });
     return true;
