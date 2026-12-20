@@ -16,7 +16,7 @@ use std::time::Duration;
 use openremote_core::{DecisionKind, DecisionOption, TurnOutcome};
 use openremote_harness::{
     AgentDescriptor, AnswerOutcome, ApprovalRequest, CommandCatalog, CommandDescriptor,
-    DecisionSpec, DriverError, DriverEvent, SessionSettings, SpawnOptions,
+    DecisionSpec, DriverError, DriverEvent, Image, Prompt, SessionSettings, SpawnOptions,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -335,8 +335,80 @@ impl AskTerms {
     }
 }
 
-/// The asks a chat's driver has open, by the driver's own reference.
-type OpenAsks = Arc<StdMutex<HashMap<String, AskTerms>>>;
+/// The asks a chat's driver reported. A driver may reuse its own reference
+/// for a new ask, so each ask the console sees gets a reference of its own:
+/// the driver's, the first time, and the driver's with `~2`, `~3` and so on
+/// after. An answer names the console's reference, so an answer meant for
+/// an ask the driver closed or replaced is refused before it is written, and
+/// never reaches the newer ask under the same driver reference.
+#[derive(Debug, Default)]
+struct Asks {
+    /// Open asks by the console's reference: the driver's reference and the
+    /// ask's terms.
+    open: HashMap<String, (String, AskTerms)>,
+    /// The console's reference of each driver reference's newest ask.
+    current: HashMap<String, String>,
+    /// Console references no answer may reach: closed or replaced.
+    closed: std::collections::HashSet<String>,
+}
+
+impl Asks {
+    /// The driver opened an ask: the reference the console knows it by. An
+    /// older ask under the same driver reference is replaced, so its card
+    /// can no longer be answered.
+    fn opened(&mut self, driver_ref: &str, terms: AskTerms) -> String {
+        if let Some(older) = self.current.remove(driver_ref) {
+            self.open.remove(&older);
+            self.closed.insert(older);
+        }
+        let mut ours = driver_ref.to_string();
+        let mut generation = 1u64;
+        while self.closed.contains(&ours) || self.open.contains_key(&ours) {
+            generation += 1;
+            ours = format!("{driver_ref}~{generation}");
+        }
+        self.open
+            .insert(ours.clone(), (driver_ref.to_string(), terms));
+        self.current.insert(driver_ref.to_string(), ours.clone());
+        ours
+    }
+
+    /// The driver settled its newest ask under this reference without the
+    /// console's answer: the reference the console knows it by.
+    fn closed(&mut self, driver_ref: &str) -> String {
+        match self.current.remove(driver_ref) {
+            Some(ours) => {
+                self.open.remove(&ours);
+                self.closed.insert(ours.clone());
+                ours
+            }
+            None => driver_ref.to_string(),
+        }
+    }
+
+    /// The console answers the ask it knows by `ours`: the driver's
+    /// reference to write and the ask's terms, or the reason it is refused.
+    fn answered(&mut self, ours: &str) -> Result<(String, AskTerms), DriverError> {
+        if self.closed.contains(ours) {
+            return Err(DriverError::Harness(
+                "this app already closed that request".into(),
+            ));
+        }
+        match self.open.remove(ours) {
+            Some((driver_ref, terms)) => {
+                if self.current.get(&driver_ref).map(String::as_str) == Some(ours) {
+                    self.current.remove(&driver_ref);
+                }
+                Ok((driver_ref, terms))
+            }
+            // An ask this process never reported (one from before a
+            // restart) is answered as its own reference, with no terms.
+            None => Ok((ours.to_string(), AskTerms::default())),
+        }
+    }
+}
+
+type OpenAsks = Arc<StdMutex<Asks>>;
 
 /// The spawn command, as the driver reads it. Public for the tests: the wire
 /// is a contract.
@@ -371,6 +443,48 @@ pub fn spawn_line(opts: &SpawnOptions, traits: &HarnessTraits) -> Value {
         // Tools that run without asking, in the MCP servers' own names.
         "allowed_tools": allowed_tools,
     })
+}
+
+/// The prompt command, as the driver reads it. Public for the tests: the
+/// wire is a contract. A message of words alone is the same line it always
+/// was; `images` is present only when the message carries pictures, each as
+/// its type and its bytes in base64.
+pub fn prompt_line(prompt: &Prompt) -> Value {
+    let mut line = json!({"type": "prompt", "text": prompt.text});
+    if !prompt.images.is_empty() {
+        line["images"] = prompt
+            .images
+            .iter()
+            .map(|image| json!({"mime": image.mime, "data": image.data}))
+            .collect();
+    }
+    line
+}
+
+/// The pictures a driver's event carries under `images`: each a `mime` (or
+/// MCP's `mimeType`) and its bytes in base64 as `data`. An entry missing
+/// either is skipped. The bytes are checked where they are kept, so a
+/// picture whose bytes are not one the console shows is dropped there.
+fn event_images(value: &Value) -> Vec<Image> {
+    value
+        .get("images")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let mime =
+                        optional_text(item, "mime").or_else(|| optional_text(item, "mimeType"))?;
+                    let data = optional_text(item, "data")?;
+                    Some(Image {
+                        mime,
+                        data,
+                        path: None,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The id of OpenRemote's own per-chat MCP server.
@@ -424,6 +538,8 @@ pub struct PluginDriver {
     /// The manifest's prompt rules, read by the supervisor's prompt gate.
     one_prompt_at_a_time: bool,
     steers_mid_turn: bool,
+    /// The manifest's `attachments`: the driver reads a prompt's pictures.
+    attachments: bool,
     /// The driver's open asks, filled by the pump as each one arrives.
     asks: OpenAsks,
 }
@@ -476,14 +592,21 @@ impl PluginDriver {
             mcp: spec.traits.takes_openremote_tools(),
             one_prompt_at_a_time: spec.traits.one_prompt_at_a_time,
             steers_mid_turn: spec.traits.steers_mid_turn,
+            attachments: spec.traits.attachments,
             asks,
         };
         driver.write(&spawn_line(&opts, &spec.traits)).await?;
         Ok((driver, rx))
     }
 
-    pub async fn send_prompt(&mut self, text: &str) -> Result<(), DriverError> {
-        self.write(&json!({"type": "prompt", "text": text})).await
+    /// One message. Its pictures ride only to a driver whose manifest says
+    /// `attachments`; any other refuses a message that carries some, in the
+    /// same words a built-in driver uses, before anything is written.
+    pub async fn send_prompt(&mut self, prompt: &Prompt) -> Result<(), DriverError> {
+        if !self.attachments {
+            prompt.text_only("This app")?;
+        }
+        self.write(&prompt_line(prompt)).await
     }
 
     pub async fn interrupt(&mut self) -> Result<(), DriverError> {
@@ -524,18 +647,22 @@ impl PluginDriver {
         _request: &Value,
         tool_name: Option<&str>,
     ) -> Result<AnswerOutcome, DriverError> {
-        self.write(&json!({
-            "type": "answer",
-            "harness_ref": harness_ref,
-            "choice": choice,
-        }))
-        .await?;
-        let terms = self
+        // The pump may have read the driver's close, or a newer ask under
+        // the same reference, while the console's answer was on its way: the
+        // driver no longer waits for it, so it is refused before anything is
+        // written. An answer that gets here first keeps its terms; a close
+        // that follows it changes nothing.
+        let (driver_ref, terms) = self
             .asks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(harness_ref)
-            .unwrap_or_default();
+            .answered(harness_ref)?;
+        self.write(&json!({
+            "type": "answer",
+            "harness_ref": driver_ref,
+            "choice": choice,
+        }))
+        .await?;
         Ok(terms.outcome(choice, tool_name))
     }
 
@@ -589,15 +716,26 @@ async fn pump_stdout(
                     continue;
                 }
                 let event = match parse_line(line) {
-                    Ok((event, terms)) => {
+                    Ok((mut event, terms)) => {
                         // Kept before the ask is sent on, so an answer can
-                        // never be written before its terms are known.
+                        // never be written before its terms are known. The
+                        // event carries the console's own reference.
                         if let (DriverEvent::ApprovalRequested { approval }, Some(terms)) =
-                            (&event, terms)
+                            (&mut event, terms)
                         {
-                            asks.lock()
+                            approval.harness_ref = asks
+                                .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .insert(approval.harness_ref.clone(), terms);
+                                .opened(&approval.harness_ref, terms);
+                        }
+                        // An ask the driver closed by itself is never
+                        // answered: its terms go, and a late answer is
+                        // refused before it is written.
+                        if let DriverEvent::DecisionClosed { harness_ref } = &mut event {
+                            *harness_ref = asks
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .closed(harness_ref);
                         }
                         event
                     }
@@ -692,6 +830,10 @@ fn event_from(value: &Value) -> Result<DriverEvent, String> {
         "text_delta" => DriverEvent::TextDelta { text: text("text") },
         "reasoning" => DriverEvent::ReasoningText { text: text("text") },
         "reasoning_delta" => DriverEvent::ReasoningDelta { text: text("text") },
+        // The turn's thinking-token count, as the harness reported it.
+        "thinking_tokens" => DriverEvent::ThinkingTokens {
+            tokens: value.get("tokens").and_then(Value::as_u64).unwrap_or(0),
+        },
         "tool_started" => DriverEvent::ToolStarted {
             tool_use_id: text("tool_use_id"),
             name: text("name"),
@@ -712,8 +854,9 @@ fn event_from(value: &Value) -> Result<DriverEvent, String> {
                 .get("is_error")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-            // The plugin contract's tool result carries words alone.
-            images: Vec::new(),
+            // A tool's pictures (a screenshot, a rendered chart), checked
+            // and kept by the supervisor like any other driver's.
+            images: event_images(value),
             parent_call_id: value
                 .get("parent_call_id")
                 .or_else(|| value.get("parent_tool_use_id"))
@@ -752,6 +895,12 @@ fn event_from(value: &Value) -> Result<DriverEvent, String> {
                     interrupts_turn: words(value, "interrupts_turn"),
                 },
             },
+        },
+        // The harness settled an ask without the console's answer (it timed
+        // out, or the user answered in the harness's own window): the card
+        // is retired and a waiting turn goes back to working.
+        "decision_closed" => DriverEvent::DecisionClosed {
+            harness_ref: text("harness_ref"),
         },
         "turn_completed" => DriverEvent::TurnCompleted {
             subtype: {
@@ -847,6 +996,148 @@ mod tests {
             parse_event(r#"{"type":"settings_refused","message":"no"}"#),
             Ok(DriverEvent::SettingsRefused { message }) if message == "no"
         ));
+    }
+
+    #[test]
+    fn thinking_tokens_and_a_closed_ask_map_to_the_drivers_own_events() {
+        assert!(matches!(
+            parse_event(r#"{"type":"thinking_tokens","tokens":42}"#),
+            Ok(DriverEvent::ThinkingTokens { tokens: 42 })
+        ));
+        assert!(matches!(
+            parse_event(r#"{"type":"decision_closed","harness_ref":"ask-1"}"#),
+            Ok(DriverEvent::DecisionClosed { harness_ref }) if harness_ref == "ask-1"
+        ));
+        // A closed ask carries no terms: only an ask that opens one does.
+        let (_, terms) =
+            parse_line(r#"{"type":"decision_closed","harness_ref":"ask-1"}"#).expect("closed");
+        assert_eq!(terms, None);
+    }
+
+    #[test]
+    fn a_closed_or_replaced_ask_takes_no_answer_and_a_reused_reference_is_its_own_ask() {
+        let deny = AskTerms {
+            interrupts_turn: vec!["deny".into()],
+            session_grant: Vec::new(),
+        };
+        let always = AskTerms {
+            interrupts_turn: Vec::new(),
+            session_grant: vec!["always".into()],
+        };
+        let refused = |result: Result<(String, AskTerms), DriverError>| matches!(result, Err(DriverError::Harness(message)) if message.contains("closed"));
+
+        // An answer that arrives first is written under the driver's own
+        // reference, with its terms.
+        let mut asks = Asks::default();
+        assert_eq!(asks.opened("ask-1", deny.clone()), "ask-1");
+        assert_eq!(
+            asks.answered("ask-1").expect("answered"),
+            ("ask-1".to_string(), deny.clone())
+        );
+
+        // A close the pump read first refuses the answer.
+        let mut asks = Asks::default();
+        assert_eq!(asks.opened("ask-1", deny.clone()), "ask-1");
+        assert_eq!(asks.closed("ask-1"), "ask-1");
+        assert!(refused(asks.answered("ask-1")), "a late answer is refused");
+
+        // The driver reuses its reference at once: the new ask is its own
+        // card, and the old card's answer never reaches it.
+        assert_eq!(asks.opened("ask-1", always.clone()), "ask-1~2");
+        assert!(
+            refused(asks.answered("ask-1")),
+            "the closed card's answer is still refused"
+        );
+        assert_eq!(
+            asks.answered("ask-1~2").expect("the new ask"),
+            ("ask-1".to_string(), always.clone()),
+            "written under the driver's reference with the new ask's terms"
+        );
+
+        // A reference reused with no close replaces the older ask.
+        let mut asks = Asks::default();
+        assert_eq!(asks.opened("ask-1", deny.clone()), "ask-1");
+        assert_eq!(asks.opened("ask-1", always.clone()), "ask-1~2");
+        assert!(
+            refused(asks.answered("ask-1")),
+            "the replaced card is refused"
+        );
+        // A close names the newest ask under the reference.
+        assert_eq!(asks.closed("ask-1"), "ask-1~2");
+        assert!(refused(asks.answered("ask-1~2")));
+        // A close for a reference never reported passes through unchanged.
+        assert_eq!(asks.closed("unknown"), "unknown");
+    }
+
+    #[test]
+    fn a_tool_result_carries_its_pictures_in_either_spelling() {
+        let DriverEvent::ToolResult { images, text, .. } = parse_event(
+            r#"{"type":"tool_result","tool_use_id":"t1","name":"screenshot","text":"taken","images":[
+                {"mime":"image/png","data":"iVBORw0KGgo="},
+                {"mimeType":"image/jpeg","data":"/9j/4AA="},
+                {"mime":"image/png"},
+                {"data":"AAAA"},
+                "not a picture"
+            ]}"#,
+        )
+        .expect("tool result") else {
+            panic!("wrong event");
+        };
+        assert_eq!(text, "taken");
+        assert_eq!(
+            images,
+            vec![
+                Image {
+                    mime: "image/png".into(),
+                    data: "iVBORw0KGgo=".into(),
+                    path: None,
+                },
+                Image {
+                    mime: "image/jpeg".into(),
+                    data: "/9j/4AA=".into(),
+                    path: None,
+                },
+            ],
+            "an entry missing its type or its bytes is skipped"
+        );
+        // A result of words alone still carries none.
+        let DriverEvent::ToolResult { images, .. } =
+            parse_event(r#"{"type":"tool_result","tool_use_id":"t2","name":"read","text":"x"}"#)
+                .expect("tool result")
+        else {
+            panic!("wrong event");
+        };
+        assert!(images.is_empty());
+    }
+
+    #[test]
+    fn a_prompt_line_carries_pictures_only_when_the_message_has_some() {
+        let words = Prompt {
+            text: "hello".into(),
+            images: Vec::new(),
+        };
+        assert_eq!(
+            prompt_line(&words),
+            json!({"type": "prompt", "text": "hello"}),
+            "a message of words alone is the line drivers already read"
+        );
+        let pictured = Prompt {
+            text: "what is this?".into(),
+            images: vec![Image {
+                mime: "image/png".into(),
+                data: "iVBORw0KGgo=".into(),
+                path: Some("/tmp/a.png".into()),
+            }],
+        };
+        assert_eq!(
+            prompt_line(&pictured),
+            json!({
+                "type": "prompt",
+                "text": "what is this?",
+                "images": [{"mime": "image/png", "data": "iVBORw0KGgo="}],
+            }),
+            "a picture rides as its type and bytes, never as a path on this machine"
+        );
     }
 
     #[test]
