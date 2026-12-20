@@ -95,6 +95,16 @@ app_pid() {
 # which is the point: it got them.
 callback="space.moreweb.openremote:/cloud/callback?code=ios-sim-check&state=ios-sim-check"
 
+open_callback() {
+  xcrun simctl openurl "$udid" "$callback"
+  # SpringBoard can ask before delivering a custom scheme on a fresh install.
+  # The log assertion still has to see the callback even if no prompt appears.
+  if [ -n "${RMA_SIM_AXE:-}" ]; then
+    "$RMA_SIM_AXE" tap --label Open --element-type Button --wait-timeout 15 \
+      --udid "$udid" > "$out/$1-open-prompt.txt" 2>&1 || true
+  fi
+}
+
 say "install and launch"
 xcrun simctl install "$udid" "$app"
 started="$(date '+%Y-%m-%d %H:%M:%S')"
@@ -118,13 +128,13 @@ done
 note "the in-app daemon listens on loopback"
 # Time for the console to draw.
 sleep 20
-xcrun simctl io "$udid" screenshot "$out/iphone.png" > /dev/null
+xcrun simctl io "$udid" screenshot --display=primary "$out/iphone.png" > /dev/null
 
 say "the sign-in comes back to the running app"
-xcrun simctl openurl "$udid" "$callback"
+open_callback warm
 warm=0
 for _ in $(seq 1 30); do
-  if log_since "$started" | grep -q 'the sign-in came back to the app'; then
+  if log_since "$started" | grep -F 'the sign-in came back to the app' > /dev/null; then
     warm=1
     break
   fi
@@ -138,17 +148,17 @@ say "the sign-in starts the app when it is not running"
 xcrun simctl terminate "$udid" "$IDENTIFIER" 2> /dev/null || true
 sleep 3
 cold_started="$(date '+%Y-%m-%d %H:%M:%S')"
-xcrun simctl openurl "$udid" "$callback"
+open_callback cold
 cold=0
 for _ in $(seq 1 45); do
-  if log_since "$cold_started" | grep -q 'the sign-in came back to the app'; then
+  if log_since "$cold_started" | grep -F 'the sign-in came back to the app' > /dev/null; then
     cold=1
     break
   fi
   sleep 1
 done
 sleep 5
-xcrun simctl io "$udid" screenshot "$out/iphone-after-sign-in-return.png" > /dev/null
+xcrun simctl io "$udid" screenshot --display=primary "$out/iphone-after-sign-in-return.png" > /dev/null
 pid="$(app_pid)"
 alive=0
 [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null && alive=1
@@ -160,9 +170,7 @@ xcrun simctl shutdown "$udid" 2> /dev/null || true
 
 note "screenshots: $out/iphone.png, $out/iphone-after-sign-in-return.png; log: $out/log.txt"
 grep -h 'openremote:' "$out/log.txt" | sed 's/^.*openremote:/    openremote:/' | head -n 20 || true
-# The usual sign-in comes back to the authentication session. This cold
-# deep link exercises the external browser fallback. Reported, not fatal.
-[ "$cold" = 1 ] || warn "the sign-in address started the app but did not reach the sign-in (a cold start; see $out/log.txt)"
+[ "$cold" = 1 ] || die "the sign-in address started the app but did not reach the sign-in (a cold start; see $out/log.txt)"
 [ "$alive" = 1 ] || die "the app was not running after the sign-in address started it (a crash? see $out/log.txt)"
 grep -q 'the web view follows the safe area and the keyboard' "$out/log.txt" \
   || die "the web view was not fitted to the safe area (see $out/log.txt)"

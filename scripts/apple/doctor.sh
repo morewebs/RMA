@@ -76,6 +76,18 @@ fi
 say "Rust"
 if command -v rustup > /dev/null; then
   ok "$(rustc --version 2>/dev/null)"
+  # swift-rs needs llvm-objcopy to export Swift callbacks in iOS release builds.
+  xcode_major="$(xcodebuild -version 2>/dev/null | awk '/^Xcode / {print int($2)}')"
+  if [ "${xcode_major:-0}" -ge 27 ]; then
+    host="$(rustc -vV | sed -n 's/^host: //p')"
+    if [ -x "$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-objcopy" ]; then
+      ok "llvm-tools"
+    elif [ "$fix" = 1 ] && rustup component add llvm-tools; then
+      ok "llvm-tools (installed)"
+    else
+      bad "llvm-tools is missing (rustup component add llvm-tools)"
+    fi
+  fi
   installed="$(rustup target list --installed)"
   for t in aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-darwin x86_64-apple-darwin; do
     if grep -qx "$t" <<< "$installed"; then

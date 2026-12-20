@@ -5,7 +5,8 @@
   into the Xcode project.
 
   Tracking: none. Data the app sends to moreweb: the account's email address
-  and user id, to sign in and list the account's own devices. Chats travel
+  and user ID, and the device ID registered to that account, to sign in
+  and list the account's own devices. Chats travel
   end-to-end encrypted between the user's devices, so the relay cannot read
   them and they are not listed as collected.
 
@@ -38,6 +39,18 @@
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeUserID</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeDeviceID</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
 			<true/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>
