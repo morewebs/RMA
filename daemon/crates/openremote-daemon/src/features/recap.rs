@@ -1,5 +1,6 @@
 //! Local Week in Review storage and console routes. Never mounted on the peer allowlist.
 
+use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -120,31 +121,32 @@ impl LocalRecap {
     }
 }
 
-fn project_folder(path: &Path) -> &Path {
+fn project_folder(path: &Path) -> Cow<'_, Path> {
     // A linked Git worktree points into <root>/.git/worktrees/<name>.
     // Read at most a small pointer, never run Git or retain the path.
     let Ok(file) = File::open(path.join(".git")) else {
-        return path;
+        return Cow::Borrowed(path);
     };
     let mut pointer = String::new();
     if file.take(4096).read_to_string(&mut pointer).is_err() {
-        return path;
+        return Cow::Borrowed(path);
     }
     let Some(target) = pointer.trim().strip_prefix("gitdir: ") else {
-        return path;
+        return Cow::Borrowed(path);
     };
     let target = Path::new(target);
     if !target.is_absolute() {
-        return path;
+        return Cow::Borrowed(path);
     }
     let Some(worktrees) = target.parent().filter(|p| p.ends_with("worktrees")) else {
-        return path;
+        return Cow::Borrowed(path);
     };
     worktrees
         .parent()
         .filter(|p| p.ends_with(".git"))
         .and_then(Path::parent)
-        .unwrap_or(path)
+        .map(|root| Cow::Owned(root.to_path_buf()))
+        .unwrap_or(Cow::Borrowed(path))
 }
 
 pub(crate) fn record(supervisor: &Supervisor, id: &SessionId, events: &[Event]) {
@@ -160,7 +162,7 @@ pub(crate) fn record(supervisor: &Supervisor, id: &SessionId, events: &[Event]) 
                 .workspace
                 .as_deref()
                 .map(project_folder)
-                .unwrap_or_else(|| Path::new(""));
+                .unwrap_or_default();
             Origin::new(&session.harness, &project.to_string_lossy())
         })
     } else {
@@ -182,12 +184,12 @@ pub(crate) fn record(supervisor: &Supervisor, id: &SessionId, events: &[Event]) 
     }
     local.dirty |= changed;
     if let Err(error) = local.save() {
-        tracing::warn!(%error, "could not save local recap counts");
+        eprintln!("openremote-daemon: could not save local recap counts: {error}");
     }
 }
 
 fn io_error(error: io::Error) -> StatusCode {
-    tracing::warn!(%error, "could not access local recap counts");
+    eprintln!("openremote-daemon: could not access local recap counts: {error}");
     StatusCode::INTERNAL_SERVER_ERROR
 }
 

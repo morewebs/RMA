@@ -557,7 +557,7 @@ async fn drop_worktree(data_dir: &Path, created: Option<&WorktreeCreated>) {
     };
     let made = wt
         .made_branch
-        .then(|| (wt.branch.as_str(), wt.base_sha.as_str()));
+        .then_some((wt.branch.as_str(), wt.base_sha.as_str()));
     if let Err(why) = take_back_worktree(data_dir, &wt.repo, &wt.path, made).await {
         eprintln!(
             "openremote-daemon: a worker's start failed, and its worktree {} could not all be taken back: {why}",
