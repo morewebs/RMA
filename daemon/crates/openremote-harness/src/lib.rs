@@ -207,6 +207,9 @@ pub struct SpawnOptions {
     /// The executor's private Codex home for an explicitly selected account.
     /// None keeps the user's existing Codex configuration.
     pub codex_home: Option<PathBuf>,
+    /// Sign in with ChatGPT access token for a direct Codex Responses
+    /// provider. Requires a separate private Codex home for thread state.
+    pub codex_plan_token: Option<openremote_core::EndpointSecret>,
     /// Additional environment variables injected into the harness process
     /// (e.g. `RMA_CHAT_ID`, `RMA_DATA_DIR`, `RMA_TEAM_DEPTH`), applied before
     /// driver-owned overrides and never carrying bearer tokens.

@@ -47,12 +47,27 @@ pub fn login_fixture(argv: &[String]) {
         println!("Not logged in");
         return;
     }
-    assert!(argv.iter().any(|arg| arg == "--device-auth"));
-    let auth = managed_home().join("auth.json");
-    println!(" https://auth.openai.com/codex/device");
-    println!("2. Enter this one-time code");
-    println!(" FIXT-URE8");
-    std::io::stdout().flush().unwrap();
+    let home = if argv
+        .iter()
+        .any(|arg| arg == "forced_login_method=\"chatgpt\"")
+    {
+        managed_home()
+    } else {
+        std::path::PathBuf::from(std::env::var_os("CODEX_HOME").expect("fixture Codex home"))
+    };
+    let auth = home.join("auth.json");
+    if argv.iter().any(|arg| arg == "--device-auth") {
+        println!(" https://auth.openai.com/codex/device");
+        println!("2. Enter this one-time code");
+        println!(" FIXT-URE8");
+        std::io::stdout().flush().unwrap();
+    } else {
+        eprintln!("Starting local login server on http://localhost:1455.");
+        eprintln!(
+            "https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=fixture"
+        );
+        eprintln!("diagnostic-that-must-not-be-relayed");
+    }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while std::time::Instant::now() < deadline {
         if auth.is_file() {

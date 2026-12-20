@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowsClockwise, CaretLeft, Desktop, DotsThree, PencilSimple, Plus, SignIn, SignOut, User, X } from '@phosphor-icons/react'
+import { ArrowSquareOut, ArrowsClockwise, CaretLeft, Desktop, DotsThree, PencilSimple, Plus, SignIn, SignOut, User, X } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
 import { ManagerUsage, UsagePlan } from './UsageDetails.jsx'
 import { accountUsage } from './app-usage.js'
@@ -8,6 +8,8 @@ import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import { useBack } from './use-back.js'
+import { CHATGPT_PLAN, CHATGPT_USAGE_URL, createNamedAppAccount } from './app-accounts.js'
+import { hasTauri, openExternal } from './platform.js'
 
 export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision, usage, helpFirst = false }) {
   const { accounts, error: loadError, loading, refresh } = useAppAccounts(apiFor, deviceId, row.id, {
@@ -16,6 +18,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
   })
   const [menuId, setMenuId] = useState(null)
   const [editor, setEditor] = useState(null)
+  const [accountWarning, setAccountWarning] = useState(null)
   const menuTrigger = useRef(null)
   const closeMenu = useCallback(() => setMenuId(null), [])
   const mounted = useRef(false)
@@ -28,18 +31,19 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
   const save = async (label) => {
     const api = apiFor(deviceId)
     let created
+    let warning
     if (editor.kind === 'add') {
-      const answer = await api.createAppAccount(row.id, label)
-      created = answer?.result ?? answer
-      if (!created?.id) throw new Error('This machine did not return the new account.')
+      created = await createNamedAppAccount(api, row.id, label)
     } else {
       const options = editor.kind === 'rename' ? { label } : { disconnect: true }
-      await api.updateAppAccount(row.id, editor.account.id, options)
+      const answer = await api.updateAppAccount(row.id, editor.account.id, options)
+      warning = (answer?.result ?? answer)?.warning
     }
     if (!mounted.current) return
     setEditor(null)
+    setAccountWarning(typeof warning === 'string' ? warning : null)
     refresh()
-    if (created) onSignIn(created)
+    if (created) onSignIn(created, { newAccount: true })
   }
 
   return (
@@ -67,7 +71,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
           const ready = account.status === 'ready'
           return (
             <AccountRow key={account.id} label={account.label} status={ready ? 'Ready' : 'Needs sign-in'} ready={ready}
-              usage={usage} app={row.id} accountId={account.id}>
+              usage={usage} app={row.id} accountId={account.id} authKind={account.auth_kind}>
               {!ready && <button type="button" className="dv-act" onClick={() => onSignIn(account)}>Reconnect</button>}
               <button
                 type="button"
@@ -112,6 +116,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
       </ul>
       {!helpFirst && <p className="dv-apps-account-help">These {row.name} sign-ins are separate from your RMA login.</p>}
       {loading && <p className="dv-apps-account-status" role="status">Loading accounts…</p>}
+      {accountWarning && <p className="dv-apps-account-help" role="status">{accountWarning}</p>}
       {loadError && (
         <div className="dv-apps-account-error">
           <p className="dv-error" role="alert">{errorCopy(loadError)}</p>
@@ -123,8 +128,9 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
   )
 }
 
-function AccountRow({ label, status, ready, existing, children, usage, app, accountId }) {
-  const showUsage = ready && usage
+function AccountRow({ label, status, ready, existing, children, usage, app, accountId, authKind }) {
+  const isPlan = authKind === CHATGPT_PLAN
+  const showUsage = ready && usage && !isPlan
   return (
     <li className="dv-apps-account-row">
       <span className="dv-apps-account-icon" aria-hidden="true">{existing ? <Desktop size={17} /> : <User size={17} />}</span>
@@ -132,16 +138,28 @@ function AccountRow({ label, status, ready, existing, children, usage, app, acco
         <span className={existing ? undefined : 'pv'}>{label}</span>
         <div className="dv-apps-account-meta">
           <span className={`dv-apps-account-status${ready ? ' ready' : ''}`}>{status}</span>
+          {isPlan && <span className="usage-plan">ChatGPT plan</span>}
           {showUsage && <UsagePlan account={accountUsage(usage.accounts, app, accountId)} />}
         </div>
       </div>
       <div className="dv-apps-account-controls">{children}</div>
       {showUsage && <ManagerUsage usage={usage} app={app} accountId={accountId} />}
+      {isPlan && <div className="manager-usage"><ChatGPTUsageLink /></div>}
     </li>
   )
 }
 
-function AccountEditor({ editor, appName, onSave, onClose }) {
+export function ChatGPTUsageLink({ className }) {
+  return <a className={className} href={CHATGPT_USAGE_URL} onClick={(event) => {
+    if (!hasTauri) return
+    event.preventDefault()
+    void openExternal(CHATGPT_USAGE_URL).catch(() => {})
+  }} target="_blank" rel="noreferrer">
+    Manage usage <ArrowSquareOut size={13} aria-hidden="true" />
+  </a>
+}
+
+export function AccountEditor({ editor, appName, plan, onSave, onClose }) {
   const { kind, account } = editor
   const disconnecting = kind === 'disconnect'
   const screen = usePhoneLayout() && !disconnecting
@@ -154,7 +172,7 @@ function AccountEditor({ editor, appName, onSave, onClose }) {
   useBack(true, close)
   useDialog(panelRef, close)
   useEffect(() => initialFocus.current?.focus(), [])
-  const title = kind === 'add' ? `Add ${appName} account` : kind === 'rename' ? 'Rename account' : 'Disconnect account'
+  const title = plan ? 'Add a ChatGPT plan account' : kind === 'add' ? `Add ${appName} account` : kind === 'rename' ? 'Rename account' : 'Disconnect account'
   const action = kind === 'add' ? 'Continue to sign-in' : kind === 'rename' ? 'Save name' : 'Disconnect'
 
   const submit = async (event) => {
@@ -180,6 +198,7 @@ function AccountEditor({ editor, appName, onSave, onClose }) {
           <h2 className="dv-modal-title">{title}</h2>
           {!screen && <button type="button" className="dv-modal-close" aria-label="Close" onClick={close} disabled={busy}><X size={14} /></button>}
         </div>
+        {plan && <p className="dv-modal-hint">Name this Codex account so you can recognize it in RMA. Your existing sign-in stays separate.</p>}
         {disconnecting ? (
           <p className="dv-modal-hint">
             Disconnect <b className="pv">{account.label}</b> from this machine? Its chats will need this account reconnected before they can resume.

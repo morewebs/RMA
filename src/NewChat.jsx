@@ -11,6 +11,7 @@ import { defaultMachine, machinePickerItems, platformLabel, signedIn } from './c
 import { HarnessMark } from './brand-marks.jsx'
 import SignInModal from './SignInModal.jsx'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
+import { ChatGPTUsageLink } from './AppAccounts.jsx'
 import { EndpointManagerModal } from './EndpointManager.jsx'
 import { useConsole } from './state/console.jsx'
 import { harnessLabel } from './harness-names.js'
@@ -74,7 +75,8 @@ import './newchat.css'
 import './composer.css'
 import { errorCopy } from './error-copy.js'
 import { mobileHomeState } from './mobile-home.js'
-import { accountChoice, accountScope, rememberAppAccount, rememberedAppAccount } from './app-accounts.js'
+import { CHATGPT_PLAN, accountChoice, accountScope, rememberAppAccount, rememberedAppAccount } from './app-accounts.js'
+import { hasTauri, isMobile } from './platform.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import { useBack } from './use-back.js'
 
@@ -246,8 +248,9 @@ export default function NewChat({
   const [showHelp, setShowHelp] = useState(false)
   const [harness, setHarness] = useState(() => setupSeed?.harness ?? openingPreset?.harness ?? loadDefaults().harness)
   const [model, setModel] = useState(null)
-  const [models, setModels] = useState([])
-  const [modelsPending, setModelsPending] = useState(true)
+  const [nativeModels, setModels] = useState([])
+  const [nativeModelsPending, setModelsPending] = useState(true)
+  const [planCatalog, setPlanCatalog] = useState(null)
   // The model menu's own capture: a refresh in flight, and the daemon's
   // sentence when it refused or failed, both read by the footer.
   const [catalogRefreshing, setCatalogRefreshing] = useState(false)
@@ -498,8 +501,9 @@ export default function NewChat({
   const preferredAccount = accountSelection?.key === accountKey
     ? accountSelection.id
     : rememberedAppAccount(accountKey)
+  const planHere = hasTauri && !isMobile && !web && (target == null || target === thisDevice)
   const chosenAccount = accountChoice(
-    accountState.accounts,
+    planHere ? accountState.accounts : accountState.accounts.filter((account) => account.auth_kind !== CHATGPT_PLAN),
     providerAccounts ? preferredAccount : null,
     currentHarness?.signed_in !== false || existingUsesApiKey,
   )
@@ -507,6 +511,13 @@ export default function NewChat({
     ? accountState.accounts.find((account) => account.id === preferredAccount)
     : null
   const managedAccountId = providerAccounts ? chosenAccount.accountId : null
+  const planSelected = Boolean(managedAccountId && chosenAccount.selected?.auth_kind === CHATGPT_PLAN)
+  const planCatalogKey = planSelected ? JSON.stringify([accountKey, managedAccountId]) : null
+  const currentPlanCatalog = planSelected && planCatalog?.key === planCatalogKey ? planCatalog : null
+  const waitingForAccount = providerAccounts && accountState.loading
+  const models = planSelected ? currentPlanCatalog?.models ?? [] : waitingForAccount ? [] : nativeModels
+  const modelsPending = planSelected ? !currentPlanCatalog : waitingForAccount || nativeModelsPending
+  const planModelsBlocked = planSelected && !models.length
   useEffect(() => {
     if (focused) onUsageAccount?.({ harness: currentHarness?.id, appAccountId: managedAccountId, executor: target })
   }, [focused, onUsageAccount, currentHarness?.id, managedAccountId, target])
@@ -609,12 +620,16 @@ export default function NewChat({
       setModelsPending(false)
       return
     }
+    if (waitingForAccount) return
+    if (planSelected) setPlanCatalog(null)
     setModelsPending(true)
     // A read that fails is asked again (catalog-read.js) until it answers or
     // the setup changes: one failed probe used to hide the picker for as long
     // as this screen stayed open.
     const stopModels = readCatalog(
-      () => modelsFor(currentHarness.id, target),
+      () => planSelected
+        ? apiFor(target).appAccountModels(currentHarness.id, managedAccountId)
+        : modelsFor(currentHarness.id, target),
       {
         onList: (list) => onModelList(list),
         onFail: () => {
@@ -622,7 +637,8 @@ export default function NewChat({
           // harness has no models": the slot stays empty and the line says
           // the list did not load yet.
           if (cancelled) return
-          setModels([])
+          if (planSelected) setPlanCatalog({ key: planCatalogKey, models: [] })
+          else setModels([])
           setModelsPending(false)
           setCarryNote(MODELS_DID_NOT_LOAD)
         },
@@ -631,7 +647,8 @@ export default function NewChat({
     function onModelList(list) {
       if (!cancelled) {
         setCarryNote((note) => (note === MODELS_DID_NOT_LOAD ? null : note))
-        setModels(list ?? [])
+        if (planSelected) setPlanCatalog({ key: planCatalogKey, models: list ?? [] })
+        else setModels(list ?? [])
         setModelsPending(false)
         // The catalog is the real answer about the model: one the setup
         // change had to drop comes back if this harness carries the same row.
@@ -724,13 +741,13 @@ export default function NewChat({
       stopModels()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentHarness?.id, connection.state, target, setupSeed?.nonce])
+  }, [currentHarness?.id, connection.state, target, setupSeed?.nonce, waitingForAccount, planCatalogKey])
 
   const chosenProject = targetProjects.find((p) => p.id === projectId && !folderless(p)) ?? null
   // The chat's workspace is the project's folder; no project, no
   // workspace - the chat runs in the home folder on its machine.
   const workspace = chosenProject?.folders[0] ?? null
-  const unresolvedProject = Boolean(projectId) && !workspace
+  const unresolvedProject = !planSelected && Boolean(projectId) && !workspace
   // Whether the chosen folder is in a git repository, read from git's own
   // files on the machine the chat runs on.
   useEffect(() => {
@@ -747,7 +764,7 @@ export default function NewChat({
       .catch(() => { if (!cancelled) setInGit(false) })
     return () => { cancelled = true }
   }, [apiFor, target, workspace, connection.state, missingMachine, targetOffline])
-  const startInWorktree = worktree && inGit && Boolean(workspace) && !botTarget
+  const startInWorktree = !planSelected && worktree && inGit && Boolean(workspace) && !botTarget
   const projectUnavailable = Boolean(projectRead?.rows || projectsFailed)
   const projectLabel = unresolvedProject
     ? projectUnavailable ? 'Project unavailable' : 'Loading project…'
@@ -774,7 +791,7 @@ export default function NewChat({
   const bound = outgoing(text, attached, { images: takesImages, app: harnessLabel(currentHarness) ?? 'This App', remote: Boolean(target) && target !== thisDevice }).error
   const canSend =
     (text.trim().length > 0 || attached.length > 0) && !busy && currentHarness && connection.state === 'connected'
-    && !needsSignIn && !accountsBlocked && !targetOffline && !missingMachine && !unresolvedProject && !bound
+    && !needsSignIn && !accountsBlocked && !planModelsBlocked && !targetOffline && !missingMachine && !unresolvedProject && !bound
   // A disabled send says why, the way the rule composer's does; the enabled one
   // names the key.
   const sendWhy = !currentHarness
@@ -783,6 +800,8 @@ export default function NewChat({
       ? 'Not connected.'
       : accountsBlocked
         ? 'Check the App account first.'
+      : planModelsBlocked
+        ? modelsPending ? 'Wait for models available to this ChatGPT plan.' : 'No models are available with this ChatGPT plan.'
         : needsSignIn
         ? `Sign in to ${harnessLabel(currentHarness)} first.`
         : targetOffline
@@ -801,7 +820,7 @@ export default function NewChat({
   // claude's priority chain), then its catalog's default marker (codex's
   // isDefault, claude's `default` alias - the row its own picker marks
   // recommended). Neither, and the slot stays reserved.
-  const configDefault = currentHarness?.default_model ?? null
+  const configDefault = planSelected ? null : currentHarness?.default_model ?? null
   const catalogDefault = models.find((m) => m.is_default)?.model ?? null
   const resolvedDefault = configDefault ?? catalogDefault
   // The pre-send fact's label, in the harness's own words: the config's
@@ -829,7 +848,7 @@ export default function NewChat({
   // harness's own default row is marked. Unset sends nothing - the
   // harness's default holds. A saved default that the harness no longer
   // offers is dropped, like the effort slot's.
-  const permissionWords = currentHarness?.permission_modes ?? []
+  const permissionWords = planSelected ? [] : currentHarness?.permission_modes ?? []
   const permissionTitle = permissionWords.some((word) => word?.native) ? 'Mode' : 'Permission'
   const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, currentHarness?.default_permission)
@@ -1008,7 +1027,7 @@ export default function NewChat({
   // today, grouped under its name. A composite id carries the endpoint
   // back out (model ids never hold a newline - the daemon rejects
   // control characters).
-  const customItems = endpointModels.map((m) => ({
+  const customItems = (planSelected ? [] : endpointModels).map((m) => ({
     id: `${m.endpoint_id}\n${m.model}`,
     name: prettyModelName(m.display_name ?? m.model),
     group: m.endpoint_name,
@@ -1033,7 +1052,7 @@ export default function NewChat({
   const hasModel = modelItems.length > 0 || Boolean(resolvedDefault)
   // A captured catalog carries the moment it was captured (a harness that
   // ships its list with RMA has no capture and so no age to show).
-  const catalogCapturedAt = currentHarness?.models_captured_at ?? null
+  const catalogCapturedAt = planSelected ? null : currentHarness?.models_captured_at ?? null
   // Capture this harness's catalog again from the model menu's footer. Only
   // this machine can: the daemon runs the harness's own CLI. The list is
   // replaced in place; a refusal (a chat is running) or a failed capture is
@@ -1336,7 +1355,7 @@ export default function NewChat({
         if (target.view) requestApp('view', { id: target.view })
         else openPopup('settings', { section: target.settings })
       }
-      const fastPicked = 'fast' in picked ? (picked.fast ? picked.fast.toLowerCase() === 'on' : !fast) : fast
+      const fastPicked = !planSelected && ('fast' in picked ? (picked.fast ? picked.fast.toLowerCase() === 'on' : !fast) : fast)
       // The first message's pictures and picked elements, refused here when
       // the app can't take them - before a chat is made.
       const sent = attached
@@ -1357,11 +1376,11 @@ export default function NewChat({
       // Optional Home @Bot routing: when sending without an explicit Bot target
       // on a prompt mentioning `@handle` or untargeted Bot intent, resolve
       // gracefully via POST /sessions/route while preserving the App-direct flow.
-      let resolvedBotId = !paired ? botTarget?.id ?? null : null
-      let resolvedParticipants = !paired && Array.isArray(botTarget?.participantBotIds) && botTarget.participantBotIds.length
+      let resolvedBotId = !paired && !planSelected ? botTarget?.id ?? null : null
+      let resolvedParticipants = !paired && !planSelected && Array.isArray(botTarget?.participantBotIds) && botTarget.participantBotIds.length
         ? botTarget.participantBotIds
         : null
-      if (!paired && !resolvedBotId && payload.text) {
+      if (!paired && !planSelected && !resolvedBotId && payload.text) {
         const hasBotMention = /(?:^|\s)@[a-z0-9][a-z0-9_-]{0,47}\b/i.test(payload.text)
         const hasBotIntent = /\b(?:ask|tell|have)\s+(?:my\s+)?bot\b/i.test(payload.text)
         if (hasBotMention || hasBotIntent) {
@@ -1386,19 +1405,26 @@ export default function NewChat({
           }
         }
       }
+      const requestedModel = picked.model ?? (managedAccountId ? model : startModel)
+      if (planSelected && picked.model && !models.some((row) => row.model === picked.model)) {
+        throw new Error('That model isn’t available with this ChatGPT plan.')
+      }
+      const selectedModel = planSelected
+        ? selectCatalogModel(models, requestedModel, { fallbackToFirst: true })
+        : requestedModel
       const created = await createChat(
         payload.text,
-        workspace,
+        planSelected ? null : workspace,
         currentHarness.id,
-        picked.model ?? (managedAccountId ? model : startModel) ?? undefined,
+        selectedModel ?? undefined,
         fastPicked || undefined,
         picked.effort ?? chosenEffort ?? undefined,
-        picked.permissions ?? chosenPermission ?? undefined,
+        planSelected ? undefined : picked.permissions ?? chosenPermission ?? undefined,
         {
-          deviceId: target,
-          synced: cloudMode || 'sync' in picked || 'cloud' in picked,
+          deviceId: planSelected ? null : target,
+          synced: !planSelected && (cloudMode || 'sync' in picked || 'cloud' in picked),
           mentionedChats: mentionedChats(message, chats),
-          endpointId: endpointId ?? undefined,
+          endpointId: planSelected ? undefined : endpointId ?? undefined,
           appAccountId: managedAccountId,
           attachments: payload.attachments,
           botId: resolvedBotId,
@@ -1652,7 +1678,7 @@ export default function NewChat({
         <button
           type="button"
           className="nc-account-trigger"
-          aria-label={`${harnessLabel(currentHarness)} App account: ${chosenAccount.selected?.label ?? 'Choose account'}`}
+          aria-label={`${harnessLabel(currentHarness)} App account: ${chosenAccount.selected?.label ?? 'Choose account'}${planSelected ? ', ChatGPT plan' : ''}`}
           aria-haspopup="listbox"
           aria-expanded={accountPickerOpen}
           onClick={(event) => setPicker(accountPickerOpen ? null : {
@@ -1663,7 +1689,7 @@ export default function NewChat({
         >
           <UserCircle size={18} aria-hidden="true" />
           <span className="nc-account-name">
-            <span>{harnessLabel(currentHarness)} account</span>
+            <span>{planSelected ? 'Using ChatGPT plan' : `${harnessLabel(currentHarness)} account`}</span>
             <strong className={chosenAccount.selected ? 'pv' : undefined}>{chosenAccount.selected?.label ?? 'Choose account'}</strong>
           </span>
           <CaretDown size={13} aria-hidden="true" />
@@ -1673,7 +1699,9 @@ export default function NewChat({
             label="App account"
             portal
             hideSearch={chosenAccount.choices.length < 6}
-            items={chosenAccount.choices.map(({ id, label }) => ({ id, name: label, veiled: true }))}
+            items={chosenAccount.choices.map(({ id, label, auth_kind }) => ({
+              id, name: label, veiled: true, detail: auth_kind === CHATGPT_PLAN ? 'ChatGPT plan' : null,
+            }))}
             selectedId={chosenAccount.selected?.id ?? ''}
             opener={picker.opener}
             onChoose={(id) => {
@@ -1682,7 +1710,10 @@ export default function NewChat({
               setPicker(null)
             }}
             onClose={() => setPicker(null)}
-            footer={<button type="button" onClick={openAccounts}>Manage accounts…</button>}
+            footer={<>
+              {planSelected && <ChatGPTUsageLink />}
+              <button type="button" onClick={openAccounts}>Manage accounts…</button>
+            </>}
           />
         )}
       </div>
@@ -1895,7 +1926,7 @@ export default function NewChat({
                 >
                   <span className="nc-mobile-field-label">Effort</span>
                   <span className="nc-picker-value">
-                    {fast && currentHarness?.fast_supported === true && (
+                    {!planSelected && fast && currentHarness?.fast_supported === true && (
                       <Lightning size={12} weight="fill" className="nc-effort-chip-fast" aria-hidden="true" />
                     )}
                     <EffortLabel text={phone && optionsOpen && !chosenEffort ? 'App default' : effortLabel(chosenEffort)} />
@@ -1910,7 +1941,7 @@ export default function NewChat({
                     leaving={effortLeaving}
                     opener={picker?.opener}
                     fast={fast}
-                    fastSupported={currentHarness?.fast_supported === true}
+                    fastSupported={!planSelected && currentHarness?.fast_supported === true}
                     onEffort={setEffort}
                     onFast={() => setFast((v) => !v)}
                     onPickModel={modelItems.length > 0 ? () => openModelPicker() : null}
@@ -2038,6 +2069,11 @@ export default function NewChat({
         {providerAccounts && accountState.loading && (
           <p className="nc-auth-note" role="status">Checking App accounts…</p>
         )}
+        {planSelected && <div className="nc-auth nc-auth--key nc-auth--plan">
+          <UserCircle size={16} aria-hidden="true" />
+          <p className="nc-auth-note">ChatGPT plan preview: chats stay on this computer. Coding tools and plugins are unavailable.</p>
+          <ChatGPTUsageLink className="nc-auth-btn nc-auth-btn--quiet" />
+        </div>}
         {providerAccounts && accountState.error && (
           <div className="nc-auth">
             <p className="nc-auth-note">Couldn’t load App accounts.</p>
@@ -2190,7 +2226,7 @@ export default function NewChat({
             </button>
           )}
           {savePreset}
-          {inGit && workspace && !botTarget && (
+          {!planSelected && inGit && workspace && !botTarget && (
             <button
               type="button"
               className="nc-meta nc-worktree"
@@ -2286,6 +2322,9 @@ export default function NewChat({
           <SignInModal
             harnessId={signInFor}
             deviceId={target}
+            signInMethods={harnessList?.find((row) => row.id === signInFor)?.sign_in_methods}
+            allowNamedAccounts={harnessList?.some((row) => row.id === signInFor && row.app_accounts_supported)}
+            web={web}
             onDone={() => {
               setSignInFor(null)
               reloadAppSetup()

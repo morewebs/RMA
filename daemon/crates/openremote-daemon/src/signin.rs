@@ -59,16 +59,63 @@ pub fn login_argv(harness_id: &str) -> Option<&'static [&'static str]> {
         .map(|(_, argv)| *argv)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodexSignInMethod {
+    DeviceCode,
+    BrowserOauth,
+    ChatgptPlan,
+}
+
+impl CodexSignInMethod {
+    fn args(self) -> &'static [&'static str] {
+        match self {
+            Self::DeviceCode => &["login", "--device-auth"],
+            Self::BrowserOauth => &["login"],
+            Self::ChatgptPlan => &[],
+        }
+    }
+
+    pub fn failure(self) -> String {
+        match self {
+            Self::DeviceCode => "Codex could not finish device sign-in. Check that device code sign-in is enabled for your ChatGPT account and try again.",
+            Self::BrowserOauth => "Codex could not finish browser sign-in. Use a browser on this machine or try a device code.",
+            Self::ChatgptPlan => "Couldn't finish connecting your ChatGPT plan.",
+        }
+        .into()
+    }
+}
+
 /// How a sign-in run surfaces to the console.
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct SignInView {
     pub running: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<CodexSignInMethod>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
     /// The harness's own words so far, ANSI escapes stripped.
     #[serde(default)]
     pub lines: Vec<String>,
     /// Set when the run settled: `(ok, the CLI's own closing words)`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<SignInDone>,
+}
+
+impl SignInView {
+    pub fn visible_to(&self, allow_browser: bool) -> bool {
+        allow_browser
+            || !matches!(
+                self.method,
+                Some(CodexSignInMethod::BrowserOauth | CodexSignInMethod::ChatgptPlan)
+            )
+    }
+
+    pub fn conflicts_with(&self, method: CodexSignInMethod) -> bool {
+        self.running
+            && (self.method == Some(CodexSignInMethod::BrowserOauth)
+                || method == CodexSignInMethod::BrowserOauth)
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -94,9 +141,24 @@ pub struct SignInRun {
     /// permit is stored, so a stop that lands before the reaper reaches
     /// its wait still takes effect.
     stop: tokio::sync::Notify,
+    device_fallback: tokio::sync::Notify,
 }
 
 impl SignInRun {
+    pub(crate) fn chatgpt_plan(url: String) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            state: std::sync::Mutex::new(SignInView {
+                running: true,
+                method: Some(CodexSignInMethod::ChatgptPlan),
+                lines: vec![url],
+                ..Default::default()
+            }),
+            stdin: tokio::sync::mpsc::channel(1).0,
+            stop: tokio::sync::Notify::new(),
+            device_fallback: tokio::sync::Notify::new(),
+        })
+    }
+
     pub fn view(&self) -> SignInView {
         self.state.lock().expect("signin state lock").clone()
     }
@@ -124,6 +186,10 @@ impl SignInRun {
         self.stop.notified()
     }
 
+    pub fn device_fallback(&self) -> impl std::future::Future<Output = ()> + '_ {
+        self.device_fallback.notified()
+    }
+
     pub fn finish_managed(&self, result: Result<(), String>) {
         let mut state = self.state.lock().expect("signin state lock");
         state.lines.clear();
@@ -139,16 +205,16 @@ impl SignInRun {
 }
 
 #[derive(Default)]
-struct ManagedPrompt {
+struct DevicePrompt {
     saw_url: bool,
     next_is_code: bool,
 }
 
-impl ManagedPrompt {
+impl DevicePrompt {
     fn line(&mut self, line: &str) -> Option<String> {
         const DEVICE_URL: &str = "https://auth.openai.com/codex/device";
         let line = line.trim();
-        if line == DEVICE_URL {
+        if !self.saw_url && line == DEVICE_URL {
             self.saw_url = true;
             return Some(DEVICE_URL.into());
         }
@@ -172,12 +238,71 @@ impl ManagedPrompt {
     }
 }
 
-/// The managed flow uses only Codex's public device verification challenge.
-/// Never retain raw stdout/stderr, which could contain provider diagnostics.
-pub fn spawn_managed_login(
+fn codex_browser_prompt(line: &str) -> Option<String> {
+    let line = line.trim();
+    let url = reqwest::Url::parse(line).ok()?;
+    if url.scheme() != "https"
+        || url.host_str() != Some("auth.openai.com")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.path() != "/oauth/authorize"
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let mut code_flow = false;
+    let mut loopback_callback = false;
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "response_type" => {
+                if code_flow || value != "code" {
+                    return None;
+                }
+                code_flow = true;
+            }
+            "redirect_uri" => {
+                if loopback_callback {
+                    return None;
+                }
+                loopback_callback = reqwest::Url::parse(&value).is_ok_and(|callback| {
+                    callback.scheme() == "http"
+                        && matches!(
+                            callback.host_str(),
+                            Some("127.0.0.1" | "localhost" | "[::1]")
+                        )
+                        && callback.port().is_some()
+                        && callback.path() == "/auth/callback"
+                        && callback.username().is_empty()
+                        && callback.password().is_none()
+                        && callback.query().is_none()
+                        && callback.fragment().is_none()
+                });
+                if !loopback_callback {
+                    return None;
+                }
+            }
+            "code" | "access_token" | "refresh_token" | "id_token" | "code_verifier" => {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    (code_flow && loopback_callback).then(|| url.into())
+}
+
+/// Codex owns the callback, exchange and native credential store. A named
+/// account passes a staging home; the machine sign-in leaves the CLI home
+/// alone. Only the public user prompt is relayed, never raw diagnostics.
+pub fn spawn_codex_login(
     resolution: &Resolution,
-    home: &std::path::Path,
+    home: Option<&Path>,
+    method: CodexSignInMethod,
+    run_id: Option<&str>,
 ) -> Result<(std::sync::Arc<SignInRun>, tokio::process::Child), String> {
+    if method == CodexSignInMethod::ChatgptPlan {
+        return Err("Use a named App account to connect a ChatGPT plan.".into());
+    }
     let mut command = match resolution {
         Resolution::Executable(path) => tokio::process::Command::new(path),
         Resolution::NodeScript { node, script } => {
@@ -188,40 +313,74 @@ pub fn spawn_managed_login(
         Resolution::Unavailable => return Err("Codex is not installed on this machine.".into()),
     };
     command
-        .args(["login", "--device-auth"])
+        .args(method.args())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    openremote_codex::configure_managed_account(&mut command, home);
+    if let Some(home) = home {
+        openremote_codex::configure_managed_account(&mut command, home);
+    }
     #[cfg(windows)]
     command.creation_flags(openremote_harness::creation_flags());
     let mut child = command
         .spawn()
         .map_err(|_| "Codex could not start its sign-in command.".to_string())?;
     let stdout = child.stdout.take().expect("stdout piped");
+    let stderr = child.stderr.take().expect("stderr piped");
     let run = std::sync::Arc::new(SignInRun {
         state: std::sync::Mutex::new(SignInView {
             running: true,
+            method: Some(method),
+            run_id: run_id.map(str::to_string),
             ..Default::default()
         }),
         stdin: tokio::sync::mpsc::channel(1).0,
         stop: tokio::sync::Notify::new(),
+        device_fallback: tokio::sync::Notify::new(),
     });
-    let reader = run.clone();
-    tokio::spawn(async move {
-        use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _};
-        let mut lines = tokio::io::BufReader::new(stdout.take(16 * 1024)).lines();
-        let mut prompt = ManagedPrompt::default();
-        while let Ok(Some(line)) = lines.next_line().await {
-            if let Some(line) = prompt.line(&strip_ansi(&line)) {
-                let mut state = reader.state.lock().expect("signin state lock");
-                if state.running && state.lines.len() < 2 {
-                    state.lines.push(line);
+    // Native CLI builds can print the challenge to stdout and the browser
+    // URL to stderr. Drain both while retaining only method-specific prompts.
+    let pipes: Vec<Box<dyn tokio::io::AsyncRead + Send + Unpin>> =
+        vec![Box::new(stdout), Box::new(stderr)];
+    for pipe in pipes {
+        let reader = run.clone();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _};
+            let mut lines = tokio::io::BufReader::new(pipe.take(16 * 1024)).lines();
+            let mut device = DevicePrompt::default();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let line = strip_ansi(&line);
+                let prompt = match method {
+                    CodexSignInMethod::DeviceCode => {
+                        // Newer CLI versions can fall back to a loopback browser
+                        // login. End that attempt without surfacing its URL.
+                        if line.trim()
+                            == "Device code login is not enabled; falling back to browser login."
+                            || codex_browser_prompt(&line).is_some()
+                        {
+                            reader.device_fallback.notify_one();
+                        }
+                        device.line(&line)
+                    }
+                    CodexSignInMethod::BrowserOauth => codex_browser_prompt(&line),
+                    CodexSignInMethod::ChatgptPlan => None,
+                };
+                if let Some(prompt) = prompt {
+                    let mut state = reader.state.lock().expect("signin state lock");
+                    let limit = if method == CodexSignInMethod::DeviceCode {
+                        2
+                    } else {
+                        1
+                    };
+                    if state.running && state.lines.len() < limit && !state.lines.contains(&prompt)
+                    {
+                        state.lines.push(prompt);
+                    }
                 }
             }
-        }
-    });
+        });
+    }
     Ok((run, child))
 }
 
@@ -280,11 +439,11 @@ fn spawn_piped_command(
     let run = std::sync::Arc::new(SignInRun {
         state: std::sync::Mutex::new(SignInView {
             running: true,
-            lines: Vec::new(),
-            done: None,
+            ..Default::default()
         }),
         stdin: stdin_tx,
         stop: tokio::sync::Notify::new(),
+        device_fallback: tokio::sync::Notify::new(),
     });
 
     // The CLI's own words, line by line, from both pipes. ANSI escapes
@@ -429,10 +588,11 @@ where
         state: std::sync::Mutex::new(SignInView {
             running: true,
             lines: initial_lines,
-            done: None,
+            ..Default::default()
         }),
         stdin: stdin_tx,
         stop: tokio::sync::Notify::new(),
+        device_fallback: tokio::sync::Notify::new(),
     });
 
     let (cb_tx, mut cb_rx) = tokio::sync::mpsc::channel::<Result<PiOAuthCallback, String>>(2);
@@ -917,13 +1077,17 @@ pub fn timeout() -> Duration {
     TIMEOUT
 }
 
+pub fn codex_timeout() -> Duration {
+    Duration::from_secs(15 * 60)
+}
+
 #[cfg(test)]
 mod managed_tests {
     use super::*;
 
     #[test]
-    fn managed_login_relays_only_the_provider_link_and_challenge() {
-        let mut prompt = ManagedPrompt::default();
+    fn signin_device_code_relays_only_the_provider_link_and_challenge() {
+        let mut prompt = DevicePrompt::default();
         assert_eq!(prompt.line("AUTH-TOKN"), None);
         assert_eq!(
             prompt.line("https://auth.openai.com/codex/device.example"),
@@ -939,6 +1103,38 @@ mod managed_tests {
         );
         assert_eq!(prompt.line("   ABCD-5678"), Some("ABCD-5678".into()));
         assert_eq!(prompt.line("SECRET-123"), None);
+    }
+
+    #[test]
+    fn signin_browser_prompt_accepts_only_a_provider_authorize_url_with_loopback_callback() {
+        let url = "https://auth.openai.com/oauth/authorize?response_type=code&client_id=fixture&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=fixture";
+        assert_eq!(codex_browser_prompt(url).as_deref(), Some(url));
+        for invalid in [
+            url.replace("auth.openai.com", "auth.openai.com.example.test"),
+            url.replace("https:", "http:"),
+            url.replace("localhost", "example.test"),
+            url.replace("auth%2Fcallback", "wrong"),
+            url.replace("response_type=code", "response_type=token"),
+            format!("{url}&response_type=code"),
+            format!("{url}&redirect_uri=http%3A%2F%2Fexample.test"),
+            format!("{url}&code_verifier=fixture"),
+            format!("{url}&access_token=fixture"),
+            "http://localhost:1455/auth/callback?code=fixture".into(),
+        ] {
+            assert_eq!(codex_browser_prompt(&invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn signin_browser_views_are_visible_only_locally() {
+        let mut view = SignInView {
+            method: Some(CodexSignInMethod::BrowserOauth),
+            ..Default::default()
+        };
+        assert!(view.visible_to(true));
+        assert!(!view.visible_to(false));
+        view.method = Some(CodexSignInMethod::DeviceCode);
+        assert!(view.visible_to(false));
     }
 }
 

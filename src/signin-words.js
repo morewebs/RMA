@@ -79,3 +79,45 @@ export function readSignInWords(lines) {
   const autoAddress = found?.rank > 0 && /^https:\/\//i.test(address) ? address : null
   return { address, autoAddress, aside: asideAbout(words), words }
 }
+
+const CODEX_DEVICE_URL = 'https://auth.openai.com/codex/device'
+
+// The typed Codex flow supplies only the prompt, not a CLI transcript. Do not
+// use the legacy heuristic for URLs or try to extract a manual callback.
+export function readCodexSignIn(lines, method) {
+  const prompts = Array.isArray(lines) ? lines.filter((line) => typeof line === 'string') : []
+  if (method === 'device_code') {
+    const index = prompts.indexOf(CODEX_DEVICE_URL)
+    const address = index < 0 ? null : CODEX_DEVICE_URL
+    const candidate = prompts[index + 1]
+    const deviceCode = address && /^[A-Z0-9][A-Z0-9-]{5,15}$/.test(candidate) ? candidate : null
+    return { address, autoAddress: address, deviceCode }
+  }
+
+  const plan = method === 'chatgpt_plan'
+  const address = method === 'browser_oauth' || plan
+    ? prompts.find((prompt) => isCodexAuthorizeUrl(prompt, plan)) ?? null : null
+  // Codex itself opens the browser. Offer its authorization page manually if
+  // the system did not open it, but never open a second tab automatically.
+  return { address, autoAddress: null, deviceCode: null }
+}
+
+function isCodexAuthorizeUrl(prompt, plan) {
+  try {
+    const url = new URL(prompt)
+    const path = plan ? '/api/accounts/authorize' : '/oauth/authorize'
+    if (url.origin !== 'https://auth.openai.com' || url.pathname !== path ||
+      url.username || url.password || url.hash) return false
+    const query = url.searchParams
+    const secrets = new Set(['code', 'access_token', 'id_token', 'refresh_token', 'code_verifier', 'id_token_hint', 'client_secret'])
+    if ([...query.keys()].some((key) => secrets.has(key.toLowerCase()))) return false
+    if (query.getAll('response_type').join(',') !== 'code' || query.getAll('redirect_uri').length !== 1) return false
+    const callback = new URL(query.get('redirect_uri'))
+    return callback.protocol === 'http:' && (plan ? callback.hostname === '127.0.0.1' : LOOPBACK.test(callback.hostname)) &&
+      !['0.0.0.0', '[::]'].includes(callback.hostname) &&
+      callback.port && callback.pathname === '/auth/callback' &&
+      !callback.username && !callback.password && !callback.search && !callback.hash
+  } catch {
+    return false
+  }
+}

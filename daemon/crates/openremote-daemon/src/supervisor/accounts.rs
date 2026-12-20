@@ -1,6 +1,6 @@
 use super::{Supervisor, SupervisorError, backend_resolution, lock_recovering};
 use crate::app_accounts::AppAccountView;
-use crate::signin::{SignInRun, SignInView};
+use crate::signin::{CodexSignInMethod, SignInRun, SignInView};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,6 +29,12 @@ pub(crate) struct AccountSignInView {
 }
 
 impl Supervisor {
+    pub(super) fn managed_sign_in_conflicts_with(&self, method: CodexSignInMethod) -> bool {
+        lock_recovering(&self.app_signins)
+            .values()
+            .any(|login| login.run.view().conflicts_with(method))
+    }
+
     fn require_accounts(&self, harness: &str) -> Result<(), SupervisorError> {
         if harness == "codex"
             && self
@@ -72,6 +78,93 @@ impl Supervisor {
         self.app_accounts.list().map_err(SupervisorError::Conflict)
     }
 
+    pub(crate) fn is_plan_account(&self, id: &str) -> bool {
+        self.app_accounts.is_plan(id)
+    }
+
+    pub(super) async fn plan_lease(
+        &self,
+        account: Option<&str>,
+    ) -> Result<Option<crate::app_accounts::PlanLease>, SupervisorError> {
+        let Some(account) = account else {
+            return Ok(None);
+        };
+        self.app_accounts
+            .lease(account)
+            .await
+            .map_err(SupervisorError::Conflict)
+    }
+
+    pub(crate) async fn plan_models(
+        &self,
+        account: &str,
+    ) -> Result<Vec<openremote_harness::ModelDescriptor>, SupervisorError> {
+        self.require_accounts("codex")?;
+        let lease = self
+            .plan_lease(Some(account))
+            .await?
+            .ok_or_else(|| SupervisorError::NotFound("No ChatGPT plan account.".into()))?;
+        Self::plan_catalog(&lease).await
+    }
+
+    pub(super) async fn plan_catalog(
+        lease: &crate::app_accounts::PlanLease,
+    ) -> Result<Vec<openremote_harness::ModelDescriptor>, SupervisorError> {
+        let models = crate::siwc::models(lease.token.expose_secret())
+            .await
+            .map_err(|error| SupervisorError::Conflict(error.to_string()))?;
+        Ok(models
+            .into_iter()
+            .enumerate()
+            .map(|(index, model)| openremote_harness::ModelDescriptor {
+                model: model.slug,
+                display_name: Some(model.display_name),
+                resolved_model: None,
+                reasoning_efforts: vec![],
+                is_default: index == 0,
+                detail: None,
+                note: None,
+            })
+            .collect())
+    }
+
+    pub(crate) async fn disconnect_plan_account(
+        &self,
+        id: &str,
+        label: Option<&str>,
+    ) -> Result<AppAccountView, SupervisorError> {
+        self.require_accounts("codex")?;
+        if lock_recovering(&self.app_signins)
+            .get(id)
+            .is_some_and(|login| login.run.view().running)
+        {
+            return Err(SupervisorError::Conflict(
+                "Stop the active sign-in before disconnecting this account.".into(),
+            ));
+        }
+        let (mut view, revoke) = self
+            .app_accounts
+            .disconnect_plan(id, label)
+            .await
+            .map_err(SupervisorError::Conflict)?;
+        for session in self.sessions().into_iter().filter(|session| {
+            session.status.is_alive() && session.app_account_id.as_deref() == Some(id)
+        }) {
+            let _ = self.stop_only(&session.id).await;
+        }
+        if let Some((registration, refresh_token)) = revoke {
+            let revoked = crate::siwc::revoke(&registration, &refresh_token)
+                .await
+                .is_ok();
+            if !revoked {
+                view.warning = Some(
+                    "Disconnected here. Revoke the app connection in ChatGPT Settings to finish signing out.",
+                );
+            }
+        }
+        Ok(view)
+    }
+
     pub(crate) fn create_app_account(
         &self,
         harness: &str,
@@ -111,19 +204,77 @@ impl Supervisor {
         harness: &str,
         id: &str,
         request_id: String,
+        method: CodexSignInMethod,
+        allow_browser: bool,
     ) -> Result<AccountSignInView, SupervisorError> {
         self.require_accounts(harness)?;
         let _mutation = lock_recovering(&self.account_mutations);
         let mut signins = lock_recovering(&self.app_signins);
         if let Some(login) = signins.get(id) {
             if login.request_id == request_id {
-                return Ok(login.view());
+                let view = login.view();
+                return if view.view.visible_to(allow_browser) {
+                    Ok(view)
+                } else {
+                    Err(SupervisorError::NotFound("No such sign-in.".into()))
+                };
             }
             if login.run.view().running {
                 return Err(SupervisorError::Conflict(
                     "a sign-in for this account is already running".into(),
                 ));
             }
+        }
+        if self
+            .sign_in_view(harness)
+            .is_some_and(|view| view.conflicts_with(method))
+            || signins
+                .values()
+                .any(|login| login.run.view().conflicts_with(method))
+        {
+            return Err(SupervisorError::Conflict(
+                "finish the other Codex sign-in on this machine before using browser sign-in"
+                    .into(),
+            ));
+        }
+        if method == CodexSignInMethod::ChatgptPlan {
+            if !allow_browser {
+                return Err(SupervisorError::Conflict(
+                    "Connect this ChatGPT plan on the machine running Codex.".into(),
+                ));
+            }
+            let (pending, epoch) = self
+                .app_accounts
+                .begin_plan(id)
+                .map_err(SupervisorError::Conflict)?;
+            let run = SignInRun::chatgpt_plan(pending.authorize_url().to_owned());
+            let login = AccountLogin {
+                id: Uuid::new_v4().to_string(),
+                request_id,
+                run: run.clone(),
+            };
+            let initial = login.view();
+            signins.insert(id.to_owned(), login);
+            let supervisor = self.clone();
+            let id = id.to_owned();
+            tokio::spawn(async move {
+                let result = tokio::select! {
+                    biased;
+                    _ = run.stopped() => Err("Sign-in cancelled.".into()),
+                    result = pending.complete() => result.map_err(|error| error.to_string()),
+                };
+                let result = match result {
+                    Ok((registration, tokens)) => {
+                        supervisor
+                            .app_accounts
+                            .complete_plan(&id, epoch, registration, tokens)
+                            .await
+                    }
+                    Err(error) => Err(error),
+                };
+                run.finish_managed(result);
+            });
+            return Ok(initial);
         }
         let resolution = self
             .backend(harness)
@@ -136,13 +287,14 @@ impl Supervisor {
             .app_accounts
             .begin_sign_in(id, &run_id)
             .map_err(SupervisorError::Conflict)?;
-        let (run, mut child) = match crate::signin::spawn_managed_login(&resolution, &stage) {
-            Ok(login) => login,
-            Err(message) => {
-                self.app_accounts.discard_sign_in(&stage);
-                return Err(SupervisorError::Conflict(message));
-            }
-        };
+        let (run, mut child) =
+            match crate::signin::spawn_codex_login(&resolution, Some(&stage), method, None) {
+                Ok(login) => login,
+                Err(message) => {
+                    self.app_accounts.discard_sign_in(&stage);
+                    return Err(SupervisorError::Conflict(message));
+                }
+            };
         let login = AccountLogin {
             id: run_id,
             request_id,
@@ -160,16 +312,17 @@ impl Supervisor {
                     let _ = child.kill().await;
                     Err("Sign-in cancelled.".into())
                 }
-                _ = tokio::time::sleep(std::time::Duration::from_secs(15 * 60)) => {
+                _ = run.device_fallback(), if method == CodexSignInMethod::DeviceCode => {
+                    let _ = child.kill().await;
+                    Err(method.failure())
+                }
+                _ = tokio::time::sleep(crate::signin::codex_timeout()) => {
                     let _ = child.kill().await;
                     Err("Codex sign-in timed out. Try again.".into())
                 }
                 status = child.wait() => match status {
                     Ok(status) if status.success() => Ok(()),
-                    _ if run.view().lines.is_empty() => Err(
-                        "Codex could not start device sign-in. Check that device code sign-in is enabled for your ChatGPT account and try again.".into()
-                    ),
-                    _ => Err("Codex could not finish signing in. Try again.".into()),
+                    _ => Err(method.failure()),
                 }
             };
             let _mutation = lock_recovering(&supervisor.account_mutations);
@@ -187,6 +340,7 @@ impl Supervisor {
         id: &str,
         run_id: &str,
         stop: bool,
+        allow_browser: bool,
     ) -> Result<AccountSignInView, SupervisorError> {
         if harness != "codex" {
             return Err(SupervisorError::NotFound("No such sign-in.".into()));
@@ -196,9 +350,13 @@ impl Supervisor {
             .get(id)
             .filter(|login| login.id == run_id)
             .ok_or_else(|| SupervisorError::NotFound("No such sign-in.".into()))?;
+        let view = login.view();
+        if !view.view.visible_to(allow_browser) {
+            return Err(SupervisorError::NotFound("No such sign-in.".into()));
+        }
         if stop {
             login.run.stop();
         }
-        Ok(login.view())
+        Ok(view)
     }
 }

@@ -11,13 +11,14 @@ use axum::http::{Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use openremote_core::{DecisionId, MachineId, Receipt, ReceiptStatus, SessionId};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::app::App;
+use crate::signin::CodexSignInMethod;
 use crate::supervisor::SupervisorError;
 
 mod automations;
@@ -175,8 +176,13 @@ pub fn peer_router(app: Arc<App>) -> Router {
         .merge(crate::skills::router(app.skills.clone()))
         // Feature routes: refused to peers unless `PEER_ROUTES` has a row.
         .merge(app.features.router(&app))
+        .route_layer(Extension(PeerRequest))
         .route_layer(middleware::from_fn_with_state(app, peer_gate))
 }
+
+/// Marks all requests on the mesh router, even when no PeerOrigin is attached.
+#[derive(Clone, Copy)]
+struct PeerRequest;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tier {
@@ -615,6 +621,10 @@ fn api_routes() -> Router<Arc<App>> {
             axum::routing::patch(update_app_account),
         )
         .route(
+            "/harnesses/{id}/accounts/{account}/models",
+            get(app_account_models),
+        )
+        .route(
             "/harnesses/{id}/accounts/{account}/signin",
             post(start_app_account_sign_in),
         )
@@ -802,17 +812,49 @@ async fn app_usage(State(app): State<Arc<App>>) -> Response {
     Json(app.supervisor.app_usage().await).into_response()
 }
 
-async fn capabilities(State(app): State<Arc<App>>) -> Response {
+async fn capabilities(
+    State(app): State<Arc<App>>,
+    peer: Option<Extension<PeerRequest>>,
+) -> Response {
     let integration_level = app.supervisor.integration_level();
+    let mut harnesses = json!(app.supervisor.harnesses());
+    advertise_sign_in_methods(&mut harnesses, peer.is_none());
     Json(json!({
         "daemon": env!("CARGO_PKG_VERSION"),
-        "harnesses": app.supervisor.harnesses(),
+        "harnesses": harnesses,
         "chat_app_switch": integration_level.allows_app_switch(),
         "integration_level": integration_level,
         // The / menu's lists changed when this moves (composer.rs).
         "commands_rev": app.supervisor.commands_rev(),
     }))
     .into_response()
+}
+
+fn advertise_sign_in_methods(harnesses: &mut Value, allow_browser: bool) {
+    for row in harnesses.as_array_mut().into_iter().flatten() {
+        if row["id"] == "codex" && row["available"] == true {
+            // The managed-account probe checks for the CLI's --device-auth flag.
+            let mut methods = Vec::new();
+            if row["app_accounts_supported"] == true {
+                methods.push(CodexSignInMethod::DeviceCode);
+            }
+            if allow_browser {
+                methods.push(CodexSignInMethod::BrowserOauth);
+                if row["app_accounts_supported"] == true && desktop_plan_supported() {
+                    methods.push(CodexSignInMethod::ChatgptPlan);
+                }
+            }
+            row["sign_in_methods"] = json!(methods);
+        }
+    }
+}
+
+fn desktop_plan_supported() -> bool {
+    cfg!(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux"
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1015,6 +1057,64 @@ async fn post_session_app(
 #[derive(Deserialize)]
 struct SignInBody {
     request_id: String,
+    method: Option<CodexSignInMethod>,
+    run_id: Option<String>,
+}
+
+fn sign_in_method(
+    id: &str,
+    method: Option<CodexSignInMethod>,
+    allow_browser: bool,
+) -> Result<Option<CodexSignInMethod>, (StatusCode, &'static str)> {
+    if id != "codex" {
+        return if method.is_some() {
+            Err((
+                StatusCode::BAD_REQUEST,
+                "Sign-in methods are only available for Codex.",
+            ))
+        } else {
+            Ok(None)
+        };
+    }
+    let method = method.unwrap_or(CodexSignInMethod::DeviceCode);
+    if method == CodexSignInMethod::ChatgptPlan && (!allow_browser || !desktop_plan_supported()) {
+        Err((
+            StatusCode::FORBIDDEN,
+            "Connect your ChatGPT plan on the machine running Codex.",
+        ))
+    } else if method == CodexSignInMethod::BrowserOauth && !allow_browser {
+        Err((
+            StatusCode::FORBIDDEN,
+            "Browser sign-in must start on the machine running Codex. Use a device code here.",
+        ))
+    } else {
+        Ok(Some(method))
+    }
+}
+
+#[test]
+fn signin_method_defaults_and_peer_policy() {
+    assert_eq!(
+        sign_in_method("codex", None, false),
+        Ok(Some(CodexSignInMethod::DeviceCode))
+    );
+    assert_eq!(sign_in_method("claude", None, false), Ok(None));
+    assert_eq!(
+        sign_in_method("codex", Some(CodexSignInMethod::BrowserOauth), true),
+        Ok(Some(CodexSignInMethod::BrowserOauth))
+    );
+    assert_eq!(
+        sign_in_method("codex", Some(CodexSignInMethod::BrowserOauth), false)
+            .unwrap_err()
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        sign_in_method("claude", Some(CodexSignInMethod::DeviceCode), true)
+            .unwrap_err()
+            .0,
+        StatusCode::BAD_REQUEST
+    );
 }
 
 /// Start the harness's own login command, relayed. The CLI's words arrive
@@ -1023,13 +1123,33 @@ struct SignInBody {
 async fn start_sign_in(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
     Json(body): Json<SignInBody>,
 ) -> Response {
+    let method = match sign_in_method(&id, body.method, peer.is_none()) {
+        Ok(method) => method,
+        Err((status, text)) => return error(status, text),
+    };
+    if method == Some(CodexSignInMethod::ChatgptPlan) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Use a named App account to connect a ChatGPT plan.",
+        );
+    }
     if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
         return receipt_response(&receipt);
     }
-    match app.supervisor.start_sign_in(&id).await {
-        Ok(view) => {
+    match app
+        .supervisor
+        .start_sign_in(&id, method, &body.request_id)
+        .await
+    {
+        Ok(mut view) => {
+            // Codex links and challenges are only available on the live poll,
+            // not persisted in the general receipt table.
+            if view.method.is_some() {
+                view.lines.clear();
+            }
             let receipt = Receipt {
                 request_id: body.request_id,
                 session_id: None,
@@ -1057,8 +1177,16 @@ async fn start_sign_in(
 }
 
 /// The current beat of a harness's sign-in relay - the console polls it.
-async fn sign_in_view(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
-    match app.supervisor.sign_in_view(&id) {
+async fn sign_in_view(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
+) -> Response {
+    match app
+        .supervisor
+        .sign_in_view(&id)
+        .filter(|v| v.visible_to(peer.is_none()))
+    {
         Some(view) => Json(view).into_response(),
         None => error(StatusCode::NOT_FOUND, "no sign-in has been started"),
     }
@@ -1102,12 +1230,14 @@ async fn sign_in_input(
 async fn stop_sign_in(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
     Json(body): Json<SignInBody>,
 ) -> Response {
     if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
         return receipt_response(&receipt);
     }
-    app.supervisor.stop_sign_in(&id);
+    app.supervisor
+        .stop_sign_in(&id, peer.is_none(), body.run_id.as_deref());
     let receipt = Receipt {
         request_id: body.request_id,
         session_id: None,
@@ -1222,9 +1352,15 @@ async fn post_harness_provider_auth(
 async fn list_app_accounts(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
 ) -> Response {
     match app.supervisor.app_accounts(&id) {
-        Ok(accounts) => Json(json!({ "accounts": accounts })).into_response(),
+        Ok(mut accounts) => {
+            if peer.is_some() {
+                accounts.retain(|account| account.auth_kind.is_none());
+            }
+            Json(json!({ "accounts": accounts })).into_response()
+        }
         Err(err) => supervisor_error(err),
     }
 }
@@ -1256,12 +1392,42 @@ struct UpdateAppAccountBody {
 async fn update_app_account(
     State(app): State<Arc<App>>,
     AxumPath((id, account)): AxumPath<(String, String)>,
+    peer: Option<Extension<PeerRequest>>,
     Json(body): Json<UpdateAppAccountBody>,
 ) -> Response {
+    if id == "codex" && app.supervisor.is_plan_account(&account) {
+        if peer.is_some() {
+            return error(StatusCode::NOT_FOUND, "App account does not exist.");
+        }
+        if body.disconnect {
+            if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
+                return receipt_response(&receipt);
+            }
+            let result = app
+                .supervisor
+                .disconnect_plan_account(&account, body.label.as_deref())
+                .await;
+            return app_account_mutation(&app, body.request_id, || result);
+        }
+    }
     app_account_mutation(&app, body.request_id, || {
         app.supervisor
             .update_app_account(&id, &account, body.label.as_deref(), body.disconnect)
     })
+}
+
+async fn app_account_models(
+    State(app): State<Arc<App>>,
+    AxumPath((id, account)): AxumPath<(String, String)>,
+    peer: Option<Extension<PeerRequest>>,
+) -> Response {
+    if peer.is_some() || id != "codex" {
+        return error(StatusCode::NOT_FOUND, "App account does not exist.");
+    }
+    match app.supervisor.plan_models(&account).await {
+        Ok(models) => Json(models).into_response(),
+        Err(err) => supervisor_error(err),
+    }
 }
 
 fn app_account_mutation(
@@ -1293,12 +1459,26 @@ fn app_account_mutation(
 async fn start_app_account_sign_in(
     State(app): State<Arc<App>>,
     AxumPath((id, account)): AxumPath<(String, String)>,
+    peer: Option<Extension<PeerRequest>>,
     Json(body): Json<SignInBody>,
 ) -> Response {
-    match app
-        .supervisor
-        .start_app_account_sign_in(&id, &account, body.request_id)
-    {
+    let method = match sign_in_method(&id, body.method, peer.is_none()) {
+        Ok(Some(method)) => method,
+        Ok(None) => {
+            return error(
+                StatusCode::CONFLICT,
+                "Managed accounts are unavailable for this App.",
+            );
+        }
+        Err((status, text)) => return error(status, text),
+    };
+    match app.supervisor.start_app_account_sign_in(
+        &id,
+        &account,
+        body.request_id,
+        method,
+        peer.is_none(),
+    ) {
         Ok(view) => Json(view).into_response(),
         Err(err) => supervisor_error(err),
     }
@@ -1307,19 +1487,31 @@ async fn start_app_account_sign_in(
 async fn app_account_sign_in(
     State(app): State<Arc<App>>,
     AxumPath((id, account, run)): AxumPath<(String, String, String)>,
+    peer: Option<Extension<PeerRequest>>,
 ) -> Response {
-    account_sign_in_response(&app, &id, &account, &run, false)
+    account_sign_in_response(&app, &id, &account, &run, false, peer.is_none())
 }
 
 async fn stop_app_account_sign_in(
     State(app): State<Arc<App>>,
     AxumPath((id, account, run)): AxumPath<(String, String, String)>,
+    peer: Option<Extension<PeerRequest>>,
 ) -> Response {
-    account_sign_in_response(&app, &id, &account, &run, true)
+    account_sign_in_response(&app, &id, &account, &run, true, peer.is_none())
 }
 
-fn account_sign_in_response(app: &App, id: &str, account: &str, run: &str, stop: bool) -> Response {
-    match app.supervisor.app_account_sign_in(id, account, run, stop) {
+fn account_sign_in_response(
+    app: &App,
+    id: &str,
+    account: &str,
+    run: &str,
+    stop: bool,
+    allow_browser: bool,
+) -> Response {
+    match app
+        .supervisor
+        .app_account_sign_in(id, account, run, stop, allow_browser)
+    {
         Ok(view) => Json(view).into_response(),
         Err(err) => supervisor_error(err),
     }
@@ -1341,11 +1533,15 @@ fn for_peer(app: &App, view: &mut Value) {
 async fn list_machines(
     State(app): State<Arc<App>>,
     peer: Option<axum::Extension<crate::host::PeerOrigin>>,
+    peer_request: Option<Extension<PeerRequest>>,
 ) -> Response {
     let mut views = serde_json::to_value(app.supervisor.machines()).unwrap_or(Value::Null);
-    if peer.is_some() {
-        for view in views.as_array_mut().into_iter().flatten() {
+    for view in views.as_array_mut().into_iter().flatten() {
+        if peer.is_some() {
             for_peer(&app, view);
+        }
+        if view["machine"]["this_machine"] == true {
+            advertise_sign_in_methods(&mut view["harnesses"], peer_request.is_none());
         }
     }
     Json(views).into_response()
@@ -1355,6 +1551,7 @@ async fn get_machine(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
     peer: Option<axum::Extension<crate::host::PeerOrigin>>,
+    peer_request: Option<Extension<PeerRequest>>,
 ) -> Response {
     match MachineId::parse(&id) {
         Some(id) => match app.supervisor.machine(&id) {
@@ -1362,6 +1559,9 @@ async fn get_machine(
                 let mut view = serde_json::to_value(view).unwrap_or(Value::Null);
                 if peer.is_some() {
                     for_peer(&app, &mut view);
+                }
+                if view["machine"]["this_machine"] == true {
+                    advertise_sign_in_methods(&mut view["harnesses"], peer_request.is_none());
                 }
                 Json(view).into_response()
             }

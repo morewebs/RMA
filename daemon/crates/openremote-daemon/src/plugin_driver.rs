@@ -1289,6 +1289,7 @@ mod tests {
             ],
             state_dir: None,
             codex_home: None,
+            codex_plan_token: None,
             extra_env: Vec::new(),
         };
         let ids = |line: &Value| -> Vec<String> {

@@ -1399,6 +1399,10 @@ export class DaemonApi {
     return this.call('GET', `/harnesses/${seg(harnessId)}/accounts`, null, { signal })
   }
 
+  appAccountModels(harnessId, accountId, signal = null) {
+    return this.call('GET', `/harnesses/${seg(harnessId)}/accounts/${seg(accountId)}/models`, null, { signal, timeoutMs: BOOT_TIMEOUT_MS })
+  }
+
   createAppAccount(harnessId, label) {
     return this.call('POST', `/harnesses/${seg(harnessId)}/accounts`, {
       request_id: newRequestId(),
@@ -1414,9 +1418,10 @@ export class DaemonApi {
     })
   }
 
-  startAppAccountSignIn(harnessId, accountId) {
+  startAppAccountSignIn(harnessId, accountId, { method } = {}) {
     return this.call('POST', `/harnesses/${seg(harnessId)}/accounts/${seg(accountId)}/signin`, {
       request_id: newRequestId(),
+      method,
     })
   }
 
@@ -1433,9 +1438,10 @@ export class DaemonApi {
   // Start the harness's own login command, relayed: the returned view is
   // the first beat; poll signInView for the CLI's words, feed the human's
   // answers through signInInput.
-  startSignIn(harnessId) {
+  startSignIn(harnessId, { method } = {}) {
     return this.call('POST', `/harnesses/${seg(harnessId)}/signin`, {
       request_id: newRequestId(),
+      method,
     })
   }
 
@@ -1451,9 +1457,10 @@ export class DaemonApi {
   }
 
   // Stop a running sign-in relay - the abandoned-browser-flow answer.
-  stopSignIn(harnessId) {
+  stopSignIn(harnessId, { runId } = {}) {
     return this.call('POST', `/harnesses/${seg(harnessId)}/signin/stop`, {
       request_id: newRequestId(),
+      run_id: runId,
     })
   }
 

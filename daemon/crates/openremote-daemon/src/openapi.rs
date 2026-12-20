@@ -131,6 +131,11 @@ fn core_schemas() -> Value {
                 "enabled": { "type": "boolean" },
                 "fast_supported": { "type": "boolean" },
                 "signed_in": { "type": ["boolean", "null"] },
+                "sign_in_methods": {
+                    "type": "array",
+                    "description": "Codex sign-in methods available through this connection.",
+                    "items": { "type": "string", "enum": ["device_code", "browser_oauth", "chatgpt_plan"] }
+                },
                 "default_model": { "type": ["string", "null"] },
                 "latest_version": { "type": ["string", "null"] },
                 "update_available": { "type": "boolean" },

@@ -1147,9 +1147,10 @@ export function WebConsoleProvider({
   )
 
   const signIn = useCallback(
-    (harnessId, { onBeat, deviceId } = {}) => {
+    (harnessId, { method, onBeat, deviceId } = {}) => {
       const machine = deviceId ?? machineRef.current
       return relayAppSignIn(apiFor(machine), harnessId, {
+        method,
         onBeat,
         onSettled: async () => {
           await refreshCapabilities(machine)

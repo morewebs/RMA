@@ -1,7 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DaemonApi } from './api/daemon.js'
-import { accountChoice, accountScope, relayAppAccountSignIn } from './app-accounts.js'
+import { CHATGPT_PLAN, accountChoice, accountScope, codexSignInChoices, relayAppAccountSignIn } from './app-accounts.js'
+
+test('ChatGPT plan sign-in requires local desktop capability and a new or existing plan account', () => {
+  const legacy = ['browser_oauth', 'device_code']
+  const methods = [...legacy, CHATGPT_PLAN]
+  const local = { browserHere: true, allowNamedAccounts: true }
+  assert.deepEqual(codexSignInChoices(legacy, local), legacy)
+  assert.deepEqual(codexSignInChoices(methods, local), methods)
+  assert.deepEqual(codexSignInChoices(methods, { ...local, allowNamedAccounts: false }), legacy)
+  assert.deepEqual(codexSignInChoices(methods, { ...local, named: true }), legacy)
+  assert.deepEqual(codexSignInChoices(methods, { ...local, named: true, newAccount: true }), methods)
+  assert.deepEqual(codexSignInChoices(methods, { ...local, named: true, authKind: CHATGPT_PLAN }), [CHATGPT_PLAN])
+  assert.deepEqual(codexSignInChoices(methods, { ...local, authKind: CHATGPT_PLAN }), [])
+  assert.deepEqual(codexSignInChoices(methods, { named: true, authKind: CHATGPT_PLAN }), [])
+  assert.deepEqual(codexSignInChoices(methods, { ...local, browserHere: false }), ['device_code'])
+})
+import { relayAppSignIn } from './app-signin.js'
 import { chatFromSession } from './state/reducer.js'
 
 test('named accounts require the guarded create route on the selected machine', async () => {
@@ -42,6 +58,27 @@ test('account mutations and sign-in runs stay scoped to the device, App and acco
   ])
   assert.equal(requests[1].body.label, 'Work')
   assert.equal(requests[2].body.disconnect, true)
+})
+
+test('Codex sign-in sends the chosen method, while older flows omit the field', async () => {
+  const requests = []
+  const api = new DaemonApi('http://127.0.0.1:9', 'local', '', async (url, options) => {
+    requests.push({ path: new URL(url).pathname, body: JSON.parse(options.body) })
+    return Response.json({ result: { run_id: 'work-run', done: { ok: true } } })
+  })
+  await relayAppAccountSignIn(api, 'codex', 'work', undefined, { method: 'browser_oauth' }).promise
+  await relayAppSignIn(api, 'codex', { method: 'device_code' }).promise
+  await relayAppSignIn(api, 'claude').promise
+  await api.stopSignIn('codex', { runId: 'machine-run' })
+  assert.deepEqual(requests.slice(0, 3).map(({ path, body }) => [path, body.method]), [
+    ['/harnesses/codex/accounts/work/signin', 'browser_oauth'],
+    ['/harnesses/codex/signin', 'device_code'],
+    ['/harnesses/claude/signin', undefined],
+  ])
+  assert.ok(requests.every(({ body }) => body.request_id))
+  assert.equal(Object.hasOwn(requests[2].body, 'method'), false)
+  assert.equal(requests[3].path, '/harnesses/codex/signin/stop')
+  assert.equal(requests[3].body.run_id, 'machine-run')
 })
 
 test('a stale account preference needs an explicit replacement', () => {

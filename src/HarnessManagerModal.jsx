@@ -256,8 +256,8 @@ export function AppsManager({
     dismissPicker()
   }
   const togglePicker = (name) => setPicker((open) => open === name ? null : name)
-  const beginSignIn = (harnessId, account = null) => {
-    setSignInFor({ harnessId, account, deviceId, machineName: target?.name })
+  const beginSignIn = (harnessId, account = null, { newAccount } = {}) => {
+    setSignInFor({ harnessId, account, newAccount, deviceId, machineName: target?.name })
   }
   const confirmRow = rows.find((row) => row.id === confirming)
   const pending = !target && !devicesAnswered
@@ -284,6 +284,11 @@ export function AppsManager({
       machineName={signInFor.machineName}
       accountId={signInFor.account?.id}
       accountLabel={signInFor.account?.label}
+      authKind={signInFor.account?.auth_kind}
+      newAccount={signInFor.newAccount}
+      allowNamedAccounts={current?.view?.harnesses?.some((row) => row.id === signInFor.harnessId && row.app_accounts_supported)}
+      signInMethods={current?.view?.harnesses?.find((row) => row.id === signInFor.harnessId)?.sign_in_methods}
+      web={web}
       onDone={() => {
         setSignInFor(null)
         setRevision((n) => n + 1)
@@ -364,7 +369,7 @@ export function AppsManager({
           updating={activeUpdate?.busy === app.id || app.updating}
           updateError={activeUpdate?.error?.harnessId === app.id ? activeUpdate.error.message : null}
           onInstall={() => app.action === 'install-runtime' ? setConfirming(app.id) : install(app.id)}
-          onSignIn={(account) => beginSignIn(app.id, account)}
+          onSignIn={(account, options) => beginSignIn(app.id, account, options)}
           onSaved={() => {
             setRevision((n) => n + 1)
             setAccountRevision((n) => n + 1)
