@@ -50,7 +50,11 @@ const server = await createServer({
         }
         if (req.url === '/__fixture-web/devices') {
           res.writeHead(200, { 'Content-Type': 'application/json' })
-          return res.end(JSON.stringify({ devices: [], account: { id: 'fixture' } }))
+          return res.end(JSON.stringify({
+            // An empty account shows the device-link prompt, not NewChat.
+            devices: [{ id: 'fixture-machine', name: 'Fixture computer', kind: 'machine', online: true }],
+            account: { id: 'fixture' },
+          }))
         }
         if (!req.url.startsWith('/__fixture/')) return next()
         req.url = req.url.slice('/__fixture'.length)
@@ -183,6 +187,10 @@ const server = await createServer({
             const fixturePeer = {
               ensureDevice: async () => ({ id: 'fixture-browser', name: 'RMA Web' }),
               knowDevices: () => {},
+              fetchFor: () => (url, init) => {
+                const { pathname, search } = new URL(url)
+                return fetch(location.origin + '/__fixture' + pathname + search, init)
+              },
               close: () => {},
             }
             const fixtureTarget = { api: location.origin + '/__fixture-web', issuer: location.origin + '/__fixture-web' }
@@ -463,6 +471,7 @@ try {
     try {
       await navigate('/web.html', '#fixture-pane-crash')
       await wait(`${visible('.web-titlebar')} && ${visible('main .vb')}`)
+      assert.equal(await evalPage("document.querySelector('main .vb-detail-msg')?.textContent"), 'Error: Fixture pane render failed')
       assert.equal(await evalPage(recovery), false)
       await evalPage('void document.querySelector(\'.web-tb-toggle[aria-label="Expand the sidebar"]\').click()')
       await wait(visible('.sidebar'))
