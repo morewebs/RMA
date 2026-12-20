@@ -4,8 +4,41 @@ import { createDraftStore } from './composer-drafts.js'
 
 const storage = () => {
   const values = new Map()
-  return { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) }
+  return {
+    get length() { return values.size },
+    key: index => [...values.keys()][index],
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  }
 }
+
+test('iPhone drafts survive a cold start, but not sign-out or an account switch', () => {
+  const disk = storage()
+  disk.setItem('unrelated', 'keep')
+  const open = () => createDraftStore(disk, { accountScoped: true })
+  const first = open()
+  first.setAccount('a')
+  first.write('new', 'first task')
+  first.write('chat', 'unfinished')
+  const restarted = open()
+  assert.equal(restarted.read('chat'), '')
+  restarted.setAccount('a')
+  assert.equal(restarted.read('chat'), 'unfinished')
+  assert.equal(restarted.read('new'), 'first task')
+  restarted.write('new', 'same')
+  const sent = restarted.snapshot('new')
+  restarted.setAccount('a:b')
+  assert.equal(restarted.read('new'), '')
+  assert.equal(restarted.read('chat'), '')
+  restarted.write('new', 'same')
+  restarted.acknowledge('new', sent)
+  assert.equal(restarted.read('new'), 'same')
+  restarted.setAccount(null)
+  assert.equal(restarted.read('new'), '')
+  assert.equal(disk.length, 1)
+  assert.equal(disk.getItem('unrelated'), 'keep')
+})
 
 test('drafts survive store recreation and stay isolated per chat and pane', () => {
   const disk = storage()

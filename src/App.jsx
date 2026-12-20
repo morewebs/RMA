@@ -1,5 +1,5 @@
 import ComponentBoundary from './ComponentBoundary.jsx'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Sidebar from './Sidebar.jsx'
 import TitleBar from './TitleBar.jsx'
 import NewChat from './NewChat.jsx'
@@ -240,6 +240,10 @@ function Shell() {
     }
   }, [])
   const teamsAccount = signedIn(cloud) ? cloud.account?.id : null
+  useLayoutEffect(() => {
+    // A daemon restarting has not answered yet. It is not a sign-out.
+    if (isIOS && cloud?.state) composerDrafts.setAccount(teamsAccount)
+  }, [cloud?.state, teamsAccount])
   const teamsRequest = useCallback((method, path, body, signal) =>
     api.call(method, '/cloud/teams' + path, body, { signal }), [api])
   const directory = useTeams(api?.ready ? teamsRequest : null, teamsAccount)

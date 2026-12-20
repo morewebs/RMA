@@ -1,14 +1,35 @@
+import { isIOS } from './platform.js'
+
 const PREFIX = 'openremote-draft:'
+const PHONE_PREFIX = 'openremote-ios-draft:'
 
 // Plain text only. Attachments retain their separate ownership and lifecycle.
-export function createDraftStore(storage) {
+export function createDraftStore(storage, { accountScoped = false } = {}) {
+  let prefix = accountScoped ? null : PREFIX
   const values = new Map()
   const revisions = new Map()
   const listeners = new Set()
+  // iOS can discard the whole web view while the phone is in another app.
+  // Restore only this account's text and erase it on sign-out or account switch.
+  const setAccount = id => {
+    if (!accountScoped) return
+    const next = id ? `${PHONE_PREFIX}${encodeURIComponent(id)}:` : null
+    try {
+      for (let i = storage.length - 1; i >= 0; i--) {
+        const key = storage.key(i)
+        if (key?.startsWith(PHONE_PREFIX) && !(next && key.startsWith(next))) storage.removeItem(key)
+      }
+    } catch { /* Storage may be denied entirely. */ }
+    if (next === prefix) return
+    prefix = next
+    values.clear()
+    revisions.clear()
+    for (const listener of listeners) listener()
+  }
   const read = key => {
     if (!values.has(key)) {
       let text = ''
-      try { text = storage?.getItem(PREFIX + key) ?? '' } catch { /* Memory still works. */ }
+      try { if (prefix) text = storage?.getItem(prefix + key) ?? '' } catch { /* Memory still works. */ }
       values.set(key, typeof text === 'string' ? text : '')
     }
     return values.get(key)
@@ -19,21 +40,21 @@ export function createDraftStore(storage) {
     values.set(key, text)
     revisions.set(key, (revisions.get(key) ?? 0) + 1)
     try {
-      if (text) storage?.setItem(PREFIX + key, text)
-      else storage?.removeItem(PREFIX + key)
+      if (prefix && text) storage?.setItem(prefix + key, text)
+      else if (prefix) storage?.removeItem(prefix + key)
     } catch { /* Quota or privacy settings must not stop typing. */ }
     for (const listener of listeners) listener()
   }
   return {
-    read, write,
-    snapshot: key => ({ text: read(key), revision: revisions.get(key) ?? 0 }),
+    read, write, setAccount,
+    snapshot: key => ({ text: read(key), revision: revisions.get(key) ?? 0, prefix }),
     acknowledge: (key, sent) => {
-      if (read(key) === sent.text && (revisions.get(key) ?? 0) === sent.revision) write(key, '')
+      if (prefix === sent.prefix && read(key) === sent.text && (revisions.get(key) ?? 0) === sent.revision) write(key, '')
     },
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener) },
   }
 }
 
 let storage
-try { storage = globalThis.sessionStorage } catch { /* Storage may be denied entirely. */ }
-export const composerDrafts = createDraftStore(storage)
+try { storage = isIOS ? globalThis.localStorage : globalThis.sessionStorage } catch { /* Storage may be denied entirely. */ }
+export const composerDrafts = createDraftStore(storage, { accountScoped: isIOS })
