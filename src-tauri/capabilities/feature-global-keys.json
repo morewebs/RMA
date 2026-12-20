@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "feature-global-keys",
+  "description": "Configure and inspect native global shortcuts from the main console only",
+  "webviews": ["main"],
+  "platforms": ["windows", "linux", "macOS"],
+  "permissions": [
+    "allow-global-keys-report",
+    "allow-global-keys-handlers",
+    "allow-global-keys-save",
+    "allow-global-keys-reset",
+    "allow-global-keys-suspend"
+  ]
+}

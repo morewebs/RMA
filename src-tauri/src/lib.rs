@@ -13,12 +13,19 @@ mod browser;
 mod chat_windows;
 #[cfg(desktop)]
 mod desktop;
+// Shell feature blocks: each feature's commands in their own module, which
+// gates itself to its platform (features/mod.rs).
+mod features;
 // Where the window opens and what it remembers. Desktop only: a phone has no
 // free-floating window.
 #[cfg(desktop)]
 mod geometry;
+// Native-only foundation: owning features create the windows they need.
 #[cfg(mobile)]
 mod mobile;
+#[cfg(desktop)]
+#[allow(dead_code, reason = "overlay consumers are added by desktop features")]
+mod overlays;
 // The Android phone's built-in browser: the Kotlin plugin's pages, under the
 // desktop's browser_* commands and browser:* events. The iPhone app has no
 // built-in browser yet; its console leaves the browser out.
@@ -98,6 +105,13 @@ struct DaemonState {
 fn daemon_info(state: State<'_, DaemonState>) -> DaemonInfo {
     state.info.lock().expect("daemon state lock").clone()
 }
+
+// The rules for the feature manifests build.rs reads, under test.
+#[cfg(test)]
+#[path = "../build_features.rs"]
+mod build_features;
+#[cfg(test)]
+mod build_features_tests;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

@@ -9,13 +9,6 @@
 
 use tauri::Url;
 
-// iOS may serialize a custom scheme with an empty authority (scheme:///path).
-// Match the entire return address before passing its query to the daemon.
-#[cfg(any(target_os = "ios", test))]
-pub fn matches_ios_redirect(target: &str, redirect: &str) -> bool {
-    target == redirect || target == redirect.replacen(":/", ":///", 1)
-}
-
 /// Whether `url` is the same origin as `issuer`, the account service this
 /// build signs in to.
 ///
@@ -35,24 +28,6 @@ mod tests {
     use super::trusted_sign_in_page;
 
     const ISSUER: &str = "https://auth.moreweb.space/v1/auth";
-
-    #[test]
-    fn ios_accepts_an_empty_authority_only_for_the_exact_callback_path() {
-        let redirect = "space.moreweb.openremote:/cloud/callback";
-        assert!(super::matches_ios_redirect(redirect, redirect));
-        assert!(super::matches_ios_redirect(
-            "space.moreweb.openremote:///cloud/callback",
-            redirect
-        ));
-        for other in [
-            "space.moreweb.openremote://host/cloud/callback",
-            "space.moreweb.openremote:/cloud/callback-extra",
-            "space.moreweb.openremote:///cloud/callback/",
-            "another:/cloud/callback",
-        ] {
-            assert!(!super::matches_ios_redirect(other, redirect));
-        }
-    }
 
     #[test]
     fn the_sign_in_page_on_the_issuer_is_the_one() {

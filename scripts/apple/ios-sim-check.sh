@@ -16,17 +16,7 @@ set -euo pipefail
 
 need_mac
 axe="${RMA_SIM_AXE:-axe}"
-if [ "${GITHUB_ACTIONS:-}" = true ] && [ -z "${RMA_SIM_AXE:-}" ]; then
-  # The store and dev checks share one verified simulator driver per job.
-  driver="$RUNNER_TEMP/rma-axe"
-  mkdir -p "$driver"
-  if [ ! -f "$driver/axe.tar.gz" ]; then
-    curl -fsSL --retry 3 https://github.com/cameroncooke/AXe/releases/download/v2.3.0/AXe-macOS-v2.3.0-universal.tar.gz -o "$driver/axe.tar.gz"
-  fi
-  printf '30ce35792b98bf65374383ff68c764a55241402b4948f8bf660b156ddcb0357a  %s\n' "$driver/axe.tar.gz" | shasum -a 256 -c -
-  tar -xzf "$driver/axe.tar.gz" -C "$driver"
-  axe="$driver/axe"
-fi
+command -v "$axe" > /dev/null || die "AXe is required to confirm the simulator's Open prompt"
 case "${1:-}" in
   store | dev)
     set_mode "$1"
@@ -52,6 +42,8 @@ plist="$app/Info.plist"
 id="$(plutil -extract CFBundleIdentifier raw "$plist")"
 [ "$id" = "$IDENTIFIER" ] || die "bundle id is $id, not $IDENTIFIER"
 note "bundle id: $id"
+[ "$(plutil -extract UIApplicationSceneManifest.UIApplicationSupportsMultipleScenes raw "$plist")" = false ] \
+  || die "the app does not declare its single-window scene lifecycle"
 # The scheme is the same in both modes: the sign-in returns to
 # openremote_cloud::config::APP_REDIRECT whatever the bundle id.
 plutil -extract CFBundleURLTypes xml1 -o - "$plist" 2> /dev/null \
@@ -102,6 +94,12 @@ log_since() {
   xcrun simctl spawn "$udid" log show --start "$1" --style compact \
     --predicate "process == \"$exe\"" 2> /dev/null || true
 }
+
+callback_seen() {
+  xcrun simctl spawn "$udid" log show --start "$1" --style compact \
+    --predicate "process == \"$exe\" AND eventMessage CONTAINS \"the sign-in came back to the app\"" 2> /dev/null \
+    | grep -F 'the sign-in came back to the app' > /dev/null
+}
 # The installed copy runs from the simulator's own folders, not the build's.
 app_pid() {
   pgrep -f "Devices/$udid/data/Containers/Bundle/Application/[^/]*/$(basename "$app")/$exe" 2> /dev/null | head -n 1 || true
@@ -137,7 +135,7 @@ tap_open() {
 open_callback() {
   xcrun simctl openurl "$udid" "$callback"
   # With prior consent no prompt appears. The log must still show delivery.
-  command -v "$axe" > /dev/null || return 0
+  if callback_seen "$2"; then return 0; fi
   if tap_open "$out/$1-open-prompt.txt" --label Open --element-type Button --wait-timeout 5; then
     note "confirmed the simulator's Open prompt"
     return
@@ -147,20 +145,26 @@ open_callback() {
   grep -Eq '"code":"(elementNotFound|rejectedBeforeInput)"' "$out/$1-open-prompt.txt" || return 0
   # On the second open iOS usually delivers the URL without asking again.
   # Do not try to locate a button on the already running app.
-  if log_since "$2" | grep -F 'the sign-in came back to the app' > /dev/null; then
+  if callback_seen "$2"; then
     return 0
   fi
-  local image="$out/$1-open-prompt.png" point display coords
+  local image="$out/$1-open-prompt.png" point display coords attempt
   screenshot "$image"
   if point="$(swift "$ROOT/scripts/apple/ios-open-prompt.swift" "$image")"; then
-    display="$("$axe" --output json displays --udid "$udid")"
-    coords="$(node -e '
-      const screen = JSON.parse(process.argv[1]).data.result.activeScreen
-      const [x, y] = process.argv[2].split(" ").map(Number)
-      if (![screen.width, screen.height, x, y].every(Number.isFinite) ||
-          screen.width <= 0 || screen.height <= 0 || x <= 0 || x >= 1 || y <= 0 || y >= 1) process.exit(1)
-      console.log(x * screen.width, y * screen.height)
-    ' "$display" "$point")" || die "cannot locate the simulator's Open prompt"
+    for attempt in 1 2 3; do
+      if display="$("$axe" --output json displays --udid "$udid")" && coords="$(node -e '
+        const screen = JSON.parse(process.argv[1]).data.result.activeScreen
+        const [x, y] = process.argv[2].split(" ").map(Number)
+        if (![screen.width, screen.height, x, y].every(Number.isFinite) ||
+            screen.width <= 0 || screen.height <= 0 || x <= 0 || x >= 1 || y <= 0 || y >= 1) process.exit(1)
+        console.log(x * screen.width, y * screen.height)
+      ' "$display" "$point")"; then
+        break
+      fi
+      if callback_seen "$2"; then return 0; fi
+      [ "$attempt" -lt 3 ] || die "cannot locate the simulator's Open prompt"
+      sleep 2
+    done
     tap_open "$out/$1-open-position.txt" --tap-style physical -x "${coords% *}" -y "${coords#* }" \
       || die "the simulator did not confirm Open (see $out/$1-open-position.txt)"
     note "confirmed the simulator's Open prompt by position"
@@ -196,7 +200,7 @@ say "the sign-in comes back to the running app"
 open_callback warm "$started"
 warm=0
 for _ in $(seq 1 30); do
-  if log_since "$started" | grep -F 'the sign-in came back to the app' > /dev/null; then
+  if callback_seen "$started"; then
     warm=1
     break
   fi
@@ -216,7 +220,7 @@ cold_started="$(date '+%Y-%m-%d %H:%M:%S')"
 open_callback cold "$cold_started"
 cold=0
 for _ in $(seq 1 45); do
-  if log_since "$cold_started" | grep -F 'the sign-in came back to the app' > /dev/null; then
+  if callback_seen "$cold_started"; then
     cold=1
     break
   fi
@@ -231,7 +235,9 @@ alive=0
 log_since "$started" > "$out/log.txt"
 trap - EXIT
 xcrun simctl terminate "$udid" "$IDENTIFIER" 2> /dev/null || true
-xcrun simctl shutdown "$udid" 2> /dev/null || true
+if [ "${RMA_SIM_KEEP_BOOTED:-0}" != 1 ]; then
+  xcrun simctl shutdown "$udid" 2> /dev/null || true
+fi
 
 note "screenshots: $out/iphone.png, $out/iphone-after-sign-in-return.png; log: $out/log.txt"
 grep -h 'openremote:' "$out/log.txt" | sed 's/^.*openremote:/    openremote:/' | head -n 20 || true

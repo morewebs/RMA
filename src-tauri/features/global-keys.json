@@ -1,0 +1,10 @@
+{
+  "commands": [
+    "global_keys_report",
+    "global_keys_handlers",
+    "global_keys_save",
+    "global_keys_reset",
+    "global_keys_suspend"
+  ],
+  "platform": "desktop"
+}

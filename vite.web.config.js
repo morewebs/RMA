@@ -13,6 +13,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { frontendWatch } from './vite.watch.js'
 import { workspaceBoot } from './vite.workspace-boot.js'
+import { featureViews } from './vite.features.js'
 
 const pairingFixture = process.env.OPENREMOTE_PAIRING_FIXTURE
 const fixtureOrigin = pairingFixture === 'https://api.moreweb.space' ||
@@ -67,7 +68,7 @@ function indexAtTheSiteRoot() {
 
 export default defineConfig({
   base: '/app/',
-  plugins: [workspaceBoot(), react(), frontendWatch(), indexAtTheSiteRoot()],
+  plugins: [workspaceBoot(), featureViews(), react(), frontendWatch(), indexAtTheSiteRoot()],
   build: {
     outDir: 'dist-web',
     emptyOutDir: true,

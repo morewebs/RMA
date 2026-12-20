@@ -196,6 +196,47 @@ where
     }
 }
 
+/// A new chat's place among the chats whose App is starting, from just
+/// before it is recorded until its start ends, however it ends.
+struct StartMark {
+    supervisor: Arc<Supervisor>,
+    id: SessionId,
+}
+
+impl StartMark {
+    fn new(supervisor: &Arc<Supervisor>, id: SessionId) -> Self {
+        lock_recovering(&supervisor.starting).insert(id, false);
+        Self {
+            supervisor: Arc::clone(supervisor),
+            id,
+        }
+    }
+
+    /// The start is over: whether a stop asked for the chat meanwhile.
+    fn finish(self) -> bool {
+        lock_recovering(&self.supervisor.starting)
+            .remove(&self.id)
+            .unwrap_or(false)
+    }
+}
+
+impl Drop for StartMark {
+    fn drop(&mut self) {
+        lock_recovering(&self.supervisor.starting).remove(&self.id);
+    }
+}
+
+/// A chat `record_new_chat` recorded as `starting`, with what the start of
+/// its App needs.
+pub(crate) struct NewChat {
+    pub(crate) id: SessionId,
+    backend: Backend,
+    binding: Option<openremote_harness::EndpointBinding>,
+    codex_home: Option<std::path::PathBuf>,
+    plan: Option<crate::app_accounts::PlanLease>,
+    mark: StartMark,
+}
+
 /// The resolved CLI behind a backend - every variant holds one, and the
 /// sign-in relay drives it with the same resolution the sessions do. A
 /// plugin's harness has no CLI the daemon resolved; it signs in through its
@@ -221,6 +262,7 @@ pub struct Supervisor {
     store: Arc<StdMutex<Store>>,
     sessions: AsyncMutex<HashMap<SessionId, SessionEntry>>,
     events: broadcast::Sender<String>,
+    pub(crate) recap: StdMutex<crate::features::recap::LocalRecap>,
     /// Swappable: an install re-probes the machine and trades the set in.
     registry: StdRwLock<HarnessRegistry>,
     /// Live sign-in relays, one per harness: the console polls their view
@@ -253,6 +295,11 @@ pub struct Supervisor {
     /// (one process per prompt): the turn was interrupted for it, and the
     /// turn's end sends it before anything queued.
     steer_next: StdMutex<HashMap<SessionId, Steered>>,
+    /// Chats recorded as `starting` whose App is still being started, so
+    /// they have no live entry yet, each with whether a stop asked for it
+    /// meanwhile. A stop cannot reach such a chat's process; it leaves this
+    /// mark, and the start stops the App as soon as it is up.
+    starting: StdMutex<HashMap<SessionId, bool>>,
     /// The daemon's own machine - sessions run here, plugins ride from here.
     this_machine: MachineId,
     /// Each harness's command list per workspace, as the composer's /
@@ -393,6 +440,7 @@ impl Supervisor {
             store,
             sessions: AsyncMutex::new(HashMap::new()),
             events: broadcast::channel(1024).0,
+            recap: StdMutex::new(crate::features::recap::LocalRecap::new(&data_dir)),
             registry: StdRwLock::new(registry),
             signins: StdMutex::new(HashMap::new()),
             app_accounts: crate::app_accounts::AppAccounts::open(&data_dir),
@@ -407,6 +455,7 @@ impl Supervisor {
             webhooks: StdMutex::new(WebhookMemory::default()),
             stderr_ring: StdMutex::new(HashMap::new()),
             steer_next: StdMutex::new(HashMap::new()),
+            starting: StdMutex::new(HashMap::new()),
             this_machine,
             command_cache: Arc::new(StdMutex::new(HashMap::new())),
             commands_rev: Arc::new(std::sync::atomic::AtomicU64::new(1)),
@@ -582,6 +631,15 @@ impl Supervisor {
         me: openremote_core::DeviceId,
     ) -> Result<Session, SupervisorError> {
         let mut session = self.session(id)?;
+        if session
+            .app_account_id
+            .as_deref()
+            .is_some_and(|id| self.is_plan_account(id))
+        {
+            return Err(SupervisorError::Conflict(
+                "ChatGPT plan chats stay on this computer.".into(),
+            ));
+        }
         match session.executor {
             Some(runner) if runner == me => return Ok(session),
             Some(_) => {
@@ -732,6 +790,7 @@ impl Supervisor {
     }
 
     fn publish_batch(&self, id: &SessionId, events: &[Event]) {
+        crate::features::recap::record(self, id, events);
         let mut structural = false;
         for event in events {
             if !matches!(
@@ -1149,6 +1208,8 @@ impl Supervisor {
     pub async fn start_sign_in(
         self: &Arc<Self>,
         harness_id: &str,
+        method: Option<crate::signin::CodexSignInMethod>,
+        request_id: &str,
     ) -> Result<crate::signin::SignInView, SupervisorError> {
         if !crate::signin::login_supported(harness_id) {
             return Err(SupervisorError::Harness(format!(
@@ -1196,12 +1257,14 @@ impl Supervisor {
         // A settled relay makes room for the fresh one: the old run's view
         // stays answerable (the console may still be showing its last
         // beat), but the new run replaces it in the map.
-        if let Some(existing) = self.signins.lock().expect("signin lock").get(harness_id) {
-            if existing.view().running {
-                return Err(SupervisorError::Conflict(format!(
-                    "a sign-in for '{harness_id}' is already in progress"
-                )));
-            }
+        if method.is_none()
+            && self
+                .sign_in_view(harness_id)
+                .is_some_and(|view| view.running)
+        {
+            return Err(SupervisorError::Conflict(format!(
+                "a sign-in for '{harness_id}' is already in progress"
+            )));
         }
 
         if matches!(kind, SignInKind::Pi) {
@@ -1218,19 +1281,48 @@ impl Supervisor {
             return Ok(run.view());
         }
 
-        let (run, mut child) = match kind {
-            SignInKind::Freehand(target) => {
-                crate::signin::spawn_freehand_login(&target).map_err(SupervisorError::Harness)?
+        let (run, mut child) = if let (Some(method), SignInKind::Cli(resolution)) = (method, &kind)
+        {
+            // The CLI's loopback server is shared by the machine and named
+            // accounts. Device login may also try to bind it on fallback.
+            let _mutation = lock_recovering(&self.account_mutations);
+            let mut signins = lock_recovering(&self.signins);
+            if let Some(view) = signins.get(harness_id).map(|run| run.view()) {
+                if view.run_id.as_deref() == Some(request_id) {
+                    return Ok(view);
+                }
+                if view.running {
+                    return Err(SupervisorError::Conflict(format!(
+                        "a sign-in for '{harness_id}' is already in progress"
+                    )));
+                }
             }
-            SignInKind::Cli(resolution) => crate::signin::spawn_login(harness_id, &resolution)
-                .await
-                .map_err(SupervisorError::Harness)?,
-            SignInKind::Pi => unreachable!(),
+            if self.managed_sign_in_conflicts_with(method) {
+                return Err(SupervisorError::Conflict(
+                    "finish the other Codex sign-in on this machine before using browser sign-in"
+                        .into(),
+                ));
+            }
+            let (run, child) =
+                crate::signin::spawn_codex_login(resolution, None, method, Some(request_id))
+                    .map_err(SupervisorError::Harness)?;
+            signins.insert(harness_id.into(), Arc::clone(&run));
+            (run, child)
+        } else {
+            let (run, child) = match kind {
+                SignInKind::Freehand(target) => crate::signin::spawn_freehand_login(&target)
+                    .map_err(SupervisorError::Harness)?,
+                SignInKind::Cli(resolution) => crate::signin::spawn_login(harness_id, &resolution)
+                    .await
+                    .map_err(SupervisorError::Harness)?,
+                SignInKind::Pi => unreachable!(),
+            };
+            self.signins
+                .lock()
+                .expect("signin lock")
+                .insert(harness_id.to_string(), std::sync::Arc::clone(&run));
+            (run, child)
         };
-        self.signins
-            .lock()
-            .expect("signin lock")
-            .insert(harness_id.to_string(), std::sync::Arc::clone(&run));
 
         // The reaper: the CLI's exit settles the relay, then the registry
         // re-probes so the sign-in fact is the harness's own status words.
@@ -1242,8 +1334,27 @@ impl Supervisor {
             // stop that lands before the reaper reaches its wait still
             // takes effect.
             let stop = reaper_run.stopped();
+            let timeout = if method.is_some() {
+                crate::signin::codex_timeout()
+            } else {
+                crate::signin::timeout()
+            };
             tokio::select! {
+                _ = reaper_run.device_fallback(), if method == Some(crate::signin::CodexSignInMethod::DeviceCode) => {
+                    let _ = child.kill().await;
+                    reaper_run.finish_managed(Err(crate::signin::CodexSignInMethod::DeviceCode.failure()));
+                }
                 status = child.wait() => {
+                    if let Some(method) = method {
+                        let result = if status.is_ok_and(|status| status.success()) {
+                            supervisor.swap_in_fresh_registry().await;
+                            Ok(())
+                        } else {
+                            Err(method.failure())
+                        };
+                        reaper_run.finish_managed(result);
+                        return;
+                    }
                     let settled = match status {
                         Ok(status) => crate::signin::settle(&reaper_run, &status),
                         Err(err) => crate::signin::fail(&reaper_run, &err.to_string()),
@@ -1254,11 +1365,19 @@ impl Supervisor {
                 }
                 _ = stop => {
                     let _ = child.kill().await;
-                    crate::signin::fail(&reaper_run, "stopped");
+                    if method.is_some() {
+                        reaper_run.finish_managed(Err("Sign-in cancelled.".into()));
+                    } else {
+                        crate::signin::fail(&reaper_run, "stopped");
+                    }
                 }
-                _ = tokio::time::sleep(crate::signin::timeout()) => {
+                _ = tokio::time::sleep(timeout) => {
                     let _ = child.kill().await;
-                    crate::signin::fail(&reaper_run, "login timed out after ten minutes");
+                    if method.is_some() {
+                        reaper_run.finish_managed(Err("Codex sign-in timed out. Try again.".into()));
+                    } else {
+                        crate::signin::fail(&reaper_run, "login timed out after ten minutes");
+                    }
                 }
             }
         });
@@ -1293,9 +1412,14 @@ impl Supervisor {
     /// Stop a running sign-in relay - a human who abandoned the browser
     /// flow should not wait out the timeout to try again. Stopping a
     /// relay that already settled is a no-op, not an error.
-    pub fn stop_sign_in(&self, harness_id: &str) {
+    pub fn stop_sign_in(&self, harness_id: &str, allow_browser: bool, expected_run: Option<&str>) {
         if let Some(run) = self.signins.lock().expect("signin lock").get(harness_id) {
-            run.stop();
+            let view = run.view();
+            if view.visible_to(allow_browser)
+                && expected_run.is_none_or(|id| view.run_id.as_deref() == Some(id))
+            {
+                run.stop();
+            }
         }
     }
 
@@ -2301,7 +2425,7 @@ impl Supervisor {
         self: &Arc<Self>,
         harness: &str,
         workspace: Option<std::path::PathBuf>,
-        model: Option<String>,
+        mut model: Option<String>,
         effort: Option<String>,
         permission_mode: Option<String>,
         fast: bool,
@@ -2314,6 +2438,114 @@ impl Supervisor {
         participant_bot_ids: Vec<String>,
         brief_mode: Option<String>,
     ) -> Result<Session, SupervisorError> {
+        if executor.is_some()
+            && app_account_id
+                .as_deref()
+                .is_some_and(|id| self.is_plan_account(id))
+        {
+            return Err(SupervisorError::Conflict(
+                "ChatGPT plan chats run locally. Turn off Cloud for this chat.".into(),
+            ));
+        }
+        let plan = self.plan_lease(app_account_id.as_deref()).await?;
+        if let Some(plan) = &plan {
+            let available = Self::plan_catalog(plan).await?;
+            let picked = model.as_deref().map(str::trim).filter(|id| !id.is_empty());
+            if let Some(picked) = picked {
+                if !available.iter().any(|entry| entry.model == picked) {
+                    return Err(SupervisorError::Conflict(
+                        "Choose a model available to this ChatGPT plan.".into(),
+                    ));
+                }
+            } else {
+                model = available.first().map(|entry| entry.model.clone());
+                if model.is_none() {
+                    return Err(SupervisorError::Conflict(
+                        "Choose a model available to this ChatGPT plan.".into(),
+                    ));
+                }
+            }
+        }
+        let new = self.record_new_chat(
+            harness,
+            workspace,
+            model,
+            effort,
+            permission_mode,
+            fast,
+            executor,
+            endpoint_id,
+            app_account_id,
+            parent,
+            title,
+            bot_id,
+            participant_bot_ids,
+            brief_mode,
+            plan,
+        )?;
+        self.start_new_chat(new).await
+    }
+
+    /// `record_new_chat` for a chat that starts out somewhere, as
+    /// `create_session_in` makes one: a team's worker is recorded while its
+    /// team's other starts wait, and started once they need not.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_chat_in(
+        self: &Arc<Self>,
+        harness: &str,
+        workspace: Option<std::path::PathBuf>,
+        model: Option<String>,
+        effort: Option<String>,
+        permission_mode: Option<String>,
+        fast: bool,
+        executor: Option<openremote_core::DeviceId>,
+        endpoint_id: Option<String>,
+        app_account_id: Option<String>,
+        parent: Option<ParentLink>,
+        title: Option<String>,
+        bot_id: Option<String>,
+    ) -> Result<NewChat, SupervisorError> {
+        self.record_new_chat(
+            harness,
+            workspace,
+            model,
+            effort,
+            permission_mode,
+            fast,
+            executor,
+            endpoint_id,
+            app_account_id,
+            parent,
+            title,
+            bot_id,
+            Vec::new(),
+            None,
+            None,
+        )
+    }
+
+    /// Record a new chat as `starting`: from here it is in every list, and
+    /// a stop of it is kept for its start (see `ask_start_to_stop`). The
+    /// caller goes on with `start_new_chat` whatever happens.
+    #[allow(clippy::too_many_arguments)]
+    fn record_new_chat(
+        self: &Arc<Self>,
+        harness: &str,
+        workspace: Option<std::path::PathBuf>,
+        model: Option<String>,
+        effort: Option<String>,
+        permission_mode: Option<String>,
+        fast: bool,
+        executor: Option<openremote_core::DeviceId>,
+        endpoint_id: Option<String>,
+        app_account_id: Option<String>,
+        parent: Option<ParentLink>,
+        title: Option<String>,
+        bot_id: Option<String>,
+        participant_bot_ids: Vec<String>,
+        brief_mode: Option<String>,
+        plan: Option<crate::app_accounts::PlanLease>,
+    ) -> Result<NewChat, SupervisorError> {
         // A custom model id is free text in the harness's own spelling -
         // the only bar is shape, never the catalog. An empty pick means
         // unpicked, never a model named "".
@@ -2327,6 +2559,12 @@ impl Supervisor {
         };
         let codex_home =
             self.account_home(harness, app_account_id.as_deref(), endpoint_id.as_deref())?;
+        let permission_mode = if plan.is_some() {
+            Some("plan".into())
+        } else {
+            permission_mode
+        };
+        let fast = fast && plan.is_none();
         let Some(backend) = self.backend(harness) else {
             return Err(SupervisorError::Harness(format!(
                 "harness '{harness}' is not available"
@@ -2388,7 +2626,36 @@ impl Supervisor {
             parent,
         };
         let id = session.id;
+        // Marked before it is recorded: a stop that finds the chat in the
+        // list has somewhere to leave its word.
+        let mark = StartMark::new(self, id);
         self.emit_all(&id, vec![EventPayload::SessionCreated { session }])?;
+        Ok(NewChat {
+            id,
+            backend,
+            binding,
+            codex_home,
+            plan,
+            mark,
+        })
+    }
+
+    /// Start the App of a chat `record_new_chat` recorded: it ends running,
+    /// failed, or (asked to stop meanwhile) stopped with its App gone.
+    pub(crate) async fn start_new_chat(
+        self: &Arc<Self>,
+        new: NewChat,
+    ) -> Result<Session, SupervisorError> {
+        let NewChat {
+            id,
+            backend,
+            binding,
+            codex_home,
+            plan,
+            mark,
+        } = new;
+        let current = self.session(&id)?;
+        let harness = current.harness.as_str();
         let notes = self.rerun_plugin_commands(harness).await;
         if !notes.is_empty() {
             self.emit_all(
@@ -2400,7 +2667,6 @@ impl Supervisor {
             )?;
         }
 
-        let current = self.session(&id)?;
         let depth = current.parent.as_ref().map_or(0, |p| p.depth);
         let opts = openremote_harness::SpawnOptions {
             cwd: current.workspace.clone().unwrap_or_else(Self::home_dir),
@@ -2416,18 +2682,32 @@ impl Supervisor {
             allowed_tools: self.allowed_tools(&current.harness),
             state_dir: Some(self.harness_state_dir(&current.harness)),
             codex_home,
+            codex_plan_token: plan.as_ref().map(|lease| lease.token.clone()),
             extra_env: self.session_env_for(&id, depth),
         };
         match backend.spawn(opts).await {
-            Ok((driver, rx)) => {
-                let entry = SessionEntry::new(driver, current.permission_mode);
-                let generation = lock_recovering(&entry.process).generation;
+            Ok((mut driver, rx)) => {
                 let mut sessions = self.sessions.lock().await;
-                sessions.insert(id, entry);
-                drop(sessions);
-                self.spawn_pump(id, generation, rx);
+                // Under the map's lock: a stop that finds no entry and then
+                // no mark knows the entry is in place.
+                if mark.finish() {
+                    // Stopped while it started: the stop already settled the
+                    // chat, and its App goes before it is ever reachable.
+                    drop(sessions);
+                    drop(rx);
+                    let _ = driver.shutdown().await;
+                } else {
+                    let entry = SessionEntry::new(driver, current.permission_mode.clone());
+                    lock_recovering(&entry.process).plan_generation =
+                        plan.as_ref().map(|lease| lease.generation);
+                    let generation = lock_recovering(&entry.process).generation;
+                    sessions.insert(id, entry);
+                    drop(sessions);
+                    self.spawn_pump(id, generation, rx);
+                }
             }
             Err(e) => {
+                let stopped = mark.finish();
                 let reason = e.to_string();
                 // Lazy eviction: a spawn that failed
                 // while the resolved files are gone means the harness was
@@ -2435,13 +2715,16 @@ impl Supervisor {
                 // re-probe instead of failing every create with a raw OS
                 // error while the console keeps listing it.
                 self.evict_harness_if_gone(harness);
-                self.emit_all(
-                    &id,
-                    vec![EventPayload::SessionStatusChanged {
-                        status: SessionStatus::Failed,
-                        reason: Some(reason),
-                    }],
-                )?;
+                // A chat stopped while it started stays stopped.
+                if !stopped {
+                    self.emit_all(
+                        &id,
+                        vec![EventPayload::SessionStatusChanged {
+                            status: SessionStatus::Failed,
+                            reason: Some(reason),
+                        }],
+                    )?;
+                }
             }
         }
         self.session(&id)
@@ -3123,6 +3406,36 @@ impl Supervisor {
         session: &Session,
         settings: &openremote_harness::SessionSettings,
     ) -> Result<(), SupervisorError> {
+        if let Some(account) = session
+            .app_account_id
+            .as_deref()
+            .filter(|account| self.is_plan_account(account))
+        {
+            if settings.fast == Some(true)
+                || settings
+                    .permission_mode
+                    .as_deref()
+                    .is_some_and(|mode| mode != "plan")
+            {
+                return Err(SupervisorError::Conflict(
+                    "Fast mode and coding tools are unavailable in the ChatGPT plan preview."
+                        .into(),
+                ));
+            }
+            if let Some(model) = settings.model.as_deref() {
+                let available = self
+                    .plan_models(account)
+                    .await?
+                    .iter()
+                    .any(|entry| entry.model == model);
+                if !available {
+                    return Err(SupervisorError::Conflict(
+                        "Choose a model available to this ChatGPT plan.".into(),
+                    ));
+                }
+            }
+            return Ok(());
+        }
         if let Some(word) = settings.permission_mode.as_deref() {
             let row = self
                 .registry
@@ -3300,7 +3613,28 @@ impl Supervisor {
         for_app_switch: bool,
     ) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
-        let entry = self.entry(id).await?;
+        let entry = match self.entry(id).await {
+            Ok(entry) => entry,
+            Err(missing) => {
+                // A chat whose App is still starting has no process to stop
+                // yet: it is stopped now, and its App as soon as it is up.
+                if !for_app_switch && self.ask_start_to_stop(id) {
+                    if self.session(id)?.status.is_alive() {
+                        self.emit_all(
+                            id,
+                            vec![EventPayload::SessionStatusChanged {
+                                status: SessionStatus::Stopped,
+                                reason: None,
+                            }],
+                        )?;
+                    }
+                    return self.session(id);
+                }
+                // Or its start ended just now: its entry goes in before its
+                // mark comes off.
+                self.entry(id).await.map_err(|_| missing)?
+            }
+        };
         {
             let _order = entry.order.lock().await;
             if for_app_switch {
@@ -3352,9 +3686,16 @@ impl Supervisor {
     /// retires pending decisions, and removes the live entry.
     pub async fn force_stop_only(&self, id: &SessionId) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
-        let entry = match self.entry(id).await {
-            Ok(entry) => entry,
-            Err(_) => {
+        let mut entry = self.entry(id).await.ok();
+        // A chat whose App is still starting is settled below, and its App
+        // stopped as soon as it is up; one whose start just ended has its
+        // entry by now.
+        if entry.is_none() && !self.ask_start_to_stop(id) {
+            entry = self.entry(id).await.ok();
+        }
+        let entry = match entry {
+            Some(entry) => entry,
+            None => {
                 // Already absent from the live map: still ensure stored status
                 // settles cleanly if a previous stop left it alive.
                 let mut payloads = self.open_turn_boundary_with(id, TurnOutcome::Interrupted);
@@ -3644,6 +3985,13 @@ impl Supervisor {
                 "session {id} is already running"
             )));
         }
+        // Stopped while its first start was under way: that App is not
+        // gone yet, and two would answer for one chat.
+        if self.is_starting(id) {
+            return Err(SupervisorError::Conflict(
+                "The chat is still stopping.".into(),
+            ));
+        }
         // A chat that moved where its harness's conversation couldn't follow
         // starts a fresh one there; its next message carries the chat so far
         // (carry.rs).
@@ -3663,7 +4011,8 @@ impl Supervisor {
             })?),
         };
         let notes = self.rerun_plugin_commands(&session.harness).await;
-        let (backend, opts) = self.relaunch_options(&session, harness_ref)?;
+        let plan = self.plan_lease(session.app_account_id.as_deref()).await?;
+        let (backend, opts) = self.relaunch_options(&session, harness_ref, plan.as_ref())?;
         let (driver, rx) = match backend.spawn(opts).await {
             Ok(pair) => pair,
             Err(e) => {
@@ -3675,6 +4024,8 @@ impl Supervisor {
             }
         };
         let entry = SessionEntry::new(driver, session.permission_mode);
+        lock_recovering(&entry.process).plan_generation =
+            plan.as_ref().map(|lease| lease.generation);
         let generation = lock_recovering(&entry.process).generation;
         self.sessions.lock().await.insert(*id, entry);
         let mut events = vec![EventPayload::SessionStatusChanged {
@@ -3695,6 +4046,7 @@ impl Supervisor {
         &self,
         session: &Session,
         resume: Option<String>,
+        plan: Option<&crate::app_accounts::PlanLease>,
     ) -> Result<(Backend, openremote_harness::SpawnOptions), SupervisorError> {
         let backend = self.backend(&session.harness).ok_or_else(|| {
             SupervisorError::Harness(format!("harness '{}' is not available", session.harness))
@@ -3730,6 +4082,7 @@ impl Supervisor {
                 allowed_tools: self.allowed_tools(&session.harness),
                 state_dir: Some(self.harness_state_dir(&session.harness)),
                 codex_home,
+                codex_plan_token: plan.map(|lease| lease.token.clone()),
                 extra_env: self.session_env_for(&session.id, depth),
             },
         ))
@@ -3751,7 +4104,23 @@ impl Supervisor {
                 "the chat is no longer running".into(),
             ));
         }
-        if lock_recovering(&entry.process).permission == session.permission_mode {
+        let busy = matches!(
+            session.status,
+            SessionStatus::Working | SessionStatus::Waiting
+        );
+        // Never interrupt an in-flight turn to rotate credentials. Before
+        // the next turn, refresh once per account and resume at the saved
+        // thread if the running app-server holds an older access token.
+        let plan = if busy {
+            None
+        } else {
+            self.plan_lease(session.app_account_id.as_deref()).await?
+        };
+        let new_plan_generation = plan.as_ref().map(|lease| lease.generation);
+        let needs_rotation = new_plan_generation.is_some()
+            && lock_recovering(&entry.process).plan_generation != new_plan_generation;
+        if lock_recovering(&entry.process).permission == session.permission_mode && !needs_rotation
+        {
             return Ok(());
         }
         let mut driver = entry.driver.lock().await;
@@ -3779,7 +4148,7 @@ impl Supervisor {
             return Ok(());
         }
         let (backend, opts) =
-            self.relaunch_options(&session, session.harness_session_ref.clone())?;
+            self.relaunch_options(&session, session.harness_session_ref.clone(), plan.as_ref())?;
         let supervisor = self.this.upgrade().expect("live supervisor");
         driver.shutdown().await?;
         let (replacement, rx) = match backend.spawn(opts).await {
@@ -3803,6 +4172,7 @@ impl Supervisor {
             generation,
             permission: session.permission_mode,
             pending_steers: None,
+            plan_generation: new_plan_generation,
         };
         forget_live_settings(id);
         lock_recovering(&self.stderr_ring).remove(id);
@@ -4024,6 +4394,23 @@ impl Supervisor {
             self.emit_all(&session_id, payloads)?;
         }
         self.decision(decision_id)
+    }
+
+    /// Ask a chat whose App is still starting to stop once it is up. False
+    /// when no start of that chat is under way.
+    fn ask_start_to_stop(&self, id: &SessionId) -> bool {
+        match lock_recovering(&self.starting).get_mut(id) {
+            Some(asked) => {
+                *asked = true;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether a chat's App is still starting.
+    fn is_starting(&self, id: &SessionId) -> bool {
+        lock_recovering(&self.starting).contains_key(id)
     }
 
     async fn entry(&self, id: &SessionId) -> Result<SessionEntry, SupervisorError> {
@@ -4424,7 +4811,10 @@ impl Supervisor {
         // Workers' reports queued one after another are read in one turn.
         let reports = queue.iter().take_while(|m| team::joins_a_batch(m)).count();
         let next = if reports > 1 {
-            team::one_turn_of(queue.drain(..reports).collect())
+            team::one_turn_of(
+                queue.drain(..reports).collect(),
+                self.team_settings().compact_tools,
+            )
         } else {
             queue.remove(0)
         };

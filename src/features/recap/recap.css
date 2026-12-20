@@ -1,0 +1,97 @@
+.wr-recap {
+  container-type: inline-size;
+  max-inline-size: 44rem;
+  margin-block-start: var(--space-3);
+  padding-block-end: var(--space-3);
+  border-block-end: 1px solid var(--line);
+}
+
+.wr-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  margin-block-end: var(--space-2);
+}
+
+.wr-head .pn-section { margin: 0; }
+
+.wr-range, .wr-foot, .wr-message {
+  color: var(--text-muted);
+  font: var(--type-caption);
+}
+
+.wr-body {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-field);
+}
+
+.wr-counts, .wr-details {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3);
+}
+
+.wr-details { border-block-start: 1px solid var(--line); }
+
+.wr-entry {
+  min-inline-size: 0;
+  min-block-size: 36px;
+  font: var(--type-caption);
+  color: var(--text-muted);
+}
+
+.wr-entry dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.wr-counts dd { font: var(--type-section); font-weight: 600; }
+
+.wr-message {
+  position: absolute;
+  inset-block-start: var(--space-3);
+  inset-inline: var(--space-3);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.wr-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: calc(var(--space-8) + var(--space-2));
+  padding-block-start: var(--space-1);
+}
+
+.wr-setting-status { min-block-size: var(--space-6); }
+
+@container (min-width: 28rem) {
+  .wr-counts { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+@container (max-width: 23rem) {
+  .wr-counts, .wr-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wr-foot { min-block-size: calc(var(--space-8) + var(--space-6)); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .wr-entry:not(.wr-space) {
+    animation: wr-appear var(--motion-view) var(--motion-out) both;
+  }
+}
+
+@keyframes wr-appear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

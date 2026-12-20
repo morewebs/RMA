@@ -118,6 +118,21 @@ function settled(session, result) {
 // one that can still boot and run its brief.
 const STILL_STARTING = 'It was still starting, so it could not be stopped yet.'
 
+// Whether a member that answered "not running" may still run. The list the
+// caller holds can be a poll behind, so a member it shows starting is asked
+// again: one that booted and exited since is down, and one still starting,
+// or running by now, is not. A client that cannot be asked, or does not
+// answer, leaves the list's word standing.
+async function mayStillRun(client, session) {
+  if (canonical(session.status) !== 'starting') return false
+  if (typeof client?.session !== 'function') return true
+  try {
+    return isLive(await client.session(session.id))
+  } catch (err) {
+    return !notRunning(err)
+  }
+}
+
 /**
  * Stop these members level by level; every member answers, and none aborts
  * the rest. With `vouched`, a team stop has already taken every member down,
@@ -127,13 +142,14 @@ export async function stopEach(client, levels, { vouched = false } = {}) {
   const members = []
   for (const level of levels) {
     const results = await Promise.allSettled(level.map((session) => client.stop(session.id)))
-    level.forEach((session, i) => {
+    const rows = await Promise.all(level.map(async (session, i) => {
       const row = settled(session, results[i])
-      if (row.outcome !== NOT_RUNNING) members.push(row)
-      else if (vouched) members.push({ ...row, outcome: STOPPED })
-      else if (canonical(session.status) === 'starting') members.push(member(session, FAILED, STILL_STARTING))
-      else members.push(row)
-    })
+      if (row.outcome !== NOT_RUNNING) return row
+      if (vouched) return { ...row, outcome: STOPPED }
+      if (await mayStillRun(client, session)) return member(session, FAILED, STILL_STARTING)
+      return row
+    }))
+    members.push(...rows)
   }
   return members
 }

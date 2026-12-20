@@ -5,7 +5,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { DaemonApi, clearConnection, loadConnection, nextRetryDelay, sameDaemon, saveConnection, sessionGone } from '../api/daemon.js'
 import { chatFromSession, firstPromptText, foldEvents, mergeSessionIntoChat, titleFrom, vanishedChatIds } from './reducer.js'
-import { BEAT_INTERVAL_MS, BEAT_STREAM_INTERVAL_MS, createBeatLoop } from './beat.js'
+import { attachWorkspaceStream, createBeatLoop } from './beat.js'
+import { scheduleFold } from './fold-clock.js'
 import { samePayload } from './same.js'
 import { errorCopy } from '../error-copy.js'
 import { isMobile, openExternal } from '../platform.js'
@@ -14,7 +15,7 @@ import { relayAppSignIn } from '../app-signin.js'
 import { loadArchived, saveArchived, withArchived } from '../archive.js'
 import { webFetch } from '../web/transport.js'
 import { descendantsOf } from '../team.js'
-import { chatClient, stopTree as stopTreeOn } from '../stop-tree.js'
+import { chatClient, runsElsewhere, stopTree as stopTreeOn } from '../stop-tree.js'
 import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } from '../team-teardown.js'
 import { firstMessageDelivery } from '../first-message.js'
 
@@ -31,17 +32,6 @@ const dial = (url, token, prefix = '') => new DaemonApi(url, token, prefix, webF
 // When to enable the waiting state's recovery poll on a slow startup.
 // Both states show the same startup indicator, not a failure.
 const BOOT_GRACE_MS = 2500
-
-// The frame the events wait for. A stream can deliver a replay of hundreds of
-// events in one tick (a chat reopened, a reconnect, a fast harness), and every
-// event used to copy the chat and its whole timeline. Queueing the events and
-// folding the frame's batch against one copy is the same fold in the same
-// order, published once per frame. The fallback keeps this working where
-// there is no frame clock (a test, a headless harness).
-const nextFrame =
-  typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16)
-const cancelFrame =
-  typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : (id) => clearTimeout(id)
 
 export function ConsoleProvider({ children }) {
   const [api, setApi] = useState(() => {
@@ -74,6 +64,9 @@ export function ConsoleProvider({ children }) {
   // beside it: both read the same lists and neither guards on recency, so the boot's
   // slower answer could land after the beat's and put a deleted chat back.
   const [bootSettled, setBootSettled] = useState(false)
+  // When the boot's own reads answered, so the beat's first catch-up does not
+  // read every list again straight after them.
+  const bootAnsweredAt = useRef(Number.NEGATIVE_INFINITY)
   // What the shell last said about the daemon, including why it is not
   // running. Null until it answers once.
   const [daemon, setDaemon] = useState(null)
@@ -153,8 +146,9 @@ export function ConsoleProvider({ children }) {
   const [archived, setArchived] = useState(loadArchived)
   const streamsRef = useRef(new Map())
   const chatsRef = useRef({})
-  // The events of the frame being gathered, one queue per chat, and the frame
-  // that will fold them. See nextFrame above for why they wait.
+  // The events of the frame being gathered, one queue per chat, and the
+  // cancel of the fold that will take them. fold-clock.js says why they wait,
+  // and why a hidden window still folds them.
   const pendingRef = useRef(new Map())
   const frameRef = useRef(null)
   const sessionsRef = useRef([])
@@ -195,6 +189,7 @@ export function ConsoleProvider({ children }) {
     // A new daemon means a new boot: the beat must wait for it again rather than
     // race it with the previous chain's flag still set.
     setBootSettled(false)
+    bootAnsweredAt.current = Number.NEGATIVE_INFINITY
     resetAnswered()
   }, [resetAnswered])
 
@@ -507,6 +502,7 @@ export function ConsoleProvider({ children }) {
         setAutomationsAnswered(true)
       }
       if (!ready) setConnection({ state: 'connected', error: null })
+      bootAnsweredAt.current = Date.now()
       // The beat can take over now that the initial reads cannot race it.
       setBootSettled(true)
     })()
@@ -533,12 +529,15 @@ export function ConsoleProvider({ children }) {
     if (!api.ready || !bootSettled) return undefined
     const beat = createBeatLoop({
       currentConnection: () => connectionRef.current,
+      answeredAt: bootAnsweredAt.current,
       run: async () => {
         // Chat metadata is time-sensitive. A slow capability or Cloud
         // probe must not hold up a session list that already arrived.
+        // An unchanged list keeps its identity, like capabilities below: a
+        // new array re-renders every consumer and rebuilds every chat record.
         const sessionRead = api.sessions().then(list => {
           if (stillCurrent(api)) {
-            setSessions(list ?? [])
+            setSessions((current) => (samePayload(current, list) ? current : list ?? []))
             setSessionsAnswered(true)
           }
           return list
@@ -608,43 +607,11 @@ export function ConsoleProvider({ children }) {
     beatLoopRef.current = beat
     beat.start()
     // Subscribe to the daemon's workspace revision SSE stream when available:
-    // backs off fallback polling from 2.5s to 15s while live and kicks a beat
-    // immediately on every structural change. Older daemons returning 404/405
-    // fall back cleanly to 2.5s polling without retry spam.
-    let stopWorkspaceStream = null
-    let workspaceRetryTimer = null
-    let workspaceRetryDelay = 0
-    let disposed = false
-    const openWorkspaceStream = () => {
-      if (disposed || typeof api.workspaceStream !== 'function') return
-      stopWorkspaceStream = api.workspaceStream({
-        onOpen: () => {
-          if (disposed) return
-          workspaceRetryDelay = 0
-          beat.setIntervalMs(BEAT_STREAM_INTERVAL_MS)
-        },
-        onRevision: () => {
-          if (disposed) return
-          beat.notify()
-        },
-        onClose: (err) => {
-          stopWorkspaceStream = null
-          if (disposed) return
-          beat.setIntervalMs(BEAT_INTERVAL_MS)
-          if (err?.status === 404 || err?.status === 405) return
-          workspaceRetryDelay = nextRetryDelay(workspaceRetryDelay)
-          workspaceRetryTimer = setTimeout(() => {
-            workspaceRetryTimer = null
-            openWorkspaceStream()
-          }, workspaceRetryDelay)
-        },
-      })
-    }
-    openWorkspaceStream()
+    // backs off fallback polling while it is live and asks for a beat on every
+    // structural change. The wiring is beat.js's, tested there.
+    const stopWorkspaceStream = attachWorkspaceStream(beat, api)
     return () => {
-      disposed = true
-      if (workspaceRetryTimer != null) clearTimeout(workspaceRetryTimer)
-      stopWorkspaceStream?.()
+      stopWorkspaceStream()
       beat.stop()
       if (beatLoopRef.current === beat) beatLoopRef.current = null
     }
@@ -716,7 +683,7 @@ export function ConsoleProvider({ children }) {
       const list = queued.get(id)
       if (list) list.push(event)
       else queued.set(id, [event])
-      if (frameRef.current === null) frameRef.current = nextFrame(flushEvents)
+      if (frameRef.current === null) frameRef.current = scheduleFold(flushEvents)
     },
     [flushEvents],
   )
@@ -834,7 +801,7 @@ export function ConsoleProvider({ children }) {
       streams.clear()
       pendingRef.current.clear()
       if (frameRef.current !== null) {
-        cancelFrame(frameRef.current)
+        frameRef.current()
         frameRef.current = null
       }
     }
@@ -909,10 +876,10 @@ export function ConsoleProvider({ children }) {
   const createChat = useCallback(
     async (
       text, workspace, harness, model, fast, effort, permissionMode,
-      { deviceId = null, synced = false, mentionedChats = [], endpointId = null, appAccountId = null, attachments = [], returnDelivery = false, botId = null, worktree = false } = {},
+      { deviceId = null, synced = false, mentionedChats = [], endpointId = null, appAccountId = null, attachments = [], returnDelivery = false, botId = null, worktree = false, requestId = null } = {},
     ) => {
       const session = await api.createSession({
-        harness, workspace, model, effort, fast, permissionMode, endpointId, appAccountId, deviceId, synced, botId, worktree,
+        harness, workspace, model, effort, fast, permissionMode, endpointId, appAccountId, deviceId, synced, botId, worktree, requestId,
       })
       ensureChat(session)
       // Return a live chat ID before waiting on prompt delivery. The error
@@ -1380,11 +1347,18 @@ export function ConsoleProvider({ children }) {
     [api, applyArchived, askTeam, settleTeamAsk, stopTree],
   )
 
+  // `options.requestId` retries a prompt whose answer never came back under
+  // its own request id, so the daemon answers from its receipt rather than
+  // saying it twice. A chat another device runs keeps that receipt there:
+  // this daemon only passes the prompt on, so it is not asked for one.
   const sendPrompt = useCallback(
-    async (chatId, text, mentionedChats = [], attachments = []) => {
-      await api.prompt(chatId, text.trim(), mentionedChats, attachments)
+    async (chatId, text, mentionedChats = [], attachments = [], options = {}) => {
+      const thisDevice = cloud?.device?.id ?? null
+      const executor = sessionsRef.current.find((s) => s.id === chatId)?.executor ?? chatsRef.current[chatId]?.executor ?? null
+      const elsewhere = Boolean(thisDevice) && runsElsewhere(executor, thisDevice)
+      await api.prompt(chatId, text.trim(), mentionedChats, attachments, { ...options, elsewhere })
     },
-    [api],
+    [api, cloud],
   )
 
   // Model, effort, or fast on a live chat. The session.updated event folds
@@ -1502,8 +1476,8 @@ export function ConsoleProvider({ children }) {
   // ---- harness sign-in ----
 
   const signIn = useCallback(
-    (harnessId, { onBeat, deviceId = null } = {}) =>
-      relayAppSignIn(api.device(deviceId), harnessId, { onBeat, onSettled: refreshCapabilities }),
+    (harnessId, { method, onBeat, deviceId = null } = {}) =>
+      relayAppSignIn(api.device(deviceId), harnessId, { method, onBeat, onSettled: refreshCapabilities }),
     [api, refreshCapabilities],
   )
 

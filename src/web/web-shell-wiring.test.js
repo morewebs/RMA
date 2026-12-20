@@ -125,3 +125,24 @@ test('the web entry and shell share one full-window loading screen without stack
     assert.equal(text.includes('\u2013'), false, `en dash found in ${file}`)
   }
 })
+
+test('a chat read before keeps up with its status on every summary poll', () => {
+  // The rules are sync-view.js's, tested there: this pins that the provider
+  // uses them, so a worker's row cannot freeze at the status it was first
+  // read with.
+  const provider = read('console.jsx')
+  assert.match(provider, /cached \? refreshedSession\(cached, row\) : syncedSession\(row\)/)
+  assert.match(provider, /staleSummaryRows\(rows, \{/)
+  assert.match(provider, /foldPage\(before, row, events,/)
+})
+
+test('a busy list does not read every log it lists on every poll', () => {
+  // The limits are sync-view.js's: this pins that the provider hands it the
+  // rows an open chat already reads and when each row was last read, and
+  // that an open chat's own pages fold into its row.
+  const provider = read('console.jsx')
+  assert.match(provider, /watched: \(row\) => chatPolls\.current\.has\(row\.id\)/)
+  assert.match(provider, /readAt: rowReadAt\.current/)
+  assert.doesNotMatch(provider, /staleSummaryRows\(rows, \{[^}]*limit: 12/, 'the stale reads keep their own small cap')
+  assert.match(provider, /foldIntoRow\(\{ id, executor: chat\.executor/)
+})

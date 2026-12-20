@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "feature-sample",
+  "description": "Test-only feature: its commands, for the console's webview only",
+  "webviews": ["main"],
+  "platforms": ["windows", "linux", "macOS"],
+  "permissions": ["allow-sample-ping", "allow-sample-echo"]
+}

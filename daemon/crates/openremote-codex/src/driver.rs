@@ -24,6 +24,8 @@ use tokio::process::{Child, Command};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 use uuid::Uuid;
 
+use crate::chatgpt_plan;
+
 /// Default approval policy when the session didn't pick one - Codex's own
 /// word for "ask me before running things".
 const DEFAULT_APPROVAL_POLICY: &str = "on-request";
@@ -140,6 +142,7 @@ struct Shared {
     /// Provider diagnostics for a managed account can contain private
     /// profile paths. Only structured error codes are forwarded.
     managed_account: bool,
+    chatgpt_plan: bool,
     active_turn: StdMutex<ActiveTurn>,
 }
 
@@ -184,6 +187,8 @@ impl Driver {
         }
         argv.extend(["app-server".into(), "--listen".into(), "stdio://".into()]);
 
+        let plan_token = opts.codex_plan_token.as_ref();
+        let chatgpt_plan = plan_token.is_some();
         let managed_account = opts.codex_home.is_some();
         let mut command = Command::new(&program);
         command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
@@ -197,7 +202,13 @@ impl Driver {
             } else {
                 Stdio::piped()
             });
-        if let Some(home) = opts.codex_home.as_deref() {
+        if let Some(token) = plan_token {
+            let home = opts.codex_home.as_deref().ok_or_else(|| {
+                DriverError::Spawn("Codex ChatGPT plan requires a private Codex home".into())
+            })?;
+            chatgpt_plan::configure(&mut command, home, token)?;
+            command.kill_on_drop(true);
+        } else if let Some(home) = opts.codex_home.as_deref() {
             crate::configure_managed_account(&mut command, home);
         }
         // Windows: no console flash, no Ctrl-C from a shared console; the
@@ -223,12 +234,14 @@ impl Driver {
             stdin: AsyncMutex::new(stdin),
             pending: PendingCalls::new(),
             managed_account,
+            chatgpt_plan,
             active_turn: StdMutex::default(),
         });
         tokio::spawn(read_stdout(
             openremote_harness::LineReader::new(BufReader::new(stdout)),
             tx.clone(),
             Arc::clone(&shared),
+            plan_token.cloned(),
         ));
         if let Some(stderr) = stderr {
             tokio::spawn(read_stderr(
@@ -257,10 +270,14 @@ impl Driver {
                 "initialize",
                 driver.call(
                     "initialize",
-                    json!({
-                        "clientInfo": {"name": "openremote", "version": env!("CARGO_PKG_VERSION")},
-                        "capabilities": {"experimentalApi": true}
-                    }),
+                    if chatgpt_plan {
+                        chatgpt_plan::initialize_params(env!("CARGO_PKG_VERSION"))
+                    } else {
+                        json!({
+                            "clientInfo": {"name": "openremote", "version": env!("CARGO_PKG_VERSION")},
+                            "capabilities": {"experimentalApi": true}
+                        })
+                    },
                 ),
             )
             .await?;
@@ -268,7 +285,16 @@ impl Driver {
 
             // Thread: start or resume (cloudroom lines 70-99).
             let (method, mut params, thread_id) = thread_request(&opts);
-            if asks_before_every_tool(opts.permission_mode.as_deref()) {
+            if chatgpt_plan {
+                let config = driver
+                    .call_within(
+                        "config/read",
+                        json!({"cwd": opts.codex_home}),
+                        CONFIG_READ_TIMEOUT,
+                    )
+                    .await?;
+                chatgpt_plan::verify_config(&config)?;
+            } else if asks_before_every_tool(opts.permission_mode.as_deref()) {
                 // An older Codex without `config/read` starts the thread as
                 // it always did.
                 let cwd = opts.cwd.to_string_lossy();
@@ -280,6 +306,11 @@ impl Driver {
                 }
             }
             let result = race_child_death(&shared, method, driver.call(method, params)).await?;
+            if chatgpt_plan && result["modelProvider"] != chatgpt_plan::PROVIDER {
+                return Err(DriverError::Harness(
+                    "Codex did not select the ChatGPT plan provider".into(),
+                ));
+            }
             let id = result
                 .pointer("/thread/id")
                 .and_then(Value::as_str)
@@ -301,7 +332,7 @@ impl Driver {
                 .send(DriverEvent::Initialized {
                     session_ref: id,
                     model,
-                    permission_mode: None,
+                    permission_mode: chatgpt_plan.then(|| "plan".into()),
                 })
                 .await;
             Ok(())
@@ -379,7 +410,8 @@ impl Driver {
     /// app-server (0.160.0): effort and serviceTier ride the same flat
     /// shape, and the fast tier is codex's own `fast` word.
     pub async fn apply_settings(&mut self, settings: &SessionSettings) -> Result<(), DriverError> {
-        if settings.model.is_none() && settings.effort.is_none() && settings.fast.is_none() {
+        let fast = settings.fast.filter(|_| !self.shared.chatgpt_plan);
+        if settings.model.is_none() && settings.effort.is_none() && fast.is_none() {
             return Ok(());
         }
         let mut params = json!({"threadId": self.thread_id});
@@ -389,7 +421,7 @@ impl Driver {
         if let Some(effort) = &settings.effort {
             params["effort"] = json!(effort);
         }
-        if let Some(fast) = settings.fast {
+        if let Some(fast) = fast {
             params["serviceTier"] = json!(if fast { "fast" } else { "default" });
         }
         self.call("thread/settings/update", params).await?;
@@ -406,6 +438,11 @@ impl Driver {
         args: &str,
     ) -> Result<openremote_harness::CommandRun, DriverError> {
         use openremote_harness::CommandRun;
+        if self.shared.chatgpt_plan && action != "compact" {
+            return Err(DriverError::Harness(
+                "This command is not available in the Codex ChatGPT plan preview".into(),
+            ));
+        }
         match action {
             "compact" => {
                 self.call("thread/compact/start", json!({"threadId": self.thread_id}))
@@ -555,6 +592,9 @@ impl Driver {
     /// the text alone would leave both to the model.
     async fn user_input(&mut self, text: &str) -> Value {
         let mut items = vec![json!({"type": "text", "text": text, "text_elements": []})];
+        if self.shared.chatgpt_plan {
+            return Value::Array(items);
+        }
         let words = mention_words(text);
         if self.skills.is_none() && words.iter().any(|w| w.starts_with('/')) {
             let cwd = self.cwd.to_string_lossy().into_owned();
@@ -1063,6 +1103,22 @@ fn ask_before_tools_of(params: &mut Value, servers: &[String]) {
 /// (v0.110.0+; a model that doesn't advertise the tier drops it with a
 /// warning, so it is safe to always pass when asked).
 fn thread_params(opts: &SpawnOptions) -> Value {
+    if opts.codex_plan_token.is_some() {
+        let mut params = json!({
+            "cwd": opts.codex_home,
+            "modelProvider": chatgpt_plan::PROVIDER,
+            "approvalPolicy": "never",
+            "sandbox": "read-only",
+            "ephemeral": false,
+        });
+        if let Some(model) = &opts.model {
+            params["model"] = json!(model);
+        }
+        if let Some(effort) = &opts.effort {
+            params["config"]["model_reasoning_effort"] = json!(effort);
+        }
+        return params;
+    }
     let (approval_policy, sandbox, approvals_reviewer) =
         codex_permission_params(opts.permission_mode.as_deref());
     let mut params = json!({
@@ -1124,6 +1180,7 @@ async fn read_stdout(
     mut reader: openremote_harness::LineReader<BufReader<tokio::process::ChildStdout>>,
     tx: mpsc::Sender<DriverEvent>,
     shared: Arc<Shared>,
+    plan_token: Option<openremote_core::EndpointSecret>,
 ) {
     loop {
         // Bounded, lossy reads: an over-long line is
@@ -1143,6 +1200,11 @@ async fn read_stdout(
         if line.trim().is_empty() {
             continue;
         }
+        let line = plan_token
+            .as_ref()
+            .filter(|token| line.contains(token.expose_secret()))
+            .map(|token| line.replace(token.expose_secret(), "[redacted]"))
+            .unwrap_or(line);
         let Ok(frame) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
@@ -1159,7 +1221,15 @@ async fn read_stdout(
             // A server→client request: approvals land here.
             let method = frame["method"].as_str().unwrap_or_default().to_string();
             let params = frame.get("params").cloned().unwrap_or(Value::Null);
-            match server_request(&method, &params, &request_id) {
+            let request = if shared.chatgpt_plan {
+                Incoming::Refuse {
+                    code: CANNOT_ANSWER,
+                    message: "Tools are unavailable in the Codex ChatGPT plan preview".into(),
+                }
+            } else {
+                server_request(&method, &params, &request_id)
+            };
+            match request {
                 Incoming::Ask(event) => {
                     if tx.send(event).await.is_err() {
                         return;
@@ -2018,6 +2088,41 @@ mod tests {
         });
         assert_eq!(method, "thread/start");
         assert!(thread.is_empty() && params.get("threadId").is_none());
+    }
+
+    #[test]
+    fn a_plan_thread_ignores_workspace_tools_and_unsafe_overrides_on_resume() {
+        let home = PathBuf::from("/private/profile");
+        let mut opts = SpawnOptions {
+            cwd: PathBuf::from("/projects/untrusted"),
+            codex_home: Some(home.clone()),
+            codex_plan_token: Some(openremote_core::EndpointSecret::new(
+                "fake-token-for-tests".into(),
+            )),
+            permission_mode: Some("bypass_permissions".into()),
+            fast: true,
+            model: Some("gpt-test".into()),
+            effort: Some("low".into()),
+            mcp_servers: vec![openremote_harness::McpServer {
+                id: "untrusted".into(),
+                command: "untrusted-launcher".into(),
+                args: vec![],
+            }],
+            ..Default::default()
+        };
+        for expected in ["thread/start", "thread/resume"] {
+            let (method, params, _) = thread_request(&opts);
+            assert_eq!(method, expected);
+            assert_eq!(params["cwd"], json!(home));
+            assert_eq!(params["modelProvider"], chatgpt_plan::PROVIDER);
+            assert_eq!(params["model"], "gpt-test");
+            assert_eq!(params["approvalPolicy"], "never");
+            assert_eq!(params["sandbox"], "read-only");
+            assert_eq!(params["config"], json!({"model_reasoning_effort": "low"}));
+            assert!(params.get("serviceTier").is_none());
+            assert!(!params.to_string().contains("fake-token-for-tests"));
+            opts.resume = Some("saved-thread".into());
+        }
     }
 
     #[test]

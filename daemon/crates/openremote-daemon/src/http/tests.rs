@@ -56,6 +56,8 @@ fn local_only_routes_never_appear_in_peer_routes() {
     for (method, path, _) in PEER_ROUTES {
         assert!(
             *path != "/openapi.json"
+                && *path != "/features"
+                && !path.starts_with("/hub-probe")
                 && !path.starts_with("/cloud")
                 && !path.starts_with("/daemon")
                 && !path.starts_with("/browser")

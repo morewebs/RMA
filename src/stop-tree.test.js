@@ -179,6 +179,38 @@ test('a worker still starting that answers "not running" can still boot, so it i
   assert.match(by.W2.reason, /still starting/)
 })
 
+test('a worker the list showed starting is asked again before it is called still starting', async () => {
+  // The list can be a poll behind: a worker it shows starting may have
+  // booted and exited since, and is down; one still starting, or running by
+  // now, is not. Archive all and Delete all then leave only the second.
+  const ask = async (answer) => {
+    const client = fakeClient({ tree: () => Promise.reject(fail(404)), stop: (id) => Promise.reject(gone(id)) })
+    client.session = (id) => {
+      client.calls.push(['session', id])
+      return typeof answer === 'function' ? answer(id) : Promise.resolve({ id, status: answer })
+    }
+    const [row] = await stopEach(client, [[s('W2', 'starting', 'L')]])
+    return { row, calls: client.calls }
+  }
+  const exited = await ask('stopped')
+  assert.equal(exited.row.outcome, 'not_running', 'it booted and exited since the list was read')
+  assert.ok(exited.calls.some(([step, id]) => step === 'session' && id === 'W2'))
+  assert.equal((await ask('starting')).row.outcome, 'failed')
+  assert.match((await ask('starting')).row.reason, /still starting/)
+  assert.equal((await ask('working')).row.outcome, 'failed', 'one running by now is not down either')
+  assert.equal((await ask((id) => Promise.reject(gone(id)))).row.outcome, 'not_running', 'a chat the daemon no longer has is down')
+  assert.equal(
+    (await ask(() => Promise.reject(Object.assign(new Error('The daemon did not answer in time'), { status: 0, code: 'timeout' })))).row.outcome,
+    'failed',
+    'a daemon that cannot say leaves the list\'s word standing',
+  )
+  // A member the list shows idle is not asked: "not running" is its answer.
+  const idle = fakeClient({ stop: (id) => Promise.reject(gone(id)) })
+  idle.session = () => assert.fail('only a member the list shows starting is asked again')
+  const [row] = await stopEach(idle, [[s('L', 'idle')]])
+  assert.equal(row.outcome, 'not_running')
+})
+
 test('a stop that did not answer is not followed by a second round, and every member says it did not answer', async () => {
   const client = fakeClient({
     tree: () => Promise.reject(Object.assign(new Error('The daemon did not answer in time'), { status: 0, code: 'timeout' })),

@@ -78,7 +78,11 @@ fn merge_objects(parts: Vec<Value>) -> Value {
 }
 
 fn schemas() -> Value {
-    merge_objects(vec![core_schemas(), extension_schemas()])
+    merge_objects(vec![
+        core_schemas(),
+        extension_schemas(),
+        crate::features::openapi_schemas(),
+    ])
 }
 
 fn core_schemas() -> Value {
@@ -127,6 +131,11 @@ fn core_schemas() -> Value {
                 "enabled": { "type": "boolean" },
                 "fast_supported": { "type": "boolean" },
                 "signed_in": { "type": ["boolean", "null"] },
+                "sign_in_methods": {
+                    "type": "array",
+                    "description": "Codex sign-in methods available through this connection.",
+                    "items": { "type": "string", "enum": ["device_code", "browser_oauth", "chatgpt_plan"] }
+                },
                 "default_model": { "type": ["string", "null"] },
                 "latest_version": { "type": ["string", "null"] },
                 "update_available": { "type": "boolean" },
@@ -561,6 +570,7 @@ fn paths() -> Value {
         extension_paths(),
         automation_and_bot_paths(),
         bot_parity_paths(),
+        crate::features::openapi_paths(),
     ])
 }
 
@@ -1711,6 +1721,7 @@ mod tests {
             "/pairing/phones",
             "/pairing/phones/{id}/revoke",
             "/openapi.json",
+            "/features",
         ];
         for path in required_paths {
             assert!(paths.contains_key(path), "missing OpenAPI path {path}");

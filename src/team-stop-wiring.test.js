@@ -15,7 +15,7 @@ for (const [file, label] of [
 ]) {
   test(`${label} stops a team through the one helper, on the daemon that runs the chat`, () => {
     const console = source(file)
-    assert.match(console, /import \{ chatClient, stopTree as stopTreeOn \} from '\.\.\/stop-tree\.js'/)
+    assert.match(console, /import \{ chatClient,(?: runsElsewhere,)? stopTree as stopTreeOn \} from '\.\.\/stop-tree\.js'/)
     assert.match(console, /const chatApi = useCallback\(/)
     assert.match(console, /chatClient\(\{ api, apiFor/)
     assert.match(console, /stopTreeOn\(chatApi\(chatId\), \{ chatId, sessions: sessionsRef\.current, includeSelf \}\)/)

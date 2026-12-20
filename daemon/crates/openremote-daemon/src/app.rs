@@ -87,6 +87,8 @@ pub struct App {
     data_changed: broadcast::Sender<DataChangedEvent>,
     /// Abort handle for the background Bot routine/cron/webhook scheduler task.
     bot_scheduler: OnceLock<tokio::task::AbortHandle>,
+    /// The feature modules (`features/`): their routes, loops and context.
+    pub features: crate::features::Features,
 }
 
 impl Drop for App {
@@ -549,16 +551,25 @@ impl BotRuntimeBridge for DaemonBotBridge {
     }
 }
 
+fn emit_data_changed(
+    sender: &broadcast::Sender<DataChangedEvent>,
+    supervisor: &Supervisor,
+    kind: &'static str,
+    bot_id: Option<String>,
+) {
+    let _ = sender.send(DataChangedEvent {
+        kind: kind.to_string(),
+        bot_id,
+        at_ms: openremote_core::now_ms(),
+    });
+    supervisor.bump_workspace_rev();
+}
+
 impl App {
     /// Broadcasts a structured `data_changed` invalidation event (coalesced at
     /// 1 Hz on `GET /stream`) and advances the workspace revision counter.
     pub fn notify_data_changed(&self, kind: &'static str, bot_id: Option<String>) {
-        let _ = self.data_changed.send(DataChangedEvent {
-            kind: kind.to_string(),
-            bot_id,
-            at_ms: openremote_core::now_ms(),
-        });
-        self.supervisor.bump_workspace_rev();
+        emit_data_changed(&self.data_changed, &self.supervisor, kind, bot_id);
     }
 
     /// Whether a chat has the browser in play: its agent has used the
@@ -658,7 +669,18 @@ impl App {
         let skills = crate::skills::SkillsState::new(&options.data_dir, home_dir);
         let (shutdown_tx, _) = tokio::sync::watch::channel(None);
         let (data_changed, _) = broadcast::channel(64);
+        let features = crate::features::Features::new(crate::features::HubParts {
+            data_dir: options.data_dir.clone(),
+            secrets: Arc::clone(&bots.secrets),
+            redactor: Arc::clone(&bots.redactor),
+            notify: {
+                let sender = data_changed.clone();
+                let supervisor = Arc::clone(&supervisor);
+                Arc::new(move |kind, id| emit_data_changed(&sender, &supervisor, kind, id))
+            },
+        });
         let app = Arc::new(Self {
+            features,
             plugin_runtime,
             bots,
             lifecycle,
@@ -711,6 +733,7 @@ impl App {
         if tokio::runtime::Handle::try_current().is_ok() {
             let handle = crate::bots::scheduler::spawn_bot_scheduler(app.bots.clone());
             let _ = app.bot_scheduler.set(handle.abort_handle());
+            app.features.spawn();
             app.native_chats.start();
             crate::sync::start_pusher(&app);
             crate::browser::start_sweeper(&app);
@@ -1413,6 +1436,11 @@ mod tests {
         );
         assert!(app.bots.runtime_bridge().is_some());
         assert!(app.bot_scheduler.get().is_none());
+        assert_eq!(
+            app.features.running_loops(),
+            0,
+            "no loop starts outside Tokio"
+        );
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }

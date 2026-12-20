@@ -25,6 +25,7 @@ test('the palette offers the race and says why when there is no room', () => {
 test('the shell mounts the modal and lays the chats out through the plan', () => {
   assert.ok(app.includes('<RaceModal'), 'the modal is mounted by the shell')
   assert.ok(app.includes('free={freePanes(layout)}'), 'with the real pane count')
+  assert.ok(app.includes('focusChat={focusedChatId}'), 'and the chat in focus, whose folder the race starts in')
   assert.ok(
     app.includes('raceLayout(layout, ids)'),
     'and the layout comes from race.js, not from a second split implementation',
@@ -33,35 +34,36 @@ test('the shell mounts the modal and lays the chats out through the plan', () =>
 
 test('the modal cannot be started twice, and closes through the family hook', () => {
   assert.ok(modal.includes('useDialog(panelRef'), 'the dialog plumbing is the shared one')
-  assert.ok(modal.includes('if (busy || !plan.canStart) return'), 'a second press does nothing')
+  assert.ok(modal.includes('if (run || !plan.canStart) return'), 'a second press does nothing')
   assert.ok(
-    modal.includes('disabled={busy || !plan.canStart}'),
-    'and the button is off while the chats are being created',
+    modal.includes('disabled={run != null || !plan.canStart}'),
+    'and Start is off once the race has begun',
   )
-  assert.ok(modal.includes('useBack(!busy, onClose)'), 'Escape cannot abandon a start in flight')
-  assert.ok(modal.includes('role="status"'), 'the creating sentence is announced')
+  assert.ok(modal.includes('useBack(!busy, leave)'), 'Escape cannot abandon a start in flight')
+  assert.ok(modal.includes('role="status"'), 'the line under the Apps is announced')
 })
 
-test('a partial failure leaves only the harnesses that did not start switched on', () => {
-  // Start must not be live over panes that are already open: the retry races
-  // the harnesses that produced no chat, through the rule in race.js, so the
-  // ones that worked cannot be raced twice.
-  assert.ok(modal.includes('raceRetry(current, raced)'), 'the filter is the module\'s rule')
-  assert.ok(modal.includes('raced.push(call.harness)'), 'and it is fed the harnesses that opened')
-  assert.ok(
-    modal.includes('setChosen((current) => raceRetry(current, raced))'),
-    'a retry therefore starts from what is missing, not from the whole pick',
-  )
-  assert.ok(modal.includes('setBusy(false)'), 'the modal is usable again after the failure')
+test('a partial failure offers each App that did not start a retry of its own', () => {
+  // A race that lost one App of three has two panes open: Start cannot race
+  // the one that is left (a race of one is refused), so the dialog must not
+  // promise it. Each App that did not start has its own retry instead.
+  assert.ok(!modal.includes('Press Start to retry'), 'no sentence points at a Start that is off')
+  assert.ok(modal.includes('retryOne(racer)'), 'a failed App is retried on its own row')
+  assert.ok(modal.includes('runRace('), 'the Apps start together, through race.js')
 })
 
-test('the failure sentence says the opened chats are behind the dialog', () => {
-  assert.ok(
-    modal.includes('behind this dialog'),
-    'a person is told where the chats that opened are, so closing the dialog shows them',
-  )
-  assert.ok(
-    modal.includes('Press Start to retry the rest'),
-    'and that the harnesses that did not start are still selected for the retry',
-  )
+test('a race in progress can be cancelled', () => {
+  assert.ok(modal.includes('onClick={cancel}'), 'the dialog has a way out while chats are starting')
+  assert.ok(modal.includes('cancelled: () => cancelledRef.current'), 'and a chat that comes up after it is called off is told so')
+})
+
+test('every way out of the dialog asks after a create that never answered', () => {
+  // Its chat can come up after the dialog is gone, without the prompt; the
+  // rules are race.js's, this pins that each way out goes through them.
+  // (A race where every App started closes through the shell: nothing is late.)
+  assert.equal((modal.match(/(?<![.\w])onClose\(\)/g) ?? []).length, 1, 'only leave() closes the dialog itself')
+  assert.ok(modal.includes('if (late) putAwayLate(late)'))
+  assert.ok(modal.includes('onClick={leave}'), 'the close button')
+  assert.ok(/e\.target === e\.currentTarget && !busy\) leave\(\)/.test(modal), 'the backdrop')
+  assert.ok(modal.includes('if (cancelledRef.current && err?.requestId) putAwayLate(err.requestId)'), 'and a create that fails after Cancel')
 })

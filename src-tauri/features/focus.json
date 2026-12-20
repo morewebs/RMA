@@ -1,0 +1,4 @@
+{
+  "commands": ["focus_state", "focus_start", "focus_pause", "focus_resume", "focus_stop", "focus_set"],
+  "platform": "desktop"
+}

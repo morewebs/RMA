@@ -98,12 +98,21 @@ async fn busy_lead(daemon: &TestDaemon, ws: &tempfile::TempDir, tag: &str) -> St
 }
 
 async fn spawn_many(daemon: &TestDaemon, lead: &str, titles: &[String]) -> Vec<(bool, String)> {
+    spawn_many_on(daemon, lead, "claude", titles).await
+}
+
+async fn spawn_many_on(
+    daemon: &TestDaemon,
+    lead: &str,
+    harness: &str,
+    titles: &[String],
+) -> Vec<(bool, String)> {
     join_all(titles.iter().map(|title| {
         tool(
             daemon,
             lead,
             "agents_act",
-            json!({"action": "spawn", "harness": "claude", "brief": format!("task {title}"), "title": title}),
+            json!({"action": "spawn", "harness": harness, "brief": format!("task {title}"), "title": title}),
         )
     }))
     .await
@@ -318,37 +327,44 @@ async fn several_teams_at_once_keep_their_reports_apart() {
     }
 }
 
+/// The lead is stopped while its workers' Apps are still starting: the
+/// first one's start is held (the codex fixture's `hold-start`) and the
+/// others wait their turn behind it. Whatever got started, nothing runs on
+/// under a lead that took its workers with it, and no worker gets a brief.
 #[tokio::test]
 async fn a_lead_stopped_while_its_workers_start_leaves_none_running() {
     let daemon = start_daemon(&[]).await;
     settings(&daemon, json!({"max_children": 6, "max_live": 12})).await;
-    let ws = workspace(Some("hold"));
+    let ws = workspace(None);
     let lead = chat(&daemon, "claude", &ws).await;
+    std::fs::write(ws.path().join("fixture-scenario"), "hold-start").unwrap();
 
     let titles: Vec<String> = (1..=6).map(|n| format!("Orphan check {n}")).collect();
-    let starts = spawn_many(&daemon, &lead, &titles);
+    let starts = spawn_many_on(&daemon, &lead, "codex", &titles);
     let stop = async {
-        // Stop the lead once its first worker exists, while the others are
-        // still taking their turns to start.
+        let held = ws.path().join("fixture-start-held");
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
-        while workers_of(&daemon, &lead).await.is_empty() {
-            assert!(std::time::Instant::now() < deadline, "no worker started");
+        while !held.is_file() {
+            assert!(std::time::Instant::now() < deadline, "no start began");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let stopped = call(
             &daemon,
             "POST",
             &format!("/sessions/{lead}/stop"),
-            Some(json!({"request_id": "t-load-stop-mid-burst"})),
+            Some(json!({"request_id": "t-load-stop-mid-start"})),
         )
         .await;
         assert_eq!(stopped.status, 200, "raw: {}", stopped.raw);
+        std::fs::write(ws.path().join("fixture-release"), "").unwrap();
     };
-    let (_starts, ()) = tokio::join!(starts, stop);
+    let (starts, ()) = tokio::join!(starts, stop);
     until_status(&daemon, &lead, &["stopped"]).await;
+    for (err, text) in &starts {
+        assert!(err, "a start went through under a stopped lead: {text}");
+    }
 
-    // Whatever got started, nothing runs on under a lead that took its
-    // workers with it.
+    // Nothing runs on, now or a moment later, and nothing had a turn.
     let deadline = std::time::Instant::now() + Duration::from_secs(15);
     loop {
         let running: Vec<Value> = workers_of(&daemon, &lead)
@@ -365,5 +381,10 @@ async fn a_lead_stopped_while_its_workers_start_leaves_none_running() {
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    for worker in workers_of(&daemon, &lead).await {
+        let status = worker["status"].as_str().unwrap_or("");
+        assert!(!alive(status), "{worker}");
+        assert_eq!(worker["next_turn"].as_u64().unwrap_or(0), 0, "{worker}");
+    }
 }

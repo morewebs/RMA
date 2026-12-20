@@ -4,6 +4,12 @@
   "version": "0.6.19",
   "license": "Apache-2.0",
   "type": "module",
+  "imports": {
+    "#feature-manifests": {
+      "browser": "./src/features/manifests.vite.js",
+      "default": "./src/features/manifests.node.js"
+    }
+  },
   "scripts": {
     "dev": "vite",
     "dev:mock": "node scripts/mock-preview.mjs",

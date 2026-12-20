@@ -53,6 +53,10 @@ impl Tool {
     }
 
     fn offered(&self, offer: Offer) -> bool {
+        // A read-only chat sets no one to work.
+        if offer.read_only && !self.reads {
+            return false;
+        }
         match self.group {
             Group::Spawn => offer.spawn,
             Group::Manage => offer.manage || (offer.sideways && works_with_siblings(self.name)),
@@ -96,7 +100,7 @@ pub const TOOLS: &[Tool] = &[
                     "branch": {"type": "string"},
                     "base_branch": {"type": "string"},
                     "start_id": {"type": "string", "description": "Retry key: the same key returns the same worker."},
-                    "machine": {"type": "string"},
+                    "machine": {"type": "string", "description": MACHINE},
                 }),
                 &["harness", "brief"],
             )
@@ -157,7 +161,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "agents_message",
-        description: "Message a worker or permitted sibling. Queues by default; steer delivers during its current turn.",
+        description: "Message a worker or permitted sibling. Queues by default; steer delivers during its current turn; release also sends what an interrupt, stop or failed turn held.",
         reads: false,
         group: Group::Manage,
         schema: || {
@@ -165,7 +169,7 @@ pub const TOOLS: &[Tool] = &[
                 json!({
                     "agent": agent_prop(),
                     "text": {"type": "string", "description": "The message."},
-                    "mode": {"type": "string", "enum": ["queue", "steer"]},
+                    "mode": {"type": "string", "enum": MESSAGE_MODES},
                 }),
                 &["agent", "text"],
             )
@@ -180,6 +184,101 @@ pub const TOOLS: &[Tool] = &[
     },
 ];
 
+/// Where a worker starts: workers start on this machine only, for now.
+const MACHINE: &str = "Only \"local\" for now.";
+
+/// How a message reaches a worker: behind its turn, into its turn, or
+/// behind its turn with what its held queue keeps sent on too.
+const MESSAGE_MODES: &[&str] = &["queue", "steer", "release"];
+
+/// What `agents_query` does, by its `action`: each only reads.
+const QUERY_ACTIONS: &[&str] = &["harnesses", "list", "read", "wait", "diff", "machines"];
+
+/// What `agents_act` does, by its `action`.
+const ACT_ACTIONS: &[&str] = &[
+    "spawn",
+    "message",
+    "interrupt",
+    "resume",
+    "stop",
+    "stop_all",
+    "clean",
+    "report",
+];
+
+/// What each action of the compact pair does, for the schema lookup: the
+/// classic tool that does the same where there is one (its schema has
+/// every argument), else a line of its own.
+const ACTIONS: &[(&str, &str, &str)] = &[
+    ("agents_query", "harnesses", "agents_harnesses"),
+    ("agents_query", "list", "agents_list"),
+    ("agents_query", "read", "agents_read"),
+    ("agents_query", "wait", "agents_wait"),
+    (
+        "agents_query",
+        "diff",
+        "A worker's git status and diff, against its worktree's base when it has one; stat gives the summary only.",
+    ),
+    (
+        "agents_query",
+        "machines",
+        "The machines this daemon knows. Workers start on this one only, for now.",
+    ),
+    ("agents_act", "spawn", "agents_spawn"),
+    ("agents_act", "message", "agents_message"),
+    (
+        "agents_act",
+        "interrupt",
+        "Interrupt a worker's running turn. It stays up, and what is queued for it is held until a message with mode release.",
+    ),
+    (
+        "agents_act",
+        "resume",
+        "Start a stopped or failed worker again on its conversation, within the user's limits.",
+    ),
+    ("agents_act", "stop", "agents_stop"),
+    (
+        "agents_act",
+        "stop_all",
+        "Stop every worker under you; you keep running.",
+    ),
+    (
+        "agents_act",
+        "clean",
+        "Remove a stopped or idle worker's git worktree and keep its branch. force also discards work no branch holds.",
+    ),
+    ("agents_act", "report", "agents_report"),
+];
+
+/// How an agent calls one team action with the tools its chat is listed:
+/// an action of the compact pair, or a classic tool of its own. `None`
+/// where the classic tools have no way to do it. A chat with a lead is
+/// listed `agents_report` in both, so a note is always that tool.
+pub(crate) fn how_to(compact: bool, action: &str) -> Option<String> {
+    if action == "report" {
+        return Some("agents_report".into());
+    }
+    if compact {
+        let tool = if QUERY_ACTIONS.contains(&action) {
+            "agents_query"
+        } else {
+            "agents_act"
+        };
+        return Some(format!("{tool}(action:\"{action}\")"));
+    }
+    let classic = match action {
+        "harnesses" => "agents_harnesses",
+        "spawn" => "agents_spawn",
+        "list" => "agents_list",
+        "read" => "agents_read",
+        "wait" => "agents_wait",
+        "message" => "agents_message",
+        "stop" => "agents_stop",
+        _ => return None,
+    };
+    Some(classic.into())
+}
+
 pub const COMPACT_TOOLS: &[Tool] = &[
     Tool {
         name: "agents_query",
@@ -189,7 +288,7 @@ pub const COMPACT_TOOLS: &[Tool] = &[
         schema: || {
             object(
                 json!({
-                    "action": {"type": "string", "enum": ["harnesses", "list", "read", "wait", "diff", "machines"]},
+                    "action": {"type": "string", "enum": QUERY_ACTIONS},
                     "harness": {"type": "string"},
                     "agent": {"type": "string"},
                     "tail": {"type": "integer"},
@@ -209,7 +308,7 @@ pub const COMPACT_TOOLS: &[Tool] = &[
         schema: || {
             object(
                 json!({
-                    "action": {"type": "string", "enum": ["spawn", "message", "interrupt", "resume", "stop", "stop_all", "clean", "report"]},
+                    "action": {"type": "string", "enum": ACT_ACTIONS},
                     "harness": {"type": "string"},
                     "brief": {"type": "string"},
                     "title": {"type": "string"},
@@ -219,10 +318,10 @@ pub const COMPACT_TOOLS: &[Tool] = &[
                     "branch": {"type": "string"},
                     "base_branch": {"type": "string"},
                     "start_id": {"type": "string"},
-                    "machine": {"type": "string"},
+                    "machine": {"type": "string", "description": MACHINE},
                     "agent": {"type": "string"},
                     "text": {"type": "string"},
-                    "mode": {"type": "string", "enum": ["queue", "steer"]},
+                    "mode": {"type": "string", "enum": MESSAGE_MODES},
                     "status": {"type": "string"},
                     "force": {"type": "boolean"},
                 }),
@@ -285,27 +384,74 @@ pub fn listing(offer: Offer) -> Vec<Value> {
 /// The tools a chat is offered, choosing between the consolidated compact
 /// pair (`agents_query` + `agents_act`) and the classic 8-tool surface.
 /// Leaf workers that cannot spawn receive only `agents_report` in both modes.
+/// A worker that can also lead gets `agents_report` beside the pair: it
+/// only reads, so its notes run without asking, as a leaf's do.
 pub fn listing_for(offer: Offer, compact: bool) -> Vec<Value> {
-    if !compact {
-        return TOOLS
-            .iter()
-            .filter(|t| t.offered(offer))
-            .map(Tool::listing)
-            .collect();
-    }
-    let can_team = offer.spawn || offer.manage || offer.sideways;
-    if !can_team {
-        return COMPACT_TOOLS
-            .iter()
-            .filter(|t| t.group == Group::Report && t.offered(offer))
-            .map(Tool::listing)
-            .collect();
-    }
-    COMPACT_TOOLS
+    let tools = if compact { COMPACT_TOOLS } else { TOOLS };
+    tools
         .iter()
-        .filter(|t| t.group == Group::CompactTeam && t.offered(offer))
+        .filter(|t| t.offered(offer))
         .map(Tool::listing)
         .collect()
+}
+
+/// The tools a chat is offered with all the listing leaves out, for the
+/// schema lookup (`rma_tool_schema`) only: it costs a request nothing. In
+/// compact mode each argument of the pair gets the words its classic tool
+/// gives it, each action says what it does, and the classic tools the pair
+/// stands for come after, each saying how to call it here.
+pub fn detailed_listing(offer: Offer, compact: bool) -> Vec<Value> {
+    let mut tools = listing_for(offer, compact);
+    if !compact {
+        return tools;
+    }
+    let mut words: serde_json::Map<String, Value> = serde_json::Map::new();
+    for tool in TOOLS {
+        let schema = (tool.schema)();
+        for (key, prop) in schema["properties"].as_object().into_iter().flatten() {
+            if let Some(said) = prop.get("description") {
+                words.entry(key.clone()).or_insert_with(|| said.clone());
+            }
+        }
+    }
+    let classic = |name: &str| TOOLS.iter().find(|t| t.name == name);
+    for listed in &mut tools {
+        let name = listed["name"].as_str().unwrap_or_default().to_string();
+        if let Some(props) = listed["inputSchema"]["properties"].as_object_mut() {
+            for (key, prop) in props.iter_mut() {
+                if prop.get("description").is_none() {
+                    if let Some(said) = words.get(key) {
+                        prop["description"] = said.clone();
+                    }
+                }
+            }
+        }
+        let actions: serde_json::Map<String, Value> = ACTIONS
+            .iter()
+            .filter(|(tool, _, _)| *tool == name)
+            .map(|(_, action, what)| {
+                let what = match classic(what) {
+                    Some(tool) => format!("As {}: {}", tool.name, tool.description),
+                    None => what.to_string(),
+                };
+                (action.to_string(), json!(what))
+            })
+            .collect();
+        if !actions.is_empty() {
+            listed["actions"] = Value::Object(actions);
+        }
+    }
+    for mut tool in listing_for(offer, false) {
+        let name = tool["name"].as_str().unwrap_or_default().to_string();
+        if tools.iter().any(|t| t["name"] == name.as_str()) {
+            continue;
+        }
+        if let Some((_, action, _)) = ACTIONS.iter().find(|(_, _, what)| *what == name) {
+            tool["call_as"] = json!(how_to(true, action));
+        }
+        tools.push(tool);
+    }
+    tools
 }
 
 fn text_result(text: String) -> Value {
@@ -401,8 +547,10 @@ pub async fn call(
                 }
                 "message" => match (need("agent"), need("text")) {
                     (Ok(agent), Ok(text)) => {
-                        let steer = text_arg(args, "mode").as_deref() == Some("steer");
-                        supervisor.team_message(caller, &agent, &text, steer).await
+                        let mode = text_arg(args, "mode");
+                        supervisor
+                            .team_message(caller, &agent, &text, mode.as_deref())
+                            .await
                     }
                     (Err(e), _) | (_, Err(e)) => Err(e),
                 },
@@ -490,8 +638,10 @@ pub async fn call(
         },
         "agents_message" => match (need("agent"), need("text")) {
             (Ok(agent), Ok(text)) => {
-                let steer = text_arg(args, "mode").as_deref() == Some("steer");
-                supervisor.team_message(caller, &agent, &text, steer).await
+                let mode = text_arg(args, "mode");
+                supervisor
+                    .team_message(caller, &agent, &text, mode.as_deref())
+                    .await
             }
             (Err(e), _) | (_, Err(e)) => Err(e),
         },
@@ -539,15 +689,32 @@ async fn post_settings(
     }
 }
 
+#[derive(Deserialize, Default)]
+struct ToolListQuery {
+    /// Everything the listing leaves out, for the schema lookup.
+    #[serde(default)]
+    detail: bool,
+}
+
 /// The team tools one chat's MCP server lists: none where the user turned
-/// them off, and only the ones that chat can use.
-async fn tool_list(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
+/// them off, and only the ones that chat can use. `?detail=true` answers
+/// the same tools in full, for the schema lookup.
+async fn tool_list(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Query(query): Query<ToolListQuery>,
+) -> Response {
     let Some(session) = SessionId::parse(&id) else {
         return bad(StatusCode::BAD_REQUEST, "bad session id");
     };
     let compact = app.supervisor.team_settings().compact_tools;
-    Json(json!({"tools": listing_for(app.supervisor.team_offer(&session), compact)}))
-        .into_response()
+    let offer = app.supervisor.team_offer(&session);
+    let tools = if query.detail {
+        detailed_listing(offer, compact)
+    } else {
+        listing_for(offer, compact)
+    };
+    Json(json!({"tools": tools})).into_response()
 }
 
 #[derive(Deserialize)]
@@ -591,13 +758,59 @@ async fn call_tool(
     .into_response()
 }
 
-/// The user stops everyone under a chat (the team bar's Stop all).
-async fn stop_team(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
+/// The console also sends a `request_id`, which is not needed: a repeated
+/// stop finds its members down and changes nothing.
+#[derive(Deserialize, Default)]
+struct StopTeamBody {
+    /// Stop the chat itself too, first.
+    #[serde(default)]
+    include_self: bool,
+}
+
+/// The user stops a chat's team: everything under it that runs, workers
+/// still starting included, and the chat itself with `include_self`, roots
+/// first (the team bar's Stop all, Stop everything, archive and delete).
+/// No member stopped here reports "was stopped" to its lead. Answers how
+/// many stopped and each member's outcome.
+async fn stop_team(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    body: axum::body::Bytes,
+) -> Response {
     let Some(lead) = SessionId::parse(&id) else {
         return bad(StatusCode::BAD_REQUEST, "bad session id");
     };
-    let stopped = app.supervisor.stop_team_of(&lead).await;
-    Json(json!({"stopped": stopped})).into_response()
+    // The body is optional: a console from before it sends none.
+    let body = if body.is_empty() {
+        StopTeamBody::default()
+    } else {
+        match serde_json::from_slice::<StopTeamBody>(&body) {
+            Ok(body) => body,
+            Err(e) => return bad(StatusCode::BAD_REQUEST, &format!("bad body: {e}")),
+        }
+    };
+    if app.supervisor.session(&lead).is_err() {
+        return bad(StatusCode::NOT_FOUND, "no such chat");
+    }
+    // On a task of its own: a stop cut off halfway would leave part of the
+    // team running, and the client cannot tell which part.
+    let supervisor = Arc::clone(&app.supervisor);
+    let stop = tokio::spawn(async move {
+        let stopped = supervisor.stop_tree(&lead, body.include_self).await;
+        supervisor.auto_clean_soon(&lead);
+        stopped
+    });
+    match stop.await {
+        Ok(stopped) => Json(json!({
+            "stopped": stopped.stopped(),
+            "members": stopped.members,
+        }))
+        .into_response(),
+        Err(e) => bad(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("the stop ended early: {e}"),
+        ),
+    }
 }
 
 #[derive(Deserialize)]
@@ -667,7 +880,7 @@ async fn clean_worker(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -763,6 +976,17 @@ mod tests {
             }),
             ["agents_report"]
         );
+        // A worker that can also lead keeps its own note tool beside the
+        // pair: it only reads, so a note never waits for an approval.
+        assert_eq!(
+            compact_names(Offer {
+                spawn: true,
+                manage: true,
+                report: true,
+                ..Offer::default()
+            }),
+            ["agents_query", "agents_act", "agents_report"]
+        );
         assert!(names(Offer::default()).is_empty());
         assert!(compact_names(Offer::default()).is_empty());
         let managing: Vec<&str> = TOOLS
@@ -780,5 +1004,104 @@ mod tests {
                 "agents_stop"
             ]
         );
+    }
+
+    /// Every team tool named in a text, like `agents_act` in
+    /// `agents_act(action:"stop")`.
+    pub(crate) fn tools_named(text: &str) -> Vec<String> {
+        text.match_indices("agents_")
+            .map(|(at, _)| {
+                text[at..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The names of the tools a chat with `offer` is listed.
+    pub(crate) fn listed(offer: Offer, compact: bool) -> Vec<String> {
+        listing_for(offer, compact)
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn the_schema_lookup_has_every_action_and_the_words_of_every_argument() {
+        let lead = Offer {
+            spawn: true,
+            manage: true,
+            ..Offer::default()
+        };
+        let detailed = detailed_listing(lead, true);
+        for (name, actions) in [("agents_query", QUERY_ACTIONS), ("agents_act", ACT_ACTIONS)] {
+            let tool = detailed.iter().find(|t| t["name"] == name).unwrap();
+            for action in actions {
+                assert!(tool["actions"][action].is_string(), "{name} {action}");
+            }
+        }
+        let act = detailed.iter().find(|t| t["name"] == "agents_act").unwrap();
+        assert!(
+            act["inputSchema"]["properties"]["start_id"]["description"]
+                .as_str()
+                .unwrap()
+                .starts_with("Retry key")
+        );
+        let spawn = detailed
+            .iter()
+            .find(|t| t["name"] == "agents_spawn")
+            .unwrap();
+        assert_eq!(spawn["call_as"], "agents_act(action:\"spawn\")");
+        // The listing a request pays for stays as it was.
+        assert_eq!(listing_for(lead, true).len(), 2);
+        assert_eq!(detailed_listing(lead, false), listing_for(lead, false));
+    }
+
+    #[test]
+    fn an_action_is_named_by_a_tool_the_chat_is_listed() {
+        let lead = Offer {
+            spawn: true,
+            manage: true,
+            report: true,
+            sideways: true,
+            ..Offer::default()
+        };
+        for compact in [true, false] {
+            let listed = listed(lead, compact);
+            for action in [
+                "harnesses",
+                "spawn",
+                "list",
+                "read",
+                "wait",
+                "message",
+                "stop",
+                "report",
+                "interrupt",
+                "resume",
+                "clean",
+                "diff",
+                "machines",
+            ] {
+                let Some(how) = how_to(compact, action) else {
+                    assert!(!compact, "{action} has no compact form");
+                    continue;
+                };
+                for tool in tools_named(&how) {
+                    assert!(listed.contains(&tool), "{how} in {listed:?}");
+                }
+            }
+        }
+        assert_eq!(
+            how_to(true, "stop").as_deref(),
+            Some("agents_act(action:\"stop\")")
+        );
+        assert_eq!(
+            how_to(true, "wait").as_deref(),
+            Some("agents_query(action:\"wait\")")
+        );
+        assert_eq!(how_to(false, "stop").as_deref(), Some("agents_stop"));
+        assert_eq!(how_to(false, "resume"), None);
     }
 }

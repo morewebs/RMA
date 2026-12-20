@@ -605,6 +605,16 @@ async fn agent_tools(config: &Config, token: &str) -> Vec<Value> {
     tools_at(config, token, &path).await
 }
 
+/// The same team tools with everything their listing leaves out: what
+/// each argument and action means, and the classic tool of each action.
+async fn agent_tools_in_full(config: &Config, token: &str) -> Vec<Value> {
+    let path = format!(
+        "/sessions/{}/agents/tools?detail=true",
+        encode(&config.session)
+    );
+    tools_at(config, token, &path).await
+}
+
 /// The installed plugins' agent tools (`<plugin>__<tool>`), as the daemon
 /// lists them for this chat.
 async fn plugin_tools(config: &Config, token: &str) -> Vec<Value> {
@@ -787,7 +797,10 @@ async fn lookup_tool_schema(config: &Config, token: &str, params: &Value) -> Val
     else {
         return failure("rma_tool_schema needs \"name\"");
     };
-    let (browser, agents) = tokio::join!(browser_tools(config, token), agent_tools(config, token));
+    let (browser, agents) = tokio::join!(
+        browser_tools(config, token),
+        agent_tools_in_full(config, token)
+    );
     let mut all = vec![tool(), schema_tool()];
     all.extend(browser);
     all.extend(agents);
@@ -927,6 +940,7 @@ mod tests {
                 manage: true,
                 report: false,
                 sideways: false,
+                read_only: false,
             },
             false,
         ));
@@ -943,6 +957,7 @@ mod tests {
                 manage: true,
                 report: false,
                 sideways: false,
+                read_only: false,
             },
             true,
         ));
@@ -1053,6 +1068,7 @@ mod tests {
                 manage: false,
                 report: true,
                 sideways: false,
+                read_only: false,
             },
             true,
         ));
@@ -1065,6 +1081,7 @@ mod tests {
                 manage: false,
                 report: true,
                 sideways: true,
+                read_only: false,
             },
             true,
         ));

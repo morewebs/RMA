@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 openremote-core = { path = "../openremote-core" }
+openremote-recap = { path = "../openremote-recap" }
 openremote-harness = { path = "../openremote-harness" }
 openremote-claude = { path = "../openremote-claude" }
 openremote-codex = { path = "../openremote-codex" }
@@ -74,6 +75,7 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_Diagnostics_ToolHelp",

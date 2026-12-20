@@ -10,6 +10,17 @@ use common::{TestDaemon, call, fixture_agent, spawn_daemon_process, until_status
 use serde_json::{Value, json};
 
 const ACCOUNTS: &str = "/harnesses/codex/accounts";
+const MACHINE_SIGN_IN: &str = "/harnesses/codex/signin";
+const BROWSER_URL: &str = "https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=fixture";
+
+fn codex_methods(harnesses: &Value) -> &Value {
+    &harnesses
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|harness| harness["id"] == "codex")
+        .unwrap()["sign_in_methods"]
+}
 
 async fn request(daemon: &TestDaemon, method: &str, path: &str, body: Option<Value>) -> Value {
     let reply = call(daemon, method, path, body).await;
@@ -21,7 +32,7 @@ async fn request(daemon: &TestDaemon, method: &str, path: &str, body: Option<Val
     reply.body
 }
 
-async fn add_account(daemon: &TestDaemon, root: &Path, label: &str) -> String {
+async fn add_account(daemon: &TestDaemon, root: &Path, label: &str, browser: bool) -> String {
     let created = request(
         daemon,
         "POST",
@@ -31,23 +42,25 @@ async fn add_account(daemon: &TestDaemon, root: &Path, label: &str) -> String {
     .await;
     let id = created["result"]["id"].as_str().unwrap().to_owned();
     let sign_in = format!("{ACCOUNTS}/{id}/signin");
-    let started = request(
-        daemon,
-        "POST",
-        &sign_in,
-        Some(json!({ "request_id": format!("login-{label}") })),
-    )
-    .await;
+    let mut body = json!({ "request_id": format!("login-{label}") });
+    let (method, prompt) = if browser {
+        body["method"] = json!("browser_oauth");
+        ("browser_oauth", json!([BROWSER_URL]))
+    } else {
+        (
+            "device_code",
+            json!(["https://auth.openai.com/codex/device", "FIXT-URE8"]),
+        )
+    };
+    let started = request(daemon, "POST", &sign_in, Some(body)).await;
+    assert_eq!(started["method"], method);
     let run = started["run_id"].as_str().unwrap();
     let poll = format!("{sign_in}/{run}");
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             let view = request(daemon, "GET", &poll, None).await;
-            if view["lines"].as_array().unwrap().len() == 2 {
-                assert_eq!(
-                    view["lines"],
-                    json!(["https://auth.openai.com/codex/device", "FIXT-URE8"])
-                );
+            if view["lines"].as_array().unwrap().len() == prompt.as_array().unwrap().len() {
+                assert_eq!(view["lines"], prompt);
                 break;
             }
             assert!(view["done"].is_null(), "{view}");
@@ -90,10 +103,8 @@ async fn add_account(daemon: &TestDaemon, root: &Path, label: &str) -> String {
     id
 }
 
-#[tokio::test]
-async fn two_codex_accounts_keep_distinct_homes_on_start_and_resume() {
-    let workspace = tempfile::tempdir().unwrap();
-    let bin = workspace.path().join("bin");
+async fn start_fixture_daemon(workspace: &Path) -> (TestDaemon, PathBuf) {
+    let bin = workspace.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let codex = bin.join(if cfg!(windows) { "codex.exe" } else { "codex" });
     std::fs::copy(fixture_agent(), &codex).unwrap();
@@ -101,20 +112,164 @@ async fn two_codex_accounts_keep_distinct_homes_on_start_and_resume() {
         std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    let default_home = workspace.path().join("default");
+    let default_home = workspace.join("default");
     std::fs::create_dir(&default_home).unwrap();
     let default_env = default_home.to_str().unwrap().to_string();
-    let daemon = spawn_daemon_process(&[
+    let env = [
         ("PATH", path.into_string().unwrap()),
         ("FIXTURE_CODEX_DEVICE_AUTH", "1".into()),
         ("CODEX_HOME", default_env.clone()),
         ("CODEX_SQLITE_HOME", default_env),
         ("OPENAI_API_KEY", "fixture-default-key".into()),
-    ])
+    ];
+    (spawn_daemon_process(&env).await, default_home)
+}
+
+#[tokio::test]
+async fn chatgpt_plan_requires_named_local_consent_and_cancel_removes_the_link() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (daemon, default_home) = start_fixture_daemon(workspace.path()).await;
+    let body = json!({"request_id": "wrong-plan", "method": "chatgpt_plan"});
+    assert_eq!(
+        call(&daemon, "POST", MACHINE_SIGN_IN, Some(body))
+            .await
+            .status,
+        400
+    );
+    let created = request(
+        &daemon,
+        "POST",
+        ACCOUNTS,
+        Some(json!({"request_id": "create-plan", "label": "My plan"})),
+    )
     .await;
+    let account = created["result"]["id"].as_str().unwrap();
+    let route = format!("{ACCOUNTS}/{account}/signin");
+    let started = request(
+        &daemon,
+        "POST",
+        &route,
+        Some(json!({"request_id": "local-plan", "method": "chatgpt_plan"})),
+    )
+    .await;
+    assert_eq!(started["method"], "chatgpt_plan");
+    let authorize = reqwest::Url::parse(started["lines"][0].as_str().unwrap()).unwrap();
+    assert_eq!(authorize.host_str(), Some("auth.openai.com"));
+    assert_eq!(authorize.path(), "/api/accounts/authorize");
+    assert!(
+        authorize
+            .query_pairs()
+            .any(|(key, value)| key == "code_challenge_method" && value == "S256")
+    );
+    assert!(
+        !authorize
+            .query_pairs()
+            .any(|(key, _)| key == "id_token_hint")
+    );
+    let run = started["run_id"].as_str().unwrap();
+    let poll = format!("{route}/{run}");
+    request(&daemon, "POST", &format!("{poll}/stop"), Some(json!({}))).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let view = request(&daemon, "GET", &poll, None).await;
+            if view["running"] == false {
+                assert_eq!(view["done"]["ok"], false);
+                assert_eq!(view["lines"], json!([]));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let accounts = request(&daemon, "GET", ACCOUNTS, None).await;
+    assert_eq!(accounts["accounts"][0]["auth_kind"], "chatgpt_plan");
+    assert_eq!(accounts["accounts"][0]["status"], "disconnected");
+    let models = format!("{ACCOUNTS}/{account}/models");
+    assert_eq!(call(&daemon, "GET", &models, None).await.status, 409);
+    assert!(!default_home.join("auth.json").exists());
+}
+
+#[tokio::test]
+async fn machine_browser_signin_discovery_receipt_poll_and_scoped_stop() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (daemon, default_home) = start_fixture_daemon(workspace.path()).await;
+    let expected = json!(["device_code", "browser_oauth", "chatgpt_plan"]);
+    let caps = request(&daemon, "GET", "/capabilities", None).await;
+    assert_eq!(codex_methods(&caps["harnesses"]), &expected);
+    let machines = request(&daemon, "GET", "/machines", None).await;
+    let machine = machines
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["machine"]["this_machine"] == true)
+        .unwrap();
+    assert_eq!(codex_methods(&machine["harnesses"]), &expected);
+
+    let started = request(
+        &daemon,
+        "POST",
+        MACHINE_SIGN_IN,
+        Some(json!({
+            "request_id": "machine-login", "method": "browser_oauth"
+        })),
+    )
+    .await;
+    assert_eq!(started["result"]["run_id"], "machine-login");
+    assert_eq!(started["result"]["method"], "browser_oauth");
+    assert_eq!(started["result"]["lines"], json!([]));
+
+    let stop = format!("{MACHINE_SIGN_IN}/stop");
+    request(
+        &daemon,
+        "POST",
+        &stop,
+        Some(json!({
+            "request_id": "wrong-stop", "run_id": "different-login"
+        })),
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let view = request(&daemon, "GET", MACHINE_SIGN_IN, None).await;
+            assert_eq!(view["running"], true);
+            assert_eq!(view["run_id"], "machine-login");
+            if view["lines"] == json!([BROWSER_URL]) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        request(
+            &daemon,
+            "POST",
+            &stop,
+            Some(json!({
+                "request_id": "correct-stop", "run_id": "machine-login"
+            })),
+        )
+        .await;
+        loop {
+            let view = request(&daemon, "GET", MACHINE_SIGN_IN, None).await;
+            if view["running"] == false {
+                assert_eq!(view["done"]["ok"], false);
+                assert_eq!(view["lines"], json!([]));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("fixture login remains active until the corresponding stop");
+    assert!(!default_home.join("auth.json").exists());
+}
+
+#[tokio::test]
+async fn two_codex_accounts_keep_distinct_homes_on_start_and_resume() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (daemon, default_home) = start_fixture_daemon(workspace.path()).await;
     let root = daemon.data_dir().join("app-accounts").join("codex");
-    let personal = add_account(&daemon, &root, "Personal").await;
-    let work = add_account(&daemon, &root, "Work").await;
+    let personal = add_account(&daemon, &root, "Personal", false).await;
+    let work = add_account(&daemon, &root, "Work", true).await;
 
     let accounts = request(&daemon, "GET", ACCOUNTS, None).await;
     assert_eq!(

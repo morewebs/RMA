@@ -65,16 +65,16 @@ sessions.
 | `GET /files` | Machine | enumerate file and folder names under a folder it names, or under this computer's home folder by default: paths only, ranked for a query, truncated | read file contents; the walk lists names |
 | `GET /acp/harnesses` | Machine | list custom ACP harness configurations on this machine | read local secrets outside the ACP config |
 | `PUT /acp/harnesses` | Machine | save custom ACP harness configurations and re-probe them on this machine | overwrite reserved built-in harness IDs |
-| `POST /harnesses/{id}/signin` | Machine | start a harness's own interactive login on this machine | complete it alone (see the next row), or read the credential afterwards |
-| `GET /harnesses/{id}/signin` | Machine | poll that login's view, including the vendor's words and any URL or code it shows | - |
+| `POST /harnesses/{id}/signin` | Machine | start a harness's own interactive login on this machine (device code only for Codex peers) | start Codex's local browser sign-in, complete it alone (see the next row), or read the credential afterwards |
+| `GET /harnesses/{id}/signin` | Machine | poll that login's view, including its user-facing URL or code | view a local Codex browser sign-in or read Codex's raw CLI diagnostics |
 | `POST /harnesses/{id}/signin/input` | Machine | type answers into that login prompt, so the harness on this computer ends up authenticated as whatever the peer chose | get at an existing credential: that is a fresh login |
-| `POST /harnesses/{id}/signin/stop` | Machine | abandon that login | - |
-| `GET /harnesses/{id}/accounts` | Machine | list the machine's managed App account IDs, labels and sign-in status | read provider credentials, identities or local configuration paths |
+| `POST /harnesses/{id}/signin/stop` | Machine | abandon that login | stop a local Codex browser sign-in |
+| `GET /harnesses/{id}/accounts` | Machine | list the machine's managed App account IDs, labels and sign-in status | see local-only ChatGPT plan accounts or read provider credentials, identities or local configuration paths |
 | `POST /harnesses/{id}/accounts` | Machine | create an account record for an App that supports it | sign in or change the App's existing login |
 | `PATCH /harnesses/{id}/accounts/{account}` | Machine | rename or disconnect a managed account | remove its chats, rename the default provider sign-in, or disconnect an account while it is signing in |
-| `POST /harnesses/{id}/accounts/{account}/signin` | Machine | start Codex's device authorization in a separate configuration | complete provider approval or reconnect to a different provider identity |
-| `GET /harnesses/{id}/accounts/{account}/signin/{run}` | Machine | poll the matching run's provider verification link, one-time code and result | read the CLI's raw diagnostics or the saved credentials |
-| `POST /harnesses/{id}/accounts/{account}/signin/{run}/stop` | Machine | stop the matching sign-in run | stop a different or newer run |
+| `POST /harnesses/{id}/accounts/{account}/signin` | Machine | start Codex's device authorization in a separate configuration | start a local browser or ChatGPT plan sign-in, complete provider approval, or reconnect to a different provider identity |
+| `GET /harnesses/{id}/accounts/{account}/signin/{run}` | Machine | poll the matching device run's provider verification link, one-time code and result | view a local browser sign-in, read the CLI's raw diagnostics, or read saved credentials |
+| `POST /harnesses/{id}/accounts/{account}/signin/{run}/stop` | Machine | stop the matching device sign-in run | stop a local browser sign-in or a different or newer run |
 | `POST /machines/{id}/harnesses` | Machine | install a harness CLI on this computer, running its owner's installer (and, with `with_runtime`, a Node runtime first) | install something that is not a known harness, or install one already present (409) |
 | `POST /machines/{id}/harnesses/{harness}/update` | Machine | update an installed built-in App on this computer using its owner's update command | update an uninstalled App, a plugin/custom ACP App, or an App already updating (409) |
 | `POST /harnesses/updates/check` | Machine | check upstream stable release versions for installed built-in Apps on this machine | mutate App binaries or read credentials |
@@ -284,7 +284,7 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `POST /sessions/{id}/title` | Chat | rename the chat, which every device shows | - |
 | `POST /sessions/{id}/workspace` | Chat | move the chat into one of this machine's projects, named by its id, or out of every project into the home folder; an idle harness restarts there, and its conversation is copied beside the new folder (claude) or carried into the next message | name a folder: the body takes a project id, a path never parses as one (400), and an id that is not one of this machine's projects is 404; move a chat while a turn runs (409) |
 | `POST /sessions/{id}/app` | Chat | switch an idle chat to an enabled, installed App on the same computer; its next message carries bounded chat context into a fresh native session | interrupt a running turn or dismiss a pending decision; use stale App selection; carry over native IDs, provider accounts, endpoints or session tool grants |
-| `POST /sessions/{id}/team/stop` | Chat | stop all worker chats spawned by a synced lead chat running here | touch a private chat or another lead's workers |
+| `POST /sessions/{id}/team/stop` | Chat | stop every chat under a synced chat running here, workers still starting included, and the chat itself with `include_self`; roots first, and the answer names each member's outcome | touch a private chat or another lead's workers; stop more than the chat's own `POST /sessions/{id}/stop` and its workers' would |
 | `GET /sessions/{id}/snapshots` | Chat | list recorded per-turn shadow git snapshots for a synced chat running here | inspect a private chat's snapshots (404) |
 | `POST /sessions/{id}/turns/{turn_id}/revert` | Chat | revert the working tree of a synced chat to a turn's shadow snapshot (`files_only`) | revert a private chat (404) or rewind a synced append-only log (`files_and_rewind` returns conflict on synced chats) |
 | `POST /sessions/{id}/fork` | Chat | fork a synced chat before a message into a new synced chat on this machine | fork a private chat (404) |

@@ -183,6 +183,11 @@ pub struct HarnessManifest {
     /// harness closes with one result.
     #[serde(default)]
     pub steers_mid_turn: bool,
+    /// The driver reads pictures sent with a message (`prompt.images`).
+    /// Without it the composer offers no attach button and a message that
+    /// carries pictures is refused before it reaches the driver.
+    #[serde(default)]
+    pub attachments: bool,
 }
 
 /// One permission word in a harness manifest: the `{ "w", "l" }` row the
@@ -214,6 +219,8 @@ pub struct HarnessTraits {
     pub commands: bool,
     pub one_prompt_at_a_time: bool,
     pub steers_mid_turn: bool,
+    /// The driver reads the pictures a message carries.
+    pub attachments: bool,
     /// The powers the user approved for the plugin at install (the
     /// top-level `powers` of openremote.json, not the harness block). They
     /// decide which of OpenRemote's own tools a driver with `mcp` is handed.
@@ -252,6 +259,7 @@ impl Default for HarnessTraits {
             commands: false,
             one_prompt_at_a_time: true,
             steers_mid_turn: false,
+            attachments: false,
             powers: Vec::new(),
         }
     }
@@ -273,6 +281,7 @@ impl HarnessManifest {
             // A driver that steers takes the second message by definition.
             one_prompt_at_a_time: self.one_prompt_at_a_time.unwrap_or(!self.steers_mid_turn),
             steers_mid_turn: self.steers_mid_turn,
+            attachments: self.attachments,
             // The manifest cannot grant itself a power: the install record
             // fills this from what the user approved.
             powers: Vec::new(),
@@ -3978,7 +3987,7 @@ mod tests {
     #[test]
     fn a_harness_manifest_declares_its_permission_words_fast_mcp_menus_and_prompt_rules() {
         let dir = traits_manifest(
-            r#","permission_modes":["ask",{"w":"auto","l":"Run without asking"}],"default_permission":"ask","fast":true,"mcp":true,"commands":true,"steers_mid_turn":true"#,
+            r#","permission_modes":["ask",{"w":"auto","l":"Run without asking"}],"default_permission":"ask","fast":true,"mcp":true,"commands":true,"steers_mid_turn":true,"attachments":true"#,
         );
         let manifest = read_manifest(dir.path(), &builtins()).expect("reads");
         let traits = manifest.harness.expect("harness").traits();
@@ -3992,6 +4001,7 @@ mod tests {
         );
         assert_eq!(traits.default_permission.as_deref(), Some("ask"));
         assert!(traits.fast && traits.mcp && traits.commands && traits.steers_mid_turn);
+        assert!(traits.attachments, "the driver says it reads pictures");
         assert!(
             !traits.one_prompt_at_a_time,
             "a harness that steers takes the second message inside the turn"

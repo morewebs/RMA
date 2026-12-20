@@ -21,7 +21,7 @@ import { chatClient, stopTree as stopTreeOn } from '../stop-tree.js'
 import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } from '../team-teardown.js'
 import { errorCopy } from '../error-copy.js'
 import { createChatPageCache } from './chat-page-cache.js'
-import { advanceCursor, mergeSyncedSummaries, syncedSession } from './sync-view.js'
+import { advanceCursor, foldPage, mergeSyncedSummaries, refreshedSession, staleSummaryRows, syncedSession } from './sync-view.js'
 import { offlineWebApi, webApi } from './webapi.js'
 import { browserDeviceName } from './peer.js'
 import { accountFetch, accountTokens } from './account-session.js'
@@ -105,6 +105,12 @@ export function WebConsoleProvider({
 
   const alive = useRef(true)
   const hydrated = useRef(new Map())
+  // How far into each hydrated chat's log its row has been folded, so a row
+  // whose log moved on is read from there rather than from the start, and
+  // when each row's log was last read for it, so a busy one is not read on
+  // every poll.
+  const foldedSeq = useRef(new Map())
+  const rowReadAt = useRef(new Map())
   const chatPages = useMemo(createChatPageCache, [peer, pairedMachine])
   const cursors = useRef(new Map())
   const chatPolls = useRef(new Map())
@@ -148,6 +154,25 @@ export function WebConsoleProvider({
     )
     return from === 0 ? chatPages.read(executor, id, load, { warm }) : load()
   }, [apiFor, chatPages])
+
+  // A page of a hydrated row's log, folded into its row: the events past the
+  // last one it took, when they follow on from it. Both the summary poll and
+  // an open chat's own poll read pages, and either may land first, so each
+  // folds only what the row has not taken yet.
+  const foldIntoRow = useCallback((row, events) => {
+    const before = hydrated.current.get(row.id)
+    if (!before || before.executor !== row.executor) return
+    const fold = foldPage(before, row, events, foldedSeq.current.get(row.id) ?? -1)
+    if (!fold) return
+    hydrated.current.set(row.id, fold.session)
+    foldedSeq.current.set(row.id, fold.folded)
+    const session = fold.session
+    setSessions((current) => current.map((item) =>
+      item.id === row.id && item.executor === row.executor
+        ? { ...item, ...session, head: Math.max(item.head ?? 0, session.head ?? 0), updated_at: Math.max(item.updated_at, session.updated_at), title: session.title ?? item.title }
+        : item,
+    ))
+  }, [])
 
   // The browser takes its seat in the account once. The id is what the
   // desktop's `thisDevice` means: a device of the account, never a machine.
@@ -271,34 +296,62 @@ export function WebConsoleProvider({
         const session = hydrated.current.get(row.id)
         return session?.executor === row.executor ? session : null
       }
+      // A row read before takes what the summary says now: its head and
+      // time, and its status, attention and team when the daemon sends them.
       setSessions(rows.map((row) => {
         const cached = cachedSession(row)
-        return cached
-          ? { ...cached, head: row.head, updated_at: Math.max(cached.updated_at, row.updatedAt) }
-          : syncedSession(row)
+        return cached ? refreshedSession(cached, row) : syncedSession(row)
       }))
       setSessionsAnswered(true)
       setSummariesError(null)
       if (warmInFlight.current) return
-      const missing = rows.filter((row) => row.executor && !cachedSession(row)).slice(0, 12)
-      if (!missing.length) return
+      // Rows never read are read from the start of their log. Rows read before
+      // whose log moved on, on a daemon whose summary does not say their status,
+      // are read from where they stopped: a worker's status moves only in its
+      // log there, and without this its row stayed at what it said when first
+      // read (starting, for a worker), so an approval it waited on never
+      // reached Needs you and its team bar never moved. Every streamed word
+      // moves a busy chat's log, so those reads are few a poll, the newest
+      // first, each row at most once in a while, and never for a chat that is
+      // open: its own poll reads the same pages and folds them into its row.
+      const missing = rows.filter((row) => row.executor && !cachedSession(row))
+      const stale = staleSummaryRows(rows, {
+        folded: foldedSeq.current,
+        cached: (row) => Boolean(cachedSession(row)),
+        watched: (row) => chatPolls.current.has(row.id)
+          && (cursors.current.get(row.id) ?? -1) <= (foldedSeq.current.get(row.id) ?? -1),
+        readAt: rowReadAt.current,
+        now: Date.now(),
+      })
+      const work = [
+        ...missing.slice(0, 12 - stale.length).map((row) => ({ row, from: 0 })),
+        ...stale.map((row) => ({ row, from: (foldedSeq.current.get(row.id) ?? -1) + 1 })),
+      ]
+      if (!work.length) return
       let next = 0
       const worker = async () => {
-        while (alive.current && next < missing.length) {
-          const row = missing[next]
+        while (alive.current && next < work.length) {
+          const { row, from } = work[next]
           next += 1
+          // A read that brings nothing, or fails, still waits its turn again.
+          rowReadAt.current.set(row.id, Date.now())
           try {
-            const page = await readChatPage(row.executor, row.id, 0, { warm: true })
+            const page = await readChatPage(row.executor, row.id, from, { warm: from === 0 })
             if (!alive.current) return
             if (!page?.events?.length) continue
-            const session = syncedSession(row, page?.events ?? [])
-            hydrated.current.set(row.id, session)
-            // Each row can show its label without waiting for other machines.
-            setSessions((current) => current.map((item) =>
-              item.id === row.id && item.executor === row.executor && !item.harness
-                ? { ...session, head: item.head, updated_at: Math.max(item.updated_at, session.updated_at), title: item.title ?? session.title }
-                : item,
-            ))
+            if (from === 0) {
+              foldedSeq.current.set(row.id, advanceCursor(-1, page))
+              const session = syncedSession(row, page.events)
+              hydrated.current.set(row.id, session)
+              // Each row can show its label without waiting for other machines.
+              setSessions((current) => current.map((item) =>
+                item.id === row.id && item.executor === row.executor && !item.harness
+                  ? { ...session, head: item.head, updated_at: Math.max(item.updated_at, session.updated_at), title: item.title ?? session.title }
+                  : item,
+              ))
+              continue
+            }
+            foldIntoRow(row, page.events)
           } catch {
             // A row whose log cannot be read still lists; opening it retries.
           }
@@ -306,7 +359,7 @@ export function WebConsoleProvider({
       }
       // Keep the list polling even if a machine is slow to serve its history.
       warmInFlight.current = true
-      void Promise.all(Array.from({ length: Math.min(3, missing.length) }, worker)).finally(() => {
+      void Promise.all(Array.from({ length: Math.min(3, work.length) }, worker)).finally(() => {
         warmInFlight.current = false
       })
     } catch (error) {
@@ -319,6 +372,8 @@ export function WebConsoleProvider({
           setChats({})
           setSessions([])
           hydrated.current.clear()
+          foldedSeq.current.clear()
+          rowReadAt.current.clear()
           cursors.current.clear()
         }
       }
@@ -326,7 +381,7 @@ export function WebConsoleProvider({
     } finally {
       summaryInFlight.current = false
     }
-  }, [devices, apiFor, pairedMachine, readChatPage])
+  }, [devices, apiFor, pairedMachine, readChatPage, foldIntoRow])
 
   useEffect(() => {
     return startPolling(refreshDevices, { interval: 30000, maxDelay: 120000 }).stop
@@ -354,6 +409,11 @@ export function WebConsoleProvider({
           if (cancelled || !alive.current || !polls.has(id)) return
           const events = Array.isArray(page?.events) ? page.events : []
           const next = advanceCursor(cursor, page)
+          // The chat's row in the list takes its status from these pages
+          // while the chat is open, instead of a second read of its log.
+          if (events.length && !pairedMachine) {
+            foldIntoRow({ id, executor: chat.executor, head: page?.head, updatedAt: 0 }, events)
+          }
           if (events.length) {
             const snapshot = !pairedMachine && cursor < 0
               ? events.findLast((event) => event?.type === 'session.created' || event?.type === 'session.updated')?.session
@@ -409,7 +469,7 @@ export function WebConsoleProvider({
       for (const { stop } of polls.values()) stop()
       polls.clear()
     }
-  }, [watched, apiFor, pairedMachine, readChatPage])
+  }, [watched, apiFor, pairedMachine, readChatPage, foldIntoRow])
 
   const refreshChat = useCallback(async (id) => {
     const poll = chatPolls.current.get(id)
@@ -624,6 +684,7 @@ export function WebConsoleProvider({
         returnDelivery = false,
         botId = null,
         worktree = false,
+        requestId = null,
       } = {},
     ) => {
       const machine = deviceId ?? machineRef.current
@@ -640,6 +701,7 @@ export function WebConsoleProvider({
         botId,
         worktree,
         synced: !pairedMachine,
+        requestId,
       })
       ensureChat(session)
       setSessions((current) => [session, ...current.filter((row) => row.id !== session.id)])
@@ -669,9 +731,9 @@ export function WebConsoleProvider({
   )
 
   const sendPrompt = useCallback(
-    async (chatId, text, mentioned = [], attachments = []) => {
+    async (chatId, text, mentioned = [], attachments = [], options = {}) => {
       const executor = executorOf(chatId)
-      const reply = await apiFor(executor).prompt(chatId, text, mentioned, attachments)
+      const reply = await apiFor(executor).prompt(chatId, text, mentioned, attachments, options)
       catchUpChat(chatId)
       return reply
     },
@@ -894,6 +956,8 @@ export function WebConsoleProvider({
           chatPages.drop(executorOf(one), one)
           applyArchived(one, false)
           hydrated.current.delete(one)
+          foldedSeq.current.delete(one)
+          rowReadAt.current.delete(one)
           cursors.current.delete(one)
         }
         setSessions((current) => current.filter((s) => !ids.has(s.id)))
@@ -1083,9 +1147,10 @@ export function WebConsoleProvider({
   )
 
   const signIn = useCallback(
-    (harnessId, { onBeat, deviceId } = {}) => {
+    (harnessId, { method, onBeat, deviceId } = {}) => {
       const machine = deviceId ?? machineRef.current
       return relayAppSignIn(apiFor(machine), harnessId, {
+        method,
         onBeat,
         onSettled: async () => {
           await refreshCapabilities(machine)

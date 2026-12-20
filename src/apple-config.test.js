@@ -44,6 +44,13 @@ test('iPhone Cloud sign-in uses AuthenticationServices, not the generic browser 
   assert.match(session, /returned\(callbackURL\.absoluteString\.UTF8String\)/)
 })
 
+test('the system delivers external URLs through the single iPhone scene', () => {
+  const plist = read('../src-tauri/Info.ios.plist')
+  assert.match(plist, /<key>UIApplicationSceneManifest<\/key>\s*<dict>\s*<key>UIApplicationSupportsMultipleScenes<\/key>\s*<false\/>/)
+  assert.match(plist, /<key>UISceneDelegateClassName<\/key>\s*<string>TaoSceneDelegate<\/string>/)
+  assert.match(read('../src-tauri/src/mobile.rs'), /RunEvent::Opened \{ ref urls, \.\. \} = event[\s\S]*?sign_in_returned\(url\.to_string\(\)\)/)
+})
+
 test('no config the iPhone build loads carries the dev identifier', () => {
   const dev = json('../src-tauri/tauri.dev.conf.json')
   assert.notEqual(ios.identifier, dev.identifier)

@@ -12,10 +12,11 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use openremote_cloud::config::APP_REDIRECT;
+use openremote_cloud::config::{app_redirect_query, APP_REDIRECT};
 use openremote_cloud::CloudConfig;
 use openremote_daemon::app::App;
 use tauri::{Manager, RunEvent};
+#[cfg(target_os = "android")]
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -26,7 +27,6 @@ static DAEMON: OnceLock<Arc<App>> = OnceLock::new();
 
 pub fn run() {
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .manage(DaemonState {
             info: std::sync::Mutex::new(DaemonInfo {
@@ -38,6 +38,7 @@ pub fn run() {
     // browser_* commands and browser:* events as the desktop.
     #[cfg(target_os = "android")]
     let builder = builder
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(crate::mobile_browser::init())
         .plugin(crate::mobile_updates::init())
         .invoke_handler(tauri::generate_handler![
@@ -71,6 +72,13 @@ pub fn run() {
             crate::mobile_browser::browser_share_sheet,
             crate::mobile_browser::browser_download,
             crate::mobile_browser::browser_haptic,
+            // ---- feature commands ----
+            // Shell feature blocks (docs/shell-features.md): each mobile or
+            // all-platform feature appends its commands here, one per line, as
+            // crate::features::<module>::<command>, for every command its
+            // manifest (src-tauri/features/<id>.json) lists. Nothing else goes
+            // in this block; scripts/check-tab-acl.mjs holds it to the manifests.
+            // ---- end feature commands ----
         ]);
     // The iPhone: the daemon and the sign-in, nothing else of the shell's.
     #[cfg(target_os = "ios")]
@@ -80,16 +88,18 @@ pub fn run() {
             start_daemon(app.handle().clone(), app.path().app_data_dir()?);
             #[cfg(target_os = "ios")]
             ios::fit_to_safe_area(app.handle());
-            app.deep_link().on_open_url(|event| {
-                for url in event.urls() {
-                    sign_in_returned(url.to_string());
-                }
-            });
-            // The return address can also be what started the app: the OS
-            // may have stopped it while the browser was in front.
-            if let Ok(Some(urls)) = app.deep_link().get_current() {
-                for url in urls {
-                    sign_in_returned(url.to_string());
+            #[cfg(target_os = "android")]
+            {
+                app.deep_link().on_open_url(|event| {
+                    for url in event.urls() {
+                        sign_in_returned(url.to_string());
+                    }
+                });
+                // The return address can also be what started the app.
+                if let Ok(Some(urls)) = app.deep_link().get_current() {
+                    for url in urls {
+                        sign_in_returned(url.to_string());
+                    }
                 }
             }
             Ok(())
@@ -97,6 +107,24 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building OpenRemote")
         .run(|_app, event| {
+            // iOS delivers external URLs directly through the event loop.
+            // Keep the sign-in callback native, rather than broadcasting a
+            // URL carrying a sign-in code to the webview.
+            #[cfg(target_os = "ios")]
+            if let RunEvent::Opened { ref urls, .. } = event {
+                for url in urls {
+                    // Diagnostics describe the URL's shape, never its
+                    // address or parameters, which may carry credentials.
+                    eprintln!(
+                        "openremote: iOS URL matches sign-in scheme={}, hostless={}, callback path={}, query={}",
+                        url.scheme() == "space.moreweb.openremote",
+                        url.host_str().is_none_or(str::is_empty),
+                        url.path() == "/cloud/callback",
+                        url.query().is_some()
+                    );
+                    sign_in_returned(url.to_string());
+                }
+            }
             // Back in front: the relay link may have died while the OS had
             // the app frozen. Check it now rather than when the backoff
             // says, so the chats catch up as the screen appears.
@@ -208,16 +236,10 @@ fn device_name() -> String {
 /// daemon, which finishes the sign-in as its loopback callback would. The
 /// console's poll sees the result.
 fn sign_in_returned(url: String) {
-    let Some((target, _)) = url.split_once('?') else {
+    let Some(query) = app_redirect_query(&url) else {
         return;
     };
-    #[cfg(target_os = "ios")]
-    let matches = crate::signin::matches_ios_redirect(target, APP_REDIRECT);
-    #[cfg(target_os = "android")]
-    let matches = target == APP_REDIRECT;
-    if !matches {
-        return;
-    }
+    let url = format!("{APP_REDIRECT}?{query}");
     tauri::async_runtime::spawn(async move {
         // The address can arrive before the daemon is up (a cold start).
         for _ in 0..300 {

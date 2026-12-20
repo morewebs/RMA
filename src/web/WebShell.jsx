@@ -91,6 +91,7 @@ import WebSettingsView from './WebSettingsView.jsx'
 import LeadWorkersModal from '../LeadWorkersModal.jsx'
 import { installVisualViewportKeyboardPin } from './pwa.js'
 import 'katex/dist/katex.min.css'
+import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } from '../features/index.jsx'
 import './web-shell.css'
 
 const STATIC_VIEWS = [
@@ -107,9 +108,14 @@ const STATIC_VIEWS = [
   'account',
   'metrics',
   'teams',
+  // Feature views (src/features/<id>/) whose manifest says `web`.
+  ...FEATURES.webIds,
 ]
 const STATIC = new Set(STATIC_VIEWS)
-const PAIRED_STATIC = new Set(['new', 'machines', 'account', 'settings', 'teams'])
+const PAIRED_STATIC = new Set(['new', 'machines', 'account', 'settings', 'teams', ...FEATURES.pairedIds])
+// What the web console opens over the app rather than in a pane. A paired
+// console has no popups: Settings becomes its page there.
+const WEB_POPUPS = new Set(['settings', 'metrics', ...FEATURES.popupIds.filter((id) => STATIC.has(id))])
 const SPLIT_KEY = 'openremote-web-split-layout'
 
 const isChatView = (v) => Boolean(v) && !STATIC.has(v) && !isPluginView(v)
@@ -378,7 +384,7 @@ function Shell({
       }
       if (phone && sidebarOpen) closeDrawer()
       if (name === 'settings') setSettingsTarget(options?.section || options?.key ? { ...options } : null)
-      if (name === 'settings' || name === 'metrics') setPopup(name)
+      if (WEB_POPUPS.has(name)) setPopup(name)
     },
     [paired, phone, sidebarOpen, closeDrawer],
   )
@@ -436,7 +442,7 @@ function Shell({
   }
 
   const goView = (id) => {
-    if (!paired && (id === 'settings' || id === 'metrics')) {
+    if (!paired && WEB_POPUPS.has(id)) {
       showPopup(id)
       return
     }
@@ -457,7 +463,7 @@ function Shell({
       return
     }
     if (!paired && POPUP_VIEWS.includes(next)) {
-      if (next === 'settings' || next === 'metrics') showPopup(next)
+      if (WEB_POPUPS.has(next)) showPopup(next)
       return
     }
     if (next === 'new') {
@@ -888,10 +894,18 @@ function Shell({
   const paneLabel = (leaf) => {
     const v = leaf.view ?? view
     if (v === 'new') return 'New chat'
-    if (STATIC.has(v)) return v[0].toUpperCase() + v.slice(1)
+    if (STATIC.has(v)) return featureById(v)?.label ?? v[0].toUpperCase() + v.slice(1)
     if (isPluginView(v)) return pluginViews?.find((p) => p.key === v)?.title ?? 'Plugin'
     return chats[v]?.title ?? 'Chat'
   }
+
+  // A feature view gets the same few handles the built-in views are handed.
+  const featureContent = (id, inPopup = false) => (
+    <FeatureView id={id} web paired={paired} popup={inPopup}
+      searchTarget={searchTarget?.view === id ? searchTarget : null}
+      onOpenView={goView} onOpenChat={openInFocus} onStartChat={launchPromptInNewChat}
+      onClose={inPopup ? () => setPopup(null) : null} />
+  )
 
   const primaryStaticView = () => {
     if (view === 'skills' || view === 'plugins') {
@@ -1013,6 +1027,7 @@ function Shell({
         />
       )
     }
+    if (isFeatureView(view)) return featureContent(view)
     return null
   }
 
@@ -1198,6 +1213,7 @@ function Shell({
               onSplit={!singlePane ? openWorkspaceLayout : null}
               workspaceLayoutOpen={Boolean(layoutControl)}
             />
+            <FeatureShortcuts onOpen={goView} enabled={full} web />
             <div className="app-body" inert={phone && sidebarOpen}>
               {!phone && sidebar}
               <main className="main" onContextMenu={onMainContextMenu}>
@@ -1303,7 +1319,7 @@ function Shell({
           )}
           {popup && !paired && (
             <ViewPopup
-              label={{ settings: 'Settings', metrics: 'Metrics' }[popup] ?? 'Settings'}
+              label={{ settings: 'Settings', metrics: 'Metrics' }[popup] ?? featureById(popup)?.label ?? 'Settings'}
               bare={phone && popup === 'settings'}
               onClose={() => setPopup(null)}
             >
@@ -1327,6 +1343,8 @@ function Shell({
                     openInFocus(id)
                   }}
                 />
+              ) : isFeatureView(popup) ? (
+                <ComponentBoundary label={featureById(popup).label}>{featureContent(popup, true)}</ComponentBoundary>
               ) : (
                 <MetricsView web />
               )}
@@ -1365,7 +1383,7 @@ function Shell({
               focusedChatId={focusedChatId}
               destinations={[
                 ...searchViewRows(
-                  paired ? ['new', 'machines', 'account', 'settings'] : STATIC_VIEWS,
+                  paired ? ['new', 'machines', 'account', 'settings', ...FEATURES.pairedIds] : STATIC_VIEWS,
                   paired
                     ? []
                     : pluginHost?.viewsFor(frontProject(sidebarActive, { sessions, projects, viewInfo: pluginViewInfo })),

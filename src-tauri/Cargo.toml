@@ -7,6 +7,8 @@ edition = "2021"
 [build-dependencies]
 cc = "1"
 tauri-build = { version = "2", features = [] }
+# build.rs reads the shell's feature manifests (features/<id>.json).
+serde_json = "1"
 
 [dependencies]
 # 2.13 brings Tao 0.38, which delivers iOS URLs on restored scene launches.
@@ -27,6 +29,7 @@ serde_json = "1"
 # unstable: the built-in browser's tabs are child webviews of the window.
 tauri = { version = "~2.13", features = ["tray-icon", "unstable"] }
 tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
 tauri-plugin-shell = "2"
 tokio = { version = "1", features = ["sync", "time"] }
 # The update packages: a patch from one release's installer to the next, and

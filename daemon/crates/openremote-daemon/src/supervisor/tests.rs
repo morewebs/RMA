@@ -1240,3 +1240,175 @@ fn the_cli_folder_joins_the_end_of_path_once() {
         Some(cli.to_string_lossy().as_ref())
     );
 }
+
+#[tokio::test]
+async fn recap_counts_the_local_publish_path_not_replicated_events() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let main = tmp.path().join("main-project");
+    let gitdir = main.join(".git/worktrees/working-copy");
+    let working = tmp.path().join("unrelated-worktree-name");
+    std::fs::create_dir_all(&gitdir).unwrap();
+    std::fs::create_dir_all(&working).unwrap();
+    std::fs::write(gitdir.join("HEAD"), "ref: refs/heads/fixture\n").unwrap();
+    std::fs::write(
+        working.join(".git"),
+        format!("gitdir: {}\n", gitdir.display()),
+    )
+    .unwrap();
+    let store = Arc::new(StdMutex::new(Store::open(data.clone()).unwrap()));
+    let supervisor = Supervisor::new(Arc::clone(&store), HarnessRegistry::none());
+    let app = crate::app::App::assemble(
+        crate::app::AppOptions {
+            data_dir: data.clone(),
+            token: "recap-fixture".into(),
+            cloud: openremote_cloud::CloudConfig::from_env(),
+        },
+        Arc::clone(&store),
+        Arc::clone(&supervisor),
+    );
+    let id = SessionId::new();
+    let session: Session = serde_json::from_value(serde_json::json!({
+        "id": id, "harness": "fixture", "workspace": working, "status": "idle",
+        "created_at": now_ms(), "updated_at": now_ms(),
+    }))
+    .unwrap();
+    supervisor
+        .emit_all(&id, vec![EventPayload::SessionCreated { session }])
+        .unwrap();
+    let message = EventPayload::MessageAdded {
+        message: openremote_core::ChatMessage {
+            id: "prompt".into(),
+            turn: 0,
+            role: openremote_core::MessageRole::User,
+            text: "private fixture prompt".into(),
+            origin: None,
+            images: vec![],
+        },
+    };
+    let tool = |turn| EventPayload::ToolStarted {
+        turn,
+        name: "Edit".into(),
+        call_id: Some("edit".into()),
+        parent_call_id: None,
+        input: serde_json::json!({"file_path":"C:/sensitive/fixture.rs", "old_string":"a\nb", "new_string":"sensitive content\nb\nc"}),
+    };
+    let result = |turn| EventPayload::ToolResult {
+        turn,
+        name: "Edit".into(),
+        call_id: Some("edit".into()),
+        parent_call_id: None,
+        output: serde_json::json!("sensitive output"),
+        is_error: false,
+        images: vec![],
+    };
+    let finish = |turn| EventPayload::TurnCompleted {
+        turn,
+        outcome: "success".into(),
+        coarse: TurnOutcome::Completed,
+    };
+    supervisor
+        .emit_all(
+            &id,
+            vec![
+                EventPayload::TurnStarted { turn: 0 },
+                message,
+                tool(0),
+                result(0),
+                finish(0),
+            ],
+        )
+        .unwrap();
+    // Replication publishes only to the SSE listeners, not to the tap.
+    let copied = lock_recovering(&store)
+        .append_batch(
+            id,
+            vec![
+                EventPayload::TurnStarted { turn: 1 },
+                tool(1),
+                result(1),
+                finish(1),
+            ],
+        )
+        .unwrap();
+    for event in copied {
+        supervisor.announce(serde_json::to_string(&event).unwrap());
+    }
+    let router = crate::http::router(app);
+    let history = || async {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/recap/history")
+                    .header("authorization", "Bearer recap-fixture")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 32_768).await.unwrap())
+            .unwrap()
+    };
+    let view = history().await;
+    let turns = view["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 1);
+    let row = &turns[0];
+    assert_eq!(row["app"], "fixture");
+    assert_eq!(row["project"], "main-project");
+    assert_eq!(row["files_changed"], 1);
+    assert_eq!(row["lines_added"], 2);
+    assert_eq!(row["lines_removed"], 1);
+    assert!(row["start"].as_i64().unwrap() <= row["end"].as_i64().unwrap());
+    let path = data.join("features/recap/recap.json");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    for text in [
+        "private fixture prompt",
+        "sensitive",
+        "fixture.rs",
+        "unrelated-worktree-name",
+    ] {
+        assert!(!saved.contains(text));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/recap/prefs")
+                .header("authorization", "Bearer recap-fixture")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"enabled":false}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    supervisor
+        .emit_all(
+            &id,
+            vec![
+                EventPayload::TurnStarted { turn: 2 },
+                tool(2),
+                result(2),
+                finish(2),
+            ],
+        )
+        .unwrap();
+    let off = history().await;
+    assert_eq!(off["turns"], view["turns"]);
+    assert_eq!(off["prefs"]["enabled"], false);
+}

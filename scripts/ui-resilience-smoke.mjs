@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import react from '@vitejs/plugin-react'
 import { createServer } from 'vite'
+import { featureViews } from '../vite.features.js'
 import { workspaceBoot } from '../vite.workspace-boot.js'
 import { createMockBackend } from './mock-preview/backend.mjs'
 
@@ -191,7 +192,7 @@ const server = await createServer({
       }
       return source.replace(pattern, match[0] + faults)
     },
-  }, workspaceBoot(), react()],
+  }, workspaceBoot(), featureViews(), react()],
   optimizeDeps: { entries: ['index.html', 'web.html'], include: ['@tauri-apps/api/mocks'] },
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null, forwardConsole: false },
 })

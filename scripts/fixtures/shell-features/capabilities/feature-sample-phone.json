@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "feature-sample-phone",
+  "description": "Test-only phone feature: its command, for the console's webview only",
+  "webviews": ["main"],
+  "platforms": ["android", "iOS"],
+  "permissions": ["allow-sample-phone-ping"]
+}

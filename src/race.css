@@ -91,18 +91,122 @@
   color: var(--text-3);
 }
 
-/* The one line under the list: a refusal, a failure, or the sentence that says
-   the work is under way. It never moves the buttons. */
-.race-note,
-.race-error {
+/* Once a race begins, an App's switch gives way to where its start stands:
+   a word or two, and a retry beside a failure. Both sit in the switch's own
+   line, so a row keeps its height whatever it says. */
+.race-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 18px;
+}
+
+.race-state {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.race-state.is-started {
+  color: var(--text-2);
+}
+
+.race-state.is-failed {
+  color: #f87171;
+}
+
+.race-retry {
+  box-sizing: border-box;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-compact);
+  background: transparent;
+  color: var(--text-1);
+  font: 500 11.5px/16px var(--font-sans);
+  cursor: default;
+}
+
+.race-retry:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.race-retry:disabled {
+  opacity: 0.5;
+}
+
+/* A finger needs a bigger retry. Every row takes the touch height, switch
+   or outcome alike, so a row still does not grow when its App settles. */
+@media (max-width: 639px), (pointer: coarse) {
+  .race-row {
+    min-height: var(--control-touch);
+  }
+
+  .race-outcome,
+  .race-retry {
+    height: var(--control-standard);
+  }
+
+  .race-retry {
+    padding: 0 14px;
+  }
+}
+
+/* The note under the list: a refusal, where a race stands, or how it
+   ended. It is always there, two lines tall even when it says nothing,
+   because its longest sentences wrap to a second line at the dialog's width,
+   so it never moves the buttons; the reasons an App did not start ease open
+   below it. */
+.race-note {
+  min-height: 3em;
   margin: 10px 0 0;
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--text-3);
 }
 
-.race-error {
+.race-failures {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 30vh;
+  margin: 6px 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.race-failure {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  min-width: 0;
+}
+
+.race-failure-name {
+  color: var(--text-1);
+  white-space: nowrap;
+}
+
+.race-failure-reason {
+  min-width: 0;
   color: #f87171;
+  overflow-wrap: anywhere;
+}
+
+@keyframes race-state-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .race-state {
+    animation: race-state-in var(--motion-feedback) var(--motion-out);
+  }
 }
 
 /* Amber marks the primary interaction, and only the border and the label say

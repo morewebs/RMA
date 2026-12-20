@@ -2,6 +2,7 @@ import { SETTINGS_ENTRIES, dynamicEntries, settingLocation, visibleSections } fr
 import { SIDEBAR_TOOL_GROUPS } from './sidebar-tools.js'
 import { ACTIONS, fuzzyScore, tieRule } from './shortcuts.js'
 import { chatTitle } from './shape.js'
+import { FEATURES } from './features/views.js'
 
 const viewLabels = Object.fromEntries([
   ...ACTIONS.filter(({ id }) => id.startsWith('view-')).map(({ id, label }) => [id.slice(5), label]),
@@ -9,6 +10,7 @@ const viewLabels = Object.fromEntries([
   ['new', 'New chat'],
   ['bots', 'Bots'],
   ['teams', 'Teams'],
+  ...Object.entries(FEATURES.labels),
 ])
 
 const viewTerms = {
@@ -20,6 +22,7 @@ const viewTerms = {
   plugins: ['extensions', 'marketplace'],
   machines: ['devices', 'computers'],
   automations: ['rules', 'schedule'],
+  ...FEATURES.terms,
 }
 
 export const SEARCH_SCOPES = [

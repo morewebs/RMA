@@ -29,14 +29,15 @@ fn fixture_driver() -> PathBuf {
                 "fixture-driver"
             };
             let path = target.join("debug").join(name);
-            if !path.is_file() {
-                let status = std::process::Command::new("cargo")
-                    .args(["build", "-p", "fixture-driver"])
-                    .current_dir(env!("CARGO_MANIFEST_DIR"))
-                    .status()
-                    .expect("spawn cargo to build the fixture driver");
-                assert!(status.success(), "cargo build -p fixture-driver failed");
-            }
+            // Built every test process, not only when missing: `cargo test`
+            // does not rebuild another package's binary, so a binary left
+            // from an older run would be tested in place of today's source.
+            let status = std::process::Command::new("cargo")
+                .args(["build", "-p", "fixture-driver"])
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .status()
+                .expect("spawn cargo to build the fixture driver");
+            assert!(status.success(), "cargo build -p fixture-driver failed");
             assert!(
                 path.is_file(),
                 "fixture driver binary not found at {}",
@@ -341,8 +342,9 @@ async fn queued_and_steered_messages_keep_their_pictures() {
 
 #[tokio::test]
 async fn a_harness_that_reads_no_pictures_refuses_them_before_anything_is_written() {
-    // Plugin v1 drivers carry words only (`honors.attachments == false`), so
-    // they exercise the exact pre-write picture refusal path.
+    // A plugin driver whose manifest does not say `attachments` reads words
+    // only (`honors.attachments == false`), so it exercises the exact
+    // pre-write picture refusal path.
     let plugin_dir = tempfile::tempdir().expect("plugin dir");
     let spec = HarnessSpec {
         id: "fixture-text-only".into(),
@@ -428,6 +430,90 @@ async fn a_harness_that_reads_no_pictures_refuses_them_before_anything_is_writte
     )
     .await;
     assert_eq!(words.status, 200, "{}", words.raw);
+}
+
+#[tokio::test]
+async fn a_picture_reaches_a_plugin_driver_whose_manifest_reads_pictures() {
+    let plugin_dir = tempfile::tempdir().expect("plugin dir");
+    let spec = HarnessSpec {
+        id: "fixture-pictures".into(),
+        name: "Fixture Pictures".into(),
+        plugin: "fixture@local".into(),
+        dir: plugin_dir.path().to_path_buf(),
+        driver: fixture_driver(),
+        args: vec!["pictures".into()],
+        models: None,
+        default_model: None,
+        models_captured_at: None,
+        settings_live: false,
+        traits: HarnessTraits {
+            attachments: true,
+            ..HarnessTraits::default()
+        },
+        enabled: true,
+        problem: None,
+    };
+    let daemon = start_daemon_with_plugins(&[], &[spec]).await;
+
+    // The manifest's word is what the composer reads.
+    let capabilities = call(&daemon, "GET", "/capabilities", None).await;
+    let row = capabilities.body["harnesses"]
+        .as_array()
+        .expect("harnesses")
+        .iter()
+        .find(|harness| harness["id"] == "fixture-pictures")
+        .expect("the plugin harness")
+        .clone();
+    assert_eq!(row["honors"]["attachments"], true, "{row}");
+
+    let ws = workspace(Some("plain"));
+    let id = create(&daemon, "fixture-pictures", &ws).await;
+    let path = format!("/sessions/{id}/events");
+    let prompt = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(
+            json!({"request_id": "i-plugin", "text": "what is this?", "attachments": attachment()}),
+        ),
+    )
+    .await;
+    assert_eq!(prompt.status, 200, "{}", prompt.raw);
+    let events = until_kinds(&daemon, &path, &["message.added", "turn.completed"]).await;
+
+    // The driver got the words and the picture's own bytes, typed by them.
+    let line = last_recorded(&ws, "fixture-driver-prompts.jsonl");
+    assert_eq!(line["text"], "what is this?", "{line}");
+    assert_eq!(
+        line["images"],
+        json!([{"mime": "image/png", "data": png_b64()}]),
+        "{line}"
+    );
+    assert_eq!(user_images(&events).len(), 1, "{}", dump(&events));
+    picture_is_served(&daemon).await;
+
+    // The tool's picture is kept like any driver's, under its sha256.
+    let result = events
+        .iter()
+        .find(|(_, e)| kind(e) == "tool.result")
+        .expect("the tool result");
+    assert_eq!(
+        result.1["images"],
+        json!([{"blob": png_sha(), "mime": "image/png"}]),
+        "{}",
+        dump(&events)
+    );
+    // The thinking-token count rides with its turn.
+    let thinking = events
+        .iter()
+        .find(|(_, e)| kind(e) == "thinking.tokens")
+        .expect("the thinking tokens");
+    assert_eq!(thinking.1["tokens"], 7, "{}", dump(&events));
+    let reply = events
+        .iter()
+        .find(|(_, e)| kind(e) == "message.added" && e["message"]["role"] == "assistant")
+        .expect("the reply");
+    assert_eq!(reply.1["message"]["text"], "fixture saw 1 picture(s)");
 }
 
 #[tokio::test]
