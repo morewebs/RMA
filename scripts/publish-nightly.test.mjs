@@ -13,6 +13,54 @@ const tag = `nightly-${stamp}`
 const version = `0.6.11-nightly.${stamp}`
 const repo = 'repos/morewebs/RMA'
 
+function downloadInstallers(t, { permanentFailure = false } = {}) {
+  const cwd = mkdtempSync(join(tmpdir(), 'nightly-installers-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const workflow = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const step = workflow.split("      - name: this run's installers\n        run: |\n")[1]?.split(/^      \S/m)[0]
+  assert.ok(step, 'the nightly publisher downloads this run’s installers')
+  writeFileSync(join(cwd, 'download.sh'), step.replace(/^ {10}/gm, ''))
+  writeFileSync(join(cwd, 'mock.bash'), `
+sleep() { :; }
+gh() {
+  [[ "$1 $2 $3 $4 $6" == 'run download 123 -n -D' ]] || return 2
+  local artifact=$5 dest=$7
+  echo "$artifact" >> calls
+  if [[ $artifact == nightly-android ]]; then
+    if [[ ! -f attempted || $PERMANENT_FAILURE == true ]]; then
+      touch attempted
+      echo partial > "$dest/partial.apk"
+      echo 'HTTP 502: Server Error' >&2
+      return 1
+    fi
+  fi
+  echo complete > "$dest/$artifact"
+}
+`)
+  const result = spawnSync(bash, ['download.sh'], {
+    cwd, encoding: 'utf8', timeout: 10_000,
+    env: { ...process.env, BASH_ENV: './mock.bash', GITHUB_RUN_ID: '123', RUNNER_TEMP: '.', PERMANENT_FAILURE: String(permanentFailure) },
+  })
+  const calls = readFileSync(join(cwd, 'calls'), 'utf8').trim().split(/\r?\n/)
+  return { cwd, calls, result }
+}
+
+test('the nightly publisher retries a 502 without staging partial installers or re-downloading other platforms', { skip: !bash }, (t) => {
+  const { cwd, calls, result } = downloadInstallers(t)
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr)
+  assert.deepEqual(calls, ['nightly-windows', 'nightly-linux', 'nightly-android', 'nightly-android'])
+  assert.ok(!existsSync(join(cwd, 'assets', 'partial.apk')))
+  assert.equal(readFileSync(join(cwd, 'assets', 'nightly-android'), 'utf8').trim(), 'complete')
+})
+
+test('the nightly publisher fails after bounded retries when an installer cannot be downloaded', { skip: !bash }, (t) => {
+  const { cwd, calls, result } = downloadInstallers(t, { permanentFailure: true })
+  assert.equal(result.status, 1, result.error?.message ?? result.stderr)
+  assert.match(result.stderr, /HTTP 502/)
+  assert.equal(calls.filter((name) => name === 'nightly-android').length, 4)
+  assert.ok(!existsSync(join(cwd, 'assets', 'partial.apk')))
+})
+
 // Exercise the actual publisher. Every gh invocation is intercepted, including
 // the legacy rolling release, which rejects asset mutations as GitHub did.
 const mock = `

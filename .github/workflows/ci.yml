@@ -839,9 +839,26 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p assets
-          gh run download "$GITHUB_RUN_ID" -n nightly-windows -D assets
-          gh run download "$GITHUB_RUN_ID" -n nightly-linux -D assets
-          gh run download "$GITHUB_RUN_ID" -n nightly-android -D assets
+          download_installer() {
+            local name=$1 delay dir
+            for delay in 0 5 15 30; do
+              if (( delay > 0 )); then
+                echo "Retrying $name in ${delay}s"
+                sleep "$delay"
+              fi
+              # Never reuse a directory a failed extraction may have written to.
+              dir="$(mktemp -d "$RUNNER_TEMP/$name.XXXXXXXX")"
+              if gh run download "$GITHUB_RUN_ID" -n "$name" -D "$dir"; then
+                mv -- "$dir"/* assets/
+                return 0
+              fi
+            done
+            echo "::error::Could not download $name from run $GITHUB_RUN_ID"
+            return 1
+          }
+          for name in nightly-windows nightly-linux nightly-android; do
+            download_installer "$name"
+          done
           ls -la assets
       # The feed. It is written from the signatures the builds made, and names
       # only the installers this run carries. The delta's record is read from
