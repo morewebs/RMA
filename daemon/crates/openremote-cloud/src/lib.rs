@@ -251,7 +251,9 @@ impl Cloud {
 
     /// The console's picture of Cloud on this device.
     pub fn view(&self) -> Value {
-        let inner = self.inner();
+        let mut inner = self.inner();
+        // A restored handoff may be waiting without an open browser sheet.
+        self.expire_ios_signin(&mut inner);
         let device = inner
             .identity
             .as_ref()
@@ -458,6 +460,35 @@ impl Cloud {
         }
     }
 
+    /// Time left for the iPhone authentication sheet, including across relaunches.
+    pub fn ios_signin_remaining(&self) -> Option<Duration> {
+        let inner = self.inner();
+        let request = inner.pending.iter().rev().find(|p| p.email_id.is_none())?;
+        SIGN_IN_WINDOW.checked_sub(request.started.elapsed())
+    }
+
+    fn expire_ios_signin(&self, inner: &mut Inner) {
+        if self.config.platform != "ios" {
+            return;
+        }
+        let Some(last) = inner.pending.iter().rev().find(|p| p.email_id.is_none()) else {
+            return;
+        };
+        if last.started.elapsed() < SIGN_IN_WINDOW {
+            return;
+        }
+        inner.pending.retain(|p| p.email_id.is_some());
+        ios_signin::clear(&self.config, &self.data_dir);
+        if inner.phase == Phase::SigningIn {
+            inner.phase = if inner.credentials.device_credential.is_some() {
+                Phase::Connecting
+            } else {
+                Phase::SignedOut
+            };
+            inner.error = Some(CloudError::StaleSignIn.to_string());
+        }
+    }
+
     pub fn cancel_signin(&self) {
         let mut inner = self.inner();
         inner.pending.clear();
@@ -476,6 +507,7 @@ impl Cloud {
     pub async fn finish_signin(&self, code: &str, state: &str) -> Result<SignedIn, CloudError> {
         let pending = {
             let mut inner = self.inner();
+            self.expire_ios_signin(&mut inner);
             // A state that came back from an older tab is not a reason to
             // cancel the newer sign-in, and neither is a stale one.
             inner
@@ -1095,6 +1127,29 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("or-cloud-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn ios_expires_a_live_browser_request_without_relaunching() {
+        let mut config = test_config("https://example.org");
+        config.platform = "ios".into();
+        config.redirect_uri = Some(crate::config::APP_REDIRECT.into());
+        let dir = scratch_dir();
+        let cloud = Cloud::open(config, &dir);
+        let first = cloud.begin_signin(0).0;
+        cloud.inner().pending[0].started -= SIGN_IN_WINDOW - Duration::from_secs(30);
+        assert!(cloud.begin_signin(0).0 == first);
+        assert!(cloud.ios_signin_remaining().unwrap() <= Duration::from_secs(30));
+        let file = dir.join("rma-ios-signin.json");
+        assert!(file.exists());
+        cloud.inner().pending[0].started -= Duration::from_secs(31);
+        assert_eq!(cloud.view()["state"], "signed_out");
+        assert!(cloud.ios_signin_remaining().is_none());
+        assert!(!file.exists());
+        assert!(cloud.begin_signin(0).0 != first);
+        assert_eq!(cloud.view()["state"], "signing_in");
+        assert!(file.exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Credentials whose access token is spent, so the next account

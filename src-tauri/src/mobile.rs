@@ -308,6 +308,7 @@ mod ios {
             view: *mut c_void,
             address: *const c_char,
             callback_scheme: *const c_char,
+            remaining_seconds: f64,
             returned: extern "C" fn(*const c_char),
         ) -> bool;
     }
@@ -328,14 +329,20 @@ mod ios {
         window
             .with_webview(move |platform| {
                 let view = platform.inner();
+                let remaining = super::DAEMON
+                    .get()
+                    .and_then(|daemon| daemon.cloud.ios_signin_remaining())
+                    .unwrap_or_default();
                 // SAFETY: with_webview supplies a live WKWebView on the main
                 // thread. The bridge copies both strings before returning.
                 let started = !view.is_null()
+                    && !remaining.is_zero()
                     && unsafe {
                         rma_start_web_authentication(
                             view,
                             address.as_ptr(),
                             scheme.as_ptr(),
+                            remaining.as_secs_f64(),
                             returned,
                         )
                     };

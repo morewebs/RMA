@@ -24,6 +24,7 @@ void rma_log_sign_in_return(bool accepted) {
 static RMAWebAuthenticationContext *activeContext;
 
 bool rma_start_web_authentication(void *view, const char *address, const char *callbackScheme,
+                                  double remainingSeconds,
                                   void (*returned)(const char *)) {
     UIView *webView = (__bridge UIView *)view;
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:address]];
@@ -59,5 +60,17 @@ bool rma_start_web_authentication(void *view, const char *address, const char *c
         activeContext = nil;
         return false;
     }
+    // A sheet can outlive the original request. Do not retain a finished
+    // session or let its timer dismiss a subsequent sign-in.
+    __weak ASWebAuthenticationSession *weakSession = session;
+    __weak RMAWebAuthenticationContext *weakContext = context;
+    dispatch_after(dispatch_walltime(NULL, (int64_t)(remainingSeconds * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (activeContext && activeContext == weakContext) {
+            activeContext = nil;
+            [weakSession cancel];
+            returned(NULL);
+        }
+    });
     return true;
 }
