@@ -336,14 +336,18 @@ async fn agents_use_the_apps_browser_and_the_user_can_take_a_tab_over() {
             tab: tab("2", "https://docs.rs/", "Docs.rs", None),
         },
     );
-    // The pipe is ordered: a call after these lines sees them.
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let listed = text_of(&tool(daemon, &chat, "browser_tabs", json!({})).await);
-    assert!(
-        listed.contains("[tab 1] https://example.com/next · \"Next\" (yours) [default]"),
-        "{listed}"
-    );
-    assert!(listed.contains("[tab 2] https://docs.rs/"), "{listed}");
+    // Stdin is ordered, but the HTTP tool call can overtake the pipe reader.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let listed = text_of(&tool(daemon, &chat, "browser_tabs", json!({})).await);
+        if listed.contains("[tab 1] https://example.com/next · \"Next\" (yours) [default]")
+            && listed.contains("[tab 2] https://docs.rs/")
+        {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{listed}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
     // Finished pages are history.
     let history = call(daemon, "GET", "/browser/history?q=docs", None).await;
