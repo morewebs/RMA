@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { performance } from 'node:perf_hooks'
 import react from '@vitejs/plugin-react'
 import { createServer } from 'vite'
+import { featureViews } from '../vite.features.js'
 
 const [daemonBin, chromeBin, artifacts] = process.argv.slice(2)
 assert.ok(daemonBin && chromeBin, 'Pass the daemon and Chromium paths, then an optional screenshot directory.')
@@ -72,7 +73,7 @@ try {
         'mockIPC(cmd => cmd === "daemon_info" ? ' + JSON.stringify({ url: 'http://' + addr, token }) + ' : null, {shouldMockEvents:true})',
       ].join('\n'),
     }] },
-  }, react()],
+  }, featureViews(), react()],
   optimizeDeps: { entries: ['index.html'], include: ['@tauri-apps/api/mocks'] },
   cacheDir: join(scratch, 'vite-cache'),
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null, forwardConsole: false,

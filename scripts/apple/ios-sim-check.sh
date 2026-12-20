@@ -104,8 +104,24 @@ open_callback() {
   # SpringBoard can ask for confirmation before delivering a custom scheme.
   # Where consent was already given the button is absent; the log assertion
   # below still has to see a fresh callback in either case.
-  if "$axe" tap --label Open --element-type Button --wait-timeout 15 --udid "$udid" > "$out/$1-open-prompt.txt" 2>&1; then
+  if "$axe" --output json tap --label Open --element-type Button --wait-timeout 5 --udid "$udid" > "$out/$1-open-prompt.txt" 2>&1; then
     note "confirmed the simulator's Open prompt"
+    return
+  fi
+  local screenshot="$out/$1-open-prompt.png" point display
+  xcrun simctl io "$udid" screenshot "$screenshot" > /dev/null
+  if point="$(swift "$ROOT/scripts/apple/ios-open-prompt.swift" "$screenshot")"; then
+    display="$("$axe" --output json displays --udid "$udid")"
+    set -- $(node -e '
+      const screen = JSON.parse(process.argv[1]).data.result.activeScreen
+      const [x, y] = process.argv[2].split(" ").map(Number)
+      if (![screen.width, screen.height, x, y].every(Number.isFinite) ||
+          screen.width <= 0 || screen.height <= 0 || x <= 0 || x >= 1 || y <= 0 || y >= 1) process.exit(1)
+      console.log(x * screen.width, y * screen.height)
+    ' "$display" "$point")
+    [ "$#" = 2 ] || die "cannot locate the simulator's Open prompt"
+    "$axe" tap -x "$1" -y "$2" --udid "$udid"
+    note "confirmed the simulator's Open prompt by position"
   fi
 }
 

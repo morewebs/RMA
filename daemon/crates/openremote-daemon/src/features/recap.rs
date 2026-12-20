@@ -38,11 +38,11 @@ pub(super) const REGISTRATION: Registration = Registration {
     openapi: || OpenApiPart {
         paths: json!({
             "/recap/history": {
-                "get": {"summary": "Read local weekly counts", "responses": {"200": {"description": "Local counts and preferences"}}},
-                "delete": {"summary": "Clear local weekly counts", "responses": {"204": {"description": "History cleared"}}}
+                "get": {"operationId": "recapHistory", "summary": "Read local weekly counts", "responses": {"200": {"description": "Local counts and preferences"}}},
+                "delete": {"operationId": "clearRecapHistory", "summary": "Clear local weekly counts", "responses": {"204": {"description": "History cleared"}}}
             },
-            "/recap/prefs": {"put": {"summary": "Update local recap preferences", "responses": {"200": {"description": "Updated preferences"}}}},
-            "/recap/shown": {"post": {"summary": "Mark a week reviewed", "responses": {"200": {"description": "Whether the week was newly marked"}}}}
+            "/recap/prefs": {"put": {"operationId": "updateRecapPreferences", "summary": "Update local recap preferences", "responses": {"200": {"description": "Updated preferences"}}}},
+            "/recap/shown": {"post": {"operationId": "markRecapWeekShown", "summary": "Mark a week reviewed", "responses": {"200": {"description": "Whether the week was newly marked"}}}}
         }),
         schemas: json!({}),
     },
