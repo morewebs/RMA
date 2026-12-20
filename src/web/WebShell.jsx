@@ -4,7 +4,7 @@
 // changes, command palette, shortcuts) backed by the encrypted peer link to the
 // selected machine. QR-paired guest sessions stay scoped to guest-safe controls.
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, X } from '@phosphor-icons/react'
 import ComponentBoundary from '../ComponentBoundary.jsx'
 import Sidebar from '../Sidebar.jsx'
@@ -84,6 +84,8 @@ import { resolveWebBootState, SLOW_BOOT_MS } from './boot-state.js'
 import WorkspacePane from '../WorkspacePane.jsx'
 import WebTitleBar from './WebTitleBar.jsx'
 import WebMachinesView from './WebMachinesView.jsx'
+import WorkspaceChats from './WorkspaceChats.jsx'
+import { workspaceMachine } from './workspace-route.js'
 import WebAccountView from './WebAccountView.jsx'
 import TeamsView, { useTeams } from '../TeamsView.jsx'
 import { webTeamsRequest } from './teams-api.js'
@@ -95,6 +97,7 @@ import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } f
 import './web-shell.css'
 
 const STATIC_VIEWS = [
+  'workspace-chats',
   'new',
   'board',
   'feed',
@@ -120,11 +123,11 @@ const SPLIT_KEY = 'openremote-web-split-layout'
 
 const isChatView = (v) => Boolean(v) && !STATIC.has(v) && !isPluginView(v)
 
-function loadWebLayout(singlePane) {
+function loadWebLayout(singlePane, storageKey) {
   if (singlePane) return newLayout()
   try {
     return reconcilePanes(
-      restoreLayout(JSON.parse(sessionStorage.getItem(SPLIT_KEY) ?? 'null')),
+      restoreLayout(JSON.parse(sessionStorage.getItem(storageKey) ?? 'null')),
       STATIC,
     )
   } catch {
@@ -140,15 +143,20 @@ function Shell({
   pinnedMachine = false,
   initialMachineName = null,
   composerScope,
-  openDevices,
+  deviceScope,
+  initialView,
+  initialTeam,
+  onWorkspaceChange,
 }) {
   const paired = Boolean(pairedMachine)
+  const layoutKey = composerScope ? SPLIT_KEY + ':' + composerScope : SPLIT_KEY
   const newComposerKey = scopedComposerKey('new', composerScope)
   const {
     api,
     connection,
     devices,
     devicesAnswered,
+    missingSources,
     sessions,
     chats,
     archived,
@@ -171,6 +179,8 @@ function Shell({
     cloud,
   } = useConsole()
 
+  const scopedDevice = workspaceMachine(devices, deviceScope)
+  const unavailable = devicesAnswered && deviceScope && !scopedDevice?.online
   const activeMachineName =
     (devices ?? []).find((device) => device.id === machineId)?.name ??
     pairedMachine?.name ??
@@ -182,7 +192,7 @@ function Shell({
     phase: 'shell',
     everReady,
     machineName: activeMachineName,
-    machineId,
+    machineId: paired || pinnedMachine ? machineId : null,
     paired,
     pinnedMachine,
     devicesAnswered,
@@ -212,6 +222,12 @@ function Shell({
     [target?.api, target?.issuer],
   )
   const directory = useTeams(requestTeams, paired ? null : cloud?.account?.id)
+  const teamEntry = useRef(initialTeam)
+  useEffect(() => {
+    if (!teamEntry.current || !directory.teams.some((team) => team.id === teamEntry.current)) return
+    directory.selectTeam(teamEntry.current)
+    teamEntry.current = null
+  }, [directory])
   const renderTeamApps = useCallback(
     ({ appId, nonce }) => <AppsManager embedded web initialHarnessId={appId} selectionNonce={nonce} />,
     [],
@@ -233,10 +249,23 @@ function Shell({
   const [cloudNoticeTarget, setCloudNoticeTarget] = useState(null)
   const [botSidebar, setBotSidebar] = useState(null)
 
-  const [view, setView] = useState('new')
-  const [history, setHistory] = useState(['new'])
+  const [startupDraft, setStartupDraft] = useState(null)
+  const startView = paired ? 'new' : initialView === 'teams' ? 'teams' : 'workspace-chats'
+  const [view, setView] = useState(startView)
+  const [history, setHistory] = useState([startView])
   const [index, setIndex] = useState(0)
-  const [layout, setLayout] = useState(() => loadWebLayout(singlePane))
+  const startupChecked = useRef(false)
+  useLayoutEffect(() => {
+    if (!shellReady || !bootDraftEnabled || startupChecked.current) return
+    startupChecked.current = true
+    const draft = readStartupDraft()
+    if (!draft) return
+    setStartupDraft(draft)
+    setView('new')
+    setHistory(['workspace-chats', 'new'])
+    setIndex(1)
+  }, [shellReady, bootDraftEnabled])
+  const [layout, setLayout] = useState(() => loadWebLayout(singlePane, layoutKey))
   const [layoutControl, setLayoutControl] = useState(null)
   const [draftUsage, setDraftUsage] = useState(null)
   const [workspaceRoom, setWorkspaceRoom] = useState({ width: 0, height: 0 })
@@ -308,12 +337,12 @@ function Shell({
     }
     if (!singlePane) {
       try {
-        sessionStorage.setItem(SPLIT_KEY, JSON.stringify(layout))
+        sessionStorage.setItem(layoutKey, JSON.stringify(layout))
       } catch {
         /* storage unavailable */
       }
     }
-  }, [layout, singlePane])
+  }, [layout, singlePane, layoutKey])
 
   useEffect(() => {
     if (searchTarget && searchTarget.view !== view) setSearchTarget(null)
@@ -389,6 +418,13 @@ function Shell({
     [paired, phone, sidebarOpen, closeDrawer],
   )
   useEffect(() => onPopup(showPopup), [showPopup])
+  const initialManagement = useRef(initialView)
+  useEffect(() => {
+    if (!shellReady || paired || !initialManagement.current) return
+    const entry = initialManagement.current
+    initialManagement.current = null
+    if (entry !== 'teams') showPopup('settings', { section: entry === 'settings' ? 'workspace-general' : 'workspace-' + entry })
+  }, [shellReady, paired, showPopup])
 
   const go = useCallback(
     (next) => {
@@ -408,6 +444,7 @@ function Shell({
       setSetupSeed(null)
       setPresetProject(null)
       const session = sessions.find((row) => row.id === id)
+      if (deviceScope && !session && chats[id]?.executor !== deviceScope) return
       if (session) {
         ensureChat(session)
         if (session.executor && !paired) {
@@ -416,13 +453,14 @@ function Shell({
       }
       go(id)
     },
-    [sessions, ensureChat, paired, setMachineId, go],
+    [sessions, chats, deviceScope, ensureChat, paired, setMachineId, go],
   )
 
   const focusPrimary = () =>
     setLayout((l) => focusLeaf(l, leaves(l.root).find((p) => p.view === null).id))
 
   const openInFocus = (id) => {
+    if (deviceScope && isChatView(id) && !sessions.some((row) => row.id === id) && chats[id]?.executor !== deviceScope) return
     const holder = isChatView(id) ? paneForView(layout, view, id) : null
     if (holder) {
       setLayout((l) => focusLeaf(l, holder.id))
@@ -446,8 +484,8 @@ function Shell({
       showPopup(id)
       return
     }
-    if (id === 'machines' && openDevices) {
-      openDevices()
+    if (id === 'machines' && !paired) {
+      showPopup('settings', { section: 'workspace-devices' })
       return
     }
     if (id === 'new') {
@@ -458,8 +496,8 @@ function Shell({
   }
 
   const select = (next) => {
-    if (next === 'machines' && openDevices) {
-      openDevices()
+    if (next === 'machines' && !paired) {
+      showPopup('settings', { section: 'workspace-devices' })
       return
     }
     if (!paired && POPUP_VIEWS.includes(next)) {
@@ -497,6 +535,7 @@ function Shell({
   }
 
   const chooseMachine = (id) => {
+    if (!paired) { onWorkspaceChange(id); return }
     setPresetProject(null)
     setSetupSeed(null)
     setMachineId(id)
@@ -908,6 +947,8 @@ function Shell({
   )
 
   const primaryStaticView = () => {
+    if (view === 'workspace-chats') return <WorkspaceChats scope={deviceScope} onOpen={openSession}
+      onNew={() => go('new')} onDevices={() => showPopup('settings', { section: 'workspace-devices' })} onRetry={retryBoot} />
     if (view === 'skills' || view === 'plugins') {
       return (
         <SkillsPluginsPage view={view} onSelect={goView}>
@@ -994,7 +1035,7 @@ function Shell({
       ) : (
         <AccountView
           web
-          onOpenMachines={() => go('machines')}
+          onOpenMachines={() => showPopup('settings', { section: 'workspace-devices' })}
           onOpenTeams={() => go('teams')}
           onOpenAppAccounts={() => setAccountManager(true)}
         />
@@ -1035,6 +1076,13 @@ function Shell({
     const primary = leaf.view === null
     const paneView = leaf.view ?? view
     const scope = paneScopeOf(leaf)
+    if (unavailable && paneView !== 'teams' && paneView !== 'account' && paneView !== 'settings') {
+      return <div className="rma-workspace-state">
+        <h2>{scopedDevice ? 'This device is offline' : 'Device not available'}</h2>
+        <p>{scopedDevice ? 'Turn on the computer and open RMA there to reconnect.' : 'This device is not linked to your account.'}</p>
+        <div><button type="button" onClick={retryBoot}>Try again</button><button type="button" onClick={() => onWorkspaceChange(null)}>All chats</button></div>
+      </div>
+    }
     if (isPluginView(paneView)) return <PluginView viewKey={paneView} />
     if (primary && STATIC.has(paneView) && paneView !== 'new') return primaryStaticView()
     if (paneView === 'new') {
@@ -1058,14 +1106,21 @@ function Shell({
               {!paired && (
                 <button
                   type="button"
-                  onClick={() => (openDevices ? openDevices() : go('machines'))}
+                  onClick={() => deviceScope ? onWorkspaceChange(null) : showPopup('settings', { section: 'workspace-devices' })}
                 >
-                  Switch machine
+                  {deviceScope ? 'All chats' : 'Manage devices'}
                 </button>
               )}
             </div>
           </div>
         )
+      }
+      if (!paired && devicesAnswered && !(devices ?? []).some((device) => device.kind === 'machine')) {
+        return <div className="rma-workspace-state">
+          <h2>Link your first device</h2>
+          <p>Add a computer running RMA to start and pick up chats here.</p>
+          <div><button type="button" onClick={() => showPopup('settings', { section: 'workspace-devices' })}>Add a device</button></div>
+        </div>
       }
       return (
         <NewChat
@@ -1073,12 +1128,13 @@ function Shell({
           mode="cloud"
           web
           paired={paired}
-          bootDraft={primary && bootDraftEnabled ? readStartupDraft() : null}
+          bootDraft={primary ? startupDraft : null}
           machinesOnly
           composerScope={scope}
           compact={paneCount(layout) > 1}
           focused={leaf.id === layout.focus}
           defaultTarget={machineId}
+          lockedTarget={deviceScope}
           addProjectOpen={primary ? addProjectOpen : false}
           onAddProjectDone={primary ? () => setAddProjectOpen(false) : undefined}
           presetProject={!presetProject?.leafId || presetProject.leafId === leaf.id ? presetProject : undefined}
@@ -1101,7 +1157,7 @@ function Shell({
         composerScope={scope}
         onOpenPlugins={paired ? null : () => goView('plugins')}
         onRename={paired ? null : () => openRename(paneChat.id)}
-        onBack={() => (primary ? go('new') : setLayout((l) => setLeafView(l, leaf.id, 'new')))}
+        onBack={() => (primary ? go(paired ? 'new' : 'workspace-chats') : setLayout((l) => setLeafView(l, leaf.id, 'new')))}
         searchMessage={searchMessage?.chat === paneChat.id ? searchMessage : null}
         onSearchMessageRevealed={clearSearchMessage}
       />
@@ -1140,10 +1196,11 @@ function Shell({
         // or Teams: Teams opens the Teams page, Cloud leaves it.
         onMode={(next) => {
           if (next === 'teams') select('teams')
-          else if (sidebarActive === 'teams') select('new')
+          else if (!paired) select('workspace-chats')
         }}
         onSelect={select}
-        machinesLabel={openDevices ? 'Devices' : undefined}
+        hideMachineShortcut={!paired}
+        webWorkspace={!paired}
         onSplit={singlePane ? null : openBeside}
         canSplitChat={singlePane ? null : canSplitChat}
         onAddProject={paired ? null : addProject}
@@ -1173,7 +1230,7 @@ function Shell({
           state={boot}
           paired={paired}
           onRetry={retryBoot}
-          onOpenDevices={openDevices ?? null}
+          onOpenDevices={deviceScope ? () => onWorkspaceChange(null) : null}
           onContinue={boot.canContinue ? () => setEverReady(true) : null}
           onSignOut={onSignOut}
         />
@@ -1212,6 +1269,11 @@ function Shell({
               onNewChat={() => select('new')}
               onSplit={!singlePane ? openWorkspaceLayout : null}
               workspaceLayoutOpen={Boolean(layoutControl)}
+              scope={deviceScope}
+              onScope={paired ? null : onWorkspaceChange}
+              onChats={() => go('workspace-chats')}
+              onSettings={() => showPopup('settings', { section: 'workspace-general' })}
+              onDevices={() => showPopup('settings', { section: 'workspace-devices' })}
             />
             <FeatureShortcuts onOpen={goView} enabled={full} web />
             <div className="app-body" inert={phone && sidebarOpen}>
@@ -1220,6 +1282,9 @@ function Shell({
                 {!paired && (
                   <CloudNotices reviewTarget={sidebarOpen && !phone ? cloudNoticeTarget : null} />
                 )}
+                {!paired && !deviceScope && <div className="rma-source-status" role="status" data-visible={missingSources > 0}>
+                  {missingSources > 0 ? (missingSources === 1 ? 'Chats from 1 device are unavailable.' : 'Chats from ' + missingSources + ' devices are unavailable.') : ''}
+                </div>}
                 <div className="main-row">
                   {workspaceNotice && (
                     <div className="workspace-notice" role="status">
@@ -1320,7 +1385,6 @@ function Shell({
           {popup && !paired && (
             <ViewPopup
               label={{ settings: 'Settings', metrics: 'Metrics' }[popup] ?? featureById(popup)?.label ?? 'Settings'}
-              bare={phone && popup === 'settings'}
               onClose={() => setPopup(null)}
             >
               {popup === 'settings' ? (
@@ -1330,6 +1394,10 @@ function Shell({
                   target={settingsTarget}
                   onSidebarSearchChange={setSidebarSearchMode}
                   onSidebarToolsChange={setSidebarTools}
+                  gateway={target}
+                  onPickMachine={chooseMachine}
+                  activeMachineId={deviceScope}
+                  openDevice={openDevice}
                   onAddProject={() => {
                     setPopup(null)
                     addProject()
@@ -1428,14 +1496,26 @@ export default function WebShell({
   onSignOut,
   paired = false,
   composerScope = null,
-  openDevices,
+  deviceScope = null,
+  initialView = null,
+  initialTeam = null,
+  onWorkspaceChange = null,
 }) {
+  const [embeddedScope, setEmbeddedScope] = useState(deviceScope)
+  const activeScope = paired ? null : onWorkspaceChange ? deviceScope : embeddedScope
+  const switchScope = (device) => {
+    if (onWorkspaceChange) onWorkspaceChange({ device, view: null })
+    else setEmbeddedScope(device)
+  }
+  const scopedComposer = activeScope ? [composerScope, 'device', activeScope].filter(Boolean).join(':') : composerScope
   return (
     <WebConsoleProvider
+      key={(activeScope ?? 'all') + ':' + (initialView ?? '') + ':' + (initialTeam ?? '')}
       peer={peer}
       tokens={tokens}
       target={target}
       initialMachineId={machine?.id ?? null}
+      deviceScope={activeScope}
       pairedMachine={paired ? machine : null}
       onSignOut={onSignOut}
     >
@@ -1447,9 +1527,12 @@ export default function WebShell({
             pinnedMachine={pinnedMachine}
             bootDraftEnabled={bootDraftEnabled}
             initialMachineName={machine?.name ?? null}
-            composerScope={composerScope}
+            composerScope={scopedComposer}
             pairedMachine={paired ? machine : null}
-            openDevices={openDevices}
+            deviceScope={activeScope}
+            initialView={initialView}
+            initialTeam={initialTeam}
+            onWorkspaceChange={switchScope}
           />
           <LeadWorkersModal />
         </PluginProvider>

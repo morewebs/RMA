@@ -65,3 +65,11 @@ test('offlineWebApi exposes the full DaemonApi surface with ready=false and reje
   await remote.call('GET', '/plugins')
   assert.equal(peer.calls[0].machineId, 'machine-3')
 })
+
+test('an explicitly scoped API never switches to another device', async () => {
+  const peer = fakePeer()
+  const api = webApi(peer, 'atlas', { locked: true })
+  assert.equal(api.device('atlas'), api)
+  await assert.rejects(api.device('studio').call('GET', '/plugins'))
+  assert.equal(peer.calls.length, 0)
+})

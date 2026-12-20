@@ -23,6 +23,24 @@
 .web-signin.is-embedded {
   background: var(--door-frame);
 }
+.web-signin.rma-signin {
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: 16px;
+  background: var(--surface-canvas);
+  --door-surface: var(--surface-rail);
+  --door-text: var(--text-1);
+  --door-muted: var(--text-2);
+  --door-subtle: var(--text-3);
+}
+.rma-signin .web-signin-door { min-height: 208px; box-shadow: none; border-radius: 12px; }
+.rma-signin .web-signin-panel { width: min(100%, 400px); position: relative; }
+.web-signin-recovery { position: absolute; inset: calc(100% + 8px) 0 auto; display: grid; justify-items: start; }
+@media (max-height: 430px) {
+  .web-signin.rma-signin { place-items: start center; }
+  .web-signin-recovery { position: static; margin-top: 8px; }
+}
 
 .web-signin-topbar {
   flex: none;

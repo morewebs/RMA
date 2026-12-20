@@ -53,6 +53,21 @@ function fakeHistory({ async = false } = {}) {
   }
 }
 
+test('a workspace navigation waits for the mobile picker layer to unwind', () => {
+  const { history, bind } = fakeHistory({ async: true })
+  const stack = createBackStack(history)
+  bind(stack)
+  const closePicker = stack.push(() => {})
+  const visited = []
+  stack.afterBackLayers(() => { visited.push(history.state); history.pushState({ workspace: 'Atlas' }) })
+  assert.deepEqual(visited, [])
+  closePicker()
+  history.flush()
+  assert.deepEqual(visited, [null])
+  assert.equal(history.state.workspace, 'Atlas')
+  assert.equal(history.length, 2)
+})
+
 test('a destination chosen in the drawer survives its asynchronous close and the next overlay', () => {
   const { history, bind } = fakeHistory({ async: true })
   const stack = createBackStack(history)

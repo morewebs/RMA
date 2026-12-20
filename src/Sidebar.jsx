@@ -136,6 +136,8 @@ export default function Sidebar({
   onMode,
   onSelect,
   machinesLabel = 'Machines',
+  hideMachineShortcut = false,
+  webWorkspace = false,
   onSplit,
   onAddProject,
   onNewChatIn,
@@ -1507,7 +1509,7 @@ export default function Sidebar({
   // you: an invitation, or a team open to your company's domain.
   const modes = [
     ...(!isMobile && !web ? [['local', 'Local', House]] : []),
-    ['cloud', 'Cloud', Cloud],
+    ['cloud', webWorkspace ? 'Chats' : 'Cloud', Cloud],
     ...(!paired ? [['teams', 'Teams', UsersThree]] : []),
   ]
   const selectedMode = active === 'teams' ? 'teams' : mode
@@ -1632,7 +1634,7 @@ export default function Sidebar({
       <nav className="sb-list" aria-label="Workspace, projects and chats" ref={listRef} onClickCapture={followSelection}>
         <SidebarTools active={navigationHighlight} onSelect={onSelect}
           tools={visibleToolsForMode(tools, capabilities)} onBrowser={onBrowser} browserOpen={browserOpen} paired={paired} web={web}>
-          <div className={`machines-reveal${mode === 'cloud' ? '' : ' closed'}`}>
+          {!hideMachineShortcut && <div className={`machines-reveal${mode === 'cloud' ? '' : ' closed'}`}>
             <div className="machines-clip">
               <button type="button"
                 className={`side-tile sb-tool-tile${navigationHighlight === 'machines' ? ' on' : ''}`}
@@ -1643,7 +1645,7 @@ export default function Sidebar({
                 {machinesLabel}
               </button>
             </div>
-          </div>
+          </div>}
         </SidebarTools>
         <div key={mode} className="sb-mode-fade">
         {/* The views plugins add, each a tile that opens in a pane. A plugin
@@ -1918,7 +1920,7 @@ export default function Sidebar({
           )
         })}
 
-        <div
+        {(!webWorkspace || active !== 'workspace-chats' || searching) && <><div
           className={`section-title sb-chats-title${dropOn === 'flat' ? ' mv-drop' : ''}`}
           data-unread={listHasUnread(grouped.flat, unread) ? 'true' : undefined}
           {...dropTarget(null, 'flat')}
@@ -1994,7 +1996,7 @@ export default function Sidebar({
               )
             )}
           </>}
-        </MotionFold>
+        </MotionFold></>}
         {searching && grouped.projects.length === 0 && visible.length === 0 && sessionsAnswered && (
           <p className="sb-empty">{query.trim() ? `No projects or chats match “${query.trim()}”.` : 'No chats in this project yet.'}</p>
         )}
@@ -2006,6 +2008,7 @@ export default function Sidebar({
         chat={usageChat}
         web={web}
         paired={paired}
+        hideSettings={webWorkspace}
         devices={devices}
         onSelect={onSelect}
       />

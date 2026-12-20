@@ -34,10 +34,9 @@
       // Never allow an OAuth callback, dashboard frame or paired guest to use it.
       try {
         const params = new URLSearchParams(location.search)
-        const normal = !location.hash && !['code', 'state', 'error', 'issuer', 'api'].some(key => params.has(key))
+        const normal = !location.hash && !['code', 'state', 'error', 'issuer', 'api', 'device', 'view', 'pair'].some(key => params.has(key))
         if (normal && window.top === window.self
-            && JSON.parse(localStorage.getItem('openremote-web-tokens'))?.access
-            && JSON.parse(localStorage.getItem('openremote-web-device'))?.id) {
+            && JSON.parse(localStorage.getItem('openremote-web-tokens'))?.access) {
           const field = document.querySelector('#ui-recovery [data-startup-draft]')
           field.readOnly = false
           field.removeAttribute('tabindex')

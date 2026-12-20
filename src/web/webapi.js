@@ -25,7 +25,7 @@ export function offlineWebApi(peer = null) {
 /// A daemon client whose requests cross the browser's encrypted link to one
 /// machine. The peer fetch carries the path; there is no `/devices/{id}` in
 /// front of it, and no local daemon behind it.
-export function webApi(peer, machineId) {
+export function webApi(peer, machineId, { locked = false } = {}) {
   if (!peer || typeof peer.fetchFor !== 'function') {
     throw new Error('the web link is not open')
   }
@@ -36,6 +36,6 @@ export function webApi(peer, machineId) {
   api.messageBodyLimit = 4 * 1024 * 1024
   // Calling api.device(otherId) on Web switches the peer link directly to that
   // machine instead of prefixing `/devices/{id}` onto a remote daemon.
-  api.device = (id) => (id && id !== machineId ? webApi(peer, id) : api)
+  api.device = (id) => (id && id !== machineId ? (locked ? offlineWebApi() : webApi(peer, id)) : api)
   return api
 }

@@ -28,6 +28,7 @@ import { accountFetch, accountTokens } from './account-session.js'
 import { startPolling } from './poll.js'
 import { firstMessageDelivery } from '../first-message.js'
 import { relayAppSignIn } from '../app-signin.js'
+import { workspaceMachine, workspaceSummaries } from './workspace-route.js'
 
 const NO_PLUGINS = { builtin: [], installed: [], found: [], global_pending: [] }
 const EMPTY_CATALOG = { entries: [] }
@@ -56,6 +57,7 @@ export function WebConsoleProvider({
   tokens,
   target,
   initialMachineId = null,
+  deviceScope = null,
   pairedMachine = null,
   onSignOut,
   children,
@@ -71,6 +73,7 @@ export function WebConsoleProvider({
   const [sessions, setSessions] = useState([])
   const [sessionsAnswered, setSessionsAnswered] = useState(false)
   const [summariesError, setSummariesError] = useState(null)
+  const [missingSources, setMissingSources] = useState(0)
   const [chats, setChats] = useState({})
   const [archived, setArchived] = useState(() => (pairedMachine ? new Set() : loadArchived()))
   const [teamAsk, setTeamAsk] = useState(null)
@@ -126,6 +129,8 @@ export function WebConsoleProvider({
   capsRef.current = capabilitiesByDevice
   const thisDeviceRef = useRef(thisDevice)
   thisDeviceRef.current = thisDevice
+  const scopedDevice = workspaceMachine(devices, deviceScope)
+  const scopeUsable = !deviceScope || Boolean(scopedDevice?.online)
 
   useEffect(() => {
     alive.current = true
@@ -137,16 +142,14 @@ export function WebConsoleProvider({
   const apiFor = useCallback(
     (deviceId) => {
       const targetId = deviceId ?? machineRef.current
+      if (deviceScope && (!scopeUsable || targetId !== deviceScope)) return offlineWebApi()
       if (!peer || typeof peer.fetchFor !== 'function' || !targetId) return offlineWebApi(peer)
-      return webApi(peer, targetId)
+      return webApi(peer, targetId, { locked: Boolean(deviceScope) })
     },
-    [peer],
+    [peer, deviceScope, scopeUsable],
   )
 
-  const api = useMemo(() => {
-    if (peer && typeof peer.fetchFor === 'function' && machineId) return webApi(peer, machineId)
-    return offlineWebApi(peer)
-  }, [peer, machineId])
+  const api = useMemo(() => apiFor(machineId), [apiFor, machineId])
 
   const readChatPage = useCallback((executor, id, from, { warm = false } = {}) => {
     const load = () => apiFor(executor).call(
@@ -232,6 +235,11 @@ export function WebConsoleProvider({
         account: payload?.account ?? current.account,
       }))
       const accountMachines = machineList(rows)
+      if (deviceScope) {
+        const chosen = workspaceMachine(rows, deviceScope)
+        setMachineId(chosen?.online ? chosen.id : null)
+        return
+      }
       const firstOnline = accountMachines.find((device) => device.online) ?? null
       if (!initialMachineChecked.current) {
         initialMachineChecked.current = true
@@ -256,7 +264,7 @@ export function WebConsoleProvider({
       })
       throw err
     }
-  }, [apiBase, issuer, access, pairedMachine, peer])
+  }, [apiBase, issuer, access, pairedMachine, peer, deviceScope])
 
   // The chat list: every online machine's summary, merged, with missing rows
   // hydrated progressively across ticks so older chats also get their titles.
@@ -274,7 +282,8 @@ export function WebConsoleProvider({
         }
         return
       }
-      const onlineMachines = machineList(devices).filter((device) => device.online !== false)
+      const sources = machineList(devices).filter((device) => !deviceScope || device.id === deviceScope)
+      const onlineMachines = sources.filter((device) => device.online !== false)
       const payloads = await Promise.all(
         onlineMachines.map(async (machine) => {
           try {
@@ -288,10 +297,11 @@ export function WebConsoleProvider({
         }),
       )
       if (!alive.current) return
+      setMissingSources(sources.length - payloads.filter(Boolean).length)
       if (onlineMachines.length && payloads.every((payload) => !payload)) {
         throw new Error('Your computers could not be reached.')
       }
-      const rows = mergeSyncedSummaries(payloads.filter(Boolean))
+      const rows = workspaceSummaries(mergeSyncedSummaries(payloads.filter(Boolean)), deviceScope)
       const cachedSession = (row) => {
         const session = hydrated.current.get(row.id)
         return session?.executor === row.executor ? session : null
@@ -381,7 +391,7 @@ export function WebConsoleProvider({
     } finally {
       summaryInFlight.current = false
     }
-  }, [devices, apiFor, pairedMachine, readChatPage, foldIntoRow])
+  }, [devices, apiFor, pairedMachine, readChatPage, foldIntoRow, deviceScope])
 
   useEffect(() => {
     return startPolling(refreshDevices, { interval: 30000, maxDelay: 120000 }).stop
@@ -644,11 +654,11 @@ export function WebConsoleProvider({
   // ---- chat actions ----
 
   const ensureChat = useCallback((session) => {
-    if (!session?.id) return
+    if (!session?.id || (deviceScope && session.executor !== deviceScope)) return
     setChats((current) =>
       current[session.id] ? current : { ...current, [session.id]: chatFromSession(session, { statusSnapshot: Boolean(pairedMachine) }) },
     )
-  }, [pairedMachine])
+  }, [pairedMachine, deviceScope])
 
   const watchChats = useCallback((ids) => {
     const next = [...new Set(Array.isArray(ids) ? ids : [])].sort()
@@ -661,10 +671,13 @@ export function WebConsoleProvider({
     (chatId) =>
       chatsRef.current[chatId]?.executor ??
       sessionsRef.current.find((session) => session.id === chatId)?.executor ??
-      machineRef.current ??
-      null,
-    [],
+      (pairedMachine ? machineRef.current : null),
+    [pairedMachine],
   )
+  const apiForChat = useCallback((id) => {
+    const executor = executorOf(id)
+    return executor ? apiFor(executor) : offlineWebApi()
+  }, [apiFor, executorOf])
 
   const createChat = useCallback(
     async (
@@ -687,9 +700,12 @@ export function WebConsoleProvider({
         requestId = null,
       } = {},
     ) => {
-      const machine = deviceId ?? machineRef.current
+      const machine = deviceScope ?? deviceId ?? machineRef.current
+      if (deviceScope && (!scopeUsable || (deviceId && deviceId !== deviceScope))) {
+        throw new Error('This chat can only start on the selected device.')
+      }
       const client = apiFor(machine)
-      const session = await client.createSession({
+      const created = await client.createSession({
         harness,
         workspace,
         model,
@@ -703,6 +719,7 @@ export function WebConsoleProvider({
         synced: !pairedMachine,
         requestId,
       })
+      const session = pairedMachine ? created : { ...created, executor: created.executor ?? machine }
       ensureChat(session)
       setSessions((current) => [session, ...current.filter((row) => row.id !== session.id)])
       const delivery = firstMessageDelivery(client, session.id, text, mentionedChats, attachments, () => {
@@ -727,12 +744,13 @@ export function WebConsoleProvider({
       delivery.catch(() => {})
       return session.id
     },
-    [apiFor, catchUpChat, ensureChat, pairedMachine],
+    [apiFor, catchUpChat, ensureChat, pairedMachine, deviceScope, scopeUsable],
   )
 
   const sendPrompt = useCallback(
     async (chatId, text, mentioned = [], attachments = [], options = {}) => {
       const executor = executorOf(chatId)
+      if (!executor) throw new Error('This chat is not connected to a device.')
       const reply = await apiFor(executor).prompt(chatId, text, mentioned, attachments, options)
       catchUpChat(chatId)
       return reply
@@ -742,12 +760,11 @@ export function WebConsoleProvider({
 
   const updateChatSettings = useCallback(
     async (chatId, settings) => {
-      const executor = executorOf(chatId)
-      const reply = await apiFor(executor).updateSettings(chatId, settings)
+      const reply = await apiForChat(chatId).updateSettings(chatId, settings)
       catchUpChat(chatId)
       return reply
     },
-    [apiFor, catchUpChat, executorOf],
+    [apiForChat, catchUpChat],
   )
 
   const answerDecision = useCallback(
@@ -849,9 +866,10 @@ export function WebConsoleProvider({
   const chatApi = useCallback(
     (chatId) => {
       const executor = chatsRef.current[chatId]?.executor ?? sessionsRef.current.find((s) => s.id === chatId)?.executor ?? null
+      if (!executor && !pairedMachine) return offlineWebApi()
       return chatClient({ api, apiFor, thisDevice: thisDeviceRef.current }, executor)
     },
-    [api, apiFor],
+    [api, apiFor, pairedMachine],
   )
 
   // Stop a chat's team on the machine that runs it: everything under the
@@ -971,7 +989,7 @@ export function WebConsoleProvider({
       const choice = asking.length > 0 ? await askTeam(id, 'delete') : 'alone'
       if (choice == null) return
       if (choice !== 'delete') {
-        await apiFor(executorOf(id)).deleteSession(id)
+        await apiForChat(id).deleteSession(id)
         forget(new Set([id]))
         return
       }
@@ -981,7 +999,7 @@ export function WebConsoleProvider({
           id,
           sessions: () => sessionsRef.current,
           stopTree,
-          deleteOne: (one) => apiFor(executorOf(one)).deleteSession(one),
+          deleteOne: (one) => apiForChat(one).deleteSession(one),
         })
       } catch (err) {
         settleTeamAsk(id, teardownFailure(id, sessionsRef.current, err))
@@ -992,7 +1010,7 @@ export function WebConsoleProvider({
       settleTeamAsk(id, failures)
       if (leadError) throw leadError
     },
-    [pairedMachine, askTeam, apiFor, chatPages, executorOf, applyArchived, settleTeamAsk, stopTree],
+    [pairedMachine, askTeam, apiForChat, chatPages, executorOf, applyArchived, settleTeamAsk, stopTree],
   )
 
   // ---- models & endpoints ----
@@ -1335,8 +1353,7 @@ export function WebConsoleProvider({
       if (pairedMachine || !apiBase) return UNAVAILABLE()
       const response = await accountFetch({ api: apiBase, issuer }, `/devices/${encodeURIComponent(id)}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind }),
+        body: { kind },
       })
       if (!response.ok) throw new Error(await readGatewayError(response))
       await refreshDevices()
@@ -1360,11 +1377,10 @@ export function WebConsoleProvider({
     if (pairedMachine || !apiBase) return UNAVAILABLE()
     const response = await accountFetch({ api: apiBase, issuer }, '/enrollments', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      body: {
         platform: 'linux',
         created_by_device: thisDeviceRef.current ?? null,
-      }),
+      },
     })
     if (!response.ok) throw new Error(await readGatewayError(response))
     return response.json()
@@ -1401,6 +1417,7 @@ export function WebConsoleProvider({
       machinesAnswered,
       sessionsAnswered,
       summariesError,
+      missingSources,
       mcpServersAnswered,
       automationsAnswered,
       automationsError,
@@ -1518,6 +1535,7 @@ export function WebConsoleProvider({
       machinesAnswered,
       sessionsAnswered,
       summariesError,
+      missingSources,
       mcpServersAnswered,
       automationsAnswered,
       automationsError,

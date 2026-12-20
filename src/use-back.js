@@ -24,6 +24,11 @@ export function pushBack(handler) {
   return stack ? stack.push(handler) : () => {}
 }
 
+export function afterBackLayers(action) {
+  if (stack) stack.afterBackLayers(action)
+  else action()
+}
+
 /** Phone Back closes the newest open layer first. */
 export function useBack(open, onClose) {
   const latest = useRef(onClose)

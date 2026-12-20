@@ -87,6 +87,110 @@
   min-height: 0;
 }
 
+.rma-workbar {
+  height: 46px;
+  gap: 8px;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  padding-inline: 10px;
+}
+.rma-workbar-brand {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13px;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.rma-workbar-brand svg { width: 18px; height: 18px; }
+.rma-workbar-actions { margin-inline-start: auto; display: flex; flex: none; }
+.rma-scope-trigger {
+  min-width: 0;
+  max-width: min(32vw, 300px);
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-field);
+  color: var(--text-1);
+  font: 500 13px var(--font-sans);
+  cursor: pointer;
+}
+.rma-scope-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rma-scope-trigger svg { flex: none; color: var(--text-accent); }
+.rma-scope-trigger svg:last-child { color: var(--text-3); }
+.rma-scope-trigger:hover, .rma-scope-trigger[aria-expanded='true'] { background: var(--surface-raised); }
+.rma-workbar :focus-visible, .rma-settings :focus-visible, .rma-workspace-state :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.rma-device-settings { border: 0; background: transparent; color: var(--text-accent); cursor: pointer; padding: 8px; text-align: start; width: 100%; }
+.rma-workspace-state { margin: auto; max-width: 34rem; padding: 20px 26px; text-align: start; align-self: center; }
+.rma-workspace-state h2 { font-size: clamp(20px, 4vw, 27px); letter-spacing: -.035em; margin: 0; }
+.rma-workspace-state p { color: var(--text-3); line-height: 1.5; margin-block: 8px 18px; }
+.rma-workspace-state > div, .rma-setting-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rma-workspace-state button, .rma-settings button:not(.machines-row) {
+  background: var(--surface-field);
+  color: var(--text-1);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  padding: 6px 10px;
+  min-height: 34px;
+  cursor: pointer;
+}
+.rma-workspace-state button:first-child { color: var(--text-accent); }
+.rma-settings button:disabled { opacity: .55; cursor: default; }
+.rma-source-status { min-height: 19px; font-size: 11px; padding-inline: 10px; color: var(--text-3); text-align: end; }
+.rma-chats { overflow: auto; width: 100%; height: 100%; padding: clamp(20px, 5vw, 62px) clamp(16px, 5vw, 64px) 24px; }
+.rma-chats-head, .rma-chats-message, .rma-chats-list { width: min(100%, 660px); margin-inline: auto; }
+.rma-chats-head { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; margin-block-end: 25px; }
+.rma-chats-head h1 { font-size: clamp(25px, 4vw, 34px); line-height: 1.1; letter-spacing: -.045em; margin: 0; }
+.rma-chats-head p, .rma-chats-message { color: var(--text-3); line-height: 1.5; }
+.rma-chats-head p { margin: 8px 0 0; }
+.rma-chats-head button, .rma-chats-message button { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 6px 11px; border: 1px solid var(--line-control); border-radius: 8px; background: var(--surface-field); color: var(--text-1); cursor: pointer; }
+.rma-chats-list { padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.rma-chats-list li { border-bottom: 1px solid var(--line); }
+.rma-chats-list button { color: var(--text-1); background: transparent; border: 0; width: 100%; display: flex; align-items: center; gap: 11px; min-height: 49px; text-align: start; cursor: pointer; padding: 9px 8px; }
+.rma-chats-list button:hover { background: var(--surface-hover); }
+.rma-chats-list :focus-visible, .rma-chats-head :focus-visible, .rma-chats-message :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.rma-chats-list svg { flex: none; color: var(--text-3); }
+.rma-chats-name { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.rma-chats-device, .rma-chats-running { max-width: 32%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 12px; }
+.rma-chats-running { color: var(--text-accent); }
+.rma-settings { width: min(100%, 920px); height: 100%; margin-inline: auto; padding: 24px; overflow: auto; }
+.rma-settings > h1 { margin: 0 0 12px; font-size: 24px; letter-spacing: -.025em; }
+.rma-setting-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding-block-end: 12px; border-bottom: 1px solid var(--line); }
+.rma-setting-tabs button[aria-current='page'] { color: var(--text-accent); border-color: var(--text-accent); }
+.rma-setting-group { max-width: 620px; margin-top: 16px; }
+.rma-setting-group h2 { font-size: 16px; margin: 20px 0 8px; }
+.rma-setting-group h3 { margin: 0; font-size: 14px; }
+.rma-setting-group p { color: var(--text-3); margin: 7px 0 12px; line-height: 1.5; }
+.rma-setting-actions a { color: var(--text-accent); padding: 6px 0; margin-inline-end: 8px; }
+.rma-settings .machines { height: auto; min-height: 0; }
+.rma-settings .machines-content { padding-inline: 0; }
+.rma-endpoint, .rma-endpoint-editor { border-block-start: 1px solid var(--line); padding-block: 12px; margin-top: 10px; }
+.rma-endpoint-editor { display: grid; gap: 8px; }
+.rma-endpoint-editor label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.rma-endpoint-editor :is(input:not([type='checkbox']), select, textarea) { min-height: 32px; background: var(--surface-field); border: 1px solid var(--line-control); border-radius: 6px; color: var(--text-1); padding: 4px 7px; }
+.rma-endpoint-editor textarea { flex: 1 1 100%; }
+.rma-endpoint-editor fieldset { border: 1px solid var(--line-control); display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.rma-settings input[type='checkbox'] { accent-color: var(--accent); }
+@media (max-width: 620px) {
+  .rma-workbar.web-titlebar--phone { gap: 4px; }
+  .rma-workbar-brand span { display: none; }
+  .rma-workbar-brand { min-height: 44px; }
+  .rma-scope-trigger { max-width: 100%; min-height: 44px; }
+  .rma-settings { padding: 16px; }
+  .rma-settings button:not(.machines-row) { min-height: 44px; }
+  .rma-chats-head button, .rma-chats-message button { min-height: 44px; }
+}
+
 .web-shell .main {
   flex: 1;
   min-width: 0;

@@ -70,7 +70,7 @@ function DeviceRow({ device, isSelf, isActiveMachine, privacy, onOpen }) {
   )
 }
 
-export default function MachinesView({ openDevice = null, web = false, activeMachineId = null, onPickMachine = null }) {
+export default function MachinesView({ openDevice = null, web = false, embedded = false, activeMachineId = null, onPickMachine = null }) {
   const privacy = usePrivacyMode()
   const { devices, devicesAnswered, thisDevice, cloud, setDeviceKind } = useConsole()
   const [adding, setAdding] = useState(false)
@@ -118,12 +118,12 @@ export default function MachinesView({ openDevice = null, web = false, activeMac
       <div className="machines-content">
         <header className="machines-head">
           <div>
-            <h1>Machines</h1>
+            {embedded ? <h2>Linked devices</h2> : <h1>Machines</h1>}
             <p>A machine runs chats for your other devices in Cloud.</p>
           </div>
           <button type="button" className="machines-action machines-add" aria-haspopup="dialog" onClick={() => setAdding(true)}>
             <Plus size={16} weight="bold" aria-hidden="true" />
-            Add a machine
+            {embedded ? 'Add a device' : 'Add a machine'}
           </button>
         </header>
         {/* A phone or browser runs no chats, so it is never offered as a machine. */}

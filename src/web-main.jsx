@@ -22,7 +22,7 @@ import { openLinksOutside } from './platform.js'
 import { loadPeer, browserDeviceName } from './web/peer.js'
 import { cloudTarget, PRODUCTION } from './web/cloud.js'
 import { accountTokens } from './web/account-session.js'
-import { clearDevice, clearTokens, configureDashboardSession, loadDevice, loadTokens, saveDevice } from './web/session.js'
+import { clearDevice, clearTokens, configureDashboardSession, loadTokens } from './web/session.js'
 import WebShell, { preloadWebShell } from './web/LazyWebShell.jsx'
 import SignInSurface from './web/SignInSurface.jsx'
 import PairedEntry from './web/PairedEntry.jsx'
@@ -31,23 +31,45 @@ import RootBoundary from './RootBoundary.jsx'
 import { dashboardContext, relayPopupCallback } from './web/dashboard-embed.js'
 import { configureIdentityScope } from './peer/identity.js'
 import { registerServiceWorker } from './web/pwa.js'
+import { workspaceRoute, workspaceSearch } from './web/workspace-route.js'
+import { afterBackLayers } from './use-back.js'
 
 // Before first paint: the persisted reduce-motion, density and privacy mode,
 // so the page never flashes animated, mis-spaced or readable.
 restoreBootPrefs(document, window.location)
 openLinksOutside(document)
 function WebRoot({ embeddedAccount, dashboard }) {
-  const [route, setRoute] = useState({ step: 'booting' })
+  const [route, setRoute] = useState(() => {
+    const query = new URLSearchParams(location.search)
+    return { step: query.has('code') || query.has('error') ? 'signin' : 'booting' }
+  })
+  const [workspace, setWorkspace] = useState(() => workspaceRoute(location.search))
+  const navigating = useRef(false)
   const [slowBoot, setSlowBoot] = useState(false)
   const [restoreAttempt, setRestoreAttempt] = useState(0)
   const [peer, setPeer] = useState(null)
   const [tokens, setTokens] = useState(null)
-  const sessionEpoch = useRef(0)
   const openingWorkspace = route.step === 'booting' || route.step === 'shell'
-  const target = embeddedAccount ? PRODUCTION : cloudTarget({
+  const [target, setTarget] = useState(() => embeddedAccount ? PRODUCTION : cloudTarget({
     search: window.location.search,
     env: window.__OPENREMOTE_CLOUD__,
-  })
+  }))
+
+  useEffect(() => {
+    const onPop = () => { if (!navigating.current) setWorkspace(workspaceRoute(location.search)) }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  const navigate = (next) => {
+    const search = workspaceSearch(location.search, next)
+    navigating.current = true
+    setWorkspace(next)
+    afterBackLayers(() => {
+      if (search !== location.search) history.pushState({}, '', location.pathname + search)
+      navigating.current = false
+    })
+  }
 
   useEffect(() => {
     if (!openingWorkspace) {
@@ -58,23 +80,21 @@ function WebRoot({ embeddedAccount, dashboard }) {
     return () => clearTimeout(timer)
   }, [openingWorkspace, restoreAttempt])
 
-  // A machine picked on an earlier visit is worth exactly as much as the link
-  // that carried it: without the link, or without the account tokens that got
-  // this page that far, the front door is the honest place to stand again.
   useEffect(() => {
+    if (route.step !== 'booting') return undefined
     let cancelled = false
     ;(async () => {
       const link = await loadPeer()
       if (cancelled) return
       setPeer(link)
-      const saved = loadDevice()
       let savedTokens = loadTokens()
-      if (dashboard?.machine || !link || !saved || !savedTokens) {
+      if (!savedTokens) {
         setRoute({ step: 'signin' })
         return
       }
       preloadWebShell()
       try {
+        if (!link) throw new Error('This browser could not load the RMA connection.')
         savedTokens = await accountTokens(target)
         await link.ensureDevice({
           api: target.api,
@@ -91,43 +111,15 @@ function WebRoot({ embeddedAccount, dashboard }) {
       }
       if (!cancelled) {
         setTokens(savedTokens)
-        setRoute({ step: 'shell', machine: saved, restored: true })
+        setRoute({ step: 'shell', restored: true })
       }
     })()
     return () => {
       cancelled = true
     }
-  }, [target.api, target.issuer, dashboard?.machine, restoreAttempt])
-
-  const linked = async (machine) => {
-    const epoch = sessionEpoch.current
-    const link = peer ?? (await loadPeer())
-    let savedTokens = loadTokens()
-    if (epoch !== sessionEpoch.current || !link || !savedTokens) {
-      return false
-    }
-    setPeer(link)
-    preloadWebShell()
-    try {
-      savedTokens = await accountTokens(target)
-      await link.ensureDevice({
-        api: target.api,
-        accessToken: savedTokens.access,
-        name: browserDeviceName(),
-      })
-    } catch {
-      return false
-    }
-    savedTokens = loadTokens()
-    if (epoch !== sessionEpoch.current || !savedTokens) return false
-    saveDevice({ id: machine.id, name: machine.name })
-    setTokens(savedTokens)
-    setRoute({ step: 'shell', machine })
-    return true
-  }
+  }, [route.step, target, restoreAttempt])
 
   const signOut = () => {
-    sessionEpoch.current++
     clearTokens()
     clearDevice()
     peer?.close?.()
@@ -137,20 +129,21 @@ function WebRoot({ embeddedAccount, dashboard }) {
 
   if (route.step === 'shell' && peer && tokens) {
     const loading = resolveWebBootState({
-      phase: 'booting', pinnedMachine: Boolean(dashboard?.machine), machineName: route.machine.name, slow: slowBoot,
+      phase: 'booting', slow: slowBoot,
     })
     return (
       <StrictMode>
         <Suspense fallback={<WebLoadingScreen state={loading} onSignOut={signOut} />}>
           <WebShell
-            machine={route.machine}
-            bootDraftEnabled={route.restored && !embeddedAccount}
-            pinnedMachine={Boolean(dashboard?.machine)}
+            deviceScope={workspace.device ?? dashboard?.machine ?? null}
+            initialView={workspace.view}
+            initialTeam={workspace.team}
+            onWorkspaceChange={embeddedAccount ? null : navigate}
+            bootDraftEnabled={route.restored && !embeddedAccount && !workspace.view && !workspace.device}
             peer={peer}
             tokens={tokens}
             target={target}
             onSignOut={signOut}
-            openDevices={dashboard?.openDevices}
             composerScope={embeddedAccount ? `dashboard:${embeddedAccount}` : null}
           />
         </Suspense>
@@ -180,7 +173,11 @@ function WebRoot({ embeddedAccount, dashboard }) {
   return (
     <StrictMode>
       {bootState && <WebLoadingScreen state={bootState} onSignOut={signOut} />}
-      {route.step === 'signin' && <SignInSurface onLinked={linked} onSignOut={signOut} embeddedAccount={embeddedAccount} openDevices={dashboard?.openDevices} requestedMachine={dashboard?.machine} />}
+      {route.step === 'signin' && <SignInSurface target={target} embeddedAccount={embeddedAccount} onReady={(gateway, next) => {
+        setTarget(gateway)
+        setWorkspace(next)
+        setRoute({ step: 'booting' })
+      }} />}
     </StrictMode>
   )
 }
