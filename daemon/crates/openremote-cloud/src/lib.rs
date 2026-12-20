@@ -284,12 +284,40 @@ impl Cloud {
         self.inner().credentials.device_credential.is_some()
     }
 
-    /// Starts a sign-in: the URL to open in the system browser. The code
+    /// Starts or reopens a sign-in: the URL to open in the system browser. The code
     /// comes back to this daemon at `/cloud/callback` on `port`, or through
     /// the configured redirect (the app passes it on to that same route).
     /// Return the current successful sign-in revision alongside the URL so
     /// the console can detect completion even if the relay is already online.
     pub fn begin_signin(&self, port: u16) -> (String, u64) {
+        let authorize = |redirect: &str, state: &str, challenge: &str| {
+            oauth::authorize_url(
+                &self.config.auth_issuer,
+                &self.config.client_id,
+                redirect,
+                state,
+                challenge,
+            )
+        };
+        // iOS presents a single authentication sheet. Reopening it after a
+        // relaunch must preserve the pending request and its original deadline.
+        if self.config.platform == "ios"
+            && self.config.redirect_uri.as_deref() == Some(config::APP_REDIRECT)
+        {
+            let inner = self.inner();
+            if let Some(pending) = inner.pending.last().filter(|p| {
+                inner.phase == Phase::SigningIn
+                    && p.email_id.is_none()
+                    && p.started.elapsed() < SIGN_IN_WINDOW
+            }) {
+                let url = authorize(
+                    &pending.redirect_uri,
+                    &pending.state,
+                    &oauth::challenge_for(&pending.verifier),
+                );
+                return (url, inner.sign_in_revision);
+            }
+        }
         let pkce = oauth::Pkce::new();
         let state = oauth::new_state();
         let redirect_uri = self
@@ -297,13 +325,7 @@ impl Cloud {
             .redirect_uri
             .clone()
             .unwrap_or_else(|| format!("http://127.0.0.1:{port}/cloud/callback"));
-        let url = oauth::authorize_url(
-            &self.config.auth_issuer,
-            &self.config.client_id,
-            &redirect_uri,
-            &state,
-            &pkce.challenge,
-        );
+        let url = authorize(&redirect_uri, &state, &pkce.challenge);
         let revision = self.remember_signin(Pending {
             state,
             verifier: pkce.verifier,

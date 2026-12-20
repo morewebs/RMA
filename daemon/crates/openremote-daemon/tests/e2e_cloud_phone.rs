@@ -28,9 +28,16 @@ async fn ios_finishes_a_browser_signin_after_multiple_relaunches_only_once() {
     let original = std::fs::read(&handoff).unwrap();
     let interim = openremote_cloud::Cloud::open(cfg.clone(), dir.path());
     assert_eq!(interim.phase(), openremote_cloud::Phase::SigningIn);
+    // "Open the page again" after a restart uses the original authorization,
+    // even though the in-app daemon's loopback port has changed.
+    let (reopened, _) = interim.begin_signin(52882);
+    assert!(reopened == url);
     drop(interim);
     assert!(std::fs::read(&handoff).unwrap() == original);
-    let page = Http::new().request("GET", &url, &[], None).await.unwrap();
+    let page = Http::new()
+        .request("GET", &reopened, &[], None)
+        .await
+        .unwrap();
     let callback = page.headers["location"].to_str().unwrap();
     let restarted = openremote_daemon::embedded::start(dir.path().into(), cfg)
         .await
@@ -55,6 +62,8 @@ async fn ios_does_not_restore_a_cancelled_browser_signin() {
     let (url, _) = first.begin_signin(0);
     drop(first);
     let interim = openremote_cloud::Cloud::open(cfg.clone(), dir.path());
+    interim.cancel_signin();
+    assert!(interim.begin_signin(0).0 != url);
     interim.cancel_signin();
     drop(interim);
     let page = Http::new().request("GET", &url, &[], None).await.unwrap();
