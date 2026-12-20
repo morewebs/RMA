@@ -1734,11 +1734,15 @@ function Shell() {
   )
   const workspaceReady = onboarded && !showDaemonScreen && !manualConnect
   const drawerSwipe = useMobileDrawer(isMobile && workspaceReady && !popup && !browserOpen, sidebarOpen, setSidebarOpen)
+  // MobileMachineScope does not mount BotsView without an online computer.
+  const showBotSidebar = view === 'bots' && (
+    !isMobile || mobileMachines.some((m) => m.id === activeMobileMachine && m.online)
+  )
   const sidebar = workspaceReady ? (
     <ComponentBoundary label="Sidebar">
     <Sidebar
       open={sidebarOpen}
-      botSlot={view === 'bots' ? setBotSidebar : null}
+      botSlot={showBotSidebar ? setBotSidebar : null}
       active={sidebarActive}
       nativeHistory={nativeCatalog}
       nativeSessions={nativeIndex.sessions}

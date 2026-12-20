@@ -31,6 +31,14 @@ pub(crate) fn resolve_impl(override_path: Option<PathBuf>) -> Resolution {
     )) {
         return Resolution::Executable(exe);
     }
+    // ChatGPT for Mac bundles the CLI without adding it to the shell's PATH.
+    #[cfg(target_os = "macos")]
+    {
+        let bundled = Path::new("/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex");
+        if bundled.is_file() {
+            return Resolution::Executable(bundled.to_owned());
+        }
+    }
     if cfg!(windows) {
         // npm global layout: %APPDATA%\npm\node_modules\@openai\codex\bin\codex.js
         if let Some(appdata) = env::var_os("APPDATA") {

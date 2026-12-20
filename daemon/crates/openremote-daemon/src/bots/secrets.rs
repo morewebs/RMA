@@ -178,14 +178,9 @@ fn is_obvious_sample_key(raw_b64: &str, key: &[u8; MASTER_KEY_LEN]) -> bool {
         }
     }
     // Also reject sequential ascending bytes (0, 1, 2, ..., 31).
-    if key
-        .iter()
+    key.iter()
         .enumerate()
         .all(|(idx, &b)| b == key[0].wrapping_add(idx as u8))
-    {
-        return true;
-    }
-    false
 }
 
 /// Resolves the 32-byte vault master key from explicit env values (or falls back
