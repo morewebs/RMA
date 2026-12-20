@@ -1,8 +1,11 @@
 // The views that open over the app instead of in a pane: Settings,
-// Metrics and Mobile. Anything can ask for one (the sidebar, a shortcut,
-// the palette, the browser's openremote://settings); the app shows it.
+// Metrics and Mobile, plus any feature view whose manifest says `popup`.
+// Anything can ask for one (the sidebar, a shortcut, the palette, the
+// browser's openremote://settings); the app shows it.
 
-export const POPUP_VIEWS = ['settings', 'metrics', 'mobile']
+import { FEATURES } from './features/views.js'
+
+export const POPUP_VIEWS = ['settings', 'metrics', 'mobile', ...FEATURES.popupIds]
 
 const listeners = new Set()
 

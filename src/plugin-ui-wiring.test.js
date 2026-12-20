@@ -6,7 +6,8 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
+import { consoleSources } from './console-sources.js'
 import { buttonWords } from './plugin-runtime.js'
 import { SECTIONS } from './settings-search.js'
 
@@ -20,8 +21,8 @@ test('every plugin frame is made in one place, sandboxed to scripts alone', () =
   assert.match(frames[0], /src=\{host\.frameSrc\}/)
   assert.match(frames[0], /allow=\{allow\}/)
   assert.match(host, /allow=\{frameAllow\(record\.plugin\.powers\)\}/)
-  // Nothing in the console widens a sandbox to the same origin.
-  for (const file of readdirSync(new URL('./', import.meta.url))) {
+  // Nothing in the console widens a sandbox to the same origin, feature folders included.
+  for (const file of consoleSources()) {
     if (!/\.(jsx?|html)$/.test(file) || file.endsWith('.test.js')) continue
     const text = read(file).replace(/^\s*\/\/.*$/gm, '')
     assert.doesNotMatch(text, /allow-same-origin/, file)
@@ -138,7 +139,7 @@ test('a write needs a click: the grant is made in the click handler and nowhere 
   assert.match(buttons, /onChoose: \(\) => host\.clickInput\(pluginId, input\.id, handle\)/)
   assert.match(buttons, /onClick=\{onChoose\}/, 'quick controls share the same dispatch as the Add menu')
   // No other file grants anything.
-  for (const file of readdirSync(new URL('./', import.meta.url))) {
+  for (const file of consoleSources()) {
     if (!/\.jsx?$/.test(file) || file.endsWith('.test.js') || file === 'plugin-calls.js' || file === 'plugins-host.jsx') continue
     assert.doesNotMatch(read(file), /grantClick/, file)
   }
@@ -179,6 +180,10 @@ test('Settings > Coding Apps > Plugin settings has its own panel', () => {
 test("a plugin's view is a pane like a chat, known by its key", () => {
   const app = read('App.jsx')
   assert.match(app, /const isChatView = \(v\) => !STATIC_VIEWS\.includes\(v\) && !isPluginView\(v\)/)
+  // A feature view (src/features/<id>/) is in STATIC_VIEWS, so it is never
+  // taken for a chat, and it is drawn after a plugin's view is ruled out.
+  assert.match(app, /const STATIC_VIEWS = \[[^\]]*\.\.\.FEATURES\.ids\]/)
+  assert.match(app, /<PluginView viewKey=\{view\} \/>\s*\n\s*\) : isFeatureView\(view\) \?/)
   assert.match(app, /isPluginView\(view\) \? \(\s*\n\s*\/\/[^\n]*\n\s*<PluginView viewKey=\{view\} \/>/)
   assert.match(app, /const paneView = leaf\.view \?\? view/)
   assert.match(app, /if \(isPluginView\(paneView\)\) return <PluginView viewKey=\{paneView\} \/>/)
@@ -190,7 +195,7 @@ test('only the fixed boot page ever becomes a blob: no plugin bytes are turned i
   // scripts inside its sandbox. The console itself makes one blob - the
   // boot page every frame shares - and never one from a plugin's bytes.
   const uses = []
-  for (const file of readdirSync(new URL('./', import.meta.url))) {
+  for (const file of consoleSources()) {
     if (!/\.jsx?$/.test(file) || file.endsWith('.test.js')) continue
     for (const line of read(file).split('\n')) if (line.includes('createObjectURL')) uses.push([file, line.trim()])
   }

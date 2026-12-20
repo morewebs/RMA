@@ -7,6 +7,8 @@
 // serves every desktop. `Ctrl` in a combo is only ever the literal
 // Control key on macOS (on the others it is `Mod`).
 
+import { FEATURES } from './features/views.js'
+
 const PREFS_KEY = 'openremote-shortcuts'
 
 // Every action that can carry a key, in the order the cheat sheet and the
@@ -48,6 +50,9 @@ export const ACTIONS = [
   { id: 'view-account', group: 'navigation', label: 'Account', keys: null, navigates: true },
   { id: 'view-mobile', group: 'navigation', label: 'Mobile', keys: null, navigates: true },
   { id: 'view-metrics', group: 'navigation', label: 'Metrics', keys: null, navigates: true },
+  // Feature views with a shortcut (src/features/<id>/manifest.js), wired by
+  // FeatureShortcuts in src/features/index.jsx.
+  ...FEATURES.actions,
   { id: 'focus-composer', group: 'chat', label: 'Focus the composer', keys: 'Mod+L' },
   { id: 'steer', group: 'chat', label: 'Steer', keys: 'Mod+Enter' },
   { id: 'interrupt', group: 'chat', label: 'Interrupt the turn', keys: 'Esc' },
@@ -103,14 +108,22 @@ export const BROWSER_ACTIONS = [
   { id: 'browser-devtools', group: 'browser', label: 'Developer tools', keys: 'F12' },
 ]
 
+// Global actions are native desktop bindings, never dispatched by keydown.
+// A feature that adds one must leave its default keys null and opt in separately.
+export function globalActions(catalog = ACTIONS) {
+  return catalog.filter((action) => action.scope === 'global')
+}
+
+const WINDOW_ACTIONS = ACTIONS.filter((action) => action.scope !== 'global')
+
 // Every action, app and browser, in the order Settings and the cheat sheet
 // list them.
-export const CATALOG = [...ACTIONS, ...BROWSER_ACTIONS]
+export const CATALOG = [...WINDOW_ACTIONS, ...BROWSER_ACTIONS]
 
 // The actions listed where this console runs: the browser's only where
 // there is a browser (the desktop app).
 export function shownActions(hasBrowser) {
-  return hasBrowser ? CATALOG : ACTIONS
+  return hasBrowser ? CATALOG : WINDOW_ACTIONS
 }
 
 // macOS keeps Cmd+H (hide), Cmd+M (minimize) and Cmd+W (close the
@@ -134,7 +147,7 @@ const ACTION_IDS = new Set(CATALOG.map((a) => a.id))
 const BROWSER_IDS = new Set(BROWSER_ACTIONS.map((a) => a.id))
 
 function scopeOf(id) {
-  return BROWSER_IDS.has(id) ? BROWSER_ACTIONS : ACTIONS
+  return BROWSER_IDS.has(id) ? BROWSER_ACTIONS : WINDOW_ACTIONS
 }
 
 // The default key for an action on this platform.
@@ -349,13 +362,26 @@ function scopeBindings(list, overrides, mac) {
 // The app's own actions and their live keys: what the window listener
 // dispatches.
 export function effectiveBindings(overrides, mac = false) {
-  return scopeBindings(ACTIONS, overrides, mac)
+  return scopeBindings(WINDOW_ACTIONS, overrides, mac)
 }
 
 // The browser's actions and their live keys: the browser dispatches these
 // itself, while it has focus.
 export function browserBindings(overrides, mac = false) {
   return scopeBindings(BROWSER_ACTIONS, overrides, mac)
+}
+
+// Translate only the platform shorthand. Rust parses and compares the same
+// native chord representation for both global and focused scopes.
+export function inAppGlobalConflicts(overrides = {}, mac = false) {
+  return [...new Set([
+    ...Object.values(effectiveBindings(overrides, mac)),
+    ...Object.values(browserBindings(overrides, mac)),
+  ].filter(Boolean).map((combo) => combo.split('+').map((key) => {
+    if (key === 'Mod') return mac ? 'Super' : 'Control'
+    if (key === 'Ctrl') return 'Control'
+    return key
+  }).join('+')))]
 }
 
 export function actionForCombo(bindings, combo) {

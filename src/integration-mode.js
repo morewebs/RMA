@@ -1,6 +1,8 @@
 // RMA integration modes (Direct, Standard, Ultra). Pure - no React, no DOM -
 // so every view and test shares one source of truth.
 
+import { FEATURES } from './features/views.js'
+
 export const DEFAULT_INTEGRATION_LEVEL = 'standard'
 
 export const INTEGRATION_LEVELS = [
@@ -50,6 +52,8 @@ export const DIRECT_HIDDEN_SIDEBAR_TOOLS = new Set([
   'board',
   'automations',
   'skills',
+  // Feature views whose manifest says `directHidden`: RMA tools, off in Direct.
+  ...FEATURES.directHidden,
 ])
 
 export function normalizeIntegrationLevel(value) {

@@ -38,7 +38,8 @@ import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
 import SidebarSearchSetting from './SidebarSearchSetting.jsx'
 import SidebarShortcutsSetting from './SidebarShortcutsSetting.jsx'
-import { SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, visibleSettingGroups } from './settings-search.js'
+import { FEATURE_SETTINGS, SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, visibleSettingGroups } from './settings-search.js'
+import { FEATURE_CATEGORY_ICONS, FeatureSettingsSection } from './features/settings-sections.jsx'
 import { projectName } from './projects.js'
 import { focusables } from './dialog-focus.js'
 import { chatTitle } from './shape.js'
@@ -105,6 +106,8 @@ const CATEGORY_ICONS = {
   account: Cloud,
   browser: Globe,
   support: Info,
+  // A group a feature folder adds names its glyph in its settings.js.
+  ...FEATURE_CATEGORY_ICONS,
 }
 const COMPACT_WIDTH = 680
 const MAX_RESULTS = 24
@@ -1239,7 +1242,7 @@ export default function SettingsView({
               {startupNote}
             </p>
           )}
-          <SidebarShortcutsSetting tools={prefs.sidebar_tools} onChange={tools => {
+          <SidebarShortcutsSetting tools={prefs.sidebar_tools} web={web} onChange={tools => {
             if (!setPref({ sidebar_tools: tools })) return false
             onSidebarToolsChange?.(tools)
             return true
@@ -2375,6 +2378,25 @@ export default function SettingsView({
           </div>
         </section>
 
+        {/* The feature folders' tabs (src/features/<id>/settings.js), each in
+            the same wrapper as the console's own, under the Machine picker
+            when the tab says `machine`. */}
+        {FEATURE_SETTINGS.sections.filter((s) => sectionIds.has(s.id)).map((s) => (
+          <section
+            key={s.id}
+            className="stg-section"
+            id={`stg-${s.id}`}
+            aria-labelledby={`stg-title-${s.id}`}
+            data-stg={s.id}
+            hidden={!!query || active !== s.id}
+          >
+            <header className="stg-head">
+              <h2 className="stg-title" id={`stg-title-${s.id}`}>{s.label}</h2>
+            </header>
+            {s.machine && machineControl}
+            <FeatureSettingsSection id={s.id} label={s.label} web={web} />
+          </section>
+        ))}
 
         </div>
       </div>

@@ -94,6 +94,7 @@ import {
 import { onBesideRequest } from './team-placement.js'
 import { closeWorkspacePane, dockPane, layoutFits, paneCompletion, paneForView, promotionMode } from './workspace-layout.js'
 import LeadWorkersModal from './LeadWorkersModal.jsx'
+import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } from './features/index.jsx'
 import ChatWindowShell from './ChatWindowShell.jsx'
 import {
   canPopOutChat,
@@ -111,7 +112,8 @@ const STORE_KEY = 'openremote-view-state'
 const MODE_KEY = 'openremote-mode'
 const SPLIT_KEY = 'openremote-split-layout'
 const BOT_SURFACE_VIEWS = ['memory', 'artifacts']
-const STATIC_VIEWS = ['new', 'board', 'feed', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams', ...BOT_SURFACE_VIEWS]
+// Feature views (src/features/<id>/) are routes too, listed by the registry.
+const STATIC_VIEWS = ['new', 'board', 'feed', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams', ...BOT_SURFACE_VIEWS, ...FEATURES.ids]
 
 // The mode the user left the app in. Local unless they chose Cloud, so a
 // first launch never asks anyone to sign in. A phone runs no chats of its
@@ -1431,6 +1433,24 @@ function Shell() {
       node
     )
 
+  // A feature view gets the same few handles the built-in views are handed. A
+  // phone runs no chats, so a view whose manifest says `mobileScoped` first
+  // picks the Machine it talks to, as Bots and Automations do.
+  const featureContent = (id, inPopup = false) => {
+    const node = (
+      <FeatureView id={id} web={false} paired={false} popup={inPopup}
+        searchTarget={searchTarget?.view === id ? searchTarget : null}
+        onOpenView={goView} onOpenChat={openSession} onStartChat={launchPromptInNewChat}
+        onClose={inPopup ? () => setPopup(null) : null} />
+    )
+    const scope = featureById(id)?.mobileScoped
+    return isMobile && scope ? (
+      <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine} allowLocal={scope === 'allow-local'}>
+        {node}
+      </MobileMachineScope>
+    ) : node
+  }
+
   const primaryContent = (
     view === 'settings' ? (
       wrapMobileSettings(
@@ -1451,6 +1471,8 @@ function Shell() {
     ) : isPluginView(view) ? (
       // A plugin's view runs in this console, in Local and Cloud alike.
       <PluginView viewKey={view} />
+    ) : isFeatureView(view) ? (
+      featureContent(view)
     ) : view === 'account' ? (
       <AccountView onOpenMachines={openMachines} onOpenTeams={() => openInFocus('teams')} onOpenAppAccounts={() => setAccountManager(true)} />
     ) : view === 'teams' ? (
@@ -1641,6 +1663,7 @@ function Shell() {
   const paneLabel = (leaf) => {
     const v = leaf.view ?? view
     if (v === 'new') return 'New chat'
+    if (isFeatureView(v)) return featureById(v).label
     if (STATIC_VIEWS.includes(v)) return v[0].toUpperCase() + v.slice(1)
     if (isPluginView(v)) return pluginViews?.find((p) => p.key === v)?.title ?? 'Plugin'
     return chats[v]?.title ?? nativeIndex.byId.get(v)?.title ?? 'Chat'
@@ -1853,6 +1876,7 @@ function Shell() {
         onSplit={workspaceReady && !isMobile ? openWorkspaceLayout : undefined}
         workspaceLayoutOpen={Boolean(layoutControl)}
       />
+      <FeatureShortcuts onOpen={goView} enabled={activeKeys} />
       {manualConnect ? (
         <div className="app-body">
           <Onboarding
@@ -2049,7 +2073,7 @@ function Shell() {
           {!isMobile && searchDialog}
           {popup && (
             <ViewPopup
-              label={{ settings: 'Settings', metrics: 'Metrics', mobile: 'Mobile' }[popup]}
+              label={{ settings: 'Settings', metrics: 'Metrics', mobile: 'Mobile' }[popup] ?? featureById(popup)?.label}
               onClose={() => setPopup(null)}
               bare={(isMobile || narrow) && popup === 'settings'}
             >
@@ -2095,6 +2119,8 @@ function Shell() {
                 ) : (
                   <MetricsView />
                 )
+              ) : isFeatureView(popup) ? (
+                <ComponentBoundary label={featureById(popup).label}>{featureContent(popup, true)}</ComponentBoundary>
               ) : (
                 <MobileView />
               )}

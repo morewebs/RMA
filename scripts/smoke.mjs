@@ -93,6 +93,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { FEATURES } from '../src/features/views.js'
 
 const port = process.env.OPENREMOTE_CDP_PORT ?? '9333'
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -612,6 +613,61 @@ for (const view of POPUPS) {
   await key({ key: 'Escape', code: 'Escape', vk: 27 })
   await waitFor("!document.querySelector('.vp-window')", { timeout: 4000 })
   await sleep(200)
+}
+
+// The feature views (src/features/<id>/): the registry says how each one is
+// reached. `palette` finds its row under Views in Ctrl+K and presses it, the
+// way a person opens a view with no tile on screen; `match` presses a sidebar
+// control the way ROUTED does; `skip` records why the walk cannot open it here.
+// A routed view has to move the hash and draw in the pane; a popup view has to
+// open its window and draw inside it.
+const openFromPalette = async (label) => {
+  await key({ key: 'k', code: 'KeyK', vk: 75, modifiers: 2 })
+  if (!(await waitFor("!!document.querySelector('.kb-palette')", { timeout: 4000 }))) return false
+  await evaluate(`document.querySelector('.kb-search input')?.focus()`)
+  await send('Input.insertText', { text: label })
+  await sleep(250)
+  return evaluate(`(() => {
+    const view = [...document.querySelectorAll('.kb-group')]
+      .find((g) => (g.querySelector('.kb-group-label')?.textContent || '').trim() === 'Views');
+    const row = view && [...view.querySelectorAll('.kb-item')]
+      .find((b) => (b.querySelector('.kb-name')?.textContent || '').trim() === ${JSON.stringify(label)});
+    if (!row) return false;
+    row.click();
+    return true;
+  })()`)
+}
+for (const view of FEATURES.smoke) {
+  const title = `feature view "${view.name}" draws with no boundary panel`
+  if (view.skip) {
+    skip(view.name, view.skip)
+    continue
+  }
+  const opened = view.match ? await clickSidebar(view.match) : await openFromPalette(view.label)
+  if (!opened) {
+    record(title, false, view.match ? 'the sidebar has no control for it' : `the palette has no "${view.label}" row under Views`)
+    await key({ key: 'Escape', code: 'Escape', vk: 27 })
+    continue
+  }
+  const reached = view.popup
+    ? await waitFor(`!!document.querySelector('.vp-window')`, { timeout: 5000 })
+    : await waitFor(`location.hash === '${view.hash}'`, { timeout: 5000 })
+  await sleep(300)
+  const state = await paneState(view.popup ? '.vp-body' : '.split-body')
+  record(
+    title,
+    reached && drewOk(state),
+    !reached
+      ? view.popup ? 'the popup never opened' : `the route did not move: expected ${view.hash}, the window is on ${state?.hash}`
+      : drewOk(state)
+        ? `${view.popup ? 'popup' : state.hash}, heading "${state.heading ?? '(none)'}", ${state.controls} control(s)`
+        : `boundary: "${state.boundary ?? '(none)'}"; pane said "${state.text}"`,
+  )
+  if (view.popup) {
+    await key({ key: 'Escape', code: 'Escape', vk: 27 })
+    await waitFor("!document.querySelector('.vp-window')", { timeout: 4000 })
+    await sleep(200)
+  }
 }
 
 // ---- the interactions ------------------------------------------------------

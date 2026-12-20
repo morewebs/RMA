@@ -8,15 +8,22 @@
 // servers, archived chats, model endpoints) are not written down here at
 // all: `dynamicEntries` builds them from the same arrays the view draws, so
 // a seventh harness or a new archived chat is searchable without an edit.
+//
+// A feature folder may add tabs of its own (src/features/<id>/settings.js,
+// docs/feature-settings.md): its groups, sections, rows, blurbs and terms join
+// the lists below, checked by src/features/settings-registry.js.
 
 import { CATALOG, GROUPS, fuzzyScore } from './shortcuts.js'
 import { harnessName } from './harness-names.js'
 import { chatTitle, text } from './shape.js'
 import { pluginSlug } from './plugin-runtime.js'
+import { FEATURE_ENTRIES } from '#feature-manifests'
+import { buildSettingsRegistry, placeGroups, placeSections, row } from './features/settings-registry.js'
 
 // Category order and section order are shared by the rail, the compact
 // directory, and search. Section ids are stable even when labels change.
-export const SETTING_GROUPS = [
+// SETTING_GROUPS and SECTIONS, below, add the feature folders' own.
+const OWN_GROUPS = [
   { id: 'chats', label: 'Chats', detail: 'New chat defaults, project folders and archive', previousLabel: 'Chats & projects' },
   { id: 'preferences', label: 'Preferences', detail: 'Display, window and shortcuts', phoneDetail: 'Display, startup and shortcuts', previousLabel: 'App preferences' },
   { id: 'integrations', label: 'Coding Apps', detail: 'Models, agent delegation, MCP and plugins', previousLabel: 'Apps & integrations' },
@@ -25,7 +32,7 @@ export const SETTING_GROUPS = [
   { id: 'support', label: 'About RMA', detail: 'Version, updates and diagnostics', previousLabel: 'About & support' },
 ]
 
-export const SECTIONS = [
+const OWN_SECTIONS = [
   { id: 'new-tasks', label: 'New chat defaults', group: 'chats', phone: true },
   { id: 'confirmations', label: 'Projects', group: 'chats', phone: true },
   { id: 'archived', label: 'Archived chats', group: 'chats', phone: true },
@@ -65,11 +72,7 @@ const BLURBS = {
   diagnostics: 'Check your connection to the background service or reopen first-run setup.',
 }
 
-const SECTION_LABEL = Object.fromEntries(SECTIONS.map((s) => [s.id, s.label]))
-const CATEGORY_BY_ID = Object.fromEntries(SETTING_GROUPS.map((group) => [group.id, group]))
 const GROUP_LABEL = Object.fromEntries(GROUPS.map((g) => [g.id, g.label]))
-
-const row = (key, section, label, detail, terms) => ({ key, section, label, detail, terms })
 
 const ROWS = [
   row('new-tasks-harness', 'new-tasks', 'App', 'Which coding app runs the chat.', ['default', 'agent', 'cli', 'start', 'harness', 'app']),
@@ -169,14 +172,38 @@ const SECTION_TERMS = {
   plugins: ['plugins', 'extension', 'api key', 'secret'],
 }
 
+// The feature folders' tabs, checked against every id the console's own
+// lists already hold (the Vite plugin, vite.features.js, checks against the
+// same lists). A feature that fails is left out whole; the tests and the
+// build refuse to ship one, so this line only speaks while one is being
+// written.
+export const OWN_SETTINGS = Object.freeze({
+  groups: OWN_GROUPS,
+  sections: OWN_SECTIONS,
+  keys: Object.freeze([...ROWS, ...KEYBOARD].map((entry) => entry.key)),
+})
+export const FEATURE_SETTINGS = buildSettingsRegistry(FEATURE_ENTRIES, OWN_SETTINGS)
+if (FEATURE_SETTINGS.problems.length) {
+  console.error(`[openremote] feature settings left out:\n${FEATURE_SETTINGS.problems.join('\n')}`)
+}
+
+// The features' new groups sit before About RMA; their tabs follow the
+// console's own inside each group, in folder order.
+export const SETTING_GROUPS = placeGroups(OWN_GROUPS, FEATURE_SETTINGS.groups)
+export const SECTIONS = placeSections(SETTING_GROUPS, OWN_SECTIONS, FEATURE_SETTINGS.sections)
+
+const SECTION_LABEL = Object.fromEntries(SECTIONS.map((s) => [s.id, s.label]))
+const CATEGORY_BY_ID = Object.fromEntries(SETTING_GROUPS.map((group) => [group.id, group]))
+
 // The section's own result points at the tab's element (data-stg="<id>").
 const SECTION_ROWS = SECTIONS.map((s) => {
   const { label, previousLabel } = CATEGORY_BY_ID[s.group]
-  const terms = [s.id, label, previousLabel, ...(SECTION_TERMS[s.id] ?? [])].filter(Boolean)
-  return row(s.id, s.id, s.label, BLURBS[s.id] ?? '', terms)
+  const own = SECTION_TERMS[s.id] ?? FEATURE_SETTINGS.terms[s.id] ?? []
+  const terms = [s.id, label, previousLabel, ...own].filter(Boolean)
+  return row(s.id, s.id, s.label, BLURBS[s.id] ?? FEATURE_SETTINGS.blurbs[s.id] ?? '', terms)
 })
 
-export const SETTINGS_ENTRIES = [...SECTION_ROWS, ...ROWS, ...KEYBOARD]
+export const SETTINGS_ENTRIES = [...SECTION_ROWS, ...ROWS, ...FEATURE_SETTINGS.rows, ...KEYBOARD]
 
 /**
  * The rows whose list is daemon data, built from the same arrays the view
@@ -386,9 +413,11 @@ export function searchSettings(query, entries = SETTINGS_ENTRIES) {
     .map((r) => r.entry)
 }
 
+// A phone sees the tabs marked `phone`; the web console every tab but the
+// Browser and a feature's tabs marked `web: false`.
 export function visibleSections(mobile, { web = false } = {}) {
   if (mobile) return SECTIONS.filter((s) => s.phone)
-  if (web) return SECTIONS.filter((s) => s.id !== 'browser')
+  if (web) return SECTIONS.filter((s) => s.id !== 'browser' && s.web !== false)
   return SECTIONS
 }
 

@@ -10,6 +10,7 @@
 // every route a frame's call reaches.
 
 import { projectFor } from './projects.js'
+import { FEATURES } from './features/views.js'
 
 // The one sandbox a plugin frame gets: scripts, and nothing else. Never
 // allow-same-origin (the frame would share the console's origin, its storage
@@ -270,6 +271,8 @@ export const PLUGIN_KEY_ACTIONS = new Set([
   'view-account',
   'view-mobile',
   'view-metrics',
+  // A feature view's own key (src/features/<id>/) only moves around the app too.
+  ...FEATURES.actions.map(({ id }) => id),
   'toggle-sidebar',
   'focus-pane-1',
   'focus-pane-2',
