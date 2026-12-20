@@ -81,10 +81,9 @@ the Tauri CLI on every build.
 As on Android, the shell keeps the web view clear of the status bar, the
 home indicator and the keyboard (`ios::fit_to_safe_area` in `mobile.rs`:
 the view follows the safe area and the keyboard's top), so the console sees
-no insets and lays out as it does on Android. The Cloud sign-in form can
-send a six-digit code to a verified Moreweb account and finish sign-in
-without opening a browser. Apple, Google, GitHub, and More sign-in options use
-`ASWebAuthenticationSession` (`src-tauri/apple/WebAuthentication.m`). iOS
+no insets and lays out as it does on Android. **Sign in** opens the moreweb
+password form and Google option in `ASWebAuthenticationSession`
+(`src-tauri/apple/WebAuthentication.m`). iOS
 dismisses the session and returns the callback to the in-app daemon. The
 registered URI scheme also supports the copy-link fallback in the phone's
 browser. Ordinary links do not use the authentication session.
@@ -109,20 +108,33 @@ both modes on every push to `main` and `apple`.
 Install one identity at a time on a phone: both claim the same URI scheme,
 and iOS hands an external browser's callback back to only one of them.
 
-To check the interactive flows against a staging issuer with mail configured:
+### Configure the moreweb sign-in page
 
-- Send a code to a verified test account. Enter a wrong code, then the correct
-  one. RMA should sign in without opening a browser, and the phone should
-  appear in Cloud. Sign out and check that the old code cannot sign in again.
-- Pick Apple, Google, or GitHub and verify iOS presents the system sign-in prompt.
-  Complete sign-in; the sheet should dismiss itself. Check an ordinary web
-  link opens without a sign-in prompt. The simulator script checks delivery
-  of an external callback, not these interactive flows.
-- For Apple, configure the Services ID, Team ID, Key ID, and server-side
-  `.p8` key in the auth service and register its public HTTPS
-  `{AUTH_ISSUER}/callback/apple` return URL. Test a new Apple identity
-  and a returning one, with both shared and private-relay email addresses.
-  An existing Moreweb account is not merged by matching its email address.
+For the public client `openremote-desktop`, configure the production issuer
+`https://auth.moreweb.space/v1/auth` with these settings:
+
+1. Show only the moreweb account and password form and **Continue with Google**
+   on `/oauth/authorize`. RMA opens the page without a provider parameter.
+   To accept usernames as well as email addresses, use a text field with
+   `autocomplete="username"` and support both identifiers on the server.
+2. Register `https://auth.moreweb.space/v1/auth/callback/google` as the
+   authorized redirect URI for the Google web client. Keep its secret on the
+   server. Preserve the original RMA authorization request through Google.
+3. Use the authorization code flow with PKCE (`S256`) and the scopes
+   `openid profile email`. Send the one-time code and original `state` to
+   `space.moreweb.openremote:/cloud/callback` on phones, to
+   `http://127.0.0.1:PORT/cloud/callback` on desktops (the daemon chooses
+   `PORT`), or to `https://rma.moreweb.space/app/` on the web.
+4. Support code exchange and refresh at `/oauth/token` and revocation at
+   `/oauth/revoke`. The app uses `https://api.moreweb.space/v1/openremote/devices`
+   to register the phone and `wss://api.moreweb.space/v1/openremote/relay`
+   for the link to the Mac.
+
+To verify each method, tap **Sign in** and confirm the system prompt. Cancel
+once and check that **Sign in** returns. Then complete sign-in with a test
+account. The sheet should close and the Mac should appear in Cloud. Sign out
+before testing the other method. The simulator script tests callback delivery
+with a made-up code, so it can't verify an account.
 
 ### Two identities
 

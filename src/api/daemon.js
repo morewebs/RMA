@@ -502,16 +502,8 @@ export class DaemonApi {
   // The daemon's cloud routes read what they know and ignore the rest.
 
   /** Starts a moreweb sign-in; `open` has the daemon open the browser. */
-  cloudSignIn({ open = true, provider } = {}) {
-    return this.call('POST', '/cloud/signin', { request_id: newRequestId(), open, provider })
-  }
-
-  cloudEmailStart(email) {
-    return this.call('POST', '/cloud/signin/email/start', { email }, { timeoutMs: CLOUD_TIMEOUT_MS })
-  }
-
-  cloudEmailVerify(id, code) {
-    return this.call('POST', '/cloud/signin/email/verify', { id, code }, { timeoutMs: CLOUD_TIMEOUT_MS })
+  cloudSignIn({ open = true } = {}) {
+    return this.call('POST', '/cloud/signin', { request_id: newRequestId(), open })
   }
 
   cloudSignInCancel() {
