@@ -43,6 +43,7 @@ pub mod receipts;
 pub mod registry;
 pub mod shutdown;
 pub mod signin;
+pub mod siwc;
 pub mod skills;
 pub mod slash;
 pub mod snapshots;

@@ -1527,8 +1527,8 @@ export function ConsoleProvider({ children }) {
   // ---- harness sign-in ----
 
   const signIn = useCallback(
-    (harnessId, { onBeat, deviceId = null } = {}) =>
-      relayAppSignIn(api.device(deviceId), harnessId, { onBeat, onSettled: refreshCapabilities }),
+    (harnessId, { method, onBeat, deviceId = null } = {}) =>
+      relayAppSignIn(api.device(deviceId), harnessId, { method, onBeat, onSettled: refreshCapabilities }),
     [api, refreshCapabilities],
   )
 

@@ -1,5 +1,24 @@
 # Integration verification
 
+## Codex ChatGPT plan preview
+
+In the desktop console, open **Apps Manager → Codex → Sign in → Continue with
+ChatGPT**. This adds a named, local ChatGPT plan account instead of replacing
+the Codex CLI's login. Only granted plan usage enables the account's model
+catalog and inference. The daemon keeps renewable credentials on the machine
+(DPAPI on Windows, private owner-only files on macOS/Linux); Codex gets only
+the current access token in its isolated app-server process. It sends
+inference directly to the public Responses API, not through an RMA router.
+Plan preview chats do not sync and do not have coding tools or plugins.
+
+The local suites cover the loopback and token contract, profile isolation,
+serialized refresh, cancellation, and pinned app-server configuration. For
+live sign-off use a consenting eligible test account: approve plan usage,
+start a chat from its eligible models, complete a streamed turn, complete
+another turn after refresh and thread resume, then disconnect the account.
+Repeat with plan consent withheld, and verify it can't start a chat. See
+[OpenAI's preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations).
+
 OpenRemote distinguishes fixture, native-client, and live-service evidence. A fixture can
 prove the route, serialization, state, and permission behavior without
 proving that a third-party account or the latest version of its App behaves
@@ -10,6 +29,7 @@ the same way. Keep the levels separate when reporting a release check.
 | Agent teams | `e2e_team`: lead-to-worker handoff across Apps, staged MCP discovery, waits without duplicate delivery, user-set limits, and sibling discovery without sibling read or stop access. The CLI check below uses the actual installed MCP clients. | Model-guided selection and live approvals inside each App. |
 | Built-in browser | `e2e_browser` drives real MCP and sidecar protocols with a stand-in browser; import and sync have separate suites. A Windows WebView2 probe also exercises a fixture page through the real desktop app and sidecar. | Android devices and other desktop engines. A page changing between snapshot chunks asks for a fresh snapshot, not a guess at the next offset. |
 | Chats and context | Each App's driver has fixtures for its protocol; `e2e_composer` covers scoped chat mentions, skills, and commands; `e2e_context` covers context reporting and compaction events. | Current provider authentication, live tool approvals, and actual token accounting. |
+| Codex sign-in | `e2e_managed_codex` verifies method discovery, local browser login polling and cancellation, and isolated named accounts using device code and browser login. | Complete both provider flows on a test profile. For browser sign-in, use a browser on the machine running Codex. Codex controls the machine profile's credentials; a fresh machine sign-in can clear its old login before it succeeds. |
 | External MCP and plugins | `e2e_mcp_servers` covers registration and launch settings. Plugin suites cover review, scope, runtime, compaction of large catalogs, and same-name calls after compaction. The SSH example has its own protocol suite. | Live external MCP credentials, marketplace availability, and a real SSH host. |
 | Automations | `e2e_automations` covers clock, run-now, overlap handling, authenticated webhooks, and run history through the daemon. | Production schedules, webhooks, and cross-machine execution with real accounts. |
 | Devices, Cloud, and Guest | `fake-cloud` exercises sign-in, relayed sessions, reconnect, and browser settings/bookmark sync. [Guest pairing](guest-pairing.md) has a separate local gateway and browser check. | Production relay/auth, a physical phone, and installed builds on other platforms. |

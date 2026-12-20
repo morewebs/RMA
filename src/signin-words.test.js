@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { addressLabel, addressToOpen, appDeviceCode, asideAbout, readSignInWords } from './signin-words.js'
+import { addressLabel, addressToOpen, appDeviceCode, asideAbout, readCodexSignIn, readSignInWords } from './signin-words.js'
 
 // The shape codex prints, shortened: a local server, an authorize address, and
 // an aside for machines without a desktop.
@@ -63,4 +63,43 @@ test('a device code needs a verification prompt unless the managed flow already 
   assert.equal(appDeviceCode(['Enter this one-time code:', 'ABC-1234'], false), 'ABC-1234')
   assert.equal(appDeviceCode(['https://auth.openai.com/codex/device', 'ABC-1234'], true), 'ABC-1234')
   assert.equal(appDeviceCode(['Paste the authorization code here:', 'WAITING'], false), null)
+})
+
+test('typed Codex browser handoff is manual and only accepts the provider authorize page', () => {
+  const [callback, , authorize, help] = codex
+  assert.deepEqual(readCodexSignIn([callback, authorize, help], 'browser_oauth'), {
+    address: authorize, autoAddress: null, deviceCode: null,
+  })
+  for (const rejected of [
+    callback, help, authorize.replace('auth.openai.com', 'auth.openai.com.example.com'),
+    authorize.replace('127.0.0.1', 'example.com'), authorize + '&code=SECRET',
+    authorize + '&redirect_uri=https://example.com',
+  ]) {
+    assert.equal(readCodexSignIn([rejected], 'browser_oauth').address, null)
+  }
+})
+
+test('typed Codex device sign-in only opens the verification page and displays its code', () => {
+  const address = 'https://auth.openai.com/codex/device'
+  assert.deepEqual(readCodexSignIn([address, 'TEST-1234'], 'device_code'), {
+    address, autoAddress: address, deviceCode: 'TEST-1234',
+  })
+  assert.equal(readCodexSignIn([address, 'Unexpected text'], 'device_code').deviceCode, null)
+  assert.equal(readCodexSignIn([codex[2], 'TEST-1234'], 'device_code').address, null)
+})
+
+test('ChatGPT plan handoff only opens its dedicated authorize page on request', () => {
+  const address = codex[2].replace('/oauth/authorize', '/api/accounts/authorize')
+  assert.deepEqual(readCodexSignIn([address, 'TEST-1234'], 'chatgpt_plan'), {
+    address, autoAddress: null, deviceCode: null,
+  })
+  assert.equal(readCodexSignIn([address], 'browser_oauth').address, null)
+  for (const rejected of [
+    codex[2], address.replace('127.0.0.1', 'localhost'), address.replace('127.0.0.1', '127.0.0.2'),
+    address.replace('https://', 'http://'), address.replace('auth.openai.com', 'auth.openai.com.example.com'),
+    address + '&id_token_hint=SECRET', address + '&REFRESH_TOKEN=SECRET', address + '#code=SECRET',
+    address + '&redirect_uri=https://example.com',
+  ]) {
+    assert.equal(readCodexSignIn([rejected], 'chatgpt_plan').address, null)
+  }
 })

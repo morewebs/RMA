@@ -14,6 +14,7 @@
 //! answered in its own shape - `accept | acceptForSession | decline | cancel`
 //! for commands and file changes. Checked against the schema of codex 0.162.
 
+mod chatgpt_plan;
 pub mod driver;
 mod managed_account;
 pub mod resolve;

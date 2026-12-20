@@ -582,6 +582,15 @@ impl Supervisor {
         me: openremote_core::DeviceId,
     ) -> Result<Session, SupervisorError> {
         let mut session = self.session(id)?;
+        if session
+            .app_account_id
+            .as_deref()
+            .is_some_and(|id| self.is_plan_account(id))
+        {
+            return Err(SupervisorError::Conflict(
+                "ChatGPT plan chats stay on this computer.".into(),
+            ));
+        }
         match session.executor {
             Some(runner) if runner == me => return Ok(session),
             Some(_) => {
@@ -1149,6 +1158,8 @@ impl Supervisor {
     pub async fn start_sign_in(
         self: &Arc<Self>,
         harness_id: &str,
+        method: Option<crate::signin::CodexSignInMethod>,
+        request_id: &str,
     ) -> Result<crate::signin::SignInView, SupervisorError> {
         if !crate::signin::login_supported(harness_id) {
             return Err(SupervisorError::Harness(format!(
@@ -1196,12 +1207,14 @@ impl Supervisor {
         // A settled relay makes room for the fresh one: the old run's view
         // stays answerable (the console may still be showing its last
         // beat), but the new run replaces it in the map.
-        if let Some(existing) = self.signins.lock().expect("signin lock").get(harness_id) {
-            if existing.view().running {
-                return Err(SupervisorError::Conflict(format!(
-                    "a sign-in for '{harness_id}' is already in progress"
-                )));
-            }
+        if method.is_none()
+            && self
+                .sign_in_view(harness_id)
+                .is_some_and(|view| view.running)
+        {
+            return Err(SupervisorError::Conflict(format!(
+                "a sign-in for '{harness_id}' is already in progress"
+            )));
         }
 
         if matches!(kind, SignInKind::Pi) {
@@ -1218,19 +1231,48 @@ impl Supervisor {
             return Ok(run.view());
         }
 
-        let (run, mut child) = match kind {
-            SignInKind::Freehand(target) => {
-                crate::signin::spawn_freehand_login(&target).map_err(SupervisorError::Harness)?
+        let (run, mut child) = if let (Some(method), SignInKind::Cli(resolution)) = (method, &kind)
+        {
+            // The CLI's loopback server is shared by the machine and named
+            // accounts. Device login may also try to bind it on fallback.
+            let _mutation = lock_recovering(&self.account_mutations);
+            let mut signins = lock_recovering(&self.signins);
+            if let Some(view) = signins.get(harness_id).map(|run| run.view()) {
+                if view.run_id.as_deref() == Some(request_id) {
+                    return Ok(view);
+                }
+                if view.running {
+                    return Err(SupervisorError::Conflict(format!(
+                        "a sign-in for '{harness_id}' is already in progress"
+                    )));
+                }
             }
-            SignInKind::Cli(resolution) => crate::signin::spawn_login(harness_id, &resolution)
-                .await
-                .map_err(SupervisorError::Harness)?,
-            SignInKind::Pi => unreachable!(),
+            if self.managed_sign_in_conflicts_with(method) {
+                return Err(SupervisorError::Conflict(
+                    "finish the other Codex sign-in on this machine before using browser sign-in"
+                        .into(),
+                ));
+            }
+            let (run, child) =
+                crate::signin::spawn_codex_login(resolution, None, method, Some(request_id))
+                    .map_err(SupervisorError::Harness)?;
+            signins.insert(harness_id.into(), Arc::clone(&run));
+            (run, child)
+        } else {
+            let (run, child) = match kind {
+                SignInKind::Freehand(target) => crate::signin::spawn_freehand_login(&target)
+                    .map_err(SupervisorError::Harness)?,
+                SignInKind::Cli(resolution) => crate::signin::spawn_login(harness_id, &resolution)
+                    .await
+                    .map_err(SupervisorError::Harness)?,
+                SignInKind::Pi => unreachable!(),
+            };
+            self.signins
+                .lock()
+                .expect("signin lock")
+                .insert(harness_id.to_string(), std::sync::Arc::clone(&run));
+            (run, child)
         };
-        self.signins
-            .lock()
-            .expect("signin lock")
-            .insert(harness_id.to_string(), std::sync::Arc::clone(&run));
 
         // The reaper: the CLI's exit settles the relay, then the registry
         // re-probes so the sign-in fact is the harness's own status words.
@@ -1242,8 +1284,27 @@ impl Supervisor {
             // stop that lands before the reaper reaches its wait still
             // takes effect.
             let stop = reaper_run.stopped();
+            let timeout = if method.is_some() {
+                crate::signin::codex_timeout()
+            } else {
+                crate::signin::timeout()
+            };
             tokio::select! {
+                _ = reaper_run.device_fallback(), if method == Some(crate::signin::CodexSignInMethod::DeviceCode) => {
+                    let _ = child.kill().await;
+                    reaper_run.finish_managed(Err(crate::signin::CodexSignInMethod::DeviceCode.failure()));
+                }
                 status = child.wait() => {
+                    if let Some(method) = method {
+                        let result = if status.is_ok_and(|status| status.success()) {
+                            supervisor.swap_in_fresh_registry().await;
+                            Ok(())
+                        } else {
+                            Err(method.failure())
+                        };
+                        reaper_run.finish_managed(result);
+                        return;
+                    }
                     let settled = match status {
                         Ok(status) => crate::signin::settle(&reaper_run, &status),
                         Err(err) => crate::signin::fail(&reaper_run, &err.to_string()),
@@ -1254,11 +1315,19 @@ impl Supervisor {
                 }
                 _ = stop => {
                     let _ = child.kill().await;
-                    crate::signin::fail(&reaper_run, "stopped");
+                    if method.is_some() {
+                        reaper_run.finish_managed(Err("Sign-in cancelled.".into()));
+                    } else {
+                        crate::signin::fail(&reaper_run, "stopped");
+                    }
                 }
-                _ = tokio::time::sleep(crate::signin::timeout()) => {
+                _ = tokio::time::sleep(timeout) => {
                     let _ = child.kill().await;
-                    crate::signin::fail(&reaper_run, "login timed out after ten minutes");
+                    if method.is_some() {
+                        reaper_run.finish_managed(Err("Codex sign-in timed out. Try again.".into()));
+                    } else {
+                        crate::signin::fail(&reaper_run, "login timed out after ten minutes");
+                    }
                 }
             }
         });
@@ -1293,9 +1362,14 @@ impl Supervisor {
     /// Stop a running sign-in relay - a human who abandoned the browser
     /// flow should not wait out the timeout to try again. Stopping a
     /// relay that already settled is a no-op, not an error.
-    pub fn stop_sign_in(&self, harness_id: &str) {
+    pub fn stop_sign_in(&self, harness_id: &str, allow_browser: bool, expected_run: Option<&str>) {
         if let Some(run) = self.signins.lock().expect("signin lock").get(harness_id) {
-            run.stop();
+            let view = run.view();
+            if view.visible_to(allow_browser)
+                && expected_run.is_none_or(|id| view.run_id.as_deref() == Some(id))
+            {
+                run.stop();
+            }
         }
     }
 
@@ -2317,7 +2391,7 @@ impl Supervisor {
         // A custom model id is free text in the harness's own spelling -
         // the only bar is shape, never the catalog. An empty pick means
         // unpicked, never a model named "".
-        let model = match model.map(|m| m.trim().to_string()) {
+        let mut model = match model.map(|m| m.trim().to_string()) {
             Some(m) if m.is_empty() => None,
             Some(m) => {
                 openremote_core::model::validate_model_id(&m).map_err(SupervisorError::Conflict)?;
@@ -2327,6 +2401,36 @@ impl Supervisor {
         };
         let codex_home =
             self.account_home(harness, app_account_id.as_deref(), endpoint_id.as_deref())?;
+        if executor.is_some()
+            && app_account_id
+                .as_deref()
+                .is_some_and(|id| self.is_plan_account(id))
+        {
+            return Err(SupervisorError::Conflict(
+                "ChatGPT plan chats run locally. Turn off Cloud for this chat.".into(),
+            ));
+        }
+        let plan = self.plan_lease(app_account_id.as_deref()).await?;
+        if let Some(plan) = &plan {
+            let available = Self::plan_catalog(plan).await?;
+            if model.is_none() {
+                model = available.first().map(|entry| entry.model.clone());
+            }
+            if !available
+                .iter()
+                .any(|entry| model.as_ref() == Some(&entry.model))
+            {
+                return Err(SupervisorError::Conflict(
+                    "Choose a model available to this ChatGPT plan.".into(),
+                ));
+            }
+        }
+        let permission_mode = if plan.is_some() {
+            Some("plan".into())
+        } else {
+            permission_mode
+        };
+        let fast = fast && plan.is_none();
         let Some(backend) = self.backend(harness) else {
             return Err(SupervisorError::Harness(format!(
                 "harness '{harness}' is not available"
@@ -2416,11 +2520,14 @@ impl Supervisor {
             allowed_tools: self.allowed_tools(&current.harness),
             state_dir: Some(self.harness_state_dir(&current.harness)),
             codex_home,
+            codex_plan_token: plan.as_ref().map(|lease| lease.token.clone()),
             extra_env: self.session_env_for(&id, depth),
         };
         match backend.spawn(opts).await {
             Ok((driver, rx)) => {
                 let entry = SessionEntry::new(driver, current.permission_mode);
+                lock_recovering(&entry.process).plan_generation =
+                    plan.as_ref().map(|lease| lease.generation);
                 let generation = lock_recovering(&entry.process).generation;
                 let mut sessions = self.sessions.lock().await;
                 sessions.insert(id, entry);
@@ -3123,6 +3230,33 @@ impl Supervisor {
         session: &Session,
         settings: &openremote_harness::SessionSettings,
     ) -> Result<(), SupervisorError> {
+        if let Some(account) = session.app_account_id.as_deref()
+            && self.is_plan_account(account)
+        {
+            if settings.fast == Some(true)
+                || settings
+                    .permission_mode
+                    .as_deref()
+                    .is_some_and(|mode| mode != "plan")
+            {
+                return Err(SupervisorError::Conflict(
+                    "Fast mode and coding tools are unavailable in the ChatGPT plan preview."
+                        .into(),
+                ));
+            }
+            if let Some(model) = settings.model.as_deref()
+                && !self
+                    .plan_models(account)
+                    .await?
+                    .iter()
+                    .any(|entry| entry.model == model)
+            {
+                return Err(SupervisorError::Conflict(
+                    "Choose a model available to this ChatGPT plan.".into(),
+                ));
+            }
+            return Ok(());
+        }
         if let Some(word) = settings.permission_mode.as_deref() {
             let row = self
                 .registry
@@ -3663,7 +3797,8 @@ impl Supervisor {
             })?),
         };
         let notes = self.rerun_plugin_commands(&session.harness).await;
-        let (backend, opts) = self.relaunch_options(&session, harness_ref)?;
+        let plan = self.plan_lease(session.app_account_id.as_deref()).await?;
+        let (backend, opts) = self.relaunch_options(&session, harness_ref, plan.as_ref())?;
         let (driver, rx) = match backend.spawn(opts).await {
             Ok(pair) => pair,
             Err(e) => {
@@ -3675,6 +3810,8 @@ impl Supervisor {
             }
         };
         let entry = SessionEntry::new(driver, session.permission_mode);
+        lock_recovering(&entry.process).plan_generation =
+            plan.as_ref().map(|lease| lease.generation);
         let generation = lock_recovering(&entry.process).generation;
         self.sessions.lock().await.insert(*id, entry);
         let mut events = vec![EventPayload::SessionStatusChanged {
@@ -3695,6 +3832,7 @@ impl Supervisor {
         &self,
         session: &Session,
         resume: Option<String>,
+        plan: Option<&crate::app_accounts::PlanLease>,
     ) -> Result<(Backend, openremote_harness::SpawnOptions), SupervisorError> {
         let backend = self.backend(&session.harness).ok_or_else(|| {
             SupervisorError::Harness(format!("harness '{}' is not available", session.harness))
@@ -3730,6 +3868,7 @@ impl Supervisor {
                 allowed_tools: self.allowed_tools(&session.harness),
                 state_dir: Some(self.harness_state_dir(&session.harness)),
                 codex_home,
+                codex_plan_token: plan.map(|lease| lease.token.clone()),
                 extra_env: self.session_env_for(&session.id, depth),
             },
         ))
@@ -3751,7 +3890,23 @@ impl Supervisor {
                 "the chat is no longer running".into(),
             ));
         }
-        if lock_recovering(&entry.process).permission == session.permission_mode {
+        let busy = matches!(
+            session.status,
+            SessionStatus::Working | SessionStatus::Waiting
+        );
+        // Never interrupt an in-flight turn to rotate credentials. Before
+        // the next turn, refresh once per account and resume at the saved
+        // thread if the running app-server holds an older access token.
+        let plan = if busy {
+            None
+        } else {
+            self.plan_lease(session.app_account_id.as_deref()).await?
+        };
+        let new_plan_generation = plan.as_ref().map(|lease| lease.generation);
+        let needs_rotation = new_plan_generation.is_some()
+            && lock_recovering(&entry.process).plan_generation != new_plan_generation;
+        if lock_recovering(&entry.process).permission == session.permission_mode && !needs_rotation
+        {
             return Ok(());
         }
         let mut driver = entry.driver.lock().await;
@@ -3779,7 +3934,7 @@ impl Supervisor {
             return Ok(());
         }
         let (backend, opts) =
-            self.relaunch_options(&session, session.harness_session_ref.clone())?;
+            self.relaunch_options(&session, session.harness_session_ref.clone(), plan.as_ref())?;
         let supervisor = self.this.upgrade().expect("live supervisor");
         driver.shutdown().await?;
         let (replacement, rx) = match backend.spawn(opts).await {
@@ -3803,6 +3958,7 @@ impl Supervisor {
             generation,
             permission: session.permission_mode,
             pending_steers: None,
+            plan_generation: new_plan_generation,
         };
         forget_live_settings(id);
         lock_recovering(&self.stderr_ring).remove(id);

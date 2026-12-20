@@ -1327,6 +1327,7 @@ mod tests {
             allowed_tools: Vec::new(),
             state_dir: None,
             codex_home: None,
+            codex_plan_token: None,
             extra_env: Vec::new(),
         };
         let argv = build_argv(&opts).expect("argv builds");

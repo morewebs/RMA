@@ -35,6 +35,7 @@ import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { pickable } from './harness-manager.js'
 import { appSwitchAvailability } from './app-selection.js'
 import { useAppAccounts } from './use-app-accounts.js'
+import { CHATGPT_PLAN } from './app-accounts.js'
 import { isCommandRun, shellInner } from './command-card.js'
 import { renderMarkdown } from './markdown.js'
 import { bodyPreview, MAX_RENDER_LINES, shouldRenderLive } from './render-budget.js'
@@ -936,6 +937,8 @@ export default function ChatView({
     !paired && reachable && chat.appAccountId ? chat.harness : null,
   )
   const boundAccount = accountState.accounts.find((account) => account.id === chat.appAccountId)
+  const planAccount = boundAccount?.auth_kind === CHATGPT_PLAN
+  const waitingForBoundAccount = Boolean(chat.appAccountId && !boundAccount)
   const [remoteCatalog, setRemoteCatalog] = useState(null)
   const [appError, setAppError] = useState(null)
   const [appAttempt, setAppAttempt] = useState(0)
@@ -999,7 +1002,7 @@ export default function ChatView({
   // Only the executor's App row can decide what its driver carries.
   const attachmentHarness = elsewhere ? appCaps?.harnesses?.find((h) => h.id === chat.harness) : localHarness
   const harness = attachmentHarness ?? localHarness
-  const permissionWords = attachmentHarness?.permission_modes ?? []
+  const permissionWords = planAccount || waitingForBoundAccount ? [] : attachmentHarness?.permission_modes ?? []
   const permissionTitle = permissionWords.some((word) => word?.native) ? 'Mode' : 'Permission'
   const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, attachmentHarness?.default_permission)
@@ -1021,7 +1024,9 @@ export default function ChatView({
     ?? (harness?.settings_live
       ? { model: true, effort: chat.harness === 'kilo' && harness.honors?.effort === true, fast: false }
       : { model: false, effort: false, fast: false })
-  const canChange = chat.running
+  const canChange = planAccount
+    ? { model: true, effort: false, fast: false }
+    : chat.running
     ? live
     : { model: true, effort: true, fast: Boolean(harness?.fast_supported) }
   // The catalog row for the chat's model, matched by pick word or by the
@@ -1231,6 +1236,10 @@ export default function ChatView({
     setModels([])
     setEndpoints([])
     setEndpointModels([])
+    if (waitingForBoundAccount) {
+      setModelsPending(accountState.loading)
+      return
+    }
     if (!canChange.model && !canChange.effort) {
       setModelsPending(false)
       return
@@ -1240,7 +1249,9 @@ export default function ChatView({
     // then the picker is empty rather than waiting on a read that is not
     // coming.
     const stopModels = readCatalog(
-      () => modelsFor(chat.harness, elsewhere ? chat.executor : null),
+      () => planAccount
+        ? apiFor(null).appAccountModels(chat.harness, chat.appAccountId)
+        : modelsFor(chat.harness, elsewhere ? chat.executor : null),
       {
         onList: (list) => {
           if (cancelled) return
@@ -1290,7 +1301,8 @@ export default function ChatView({
     // empty list for the view's lifetime. An empty answer is not cached
     // (modelsFor), so a retry is cheap.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat.harness, connection.state, customEndpoints, elsewhere ? chat.executor : null])
+  }, [chat.harness, chat.appAccountId, planAccount, waitingForBoundAccount, accountState.loading,
+    connection.state, customEndpoints, elsewhere ? chat.executor : null])
 
   const hidePicker = () => dismiss(picker?.kind)
   const leaveEffort = () => dismiss('effort')
@@ -1904,7 +1916,7 @@ export default function ChatView({
           access={access}
           web={web}
           paired={paired}
-          cloudReady={cloudReady}
+          cloudReady={cloudReady && !planAccount && !waitingForBoundAccount}
           error={headerError}
           onClearError={() => setHeaderError(null)}
           onRename={onRename}

@@ -29,6 +29,67 @@
   box-shadow: 0 24px 70px rgb(0 0 0 / 54%);
 }
 
+.si-modal--codex {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 364px;
+}
+
+.si-modal--three-methods {
+  height: 424px;
+}
+
+.si-content {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  /* Keep keyboard rings inside the scrollable handoff slot. */
+  padding: 5px;
+  margin: -5px;
+}
+
+.si-content--legacy {
+  display: contents;
+}
+
+.si-method {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 11px 12px;
+  border: 1px solid var(--si-edge);
+  border-radius: 9px;
+  background: var(--si-raised);
+  color: var(--si-action);
+  text-align: left;
+  cursor: pointer;
+}
+
+.si-method:hover {
+  border-color: var(--si-action);
+}
+
+.si-method strong, .si-method small {
+  display: block;
+  line-height: 1.45;
+}
+
+.si-method strong {
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.si-method small {
+  margin-top: 2px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
 .si-head {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -145,6 +206,10 @@
   gap: 8px;
 }
 
+.si-actions--single {
+  grid-template-columns: 1fr;
+}
+
 .si-button {
   display: inline-flex;
   align-items: center;
@@ -251,6 +316,11 @@
   display: flex;
   gap: 8px;
   margin-inline-start: auto;
+}
+
+.si-modal--codex .si-footer {
+  /* Keep the handoff area stable when Cancel becomes available on receipt. */
+  min-height: 49px;
 }
 
 .si-text-button {

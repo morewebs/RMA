@@ -410,6 +410,14 @@
   color: var(--text-2);
 }
 
+.nc-auth--plan .nc-auth-note {
+  white-space: normal;
+}
+
+.nc-auth--plan > svg {
+  flex: none;
+}
+
 .nc-auth-btn--quiet {
   color: var(--text-2);
   font-weight: 500;

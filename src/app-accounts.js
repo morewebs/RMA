@@ -1,4 +1,24 @@
 const EXISTING = 'existing'
+export const CHATGPT_PLAN = 'chatgpt_plan'
+export const CHATGPT_USAGE_URL = 'https://chatgpt.com/settings/usage'
+
+export function codexSignInChoices(methods, { browserHere, named, newAccount, authKind, allowNamedAccounts }) {
+  const advertised = Array.isArray(methods) ? methods : []
+  const plan = browserHere && advertised.includes(CHATGPT_PLAN)
+  if (authKind === CHATGPT_PLAN) return plan && named ? [CHATGPT_PLAN] : []
+  return [
+    ...(browserHere && advertised.includes('browser_oauth') ? ['browser_oauth'] : []),
+    ...(advertised.includes('device_code') ? ['device_code'] : []),
+    ...(plan && (named ? newAccount : allowNamedAccounts) ? [CHATGPT_PLAN] : []),
+  ]
+}
+
+export async function createNamedAppAccount(api, appId, label) {
+  const answer = await api.createAppAccount(appId, label)
+  const created = answer?.result ?? answer
+  if (!created?.id) throw new Error('This machine did not return the new account.')
+  return created
+}
 
 export function accountScope(deviceId, appId) {
   return JSON.stringify([deviceId ?? null, appId])
@@ -38,7 +58,7 @@ export function accountChoice(accounts, preferred, existingReady) {
 
 // One modal owns one run. Cancelling during the start waits for that run's
 // ID, so it cannot stop a login opened by another controller.
-export function relayAppAccountSignIn(api, appId, accountId, onBeat = () => {}) {
+export function relayAppAccountSignIn(api, appId, accountId, onBeat = () => {}, { method } = {}) {
   const controller = new AbortController()
   const { signal } = controller
   let runId = null
@@ -56,7 +76,7 @@ export function relayAppAccountSignIn(api, appId, accountId, onBeat = () => {}) 
     // An effect that React immediately cleans up must not send an extra login.
     await Promise.resolve()
     if (signal.aborted) return
-    const start = await api.startAppAccountSignIn(appId, accountId)
+    const start = await api.startAppAccountSignIn(appId, accountId, { method })
     let view = start?.result ?? start
     runId = view?.run_id
     if (!runId) throw new Error('The machine did not start an account sign-in.')

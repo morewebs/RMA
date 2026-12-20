@@ -13,6 +13,9 @@ use openremote_core::fsx::{create_private_dir, write_private};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+mod plan;
+pub(crate) use plan::PlanLease;
+
 const MAX_AUTH_BYTES: u64 = 128 * 1024;
 const AUTH_FILE: &str = "auth.json";
 const STALE_SIGN_IN_AGE: Duration = Duration::from_secs(60 * 60);
@@ -22,6 +25,10 @@ pub struct AppAccountView {
     pub id: String,
     pub label: String,
     pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<&'static str>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -84,6 +91,9 @@ impl AppAccounts {
         let id = account_id(id)?;
         let mut registry = self.load()?;
         let row = registry.get_mut(&id).ok_or("App account does not exist.")?;
+        if disconnect && self.plan_exists(id) {
+            return Err("Disconnect this account on the machine hosting Codex.".into());
+        }
         if let Some(label) = label {
             row.label = valid_label(label)?;
         }
@@ -127,6 +137,9 @@ impl AppAccounts {
         let run = Uuid::parse_str(run_id).map_err(|_| "Invalid sign-in ID.")?;
         if !self.load()?.contains_key(&id) {
             return Err("App account does not exist.".to_string());
+        }
+        if self.plan_exists(id) {
+            return Err("Reconnect this account with Continue with ChatGPT.".into());
         }
         let parent = self.staging().join(id.to_string());
         let stage = parent.join(run.to_string());
@@ -255,6 +268,7 @@ impl AppAccounts {
     }
 
     fn view(&self, id: Uuid, row: &AccountRecord) -> AppAccountView {
+        let plan = self.plan_exists(id);
         AppAccountView {
             id: id.to_string(),
             label: row.label.clone(),
@@ -263,10 +277,15 @@ impl AppAccounts {
             } else {
                 "disconnected"
             },
+            auth_kind: plan.then_some("chatgpt_plan"),
+            warning: None,
         }
     }
 
     fn is_ready(&self, id: Uuid, row: &AccountRecord) -> bool {
+        if self.plan_exists(id) {
+            return self.read_plan(id).is_ok_and(|profile| profile.connected());
+        }
         row.connected
             && row.provider_identity.as_ref().is_some_and(|identity| {
                 read_auth(&self.home(id))
