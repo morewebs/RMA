@@ -462,7 +462,22 @@ try {
     })
     try {
       await navigate('/web.html', '#fixture-pane-crash')
-      await wait(`${visible('.web-titlebar')} && ${visible('main .vb')}`)
+      // This is the first signed-in web visit. Allow Vite to compile the
+      // lazy workspace separately from the check for pane recovery.
+      try {
+        await until(() => evalPage(visible('.web-titlebar')), 'the web workspace did not mount', 30000)
+        await wait(visible('main .vb'), 'the broken pane did not render its fallback')
+      } catch (error) {
+        const state = await evalPage(`({
+          ready: document.readyState,
+          root: document.getElementById('root')?.childElementCount,
+          titlebar: ${visible('.web-titlebar')},
+          recovery: ${recovery},
+          alert: document.querySelector('[role=alert]')?.textContent.slice(0, 180)
+        })`)
+        throw new Error(`${error.message}: ${JSON.stringify(state)}`)
+      }
+      assert.ok(await evalPage(visible('.web-titlebar')))
       assert.equal(await evalPage(recovery), false)
       await evalPage('void document.querySelector(\'.web-tb-toggle[aria-label="Expand the sidebar"]\').click()')
       await wait(visible('.sidebar'))
