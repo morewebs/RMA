@@ -145,6 +145,11 @@ open_callback() {
   # An ambiguous failure might already have delivered a touch. Do not
   # tap again unless the selector missed or input was explicitly refused.
   grep -Eq '"code":"(elementNotFound|rejectedBeforeInput)"' "$out/$1-open-prompt.txt" || return 0
+  # On the second open iOS usually delivers the URL without asking again.
+  # Do not try to locate a button on the already running app.
+  if log_since "$2" | grep -F 'the sign-in came back to the app' > /dev/null; then
+    return 0
+  fi
   local image="$out/$1-open-prompt.png" point display coords
   screenshot "$image"
   if point="$(swift "$ROOT/scripts/apple/ios-open-prompt.swift" "$image")"; then
@@ -188,7 +193,7 @@ sleep 20
 screenshot "$out/iphone.png"
 
 say "the sign-in comes back to the running app"
-open_callback warm
+open_callback warm "$started"
 warm=0
 for _ in $(seq 1 30); do
   if log_since "$started" | grep -F 'the sign-in came back to the app' > /dev/null; then
@@ -208,7 +213,7 @@ say "the sign-in starts the app when it is not running"
 xcrun simctl terminate "$udid" "$IDENTIFIER" 2> /dev/null || true
 sleep 3
 cold_started="$(date '+%Y-%m-%d %H:%M:%S')"
-open_callback cold
+open_callback cold "$cold_started"
 cold=0
 for _ in $(seq 1 45); do
   if log_since "$cold_started" | grep -F 'the sign-in came back to the app' > /dev/null; then

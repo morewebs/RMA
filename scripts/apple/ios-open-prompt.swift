@@ -5,12 +5,21 @@ import Foundation
 import Vision
 
 guard CommandLine.arguments.count == 2 else { exit(2) }
-let request = VNRecognizeTextRequest()
-request.recognitionLevel = .accurate
-request.recognitionLanguages = ["en-US"]
 let screenshot = URL(fileURLWithPath: CommandLine.arguments[1])
-try VNImageRequestHandler(url: screenshot).perform([request])
-let labels = (request.results ?? []).compactMap { result -> (String, CGRect)? in
+func recognize(_ level: VNRequestTextRecognitionLevel) throws -> [VNRecognizedTextObservation] {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = level
+    request.recognitionLanguages = ["en-US"]
+    try VNImageRequestHandler(url: screenshot).perform([request])
+    return request.results ?? []
+}
+// The accurate model may fail to initialize on a busy simulator host.
+// A missing prompt is normal when iOS already delivered the callback.
+guard let observations = (try? recognize(.accurate)) ?? (try? recognize(.fast)) else {
+    FileHandle.standardError.write(Data("Vision could not read the simulator screenshot\n".utf8))
+    exit(2)
+}
+let labels = observations.compactMap { result -> (String, CGRect)? in
     guard let text = result.topCandidates(1).first?.string else { return nil }
     return (text, result.boundingBox)
 }
