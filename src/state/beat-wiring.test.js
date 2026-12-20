@@ -30,3 +30,24 @@ test('a beat carries capabilities, so a harness installed later appears', () => 
   const beat = source.slice(source.indexOf('createBeatLoop({'))
   assert.match(beat, /api\.capabilities\(\)/)
 })
+
+test('the workspace stream is wired through beat.js, where its reopen is tested', () => {
+  // A stream that reopens after a daemon restart must catch up at once; the
+  // rule is attachWorkspaceStream's, so the provider must not wire its own.
+  assert.match(source, /attachWorkspaceStream\(beat, api\)/)
+  assert.doesNotMatch(source, /api\.workspaceStream\(\{/)
+})
+
+test('a beat that read the same chats keeps the list it had', () => {
+  // A new array every beat re-rendered the whole app and rebuilt every chat
+  // record, twice per beat, for a list that had not changed.
+  const beat = source.slice(source.indexOf('createBeatLoop({'))
+  assert.match(beat, /setSessions\(\(current\) => \(samePayload\(current, list\) \? current : list \?\? \[\]\)\)/)
+})
+
+test('the beat knows when the boot last read the lists', () => {
+  // The first stream open catches up; straight after the boot's own reads
+  // that is the same lists again, so the loop is told when they answered.
+  assert.match(source, /bootAnsweredAt\.current = Date\.now\(\)\s*\/\/ The beat can take over/)
+  assert.match(source.slice(source.indexOf('createBeatLoop({')), /answeredAt: bootAnsweredAt\.current/)
+})

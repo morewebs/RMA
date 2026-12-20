@@ -2021,6 +2021,7 @@ function Shell() {
           {racing && (
             <RaceModal
               free={freePanes(layout)}
+              focusChat={focusedChatId}
               onClose={() => setRacing(false)}
               onStarted={startRace}
             />

@@ -4,10 +4,12 @@ import { createServer } from 'node:net'
 import {
   DaemonApi,
   KEEP_ALIVE_MS,
+  STILL_WORKING,
   STREAM_IDLE_MS,
   linkAbort,
   nextRetryDelay,
   normaliseUrl,
+  outcomeUnknown,
   parseCursor,
   parseSseFrame,
   sameDaemon,
@@ -878,4 +880,233 @@ test('a stop and a team stop wait longer than the daemon takes to stop a chat an
   assert.ok(calls[1][2].request_id, 'receipted')
   assert.ok(calls[1][3]?.timeoutMs >= 31000, 'a team stop outlasts it too')
   assert.equal(calls[2][2].include_self, false, 'the chat stays up unless asked')
+})
+
+// ---- a mutation whose answer never came back (the receipt contract) ----
+
+// A fetch that times out on the mutation and answers the receipt route from
+// `receipt`, recording every request so a test can read the ids it carried.
+const timingOut = (mutation, receipt) => {
+  const seen = []
+  const fetchImpl = async (url, init) => {
+    const path = new URL(url).pathname
+    seen.push({ path, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(init.body) : null })
+    if (path === mutation) {
+      const error = new Error('The operation timed out')
+      error.name = 'TimeoutError'
+      throw error
+    }
+    if (path.startsWith('/receipts/')) return receipt(decodeURIComponent(path.slice('/receipts/'.length)))
+    return new Response('null', { status: 404 })
+  }
+  return { seen, fetchImpl }
+}
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status })
+
+test('a chat create that timed out asks its receipt, and a create that was done is the chat', async () => {
+  const chat = { id: 's9', harness: 'claude' }
+  const { seen, fetchImpl } = timingOut('/sessions', (id) =>
+    json({ request_id: id, session_id: 's9', status: 'completed', result: chat }),
+  )
+  const api = new DaemonApi('http://daemon', 'token', '', fetchImpl)
+  api.sleep = async () => {}
+  assert.deepEqual(await api.createSession({ harness: 'claude' }), chat)
+  const posted = seen.find((r) => r.method === 'POST').body.request_id
+  assert.equal(seen.at(-1).path, `/receipts/${posted}`, 'the receipt asked for is the create\'s own')
+})
+
+test('a create the daemon has no record of fails with its request id kept for the retry', async () => {
+  const { seen, fetchImpl } = timingOut('/sessions', (id) => json({ request_id: id, status: 'unknown' }))
+  const api = new DaemonApi('http://daemon', 'token', '', fetchImpl)
+  api.sleep = async () => {}
+  let kept = null
+  await assert.rejects(api.createSession({ harness: 'claude' }), (err) => {
+    assert.equal(err.code, 'timeout', 'it still reads as the timeout it was')
+    kept = err.requestId
+    return true
+  })
+  const posted = seen.find((r) => r.method === 'POST').body.request_id
+  assert.equal(kept, posted)
+  assert.ok(seen.filter((r) => r.path.startsWith('/receipts/')).length > 1, 'asked more than once: the answer and the timeout can cross')
+  seen.length = 0
+  await assert.rejects(api.createSession({ harness: 'claude', requestId: kept }))
+  assert.equal(seen.find((r) => r.method === 'POST').body.request_id, kept, 'the retry sends the same id')
+})
+
+test('a retried create answered from its receipt is the chat, not the envelope', async () => {
+  const chat = { id: 's9', harness: 'claude' }
+  const api = new DaemonApi('http://daemon', 'token', '', async (url, init) =>
+    json({ request_id: JSON.parse(init.body).request_id, session_id: 's9', status: 'completed', result: chat }),
+  )
+  assert.deepEqual(await api.createSession({ harness: 'claude', requestId: 'r1' }), chat)
+})
+
+test('a create the daemon refused is that refusal, and a refusal is never asked about', async () => {
+  const { seen, fetchImpl } = timingOut('/never', () => json({ status: 'unknown' }))
+  const refusing = async (url, init) => {
+    await fetchImpl(url, init)
+    return json({ error: 'claude is not signed in' }, 409)
+  }
+  const api = new DaemonApi('http://daemon', 'token', '', refusing)
+  api.sleep = async () => {}
+  await assert.rejects(api.createSession({ harness: 'claude' }), (err) => {
+    assert.equal(err.status, 409)
+    assert.equal(err.requestId, undefined, 'a definite answer needs a new id next time')
+    return true
+  })
+  assert.equal(seen.some((r) => r.path.startsWith('/receipts/')), false)
+})
+
+test('a create whose receipt says it failed is the daemon\'s own refusal', async () => {
+  const { fetchImpl } = timingOut('/sessions', (id) =>
+    json({ request_id: id, status: 'failed', error: 'the App did not start' }, 500),
+  )
+  const api = new DaemonApi('http://daemon', 'token', '', fetchImpl)
+  api.sleep = async () => {}
+  await assert.rejects(api.createSession({ harness: 'claude' }), (err) => {
+    assert.equal(err.message, 'the App did not start')
+    assert.equal(err.status, 500)
+    assert.equal(err.requestId, undefined)
+    return true
+  })
+})
+
+test('a prompt that timed out but was delivered is sent, and one never taken keeps its id', async () => {
+  const delivered = timingOut('/sessions/s1/prompts', (id) =>
+    json({ request_id: id, status: 'completed', result: { delivered: true } }),
+  )
+  const api = new DaemonApi('http://daemon', 'token', '', delivered.fetchImpl)
+  api.sleep = async () => {}
+  const answer = await api.prompt('s1', 'compare')
+  assert.equal(answer.status, 'completed', 'the daemon delivered it: sending again would say it twice')
+
+  const lost = timingOut('/sessions/s1/prompts', (id) => json({ request_id: id, status: 'unknown' }))
+  const again = new DaemonApi('http://daemon', 'token', '', lost.fetchImpl)
+  again.sleep = async () => {}
+  let kept = null
+  await assert.rejects(again.prompt('s1', 'compare'), (err) => {
+    kept = err.requestId
+    return err.code === 'timeout'
+  })
+  assert.equal(kept, lost.seen.find((r) => r.method === 'POST').body.request_id)
+  lost.seen.length = 0
+  await assert.rejects(again.prompt('s1', 'compare', [], [], { requestId: kept }))
+  assert.equal(lost.seen.find((r) => r.method === 'POST').body.request_id, kept)
+})
+
+test('a prompt the daemon took but has not delivered is not called sent', async () => {
+  // The daemon records `accepted` before it hands the prompt to the App, so
+  // a delivery that stalled reads `accepted`, and may still fail.
+  const stalled = timingOut('/sessions/s1/prompts', (id) => json({ request_id: id, status: 'accepted' }, 202))
+  const api = new DaemonApi('http://daemon', 'token', '', stalled.fetchImpl)
+  api.sleep = async () => {}
+  let kept = null
+  await assert.rejects(api.prompt('s1', 'compare'), (err) => {
+    assert.equal(err.code, STILL_WORKING, 'whether it went through is not known yet')
+    kept = err.requestId
+    return true
+  })
+  assert.equal(kept, stalled.seen.find((r) => r.method === 'POST').body.request_id, 'a retry asks after the same prompt')
+  assert.equal(stalled.seen.filter((r) => r.path.startsWith('/receipts/')).length, 3, 'asked on while it is still on its way')
+})
+
+test('a prompt still on its way is asked after until it lands', async () => {
+  let asks = 0
+  const landing = timingOut('/sessions/s1/prompts', (id) => {
+    asks += 1
+    return asks < 2
+      ? json({ request_id: id, status: 'accepted' }, 202)
+      : json({ request_id: id, status: 'completed', result: { delivered: true } })
+  })
+  const api = new DaemonApi('http://daemon', 'token', '', landing.fetchImpl)
+  api.sleep = async () => {}
+  const answer = await api.prompt('s1', 'compare')
+  assert.equal(answer.status, 'completed')
+  assert.equal(asks, 2)
+})
+
+test('a retry answered from a receipt still in progress is not a sent prompt either', async () => {
+  // A repeated request id is answered from its receipt: 202 while the first
+  // run is still going. That is the daemon saying "not yet", not "done".
+  const seen = []
+  const api = new DaemonApi('http://daemon', 'token', '', async (url, init) => {
+    const path = new URL(url).pathname
+    seen.push(path)
+    const id = path.startsWith('/receipts/') ? decodeURIComponent(path.slice('/receipts/'.length)) : JSON.parse(init.body).request_id
+    return json({ request_id: id, status: 'accepted' }, 202)
+  })
+  api.sleep = async () => {}
+  await assert.rejects(api.prompt('s1', 'compare', [], [], { requestId: 'r7' }), (err) => {
+    assert.equal(err.code, STILL_WORKING)
+    assert.equal(err.requestId, 'r7')
+    return true
+  })
+  assert.ok(seen.some((path) => path === '/receipts/r7'), 'it is asked after like a prompt that timed out')
+  const created = { id: 's9', harness: 'claude' }
+  let polled = 0
+  const booted = new DaemonApi('http://daemon', 'token', '', async (url, init) => {
+    const path = new URL(url).pathname
+    if (!path.startsWith('/receipts/')) return json({ request_id: JSON.parse(init.body).request_id, status: 'accepted' }, 202)
+    polled += 1
+    return json({ request_id: 'r8', status: 'completed', result: created })
+  })
+  booted.sleep = async () => {}
+  assert.deepEqual(await booted.createSession({ harness: 'claude', requestId: 'r8' }), created, 'a create still booting is the chat once it is up')
+  assert.equal(polled, 1)
+})
+
+test('a gateway that gave up on the device leaves the outcome unknown, and an offline one does not', () => {
+  // 502 and 504: the device the request was passed to did not answer in
+  // time, so it may have done it. 503: it was offline and did nothing.
+  assert.equal(outcomeUnknown({ status: 502 }), true)
+  assert.equal(outcomeUnknown({ status: 504 }), true)
+  assert.equal(outcomeUnknown({ status: 503 }), false)
+  assert.equal(outcomeUnknown({ status: 409 }), false)
+  assert.equal(outcomeUnknown({ status: 0, code: 'timeout' }), true)
+})
+
+test('a request another device answers for is not asked after here, and keeps its id', async () => {
+  const seen = []
+  const api = new DaemonApi('http://daemon', 'token', '', async (url, init) => {
+    const path = new URL(url).pathname
+    seen.push(path)
+    if (path.startsWith('/receipts/')) return json({ request_id: 'x', status: 'unknown' })
+    return json({ error: 'the device did not answer in time', request: JSON.parse(init.body).request_id }, 502)
+  })
+  api.sleep = async () => {}
+  await assert.rejects(api.prompt('s1', 'compare', [], [], { elsewhere: true }), (err) => {
+    assert.equal(err.status, 502)
+    assert.ok(err.requestId, 'a retry sends the same id, which that device answers from its receipt')
+    return true
+  })
+  await assert.rejects(api.createSession({ harness: 'claude', deviceId: 'd2' }), (err) => Boolean(err.requestId))
+  assert.equal(seen.some((path) => path.startsWith('/receipts/')), false, 'this daemon keeps no receipt for them')
+  seen.length = 0
+  await assert.rejects(api.prompt('s1', 'compare'))
+  assert.ok(seen.some((path) => path.startsWith('/receipts/')), 'a chat this daemon runs is asked after as before')
+})
+
+test('a receipt that cannot be read either is not asked again', async () => {
+  const seen = []
+  const api = new DaemonApi('http://daemon', 'token', '', async (url) => {
+    seen.push(new URL(url).pathname)
+    const error = new Error('The operation timed out')
+    error.name = 'TimeoutError'
+    throw error
+  })
+  api.sleep = async () => {}
+  await assert.rejects(api.createSession({ harness: 'claude' }), (err) => err.code === 'timeout' && Boolean(err.requestId))
+  assert.equal(seen.filter((path) => path.startsWith('/receipts/')).length, 1, 'a daemon that is not answering is asked once')
+})
+
+test('a receipt is asked for on a short budget, so a wedged daemon does not double the wait', async () => {
+  const api = Object.create(DaemonApi.prototype)
+  const calls = []
+  api.call = (...args) => {
+    calls.push(args)
+    return Promise.resolve({ request_id: 'r1', status: 'unknown' })
+  }
+  await api.receipt('r/1')
+  assert.equal(calls[0][1], '/receipts/r%2F1')
+  assert.ok(calls[0][3].timeoutMs <= 3000)
 })

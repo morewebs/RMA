@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { UNREACHABLE, consoleError, errorCopy } from './error-copy.js'
+import { STILL_WORKING, UNREACHABLE, consoleError, errorCopy } from './error-copy.js'
 
 const failed = (status, message) => Object.assign(new Error(message), { status })
 
@@ -34,6 +34,12 @@ test('the console repeats its own sentence instead of quoting it', () => {
     errorCopy(failed(504, 'SSE HTTP 504')),
     'The live stream to the daemon dropped. The console is reconnecting on its own.',
   )
+})
+
+test('a request the daemon took and has not finished is neither done nor refused', () => {
+  const line = errorCopy(Object.assign(new Error('The daemon did not answer in time'), { status: 0, code: STILL_WORKING }))
+  assert.match(line, /has not finished it yet/)
+  assert.doesNotMatch(line, /refused|could not reach/i, 'it is not a refusal, and the daemon was reached')
 })
 
 test('an unknown cause says so, and a stranger\'s words are quoted', () => {

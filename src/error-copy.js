@@ -19,6 +19,11 @@
 
 const TIMEOUT = 'The console got no answer in time.'
 
+/// The `code` of a mutation the daemon took and had not finished when the
+/// console stopped asking: its receipt still said `accepted`. Whether it went
+/// through is not known yet, so it is neither a success nor a refusal.
+export const STILL_WORKING = 'still_working'
+
 export const UNREACHABLE = 'The console could not reach its daemon.'
 
 const NETWORK = /failed to fetch|fetch failed|network ?error|load failed|err_connection/i
@@ -51,6 +56,11 @@ export function errorCopy(err) {
   // timeout that carried no status used to fall through to the neutral line, and one
   // that carries `status: 0` would otherwise be read as a refusal.
   if (err?.code === 'timeout' || said.startsWith(TIMEOUT)) return `${TIMEOUT} Try again.`
+  // The daemon has it and has not said how it ended: not a refusal, and not
+  // known to have worked either, so a send is not repeated on a guess.
+  if (err?.code === STILL_WORKING) {
+    return 'The daemon took this but has not finished it yet, so whether it went through is not known.'
+  }
   // The stream's own close line: a status with no words around it. Only the
   // statuses a reconnect can fix are called a drop that is healing itself; a 404 (a
   // daemon that no longer serves that route) or a 403 would promise a recovery that
