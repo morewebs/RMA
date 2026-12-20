@@ -11,4 +11,6 @@
 //! gate for one on every platform. The module name is the id with `-` as `_`.
 
 #[cfg(desktop)]
+pub mod focus;
+#[cfg(desktop)]
 pub mod global_keys;

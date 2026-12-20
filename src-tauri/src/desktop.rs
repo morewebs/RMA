@@ -318,6 +318,12 @@ pub fn run() {
             crate::features::global_keys::global_keys_save,
             crate::features::global_keys::global_keys_reset,
             crate::features::global_keys::global_keys_suspend,
+            crate::features::focus::focus_state,
+            crate::features::focus::focus_start,
+            crate::features::focus::focus_pause,
+            crate::features::focus::focus_resume,
+            crate::features::focus::focus_stop,
+            crate::features::focus::focus_set,
             // ---- end feature commands ----
         ])
         .setup(|app| {
@@ -331,6 +337,7 @@ pub fn run() {
             // on every launch, so a flag left behind is corrected here.
             window_prefs::load(app.handle());
             window_prefs::apply(app.handle());
+            crate::features::focus::install(app.handle());
             // The console's webview gets no engine context menu: every action
             // on the console is a control the app draws (browser/mod.rs has
             // the longer reason). Tab pages keep theirs on purpose.
