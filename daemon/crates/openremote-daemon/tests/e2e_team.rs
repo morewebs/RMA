@@ -2224,6 +2224,72 @@ async fn a_worktree_start_its_caller_gave_up_on_leaves_no_orphan_worktree() {
     assert_eq!(made, [branch], "{made:?}");
 }
 
+/// The worktree folders in a daemon's data folder.
+fn worktree_folders(daemon: &TestDaemon) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(daemon.data_dir().join("worktrees"))
+        .map(|entries| entries.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default()
+}
+
+/// A worktree start whose checkout fails takes back all it made: the
+/// folder, git's record of it and the branch. Here a post-checkout hook
+/// fails, as Git LFS's does when git-lfs is on the user's PATH but not the
+/// daemon's; git keeps the whole worktree and the branch when it does.
+#[tokio::test]
+async fn a_worktree_start_that_fails_leaves_no_folder_record_or_branch() {
+    let daemon = start_daemon(&[]).await;
+    let repo = repository(&[("README.md", "base\n")]);
+    let hook = repo.path().join(".git").join("hooks").join("post-checkout");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\necho 'git-lfs was not found' >&2\nexit 1\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let lead = chat(&daemon, "claude", &repo).await;
+    // Asked again with the same branch, it fails for the same reason, not
+    // because the first try left the branch behind.
+    for (attempt, branch) in [Some("feat/hooked"), Some("feat/hooked"), None]
+        .into_iter()
+        .enumerate()
+    {
+        let mut args =
+            json!({"action": "spawn", "harness": "codex", "workspace": "worktree", "brief": "x"});
+        if let Some(branch) = branch {
+            args["branch"] = json!(branch);
+        }
+        let (err, text) = tool(&daemon, &lead, "agents_act", args).await;
+        assert!(err, "attempt {attempt}: {text}");
+        assert!(text.contains("git-lfs was not found"), "{text}");
+        assert!(!text.contains("already exists"), "{text}");
+        let listed = git(repo.path(), &["worktree", "list", "--porcelain"]);
+        assert_eq!(listed.matches("worktree ").count(), 1, "{listed}");
+        assert_eq!(git(repo.path(), &["branch", "--list", "feat/*"]), "");
+        assert_eq!(git(repo.path(), &["branch", "--list", "rma/*"]), "");
+        let folders = worktree_folders(&daemon);
+        assert!(folders.is_empty(), "attempt {attempt}: {folders:?}");
+    }
+    // A branch that was there before is the user's: a start that fails on
+    // it leaves it be.
+    git(repo.path(), &["branch", "feat/mine"]);
+    let (err, text) = tool(
+        &daemon,
+        &lead,
+        "agents_act",
+        json!({"action": "spawn", "harness": "codex", "workspace": "worktree", "branch": "feat/mine", "brief": "x"}),
+    )
+    .await;
+    assert!(err, "{text}");
+    assert_eq!(
+        git(repo.path(), &["branch", "--list", "feat/mine"]),
+        "feat/mine"
+    );
+}
+
 /// A start that waited its turn is held to the limits the user set while
 /// it waited, not to the ones it found when it asked.
 #[tokio::test]

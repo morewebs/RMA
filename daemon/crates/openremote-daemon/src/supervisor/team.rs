@@ -548,10 +548,21 @@ struct Recorded {
     data_dir: PathBuf,
 }
 
-/// Remove the worktree a start made for a worker that did not come to be.
+/// Take back the worktree a start made for a worker that did not come to
+/// be, and the branch when the start made it. The worker never had its
+/// brief, so nothing in the folder is work.
 async fn drop_worktree(data_dir: &Path, created: Option<&WorktreeCreated>) {
-    if let Some(wt) = created {
-        let _ = remove_worker_worktree(data_dir, &wt.repo, &wt.path, 1).await;
+    let Some(wt) = created else {
+        return;
+    };
+    let made = wt
+        .made_branch
+        .then(|| (wt.branch.as_str(), wt.base_sha.as_str()));
+    if let Err(why) = take_back_worktree(data_dir, &wt.repo, &wt.path, made).await {
+        eprintln!(
+            "openremote-daemon: a worker's start failed, and its worktree {} could not all be taken back: {why}",
+            wt.path.display()
+        );
     }
 }
 
@@ -1503,9 +1514,7 @@ impl Supervisor {
         ) {
             Ok(new) => new,
             Err(e) => {
-                if let Some(wt) = created_wt.as_ref() {
-                    let _ = remove_worker_worktree(&data_dir, &wt.repo, &wt.path, 1).await;
-                }
+                drop_worktree(&data_dir, created_wt.as_ref()).await;
                 return Err(format!("The worker could not be created: {e}"));
             }
         };
@@ -3636,6 +3645,9 @@ struct WorktreeCreated {
     branch: String,
     base_sha: String,
     repo: PathBuf,
+    /// Whether this start made the branch (it was not there before), so a
+    /// start that fails takes it back.
+    made_branch: bool,
     /// What the lead should know about the worktree, for its spawn answer.
     notes: Vec<String>,
 }
@@ -3927,11 +3939,16 @@ async fn create_worker_worktree(
         Some(b) => validate_git_ref(b)?,
         None => "HEAD".to_string(),
     };
-    let base_sha = run_git_str(lead_ws, &["rev-parse", "--verify", &base_ref])
-        .await
-        .map_err(|e| format!("Could not resolve base ref \"{base_ref}\": {e}"))?
-        .trim()
-        .to_string();
+    // The commit itself, also for a tag: the branch is made at it, and a
+    // failed start takes the branch back only while it is still there.
+    let base_sha = run_git_str(
+        lead_ws,
+        &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
+    )
+    .await
+    .map_err(|e| format!("Could not resolve base ref \"{base_ref}\": {e}"))?
+    .trim()
+    .to_string();
     let short = uuid::Uuid::new_v4().simple().to_string();
     let short_id = &short[..8];
     let branch_name = match branch.map(str::trim).filter(|s| !s.is_empty()) {
@@ -3942,6 +3959,9 @@ async fn create_worker_worktree(
     std::fs::create_dir_all(&wt_root)
         .map_err(|e| format!("Could not create worktrees directory: {e}"))?;
     let wt_path = wt_root.join(format!("w-{short_id}"));
+    // A branch that is there already is someone's: only one this start
+    // makes is ever taken back. Not knowing counts as there.
+    let made_branch = branch_absent(&place.main, &branch_name).await;
     let wt_os = wt_path.as_os_str();
     let args = [
         std::ffi::OsStr::new("worktree"),
@@ -3951,9 +3971,20 @@ async fn create_worker_worktree(
         wt_os,
         std::ffi::OsStr::new(&base_sha),
     ];
-    run_git_args(&place.main, &args)
-        .await
-        .map_err(|e| format!("Could not create git worktree ({branch_name}): {e}"))?;
+    if let Err(e) = run_git_args(&place.main, &args).await {
+        // Git keeps what it made when it fails late (a post-checkout hook
+        // that fails, as Git LFS's does without git-lfs), and a checkout
+        // stopped midway leaves a locked record git never prunes: all of
+        // it goes, so nothing is left that no chat knows of.
+        let made = made_branch.then_some((branch_name.as_str(), base_sha.as_str()));
+        let left = match take_back_worktree(data_dir, &place.main, &wt_path, made).await {
+            Ok(()) => String::new(),
+            Err(why) => format!(" What it made could not all be taken back: {why}"),
+        };
+        return Err(format!(
+            "Could not create git worktree ({branch_name}): {e}{left}"
+        ));
+    }
     let commit = &base_sha[..base_sha.len().min(7)];
     let mut notes = Vec::new();
     // The worker starts where its lead works: the same subfolder of the
@@ -3991,8 +4022,45 @@ async fn create_worker_worktree(
         branch: branch_name,
         base_sha,
         repo: place.main,
+        made_branch,
         notes,
     })
+}
+
+/// Whether `repo` surely has no branch `name`.
+async fn branch_absent(repo: &Path, name: &str) -> bool {
+    run_git_str(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            &format!("refs/heads/{name}"),
+        ],
+    )
+    .await
+    .is_ok_and(|found| found.trim().is_empty())
+}
+
+/// Take back a worktree made for a worker that never worked in it: its
+/// folder and git's record of it, and with `made` (the branch and the
+/// commit it was made at) the branch, while nothing was committed on it.
+/// A folder that cannot be removed keeps its branch, which it has checked
+/// out.
+async fn take_back_worktree(
+    data_dir: &Path,
+    repo: &Path,
+    wt_path: &Path,
+    made: Option<(&str, &str)>,
+) -> Result<(), String> {
+    remove_worker_worktree(data_dir, repo, wt_path, 12).await?;
+    if let Some((branch, base_sha)) = made {
+        // Deleted only while it still points where it was made.
+        let reference = format!("refs/heads/{branch}");
+        run_git_str(repo, &["update-ref", "-d", &reference, base_sha])
+            .await
+            .map_err(|e| format!("branch {branch} was kept ({})", one_line(&e, 200)))?;
+    }
+    Ok(())
 }
 
 /// What removing a worktree found.
@@ -4814,6 +4882,45 @@ Do the thing."
             git_sync(&repo, &["branch", "--list", "rma/*"]),
             "rma/w-1\n  rma/w-2"
         );
+    }
+
+    /// What a start stopped while git checked its worktree out leaves - the
+    /// folder, a record git locked for the checkout (which `git worktree
+    /// prune` never takes) and the new branch - is all taken back. A branch
+    /// someone committed on is kept.
+    #[tokio::test]
+    async fn taking_back_a_worktree_takes_its_locked_record_and_new_branch() {
+        let root = tempfile::tempdir().unwrap();
+        let (repo, top) = a_repository_with_a_worktree(root.path());
+        let base = git_sync(&repo, &["rev-parse", "HEAD"]);
+        git_sync(
+            &repo,
+            &[
+                "worktree",
+                "lock",
+                "--reason",
+                "initializing",
+                &top.to_string_lossy(),
+            ],
+        );
+        take_back_worktree(root.path(), &repo, &top, Some(("rma/w-1", &base)))
+            .await
+            .unwrap();
+        assert!(!top.exists());
+        assert!(records(&repo).is_empty(), "{:?}", records(&repo));
+        assert_eq!(git_sync(&repo, &["branch", "--list", "rma/*"]), "");
+
+        let used = root.path().join("worktrees").join("w-2");
+        git_sync(
+            &repo,
+            &["worktree", "add", "-b", "rma/w-2", &used.to_string_lossy()],
+        );
+        std::fs::write(used.join("fix.txt"), "a fix\n").unwrap();
+        git_sync(&used, &["add", "fix.txt"]);
+        git_sync(&used, &["commit", "-m", "a fix"]);
+        let kept = take_back_worktree(root.path(), &repo, &used, Some(("rma/w-2", &base))).await;
+        assert!(kept.is_err_and(|why| why.contains("rma/w-2 was kept")));
+        assert_eq!(git_sync(&repo, &["branch", "--list", "rma/*"]), "rma/w-2");
     }
 
     /// Only a worktree folder itself is ever removed, never a folder inside
