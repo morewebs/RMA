@@ -5,14 +5,13 @@
 // hand. Pending backlog cards hold saved prompts with an optional project and
 // App so a task can wait here until the person clicks Start chat.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { rowPositions, settleRows } from './surface-motion.js'
 import MotionFold from './MotionFold.jsx'
 import {
   Archive,
   ArrowCounterClockwise,
-  ArrowLeft,
-  ArrowRight,
+  ArrowsLeftRight,
   CaretDown,
   Cloud,
   FolderSimple,
@@ -30,9 +29,10 @@ import {
   BOARD_STAGES,
   NO_PROJECT_FILTER,
   addBacklogCard,
-  adjacentStage,
+  boardActivity,
   buildBoardCards,
   clearChatStageOverride,
+  countBoardActivity,
   decodeBoardDrag,
   encodeBoardDrag,
   filterBoardCards,
@@ -58,6 +58,12 @@ import { loadSeen } from './unread.js'
 import './board.css'
 
 const NO_TITLES = {}
+const ACTIVITIES = [
+  { id: null, label: 'All work' },
+  { id: 'attention', label: 'Needs you', empty: 'No approvals, questions, or failed chats in this view.' },
+  { id: 'running', label: 'Running', empty: 'No chats are running in this view.' },
+  { id: 'unread', label: 'Unread', empty: 'No unread chats in this view.' },
+]
 const EMPTY_DRAFT = {
   id: null,
   title: '',
@@ -70,7 +76,11 @@ function cardStatusLabel(card) {
   if (card.kind === 'backlog') return 'Saved task'
   if (card.archived) return 'Archived'
   if (card.offline) return 'Offline'
-  if (card.waiting) return 'Waiting'
+  if (card.waiting) {
+    if (card.attention?.kind === 'approval') return 'Needs approval'
+    if (card.attention?.kind === 'question') return 'Needs an answer'
+    return 'Waiting for you'
+  }
   if (card.failed) return 'Failed'
   if (card.busy) return card.status === 'starting' ? 'Starting' : 'Running'
   if (card.unread) return 'Unread'
@@ -78,12 +88,8 @@ function cardStatusLabel(card) {
 }
 
 function cardStatusTone(card) {
-  if (card.kind === 'backlog') return 'pending'
-  if (card.archived || card.offline) return 'muted'
-  if (card.waiting || card.unread) return 'review'
-  if (card.failed) return 'failed'
-  if (card.busy) return 'running'
-  return 'idle'
+  if (card.kind === 'backlog') return null
+  return boardActivity(card) ?? (card.archived || card.offline || card.status === 'stopped' ? 'muted' : null)
 }
 
 function formatActivity(stamp) {
@@ -101,6 +107,7 @@ export default function BoardView({
   const {
     sessions,
     sessionsAnswered,
+    summariesError,
     chats,
     archived,
     projects,
@@ -109,6 +116,7 @@ export default function BoardView({
     capabilities,
   } = useConsole()
   const phone = usePhoneLayout()
+  const resultsId = useId()
 
   const [boardState, setBoardState] = useState(loadBoardState)
   const boardStateRef = useRef(boardState)
@@ -116,7 +124,9 @@ export default function BoardView({
   const [storageWarning, setStorageWarning] = useState(false)
   const [query, setQuery] = useState('')
   const [projectFilter, setProjectFilter] = useState(null)
+  const [activity, setActivity] = useState(null)
   const [picker, setPicker] = useState(null)
+  const [moveMenu, setMoveMenu] = useState(null)
   const [editor, setEditor] = useState(null)
   const [expandedId, setExpandedId] = useState(null)
   const [armedDelete, setArmedDelete] = useState(null)
@@ -124,6 +134,10 @@ export default function BoardView({
   const [dropStage, setDropStage] = useState(null)
 
   const filterBtnRef = useRef(null)
+  const newTaskRef = useRef(null)
+  const searchRef = useRef(null)
+  const editorOpener = useRef(null)
+  const nextFocus = useRef(null)
   const formProjectRef = useRef(null)
   const formAppRef = useRef(null)
   const titleInputRef = useRef(null)
@@ -133,11 +147,18 @@ export default function BoardView({
   useLayoutEffect(() => {
     settleRows(columnsRef.current, previousCards.current)
     previousCards.current = null
+    if (!nextFocus.current) return
+    const key = CSS.escape(nextFocus.current)
+    nextFocus.current = null
+    const button = columnsRef.current?.querySelector(`[data-board-card="${key}"] .bd-card-main`) ?? newTaskRef.current
+    button?.focus()
   }, [boardState])
   useEffect(() => {
     if (!searchTarget?.record) return
     setQuery('')
     setProjectFilter(null)
+    setActivity(null)
+    setMoveMenu(null)
     setExpandedId(searchTarget.record)
     const frame = requestAnimationFrame(() => {
       searchedCard.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -152,10 +173,11 @@ export default function BoardView({
 
   // Persist outside any setState updater callback so StrictMode double-invokes
   // never trigger storage writes or secondary state transitions mid-render.
-  const persist = useCallback((updater) => {
+  const persist = useCallback((updater, focusKey) => {
     const current = boardStateRef.current
     const next = typeof updater === 'function' ? updater(current) : updater
     if (next === current) return
+    nextFocus.current = focusKey ?? null
     previousCards.current = rowPositions(columnsRef.current, 'board')
     boardStateRef.current = next
     setBoardState(next)
@@ -195,26 +217,33 @@ export default function BoardView({
     [sessions, chats, archived, seen, projects, devices, allHarnesses, thisDevice, mode, boardState, renamedTitles],
   )
 
-  const filtered = useMemo(
+  const scoped = useMemo(
     () => filterBoardCards(cards, { projectId: projectFilter, query }),
     [cards, projectFilter, query],
   )
+  const counts = useMemo(() => countBoardActivity(scoped), [scoped])
+  const filtered = useMemo(() => activity ? filterBoardCards(scoped, { activity }) : scoped, [scoped, activity])
   const columns = useMemo(() => groupCardsByStage(filtered), [filtered])
-  const isFiltered = Boolean(query.trim() || projectFilter)
+  const isFiltered = Boolean(query.trim() || projectFilter || activity)
+  const selectedActivity = ACTIVITIES.find((item) => item.id === activity)
 
-  const openNewTask = (defaultStage = 'pending') => {
+  const openNewTask = (event) => {
+    editorOpener.current = event.currentTarget
     setPicker(null)
+    setMoveMenu(null)
     setArmedDelete(clearRow())
     setEditor({
       ...EMPTY_DRAFT,
-      stage: defaultStage,
+      stage: 'pending',
       projectId: projectFilter && projectFilter !== NO_PROJECT_FILTER ? projectFilter : null,
     })
     requestAnimationFrame(() => titleInputRef.current?.focus())
   }
 
-  const openEditTask = (card) => {
+  const openEditTask = (card, opener) => {
+    editorOpener.current = opener
     setPicker(null)
+    setMoveMenu(null)
     setArmedDelete(clearRow())
     setEditor({
       id: card.id,
@@ -230,6 +259,8 @@ export default function BoardView({
   const closeEditor = () => {
     setPicker((current) => (current?.startsWith('form-') ? null : current))
     setEditor(null)
+    const opener = editorOpener.current
+    if (opener?.isConnected) opener.focus({ preventScroll: true })
   }
 
   const saveEditor = (e) => {
@@ -246,20 +277,29 @@ export default function BoardView({
       stage: editor.stage ?? 'pending',
     }
     if (editor.id) {
-      persist((current) => updateBacklogCard(current, editor.id, payload))
+      persist((current) => updateBacklogCard(current, editor.id, payload), `backlog:${editor.id}`)
     } else {
-      persist((current) => addBacklogCard(current, payload))
+      const current = boardStateRef.current
+      const next = addBacklogCard(current, payload)
+      if (next !== current) {
+        // Reveal newly saved work rather than silently leaving it behind a filter.
+        setActivity(null)
+        setQuery('')
+        if (projectFilter && projectFilter !== (next.backlog[0].projectId ?? NO_PROJECT_FILTER)) setProjectFilter(null)
+        persist(next, `backlog:${next.backlog[0].id}`)
+      }
     }
     closeEditor()
   }
 
   const moveCard = useCallback(
-    (card, targetStage) => {
+    (card, targetStage, focus = false) => {
       if (!card || !targetStage || card.stage === targetStage) return
+      const focusKey = focus ? `${card.kind}:${card.id}` : null
       if (card.kind === 'backlog') {
-        persist((current) => moveBacklogCard(current, card.id, targetStage))
+        persist((current) => moveBacklogCard(current, card.id, targetStage), focusKey)
       } else {
-        persist((current) => setChatStageOverride(current, card.id, targetStage, card.derivedStage))
+        persist((current) => setChatStageOverride(current, card.id, targetStage, card.derivedStage), focusKey)
       }
     },
     [persist],
@@ -327,37 +367,42 @@ export default function BoardView({
     ? projectName(liveProjects.find((p) => p.id === editor.projectId))
     : 'No project'
   const editorAppName = editor?.harness ? harnessLabel(editor.harness, allHarnesses) : 'Default App'
+  const menuCard = moveMenu && filtered.find(card => card.kind === moveMenu.kind && card.id === moveMenu.id)
+  const closeMoveMenu = useCallback(() => setMoveMenu(null), [])
+  useEffect(() => {
+    if (moveMenu && !menuCard) closeMoveMenu()
+  }, [moveMenu, menuCard, closeMoveMenu])
+  const chooseStage = (stage) => {
+    closeMoveMenu()
+    if (!menuCard) return
+    if (stage === 'automatic') {
+      persist((current) => clearChatStageOverride(current, menuCard.id), `chat:${menuCard.id}`)
+    } else {
+      moveCard(menuCard, stage, true)
+    }
+  }
 
   return (
     <div className="board">
       <div className="bd-workspace">
         <header className="bd-head">
-          <div className="bd-head-copy">
-            <h1>Board</h1>
-            <span className="bd-total">
-              {isFiltered && cards.length !== filtered.length ? `${filtered.length} of ${cards.length}` : filtered.length} items
-            </span>
-          </div>
+          <h1>Board</h1>
           <button
+            ref={newTaskRef}
             type="button"
             className="bd-btn bd-btn--primary"
-            onClick={() => openNewTask('pending')}
+            onClick={openNewTask}
           >
             <Plus size={14} weight="bold" aria-hidden="true" />
             New task
           </button>
         </header>
 
-        {storageWarning && (
-          <p className="bd-warning" role="status">
-            Could not save board changes to local storage. Edits remain only for this window session.
-          </p>
-        )}
-
         <div className="bd-toolbar">
           <label className="bd-search">
             <MagnifyingGlass size={16} aria-hidden="true" />
             <input
+              ref={searchRef}
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -368,7 +413,7 @@ export default function BoardView({
                   else e.currentTarget.blur()
                 }
               }}
-              placeholder="Search tasks and chats"
+              placeholder="Search board"
               aria-label="Search tasks and chats"
               spellCheck={false}
             />
@@ -376,7 +421,7 @@ export default function BoardView({
               <button
                 type="button"
                 className="bd-search-clear"
-                onClick={() => setQuery('')}
+                onClick={() => { setQuery(''); searchRef.current?.focus() }}
                 aria-label="Clear search"
                 title="Clear search"
               >
@@ -392,25 +437,36 @@ export default function BoardView({
             data-picker="board-project-filter"
             aria-haspopup="listbox"
             aria-expanded={picker === 'filter-project'}
-            onClick={() => setPicker((current) => (current === 'filter-project' ? null : 'filter-project'))}
+            onClick={() => {
+              setMoveMenu(null)
+              setPicker((current) => (current === 'filter-project' ? null : 'filter-project'))
+            }}
           >
             <FolderSimple size={14} aria-hidden="true" />
             <span className="pv">{filterProjectLabel}</span>
             <CaretDown size={11} aria-hidden="true" />
           </button>
 
-          {isFiltered && (
-            <button
-              type="button"
-              className="bd-btn"
-              onClick={() => {
-                setQuery('')
-                setProjectFilter(null)
-              }}
-            >
-              Clear
+          <button type="button" className="bd-btn bd-clear" disabled={!isFiltered} aria-label="Clear filters"
+            onClick={() => {
+              setQuery('')
+              setProjectFilter(null)
+              setActivity(null)
+              searchRef.current?.focus()
+            }}>
+            Clear
+          </button>
+        </div>
+
+        <div className="bd-activity" role="group" aria-label="Filter by chat activity">
+          {ACTIVITIES.map(({ id, label }) => (
+            <button key={label} type="button" className="bd-activity-filter" data-activity={id ?? 'all'}
+              data-has-items={id !== null && counts[id] > 0} aria-pressed={activity === id}
+              aria-controls={resultsId} onClick={() => setActivity((current) => current === id ? null : id)}>
+              <span>{label}</span>
+              <span className="bd-activity-count">{id === null ? scoped.length : sessionsAnswered ? counts[id] : '…'}</span>
             </button>
-          )}
+          ))}
         </div>
 
         <MotionFold open={!!editor}>{editor && (
@@ -492,7 +548,7 @@ export default function BoardView({
                     aria-expanded={picker === 'form-app'}
                     onClick={() => setPicker((current) => (current === 'form-app' ? null : 'form-app'))}
                   >
-                    {editor.harness && <HarnessMark harness={editor.harness} size={13} />}
+                    {editor.harness && <span aria-hidden="true"><HarnessMark harness={editor.harness} size={13} /></span>}
                     <span>{editorAppName}</span>
                     <CaretDown size={11} aria-hidden="true" />
                   </button>
@@ -516,243 +572,237 @@ export default function BoardView({
           </form>
         )}</MotionFold>
 
-        <div className="bd-columns" ref={columnsRef} role="region" aria-label="Task board columns">
-          {BOARD_STAGES.map((stage) => {
-            const list = columns[stage.id] ?? []
-            const isDrop = dropStage === stage.id
-            return (
-              <section
-                key={stage.id}
-                className={`bd-col bd-col--${stage.id}${isDrop ? ' is-drop' : ''}`}
-                aria-label={`${stage.label}, ${list.length} ${list.length === 1 ? 'item' : 'items'}`}
-                onDragOver={(e) => {
-                  if (!e.dataTransfer?.types?.includes(BOARD_DRAG_TYPE)) return
-                  e.preventDefault()
-                  e.dataTransfer.dropEffect = 'move'
-                  if (dropStage !== stage.id) setDropStage(stage.id)
-                }}
-                onDragLeave={(e) => {
-                  if (dropStage === stage.id && !e.currentTarget.contains(e.relatedTarget)) {
-                    setDropStage(null)
-                  }
-                }}
-                onDrop={(e) => handleDrop(stage.id, e)}
-              >
-                <header className="bd-col-head">
-                  <div className="bd-col-title">
-                    <span className={`bd-stage-dot bd-stage-dot--${stage.id}`} aria-hidden="true" />
-                    <h2>{stage.label}</h2>
-                    <span className="bd-col-count">{list.length}</span>
-                  </div>
-                  {stage.id === 'pending' && (
-                    <button
-                      type="button"
-                      className="bd-icon-btn"
-                      onClick={() => openNewTask('pending')}
-                      title="Add Pending task"
-                      aria-label="Add Pending task"
-                    >
-                      <Plus size={13} weight="bold" />
-                    </button>
-                  )}
-                </header>
+        <div className="bd-results" id={resultsId} ref={columnsRef} role="region" aria-label="Task board columns">
+          <div className="bd-feedback" role="status">
+            {storageWarning ? 'Could not save. Changes are only kept in this window.'
+              : summariesError ? 'Chat activity could not refresh. Showing the last available state.' : ''}
+          </div>
+          {!filtered.length && <p className="bd-empty-results" role="status">{!sessionsAnswered ? 'Loading chats…'
+            : selectedActivity?.empty ?? (isFiltered ? 'No tasks or chats match these filters.' : 'No tasks or chats yet. Add a task to get started.')}</p>}
+          <div className="bd-columns" data-lens={Boolean(activity)} data-dragging={Boolean(dragging)} hidden={!filtered.length}>
+            {BOARD_STAGES.map((stage) => {
+              const list = columns[stage.id] ?? []
+              const isDrop = dropStage === stage.id
+              return (
+                <section
+                  key={stage.id}
+                  className={`bd-col bd-col--${stage.id}${isDrop ? ' is-drop' : ''}`}
+                  data-empty={!list.length}
+                  aria-label={`${stage.label}, ${list.length} ${list.length === 1 ? 'item' : 'items'}`}
+                  onDragOver={(e) => {
+                    if (!e.dataTransfer?.types?.includes(BOARD_DRAG_TYPE)) return
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = 'move'
+                    if (dropStage !== stage.id) setDropStage(stage.id)
+                  }}
+                  onDragLeave={(e) => {
+                    if (dropStage === stage.id && !e.currentTarget.contains(e.relatedTarget)) {
+                      setDropStage(null)
+                    }
+                  }}
+                  onDrop={(e) => handleDrop(stage.id, e)}
+                >
+                  <header className="bd-col-head">
+                    <div className="bd-col-title">
+                      <h2>{stage.label}</h2>
+                      <span className="bd-col-count" aria-hidden="true">{list.length}</span>
+                    </div>
+                    {stage.id === 'pending' && (
+                      <button
+                        type="button"
+                        className="bd-icon-btn"
+                        onClick={openNewTask}
+                        title="Add Pending task"
+                        aria-label="Add Pending task"
+                      >
+                        <Plus size={13} weight="bold" />
+                      </button>
+                    )}
+                  </header>
 
-                <div className="bd-col-body">
-                  {list.length === 0 ? (
-                    <p className="bd-empty">{isFiltered ? 'No matching items.' : stage.empty}</p>
-                  ) : (
-                    list.map((card) => {
-                      const prevStage = adjacentStage(card.stage, -1)
-                      const nextStage = adjacentStage(card.stage, 1)
-                      const tone = cardStatusTone(card)
-                      const timeText = formatActivity(card.updatedAt)
-                      const isExpanded = card.kind === 'backlog' && expandedId === card.id
-                      const armed = card.kind === 'backlog' && rowIsArmed(armedDelete, card.id)
-                      const isBeingDragged = dragging?.kind === card.kind && dragging?.id === card.id
+                  <div className="bd-col-body">
+                    {list.length === 0 ? (
+                      <p className="bd-empty">{isFiltered ? 'No matches' : stage.empty}</p>
+                    ) : (
+                      list.map((card) => {
+                        const isMoveMenu = menuCard?.kind === card.kind && menuCard?.id === card.id
+                        const tone = cardStatusTone(card)
+                        const timeText = formatActivity(card.updatedAt)
+                        const isExpanded = card.kind === 'backlog' && expandedId === card.id
+                        const armed = card.kind === 'backlog' && rowIsArmed(armedDelete, card.id)
+                        const isBeingDragged = dragging?.kind === card.kind && dragging?.id === card.id
 
-                      return (
-                        <article
-                          key={`${card.kind}:${card.id}`}
-                          data-board-card={`${card.kind}:${card.id}`}
-                          className={`bd-card bd-card--${card.kind}${isBeingDragged ? ' is-dragging' : ''}${
-                            card.unread ? ' is-unread' : ''
-                          }`}
-                          draggable={!phone}
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData(BOARD_DRAG_TYPE, encodeBoardDrag(card.kind, card.id))
-                            e.dataTransfer.effectAllowed = 'move'
-                            setDragging({ kind: card.kind, id: card.id })
-                          }}
-                          onDragEnd={() => {
-                            setDragging(null)
-                            setDropStage(null)
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.target.closest('input, textarea')) return
-                            const target = stageMoveFromKey(e.key, card.stage, e)
-                            if (!target) return
-                            e.preventDefault()
-                            moveCard(card, target)
-                          }}
-                        >
-                          <button
-                            type="button"
-                            className="bd-card-main"
-                            ref={card.kind === 'backlog' && card.id === searchTarget?.record ? searchedCard : undefined}
-                            aria-expanded={card.kind === 'backlog' ? isExpanded : undefined}
-                            onClick={() => {
-                              if (card.kind === 'chat') {
-                                onOpenChat(card.id)
-                              } else {
-                                setExpandedId((current) => (current === card.id ? null : card.id))
-                              }
+                        return (
+                          <article
+                            key={`${card.kind}:${card.id}`}
+                            data-board-card={`${card.kind}:${card.id}`}
+                            className={`bd-card${isBeingDragged ? ' is-dragging' : ''}`}
+                            data-status={tone ?? undefined}
+                            draggable={!phone}
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData(BOARD_DRAG_TYPE, encodeBoardDrag(card.kind, card.id))
+                              e.dataTransfer.effectAllowed = 'move'
+                              setDragging({ kind: card.kind, id: card.id })
+                            }}
+                            onDragEnd={() => {
+                              setDragging(null)
+                              setDropStage(null)
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.target.closest('input, textarea')) return
+                              const target = stageMoveFromKey(e.key, card.stage, e)
+                              if (!target) return
+                              e.preventDefault()
+                              moveCard(card, target, true)
                             }}
                           >
-                            <div className="bd-card-title-row">
-                              {card.harness && (
-                                <span className="bd-card-mark" title={card.appLabel ?? undefined}>
-                                  <HarnessMark harness={card.harness} size={14} />
-                                </span>
-                              )}
-                              <span className="bd-card-title pv">{card.title}</span>
-                              {mode === 'local' && card.synced && (
-                                <Cloud size={11} className="bd-synced" aria-label="Syncs to your devices" />
-                              )}
-                            </div>
-
-                            {card.kind === 'backlog' && card.prompt && (
-                              <p className={`bd-card-prompt pv${isExpanded ? ' is-expanded' : ''}`}>
-                                {card.prompt}
-                              </p>
-                            )}
-
-                            <div className="bd-card-meta">
-                              {(card.waiting || card.failed || card.busy || card.unread || card.archived || card.offline) && (
-                                <span className={`bd-status bd-status--${tone}`}>
-                                  {card.archived ? (
-                                    <Archive size={11} aria-hidden="true" />
-                                  ) : (
-                                    <span className="bd-status-dot" aria-hidden="true" />
+                            <div className="bd-card-top">
+                              <button
+                                type="button"
+                                className="bd-card-main"
+                                ref={card.kind === 'backlog' && card.id === searchTarget?.record ? searchedCard : undefined}
+                                aria-expanded={card.kind === 'backlog' && card.prompt ? isExpanded : undefined}
+                                onClick={() => {
+                                  if (card.kind === 'chat') {
+                                    onOpenChat(card.id)
+                                  } else {
+                                    setExpandedId((current) => (current === card.id ? null : card.id))
+                                  }
+                                }}
+                              >
+                                <div className="bd-card-title-row">
+                                  {card.harness && (
+                                    <span className="bd-card-mark" title={card.appLabel ?? undefined}>
+                                      <HarnessMark harness={card.harness} size={14} />
+                                    </span>
                                   )}
-                                  {cardStatusLabel(card)}
-                                </span>
-                              )}
-                              {card.projectLabel && (
-                                <span className="bd-meta-text pv" title={card.workspace ?? card.projectLabel}>
-                                  {card.projectLabel}
-                                </span>
-                              )}
-                              {mode === 'cloud' && card.device && (
-                                <span className="bd-meta-text pv">{card.device}</span>
-                              )}
-                              {timeText && <span className="bd-time">{timeText}</span>}
-                            </div>
-                          </button>
+                                  <span className="bd-card-title pv">{card.title}</span>
+                                  {mode === 'local' && card.synced && (
+                                    <Cloud size={11} className="bd-synced" aria-label="Syncs to your devices" />
+                                  )}
+                                </div>
 
-                          <div className={`bd-card-foot${armed ? ' is-pinned' : ''}`}>
-                            <div className="bd-move-group">
-                              <button
-                                type="button"
-                                className="bd-icon-btn"
-                                disabled={!prevStage}
-                                title={prevStage ? `Move to ${stageLabel(prevStage)} (Alt+Left)` : 'At first stage'}
-                                aria-label={
-                                  prevStage ? `Move ${card.title} to ${stageLabel(prevStage)}` : 'At first stage'
-                                }
-                                onClick={() => moveCard(card, prevStage)}
-                              >
-                                <ArrowLeft size={12} weight="bold" />
+                                {card.kind === 'backlog' && card.prompt && (
+                                  <p className={`bd-card-prompt pv${isExpanded ? ' is-expanded' : ''}`}>
+                                    {card.prompt}
+                                  </p>
+                                )}
+
+                                {tone && <span className="bd-status">
+                                  {card.archived ? <Archive size={13} aria-hidden="true" /> :
+                                    <span className="bd-status-dot" aria-hidden="true" />}
+                                  {cardStatusLabel(card)}
+                                </span>}
+                                {(card.projectLabel && !projectFilter || mode === 'cloud' && card.device || timeText) && (
+                                  <span className="bd-card-meta">
+                                    {card.projectLabel && !projectFilter && (
+                                      <span className="bd-meta-text pv" title={card.workspace ?? card.projectLabel}>{card.projectLabel}</span>
+                                    )}
+                                    {mode === 'cloud' && card.device && (
+                                      <span className="bd-meta-text pv" title={card.device}>{card.device}</span>
+                                    )}
+                                    {timeText && <span className="bd-time">{timeText}</span>}
+                                  </span>
+                                )}
                               </button>
-                              <button
-                                type="button"
-                                className="bd-icon-btn"
-                                disabled={!nextStage}
-                                title={nextStage ? `Move to ${stageLabel(nextStage)} (Alt+Right)` : 'At last stage'}
-                                aria-label={
-                                  nextStage ? `Move ${card.title} to ${stageLabel(nextStage)}` : 'At last stage'
-                                }
-                                onClick={() => moveCard(card, nextStage)}
-                              >
-                                <ArrowRight size={12} weight="bold" />
+                              <button type="button" className="bd-icon-btn bd-move-btn" data-picker="board-move"
+                                aria-haspopup="listbox" aria-expanded={isMoveMenu}
+                                aria-label={`Move ${card.title}`}
+                                title={card.overridden ? 'Move or reset stage' : 'Move to another stage (Alt+Left/Right)'}
+                                onClick={(event) => {
+                                  setPicker(null)
+                                  setMoveMenu(isMoveMenu ? null : { kind: card.kind, id: card.id, opener: event.currentTarget })
+                                }}>
+                                <ArrowsLeftRight size={16} aria-hidden="true" />
                               </button>
-                              {card.overridden && (
-                                <button
-                                  type="button"
-                                  className="bd-icon-btn bd-reset-btn"
-                                  title={`Follow automatic stage (${stageLabel(card.derivedStage)})`}
-                                  aria-label={`Reset ${card.title} to automatic stage ${stageLabel(card.derivedStage)}`}
-                                  onClick={() => persist((current) => clearChatStageOverride(current, card.id))}
-                                >
-                                  <ArrowCounterClockwise size={12} />
-                                </button>
-                              )}
                             </div>
 
                             {card.kind === 'backlog' && (
                               <div className="bd-card-actions">
-                                <button
-                                  type="button"
-                                  className="bd-mini-btn bd-mini-btn--start"
-                                  onClick={() => onStartTask(card)}
-                                  title="Open New chat with this task's prompt and folder pre-filled"
-                                >
-                                  <Play size={14} weight="fill" aria-hidden="true" />
-                                  Start chat
-                                </button>
-                                <button
-                                  type="button"
-                                  className="bd-icon-btn"
-                                  onClick={() => openEditTask(card)}
-                                  title="Edit task"
-                                  aria-label={`Edit ${card.title}`}
-                                >
-                                  <PencilSimple size={12} />
-                                </button>
-                                {armed ? (
                                   <button
                                     type="button"
-                                    className="bd-mini-btn bd-mini-btn--danger"
-                                    autoFocus
-                                    onBlur={() => setArmedDelete(clearRow())}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Escape') {
-                                        e.preventDefault()
+                                    className="bd-mini-btn bd-mini-btn--start"
+                                    onClick={() => onStartTask(card)}
+                                    title="Open New chat with this task's prompt and folder pre-filled"
+                                  >
+                                    <Play size={14} weight="fill" aria-hidden="true" />
+                                    Start chat
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="bd-icon-btn"
+                                    onClick={(event) => openEditTask(card, event.currentTarget)}
+                                    title="Edit task"
+                                    aria-label={`Edit ${card.title}`}
+                                  >
+                                    <PencilSimple size={12} />
+                                  </button>
+                                  {armed ? (
+                                    <button
+                                      type="button"
+                                      className="bd-mini-btn bd-mini-btn--danger"
+                                      autoFocus
+                                      onBlur={() => setArmedDelete(clearRow())}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Escape') {
+                                          e.preventDefault()
+                                          setArmedDelete(clearRow())
+                                          e.currentTarget.closest('article')?.querySelector('.bd-card-main')?.focus({ preventScroll: true })
+                                        }
+                                      }}
+                                      onClick={(event) => {
                                         setArmedDelete(clearRow())
-                                      }
-                                    }}
-                                    onClick={() => {
-                                      setArmedDelete(clearRow())
-                                      if (expandedId === card.id) setExpandedId(null)
-                                      if (editor?.id === card.id) setEditor(null)
-                                      persist((current) => removeBacklogCard(current, card.id))
-                                    }}
-                                  >
-                                    Delete?
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="bd-icon-btn bd-icon-btn--danger"
-                                    onClick={() => setArmedDelete((current) => armRow(current, card.id))}
-                                    title="Delete task"
-                                    aria-label={`Delete ${card.title}`}
-                                  >
-                                    <TrashSimple size={12} />
-                                  </button>
-                                )}
+                                        if (expandedId === card.id) setExpandedId(null)
+                                        if (editor?.id === card.id) closeEditor()
+                                        const row = event.currentTarget.closest('article')
+                                        const neighbor = row?.nextElementSibling ?? row?.previousElementSibling
+                                        const focusKey = neighbor?.dataset.boardCard ?? `backlog:${card.id}`
+                                        persist((current) => removeBacklogCard(current, card.id), focusKey)
+                                      }}
+                                    >
+                                      Delete?
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="bd-icon-btn bd-icon-btn--danger"
+                                      onClick={() => setArmedDelete((current) => armRow(current, card.id))}
+                                      title="Delete task"
+                                      aria-label={`Delete ${card.title}`}
+                                    >
+                                      <TrashSimple size={12} />
+                                    </button>
+                                  )}
                               </div>
                             )}
-                          </div>
-                        </article>
-                      )
-                    })
-                  )}
-                </div>
-              </section>
-            )
-          })}
+                          </article>
+                        )
+                      })
+                    )}
+                  </div>
+                </section>
+              )
+            })}
+          </div>
         </div>
       </div>
+
+      {menuCard && (
+        <PickerMenu
+          label="Move to stage"
+          items={[
+            ...BOARD_STAGES.map((stage) => ({ id: stage.id, name: stage.label })),
+            ...(menuCard.overridden ? [{ id: 'automatic', name: `Follow automatic stage (${stageLabel(menuCard.derivedStage)})` }] : []),
+          ]}
+          selectedId={menuCard.stage}
+          opener={moveMenu.opener}
+          hideSearch
+          portal
+          align="right"
+          onChoose={chooseStage}
+          onClose={closeMoveMenu}
+        />
+      )}
 
       {picker === 'filter-project' && (
         <PickerMenu
@@ -763,8 +813,8 @@ export default function BoardView({
           anchor={anchorFor(filterBtnRef)}
           opener={filterBtnRef.current}
           portal
-          onChoose={(item) => {
-            setProjectFilter(item.id === '__all__' ? null : item.id)
+          onChoose={(id) => {
+            setProjectFilter(id === '__all__' ? null : id)
             setPicker(null)
           }}
           onClose={() => setPicker(null)}
@@ -780,8 +830,8 @@ export default function BoardView({
           anchor={anchorFor(formProjectRef)}
           opener={formProjectRef.current}
           portal
-          onChoose={(item) => {
-            setEditor((current) => (current ? { ...current, projectId: item.id === '__none__' ? null : item.id } : null))
+          onChoose={(id) => {
+            setEditor((current) => (current ? { ...current, projectId: id === '__none__' ? null : id } : null))
             setPicker(null)
           }}
           onClose={() => setPicker(null)}
@@ -798,10 +848,10 @@ export default function BoardView({
           opener={formAppRef.current}
           portal
           renderIcon={(item) =>
-            item.id === '__default__' ? null : <HarnessMark harness={item.id} size={14} />
+            item.id === '__default__' ? null : <span aria-hidden="true"><HarnessMark harness={item.id} size={14} /></span>
           }
-          onChoose={(item) => {
-            setEditor((current) => (current ? { ...current, harness: item.id === '__default__' ? null : item.id } : null))
+          onChoose={(id) => {
+            setEditor((current) => (current ? { ...current, harness: id === '__default__' ? null : id } : null))
             setPicker(null)
           }}
           onClose={() => setPicker(null)}
