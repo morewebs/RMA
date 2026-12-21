@@ -230,6 +230,7 @@ export default function BoardView({
   const selectedActivity = ACTIVITIES.find((item) => item.id === activity)
   const initialError = Boolean(summariesError && !sessionsAnswered)
   const syncNotice = initialError ? 'Chats unavailable' : summariesError ? 'Refresh delayed' : ''
+  const compactSyncNotice = initialError ? 'Retrying' : summariesError ? 'Stale' : ''
   const syncDetail = initialError ? 'Could not load chats. RMA will retry.'
     : summariesError ? 'Chat activity could not refresh. Showing the last available state.' : ''
 
@@ -407,7 +408,8 @@ export default function BoardView({
         <header className="bd-head">
           <h1>Board</h1>
           <p className="bd-sync-status" role="status" title={syncDetail || undefined}>
-            <span aria-hidden="true">{syncNotice}</span>
+            <span className="bd-sync-label" aria-hidden="true">{syncNotice}</span>
+            <span className="bd-sync-label bd-sync-label--compact" aria-hidden="true">{compactSyncNotice}</span>
             <span className="bd-sr-only">{syncDetail}</span>
           </p>
           <button

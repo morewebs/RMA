@@ -47,8 +47,16 @@
   color: var(--attention);
   font-size: 12px;
   line-height: 1.25;
-  overflow-wrap: anywhere;
 }
+
+.bd-sync-label {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.bd-sync-label--compact { display: none; }
 
 .bd-sr-only {
   position: absolute;
@@ -747,6 +755,18 @@ html[data-reduce-motion] .bd-editor {
 /* Below the combined controls' minimums, give text input its own row. */
 @container board (max-width: 370px) {
   .bd-search { flex-basis: 100%; max-width: none; }
+}
+
+/* A split pane can be narrower than a phone. Keep the notice on one line,
+   using the shorter label and preserving space for the New task button. */
+/* The query measures the content box, excluding its scrollbar gutters. */
+@container board (max-width: 320px) {
+  .bd-workspace { width: calc(100% - 20px); }
+  .bd-head { gap: 6px; }
+  .bd-head h1 { font-size: 24px; }
+  .bd-head .bd-btn { padding-inline: 8px; }
+  .bd-head .bd-btn > svg, .bd-sync-label { display: none; }
+  .bd-sync-label--compact { display: block; }
 }
 
 @media (pointer: coarse) {
