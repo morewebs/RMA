@@ -117,6 +117,7 @@ export default function BoardView({
   } = useConsole()
   const phone = usePhoneLayout()
   const resultsId = useId()
+  const movePickerClass = `bd-stage-picker-${resultsId}`
 
   const [boardState, setBoardState] = useState(loadBoardState)
   const boardStateRef = useRef(boardState)
@@ -136,6 +137,7 @@ export default function BoardView({
   const filterBtnRef = useRef(null)
   const newTaskRef = useRef(null)
   const searchRef = useRef(null)
+  const activityRef = useRef(null)
   const editorOpener = useRef(null)
   const nextFocus = useRef(null)
   const formProjectRef = useRef(null)
@@ -226,6 +228,10 @@ export default function BoardView({
   const columns = useMemo(() => groupCardsByStage(filtered), [filtered])
   const isFiltered = Boolean(query.trim() || projectFilter || activity)
   const selectedActivity = ACTIVITIES.find((item) => item.id === activity)
+  const initialError = Boolean(summariesError && !sessionsAnswered)
+  const syncNotice = initialError ? 'Chats unavailable' : summariesError ? 'Refresh delayed' : ''
+  const syncDetail = initialError ? 'Could not load chats. RMA will retry.'
+    : summariesError ? 'Chat activity could not refresh. Showing the last available state.' : ''
 
   const openNewTask = (event) => {
     editorOpener.current = event.currentTarget
@@ -367,11 +373,24 @@ export default function BoardView({
     ? projectName(liveProjects.find((p) => p.id === editor.projectId))
     : 'No project'
   const editorAppName = editor?.harness ? harnessLabel(editor.harness, allHarnesses) : 'Default App'
-  const menuCard = moveMenu && filtered.find(card => card.kind === moveMenu.kind && card.id === moveMenu.id)
+  const menuCard = moveMenu && filtered.find(card => card.kind === moveMenu.card.kind && card.id === moveMenu.card.id)
+  const renderedMenuCard = menuCard ?? moveMenu?.card
   const closeMoveMenu = useCallback(() => setMoveMenu(null), [])
-  useEffect(() => {
-    if (moveMenu && !menuCard) closeMoveMenu()
-  }, [moveMenu, menuCard, closeMoveMenu])
+  useLayoutEffect(() => {
+    if (!moveMenu || (menuCard && moveMenu.opener.isConnected)) return
+    // Keep the old picker mounted until this check so we can tell whether it
+    // still owns focus. A live lane change remounts the card, while a change
+    // to its activity can remove it from the view entirely.
+    const active = document.activeElement
+    if (active?.closest(`.${CSS.escape(movePickerClass)}`)) {
+      const key = CSS.escape(`${moveMenu.card.kind}:${moveMenu.card.id}`)
+      const replacement = columnsRef.current?.querySelector(`[data-board-card="${key}"] .bd-move-btn`)
+      const activeLens = activityRef.current?.querySelector('[aria-pressed="true"]')
+      const target = replacement ?? activeLens
+      target?.focus()
+    }
+    closeMoveMenu()
+  }, [moveMenu, menuCard, movePickerClass, closeMoveMenu])
   const chooseStage = (stage) => {
     closeMoveMenu()
     if (!menuCard) return
@@ -387,6 +406,10 @@ export default function BoardView({
       <div className="bd-workspace">
         <header className="bd-head">
           <h1>Board</h1>
+          <p className="bd-sync-status" role="status" title={syncDetail || undefined}>
+            <span aria-hidden="true">{syncNotice}</span>
+            <span className="bd-sr-only">{syncDetail}</span>
+          </p>
           <button
             ref={newTaskRef}
             type="button"
@@ -458,13 +481,13 @@ export default function BoardView({
           </button>
         </div>
 
-        <div className="bd-activity" role="group" aria-label="Filter by chat activity">
+        <div className="bd-activity" ref={activityRef} role="group" aria-label="Filter by chat activity">
           {ACTIVITIES.map(({ id, label }) => (
             <button key={label} type="button" className="bd-activity-filter" data-activity={id ?? 'all'}
               data-has-items={id !== null && counts[id] > 0} aria-pressed={activity === id}
               aria-controls={resultsId} onClick={() => setActivity((current) => current === id ? null : id)}>
               <span>{label}</span>
-              <span className="bd-activity-count">{id === null ? scoped.length : sessionsAnswered ? counts[id] : '…'}</span>
+              <span className="bd-activity-count">{id === null ? scoped.length : sessionsAnswered ? counts[id] : initialError ? '–' : '…'}</span>
             </button>
           ))}
         </div>
@@ -574,10 +597,10 @@ export default function BoardView({
 
         <div className="bd-results" id={resultsId} ref={columnsRef} role="region" aria-label="Task board columns">
           <div className="bd-feedback" role="status">
-            {storageWarning ? 'Could not save. Changes are only kept in this window.'
-              : summariesError ? 'Chat activity could not refresh. Showing the last available state.' : ''}
+            {storageWarning ? 'Could not save. Changes are only kept in this window.' : ''}
           </div>
-          {!filtered.length && <p className="bd-empty-results" role="status">{!sessionsAnswered ? 'Loading chats…'
+          {!filtered.length && <p className="bd-empty-results" role={initialError ? undefined : 'status'}>{initialError ? 'Chats could not be loaded. RMA will retry.'
+            : !sessionsAnswered ? 'Loading chats…'
             : selectedActivity?.empty ?? (isFiltered ? 'No tasks or chats match these filters.' : 'No tasks or chats yet. Add a task to get started.')}</p>}
           <div className="bd-columns" data-lens={Boolean(activity)} data-dragging={Boolean(dragging)} hidden={!filtered.length}>
             {BOARD_STAGES.map((stage) => {
@@ -711,7 +734,7 @@ export default function BoardView({
                                 title={card.overridden ? 'Move or reset stage' : 'Move to another stage (Alt+Left/Right)'}
                                 onClick={(event) => {
                                   setPicker(null)
-                                  setMoveMenu(isMoveMenu ? null : { kind: card.kind, id: card.id, opener: event.currentTarget })
+                                  setMoveMenu(isMoveMenu ? null : { card, opener: event.currentTarget })
                                 }}>
                                 <ArrowsLeftRight size={16} aria-hidden="true" />
                               </button>
@@ -787,14 +810,15 @@ export default function BoardView({
         </div>
       </div>
 
-      {menuCard && (
+      {renderedMenuCard && (
         <PickerMenu
           label="Move to stage"
+          className={movePickerClass}
           items={[
             ...BOARD_STAGES.map((stage) => ({ id: stage.id, name: stage.label })),
-            ...(menuCard.overridden ? [{ id: 'automatic', name: `Follow automatic stage (${stageLabel(menuCard.derivedStage)})` }] : []),
+            ...(renderedMenuCard.overridden ? [{ id: 'automatic', name: `Follow automatic stage (${stageLabel(renderedMenuCard.derivedStage)})` }] : []),
           ]}
-          selectedId={menuCard.stage}
+          selectedId={renderedMenuCard.stage}
           opener={moveMenu.opener}
           hideSearch
           portal

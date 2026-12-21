@@ -375,7 +375,7 @@ export function buildBoardCards({
       prompt: '',
       stage,
       derivedStage,
-      overridden: Boolean(override && override !== derivedStage),
+      overridden: Boolean(override),
       status,
       busy,
       waiting,

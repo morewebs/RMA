@@ -36,6 +36,16 @@ test('a retirement from the newer stream clears stale Needs you even before the 
   assert.equal(boardActivity(pending), 'attention')
 })
 
+test('a stored pin remains resettable when live activity independently reaches the same stage', () => {
+  const [card] = buildBoardCards({
+    sessions: [session('parser', { status: 'waiting', attention: approval })],
+    state: { overrides: { parser: 'review' } },
+  })
+  assert.equal(card.stage, 'review')
+  assert.equal(card.derivedStage, card.stage)
+  assert.equal(card.overridden, true)
+})
+
 test('examples without actionable attention do not become approvals from status alone', () => {
   const cards = buildBoardCards({
     sessions: [
