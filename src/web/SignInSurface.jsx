@@ -1,6 +1,6 @@
 // Sign in, then hand the account directly to the workspace.
 import { useEffect, useRef, useState } from 'react'
-import { LockKey, WarningCircle } from '@phosphor-icons/react'
+import { ArrowDown, ArrowRight, Browser, HardDrives, LockKey, WarningCircle } from '@phosphor-icons/react'
 import { SplashMark } from '../Splash.jsx'
 import { authorizeUrl, challengeFor, redirectFor, stateFor, tokenBody, tokenUrl, verifierFor } from './cloud.js'
 import LoadingStatus from './LoadingStatus.jsx'
@@ -8,6 +8,7 @@ import { clearPending, loadPending, loadTokens, savePending, saveTokens } from '
 import { assertDashboardAccount, dashboardPopup } from './dashboard-embed.js'
 import { workspaceRoute, workspaceSearch } from './workspace-route.js'
 import './web-signin.css'
+import './web-entry.css'
 
 export default function SignInSurface({ target, embeddedAccount, onReady }) {
   const [problem, setProblem] = useState(null)
@@ -94,23 +95,59 @@ export default function SignInSurface({ target, embeddedAccount, onReady }) {
     }
   }
 
+  const actionLabel = checking ? 'Finishing sign-in...' : starting ? 'Opening sign-in...' : 'Continue with moreweb'
+  const recovery = problem && <p className="web-signin-problem is-door" role="alert"><WarningCircle size={17} aria-hidden="true" /><span>{problem}</span></p>
+
+  if (!embeddedAccount) {
+    return (
+      <main className="rma-entry">
+        <header className="rma-entry-header">
+          <a href="https://rma.sh/" className="rma-entry-brand" aria-label="RMA product home">
+            <SplashMark className="web-signin-mark" /><span>rma<span>.sh</span></span>
+          </a>
+          <a href="https://rma.sh/guides" className="rma-entry-link">Setup guides <ArrowRight size={16} aria-hidden="true" /></a>
+        </header>
+        <div className="rma-entry-layout">
+          <section className="rma-entry-auth" aria-labelledby="web-signin-heading">
+            <h1 id="web-signin-heading">Sign in to RMA Web</h1>
+            <p className="rma-entry-intro">Start a chat or pick up where you left off on a computer running RMA.</p>
+            <button type="button" className="web-signin-primary" onClick={signIn} disabled={checking || starting}>
+              {actionLabel}<ArrowRight size={17} aria-hidden="true" />
+            </button>
+            <p className="rma-entry-provider">Use the same moreweb account on the browser and the machine.</p>
+            <p className="rma-entry-new">No connected machine? <a href="https://rma.sh/#download" className="rma-entry-link">Get RMA <ArrowRight size={16} aria-hidden="true" /></a></p>
+            <div className="rma-entry-recovery" data-open={Boolean(problem)}><div>{recovery}</div></div>
+          </section>
+          <figure className="rma-entry-map">
+            <div className="rma-entry-connection" aria-hidden="true">
+              <div><Browser size={26} /><span>Your browser</span></div>
+              <span className="rma-entry-wire"><ArrowDown size={18} /></span>
+              <div><HardDrives size={26} /><span>Your machine</span></div>
+            </div>
+            <figcaption><strong>Your agents run there.</strong> The browser controls them. Chats and files stay on your machines.</figcaption>
+          </figure>
+        </div>
+      </main>
+    )
+  }
+
   return (
     <main className="web-signin is-door rma-signin">
       <section className="web-signin-panel" aria-labelledby="web-signin-heading">
         <div className="web-signin-door-wrap">
           <div className="web-signin-brand is-centered"><SplashMark className="web-signin-mark" /><span>RMA</span></div>
           <div className="web-signin-door">
-            <h1 id="web-signin-heading">{embeddedAccount ? 'Connect RMA' : 'Sign in to RMA Web'}</h1>
+            <h1 id="web-signin-heading">Connect RMA</h1>
             {checking ? <LoadingStatus>Finishing sign-in...</LoadingStatus> : <>
               <p>Pick up your chats from any linked computer.</p>
               <button type="button" className="web-signin-primary" onClick={signIn} disabled={starting}>
-                {starting ? 'Opening sign-in...' : 'Continue with moreweb'}
+                {actionLabel}
               </button>
               <p className="web-signin-door-note"><LockKey size={14} aria-hidden="true" />Your chats and files stay on your computers.</p>
             </>}
             <div className="web-signin-recovery">
-              {embeddedAccount && starting && <button type="button" className="web-signin-cancel" onClick={() => popupRef.current?.close()}>Cancel sign-in</button>}
-              {problem && <p className="web-signin-problem is-door" role="alert"><WarningCircle size={17} aria-hidden="true" /><span>{problem}</span></p>}
+              {starting && <button type="button" className="web-signin-cancel" onClick={() => popupRef.current?.close()}>Cancel sign-in</button>}
+              {recovery}
             </div>
           </div>
         </div>
