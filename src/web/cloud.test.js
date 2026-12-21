@@ -51,8 +51,9 @@ test('an address a page supplies can never be plaintext or junk', () => {
 })
 
 test('the redirect is the registered page, or the loopback port it is served from', () => {
-  assert.equal(redirectFor({ protocol: 'https:', hostname: 'rma.moreweb.space', origin: 'https://rma.moreweb.space' }), APP_REDIRECT)
-  assert.equal(APP_REDIRECT, 'https://rma.moreweb.space/app/')
+  assert.equal(redirectFor({ protocol: 'https:', hostname: 'rma.sh', origin: 'https://rma.sh' }), APP_REDIRECT)
+  assert.equal(APP_REDIRECT, 'https://rma.sh/app/')
+  assert.equal(redirectFor({ hostname: 'rma.moreweb.space', origin: 'https://rma.moreweb.space' }), 'https://rma.moreweb.space/app/')
   assert.equal(
     redirectFor({ hostname: 'openremote.moreweb.space', origin: 'https://openremote.moreweb.space' }),
     'https://openremote.moreweb.space/app/',
