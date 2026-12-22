@@ -28,7 +28,7 @@ export const KINDS = Object.freeze([
   kind('service', N_('Service events'), N_('Service event'), 'finished'),
   kind('update', N_('Updates'), N_('Update'), 'peek'),
   kind('whats-new', N_("What's new"), N_("What's new"), null),
-  kind('focus', N_('Focus timer'), N_('Focus timer'), 'tick'),
+  kind('focus', N_('Focus timer'), N_('Focus timer'), 'started', { listed: true }),
   kind('recap', N_('Weekly recap'), N_('Weekly recap'), null),
 ])
 
