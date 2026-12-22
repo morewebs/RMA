@@ -1,0 +1,10 @@
+/* Two lines are kept: the longest warning wraps in a narrow dialog. */
+.exposure-hint {
+  display: block;
+  min-height: 2lh;
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.exposure-hint[data-tone='warn'] { color: var(--attention); }
+.exposure-hint[data-tone='error'] { color: var(--red); }

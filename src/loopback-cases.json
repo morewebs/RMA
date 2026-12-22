@@ -1,0 +1,4 @@
+{
+  "loopback": ["localhost", "LOCALHOST", "api.localhost", "127.0.0.1", "127.8.9.10", "0.0.0.0", "::1", "[::1]", "::", "::ffff:127.0.0.1", "::ffff:7f00:1"],
+  "other": ["", "localhost.example.com", "example.com", "128.0.0.1", "192.168.1.20", "10.0.0.5", "169.254.1.1", "::2", "127.example.com"]
+}

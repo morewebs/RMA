@@ -1792,7 +1792,9 @@ files).
 ## Adapted code
 
 `src/i18n/` adapts the language resolution, plural fallback, interpolation and
-short date names of Coucou's `windows/src/i18n/i18n.ts`, under the MIT license:
+short date names of Coucou's `windows/src/i18n/i18n.ts`, under the MIT license.
+The address classes in `src/form-checks.js` (`urlExposure`, `isLoopbackHost`)
+adapt Coucou's `windows/src/core/providers.ts` under the same license:
 
 ```text
 MIT License

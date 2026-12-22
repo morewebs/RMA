@@ -14,6 +14,7 @@ import {
   setProvidersMap,
   uniqueId,
 } from './app-settings.js'
+import ExposureHint from './ExposureHint.jsx'
 
 const FREEHAND_EFFORTS = ['', 'none', 'low', 'medium', 'high', 'xhigh', 'max']
 const FREEHAND_TIERS = ['', 'default', 'flex', 'priority']
@@ -316,6 +317,9 @@ export default function AppProvidersEditor({ appId, settings, modelsConfig, onCh
   )
 }
 
+// The placeholder keys local servers accept are not secrets worth warning about.
+const sendsKey = (value) => Boolean(value?.trim?.()) && !['ollama', 'lm-studio'].includes(value)
+
 function SecretKeyInput({ appId, value, placeholder, onChange }) {
   const status = apiKeyStatus(appId, value)
   const display = value === REDACTED_SECRET ? '' : (value ?? '')
@@ -399,7 +403,9 @@ function PiProviderFields({ id, entry, onRename, onPatch }) {
             value={entry.baseUrl ?? ''}
             onChange={(e) => updateField('baseUrl', e.target.value)}
             placeholder="http://127.0.0.1:11434/v1"
+            aria-label="Base URL"
           />
+          <ExposureHint url={entry.baseUrl} hasKey={sendsKey(entry.apiKey)} />
         </label>
         <label className="dv-as-field dv-as-span-2">
           <span>API key or environment variable name (e.g. OPENAI_API_KEY)</span>
@@ -586,8 +592,10 @@ function OpenCodeProviderFields({ id, entry, onRename, onPatch }) {
             className="dv-as-input pv"
             value={getIn(entry, ['settings', 'baseURL'], '')}
             onChange={(e) => setSetting('baseURL', e.target.value)}
+            aria-label="Base URL"
             placeholder="https://api.example.com/v1"
           />
+          <ExposureHint url={getIn(entry, ['settings', 'baseURL'], '')} hasKey={sendsKey(getIn(entry, ['settings', 'apiKey'], ''))} />
         </label>
         <label className="dv-as-field dv-as-span-2">
           <span>API key or {'{env:VAR_NAME}'}</span>
@@ -787,8 +795,10 @@ function FreehandConnectionFields({ id, entry, onRename, onPatch }) {
           className="dv-as-input pv"
           value={cfg.api_base ?? ''}
           placeholder="https://api.openai.com/v1"
+          aria-label="Base URL override"
           onChange={(e) => setCfg('api_base', e.target.value)}
         />
+        <ExposureHint url={cfg.api_base} hasKey={cfg.auth !== 'none' && sendsKey(cfg.api_key_env)} />
       </label>
       <label className="dv-as-field">
         <span>API key env var</span>
