@@ -1,13 +1,34 @@
 import { useEffect, useId, useState } from 'react'
+import { CaretDown } from '@phosphor-icons/react'
+import BotFace from '../../BotFace.jsx'
+import { HarnessMark } from '../../brand-marks.jsx'
 import { errorCopy } from '../../error-copy.js'
 import { t } from '../../i18n/index.js'
+import PickerMenu from '../../PickerMenu.jsx'
+import { useConsole } from '../../state/console.jsx'
+import { useAnchoredPicker } from '../../use-anchored-picker.js'
+import { harnessLabel } from '../../harness-names.js'
 import Toggle from '../../Toggle.jsx'
 import { clampAutoFold, clampFoldAway } from './geometry.js'
-import { DEFAULT_PREFS, readPrefs, savePrefs, settingsAvailable } from './island-ipc.js'
+import ShortcutControl from './ShortcutRow.jsx'
+import Swatch from './Swatch.jsx'
+import { slotColour, withSlotColour } from './colours.js'
+import { MAX_SLOTS, chooseMainApp, sanitizeSlots, toggleSlot } from './slots.js'
+import { DEFAULT_PREFS, listDisplays, readPrefs, savePrefs, settingsAvailable } from './island-ipc.js'
 import { rows } from './settings.js'
 import './island-settings.css'
 
-const [onRow, hoverRow, hideRow, foldAwayRow, autoFoldRow] = rows
+const [onRow, hoverRow, foldAwayRow, autoFoldRow, foldedRow, clockRow, displayRow, clickRow, shortcutRow, mainRow, slotsRow] = rows
+
+// What's playing is stored but not offered: nothing in RMA knows it yet.
+const foldedChoices = () => [
+  { id: 'companion', name: t('Companion') },
+  { id: 'time', name: t('Time') },
+  { id: 'datetime', name: t('Date and time') },
+  { id: 'usage', name: t('App usage') },
+  { id: 'empty', name: t('Empty shape') },
+  { id: 'nothing', name: t('Nothing') },
+]
 
 function Words({ row, htmlFor, detailId }) {
   const Name = htmlFor ? 'label' : 'div'
@@ -40,6 +61,96 @@ function NumberRow({ row, value, clamp, min, max, disabled, onSave }) {
   )
 }
 
+function Picker({ row, items, selected, shown, disabled, onChoose }) {
+  const menus = useAnchoredPicker('island')
+  const current = shown ?? items.find((item) => item.id === selected)?.name ?? selected
+  return (
+    <>
+      <Words row={row} />
+      <button type="button" className="pn-btn isl-pick" disabled={disabled}
+        aria-label={`${t(row.label)}: ${current}`} {...menus.trigger(row.key)}>
+        <span>{current}</span>
+        <CaretDown aria-hidden="true" />
+      </button>
+      {menus.isOpen(row.key) && (
+        <PickerMenu label={t(row.label)} hideSearch compact items={items} groups={null} selectedId={selected}
+          onChoose={(id) => { onChoose(id); menus.close() }} {...menus.menu} />
+      )}
+    </>
+  )
+}
+
+/** The Apps this Machine has and the Bots that run here, as slots offer them. */
+function useCatalog() {
+  const { api, capabilities } = useConsole()
+  const [bots, setBots] = useState([])
+  useEffect(() => {
+    if (!api?.ready) return undefined
+    let gone = false
+    api.call('GET', '/bots').then((res) => {
+      const list = Array.isArray(res?.bots) ? res.bots : Array.isArray(res) ? res : []
+      if (!gone) setBots(list.map((bot) => bot.config ?? bot))
+    }, () => {})
+    return () => { gone = true }
+  }, [api])
+  const apps = (capabilities?.harnesses ?? []).filter((h) => h.enabled !== false).map((h) => ({
+    id: `app:${h.id}`,
+    app: h.id,
+    name: harnessLabel(h),
+    hint: h.available ? '' : t('Not connected'),
+  }))
+  return [...apps, ...bots.map((bot) => ({ id: `bot:${bot.id}`, bot, name: bot.name, hint: t('Bot') }))]
+}
+
+function SlotSettings({ prefs, disabled, save }) {
+  const catalog = useCatalog()
+  const current = sanitizeSlots(prefs)
+  const full = current.slots.length >= MAX_SLOTS
+  const apps = catalog.filter((entry) => entry.app).map((entry) => ({ id: entry.id, name: entry.name }))
+  return (
+    <>
+      <div className="pn-list pn-list--tight">
+        <div className="pn-row" data-stg="island-main">
+          <Picker row={mainRow} items={apps} selected={current.mainApp} disabled={disabled}
+            onChoose={(id) => {
+              const next = chooseMainApp(current, id)
+              if (next) save(next)
+            }} />
+        </div>
+        <div className="pn-row" data-stg="island-slots">
+          <Words row={slotsRow} />
+          <span className="pn-detail isl-used">{t('{used} of {max} slots in use', { used: current.slots.length, max: MAX_SLOTS })}</span>
+        </div>
+      </div>
+      <div className="pn-list pn-list--tight">
+        {catalog.map((entry) => {
+          const main = entry.id === current.mainApp
+          const on = main || current.slots.includes(entry.id)
+          const blocked = !on && full
+          return (
+            <div className="pn-row isl-slot-row" key={entry.id}>
+              <Swatch name={entry.name} disabled={disabled} changed={Boolean(prefs.slotColours?.[entry.id])}
+                colour={slotColour(entry.id, prefs.slotColours, entry.bot?.avatar)}
+                onChoose={(value) => save({ slotColours: withSlotColour(prefs.slotColours, entry.id, value, entry.bot?.avatar) })} />
+              <span className="isl-slot-mark" aria-hidden="true">
+                {entry.app ? <HarnessMark harness={entry.app} /> : <BotFace botId={entry.bot.id} avatar={entry.bot.avatar} />}
+              </span>
+              <span className="pn-name pv">{entry.name}</span>
+              <span className="pn-detail">{main ? t('Main App') : entry.hint}</span>
+              <Toggle label={entry.name} checked={on} disabled={disabled || main || blocked}
+                title={blocked ? t('All four slots are in use') : undefined}
+                onChange={() => {
+                  const slots = toggleSlot(current, entry.id)
+                  if (slots) save({ slots })
+                }} />
+            </div>
+          )
+        })}
+      </div>
+    </>
+  )
+}
+
 function IslandSettings() {
   const [prefs, setPrefs] = useState(null)
   const [error, setError] = useState(null)
@@ -64,8 +175,22 @@ function IslandSettings() {
     }
   }
 
+  const [displays, setDisplays] = useState([])
+  useEffect(() => {
+    if (!settingsAvailable) return undefined
+    let gone = false
+    listDisplays().then((list) => { if (!gone) setDisplays(list) }, () => {})
+    return () => { gone = true }
+  }, [])
+
   const shown = prefs ?? DEFAULT_PREFS
   const off = !prefs
+  const displayItems = [
+    { id: 'primary', name: t('Main display') },
+    { id: 'cursor', name: t('Display under the pointer') },
+    ...displays.map((d) => ({ id: d.key, name: d.label })),
+  ]
+  const gone = shown.display.startsWith('at:') && !displays.some((d) => d.key === shown.display)
   const toggle = (row, key) => (
     <>
       <Words row={row} />
@@ -81,7 +206,21 @@ function IslandSettings() {
       </div>
       <div className="pn-list pn-list--tight">
         <div className="pn-row" data-stg="island-hover">{toggle(hoverRow, 'openOnHover')}</div>
-        <div className="pn-row" data-stg="island-hide">{toggle(hideRow, 'hideWhenFolded')}</div>
+        <div className="pn-row" data-stg="island-folded">
+          <Picker row={foldedRow} items={foldedChoices()} selected={shown.foldedStyle} disabled={off}
+            onChoose={(foldedStyle) => save({ foldedStyle })} />
+        </div>
+        <div className="pn-row" data-stg="island-clock">{toggle(clockRow, 'compactClock')}</div>
+        <div className="pn-row" data-stg="island-display">
+          <Picker row={displayRow} items={displayItems} selected={shown.display} disabled={off}
+            shown={gone ? t('Saved display (not connected)') : undefined}
+            onChoose={(display) => save({ display })} />
+        </div>
+        <div className="pn-row" data-stg="island-click">{toggle(clickRow, 'clickOpens')}</div>
+        <div className="pn-row" data-stg="island-shortcut">
+          <Words row={shortcutRow} />
+          <ShortcutControl disabled={off} name={t(shortcutRow.label)} />
+        </div>
         <div className="pn-row" data-stg="island-fold-away">
           <NumberRow row={foldAwayRow} value={shown.foldAwayMinutes} clamp={clampFoldAway} min={1} max={1440}
             disabled={off} onSave={(foldAwayMinutes) => save({ foldAwayMinutes })} />
@@ -91,6 +230,7 @@ function IslandSettings() {
             disabled={off} onSave={(autoFoldSeconds) => save({ autoFoldSeconds })} />
         </div>
       </div>
+      <SlotSettings prefs={shown} disabled={off} save={save} />
       <div className="pn-detail isl-settings-note" role="status">
         {error ?? (settingsAvailable ? '' : t('The island is available in the desktop app.'))}
       </div>

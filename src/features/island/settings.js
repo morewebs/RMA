@@ -8,9 +8,15 @@ export const sections = [
 export const rows = [
   row('island-on', 'island', N_('Show the island'), N_('A small window at the top of the screen that shows which chats are working or waiting for you.'), ['overlay', 'always on top', 'top bar']),
   row('island-hover', 'island', N_('Open on hover'), N_('Resting the pointer on the compact island opens it.'), ['mouse', 'pointer']),
-  row('island-hide', 'island', N_('Hide when folded'), N_('Nothing stays on screen. Point at the very top edge to bring the island back.'), ['invisible', 'wake']),
   row('island-fold-away', 'island', N_('Fold away after'), N_('Minutes before the compact island folds, once the pointer leaves it.'), ['minutes', 'hide']),
   row('island-auto-fold', 'island', N_('Auto-fold after'), N_('Seconds after the pointer leaves the open island, from 5 to 120.'), ['seconds', 'close']),
+  row('island-folded', 'island', N_('When folded, show'), N_('The folded island stays as a small shape at the top of the screen. With Nothing, point at the very top edge to bring it back.'), ['clock', 'time', 'usage', 'hide', 'invisible']),
+  row('island-clock', 'island', N_('Show the clock in the compact island'), N_('The date and time beside the chats.'), ['time', 'date']),
+  row('island-display', 'island', N_('Show on'), N_('Which display the island lives on. A display that is unplugged is used again when it returns.'), ['monitor', 'screen']),
+  row('island-click', 'island', N_('Clicking a chat opens it'), N_('A click on a face in the open island also opens that chat. Shift and click opens it in its own window.'), ['open', 'pop out']),
+  row('island-shortcut', 'island', N_('Shortcut to open the island'), N_('Works from any app and gives the island the keyboard. Off until you set one.'), ['keys', 'desktop wide']),
+  row('island-main', 'island', N_('Main App'), N_('Always in the island, and takes none of the four slots.'), ['slot', 'face']),
+  row('island-slots', 'island', N_('In the island'), N_('Up to four more Apps and Bots. Others show while they are busy.'), ['slots', 'colour', 'bots']),
 ]
 
 export const blurbs = { island: N_('A small window at the top of the screen for your chats.') }

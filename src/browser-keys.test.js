@@ -32,9 +32,10 @@ test('the browser keys are a Browser group of their own, after the app', () => {
     assert.equal(a.group, 'browser')
     assert.match(a.id, /^browser-/)
   }
-  assert.deepEqual(CATALOG, [...ACTIONS, ...BROWSER_ACTIONS, ...ISLAND_ACTIONS])
+  const listed = ACTIONS.filter((a) => a.scope !== 'global')
+  assert.deepEqual(CATALOG, [...listed, ...BROWSER_ACTIONS, ...ISLAND_ACTIONS])
   assert.ok(!ACTIONS.some((a) => a.group === 'browser'))
-  assert.deepEqual(shownActions(false), ACTIONS)
+  assert.deepEqual(shownActions(false), listed)
   assert.deepEqual(shownActions(true), CATALOG)
 })
 

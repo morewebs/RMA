@@ -252,7 +252,9 @@ test('every action in the catalog is wired to the window', async () => {
   // family: FeatureShortcuts wires one per view, and both shells mount it.
   const { FEATURES } = await import('./features/views.js')
   const featureActions = new Set(FEATURES.actions.map((a) => a.id))
-  const missing = ACTIONS.filter((a) => !wired.has(a.id) && !/^model-\d+$/.test(a.id) && !featureActions.has(a.id)).map((a) => a.id)
+  // A desktop-wide key is native: the island's console bridge answers its one.
+  assert.match(readFileSync(new URL('features/island/Bridge.jsx', dir), 'utf8'), /id === 'island-toggle'/)
+  const missing = ACTIONS.filter((a) => a.scope !== 'global' && !wired.has(a.id) && !/^model-\d+$/.test(a.id) && !featureActions.has(a.id)).map((a) => a.id)
   assert.deepEqual(missing, [], `actions a key cannot reach: ${missing.join(', ')}`)
   const index = readFileSync(new URL('features/index.jsx', dir), 'utf8')
   assert.match(index, /useShortcut\(`view-\$\{id\}`, \(\) => onOpen\(id\), enabled\)/, 'feature views keep their generated wire')

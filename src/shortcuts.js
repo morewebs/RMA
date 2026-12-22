@@ -51,6 +51,8 @@ export const ACTIONS = [
   { id: 'view-account', group: 'navigation', label: 'Account', keys: null, navigates: true },
   { id: 'view-mobile', group: 'navigation', label: 'Mobile', keys: null, navigates: true },
   { id: 'view-metrics', group: 'navigation', label: 'Metrics', keys: null, navigates: true },
+  // Native, desktop-wide and unbound until the person sets it in Settings > Island.
+  { id: 'island-toggle', group: 'navigation', label: 'Open or close the island', keys: null, scope: 'global' },
   // Feature views with a shortcut (src/features/<id>/manifest.js), wired by
   // FeatureShortcuts in src/features/index.jsx.
   ...FEATURES.actions,
