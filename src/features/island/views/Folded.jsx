@@ -12,7 +12,8 @@ function useLife(alive) {
     let timer
     const rest = () => {
       timer = setTimeout(() => {
-        setLife(Math.random() < 0.55 ? 'is-blink' : 'is-glance')
+        // Motion can be switched off while the island rests.
+        if (motionAllowed()) setLife(Math.random() < 0.55 ? 'is-blink' : 'is-glance')
         timer = setTimeout(() => { setLife(''); rest() }, 700)
       }, 2500 + Math.random() * 3500)
     }

@@ -445,7 +445,17 @@
   inline-size: 92px;
 }
 
-/* The request card: the head stays, the card under it scrolls. */
+/* The clock sits between the face and the grid when no words join it. */
+.isl-line:empty {
+  display: none;
+}
+
+.isl-line:empty + .isl-clock {
+  flex: 1;
+  text-align: center;
+}
+
+/* The request card: the head and the answers stay, what is asked scrolls. */
 .isl-request {
   display: flex;
   flex: 1;
@@ -459,10 +469,38 @@
 .isl-request .isl-sub + * { margin-inline-start: auto; }
 
 .isl-ask {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-block-size: 0;
+  margin-block-start: var(--space-1);
   overflow-y: auto;
-  scrollbar-width: thin;
+}
+
+.isl-ask ::-webkit-scrollbar,
+.isl-ask::-webkit-scrollbar {
+  inline-size: 6px;
+}
+
+.isl-ask ::-webkit-scrollbar-thumb,
+.isl-ask::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--line-control);
+}
+
+.isl-ask .cv-decision {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+  margin: 0;
+}
+
+/* The conversation spaces these for a long page; here every line counts. */
+.isl-ask .cv-cmd,
+.isl-ask .cv-decision-io,
+.isl-ask .cv-decision .cv-tool-actions {
+  margin: 0;
 }
 
 .isl-note { margin: var(--space-3) 0; color: var(--text-secondary); }
@@ -475,10 +513,17 @@
   background: var(--surface-field);
 }
 
+/* One box takes the room there is, and it is the only thing that scrolls. */
+.isl-ask .cv-decision > .cv-cmd,
+.isl-ask .cv-decision > .cv-decision-io,
+.isl-ask .cv-decision > .cv-bt-detail {
+  flex: 0 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+}
+
 .isl-ask .cv-cmd-text {
   display: block;
-  max-block-size: 44px;
-  overflow: auto;
   padding: var(--space-1) var(--space-2);
   font: 400 12px/1.5 var(--font-mono);
   white-space: pre-wrap;
@@ -496,11 +541,11 @@
 }
 
 .isl-ask .cv-decision-io {
-  display: flex;
-  gap: var(--space-2);
-  max-block-size: 52px;
-  overflow: auto;
   padding: var(--space-1) var(--space-2);
+}
+
+.isl-ask .cv-io-label {
+  display: none;
 }
 
 .isl-ask .cv-decision-io code {
@@ -550,6 +595,9 @@
 .isl-ask .cv-question-form { padding: 0; background: none; }
 .isl-ask .cv-question-header { margin: 0; }
 .isl-ask .cv-question-status { display: none; }
+.isl-ask .cv-question-form { position: relative; }
+.isl-ask .cv-question-progress { position: absolute; inset-block-start: 0; inset-inline-end: var(--space-2); color: var(--text-muted); font-size: 11px; }
+.isl-ask .cv-question-header { block-size: 0; }
 .isl-ask .cv-question-form fieldset { margin: 0; }
 .isl-ask .cv-question-text { font-size: 13px; margin: 0 0 2px; }
 .isl-ask .cv-question-option { min-height: 24px; padding: 2px 8px; font-size: 12px; }

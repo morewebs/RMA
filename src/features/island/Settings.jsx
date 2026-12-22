@@ -7,11 +7,12 @@ import { t } from '../../i18n/index.js'
 import PickerMenu from '../../PickerMenu.jsx'
 import { useConsole } from '../../state/console.jsx'
 import { useAnchoredPicker } from '../../use-anchored-picker.js'
-import { harnessLabel } from '../../harness-names.js'
+import { harnessLabel, harnessName } from '../../harness-names.js'
 import Toggle from '../../Toggle.jsx'
 import { clampAutoFold, clampFoldAway } from './geometry.js'
 import ShortcutControl from './ShortcutRow.jsx'
 import Swatch from './Swatch.jsx'
+import { shownDisplay } from './displays.js'
 import { slotColour, withSlotColour } from './colours.js'
 import { MAX_SLOTS, chooseMainApp, sanitizeSlots, toggleSlot } from './slots.js'
 import { DEFAULT_PREFS, listDisplays, readPrefs, savePrefs, settingsAvailable } from './island-ipc.js'
@@ -83,7 +84,7 @@ function Picker({ row, items, selected, shown, disabled, onChoose }) {
 /** The Apps this Machine has and the Bots that run here, as slots offer them. */
 function useCatalog() {
   const { api, capabilities } = useConsole()
-  const [bots, setBots] = useState([])
+  const [bots, setBots] = useState(null)
   useEffect(() => {
     if (!api?.ready) return undefined
     let gone = false
@@ -99,12 +100,14 @@ function useCatalog() {
     name: harnessLabel(h),
     hint: h.available ? '' : t('Not connected'),
   }))
-  return [...apps, ...bots.map((bot) => ({ id: `bot:${bot.id}`, bot, name: bot.name, hint: t('Bot') }))]
+  const entries = [...apps, ...(bots ?? []).map((bot) => ({ id: `bot:${bot.id}`, bot, name: bot.name, hint: t('Bot') }))]
+  // Until both lists are read, nothing is taken for gone.
+  return { entries, complete: Boolean(bots) && apps.length > 0 }
 }
 
 function SlotSettings({ prefs, disabled, save }) {
-  const catalog = useCatalog()
-  const current = sanitizeSlots(prefs)
+  const { entries: catalog, complete } = useCatalog()
+  const current = sanitizeSlots(prefs, complete ? (id) => catalog.some((entry) => entry.id === id) : undefined)
   const full = current.slots.length >= MAX_SLOTS
   const apps = catalog.filter((entry) => entry.app).map((entry) => ({ id: entry.id, name: entry.name }))
   return (
@@ -112,6 +115,7 @@ function SlotSettings({ prefs, disabled, save }) {
       <div className="pn-list pn-list--tight">
         <div className="pn-row" data-stg="island-main">
           <Picker row={mainRow} items={apps} selected={current.mainApp} disabled={disabled}
+            shown={apps.some((app) => app.id === current.mainApp) ? undefined : harnessName(current.mainApp.slice(4))}
             onChoose={(id) => {
               const next = chooseMainApp(current, id)
               if (next) save(next)
@@ -175,22 +179,23 @@ function IslandSettings() {
     }
   }
 
-  const [displays, setDisplays] = useState([])
+  // Read again after a choice, so the one it points at is marked.
+  const [displays, setDisplays] = useState(null)
   useEffect(() => {
     if (!settingsAvailable) return undefined
     let gone = false
     listDisplays().then((list) => { if (!gone) setDisplays(list) }, () => {})
     return () => { gone = true }
-  }, [])
+  }, [prefs?.display])
 
   const shown = prefs ?? DEFAULT_PREFS
   const off = !prefs
   const displayItems = [
     { id: 'primary', name: t('Main display') },
     { id: 'cursor', name: t('Display under the pointer') },
-    ...displays.map((d) => ({ id: d.key, name: d.label })),
+    ...(displays ?? []).map((d) => ({ id: d.key, name: d.label })),
   ]
-  const gone = shown.display.startsWith('at:') && !displays.some((d) => d.key === shown.display)
+  const display = shownDisplay(shown.display, displays)
   const toggle = (row, key) => (
     <>
       <Words row={row} />
@@ -212,8 +217,8 @@ function IslandSettings() {
         </div>
         <div className="pn-row" data-stg="island-clock">{toggle(clockRow, 'compactClock')}</div>
         <div className="pn-row" data-stg="island-display">
-          <Picker row={displayRow} items={displayItems} selected={shown.display} disabled={off}
-            shown={gone ? t('Saved display (not connected)') : undefined}
+          <Picker row={displayRow} items={displayItems} selected={display.id} disabled={off}
+            shown={display.gone ? t('Saved display (not connected)') : undefined}
             onChoose={(display) => save({ display })} />
         </div>
         <div className="pn-row" data-stg="island-click">{toggle(clickRow, 'clickOpens')}</div>

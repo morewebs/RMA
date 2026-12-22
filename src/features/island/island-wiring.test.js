@@ -55,3 +55,12 @@ test('motion is gated by both switches, chat titles are private, and there are n
     assert.doesNotMatch(read(`src/features/island/${file}`), /\u2014/, file)
   }
 })
+
+test('device and Bot names blur in Privacy mode, tooltips included', () => {
+  const overview = read('src/features/island/views/Overview.jsx')
+  assert.match(overview, /<span className="pv">\{chat\.machine\}<\/span>/)
+  assert.doesNotMatch(overview, /\[app, chat\.machine\]/)
+  assert.match(overview, /isl-other-name\$\{[^}]*' pv'/)
+  assert.match(overview, /title=\{hidden \? undefined : /, 'a tooltip would be a way to peek')
+  assert.match(read('src/features/island/views/Request.jsx'), /startsWith\('bot:'\)[^\n]*pv|isl-sub\$\{[^}]*pv/)
+})

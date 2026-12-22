@@ -14,25 +14,33 @@ const stateWord = (state) => ({
 
 function Card({ slot, prefs, bots, turn, onOpen }) {
   const app = slotName(slot.id, bots)
+  const bot = slot.id.startsWith('bot:')
   const { chat } = slot
   const detail = chat && turn?.chatId === chat.id ? turnDetail(turn.chat, chat.status) : null
-  const line = (slot.state === 'working' && detail?.line) || stateWord(slot.state)
+  // A turn long over is told by its last words.
+  const ended = slot.state === 'idle' ? detail?.final : null
+  const line = (slot.state === 'working' && detail?.line) || ended || stateWord(slot.state)
   return (
     <section className="isl-card" aria-label={app}>
       <div className="isl-card-head">
         <span className="isl-colour" style={{ background: slotColour(slot.id, prefs.slotColours) }} aria-hidden="true" />
-        <span className={`isl-name${chat ? ' pv' : ''}`}>{chat ? chat.title : app}</span>
+        <span className={`isl-name${chat || bot ? ' pv' : ''}`}>{chat ? chat.title : app}</span>
         {chat && (
           <button type="button" className="isl-text-button" onClick={(event) => onOpen(chat.id, event.shiftKey)}>
             {t('Open')}<ArrowUpRight aria-hidden="true" />
           </button>
         )}
       </div>
-      {chat && <div className="isl-sub">{[app, chat.machine].filter(Boolean).join(' - ')}</div>}
+      {chat && (
+        <div className="isl-sub">
+          <span className={bot ? 'pv' : undefined}>{app}</span>
+          {chat.machine && <> - <span className="pv">{chat.machine}</span></>}
+        </div>
+      )}
       <div className={`isl-step is-${slot.state} pv`}>{line}</div>
       <div className="isl-final">
         {detail?.steps > 0 && <span className="isl-count">{t('Step {step} of {steps}', { step: detail.step, steps: detail.steps })}</span>}
-        {detail?.final && <span className="isl-said pv">{detail.final}</span>}
+        {detail?.final && !ended && <span className="isl-said pv">{detail.final}</span>}
       </div>
     </section>
   )
@@ -43,11 +51,14 @@ function Others({ others, prefs, bots, onPress }) {
     <div className="isl-others">
       {others.map((other) => {
         const name = slotName(other.id, bots)
+        // A Bot's name is the user's own; a coding App's is not.
+        const hidden = other.id.startsWith('bot:') && document.documentElement.hasAttribute('data-privacy')
+        const label = `${name}, ${stateWord(other.state)}`
         return (
           <button key={other.id} type="button" className="isl-other" onClick={(event) => onPress(other, event.shiftKey)}
-            aria-label={`${name}, ${stateWord(other.state)}`} title={`${name}, ${stateWord(other.state)}`}>
+            aria-label={label} title={hidden ? undefined : label}>
             <Face slot={other} prefs={prefs} bots={bots} size={24} />
-            <span className="isl-other-name">{name}</span>
+            <span className={`isl-other-name${other.id.startsWith('bot:') ? ' pv' : ''}`}>{name}</span>
           </button>
         )
       })}
