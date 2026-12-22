@@ -601,7 +601,7 @@ function TextIo({ label, raw }) {
 }
 
 /// Permission approvals keep their existing action order and wording.
-function DecisionCard({ item, onAnswer, chatId, busy, reachable }) {
+export function DecisionCard({ item, onAnswer, chatId, busy, reachable }) {
   const { sessions } = useConsole()
   const command = isCommandRun(item.input) ? item.input : null
   const team = isTeamTool(item.toolName) ? teamTool(item.toolName, item.input, { ask: true, sessions, chatId }) : null

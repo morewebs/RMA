@@ -77,8 +77,8 @@ export function readyLine(installed, { known = true } = {}) {
 /// quiet auto-connect beat is not a step (it lasts a moment and has no
 /// control), the manual connect form is one, and the install offer is one
 /// only while it exists.
-export function onboardingSteps({ manual = false, offer = false } = {}) {
-  return ['welcome', ...(manual ? ['setup'] : []), ...(offer ? ['agents'] : []), 'ready']
+export function onboardingSteps({ manual = false, offer = false, practice = false } = {}) {
+  return ['welcome', ...(manual ? ['setup'] : []), ...(offer ? ['agents'] : []), ...(practice ? ['practice'] : []), 'ready']
 }
 
 /// Where the current step sits among the dots. A step whose entry has gone

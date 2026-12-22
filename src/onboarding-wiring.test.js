@@ -30,7 +30,8 @@ test('it opens the harness manager where the person is, and installs nothing its
 test('skipping is a button, not a wall: it lands on the ready screen', () => {
   const view = source('Onboarding.jsx')
   assert.match(view, />\s*Skip for now\s*</)
-  assert.match(view, /onClick=\{\(\) => setStep\('ready'\)\}/)
+  assert.match(view, /onClick=\{\(\) => setStep\(afterAgents\)\}/)
+  assert.match(view, /const afterAgents = startManual \? 'ready' : 'practice'/)
   assert.match(view, /Install an App/)
 })
 
@@ -38,12 +39,12 @@ test('the step runs after the connection and before the ready screen', () => {
   const view = source('Onboarding.jsx')
   // The daemon's answer is what moves the wizard on, and it moves it to the
   // offer only when there is one.
-  assert.match(view, /const afterSetup = \(\) => \(offer\.offer \? 'agents' : 'ready'\)/)
+  assert.match(view, /const afterSetup = \(\) => resume \?\? \(offer\.offer \? 'agents' : startManual \? 'ready' : 'practice'\)/)
   assert.match(view, /setStep\(afterSetup\(\)\)/)
   // The offer stands down by itself once an install lands.
-  assert.match(view, /if \(step === 'agents' && offer\.known && !offer\.offer\) setStep\('ready'\)/)
+  assert.match(view, /if \(step === 'agents' && offer\.known && !offer\.offer\) setStep\(afterAgents\)/)
   // The dots follow the steps the rule returns.
-  assert.match(view, /const steps = onboardingSteps\(\{ manual, offer: offer\.offer \}\)/)
+  assert.match(view, /const steps = onboardingSteps\(\{ manual, offer: offer\.offer, practice: !startManual \}\)/)
   assert.match(view, /const dotOn = stepIndex\(steps, step\)/)
 })
 
@@ -86,7 +87,7 @@ test('the ready screen can step back to the page before it', () => {
   assert.match(view, /onClick=\{\(\) => setStep\(backStep\)\}/)
   // The control sits at the top of the ready panel, above its title.
   const readyAt = view.indexOf("{step === 'ready' && (")
-  const backAt = view.indexOf('className="ob-back"')
+  const backAt = view.indexOf('className="ob-back"', readyAt)
   const titleAt = view.indexOf("You&apos;re all set")
   assert.ok(readyAt !== -1 && backAt > readyAt && titleAt > backAt)
   // The dots stay alone in the footer's centered column.

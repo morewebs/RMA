@@ -17,6 +17,9 @@ import {
   readyLine,
   stepIndex,
 } from './onboarding-steps.js'
+import { MAX_NAME, NAME_KEY, OFFERED_KEY, STEP_KEY, cleanName } from './onboarding-story.js'
+import PracticeStep from './PracticeStep.jsx'
+import { t } from './i18n/index.js'
 import './onboarding.css'
 
 // Every harness the daemon can drive, in their own spellings - the
@@ -24,6 +27,22 @@ import './onboarding.css'
 const ALL_HARNESSES = new Intl.ListFormat('en', { type: 'conjunction' }).format(
   ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo'].map(harnessName),
 )
+
+const stored = (key) => {
+  try {
+    return localStorage.getItem(key) ?? ''
+  } catch {
+    return ''
+  }
+}
+const store = (key, value) => {
+  try {
+    if (value) localStorage.setItem(key, value)
+    else localStorage.removeItem(key)
+  } catch {
+    /* storage unavailable */
+  }
+}
 
 // The connect form's starting address. A saved one is the right answer (this console has
 // talked to that daemon before); otherwise the placeholder describes the shape, never a
@@ -52,10 +71,15 @@ const CONNECT_HINT = 'The background service prints its address when it starts.'
 // offer, not a gate - Skip for now lands on the ready screen, which says how
 // to add one later. `startManual` opens straight on the connect form, for the
 // waiting screen's "connect by address" link, and `onDismiss` closes it again
-// for someone who opened it to look.
-export default function Onboarding({ onDone, onDismiss = null, startManual = false }) {
+// for someone who opened it to look. A first run also rehearses an approval
+// before the ready screen; `resumeAt` picks a half finished one up where it
+// stopped.
+export default function Onboarding({ onDone, onDismiss = null, startManual = false, resumeAt = null }) {
   const { connection, capabilities, connect } = useConsole()
-  const [step, setStep] = useState(startManual ? 'setup' : 'welcome') // welcome | setup | agents | ready
+  // welcome | setup | agents | practice | ready
+  const [resume] = useState(() => (resumeAt === 'welcome' ? null : resumeAt))
+  const [step, setStep] = useState(resume ? 'setup' : startManual ? 'setup' : 'welcome')
+  const [name, setName] = useState(() => stored(NAME_KEY))
   const [manual, setManual] = useState(startManual)
   // Whether the beat has offered the connect form yet, and whether the form
   // on screen was opened from that offer (nothing has failed) or by the wait
@@ -73,7 +97,18 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
   // The step after the connection: the install offer when the machine has no
   // harness at all, otherwise the ready screen. One function, so the button
   // and the quiet beat that follows the daemon's answer cannot disagree.
-  const afterSetup = () => (offer.offer ? 'agents' : 'ready')
+  // The connect form reached from a running console is only a door, so it
+  // rehearses nothing.
+  const afterSetup = () => resume ?? (offer.offer ? 'agents' : startManual ? 'ready' : 'practice')
+  const afterAgents = startManual ? 'ready' : 'practice'
+
+  // Where a first run left halfway picks up, and that it was offered.
+  useEffect(() => {
+    if (!startManual && step !== 'setup') store(STEP_KEY, step)
+  }, [step, startManual])
+  useEffect(() => {
+    if (resumeAt) store(OFFERED_KEY, '1')
+  }, [resumeAt])
 
   const begin = () => {
     if (connection.state === 'connected') setStep(afterSetup())
@@ -105,8 +140,8 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
   // manager installs, the poll reports it, and the step that offered it has
   // nothing left to offer.
   useEffect(() => {
-    if (step === 'agents' && offer.known && !offer.offer) setStep('ready')
-  }, [step, offer.known, offer.offer])
+    if (step === 'agents' && offer.known && !offer.offer) setStep(afterAgents)
+  }, [step, offer.known, offer.offer, afterAgents])
 
   const openForm = () => {
     setChosen(true)
@@ -119,7 +154,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
     setManual(false)
   }
 
-  const steps = onboardingSteps({ manual, offer: offer.offer })
+  const steps = onboardingSteps({ manual, offer: offer.offer, practice: !startManual })
   const dotOn = stepIndex(steps, step)
 
   // The ready screen is the wizard's last page, so back means the page
@@ -145,6 +180,21 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
               Run {ALL_HARNESSES} side by side. Start tasks, follow every session as it
               runs, approve what the agents do, and put routine work on a schedule.
             </p>
+            {!startManual && (
+              <label className="ob-name">
+                <span className="pn-detail">{t('What should RMA call you?')}</span>
+                <input
+                  className="ob-input"
+                  value={name}
+                  maxLength={MAX_NAME}
+                  autoComplete="off"
+                  onChange={(e) => {
+                    setName(e.target.value)
+                    store(NAME_KEY, cleanName(e.target.value))
+                  }}
+                />
+              </label>
+            )}
             <button className="ob-cta ob-cta--outline" onClick={begin}>
               Get started
             </button>
@@ -222,6 +272,10 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
 
         {step === 'agents' && (
           <>
+            <button type="button" className="ob-back" onClick={() => setStep('welcome')}>
+              <CaretLeft size={14} weight="bold" />
+              Back
+            </button>
             <h1 className="ob-title">Add an App</h1>
             <p className="ob-sub">{offer.line}</p>
             <div className="ob-harnesses">
@@ -232,10 +286,20 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
               >
                 Install an App
               </button>
-              <button type="button" className="ob-cta" onClick={() => setStep('ready')}>
+              <button type="button" className="ob-cta" onClick={() => setStep(afterAgents)}>
                 Skip for now
               </button>
             </div>
+          </>
+        )}
+
+        {step === 'practice' && (
+          <>
+            <button type="button" className="ob-back" onClick={() => setStep(offer.offer ? 'agents' : 'welcome')}>
+              <CaretLeft size={14} weight="bold" />
+              Back
+            </button>
+            <PracticeStep onContinue={() => setStep('ready')} />
           </>
         )}
 
@@ -247,7 +311,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
                 Back
               </button>
             )}
-            <h1 className="ob-title">You&apos;re all set</h1>
+            <h1 className="ob-title">You&apos;re all set{cleanName(name) ? `, ${cleanName(name)}` : ''}</h1>
             <p className="ob-sub">{readyLine(installed, { known: capabilities != null })}</p>
             <div className="ob-harnesses">
               {installed.map((h) => {

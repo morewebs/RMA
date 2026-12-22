@@ -252,3 +252,7 @@
     transition: opacity var(--motion-dialog) var(--motion-out);
   }
 }
+
+.ob-name { display: grid; gap: var(--space-1); }
+/* Room for the card and for the line that replaces it. */
+.ob-practice { min-block-size: 168px; }
