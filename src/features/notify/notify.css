@@ -1,0 +1,44 @@
+.ntf {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.ntf-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.ntf-kinds {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ntf-choices {
+  display: flex;
+  flex: none;
+  gap: var(--space-4);
+}
+
+.ntf-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.ntf-time {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The line that reports a refused write keeps its place while it is empty. */
+.ntf-status {
+  min-height: 16px;
+}

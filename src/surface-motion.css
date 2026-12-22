@@ -164,7 +164,7 @@ html :is(.am-tabs button[aria-selected="true"], .bt-nav-tab.is-on, .bs-tab.is-on
     :is(.bp-sheet, .nc-menu.ca-add-menu.is-phone:not(.is-out)) {
       animation: drawer-sheet var(--motion-unfold) var(--motion-land);
     }
-    :is(.workspace-notice, .bs-toast, .plg-toast, .kb-copied, .bt-notice, .am-alert,
+    :is(.workspace-notice, .bs-toast, .kb-copied, .bt-notice, .am-alert,
         .mobile-inline-status, .bt-alert, .pg-warn-block, .tf-notice, .op-notice, .teams-notice) {
       animation: notice-arrive var(--motion-dialog) var(--motion-land);
     }

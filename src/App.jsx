@@ -96,6 +96,7 @@ import { closeWorkspacePane, dockPane, layoutFits, paneCompletion, paneForView, 
 import LeadWorkersModal from './LeadWorkersModal.jsx'
 import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } from './features/index.jsx'
 import ChatWindowShell from './ChatWindowShell.jsx'
+import NotifyWatcher from './features/notify/NotifyWatcher.jsx'
 import {
   canPopOutChat,
   getChatWindowState,
@@ -1885,6 +1886,8 @@ function Shell() {
         workspaceLayoutOpen={Boolean(layoutControl)}
       />
       <FeatureShortcuts onOpen={goView} enabled={activeKeys} />
+      {/* A view over the app covers the chats, so none counts as looked at. */}
+      <NotifyWatcher visible={popup ? '' : watchKey} onOpenChat={(id) => { setPopup(null); openInFocus(id) }} />
       {manualConnect ? (
         <div className="app-body">
           <Onboarding
