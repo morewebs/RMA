@@ -33,7 +33,7 @@ export function signalRows({ sessions, chats, archived, devices, thisDevice }) {
       child: Boolean(session.parent?.chat),
       turnEnd: (current ? live.timeline?.at(-1)?.turnEnd : null) ?? null,
       // Read only for a turn that ended: its last words, or why it stopped.
-      transcript: current ? live.timeline : null,
+      transcript: recordIsCurrent(session, live) ? live.timeline : null,
       error: session.last_error ?? '',
     }
   })

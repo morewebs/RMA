@@ -79,7 +79,8 @@ const LIMIT_REPLY = /^(claude( ai)? usage limit reached|you['\u2019]ve hit your 
 export function recordIsCurrent(session, chat) {
   if (!Array.isArray(chat?.timeline)) return false
   return Number.isSafeInteger(session?.attention_head) && Number.isSafeInteger(chat.foldedSeq)
-    ? chat.foldedSeq >= session.attention_head
+    // The list's head is the next sequence number, one past the last event.
+    ? chat.foldedSeq + 1 >= session.attention_head
     : (chat.foldedAt ?? 0) > (session?.updated_at ?? 0)
 }
 

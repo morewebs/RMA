@@ -82,8 +82,8 @@ test('the last 20 steps are kept and their numbers keep counting', () => {
 })
 
 test('a transcript behind the list is not current', () => {
-  assert.equal(recordIsCurrent({ attention_head: 5 }, { timeline: [], foldedSeq: 4 }), false)
-  assert.equal(recordIsCurrent({ attention_head: 5 }, { timeline: [], foldedSeq: 5 }), true)
+  assert.equal(recordIsCurrent({ attention_head: 5 }, { timeline: [], foldedSeq: 3 }), false)
+  assert.equal(recordIsCurrent({ attention_head: 5 }, { timeline: [], foldedSeq: 4 }), true)
   assert.equal(recordIsCurrent({ updated_at: 10 }, { timeline: [], foldedAt: 11 }), true)
   assert.equal(recordIsCurrent({}, undefined), false)
 })
