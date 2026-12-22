@@ -73,10 +73,12 @@ fn only_a_visible_overlay_with_a_hit_region_reads_the_pointer() {
 }
 
 #[test]
-fn packaged_page_navigation_and_protocol_are_exact() {
+fn a_kind_names_one_window_and_one_page() {
     assert_eq!(overlay_label("voice-bar").as_deref(), Some("ovl-voice-bar"));
+    assert_eq!(page_path("voice-bar"), "index.html?window=voice-bar");
     for kind in [
         "",
+        "chat",
         "../index",
         "voice?daemon",
         "https://evil.test",
@@ -86,16 +88,33 @@ fn packaged_page_navigation_and_protocol_are_exact() {
     ] {
         assert_eq!(overlay_label(kind), None, "{kind}");
     }
-    assert!(page_url("rma-overlay://localhost/index.html"));
-    assert!(page_url("http://rma-overlay.localhost/index.html"));
-    for url in [
-        "http://127.0.0.1:5175/index.html",
-        "https://rma-overlay.localhost/index.html",
-        "rma-overlay://localhost/index.html?window=main",
-        "rma-overlay://localhost/other.html",
-        "rma-overlay://localhost.evil.test/index.html",
-        "rma-overlay://localhost/index.html#main",
+}
+
+#[test]
+fn an_overlay_stays_on_its_own_console_page() {
+    let url = |s: &str| tauri::Url::parse(s).unwrap();
+    let dev = url("http://127.0.0.1:5175");
+    for good in [
+        "tauri://localhost/index.html?window=needs",
+        "http://tauri.localhost/index.html?window=needs",
+        "https://tauri.localhost/?window=needs",
     ] {
-        assert!(!page_url(url), "{url}");
+        assert!(own_page(&url(good), "needs", None), "{good}");
+    }
+    let served = url("http://127.0.0.1:5175/index.html?window=needs");
+    assert!(own_page(&served, "needs", Some(&dev)));
+    assert!(!own_page(&served, "needs", None));
+    for bad in [
+        "tauri://localhost/index.html",
+        "tauri://localhost/index.html?window=island",
+        "tauri://localhost/index.html?window=needs&chatId=1",
+        "tauri://localhost/index.html?window=needs#/settings",
+        "tauri://localhost/other.html?window=needs",
+        "http://tauri.localhost.evil.test/index.html?window=needs",
+        "http://tauri.localhost:8080/index.html?window=needs",
+        "http://127.0.0.1:9999/index.html?window=needs",
+        "https://evil.test/index.html?window=needs",
+    ] {
+        assert!(!own_page(&url(bad), "needs", Some(&dev)), "{bad}");
     }
 }

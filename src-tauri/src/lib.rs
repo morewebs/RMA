@@ -20,9 +20,9 @@ mod features;
 // free-floating window.
 #[cfg(desktop)]
 mod geometry;
-// Native-only foundation: owning features create the windows they need.
 #[cfg(mobile)]
 mod mobile;
+// Native-only foundation: owning features create the windows they need.
 #[cfg(desktop)]
 #[allow(dead_code, reason = "overlay consumers are added by desktop features")]
 mod overlays;

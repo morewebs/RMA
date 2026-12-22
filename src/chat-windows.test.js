@@ -100,7 +100,7 @@ test('pop-out shell wires pin on top, reopen in main window, desktop Enter handl
   const main = read('./main.jsx')
   const css = read('./chat-window.css')
 
-  assert.match(main, /if \(!isPopoutChatWindow\(\)\) startUpdateChecks\(\)/)
+  assert.match(main, /if \(!overlay && !isPopoutChatWindow\(\)\) startUpdateChecks\(\)/)
   assert.match(app, /\{popout \? <ChatWindowShell initialChatId=\{popout\.chatId\} \/> : <Shell \/>\}/)
   assert.match(app, /listenFocusInMain\(/)
   assert.match(app, /listenForwardedAction\(/)
