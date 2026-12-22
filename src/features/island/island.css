@@ -40,7 +40,8 @@
       width var(--motion-retract) var(--motion-land),
       height var(--motion-retract) var(--motion-land),
       border-radius var(--motion-retract) var(--motion-land),
-      box-shadow var(--motion-retract) var(--motion-land);
+      box-shadow var(--motion-retract) var(--motion-land),
+      opacity var(--motion-retract) var(--motion-land);
   }
 
   html:not([data-reduce-motion]) .isl-shape[data-motion='open'] {
@@ -77,16 +78,27 @@
   block-size: 40px;
 }
 
+/* Each state's content keeps its own size at the top centre, so the face sits
+   still while the shape grows or shrinks around it. */
+.isl-folded,
+.isl-compact-button {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
 .isl-folded {
   display: grid;
   place-items: center;
-  block-size: 100%;
+  inline-size: 78px;
+  block-size: 23px;
 }
 
 .isl-compact-button {
   display: block;
-  inline-size: 100%;
-  block-size: 100%;
+  inline-size: 286px;
+  block-size: 31px;
   padding: 0;
   border: 0;
   background: none;

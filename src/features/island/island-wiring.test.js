@@ -44,6 +44,10 @@ test('motion is gated by both switches, chat titles are private, and there are n
   const gated = css.match(/@media \(prefers-reduced-motion: no-preference\) \{\n(?: {2}html:not\(\[data-reduce-motion\]\)[^{]*\{[^}]*\}\n\n?)+\}/)?.[0] ?? ''
   assert.match(gated, /transition:/)
   assert.doesNotMatch(css.replace(gated, ''), /transition/)
+  assert.match(gated, /opacity var\(--motion-retract\)/, 'a hidden island fades away with its shape')
+  // Content of a fixed size at the top: nothing in it moves as the shape resizes.
+  assert.match(css, /\.isl-compact-button \{[^}]*inline-size: 286px;\s*block-size: 31px;/)
+  assert.match(css, /\.isl-folded \{[^}]*inline-size: 78px;\s*block-size: 23px;/)
   assert.match(read('src/features/island/overlays/island.jsx'), /className="isl-name pv"/)
   for (const file of ['island.css', 'overlays/island.jsx', 'Settings.jsx', 'settings.js']) {
     assert.doesNotMatch(read(`src/features/island/${file}`), /\u2014/, file)
