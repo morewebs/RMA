@@ -7,6 +7,7 @@
 // its manifest, `features/<id>.json`, and added below (docs/shell-features.md).
 const COMMANDS: &[&str] = &[
     "daemon_info",
+    "island_chat_files",
     "daemon_restart",
     "reveal_in_folder",
     "tray_prefs",

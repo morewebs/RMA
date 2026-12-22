@@ -70,6 +70,7 @@ import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { chatRights } from './chat-header.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
 import { scopedComposerKey } from './composer-scope.js'
+import { useIslandFiles } from './features/island/chat-files.js'
 import { useComposerDraft } from './useComposerDraft.js'
 import FileChangeCard from './FileChangeCard.jsx'
 import { fileChangeCards } from './file-change-card.js'
@@ -929,6 +930,7 @@ export default function ChatView({
   const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, attachmentHarness?.default_permission)
   const takesImages = takesPictures(attachmentHarness, chat.harness)
+  useIslandFiles(chat.id, composerKey, { images: takesImages, onError: setError })
   // What this window calls the chat's harness: the daemon's own name when the
   // harness list has a row for it (a plugin harness is only named there),
   // else the id the chat carries.

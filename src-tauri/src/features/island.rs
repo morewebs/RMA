@@ -2,6 +2,9 @@
 //! owns where it is and when it takes the mouse; the page draws it.
 
 mod displays;
+#[cfg(windows)]
+mod drop;
+mod inbox;
 mod prefs;
 mod rules;
 
@@ -10,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tauri::{async_runtime, AppHandle, Emitter, EventTarget, Manager, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::overlays::{
     give_keyboard_back, place_window, set_click_through, show_inactive, take_keyboard, Bounds,
@@ -18,6 +22,7 @@ use crate::overlays::{
 use crate::{browser, chat_windows, tray};
 pub use displays::DisplayChoice;
 pub use prefs::{Patch, Prefs};
+use inbox::Inbox;
 use rules::Shape;
 
 const LABEL: &str = "ovl-island";
@@ -27,6 +32,8 @@ const FAR_TICK: Duration = Duration::from_millis(50);
 /// While folded: a glance, so nothing runs 60 times a second for an idle island.
 const FOLDED_TICK: Duration = Duration::from_millis(250);
 const SCREEN_CHECK: Duration = Duration::from_millis(500);
+/// The most a composer takes of one file.
+const CHAT_FILE_LIMIT: u64 = 10 * 1024 * 1024;
 
 struct Island {
     path: Option<PathBuf>,
@@ -35,6 +42,8 @@ struct Island {
     gate: Arc<Mutex<Gate>>,
     /// Ends the folded glance's wait the moment the island unfolds.
     wake: Arc<tokio::sync::Notify>,
+    /// Behind an `Arc`: the drop handler and file copies outlive a command.
+    inbox: Arc<Mutex<Inbox>>,
     /// Held only off the UI thread: creating a window waits on that thread.
     overlay: Mutex<Option<Overlay>>,
 }
@@ -97,6 +106,7 @@ pub(crate) fn install(app: &AppHandle) {
         prefs: Mutex::new(prefs),
         gate: Arc::default(),
         wake: Arc::default(),
+        inbox: Arc::default(),
         overlay: Mutex::new(None),
     });
     if enabled {
@@ -172,6 +182,18 @@ fn sync(app: &AppHandle) -> Result<(), String> {
         ..Gate::default()
     };
     let mut created = Overlay::create(app, "island")?;
+    #[cfg(windows)]
+    {
+        let (app, inbox) = (app.clone(), island.inbox.clone());
+        drop::listen(created.window(), move |paths| {
+            let names: Vec<String> = paths.iter().map(|path| inbox::name_of(path)).collect();
+            inbox
+                .lock()
+                .expect("island inbox lock")
+                .allow(paths.clone(), Instant::now());
+            tell(&app, "island:file-drag", Dropped { paths, names });
+        });
+    }
     let (app, gate) = (app.clone(), island.gate.clone());
     // Nothing is read while the window is still hidden (before `island_hello`).
     created.watch(island.wake.clone(), move |window| {
@@ -291,8 +313,9 @@ fn tick(app: &AppHandle, window: &WebviewWindow, gate: &mut Gate) -> Duration {
         return FOLDED_TICK;
     }
     let at = (dx / scale, dy / scale);
-    // No drop card yet, so a drag over the panel is left to what is under it.
-    let ignore = !rules::hit_test(gate.shape, at, false);
+    // A held button over the panel may be a file on its way to the drop card.
+    let over = dx >= 0.0 && dy >= 0.0 && dx <= size.0 && dy <= size.1;
+    let ignore = !rules::hit_test(gate.shape, at, over && left_button_down());
     if gate.ignoring != Some(ignore) && set_click_through(window, ignore) {
         gate.ignoring = Some(ignore);
     }
@@ -472,6 +495,127 @@ pub async fn island_set_auto_fold(app: AppHandle, seconds: i64) -> Result<(), St
         ..Patch::default()
     };
     change(&app, patch).map(drop)
+}
+
+#[derive(Clone, serde::Serialize)]
+struct Dropped {
+    paths: Vec<PathBuf>,
+    names: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+pub struct Taken {
+    pub token: String,
+    pub name: String,
+    pub size: u64,
+}
+
+/// The private inbox: beside the app's other local data.
+fn inbox_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_local_data_dir()
+        .map(|dir| dir.join("island-inbox"))
+        .map_err(|_| inbox::NOT_COPIED.to_owned())
+}
+
+/// The file dialog, for a click instead of a drag. Its choice counts as a drop.
+#[tauri::command]
+pub async fn island_pick_file(app: AppHandle) -> Result<Option<PathBuf>, String> {
+    let window = window(&app)?;
+    let Some(picked) = app.dialog().file().set_parent(&window).blocking_pick_file() else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|error| error.to_string())?;
+    let island = app.state::<Island>();
+    island
+        .inbox
+        .lock()
+        .expect("island inbox lock")
+        .allow([path.clone()], Instant::now());
+    Ok(Some(path))
+}
+
+#[tauri::command]
+pub async fn island_take_file(app: AppHandle, path: PathBuf) -> Result<Taken, String> {
+    let inbox = app.state::<Island>().inbox.clone();
+    let claimed = inbox
+        .lock()
+        .expect("island inbox lock")
+        .claim(&path, Instant::now());
+    if !claimed {
+        return Err(inbox::NOT_DROPPED.to_owned());
+    }
+    let dir = inbox_dir(&app)?;
+    let (copy, size) = async_runtime::spawn_blocking(move || inbox::copy_in(&path, &dir))
+        .await
+        .map_err(|_| inbox::NOT_COPIED.to_owned())??;
+    let name = inbox::name_of(&copy);
+    let token = inbox.lock().expect("island inbox lock").issue(copy);
+    Ok(Taken { token, name, size })
+}
+
+#[derive(serde::Serialize)]
+pub struct FileBytes {
+    pub name: String,
+    /// Base64.
+    pub data: String,
+}
+
+fn file_bytes(path: &std::path::Path) -> Result<FileBytes, String> {
+    use base64::Engine;
+    let bytes = inbox::read(path, CHAT_FILE_LIMIT)?;
+    Ok(FileBytes {
+        name: inbox::name_of(path),
+        data: base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
+}
+
+#[tauri::command]
+pub async fn island_read_file(app: AppHandle, token: String) -> Result<FileBytes, String> {
+    let path = app
+        .state::<Island>()
+        .inbox
+        .lock()
+        .expect("island inbox lock")
+        .path(&token)?;
+    file_bytes(&path)
+}
+
+/// Puts a dropped file in a chat's composer: kept until that chat's window
+/// asks for it, so a window still opening does not miss it. Never sent.
+#[tauri::command]
+pub async fn island_file_to_chat(
+    app: AppHandle,
+    chat_id: String,
+    token: String,
+) -> Result<(), String> {
+    {
+        let island = app.state::<Island>();
+        let mut inbox = island.inbox.lock().expect("island inbox lock");
+        let path = inbox.path(&token)?;
+        if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > CHAT_FILE_LIMIT) {
+            return Err(inbox::TOO_LARGE.to_owned());
+        }
+        inbox.queue(&chat_id, &token)?;
+    }
+    island_open_chat(app.clone(), chat_id.clone(), false).await?;
+    app.emit("island:chat-files", FocusChat { chat_id })
+        .map_err(|error| error.to_string())
+}
+
+/// What the island has put by for this chat, for its composer to take.
+#[tauri::command]
+pub async fn island_chat_files(
+    app: AppHandle,
+    chat_id: String,
+) -> Result<Vec<FileBytes>, String> {
+    let paths = app
+        .state::<Island>()
+        .inbox
+        .lock()
+        .expect("island inbox lock")
+        .collect(&chat_id);
+    paths.iter().map(|path| file_bytes(path)).collect()
 }
 
 /// The open-island shortcut, which the console hears: pass it on.

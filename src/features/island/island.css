@@ -852,3 +852,165 @@ textarea.isl-field {
 }
 
 .isl-hint.is-error { color: var(--red); }
+
+.isl-drop {
+  display: flex;
+  flex: 1;
+  gap: var(--space-2);
+  min-block-size: 0;
+  margin-block-start: var(--space-2);
+}
+
+.isl-zone {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border: 1px dashed var(--line-control);
+  border-radius: var(--radius-panel);
+  background: none;
+  color: var(--text-primary);
+  font: 500 var(--type-ui) var(--font-sans);
+  cursor: pointer;
+}
+
+.isl-zone:hover { background: var(--surface-hover); }
+
+.isl-zone:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.isl-chips { display: flex; gap: var(--space-1); }
+
+.isl-chips span {
+  padding: 2px var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-compact);
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.isl-into {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  inline-size: 180px;
+}
+
+.isl-target {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  block-size: 22px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-compact);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.isl-target.is-over {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+}
+
+.isl-target .pv {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.isl-taking {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.isl-swallow {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 64px;
+  block-size: 64px;
+}
+
+.isl-swallow > svg {
+  position: absolute;
+  font-size: 24px;
+  color: var(--text-muted);
+  opacity: 0;
+}
+
+.isl-progress {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.isl-progress-words {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.isl-progress-words .pv {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.isl-percent {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.isl-track {
+  block-size: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--surface-field);
+}
+
+.isl-track div {
+  block-size: 100%;
+  background: var(--green);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .isl-swallow > svg {
+    animation: isl-swallow 700ms ease-in 200ms both;
+  }
+}
+
+@keyframes isl-swallow {
+  0% { opacity: 1; transform: translate(-22px, -18px) scale(1.2); }
+  100% { opacity: 0; transform: translate(0, 0) scale(0.3); }
+}
+
+.isl-choose {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.isl-choose-title {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.isl-file { display: inline-flex; align-items: center; gap: var(--space-1); }
+.isl-file .pv { overflow: hidden; text-overflow: ellipsis; }

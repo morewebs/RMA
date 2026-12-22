@@ -260,6 +260,7 @@ pub fn run() {
         .manage(browser::Browser::default())
         .invoke_handler(tauri::generate_handler![
             crate::daemon_info,
+            crate::features::island::island_chat_files,
             daemon_restart,
             reveal_in_folder,
             tray::tray_prefs,
@@ -332,6 +333,10 @@ pub fn run() {
             crate::features::island::island_open_chat,
             crate::features::island::island_open_settings,
             crate::features::island::island_set_auto_fold,
+            crate::features::island::island_pick_file,
+            crate::features::island::island_take_file,
+            crate::features::island::island_read_file,
+            crate::features::island::island_file_to_chat,
             crate::features::island_settings::island_prefs,
             crate::features::island_settings::island_set_prefs,
             crate::features::island_settings::island_list_displays,

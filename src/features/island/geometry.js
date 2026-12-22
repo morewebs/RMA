@@ -22,6 +22,7 @@ export function targetSize(state, { wake = false, foldedWidth = FOLDED.w, view, 
   if (state === 'compact') return clock && gauge ? { w: COMPACT.w + 64, h: COMPACT.h } : COMPACT
   // A dropdown has to fit inside the shape, which is what takes the mouse.
   if (menu) return { w: OPEN.w, h: PANEL.h - 20 }
+  if (view === 'drop') return { w: OPEN.w, h: 176 }
   // A card with options to pick from needs the extra room.
   return view === 'request' && picker ? { w: OPEN.w, h: 200 } : OPEN
 }

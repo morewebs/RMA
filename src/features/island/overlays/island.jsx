@@ -18,7 +18,6 @@ import { motionAllowed } from '../../../workspace-motion.js'
 import { createNotifyStore, isQuietAt } from '../../notify/prefs.js'
 import { playCue, soundStore, soundsAvailable, toggleSounds } from '../../sounds/sounds.js'
 import { createIslandController } from '../controller.js'
-import { refuseDrops } from '../drops.js'
 import { RETRY_MS, createIslandFeed } from '../feed.js'
 import {
   COUNTDOWN_WIDTH, FOLDED, PANEL, countdownFraction, insideShape, shapeRect, shouldPushRect, shrinkDelay, targetSize,
@@ -38,13 +37,16 @@ import Folded from '../views/Folded.jsx'
 import Overview, { Empty } from '../views/Overview.jsx'
 import QuickSettings from '../views/QuickSettings.jsx'
 import NewChat from '../views/NewChat.jsx'
+import Drop from '../views/Drop.jsx'
+import { useDrop } from '../use-drop.js'
+import { dropTargets } from '../upload.js'
 import Request from '../views/Request.jsx'
 import { chatQuestion } from '../../../chat-question.js'
 import '../island.css'
 
 const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 const TEXT_STYLES = ['time', 'datetime', 'usage', 'playing']
-const EMPTY_DRAFT = { harness: null, folder: null, text: '', chatId: null }
+const EMPTY_DRAFT = { harness: null, folder: null, text: '', chatId: null, file: null }
 // The views that are typed into take the keyboard while they are up.
 const TYPING = ['new']
 
@@ -282,7 +284,7 @@ function SoundButton() {
 // The request card's own head takes this row's place.
 function Header({ island, pinned, waiting, onShowCard, page, onPage, onQuick, usage }) {
   const pinLabel = pinned ? t('Let it fold') : t('Keep open')
-  const tabs = [['overview', t('Overview')], ['new', t('New chat')]]
+  const tabs = [['overview', t('Overview')], ['drop', t('Drop')], ['new', t('New chat')]]
   return (
     <div className="isl-head">
       <div className="isl-tabs" role="tablist">
@@ -418,7 +420,6 @@ export default function Island() {
   useFontsLanded()
   useMainWindowPrefs()
   useFixedZoom()
-  useEffect(() => refuseDrops(window), [])
   const { island, view, prefs: stored, setPrefs, chats, bots, accounts, turn, feed, shape } = useIsland()
   const prefs = stored ?? DEFAULT_PREFS
   const [front, setFront] = useState(null)
@@ -444,7 +445,8 @@ export default function Island() {
   // What the island opens on is decided as it opens.
   const opening = useRef(null)
   opening.current = openingView({ request, slots })
-  useLayoutEffect(() => { if (open) setPage(opening.current) }, [open])
+  const dropping = useRef(null)
+  useLayoutEffect(() => { if (open) setPage(dropping.current?.() ? 'drop' : opening.current) }, [open])
   // The keyboard goes back when the island is left, and when the card it was
   // typed into goes.
   const typing = useRef(false)
@@ -487,6 +489,17 @@ export default function Island() {
     if (!open) setUsageCard(null)
   }, [open])
   useEffect(() => { if (shownPage !== 'overview' && shownPage !== 'empty') setUsageCard(null) }, [shownPage])
+
+  const leaveDrop = useCallback(() => {
+    setPage((now) => (now === 'drop' ? opening.current : now))
+  }, [])
+  const drop = useDrop({ island, hushed: quietNow, show: setPage, leave: leaveDrop })
+  dropping.current = drop.active
+  const askAbout = (file) => {
+    setDraft({ ...EMPTY_DRAFT, file: { token: file.token, name: file.name } })
+    drop.cancel()
+    setPage('new')
+  }
 
   const gauge = prefs.usageCompact
   const sizing = {
@@ -633,6 +646,8 @@ export default function Island() {
                     typing.current = true
                     if (hasTauri) shell.focus(true).then(() => field.focus(), () => {})
                   }} />
+              ) : shownPage === 'drop' ? (
+                <Drop drop={drop} targets={dropTargets(slots)} slot={focused} {...faces} onAsk={askAbout} />
               ) : shownPage === 'new' && chats.connected ? (
                 <NewChat api={feed.current?.api()} sessions={chats.sessions} draft={draft} onDraft={onDraft}
                   onStarted={started} onMenu={setMenu} onDialog={holdOpen} onTyping={island.touch} />

@@ -22,6 +22,7 @@
     "core:window:allow-start-dragging",
     "core:window:allow-is-maximized",
     "allow-daemon-info",
+    "allow-island-chat-files",
     "allow-daemon-restart",
     "allow-reveal-in-folder",
     "allow-tray-prefs",

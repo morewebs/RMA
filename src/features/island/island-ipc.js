@@ -35,6 +35,10 @@ export const shell = {
   openChat: (chatId, popout) => invoke('island_open_chat', { chatId, popout }),
   openSettings: () => invoke('island_open_settings'),
   setAutoFold: (seconds) => invoke('island_set_auto_fold', { seconds }),
+  pickFile: () => invoke('island_pick_file'),
+  takeFile: (path) => invoke('island_take_file', { path }),
+  readFile: (token) => invoke('island_read_file', { token }),
+  fileToChat: (chatId, token) => invoke('island_file_to_chat', { chatId, token }),
 }
 
 /** Listens for one of the shell's events to this window; resolves to the disposer. */

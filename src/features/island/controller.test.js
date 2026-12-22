@@ -225,3 +225,12 @@ test('typing starts the countdown again', () => {
   i.clock.advance(5_000)
   assert.equal(i.ctl.snapshot().state, 'compact')
 })
+
+test('folding by hand ends a hold, so the next one is heard', () => {
+  const i = island()
+  i.ctl.holdOpen(true)
+  i.ctl.collapse()
+  assert.equal(i.ctl.snapshot().state, 'compact')
+  i.ctl.holdOpen(true)
+  assert.equal(i.ctl.snapshot().state, 'open')
+})

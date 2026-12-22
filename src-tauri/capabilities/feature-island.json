@@ -18,6 +18,10 @@
     "allow-island-focus",
     "allow-island-open-chat",
     "allow-island-open-settings",
-    "allow-island-set-auto-fold"
+    "allow-island-set-auto-fold",
+    "allow-island-pick-file",
+    "allow-island-take-file",
+    "allow-island-read-file",
+    "allow-island-file-to-chat"
   ]
 }

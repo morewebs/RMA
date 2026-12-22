@@ -99,6 +99,7 @@ export function createIslandController({ play = () => {}, hushed = () => false, 
       const opening = fsm.state !== 'open'
       if (opening) fsm.forceOpen()
       else {
+        busy = false
         fsm.pinned = held
         fsm.forceCompact()
       }
@@ -132,6 +133,7 @@ export function createIslandController({ play = () => {}, hushed = () => false, 
     /** The fold button and Esc. A waiting request is folded, never dropped. */
     collapse: act(({ requestWaiting = false } = {}) => {
       held ||= requestWaiting
+      busy = false
       fsm.pinned = held
       fsm.forceCompact()
     }),

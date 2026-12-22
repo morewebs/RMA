@@ -64,3 +64,15 @@ test('device and Bot names blur in Privacy mode, tooltips included', () => {
   assert.match(overview, /title=\{hidden \? undefined : /, 'a tooltip would be a way to peek')
   assert.match(read('src/features/island/views/Request.jsx'), /startsWith\('bot:'\)[^\n]*pv|isl-sub\$\{[^}]*pv/)
 })
+
+test('a dropped file reaches a composer only through the shell, and is never sent', () => {
+  const drop = read('src/features/island/use-drop.js')
+  assert.match(drop, /postMessageWithAdditionalObjects/)
+  const chat = read('src/features/island/chat-files.js')
+  assert.match(chat, /invoke\('island_chat_files'/)
+  assert.doesNotMatch(chat, /prompt\(|send\(/)
+  assert.match(read('src/ChatView.jsx'), /useIslandFiles\(chat\.id, composerKey/)
+  for (const capability of ['default', 'chat-window']) {
+    assert.match(read(`src-tauri/capabilities/${capability}.json`), /allow-island-chat-files/, capability)
+  }
+})
