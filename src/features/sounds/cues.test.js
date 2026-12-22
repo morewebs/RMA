@@ -66,7 +66,7 @@ test('cues are synthesised: the feature ships no recording', () => {
 })
 
 test('a cue has a switch in Settings only when something plays it', () => {
-  const played = new Set(KINDS.filter((kind) => kind.listed).map((kind) => kind.cue))
+  const played = new Set(KINDS.filter((kind) => kind.listed && kind.cue).map((kind) => kind.cue))
   // Played straight to the engine: a new chat, the answer just given, unmuting.
   for (const event of ['session-start', 'allowed', 'denied', 'unmuted']) played.add(EVENT_CUES[event])
   // The companion's own: pointer play, and the look chosen in Settings.

@@ -130,6 +130,8 @@
 }
 .usage-identity strong { margin-right: auto; font-weight: 600; }
 .usage-plan { text-transform: capitalize; }
+.usage-age { font-size: 12px; color: var(--text-2); }
+:is(.usage-list, .manager-usage) .usage-updated { display: block; color: var(--text-muted); }
 .usage-plan, .usage-list small, .manager-usage small { font-size: 12px; color: var(--text-2); }
 .usage-list .usage-details > div + div { margin-top: 8px; }
 :is(.usage-list, .manager-usage) b { font-weight: 500; }

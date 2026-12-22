@@ -38,6 +38,9 @@ import { useAppAccounts } from './use-app-accounts.js'
 import { CHATGPT_PLAN } from './app-accounts.js'
 import { isCommandRun, shellInner } from './command-card.js'
 import { renderMarkdown } from './markdown.js'
+import { handleCodeCopy } from './md-copy.js'
+import './md-copy.css'
+import { useLanguage } from './i18n/react.jsx'
 import { bodyPreview, MAX_RENDER_LINES, shouldRenderLive } from './render-budget.js'
 import { jsonCaption, jsonIsLarge, jsonShape, readJson } from './json-card.js'
 import ContextRing from './ContextRing.jsx'
@@ -230,15 +233,16 @@ function DevServerChips({ text, chatId }) {
 }
 
 function MarkdownBody({ text, live = false, className, tail = '', messageId }) {
-  const cache = useRef({ text: null, live: false, html: '', at: 0 })
+  const { lang } = useLanguage()
+  const cache = useRef({ text: null, live: false, html: '', at: 0, lang })
   let html = cache.current.html
-  if ((cache.current.text !== text || cache.current.live !== live) &&
+  if ((cache.current.text !== text || cache.current.live !== live || cache.current.lang !== lang) &&
       (!live || shouldRenderLive(cache.current.at))) {
     html = renderMarkdown(text, { live })
-    cache.current = { text, live, html, at: Date.now() }
+    cache.current = { text, live, html, at: Date.now(), lang }
   }
   return <p className={className} data-search-message={messageId} tabIndex={messageId ? -1 : undefined}
-    dangerouslySetInnerHTML={{ __html: html + tail }} />
+    onClick={handleCodeCopy} dangerouslySetInnerHTML={{ __html: html + tail }} />
 }
 
 const RING = [[16, 4], [24.5, 7.5], [28, 16], [24.5, 24.5], [16, 28], [7.5, 24.5], [4, 16], [7.5, 7.5]]

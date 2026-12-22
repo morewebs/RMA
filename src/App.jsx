@@ -102,6 +102,7 @@ import WhatsNew from './whats-new/WhatsNew.jsx'
 import { OFFERED_KEY, STEP_KEY, decideFirstRun } from './onboarding-story.js'
 import UpdateOffers from './UpdateCard.jsx'
 import SampleChats from './demo/SampleChats.jsx'
+import RecapHost from './features/recap/RecapHost.jsx'
 import {
   canPopOutChat,
   getChatWindowState,
@@ -1923,6 +1924,7 @@ function Shell() {
       <WhatsNew busy={!onboarded || manualConnect || Boolean(popup)} />
       <UpdateOffers busy={!onboarded || manualConnect} />
       <SampleChats />
+      {!isMobile && <RecapHost />}
       {manualConnect ? (
         <div className="app-body">
           <Onboarding

@@ -1805,6 +1805,15 @@ short date names of Coucou's `windows/src/i18n/i18n.ts`. The behaviour of
 `src/plans.js`, `src/review-policy.js`, `scripts/channels/` and `flake.nix`
 follows Coucou's rules for the same features.
 
+The address classes in `src/form-checks.js` (`urlExposure`, `isLoopbackHost`)
+adapt Coucou's `windows/src/core/providers.ts`, and the plan window rules in
+`src/usage-plan.js` its `windows/src/core/plan.ts`. The weekly share image
+(`src/features/recap/share.js`) adapts the layout of
+`windows/src/recap/share.ts`, the Monday card's timing
+(`recap-controller.js`) `windows/src/recap/recap.ts`, and the picker rules in
+`src/ask-picker.js` adapt `windows/src/views/chat.ts` and
+`windows/src/core/{providers,subscriptions}.ts`.
+
 `src/companion/` and `src/features/studio/` adapt algorithms of the same
 project closely: the companion engine's tweens, eye projection and particles,
 the desktop geometry and life cycle, the looks file format and formula parser,

@@ -263,7 +263,13 @@ export function createMockBackend() {
       }
       if (path === '/recap/prefs' && method === 'PUT') {
         if (typeof body.enabled === 'boolean') recap.prefs.enabled = body.enabled
+        if (typeof body.hide_projects === 'boolean') recap.prefs.hide_projects = body.hide_projects
         return reply(res, recap.prefs)
+      }
+      if (path === '/recap/shown' && method === 'POST') {
+        const marked = recap.prefs.last_shown_week !== body.week
+        recap.prefs.last_shown_week = body.week
+        return reply(res, { marked })
       }
       if (path === '/recap/history' && method === 'DELETE') {
         recap.turns = []

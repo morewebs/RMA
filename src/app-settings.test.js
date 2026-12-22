@@ -7,6 +7,7 @@ import {
   isDraftDirty,
   isEnvVarRef,
   presetProviderConfig,
+  providerPresets,
   providersMap,
   setIn,
   setProvidersMap,
@@ -90,4 +91,26 @@ test('JSON validator, dirty check, and save payload builder enforce contract', (
     mode: 'replace',
     force_overwrite_invalid: true,
   })
+})
+
+test('DeepSeek, Qwen and Moonshot are one press away for Pi and OpenCode only', () => {
+  const vendors = {
+    deepseek: ['https://api.deepseek.com/v1', 'deepseek-chat', 'DEEPSEEK_API_KEY'],
+    qwen: ['https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-max', 'DASHSCOPE_API_KEY'],
+    moonshot: ['https://api.moonshot.cn/v1', 'moonshot-v1-32k', 'MOONSHOT_API_KEY'],
+  }
+  for (const [id, [url, model, env]] of Object.entries(vendors)) {
+    const pi = presetProviderConfig('pi', id, new Set([id]))
+    assert.equal(pi.id, `${id}-2`)
+    assert.equal(pi.config.baseUrl, url)
+    assert.equal(pi.config.models[0].id, model)
+    assert.equal(apiKeyStatus('pi', pi.config.apiKey).kind, 'env')
+    const open = presetProviderConfig('opencode', id, new Set())
+    assert.equal(open.config.settings.baseURL, url)
+    assert.equal(open.config.settings.apiKey, `{env:${env}}`)
+    assert.ok(open.config.models[model])
+    for (const app of ['pi', 'opencode']) assert.ok(providerPresets(app).some((preset) => preset.id === id))
+    assert.ok(!providerPresets('freehand').some((preset) => preset.id === id))
+  }
+  assert.ok(providerPresets('freehand').some((preset) => preset.id === 'ollama'))
 })

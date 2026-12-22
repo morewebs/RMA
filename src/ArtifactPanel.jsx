@@ -29,6 +29,9 @@ import {
 import PickerMenu from './PickerMenu.jsx'
 import { errorCopy } from './error-copy.js'
 import { renderMarkdown } from './markdown.js'
+import { handleCodeCopy } from './md-copy.js'
+import { useLanguage } from './i18n/react.jsx'
+import './md-copy.css'
 import { useConsole } from './state/console.jsx'
 import './BotSurfaces.css'
 
@@ -312,7 +315,8 @@ function MiniBarChart({ labels = [], series = [] }) {
 function DocumentRenderer({ content, onPickAnchor }) {
   const markdown = String(content?.markdown ?? '')
   const headings = useMemo(() => extractMarkdownHeadings(markdown), [markdown])
-  const html = useMemo(() => renderMarkdown(markdown), [markdown])
+  const { lang } = useLanguage()
+  const html = useMemo(() => renderMarkdown(markdown), [markdown, lang])
 
   return (
     <div className="bs-art-doc">
@@ -331,7 +335,7 @@ function DocumentRenderer({ content, onPickAnchor }) {
           ))}
         </nav>
       )}
-      <div className="bs-doc-body pv" dangerouslySetInnerHTML={{ __html: html }} />
+      <div className="bs-doc-body pv" onClick={handleCodeCopy} dangerouslySetInnerHTML={{ __html: html }} />
     </div>
   )
 }

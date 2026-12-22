@@ -16,6 +16,7 @@ import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import { useArmedRow } from './use-armed-row.js'
 import { formDiffers } from './form-dirty.js'
 import { checkBaseUrl, redactedUrl } from './form-checks.js'
+import ExposureHint from './ExposureHint.jsx'
 import './devices.css'
 import './panels.css'
 import { errorCopy } from './error-copy.js'
@@ -414,6 +415,8 @@ export default function EndpointManager({ harness, deviceId = null, onChanged = 
               {urlProblem}
             </p>
           )}
+          {/* A refused address is already explained above. */}
+          <ExposureHint url={form.baseUrl} hasKey={form.authKind !== 'none'} quiet={Boolean(urlProblem)} />
           <label className="dv-host">
             Model-list path override (optional)
             <input

@@ -1,9 +1,13 @@
-import { useEffect, useId, useReducer, useState } from 'react'
+import { useEffect, useId, useMemo, useReducer, useRef, useState } from 'react'
 import { useConsole } from '../../state/console.jsx'
 import { errorCopy } from '../../error-copy.js'
 import { openPopup } from '../../popups.js'
+import { t } from '../../i18n/index.js'
+import { useLanguage } from '../../i18n/react.jsx'
 import { addDays, previousWeekStart, summarize, weekRangeLabel } from '../../recap-summary.js'
 import { createRecapClient, recapReadout } from './client.js'
+import { ShareDialog } from './SharePanel.jsx'
+import { weekReviewRequest } from './open.js'
 import './recap.css'
 
 const EMPTY = { counts: [], details: [] }
@@ -16,7 +20,7 @@ function Readout({ items, slots, className }) {
       {items.map(([label, value]) => (
         <div key={label} className="wr-entry">
           <dt>{label}</dt>
-          <dd className={label === 'Top project' ? 'pv' : undefined}>{value}</dd>
+          <dd className={label === t('Top project') ? 'pv' : undefined}>{value}</dd>
         </div>
       ))}
       {Array.from({ length: slots - items.length }, (_, n) => (
@@ -31,10 +35,25 @@ function Readout({ items, slots, className }) {
 
 export default function WeekReview() {
   const { api } = useConsole()
+  const { lang } = useLanguage()
   const id = useId()
   const [request, refresh] = useReducer((n) => n + 1, 0)
   const [result, setResult] = useState(null)
-  const current = result?.api === api && result.request === request ? result : null
+  const [sharing, setSharing] = useState(false)
+  const heading = useRef(null)
+
+  useEffect(() => {
+    const reveal = () => {
+      if (!weekReviewRequest.take()) return
+      heading.current?.scrollIntoView({ block: 'nearest' })
+      heading.current?.focus()
+    }
+    reveal()
+    return weekReviewRequest.on(reveal)
+  }, [])
+  // What is on screen stays while it is read again, so nothing blanks and an
+  // open share dialog stays open.
+  const current = result?.api === api ? result : null
   const weekStart = current?.weekStart ?? previousWeekStart(new Date())
 
   useEffect(() => {
@@ -61,25 +80,31 @@ export default function WeekReview() {
   }, [])
 
   const history = current?.history
-  const summary = history ? summarize(history, weekStart) : null
-  const { counts, details } = summary ? recapReadout(summary, history.prefs.hide_projects) : EMPTY
+  // Held across renders: the share picture is drawn again only when the week changes.
+  const summary = useMemo(() => (history ? summarize(history, weekStart) : null), [history, lang])
+  const { counts, details } = summary ? recapReadout(summary, false) : EMPTY
   const status = !api?.ready
-    ? 'Connect to this computer to view weekly history.'
+    ? t('Connect to this computer to view weekly history.')
     : current?.error
       ? errorCopy(current.error)
       : !history
-        ? 'Loading weekly history'
+        ? t('Loading weekly history')
         : !summary
-          ? 'No activity last week.'
+          ? t('No activity last week. RMA counts your Apps’ turns as they happen. Check back next Monday.')
           : ''
+
+  async function hideProjects(hide) {
+    const prefs = await createRecapClient(api).setHideProjects(hide)
+    setResult((last) => (last?.history ? { ...last, history: { ...last.history, prefs } } : last))
+  }
 
   return (
     <section className="wr-recap" aria-labelledby={id}>
       <header className="wr-head">
-        <h2 className="pn-section" id={id}>Week in review</h2>
+        <h2 className="pn-section" id={id} ref={heading} tabIndex={-1}>{t('Week in review')}</h2>
         <span className="wr-range">{weekRangeLabel({ weekStart, weekEnd: addDays(weekStart, 6) })}</span>
       </header>
-      <div className="wr-body" aria-busy={Boolean(api?.ready && !current)}>
+      <div className="wr-body" aria-busy={Boolean(api?.ready && current?.request !== request)}>
         <Readout className="wr-counts" slots={5} items={counts} />
         <Readout className="wr-details" slots={6} items={details} />
         {status && <p className="wr-message" role="status">{status}</p>}
@@ -87,14 +112,18 @@ export default function WeekReview() {
       <div className="wr-foot">
         {history?.prefs.enabled === false && (
           <span>
-            History is off. New turns aren’t counted.{' '}
+            {t('History is off, so new turns aren’t counted.')}{' '}
             <button type="button" className="pn-btn" onClick={() => openPopup('settings', { section: 'recap', key: 'recap-history' })}>
-              Settings
+              {t('Turn it on')}
             </button>
           </span>
         )}
-        {current?.error && <button type="button" className="pn-btn" onClick={refresh}>Try again</button>}
+        {current?.error && <button type="button" className="pn-btn" onClick={refresh}>{t('Try again')}</button>}
+        {summary && <button type="button" className="pn-btn wr-share-open" aria-haspopup="dialog" onClick={() => setSharing(true)}>{t('Share image')}</button>}
       </div>
+      {sharing && summary && (
+        <ShareDialog summary={summary} hideProjects={history.prefs.hide_projects} onHideProjects={hideProjects} onClose={() => setSharing(false)} />
+      )}
     </section>
   )
 }

@@ -11,6 +11,7 @@
 // footnotes, definition lists, mermaid.
 
 import katex from 'katex'
+import { t } from './i18n/index.js'
 import { streamingMathCandidates } from './streaming-math.js'
 
 const ESCAPE = {
@@ -43,6 +44,17 @@ function displayMathHtml(lines, { closed, live = false }) {
     }
   }
   return `<pre class="md-pre"><code>${escapeHtml(tex)}</code></pre>`
+}
+
+// Drawn as paths, not text, so chat search and copying a selection never pick
+// up a word from the button.
+const COPY_ICON = '<svg class="md-copy-idle" viewBox="0 0 256 256" aria-hidden="true"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></svg>'
+const DONE_ICON = '<svg class="md-copy-done" viewBox="0 0 256 256" aria-hidden="true"><path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/></svg>'
+
+/// A fenced block and its copy button (md-copy.js answers the press).
+function codeBlockHtml(lines) {
+  const label = escapeHtml(t('Copy code'))
+  return `<div class="md-pre-wrap"><pre class="md-pre"><code>${escapeHtml(lines.join('\n'))}</code></pre><button type="button" class="md-copy" data-md-copy aria-label="${label}" title="${label}">${COPY_ICON}${DONE_ICON}</button></div>`
 }
 
 /// A safe href: http(s) only - javascript:, data:, and everything else
@@ -300,9 +312,7 @@ export function renderMarkdown(text, { live = false } = {}) {
         flushAll()
         fence = { lines: [] }
       } else {
-        out.push(
-          `<pre class="md-pre"><code>${escapeHtml(fence.lines.join('\n'))}</code></pre>`,
-        )
+        out.push(codeBlockHtml(fence.lines))
         fence = null
       }
       continue
@@ -400,7 +410,7 @@ export function renderMarkdown(text, { live = false } = {}) {
   // A stream that ends mid-fence still shows its code so far; mid-$$ its
   // math so far (a stream may be cut inside a formula).
   if (fence != null) {
-    out.push(`<pre class="md-pre"><code>${escapeHtml(fence.lines.join('\n'))}</code></pre>`)
+    out.push(codeBlockHtml(fence.lines))
   }
   if (displayMath != null && displayMath.length > 0) {
     out.push(displayMathHtml(displayMath, { closed: false, live }))

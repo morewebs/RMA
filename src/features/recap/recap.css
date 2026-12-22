@@ -104,3 +104,99 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+.wr-foot .wr-share-open { margin-inline-start: auto; }
+
+.wr-share {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+/* Drawn at 1080 x 1920 and scaled down, so the box is its size before it is drawn. */
+.wr-share-canvas {
+  block-size: min(480px, 50dvh);
+  aspect-ratio: 9 / 16;
+  max-inline-size: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-canvas);
+}
+
+.wr-share-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.wr-share-note,
+.wr-share-status {
+  min-block-size: 2lh;
+  margin: 0;
+  text-align: center;
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.wr-card {
+  container-type: inline-size;
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.wr-card-title {
+  margin: 0;
+  font: 600 var(--type-section) var(--font-sans);
+}
+
+.wr-card-range {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-accent);
+  font: 400 var(--type-caption) var(--font-sans);
+  cursor: pointer;
+}
+
+.wr-faces { display: grid; }
+
+.wr-face {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.wr-face[data-off] { visibility: hidden; }
+
+.wr-card .wr-counts,
+.wr-card .wr-details { padding: var(--space-2) 0; }
+
+.wr-card-empty {
+  margin: 0;
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.wr-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-start: auto;
+  padding-block-start: var(--space-2);
+}
+
+.wr-face-share .wr-share-canvas { block-size: 114px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .wr-face {
+    transition: opacity 120ms var(--motion-out), visibility 120ms;
+  }
+}
+
+.wr-face[data-off] { opacity: 0; }

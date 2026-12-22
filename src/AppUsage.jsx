@@ -8,6 +8,7 @@ import { HarnessMark } from './brand-marks.jsx'
 import MotionFold from './MotionFold.jsx'
 import { harnessName } from './harness-names.js'
 import { quotaTone } from './acp-manager.js'
+import { ageLabel } from './usage-plan.js'
 import { UsageDetails, useAppUsage } from './UsageDetails.jsx'
 import './app-usage.css'
 
@@ -20,6 +21,8 @@ export default function AppUsage({ chat, onMetrics }) {
 function UsageAccount({ account, now }) {
   const details = useId()
   const [expanded, setExpanded] = useState(account.active)
+  // Codex says how old its numbers are beside the plan; the others at the end.
+  const age = account.app === 'codex' ? ageLabel(account.updated_at, now) : null
   return (
     <section>
       <button type="button" className="usage-identity" aria-expanded={expanded} aria-controls={details}
@@ -27,10 +30,11 @@ function UsageAccount({ account, now }) {
         <span aria-hidden="true" style={{ display: 'flex' }}><HarnessMark harness={account.app} size={16} /></span>
         <strong>{harnessName(account.app)}{account.label && ` · ${account.label}`}</strong>
         <span className="usage-plan">{account.plan}</span>
+        {age && <span className="usage-age">{account.plan ? `· ${age}` : age}</span>}
         <CaretRight size={13} aria-hidden="true" />
       </button>
       <MotionFold id={details} open={expanded}>
-        <UsageDetails account={account} now={now} />
+        <UsageDetails account={account} now={now} aged={account.app !== 'codex'} />
       </MotionFold>
     </section>
   )
