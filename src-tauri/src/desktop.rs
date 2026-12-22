@@ -324,6 +324,12 @@ pub fn run() {
             crate::features::focus::focus_resume,
             crate::features::focus::focus_stop,
             crate::features::focus::focus_set,
+            crate::features::island::island_hello,
+            crate::features::island::island_set_folded,
+            crate::features::island::island_set_rect,
+            crate::features::island::island_fit_zoom,
+            crate::features::island_settings::island_prefs,
+            crate::features::island_settings::island_set_prefs,
             // ---- end feature commands ----
         ])
         .setup(|app| {
@@ -338,6 +344,7 @@ pub fn run() {
             window_prefs::load(app.handle());
             window_prefs::apply(app.handle());
             crate::features::focus::install(app.handle());
+            crate::features::island::install(app.handle());
             // The console's webview gets no engine context menu: every action
             // on the console is a control the app draws (browser/mod.rs has
             // the longer reason). Tab pages keep theirs on purpose.
@@ -374,6 +381,9 @@ pub fn run() {
                 {
                     api.prevent_close();
                     let _ = window.hide();
+                } else {
+                    // The island is no reason to stay running.
+                    crate::features::island::close(window.app_handle());
                 }
             }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() == "main" => {

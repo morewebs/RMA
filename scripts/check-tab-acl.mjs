@@ -623,7 +623,7 @@ function selfTest() {
   )
 
   reset()
-  for (const file of [join(CAPS, console_capability), join(CAPS, popout_capability), join(CAPS, 'mobile.json')]) {
+  for (const file of [...bodies.keys()].filter((each) => dirname(each) === join(CAPS))) {
     edit(file, (cap) => {
       cap.permissions = cap.permissions.filter((permission) => permission !== 'allow-daemon-info')
     })

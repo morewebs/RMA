@@ -14,3 +14,7 @@
 pub mod focus;
 #[cfg(desktop)]
 pub mod global_keys;
+#[cfg(desktop)]
+pub mod island;
+#[cfg(desktop)]
+pub mod island_settings;

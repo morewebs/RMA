@@ -1,0 +1,4 @@
+{
+  "commands": ["island_hello", "island_set_folded", "island_set_rect", "island_fit_zoom"],
+  "platform": "desktop"
+}
