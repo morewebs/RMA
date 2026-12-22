@@ -43,6 +43,8 @@ import { SidebarSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useConsole } from './state/console.jsx'
 import { chatStatus } from './state/reducer.js'
 import { attentionForSession, attentionTitle, needsYou } from './needs-you.js'
+import RowLive from './features/attention/RowLive.jsx'
+import { recordIsCurrent } from './features/attention/live.js'
 import { duplicatedNames, folderless, followLeads, heldStates, projectFor, projectIndex, projectLine, projectName, projectWorkspace, sections, unreadProjects, waitingProjects } from './projects.js'
 import { activeSessions } from './archive.js'
 import { deviceName, machinePickerItems, sessionsForMode, signedIn } from './cloud.js'
@@ -362,6 +364,7 @@ export default function Sidebar({
         liveStatus,
         polledStatus: chatStatus(session.status),
         attention: attentionForSession(session, live),
+        record: recordIsCurrent(session, live) ? live : null,
         harness: session.harness,
         workspace: session.workspace ?? null,
         updatedAt: session.updated_at ?? 0,
@@ -1450,6 +1453,7 @@ export default function Sidebar({
             {phone && mode === 'cloud' && row.device && (
               <span className="chat-device pv">{row.device}</span>
             )}
+            <RowLive record={row.record} status={row.status} />
           </div>
           {!phone && mode === 'cloud' && row.device && (
             <span className="chat-device pv">{row.device}</span>
