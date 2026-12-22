@@ -243,6 +243,14 @@ export function createMockBackend() {
         ] },
         { app: 'grok', windows: [{ label: 'Weekly', left: 76 }] },
       ] })
+      // The workspace's revision stream: opened and left open; nothing changes on its own.
+      if (path === '/stream') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
+        res.write(': preview\n\n')
+        streams.set('workspace', (streams.get('workspace') ?? new Set()).add(res))
+        res.on('close', () => streams.get('workspace')?.delete(res))
+        return
+      }
       if (path === '/sessions' && method === 'GET') return reply(res, sessions.map(sessionIndexRow))
       if (path === '/sessions' && method === 'POST') {
         const chat = session(randomUUID(), null, body.harness, body.workspace || '/preview/openremote')

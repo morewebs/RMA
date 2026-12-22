@@ -4,11 +4,16 @@ import { createMockBackend } from './mock-preview/backend.mjs'
 // Separate origin/storage and opt-in process; normal dev and production are untouched.
 const backend = createMockBackend()
 const port = Number(process.env.OPENREMOTE_MOCK_PORT ?? 5176)
+// The island's window is transparent: in a browser it sits on a stand-in desktop.
+const backdrop = (url = '') => (url.includes('window=island')
+  ? [{ tag: 'style', injectTo: 'head', children: 'html { background: #3d4a5c !important }' }]
+  : [])
+
 const server = await createServer({
   server: { host: '127.0.0.1', port, strictPort: true },
   plugins: [{
     name: 'openremote-mock-preview',
-    transformIndexHtml: { order: 'pre', handler: () => [{
+    transformIndexHtml: { order: 'pre', handler: (_html, { originalUrl }) => [...backdrop(originalUrl), {
       tag: 'script', injectTo: 'head-prepend', children: `
         localStorage.setItem('openremote-daemon-url', location.origin + '/__mock');
         localStorage.setItem('openremote-daemon-token', 'mock-preview');

@@ -42,6 +42,11 @@ Unimplemented backend actions return a readable
 501 error rather than claiming success. Add API fixtures as new backend-driven
 features need them; frontend-only changes need no fixture updates.
 
+The island window is at <http://127.0.0.1:5176/?window=island>, on a plain
+backdrop. The page's own mouse stands in for the shell's pointer reports. Set
+its preferences in the console, then reload:
+`localStorage.setItem('openremote-island-preview', '{"hideWhenFolded":true}')`.
+
 This is for inspecting and iterating on UI. Continue using `npm run dev` with
 a real backend or `npm run tauri:dev` to validate actual app integrations,
 agent behavior, native dialogs, browser webviews and phone pairing. Normal dev
