@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readdirSync } from 'node:fs'
+import { EVENT_EMOTES } from '../../companion/emotes.js'
+import { POINTER_CUES } from '../../companion/island-link.js'
 import { KINDS } from '../notify/kinds.js'
 import {
   CUES, CUE_ALIASES, CUE_EXTENSIONS, EVENT_CUES, MAX_CUE_BYTES, MAX_CUE_NAME,
@@ -66,5 +68,7 @@ test('cues are synthesised: the feature ships no recording', () => {
 test('a cue has a switch in Settings only when something plays it', () => {
   const played = new Set(KINDS.filter((kind) => kind.listed).map((kind) => kind.cue))
   played.add(EVENT_CUES.unmuted)
+  // The companion's own: pointer play, and the look chosen in Settings.
+  for (const cue of [...POINTER_CUES, EVENT_EMOTES['look-chosen'].cue]) played.add(cue)
   assert.deepEqual(CUES.filter((cue) => cue.listed).map((cue) => cue.name).sort(), [...played].sort())
 })

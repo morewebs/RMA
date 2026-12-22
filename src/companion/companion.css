@@ -1,0 +1,22 @@
+/* The companion's hit box: the canvas reaches above it so particles can fly. */
+.cmp-slot {
+  position: relative;
+  display: block;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.cmp-slot:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cmp-slot-canvas {
+  position: absolute;
+  inset: auto auto 0 0;
+  pointer-events: none;
+}
