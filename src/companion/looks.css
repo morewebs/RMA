@@ -26,7 +26,7 @@
   position: relative;
   display: grid;
   place-items: center;
-  block-size: 52px;
+  block-size: 60px;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
@@ -51,6 +51,8 @@
 .lk-icon {
   inline-size: 40px;
   block-size: 40px;
+  /* Auto's word sits under its picture, so every picture keeps the same line. */
+  margin-block-end: var(--space-2);
 }
 
 .lk-auto {
