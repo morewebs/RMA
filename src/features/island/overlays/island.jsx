@@ -4,7 +4,7 @@
 // page's own mouse events stand in for the shell.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { CaretUp, PushPin, PushPinSlash, SpeakerHigh, SpeakerSlash } from '@phosphor-icons/react'
+import { CaretUp, GearSix, PushPin, PushPinSlash, SpeakerHigh, SpeakerSlash } from '@phosphor-icons/react'
 import { DaemonApi, loadConnection } from '../../../api/daemon.js'
 import { loadArchived } from '../../../archive.js'
 import { useEscLayer } from '../../../esc-layer.js'
@@ -33,6 +33,7 @@ import {
 import Compact from '../views/Compact.jsx'
 import Folded from '../views/Folded.jsx'
 import Overview, { Empty } from '../views/Overview.jsx'
+import QuickSettings from '../views/QuickSettings.jsx'
 import Request from '../views/Request.jsx'
 import { chatQuestion } from '../../../chat-question.js'
 import '../island.css'
@@ -183,7 +184,7 @@ function useIsland() {
   useEffect(() => { if (prefs) island.setPrefs(prefs) }, [island, prefs])
   useEffect(() => { feed.current?.setOpen(view.state === 'open') }, [view.state])
 
-  return { island, view, prefs, chats, bots, accounts, turn, feed, shape }
+  return { island, view, prefs, setPrefs, chats, bots, accounts, turn, feed, shape }
 }
 
 // The state the page draws. It lags the machine in one direction: the window
@@ -273,11 +274,15 @@ function SoundButton() {
 }
 
 // The request card's own head takes this row's place.
-function Header({ island, pinned, waiting, onShowCard }) {
+function Header({ island, pinned, waiting, onShowCard, quick, onQuick }) {
   const pinLabel = pinned ? t('Let it fold') : t('Keep open')
   return (
     <div className="isl-head">
       <span className="isl-title">{t('Overview')}</span>
+      <button type="button" className="isl-button isl-gear" aria-pressed={quick} aria-label={t('Quick settings')}
+        title={t('Quick settings')} onClick={onQuick}>
+        <GearSix aria-hidden="true" />
+      </button>
       <SoundButton />
       {waiting && (
         <button type="button" className="isl-text-button isl-back" onClick={onShowCard}>{t('Needs you')}</button>
@@ -399,7 +404,7 @@ export default function Island() {
   useMainWindowPrefs()
   useFixedZoom()
   useEffect(() => refuseDrops(window), [])
-  const { island, view, prefs: stored, chats, bots, accounts, turn, feed, shape } = useIsland()
+  const { island, view, prefs: stored, setPrefs, chats, bots, accounts, turn, feed, shape } = useIsland()
   const prefs = stored ?? DEFAULT_PREFS
   const [front, setFront] = useState(null)
   const [page, setPage] = useState('empty')
@@ -470,6 +475,19 @@ export default function Island() {
     setPage(next.view)
   }
   const later = () => island.collapse({ requestWaiting: true })
+  // The gear opens its card over whatever was there, and closes it again.
+  const behind = useRef('overview')
+  const toggleQuick = () => {
+    if (shownPage === 'quick') return setPage(behind.current)
+    behind.current = shownPage
+    setPage('quick')
+  }
+  const readCloud = useCallback(async () => (await feed.current?.cloud())?.state ?? null, [feed])
+  const saveAutoFold = (seconds) => {
+    if (hasTauri) shell.setAutoFold(seconds).catch((error) => console.error('RMA: the setting could not be saved', error))
+    else setPrefs((value) => ({ ...value, autoFoldSeconds: seconds }))
+  }
+  const openSettings = () => { if (hasTauri) shell.openSettings().catch(() => {}) }
 
   const act = useRef(null)
   act.current = (event) => {
@@ -486,7 +504,7 @@ export default function Island() {
         setPage('overview')
       }
     } else if (action.kind === 'settings') {
-      if (hasTauri) shell.openSettings().catch(() => {})
+      openSettings()
     } else if (action.kind === 'pin') island.setPinned(!view.pinned)
     else if (action.kind === 'collapse') island.collapse()
     else later()
@@ -528,7 +546,7 @@ export default function Island() {
             <div className="isl-open" style={{ blockSize: size.h - 1 }}>
               {!asking && (
                 <Header island={island} pinned={view.pinned} waiting={Boolean(request)}
-                  onShowCard={() => setPage('request')} />
+                  onShowCard={() => setPage('request')} quick={shownPage === 'quick'} onQuick={toggleQuick} />
               )}
               {asking ? (
                 <Request request={request} item={item} failed={failed} {...faces}
@@ -539,6 +557,9 @@ export default function Island() {
                     typing.current = true
                     if (hasTauri) shell.focus(true).then(() => field.focus(), () => {})
                   }} />
+              ) : shownPage === 'quick' ? (
+                <QuickSettings autoFoldSeconds={prefs.autoFoldSeconds} connected={chats.connected}
+                  readCloud={readCloud} onAutoFold={saveAutoFold} onOpenSettings={openSettings} />
               ) : !chats.connected ? (
                 <div className="isl-empty"><span>{headline(chats)}</span></div>
               ) : shownPage === 'empty' ? (

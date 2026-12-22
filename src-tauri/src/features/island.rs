@@ -463,6 +463,17 @@ pub fn island_open_settings(app: AppHandle) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// The quick settings card's one stored choice; the rest of the preferences
+/// are the console's to change.
+#[tauri::command]
+pub async fn island_set_auto_fold(app: AppHandle, seconds: i64) -> Result<(), String> {
+    let patch = Patch {
+        auto_fold_seconds: Some(seconds),
+        ..Patch::default()
+    };
+    change(&app, patch).map(drop)
+}
+
 /// The open-island shortcut, which the console hears: pass it on.
 pub(crate) fn toggle(app: &AppHandle) {
     let _ = app.emit_to(EventTarget::webview(LABEL), "island:toggle", ());

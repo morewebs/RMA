@@ -17,6 +17,7 @@
     "allow-island-fit-zoom",
     "allow-island-focus",
     "allow-island-open-chat",
-    "allow-island-open-settings"
+    "allow-island-open-settings",
+    "allow-island-set-auto-fold"
   ]
 }

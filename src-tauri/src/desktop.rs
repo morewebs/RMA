@@ -331,6 +331,7 @@ pub fn run() {
             crate::features::island::island_focus,
             crate::features::island::island_open_chat,
             crate::features::island::island_open_settings,
+            crate::features::island::island_set_auto_fold,
             crate::features::island_settings::island_prefs,
             crate::features::island_settings::island_set_prefs,
             crate::features::island_settings::island_list_displays,

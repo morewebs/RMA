@@ -327,6 +327,7 @@ export function createIslandFeed({
       tracker.seen(chatId)
       publish({ ...last, chats: last.chats.map((c) => (c.id === chatId ? { ...c, badge: null } : c)) })
     },
+    cloud: async () => (await api?.cloud()) ?? null,
     decisions: async (chatId) => (await api?.decisions(chatId)) ?? [],
     answer: async (decisionId, response) => {
       if (!api) throw new Error('The app is not connected yet.')

@@ -33,6 +33,7 @@ export const shell = {
   focus: (focused) => invoke('island_focus', { focused }),
   openChat: (chatId, popout) => invoke('island_open_chat', { chatId, popout }),
   openSettings: () => invoke('island_open_settings'),
+  setAutoFold: (seconds) => invoke('island_set_auto_fold', { seconds }),
 }
 
 /** Listens for one of the shell's events to this window; resolves to the disposer. */
