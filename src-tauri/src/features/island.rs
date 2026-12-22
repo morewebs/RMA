@@ -230,6 +230,23 @@ struct Pointer {
     y: f64,
 }
 
+/// What a look at the displays calls for.
+#[derive(Debug, PartialEq)]
+enum Look {
+    /// Not the moment to move, or no display to go to: ask again.
+    Wait,
+    Stay,
+    Move,
+}
+
+fn look<T: PartialEq>(may_move: bool, found: Option<T>, last: Option<T>) -> Look {
+    match found {
+        Some(found) if may_move && Some(&found) != last.as_ref() => Look::Move,
+        Some(_) if may_move => Look::Stay,
+        _ => Look::Wait,
+    }
+}
+
 /// One look at the pointer and the display, on the UI thread, so a click-through
 /// change lands in the same tick as the pointer read that asked for it.
 fn tick(app: &AppHandle, window: &WebviewWindow, gate: &mut Gate) -> Duration {
@@ -246,9 +263,10 @@ fn tick(app: &AppHandle, window: &WebviewWindow, gate: &mut Gate) -> Duration {
                 left_button_down(),
             );
         let cursor = window.cursor_position().ok().map(|at| (at.x, at.y));
-        let now = screen(app, &gate.display, cursor);
-        if may_move && now.is_some() && now != gate.screen {
-            gate.moved = false;
+        let what = look(may_move, screen(app, &gate.display, cursor), gate.screen);
+        // A choice that lands on the screen already in use is settled too.
+        gate.moved &= what == Look::Wait;
+        if what == Look::Move {
             let _ = place(app, window, gate);
             tell(app, "island:screen-changed", ());
         }
@@ -451,12 +469,23 @@ pub(crate) fn toggle(app: &AppHandle) {
 }
 
 pub(crate) fn display_list(app: &AppHandle) -> Vec<DisplayChoice> {
-    displays::list(app)
+    displays::list(app, &current(app).display)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::opens_popout;
+    use super::{look, opens_popout, Look};
+
+    #[test]
+    fn a_moved_preference_is_settled_by_one_look() {
+        // The new choice is the screen it is on: nothing moves, and no more
+        // looking between the half seconds.
+        assert_eq!(look(true, Some(1), Some(1)), Look::Stay);
+        assert_eq!(look(true, Some(2), Some(1)), Look::Move);
+        assert_eq!(look(true, Some(1), None), Look::Move);
+        assert_eq!(look(false, Some(2), Some(1)), Look::Wait);
+        assert_eq!(look::<u8>(true, None, Some(1)), Look::Wait);
+    }
 
     #[test]
     fn a_chat_with_its_own_window_or_a_shift_press_opens_there() {

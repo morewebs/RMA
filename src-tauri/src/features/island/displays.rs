@@ -112,29 +112,40 @@ pub struct DisplayChoice {
     pub key: String,
     pub label: String,
     pub primary: bool,
+    /// The one a saved choice points at, matched as the island matches it.
+    pub chosen: bool,
 }
 
 fn label(number: usize, d: &DisplayId) -> String {
     format!("Display {number} - {} x {} at {}, {}", d.w, d.h, d.x, d.y)
 }
 
-pub(crate) fn list(app: &AppHandle) -> Vec<DisplayChoice> {
+fn choices(ids: &[DisplayId], primary: Option<&DisplayId>, pref: &str) -> Vec<DisplayChoice> {
+    let chosen = pick_display(pref, ids);
+    ids.iter()
+        .enumerate()
+        .map(|(i, d)| DisplayChoice {
+            key: d.key(),
+            label: label(i + 1, d),
+            primary: primary == Some(d),
+            chosen: chosen == Some(i),
+        })
+        .collect()
+}
+
+pub(crate) fn list(app: &AppHandle, pref: &str) -> Vec<DisplayChoice> {
     let primary = app
         .primary_monitor()
         .ok()
         .flatten()
         .map(|m| DisplayId::of(&m));
-    app.available_monitors()
+    let ids: Vec<DisplayId> = app
+        .available_monitors()
         .unwrap_or_default()
         .iter()
         .map(DisplayId::of)
-        .enumerate()
-        .map(|(i, d)| DisplayChoice {
-            key: d.key(),
-            label: label(i + 1, &d),
-            primary: primary.as_ref() == Some(&d),
-        })
-        .collect()
+        .collect();
+    choices(&ids, primary.as_ref(), pref)
 }
 
 #[cfg(test)]
@@ -193,6 +204,20 @@ mod tests {
         assert!(should_follow(false, 32.0, false));
         assert!(!should_follow(false, 160.0, false));
         assert!(!should_follow(true, 0.0, true));
+    }
+
+    #[test]
+    fn the_list_marks_the_display_a_saved_choice_still_points_at() {
+        let lap = d("eDP-1", 0, 0, 1920, 1200);
+        let ext = d("HDMI-1", 1920, 0, 1920, 1080);
+        // Saved before the displays were rearranged.
+        let saved = d("HDMI-1", -1920, 0, 1920, 1080).key();
+        let list = choices(&[lap.clone(), ext.clone()], Some(&lap), &saved);
+        assert_eq!(
+            list.iter().map(|c| (c.primary, c.chosen)).collect::<Vec<_>>(),
+            [(true, false), (false, true)]
+        );
+        assert!(choices(&[lap, ext], None, "primary").iter().all(|c| !c.chosen));
     }
 
     #[test]
