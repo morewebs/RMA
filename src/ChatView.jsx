@@ -637,7 +637,7 @@ function DecisionCard({ item, onAnswer, chatId, busy, reachable, away, within })
     answer(picked)
   }
   return (
-    <div className="cv-decision" onKeyDown={onKeyDown}>
+    <div className="cv-decision" data-decision={item.id} onKeyDown={onKeyDown}>
       {place && <p className="cv-decision-nochoice">{t('Request {position} of {total}', place)}</p>}
       {command && (
         <div className="cv-cmd pv">

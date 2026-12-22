@@ -44,6 +44,7 @@ export const ACTIONS = [
   { id: 'first-chat', group: 'navigation', label: 'First chat', keys: 'Alt+Home' },
   { id: 'last-chat', group: 'navigation', label: 'Last chat', keys: 'Alt+End' },
   { id: 'view-settings', group: 'navigation', label: 'Settings', keys: 'Mod+,', navigates: true },
+  { id: 'go-to-request', group: 'navigation', label: 'Next request', keys: 'Mod+Alt+A', navigates: true },
   { id: 'mute-sounds', group: 'navigation', label: 'Sound cues on or off', keys: 'Mod+Alt+S' },
   { id: 'view-automations', group: 'navigation', label: 'Automations', keys: null, navigates: true },
   { id: 'view-plugins', group: 'navigation', label: 'Plugins', keys: null, navigates: true },
