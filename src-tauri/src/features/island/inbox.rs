@@ -22,12 +22,19 @@ pub(crate) const NOT_COPIED: &str = "not-copied";
 pub(crate) const GONE: &str = "gone";
 pub(crate) const TOO_LARGE: &str = "too-large";
 
+struct Queued {
+    chat: String,
+    token: String,
+    /// The webview the chat was brought up in.
+    to: String,
+}
+
 #[derive(Default)]
 pub(crate) struct Inbox {
     allowed: Vec<(PathBuf, Instant)>,
     issued: HashMap<String, PathBuf>,
     /// Copies waiting for a chat's composer to collect them.
-    queued: Vec<(String, String)>,
+    queued: Vec<Queued>,
 }
 
 impl Inbox {
@@ -72,20 +79,31 @@ impl Inbox {
             .ok_or(GONE)
     }
 
-    pub(crate) fn queue(&mut self, chat: &str, token: &str) -> Result<(), &'static str> {
+    pub(crate) fn queue(&mut self, chat: &str, token: &str, to: &str) -> Result<(), &'static str> {
         self.path(token)?;
-        self.queued.push((chat.to_owned(), token.to_owned()));
+        self.queued.push(Queued {
+            chat: chat.to_owned(),
+            token: token.to_owned(),
+            to: to.to_owned(),
+        });
         Ok(())
     }
 
-    /// The copies waiting for a chat, each handed out once.
-    pub(crate) fn collect(&mut self, chat: &str) -> Vec<PathBuf> {
+    /// The copies waiting for a chat, each handed out once, to the webview
+    /// they were meant for: the console may hold the same chat behind a window
+    /// of its own. `gone` says a meant-for webview is no longer there.
+    pub(crate) fn collect(
+        &mut self,
+        chat: &str,
+        caller: &str,
+        gone: impl Fn(&str) -> bool,
+    ) -> Vec<PathBuf> {
         let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queued)
             .into_iter()
-            .partition(|(queued, _)| queued == chat);
+            .partition(|held| held.chat == chat && (held.to == caller || gone(&held.to)));
         self.queued = rest;
         mine.iter()
-            .filter_map(|(_, token)| self.path(token).ok())
+            .filter_map(|held| self.path(&held.token).ok())
             .collect()
     }
 }
@@ -234,13 +252,35 @@ mod tests {
         let token = inbox.issue(path.clone());
         assert_ne!(token, inbox.issue(path.clone()));
         assert_eq!(inbox.path("made-up"), Err(GONE));
-        assert_eq!(inbox.queue("chat", "made-up"), Err(GONE));
+        assert_eq!(inbox.queue("chat", "made-up", "main"), Err(GONE));
         assert_eq!(read(&inbox.path(&token).unwrap(), 5).unwrap(), b"hello");
         assert_eq!(read(&path, 4), Err(TOO_LARGE));
-        inbox.queue("chat", &token).unwrap();
-        assert!(inbox.collect("other").is_empty());
-        assert_eq!(inbox.collect("chat"), [path]);
-        assert!(inbox.collect("chat").is_empty());
+        inbox.queue("chat", &token, "main").unwrap();
+        assert!(inbox.collect("other", "main", |_| false).is_empty());
+        assert_eq!(inbox.collect("chat", "main", |_| false), [path]);
+        assert!(inbox.collect("chat", "main", |_| false).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_queued_copy_waits_for_the_window_it_was_meant_for_while_that_window_lives() {
+        let dir = scratch("window");
+        let path = dir.join("a.txt");
+        std::fs::write(&path, b"hello").unwrap();
+        let mut inbox = Inbox::default();
+        let token = inbox.issue(path.clone());
+        inbox.queue("chat", &token, "chat-win-1").unwrap();
+        assert!(inbox.collect("chat", "main", |_| false).is_empty());
+        assert_eq!(
+            inbox.collect("chat", "chat-win-1", |_| false),
+            [path.clone()]
+        );
+        // Closed before it took the file: whoever shows the chat next gets it.
+        inbox.queue("chat", &token, "chat-win-1").unwrap();
+        assert_eq!(
+            inbox.collect("chat", "main", |to| to == "chat-win-1"),
+            [path]
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

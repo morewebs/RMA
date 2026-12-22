@@ -501,7 +501,7 @@ struct FocusChat {
 // Async: a pop-out is a new window, which waits on the UI thread.
 #[tauri::command]
 pub async fn island_open_chat(app: AppHandle, chat_id: String, popout: bool) -> Result<(), String> {
-    if opens_popout(chat_windows::has_window_for(&app, &chat_id), popout) {
+    if opens_popout(chat_windows::window_for(&app, &chat_id).is_some(), popout) {
         chat_windows::chat_window_open(app, chat_id, None).await?;
     } else {
         tray::show_main(&app);
@@ -625,6 +625,9 @@ pub async fn island_file_to_chat(
     chat_id: String,
     token: String,
 ) -> Result<(), String> {
+    // The window that will show the chat, which is the only one to take the file.
+    let to =
+        chat_windows::window_for(&app, &chat_id).unwrap_or_else(|| browser::CONSOLE.to_owned());
     {
         let island = app.state::<Island>();
         let mut inbox = island.inbox.lock().expect("island inbox lock");
@@ -632,7 +635,7 @@ pub async fn island_file_to_chat(
         if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > CHAT_FILE_LIMIT) {
             return Err(inbox::TOO_LARGE.to_owned());
         }
-        inbox.queue(&chat_id, &token)?;
+        inbox.queue(&chat_id, &token, &to)?;
     }
     island_open_chat(app.clone(), chat_id.clone(), false).await?;
     app.emit("island:chat-files", FocusChat { chat_id })
@@ -641,13 +644,19 @@ pub async fn island_file_to_chat(
 
 /// What the island has put by for this chat, for its composer to take.
 #[tauri::command]
-pub async fn island_chat_files(app: AppHandle, chat_id: String) -> Result<Vec<FileBytes>, String> {
+pub async fn island_chat_files(
+    app: AppHandle,
+    webview: tauri::Webview,
+    chat_id: String,
+) -> Result<Vec<FileBytes>, String> {
     let paths = app
         .state::<Island>()
         .inbox
         .lock()
         .expect("island inbox lock")
-        .collect(&chat_id);
+        .collect(&chat_id, webview.label(), |to| {
+            app.get_webview(to).is_none()
+        });
     paths.iter().map(|path| file_bytes(path)).collect()
 }
 
