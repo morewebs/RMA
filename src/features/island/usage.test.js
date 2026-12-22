@@ -40,3 +40,11 @@ test('the compact island grows by 64 only with both the clock and the gauge', ()
   assert.equal(targetSize('compact', { gauge: true }).w, 288)
   assert.equal(targetSize('compact', { clock: true, gauge: true }).w, 352)
 })
+
+test('a corner island draws no folded line and no gauge, so it reads for neither', () => {
+  const prefs = { foldedStyle: 'usage', usageCompact: true, usageOpen: ['codex'], position: 'bottom-right' }
+  assert.equal(usageCadence(prefs, 'folded'), 0)
+  assert.equal(usageCadence(prefs, 'compact'), 0)
+  assert.equal(usageCadence(prefs, 'open'), 60)
+  assert.equal(usageCadence({ ...prefs, position: 'top' }, 'folded'), 300)
+})

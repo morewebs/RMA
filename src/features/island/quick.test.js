@@ -21,6 +21,9 @@ test('badges tell this Machine and Cloud apart', () => {
   assert.deepEqual(tones({ connected: false, cloud: 'online' }), ['machine:red', 'cloud:green'])
   assert.deepEqual(tones({ cloud: 'signed-out' }), ['machine:green', 'cloud:muted'])
   assert.deepEqual(tones({ cloud: 'error' }), ['machine:green', 'cloud:red'])
+  // On its way is not a fault either.
+  assert.deepEqual(tones({ cloud: 'connecting' }), ['machine:green', 'cloud:muted'])
+  assert.deepEqual(tones({ cloud: 'offline' }), ['machine:green', 'cloud:red'])
   // Not read yet is not a fault.
   assert.deepEqual(tones({ connected: null }), ['machine:muted', 'cloud:muted'])
 })
