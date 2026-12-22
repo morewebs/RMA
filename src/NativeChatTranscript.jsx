@@ -3,19 +3,23 @@ import { ArrowDown } from '@phosphor-icons/react'
 import { HarnessMark } from './brand-marks.jsx'
 import { harnessName } from './harness-names.js'
 import { renderMarkdown } from './markdown.js'
+import { handleCodeCopy } from './md-copy.js'
+import { useLanguage } from './i18n/react.jsx'
+import './md-copy.css'
 import { appendNativeHistory, shouldFollowLive } from './state/native-chats.js'
 import './native-chats.css'
 
 const EMPTY_HISTORY = { items: [], before: null, next: null, gaps: 0 }
 
 const NativeMessage = memo(function NativeMessage({ item }) {
-  const html = useMemo(() => item.role === 'assistant' ? renderMarkdown(item.text) : '', [item.role, item.text])
+  const { lang } = useLanguage()
+  const html = useMemo(() => item.role === 'assistant' ? renderMarkdown(item.text) : '', [item.role, item.text, lang])
   if (item.role === 'tool') return <p className="native-tool-item">Tool activity <span>· Details in the original App</span></p>
   return (
     <article className={'native-message native-message-' + item.role}>
       <span className="native-speaker">{item.role === 'user' ? 'You' : 'Assistant'}</span>
       {item.role === 'assistant'
-        ? <div className="cv-agent pv" dangerouslySetInnerHTML={{ __html: html }} />
+        ? <div className="cv-agent pv" onClick={handleCodeCopy} dangerouslySetInnerHTML={{ __html: html }} />
         : <div className="native-message-text pv">{item.text}</div>}
       {item.limited && <small>Some content is only available in the original App.</small>}
     </article>

@@ -244,3 +244,23 @@ test('web links still link, with or without angle brackets, and nothing unsafe b
   // An image keeps its own rule: no stray "!" in front of a label.
   assert.ok(!renderMarkdown('![shot](docs/shot.png)').includes('class="md-ref"'))
 })
+
+test('each fenced block carries its own copy button, with no text to pick up', () => {
+  const html = renderMarkdown('```js\na()\n```\nand\n```\n<b>\n```')
+  const buttons = html.match(/<button[^>]*data-md-copy[^>]*>[\s\S]*?<\/button>/g)
+  assert.equal(buttons.length, 2)
+  for (const button of buttons) {
+    assert.match(button, /type="button"/)
+    assert.match(button, /aria-label="Copy code"/)
+    assert.equal(button.replace(/<[^>]+>/g, ''), '')
+  }
+  assert.match(html, /<\/pre><button/)
+  assert.ok(html.includes('&lt;b&gt;'))
+  // A block still streaming has one too.
+  assert.match(renderMarkdown('```sh\nls'), /data-md-copy/)
+})
+
+test('inline code and formulas get no copy button', () => {
+  assert.doesNotMatch(renderMarkdown('Run `ls` now.'), /data-md-copy/)
+  assert.doesNotMatch(renderMarkdown('$$\n\\frac{\n$$'), /data-md-copy/)
+})
