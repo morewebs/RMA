@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{async_runtime, AppHandle, Emitter, EventTarget, Manager, WebviewWindow};
 
-use crate::overlays::{place_window, set_click_through, Bounds, Overlay};
+use crate::overlays::{place_window, set_click_through, show_inactive, Bounds, Overlay};
 pub use prefs::{Patch, Prefs};
 use rules::Shape;
 
@@ -27,6 +27,8 @@ struct Island {
     prefs: Mutex<Prefs>,
     /// Shared by the commands and the tick, which both run on the UI thread.
     gate: Arc<Mutex<Gate>>,
+    /// Ends the folded glance's wait the moment the island unfolds.
+    wake: Arc<tokio::sync::Notify>,
     /// Held only off the UI thread: creating a window waits on that thread.
     overlay: Mutex<Option<Overlay>>,
 }
@@ -79,6 +81,7 @@ pub(crate) fn install(app: &AppHandle) {
         path,
         prefs: Mutex::new(prefs),
         gate: Arc::default(),
+        wake: Arc::default(),
         overlay: Mutex::new(None),
     });
     if enabled {
@@ -145,7 +148,9 @@ fn sync(app: &AppHandle) -> Result<(), String> {
     let mut created = Overlay::create(app, "island")?;
     let (app, gate) = (app.clone(), island.gate.clone());
     // Nothing is read while the window is still hidden (before `island_hello`).
-    created.watch(move |window| tick(&app, window, &mut gate.lock().expect("island gate lock")));
+    created.watch(island.wake.clone(), move |window| {
+        tick(&app, window, &mut gate.lock().expect("island gate lock"))
+    });
     *overlay = Some(created);
     Ok(())
 }
@@ -275,7 +280,8 @@ pub fn island_hello(app: AppHandle) -> Result<Prefs, String> {
         };
         place(&app, &window, &mut gate)?;
     }
-    window.show().map_err(|error| error.to_string())?;
+    // Never the active window: turning the island on must not take the keyboard.
+    show_inactive(&window).map_err(|error| error.to_string())?;
     // Showing rebuilds the extended style too.
     set_click_through(&window, false);
     Ok(prefs)
@@ -295,7 +301,13 @@ pub fn island_set_folded(
     if folded {
         gate.folded_size = rules::clamp_folded((width, height));
     }
-    place(&app, &window, &mut gate)
+    place(&app, &window, &mut gate)?;
+    if !folded {
+        // The whole panel has the mouse until a tick says otherwise, and the
+        // folded glance is slow: look now, or clicks under the panel are lost.
+        island.wake.notify_one();
+    }
+    Ok(())
 }
 
 #[tauri::command]

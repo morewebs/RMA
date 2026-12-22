@@ -12,7 +12,7 @@ use tauri::{
     AppHandle, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 
 mod rules;
 use rules::{ignore_cursor, overlay_label, own_page, page_path, place};
@@ -77,9 +77,15 @@ impl Overlay {
     /// Runs `tick` on the UI thread, again after whatever it answers, until the
     /// overlay is dropped or hidden. For an overlay whose shape and pointer
     /// rules are its own; it replaces the region worker, never joins it.
-    pub(crate) fn watch(&mut self, tick: impl FnMut(&WebviewWindow) -> Duration + Send + 'static) {
+    /// `wake.notify_one()` brings the next tick forward, so a slow glance does
+    /// not outlast the change that ends it.
+    pub(crate) fn watch(
+        &mut self,
+        wake: Arc<Notify>,
+        tick: impl FnMut(&WebviewWindow) -> Duration + Send + 'static,
+    ) {
         self.stop_poll();
-        self.poll = Some(Poll::watch(self.window.clone(), tick));
+        self.poll = Some(Poll::watch(self.window.clone(), wake, tick));
     }
 
     pub(crate) fn show(&mut self, placement: Placement<'_>, mode: ClickMode) -> Result<(), String> {
@@ -116,7 +122,7 @@ impl Overlay {
             window.set_size(PhysicalSize::new(bounds.width, bounds.height))?;
             // A regional overlay starts safe even before its first tick.
             window.set_ignore_cursor_events(!matches!(mode, ClickMode::Interactive))?;
-            window.show()
+            show_inactive(window)
         })();
         if let Err(error) = open {
             let _ = self.hide();
@@ -199,6 +205,7 @@ impl Poll {
 
     fn watch(
         window: WebviewWindow,
+        wake: Arc<Notify>,
         tick: impl FnMut(&WebviewWindow) -> Duration + Send + 'static,
     ) -> Self {
         let live = Arc::new(AtomicBool::new(true));
@@ -221,11 +228,16 @@ impl Poll {
                 }
                 // At most one pending tick, even when the UI thread is busy.
                 let Ok(wait) = receive.await else { break };
-                tokio::time::sleep(wait).await;
+                rest(wait, &wake).await;
             }
         });
         Self { live, task }
     }
+}
+
+/// Sleeps between two ticks, or until `wake` says there is something to see.
+async fn rest(wait: Duration, wake: &Notify) {
+    let _ = tokio::time::timeout(wait, wake.notified()).await;
 }
 
 /// Puts an overlay at physical bounds. A move across displays can rescale the
@@ -278,4 +290,163 @@ fn keep_off_switcher(window: &WebviewWindow) {
     }
     #[cfg(not(windows))]
     let _ = window;
+}
+
+/// Shows an overlay without letting it become the active window. The windowing
+/// layer shows a window made hidden with `SW_SHOW`, which activates even a
+/// no-activate tool window and takes the keyboard from whoever had it.
+pub(crate) fn show_inactive(window: &WebviewWindow) -> tauri::Result<()> {
+    let current = window.clone();
+    // Inline when already on the UI thread, which owns the window.
+    window.run_on_main_thread(move || {
+        #[cfg(windows)]
+        let shown = current
+            .hwnd()
+            .and_then(|hwnd| without_activation(hwnd, || current.show()));
+        #[cfg(not(windows))]
+        let shown = current.show();
+        if let Err(error) = shown {
+            eprintln!("openremote: an overlay could not be shown: {error}");
+        }
+    })
+}
+
+/// Runs `run`, which shows `window`, while this thread refuses to activate it.
+#[cfg(windows)]
+fn without_activation<R>(window: windows::Win32::Foundation::HWND, run: impl FnOnce() -> R) -> R {
+    use std::cell::Cell;
+    use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, GetWindowThreadProcessId, SetWindowsHookExW, UnhookWindowsHookEx,
+        HCBT_ACTIVATE, WH_CBT,
+    };
+
+    thread_local!(static REFUSED: Cell<usize> = const { Cell::new(0) });
+
+    unsafe extern "system" fn refuse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code == HCBT_ACTIVATE as i32 && wparam.0 == REFUSED.get() {
+            return LRESULT(1);
+        }
+        // SAFETY: the arguments are passed on as they came.
+        unsafe { CallNextHookEx(None, code, wparam, lparam) }
+    }
+
+    REFUSED.set(window.0 as usize);
+    // SAFETY: a hook on the window's own thread, which is the calling one, and
+    // taken off before this returns.
+    let hook = unsafe {
+        let thread = GetWindowThreadProcessId(window, None);
+        SetWindowsHookExW(WH_CBT, Some(refuse), None, thread)
+    };
+    let result = run();
+    if let Ok(hook) = hook {
+        // SAFETY: the hook set just above.
+        let _ = unsafe { UnhookWindowsHookEx(hook) };
+    }
+    REFUSED.set(0);
+    result
+}
+
+#[cfg(all(test, windows))]
+mod activation_tests {
+    use super::without_activation;
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, SetActiveWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, IsWindowVisible, ShowWindow, SW_SHOW, WINDOW_EX_STYLE,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    };
+
+    // Declared here so no windows-crate feature is turned on for a test.
+    #[link(name = "user32")]
+    extern "system" {
+        fn CreateDesktopW(
+            name: PCWSTR,
+            device: PCWSTR,
+            mode: *const u8,
+            flags: u32,
+            access: u32,
+            security: *const u8,
+        ) -> isize;
+        fn SetThreadDesktop(desktop: isize) -> i32;
+    }
+
+    fn window(style: WINDOW_EX_STYLE) -> HWND {
+        // SAFETY: a system class, on this thread, with no parameters to keep.
+        unsafe {
+            CreateWindowExW(
+                style,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                80,
+                24,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .expect("a test window")
+    }
+
+    #[test]
+    fn showing_an_overlay_leaves_the_active_window_alone() {
+        // A thread with a desktop of its own, so nothing reaches the screen.
+        std::thread::spawn(|| {
+            const GENERIC_ALL: u32 = 0x1000_0000;
+            // SAFETY: plain calls on a thread that owns no window yet.
+            unsafe {
+                let null = std::ptr::null();
+                let desktop = CreateDesktopW(
+                    w!("rma-overlay-test"),
+                    PCWSTR::null(),
+                    null,
+                    0,
+                    GENERIC_ALL,
+                    null,
+                );
+                assert!(desktop != 0 && SetThreadDesktop(desktop) != 0);
+            }
+            let other = window(WINDOW_EX_STYLE(0));
+            let overlay = window(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+            // SAFETY: both windows belong to this thread and are alive.
+            unsafe {
+                let _ = ShowWindow(other, SW_SHOW);
+                let _ = SetActiveWindow(other);
+                assert_eq!(GetActiveWindow(), other);
+                // What the windowing layer does for a window made hidden.
+                without_activation(overlay, || {
+                    let _ = ShowWindow(overlay, SW_SHOW);
+                });
+                assert!(IsWindowVisible(overlay).as_bool());
+                assert_eq!(GetActiveWindow(), other, "showing it took the keyboard");
+                // The hook is gone: a later activation is not refused.
+                let _ = SetActiveWindow(overlay);
+                assert_eq!(GetActiveWindow(), overlay);
+                let _ = DestroyWindow(overlay);
+                let _ = DestroyWindow(other);
+            }
+        })
+        .join()
+        .expect("the window thread");
+    }
+}
+
+#[cfg(test)]
+mod rest_tests {
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_nudge_ends_the_wait_between_two_ticks() {
+        let wake = tokio::sync::Notify::new();
+        // Said before the loop reached its rest: still heard.
+        wake.notify_one();
+        let started = Instant::now();
+        tauri::async_runtime::block_on(super::rest(Duration::from_secs(2), &wake));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
 }
