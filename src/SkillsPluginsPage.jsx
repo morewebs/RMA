@@ -1,5 +1,6 @@
 import { BookOpen, PuzzlePiece } from '@phosphor-icons/react'
 import './skills-plugins.css'
+import PageBand from './companion/PageBand.jsx'
 
 export default function SkillsPluginsPage({ view, onSelect, children }) {
   return (
@@ -16,6 +17,7 @@ export default function SkillsPluginsPage({ view, onSelect, children }) {
           ))}
         </nav>
       </header>
+      <PageBand id={view} />
       {children}
     </section>
   )

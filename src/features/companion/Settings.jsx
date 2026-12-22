@@ -7,10 +7,11 @@ import LooksGrid from '../../companion/LooksGrid.jsx'
 import { setCompanionPrefs } from '../../companion/prefs.js'
 import { useCompanionPrefs } from '../../companion/use-prefs.js'
 import { t } from '../../i18n/index.js'
+import Toggle from '../../Toggle.jsx'
 import { rows } from './settings.js'
 import '../../companion/looks.css'
 
-const [looksRow] = rows
+const [looksRow, headersRow] = rows
 
 let version = 0
 const subscribeLooks = (fn) => looks.subscribe(() => { version++; fn() })
@@ -41,6 +42,13 @@ function CompanionSettings() {
         </div>
         <LooksGrid choice={choice} ids={looks.ids()} onTry={setTried} onChoose={choose} />
         <div className="pn-detail" role="status">{refused ? t('This browser would not keep the choice.') : null}</div>
+      </div>
+      <div className="pn-row" data-stg="companion-headers">
+        <div>
+          <div className="pn-name">{t(headersRow.label)}</div>
+          <div className="pn-detail">{t(headersRow.detail)}</div>
+        </div>
+        <Toggle label={t(headersRow.label)} checked={prefs.headers} onChange={() => setRefused(!setCompanionPrefs({ headers: !prefs.headers }))} />
       </div>
     </div>
   )

@@ -24,6 +24,7 @@ import { activeSessions } from './archive.js'
 import './devices.css'
 import './panels.css'
 import './metrics.css'
+import PageBand from './companion/PageBand.jsx'
 
 // The one date format both captions read in, so a bar's tooltip and the line
 // under the strip never disagree about how a day is written.
@@ -61,6 +62,7 @@ export default function MetricsView({ web = false }) {
 
   return (
     <div className="panel mx-view">
+      <PageBand id="metrics" />
       <header className="dv-head">
         <div>
           <h1 className="dv-title">Metrics</h1>

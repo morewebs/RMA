@@ -16,6 +16,7 @@ import { nextRunLabel, nextScheduledRule } from './next-run.js'
 import { RULE_GONE, registerRuleRun, ruleCannotRun, ruleControl } from './rule-run.js'
 import './devices.css'
 import './automations.css'
+import PageBand from './companion/PageBand.jsx'
 
 const VIEWS = [
   { id: 'rules', label: 'Rules' },
@@ -140,6 +141,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
   return (
     <div className="automations">
       <div className="am-workspace">
+        <PageBand id="automations" />
         <header className="am-head">
           <div>
             <h1>Automations</h1>
