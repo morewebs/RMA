@@ -27,9 +27,9 @@ export const CUES = Object.freeze([
   chat('finished', N_('Finished'), true),
   chat('failed', N_('Failed'), true),
   chat('limited', N_('Rate limited'), true),
-  chat('started', N_('Started')),
-  chat('answered', N_('Answer sent')),
-  chat('dismissed', N_('Request dismissed')),
+  chat('started', N_('Started'), true),
+  chat('answered', N_('Answer sent'), true),
+  chat('dismissed', N_('Request dismissed'), true),
   chat('unmuted', N_('Sound turned on'), true),
   chat('message', N_('Message')),
 

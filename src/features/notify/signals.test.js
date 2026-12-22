@@ -144,3 +144,10 @@ test('a finish carries the last line, a failure its reason, a limit its own kind
   assert.deepEqual(end({ status: 'failed', error: 'API Error: 429' }), ['limited', undefined])
   assert.deepEqual(end({ status: 'idle' }), ['finished', undefined])
 })
+
+test('a chat that appears already working has been started', () => {
+  const t = tracker()
+  assert.deepEqual(t.observe([row()]), [], 'the first picture is not news')
+  assert.deepEqual(t.observe([row(), row({ id: 'new' })]), [{ started: 'new' }])
+  assert.deepEqual(t.observe([row(), row({ id: 'new' }), row({ id: 'w', child: true }), row({ id: 'old', updatedAt: T - RECENT_MS - 1 })]), [])
+})

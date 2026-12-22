@@ -18,6 +18,9 @@ import { descendantsOf } from '../team.js'
 import { chatClient, runsElsewhere, stopTree as stopTreeOn } from '../stop-tree.js'
 import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } from '../team-teardown.js'
 import { firstMessageDelivery } from '../first-message.js'
+import { answerCue } from '../features/attention/feedback.js'
+import { isQuietHours } from '../features/notify/notify.js'
+import { playCue } from '../features/sounds/sounds.js'
 
 export const ConsoleContext = createContext(null)
 
@@ -1371,7 +1374,10 @@ export function ConsoleProvider({ children }) {
 
   const answerDecision = useCallback(
     async (decisionId, choice) => {
+      const asked = Object.values(chatsRef.current).flatMap((chat) => chat.timeline ?? [])
+        .find((item) => item.kind === 'decision' && item.id === decisionId)
       await api.answer(decisionId, choice)
+      if (!isQuietHours()) playCue(answerCue(choice, asked?.request)).catch(() => {})
     },
     [api],
   )

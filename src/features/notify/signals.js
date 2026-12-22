@@ -80,6 +80,10 @@ export function createSignalTracker({ now = () => Date.now() } = {}) {
       const request = requestKey(row)
       if (before?.request !== request) settle(before)
       chats.set(row.id, { status: row.status, request })
+      // A chat that appears, just touched, has just been started.
+      if (seeded && !before && !row.child && recent(row.updatedAt) && (row.status === 'starting' || row.status === 'working')) {
+        events.push({ started: row.id })
+      }
       const about = { chatId: row.id, harness: row.harness, title: row.title }
       if (request && request !== before?.request) {
         if (seeded && !asked.has(request) && (before || recent(row.attention.since))) {
