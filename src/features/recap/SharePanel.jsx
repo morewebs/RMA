@@ -11,7 +11,7 @@ import { errorCopy } from '../../error-copy.js'
 import { t } from '../../i18n/index.js'
 import { useLanguage } from '../../i18n/react.jsx'
 import { dayKey } from '../../recap-summary.js'
-import { SHARE_H, SHARE_W, copyShareImage, drawShareImage, shareFileName, shareTokens } from './share.js'
+import { SHARE_H, SHARE_W, copyShareImage, drawShareImage, shareAssets, shareFileName, shareTokens } from './share.js'
 import '../../devices.css'
 import './recap.css'
 
@@ -53,12 +53,13 @@ export default function SharePanel({ summary, hideProjects, onHideProjects, onBa
     setReady(false)
     const tokens = shareTokens()
     const mark = appMarkSource(summary.topAppId, tokens.ink)
-    Promise.all([
-      loadImage(`${import.meta.env.BASE_URL}app-icon.svg`),
-      mark ? loadImage(mark) : null,
-      ...['400', '500', '600'].map((weight) => document.fonts.load(`${weight} 40px Inter`)),
-      document.fonts.load("400 40px 'Geist Mono'"),
-    ]).catch(() => [null, null]).then(([appIcon, appMark]) => {
+    shareAssets(
+      [loadImage(`${import.meta.env.BASE_URL}app-icon.svg`), mark ? loadImage(mark) : null],
+      [
+        ...['400', '500', '600'].map((weight) => document.fonts.load(`${weight} 40px Inter`)),
+        document.fonts.load("400 40px 'Geist Mono'"),
+      ],
+    ).then(([appIcon, appMark]) => {
       const context = canvas.current?.getContext('2d')
       if (dropped || !context) return
       drawShareImage(context, summary, { tokens, hideProjects: hidden, mark: appIcon, appMark })

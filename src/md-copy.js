@@ -29,6 +29,7 @@ async function write(text, clipboard, doc) {
   } catch {
     // No clipboard API, or no permission: the older way, through a hidden field.
     if (!doc) return false
+    const focused = doc.activeElement
     const area = doc.createElement('textarea')
     area.value = text
     area.style.position = 'fixed'
@@ -37,6 +38,7 @@ async function write(text, clipboard, doc) {
     area.select()
     const done = doc.execCommand('copy')
     area.remove()
+    focused?.focus?.({ preventScroll: true })
     return done
   }
 }

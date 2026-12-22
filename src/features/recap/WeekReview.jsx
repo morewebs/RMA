@@ -51,7 +51,9 @@ export default function WeekReview() {
     reveal()
     return weekReviewRequest.on(reveal)
   }, [])
-  const current = result?.api === api && result.request === request ? result : null
+  // What is on screen stays while it is read again, so nothing blanks and an
+  // open share dialog stays open.
+  const current = result?.api === api ? result : null
   const weekStart = current?.weekStart ?? previousWeekStart(new Date())
 
   useEffect(() => {
@@ -102,7 +104,7 @@ export default function WeekReview() {
         <h2 className="pn-section" id={id} ref={heading} tabIndex={-1}>{t('Week in review')}</h2>
         <span className="wr-range">{weekRangeLabel({ weekStart, weekEnd: addDays(weekStart, 6) })}</span>
       </header>
-      <div className="wr-body" aria-busy={Boolean(api?.ready && !current)}>
+      <div className="wr-body" aria-busy={Boolean(api?.ready && current?.request !== request)}>
         <Readout className="wr-counts" slots={5} items={counts} />
         <Readout className="wr-details" slots={6} items={details} />
         {status && <p className="wr-message" role="status">{status}</p>}

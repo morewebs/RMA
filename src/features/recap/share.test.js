@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   SHARE_H, SHARE_W, copyShareImage, drawShareImage, shareBadges, shareFileName, shareStats,
+  shareAssets,
 } from './share.js'
 
 const summary = {
@@ -112,4 +113,9 @@ test('the panel keeps its status slot and the image keeps to RMA tokens', () => 
   assert.doesNotMatch(panel, /type="checkbox"|<select|\u2014/)
   assert.match(read('./recap.css'), /\.wr-share-status \{[^}]*min-block-size/)
   assert.match(read('./WeekReview.jsx'), /<ShareDialog/)
+})
+
+test('a font that will not load leaves the marks in the picture', async () => {
+  const fonts = [Promise.reject(new Error('network')), Promise.resolve([])]
+  assert.deepEqual(await shareAssets([Promise.resolve('rma'), null], fonts), ['rma', null])
 })

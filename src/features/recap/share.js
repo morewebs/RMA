@@ -21,6 +21,13 @@ const BADGE_GAP = 16
 const BADGE_RADIUS = 36
 const MARK = 200
 
+// The marks, once the fonts have had their chance: a face that will not load
+// falls back to the next one and must not take the marks with it.
+export async function shareAssets(images, fonts) {
+  await Promise.allSettled(fonts)
+  return Promise.all(images)
+}
+
 export function shareTokens(element = document.documentElement) {
   const style = getComputedStyle(element)
   const read = (name) => style.getPropertyValue(name).trim()

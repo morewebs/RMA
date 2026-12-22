@@ -89,6 +89,7 @@ test('asking for it opens any day, an empty week included, and marks nothing', a
   const { controller, log } = rig({ now: new Date(2026, 9, 8, 15), turns: 0 })
   await controller.open()
   assert.equal(log.shown[0].summary, null)
+  assert.equal(log.shown[0].asked, true)
   assert.deepEqual(log.marked, [])
 })
 
@@ -100,6 +101,23 @@ test('an App starting work is a change into starting or working', () => {
   assert.equal(startedWork(seen, [{ id: 'a', status: 'starting' }]), true)
   assert.equal(startedWork(seen, [{ id: 'a', status: 'working' }]), false)
   assert.equal(startedWork(seen, [{ id: 'a', status: 'working' }, { id: 'b', status: 'working' }]), true)
+})
+
+test('the first chat of a window that opened with none still counts', () => {
+  const seen = new Map()
+  assert.equal(startedWork(seen, []), false)
+  assert.equal(startedWork(seen, [{ id: 'a', status: 'working' }]), true)
+})
+
+test('a card the person asked for does not depend on the notification switches', () => {
+  const host = readFileSync(new URL('./RecapHost.jsx', import.meta.url), 'utf8')
+  assert.match(host, /if \(asked\) return toastStore\.push\(/)
+})
+
+test('looking again keeps the week on screen, and its share dialog open', () => {
+  const view = readFileSync(new URL('./WeekReview.jsx', import.meta.url), 'utf8')
+  assert.match(view, /const current = result\?\.api === api \? result : null/)
+  assert.match(view, /aria-busy=\{Boolean\(api\?\.ready && current\?\.request !== request\)\}/)
 })
 
 test('a request to see the week is taken once', () => {

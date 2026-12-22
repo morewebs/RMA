@@ -8,6 +8,7 @@ import { isWaiting } from '../../needs-you.js'
 import { hasTauri } from '../../platform.js'
 import { t } from '../../i18n/index.js'
 import { isQuietHours, notify, notifyStore } from '../notify/notify.js'
+import { toastStore } from '../../toasts.js'
 import { createRecapClient } from './client.js'
 import { createRecapController, startedWork } from './recap-controller.js'
 import RecapCard from './RecapCard.jsx'
@@ -36,19 +37,21 @@ export default function RecapHost() {
         return !document.hidden && !waiting.current && !isQuietHours()
           && prefs.cards && prefs.kinds.recap.toast && !document.querySelector('.dv-modal-backdrop, .vp-backdrop')
       },
-      show: ({ week, ...recap }) => notify('recap', {
-        title: t('Week in review'),
-        sticky: true,
-        sound: false,
-        quietWhenLooking: false,
-        render: Card,
-        recap: {
-          summary: recap.summary,
-          weekStart: recap.weekStart,
-          hideProjects: recap.prefs.hide_projects,
-          onHideProjects: (hide) => client.setHideProjects(hide),
-        },
-      }),
+      show: ({ asked, summary, weekStart, prefs }) => {
+        const payload = {
+          recap: {
+            summary,
+            weekStart,
+            hideProjects: prefs.hide_projects,
+            onHideProjects: (hide) => client.setHideProjects(hide),
+          },
+        }
+        const card = { title: t('Week in review'), sticky: true, render: Card }
+        // Asked for by the person, so it is no notification and the switches
+        // for those leave it alone.
+        if (asked) return toastStore.push({ ...card, key: 'recap', payload })
+        return notify('recap', { ...card, ...payload, sound: false, quietWhenLooking: false })
+      },
     })
     seen.current = new Map()
     return () => { controller.current = null }

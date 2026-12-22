@@ -66,6 +66,19 @@ test('falls back to the old copy command when the clipboard refuses', async (con
   assert.deepEqual(log, ['append', 'select', 'copy', 'remove'])
 })
 
+test('the older copy command hands the focus back', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const focused = []
+  const doc = {
+    activeElement: { focus: (options) => focused.push(options) },
+    createElement: () => ({ style: {}, select() {}, remove() {} }),
+    body: { append() {} },
+    execCommand: () => true,
+  }
+  await copyCode(fakeButton('x'), { clipboard: undefined, doc, announce: () => {} })
+  assert.deepEqual(focused, [{ preventScroll: true }])
+})
+
 test('a copy that did not happen is not reported as one', async () => {
   const doc = { createElement: () => ({ style: {}, select() {}, remove() {} }), body: { append() {} }, execCommand: () => false }
   const button = fakeButton('x')

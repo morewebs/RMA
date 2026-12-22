@@ -46,7 +46,7 @@ export function createRecapController({ client, now = () => new Date(), isQuiet,
     /** Asked for by the person: any day, an empty week included. */
     async open() {
       const at = now()
-      show({ ...await lastWeek(at), week: dayKey(mondayOf(at)) })
+      show({ ...await lastWeek(at), week: dayKey(mondayOf(at)), asked: true })
     },
   }
 }
@@ -55,7 +55,9 @@ const busy = (status) => ['starting', 'working'].includes(canonical(status))
 
 /** Whether a chat went to work since the last look. `seen` is kept by the caller. */
 export function startedWork(seen, sessions) {
-  const first = seen.size === 0
+  // Not the size: a window can open with no chats at all.
+  const first = !seen.looked
+  seen.looked = true
   let started = false
   for (const { id, status } of sessions ?? []) {
     const working = busy(status)
