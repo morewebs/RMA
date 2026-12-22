@@ -1,0 +1,44 @@
+// The island's sizes, in logical pixels, inside a fixed panel window that the
+// shape hangs from at the top centre.
+
+export const PANEL = Object.freeze({ w: 720, h: 320 })
+export const COMPACT = Object.freeze({ w: 288, h: 32 })
+export const OPEN = Object.freeze({ w: 640, h: 160 })
+export const FOLDED = Object.freeze({ w: 80, h: 24 })
+/** The invisible strip that wakes an island that shows nothing when folded. */
+export const STRIP = Object.freeze({ w: 240, h: 6 })
+/** How far outside the shape the pointer still counts as on it. */
+export const HIT_MARGIN = 14
+export const COUNTDOWN_WIDTH = 160
+
+export function targetSize(state, { wake = false } = {}) {
+  if (state === 'folded') return wake ? STRIP : FOLDED
+  return state === 'compact' ? COMPACT : OPEN
+}
+
+export function shapeRect(state, flags) {
+  const { w, h } = targetSize(state, flags)
+  return { x: (PANEL.w - w) / 2, y: 0, w, h }
+}
+
+export const shouldPushRect = (prev, next) =>
+  !prev || ['x', 'y', 'w', 'h'].some((side) => Math.abs(prev[side] - next[side]) > 0.5)
+
+export function insideShape(point, rect) {
+  return point.x >= rect.x - HIT_MARGIN && point.x <= rect.x + rect.w + HIT_MARGIN
+    && point.y >= rect.y - HIT_MARGIN && point.y <= rect.y + rect.h + HIT_MARGIN
+}
+
+/** What is left of the countdown line, 1 to 0, or null while it does not show. */
+export function countdownFraction(now, dueAt, delaySeconds) {
+  if (dueAt == null) return null
+  const span = Math.min(10, delaySeconds * 0.6)
+  const left = (dueAt - now) / 1000
+  if (!(left < span)) return null
+  return Math.max(0, left / span)
+}
+
+const whole = (value, fallback) => (Number.isFinite(Number(value)) && Number(value) !== 0 ? Math.trunc(Number(value)) : fallback)
+
+export const clampAutoFold = (value) => Math.max(5, Math.min(120, whole(value, 15)))
+export const clampFoldAway = (value) => Math.max(1, Math.min(1440, whole(value, 3)))

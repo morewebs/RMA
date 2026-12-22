@@ -1,0 +1,87 @@
+// What the island does with its state machine: the sounds, the pin and the
+// pointer. No DOM, so it runs under node.
+
+import { IslandStateMachine } from './fsm.js'
+
+export function createIslandController({ play = () => {}, ...clock } = {}) {
+  const fsm = new IslandStateMachine(clock)
+  const listeners = new Set()
+  let inside = false
+  // A request folded for later keeps its pin while the island is compact.
+  let held = false
+  let value = null
+
+  const read = () => ({
+    state: fsm.state,
+    pinned: fsm.pinned,
+    autoFoldDueAt: fsm.autoFoldDueAt,
+    autoFoldSeconds: fsm.autoFoldSeconds,
+  })
+  value = read()
+
+  function emit() {
+    const next = read()
+    if (Object.keys(next).every((key) => next[key] === value[key])) return
+    value = next
+    for (const listener of [...listeners]) listener()
+  }
+
+  fsm.onTransition = (from, to) => {
+    if (to === 'open') play('open')
+    if (from === 'open') {
+      play('close')
+      if (!held) fsm.pinned = false
+    }
+    if (from === 'folded' && to === 'compact') play('peek')
+    // Arriving where the pointer is not counts as the pointer leaving.
+    if ((to === 'compact' || to === 'open') && !inside) fsm.pointerLeft()
+    emit()
+  }
+
+  const act = (fn) => (...args) => {
+    fn(...args)
+    emit()
+  }
+
+  return {
+    snapshot: () => value,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    setPrefs: act(({ openOnHover = false, autoFoldSeconds = 15, foldAwayMinutes = 3 }) => {
+      fsm.openOnHover = openOnHover
+      fsm.autoFoldSeconds = autoFoldSeconds
+      fsm.foldAwaySeconds = foldAwayMinutes * 60
+    }),
+    /** Where the pointer is now; only a crossing is news. */
+    pointer: act((on) => {
+      if (on === inside) return
+      inside = on
+      if (on) fsm.pointerEntered()
+      else fsm.pointerLeft()
+    }),
+    /** The shell saw the pointer on the folded window. */
+    wake: act(() => {
+      if (fsm.state === 'folded') fsm.pointerEntered()
+    }),
+    /** A pointer press on the shape. */
+    press: act(() => {
+      fsm.userInteracted()
+      if (fsm.state !== 'open') fsm.click()
+    }),
+    reveal: act(() => fsm.reveal()),
+    setPinned: act((on) => {
+      fsm.pinned = on
+      if (on) fsm.cancelTimers()
+      else if (!inside && fsm.state === 'open') fsm.pointerLeft()
+    }),
+    /** The fold button and Esc. A waiting request is folded, never dropped. */
+    collapse: act(({ requestWaiting = false } = {}) => {
+      held = requestWaiting
+      fsm.pinned = requestWaiting
+      fsm.forceCompact()
+    }),
+    dispose: () => fsm.cancelTimers(),
+  }
+}

@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  clampAutoFold, clampFoldAway, countdownFraction, insideShape, shapeRect, shouldPushRect, targetSize,
+} from './geometry.js'
+
+test('each state has its size', () => {
+  assert.deepEqual(targetSize('folded'), { w: 80, h: 24 })
+  assert.deepEqual(targetSize('folded', { wake: true }), { w: 240, h: 6 })
+  assert.deepEqual(targetSize('compact'), { w: 288, h: 32 })
+  assert.deepEqual(targetSize('open'), { w: 640, h: 160 })
+})
+
+test('the shape hangs from the middle of the panel', () => {
+  assert.deepEqual(shapeRect('compact'), { x: 216, y: 0, w: 288, h: 32 })
+  assert.deepEqual(shapeRect('open'), { x: 40, y: 0, w: 640, h: 160 })
+})
+
+test('the shell hears of a shape only when it moved by half a pixel', () => {
+  const rect = shapeRect('compact')
+  assert.equal(shouldPushRect(null, rect), true)
+  assert.equal(shouldPushRect(rect, { ...rect, w: 288.4 }), false)
+  assert.equal(shouldPushRect(rect, { ...rect, h: 32.6 }), true)
+})
+
+test('the pointer counts as on the island within 14 px of the shape', () => {
+  const rect = shapeRect('compact')
+  assert.equal(insideShape({ x: 216 - 14, y: 46 }, rect), true)
+  assert.equal(insideShape({ x: 216 - 15, y: 10 }, rect), false)
+  assert.equal(insideShape({ x: 300, y: 47 }, rect), false)
+  assert.equal(insideShape({ x: 300, y: -14 }, rect), true)
+})
+
+test('the countdown line shows in the last min(10, 0.6 * delay) seconds', () => {
+  const at = (delay, secondsLeft) => countdownFraction(0, secondsLeft * 1000, delay)
+  assert.equal(at(15, 9.1), null)
+  assert.equal(at(15, 4.5), 0.5)
+  assert.equal(at(30, 10.1), null)
+  assert.equal(at(30, 5), 0.5)
+  assert.equal(at(5, 3.1), null)
+  assert.equal(at(5, 1.5), 0.5)
+  assert.equal(countdownFraction(0, null, 15), null)
+  assert.equal(countdownFraction(2000, 1000, 15), 0)
+})
+
+test('the delays are held to their ranges', () => {
+  assert.deepEqual(['', 3, 60, 500, 'x'].map(clampAutoFold), [15, 5, 60, 120, 15])
+  assert.deepEqual(['', 0, -2, 7.6, 'x'].map(clampFoldAway), [3, 3, 1, 7, 3])
+})
