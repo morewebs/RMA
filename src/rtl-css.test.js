@@ -64,7 +64,9 @@ const DIRECTIONAL = /<(CaretLeft|CaretRight|CaretDoubleLeft|CaretDoubleRight|Car
 test('icons that mean a direction are mirrored, and no mark is', () => {
   const bare = []
   for (const file of files.filter((f) => f.endsWith('.jsx'))) {
-    for (const [, icon, attributes] of read(file).matchAll(DIRECTIONAL)) {
+    // Split panes keep their sides in every language, so their arrows do too.
+    const text = read(file).split('\n').filter((line) => !/label: 'Split (left|right)'/.test(line)).join('\n')
+    for (const [, icon, attributes] of text.matchAll(DIRECTIONAL)) {
       if (!attributes.includes('rtl-flip')) bare.push(`${file}: ${icon}`)
     }
   }
@@ -86,9 +88,36 @@ test('fields for addresses and commands run left to right, the composer follows 
 test('inline styles measure from the start edge', () => {
   const physical = []
   for (const file of files.filter((f) => f.endsWith('.jsx'))) {
-    for (const [line] of read(file).matchAll(/.*style=\{[^\n]*\b(marginLeft|marginRight|paddingLeft|paddingRight|textAlign: '(left|right)')[^\n]*/g)) {
+    for (const [line] of read(file).matchAll(/.*style=\{[^\n]*\b(marginLeft|marginRight|paddingLeft|paddingRight|left:|right:|textAlign: '(left|right)')[^\n]*/g)) {
       if (!line.includes('physical:')) physical.push(`${file}: ${line.trim()}`)
     }
   }
   assert.deepEqual(physical, [])
+})
+
+test('arrows that split a pane point where the pane will open', () => {
+  for (const file of ['App.jsx', 'Sidebar.jsx', 'web/WebShell.jsx']) {
+    const rows = read(file).split('\n').filter((line) => /label: 'Split (left|right)'/.test(line))
+    assert.ok(rows.length, file)
+    for (const line of rows) assert.doesNotMatch(line, /rtl-flip/, `${file}: ${line.trim()}`)
+  }
+})
+
+test('what moves sideways by a distance moves the other way', () => {
+  assert.match(read('web/web-shell.css'), /translate3d\(calc\(var\(--web-drawer-width\) \* var\(--dir-sign, 1\)\)/)
+  assert.match(read('sidebar.css'), /\* var\(--selected-column\) \* var\(--dir-sign, 1\)/)
+  assert.match(read('bot-setup.css'), /translate: calc\(13px \* var\(--dir-sign, 1\)\)/)
+  assert.match(read('rtl.css'), /\.project-caret\.closed,\s+\.chat-fold-caret\.closed\s*\) \{\s+transform: rotate\(90deg\);/)
+})
+
+test('tab rows take arrows in reading order', () => {
+  for (const file of ['AutomationsView.jsx', 'PluginsView.jsx']) assert.match(read(file), /\[mirrorArrow\(event\.key\)\]/, file)
+})
+
+test('a left to right field is not overruled by the rule for written text', () => {
+  // :is() takes its most specific argument, so a descendant selector beside
+  // `input` would outrank the address fields below it.
+  const [, list] = read('rtl.css').match(/html\[dir='rtl'\] :is\(([^{}]*?input,\s+textarea\s*)\) \{/)
+  assert.doesNotMatch(list, /\.cv-agent/)
+  assert.match(read('rtl.css'), /\.cv-agent :is\(p, li/)
 })

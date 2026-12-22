@@ -781,7 +781,7 @@ function FreehandConnectionFields({ id, entry, onRename, onPatch }) {
           type="text"
           className="dv-as-input pv"
           value={cfg.model ?? ''}
-          placeholder="gpt-5 or claude-sonnet-4"
+          dir="ltr" placeholder="gpt-5 or claude-sonnet-4"
           onChange={(e) => setCfg('model', e.target.value)}
         />
       </label>

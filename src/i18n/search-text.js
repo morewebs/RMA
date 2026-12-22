@@ -18,6 +18,8 @@ export function findFolded(text, needle) {
     const at = text.toLowerCase().indexOf(needle)
     return at < 0 ? null : { start: at, end: at + needle.length }
   }
+  // Most messages do not match, and that is cheap to tell.
+  if (!fold(text).includes(needle)) return null
   let folded = ''
   const from = []
   let index = 0

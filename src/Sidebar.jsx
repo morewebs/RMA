@@ -1111,9 +1111,9 @@ export default function Sidebar({
         ? [
             { divider: true },
             { header: 'Split' },
-            { label: 'Split right', inline: true, icon: <ArrowRight className="rtl-flip" size={14} />, disabled: canSplitChat && !canSplitChat(item.key, 'row', false), onSelect: split('row', false) },
+            { label: 'Split right', inline: true, icon: <ArrowRight size={14} />, disabled: canSplitChat && !canSplitChat(item.key, 'row', false), onSelect: split('row', false) },
             { label: 'Split down', inline: true, icon: <ArrowDown size={14} />, disabled: canSplitChat && !canSplitChat(item.key, 'col', false), onSelect: split('col', false) },
-            { label: 'Split left', inline: true, icon: <ArrowLeft className="rtl-flip" size={14} />, disabled: canSplitChat && !canSplitChat(item.key, 'row', true), onSelect: split('row', true) },
+            { label: 'Split left', inline: true, icon: <ArrowLeft size={14} />, disabled: canSplitChat && !canSplitChat(item.key, 'row', true), onSelect: split('row', true) },
             { label: 'Split up', inline: true, icon: <ArrowUp size={14} />, disabled: canSplitChat && !canSplitChat(item.key, 'col', true), onSelect: split('col', true) },
           ]
         : []),
@@ -1220,9 +1220,9 @@ export default function Sidebar({
         ? [
             { divider: true },
             { header: 'Split' },
-            { label: 'Split right', inline: true, icon: <ArrowRight className="rtl-flip" size={14} />, disabled: canSplitChat && !canSplitChat(row.id, 'row', false), onSelect: split('row', false) },
+            { label: 'Split right', inline: true, icon: <ArrowRight size={14} />, disabled: canSplitChat && !canSplitChat(row.id, 'row', false), onSelect: split('row', false) },
             { label: 'Split down', inline: true, icon: <ArrowDown size={14} />, disabled: canSplitChat && !canSplitChat(row.id, 'col', false), onSelect: split('col', false) },
-            { label: 'Split left', inline: true, icon: <ArrowLeft className="rtl-flip" size={14} />, disabled: canSplitChat && !canSplitChat(row.id, 'row', true), onSelect: split('row', true) },
+            { label: 'Split left', inline: true, icon: <ArrowLeft size={14} />, disabled: canSplitChat && !canSplitChat(row.id, 'row', true), onSelect: split('row', true) },
             { label: 'Split up', inline: true, icon: <ArrowUp size={14} />, disabled: canSplitChat && !canSplitChat(row.id, 'col', true), onSelect: split('col', true) },
           ]
         : []),

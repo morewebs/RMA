@@ -1,4 +1,7 @@
-import { normalizeSearch } from './i18n/search-text.js'
+import { findFolded, normalizeSearch } from './i18n/search-text.js'
+
+// Where the typed words sit in a name as it is written, to mark them.
+export const matchRange = (name, query) => findFolded(name, normalizeSearch(query))
 
 export function filterPickerItems(items, query) {
   const needle = normalizeSearch(query)

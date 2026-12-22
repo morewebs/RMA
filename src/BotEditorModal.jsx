@@ -1451,7 +1451,7 @@ export default function BotEditorModal({
                                 onChange={(e) =>
                                   patchConn({ repositories: parseTokenList(e.target.value) })
                                 }
-                                placeholder="org/repo-a, org/repo-b"
+                                dir="ltr" placeholder="org/repo-a, org/repo-b"
                               />
                             </label>
                             <label className="bt-field">
@@ -1783,7 +1783,7 @@ export default function BotEditorModal({
                         className="bt-mono-input"
                         value={testReq.channel_id}
                         onChange={(e) => setTestReq({ ...testReq, channel_id: e.target.value })}
-                        placeholder="org/repo"
+                        dir="ltr" placeholder="org/repo"
                       />
                     </label>
                     <label className="bt-field">

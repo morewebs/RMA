@@ -407,7 +407,7 @@ export default function AcpManagerSection({
                   setFieldErrors((prev) => ({ ...prev, args: undefined }))
                   setForm({ ...form, argsText: e.target.value })
                 }}
-                placeholder="acp --stdio"
+                dir="ltr" placeholder="acp --stdio"
                 spellCheck={false}
               />
               {fieldErrors.args && <span className="op-field-err">{fieldErrors.args}</span>}

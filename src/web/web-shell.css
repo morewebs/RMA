@@ -120,7 +120,7 @@
 }
 
 .web-shell .app-frame.is-mobile.drawer-open .app-sheet {
-  transform: var(--drawer-transform, translate3d(var(--web-drawer-width), 0, 0));
+  transform: var(--drawer-transform, translate3d(calc(var(--web-drawer-width) * var(--dir-sign, 1)), 0, 0));
 }
 
 .web-titlebar--phone {

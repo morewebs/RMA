@@ -1,3 +1,4 @@
+import { mirrorArrow } from './i18n/direction.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArrowRight, CalendarDots, MagnifyingGlass, Plus, WarningCircle, X } from '@phosphor-icons/react'
 import AutomationForm from './AutomationForm.jsx'
@@ -126,7 +127,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
   const chooseTab = (event, index) => {
     const targets = { ArrowLeft: (index + VIEWS.length - 1) % VIEWS.length,
       ArrowRight: (index + 1) % VIEWS.length, Home: 0, End: VIEWS.length - 1 }
-    const target = targets[event.key]
+    const target = targets[mirrorArrow(event.key)]
     if (!Number.isInteger(target)) return
     event.preventDefault()
     const { id } = VIEWS[target]

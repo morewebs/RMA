@@ -4,6 +4,7 @@
 // was given. Marketplaces: where Discover's plugins come from. MCP servers
 // set up by hand live in Settings, under MCP servers.
 
+import { mirrorArrow } from './i18n/direction.js'
 import './settings-list.css'
 import SearchResetButton from './SearchResetButton.jsx'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
@@ -113,7 +114,7 @@ export default function PluginsView() {
       ArrowRight: (index + 1) % TABS.length,
       Home: 0,
       End: TABS.length - 1,
-    }[event.key]
+    }[mirrorArrow(event.key)]
     if (!Number.isInteger(next)) return
     event.preventDefault()
     setTab(TABS[next].id)

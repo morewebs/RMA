@@ -41,7 +41,7 @@ export default function BrowserRegion({ box, onPick, onCancel }) {
       role="dialog"
       aria-label="Select a part of the page"
       tabIndex={-1}
-      style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+      /* physical: over the page picture */ style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
       onPointerDown={(e) => {
         if (e.button !== 0) return
         e.currentTarget.setPointerCapture(e.pointerId)
@@ -64,7 +64,7 @@ export default function BrowserRegion({ box, onPick, onCancel }) {
       }}
     >
       {rect ? (
-        <div className="bw-region-rect" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
+        <div /* physical: over the page picture */ className="bw-region-rect" style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }} />
       ) : (
         <div className="bw-region-shade" />
       )}

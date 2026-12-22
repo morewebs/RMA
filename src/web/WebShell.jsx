@@ -706,9 +706,9 @@ function Shell({
     const blocked = (dir, before) => full || !fitsWorkspace(splitLeaf(layout, leafId, dir, 'new', before))
     const items = [
       ...(full ? [{ header: `${MAX_PANES} panes is the most` }] : []),
-      { label: 'Split right', inline: true, icon: <ArrowRight className="rtl-flip" size={14} />, hint: kb?.label('split-right'), disabled: blocked('row', false), onSelect: split('row', false) },
+      { label: 'Split right', inline: true, icon: <ArrowRight size={14} />, hint: kb?.label('split-right'), disabled: blocked('row', false), onSelect: split('row', false) },
       { label: 'Split down', inline: true, icon: <ArrowDown size={14} />, hint: kb?.label('split-down'), disabled: blocked('col', false), onSelect: split('col', false) },
-      { label: 'Split left', inline: true, icon: <ArrowLeft className="rtl-flip" size={14} />, disabled: blocked('row', true), onSelect: split('row', true) },
+      { label: 'Split left', inline: true, icon: <ArrowLeft size={14} />, disabled: blocked('row', true), onSelect: split('row', true) },
       { label: 'Split up', inline: true, icon: <ArrowUp size={14} />, disabled: blocked('col', true), onSelect: split('col', true) },
     ]
     const title = chats[v]?.title

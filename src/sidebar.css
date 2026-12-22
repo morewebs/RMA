@@ -129,7 +129,7 @@
   z-index: -1;
   border-radius: var(--radius-compact);
   background: var(--surface-selected);
-  translate: calc((100% + var(--segment-gap)) * var(--selected-column));
+  translate: calc((100% + var(--segment-gap)) * var(--selected-column) * var(--dir-sign, 1));
 }
 
 @media (prefers-reduced-motion: no-preference) {

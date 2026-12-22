@@ -285,7 +285,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
           aria-label={label}
           aria-activedescendant={hasInlineActions && cursor >= 0 ? `${menuId}-${cursor}` : undefined}
           tabIndex={-1}
-          style={{ left: x, top: y }}
+          /* physical: a pointer position */ style={{ left: x, top: y }}
           onKeyDown={onKeyDown}
           onPointerDown={(e) => e.stopPropagation()}
           onContextMenu={(e) => e.preventDefault()}

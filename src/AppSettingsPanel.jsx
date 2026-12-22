@@ -379,7 +379,7 @@ function DefaultModelSection({ appId, settings, onPatch }) {
               type="text"
               className="dv-as-input pv"
               value={settings?.defaultModel ?? ''}
-              placeholder="e.g. gpt-5 or claude-sonnet-4"
+              dir="ltr" placeholder="e.g. gpt-5 or claude-sonnet-4"
               onChange={(e) => onPatch(['defaultModel'], e.target.value || undefined)}
             />
           </label>
@@ -429,7 +429,7 @@ function DefaultModelSection({ appId, settings, onPatch }) {
               type="text"
               className="dv-as-input pv"
               value={settings?.model ?? ''}
-              placeholder="e.g. openai/gpt-5"
+              dir="ltr" placeholder="e.g. openai/gpt-5"
               onChange={(e) => onPatch(['model'], e.target.value || undefined)}
             />
           </label>
@@ -439,7 +439,7 @@ function DefaultModelSection({ appId, settings, onPatch }) {
               type="text"
               className="dv-as-input pv"
               value={settings?.small_model ?? ''}
-              placeholder="e.g. openai/gpt-4o-mini"
+              dir="ltr" placeholder="e.g. openai/gpt-4o-mini"
               onChange={(e) => onPatch(['small_model'], e.target.value || undefined)}
             />
           </label>
@@ -509,7 +509,7 @@ function DefaultModelSection({ appId, settings, onPatch }) {
             type="text"
             className="dv-as-input pv"
             value={settings?.model ?? ''}
-            placeholder="e.g. gpt-5"
+            dir="ltr" placeholder="e.g. gpt-5"
             onChange={(e) => onPatch(['model'], e.target.value || undefined)}
           />
         </label>
@@ -800,7 +800,7 @@ function PiBehaviorTab({ settings, onPatch }) {
               type="text"
               className="dv-as-input pv"
               value={settings?.shellPath ?? ''}
-              placeholder="Default system shell"
+              dir="ltr" placeholder="Default system shell"
               onChange={(e) => onPatch(['shellPath'], e.target.value || undefined)}
             />
           </label>

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { rankSearchRows, searchMessageRows, searchSettingRows } from '../app-search.js'
-import { filterPickerItems } from '../picker-filter.js'
+import { filterPickerItems, matchRange } from '../picker-filter.js'
 import { searchSettings } from '../settings-search.js'
 import { fuzzyScore } from '../shortcuts.js'
 import { setCatalogs, setLanguage } from './index.js'
@@ -80,4 +80,10 @@ test('the language row saves before switching and lists languages by their own n
   assert.match(read('../PickerMenu.jsx'), /lang=\{item\.lang\}/)
   assert.match(read('../SettingsView.jsx'), /<LanguageRow \/>/)
   assert.match(read('../web/WebSettingsView.jsx'), /<LanguageRow \/>/)
+})
+
+test('a picker marks the accented letters it matched', () => {
+  assert.deepEqual(matchRange('Español', ' espanol '), { start: 0, end: 7 })
+  assert.equal(matchRange('Deutsch', ''), null)
+  assert.match(read('../PickerMenu.jsx'), /matchRange\(name, query\)/)
 })

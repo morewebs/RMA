@@ -5,7 +5,7 @@ import { Check, MagnifyingGlass, X, ArrowLeft } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
 import { useBack } from './use-back.js'
 import { fitPicker, fitTriggerPicker, isRealPoint, resolvePickerSpot } from './picker-anchor.js'
-import { filterPickerItems } from './picker-filter.js'
+import { filterPickerItems, matchRange } from './picker-filter.js'
 import { menuEdge } from './surface-motion.js'
 import './pickermenu.css'
 import { useDialog } from './dialog-focus.js'
@@ -30,15 +30,13 @@ function PickerQuery({ inputRef, value, onInput, hint, label }) {
 // The typed text inside a row's name, marked while searching. Names that are
 // not plain text (a mark, a component) are left as they are.
 function markMatch(name, query) {
-  const needle = query.trim()
-  if (!needle || typeof name !== 'string') return name
-  const at = name.toLowerCase().indexOf(needle.toLowerCase())
-  if (at < 0) return name
+  const hit = typeof name === 'string' ? matchRange(name, query) : null
+  if (!hit) return name
   return (
     <>
-      {name.slice(0, at)}
-      <span className="nc-match">{name.slice(at, at + needle.length)}</span>
-      {name.slice(at + needle.length)}
+      {name.slice(0, hit.start)}
+      <span className="nc-match">{name.slice(hit.start, hit.end)}</span>
+      {name.slice(hit.end)}
     </>
   )
 }

@@ -107,11 +107,14 @@ html[dir='rtl'] :is(
 /* Text the person or an App wrote reads in its own direction. */
 html[dir='rtl'] :is(
   .pv,
-  .cv-user .pv,
-  .cv-agent :is(p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, .md-li, .md-h, .md-quote, .md-text),
   input,
   textarea
 ) {
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+
+html[dir='rtl'] .cv-agent :is(p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, .md-li, .md-h, .md-quote, .md-text) {
   unicode-bidi: plaintext;
   text-align: start;
 }
@@ -146,6 +149,14 @@ html[dir='rtl'] :is(
 
 html[dir='rtl'] .bt-advanced:not([open]) summary > svg {
   rotate: 90deg;
+}
+
+/* A closed fold's caret points toward the end of its line. */
+html[dir='rtl'] :is(
+  .project-caret.closed,
+  .chat-fold-caret.closed
+) {
+  transform: rotate(90deg);
 }
 
 html[dir='rtl'] :is(.cv-box, .nc-box) > textarea,

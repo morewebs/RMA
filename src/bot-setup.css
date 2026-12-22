@@ -125,7 +125,7 @@
 .bs-notify i { background: #545454; border-radius: 12px; padding: 2px; flex: 0 0 32px; }
 .bs-notify i::before { display: block; content: ''; width: 15px; height: 15px; border-radius: 100%; background: white; }
 .bs-notify[aria-checked=true] i { background: #1685fc; }
-.bs-notify[aria-checked=true] i::before { translate: 13px 0; }
+.bs-notify[aria-checked=true] i::before { translate: calc(13px * var(--dir-sign, 1)) 0; }
 
 /* The inspector travels at full width. Its track yields space to the
    conversation without squeezing the form or moving the input vertically. */

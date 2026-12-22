@@ -818,7 +818,7 @@ export default function BotHome({
                       onChange={(e) =>
                         setWhatIfForm({ ...whatIfForm, command_or_target: e.target.value })
                       }
-                      placeholder="git push --force origin main"
+                      dir="ltr" placeholder="git push --force origin main"
                       spellCheck={false}
                     />
                   </label>

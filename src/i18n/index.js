@@ -161,6 +161,11 @@ export async function bootLanguage({
   page = { doc, whole: !windowKind }
   applyDocumentLanguage(doc, page)
   const forced = dev ? new URLSearchParams(search).get('i18n') : null
+  // A forced language is for looking at a layout, so it needs no words yet.
+  const catalog = `./catalogs/${forced}.json`
+  if (isLanguage(forced) && forced !== 'en' && !loaders[catalog]) {
+    loaders = { ...loaders, [catalog]: async () => ({ strings: {} }) }
+  }
   const resolve = () => resolveLanguage(readPrefs()?.language, systemLanguages(nav), shipped)
   if (win && !isLanguage(forced)) {
     win.addEventListener('storage', (event) => {

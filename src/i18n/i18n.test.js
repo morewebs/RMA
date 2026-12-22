@@ -241,6 +241,17 @@ test('a language that does not ship is not booted into, except in development', 
   await setLanguage('en')
 })
 
+test('a development build forces a language that has no catalog yet', async () => {
+  setCatalogs(CATALOGS)
+  const doc = stubDoc()
+  await bootLanguage({ doc, search: '?i18n=ja', shipped: ['en'], dev: true })
+  assert.equal(language(), 'ja')
+  assert.equal(direction(), 'ltr')
+  assert.equal(t('Allow'), 'Allow')
+  await setLanguage('en')
+  setCatalogs(CATALOGS)
+})
+
 test('a slow catalog never holds the first paint', async () => {
   let release
   setCatalogs({ './catalogs/fr.json': () => new Promise((resolve) => { release = () => resolve(json('./fixtures/fr.json')) }) })
