@@ -184,7 +184,17 @@ fn page(status: StatusCode, title: &str, line: &str) -> Response {
 
 pub async fn callback(State(app): State<Arc<App>>, Query(q): Query<CallbackQuery>) -> Response {
     if q.error.is_some() {
-        app.cloud.cancel_signin();
+        if !q
+            .state
+            .as_deref()
+            .is_some_and(|state| app.cloud.cancel_browser_signin(state))
+        {
+            return page(
+                StatusCode::BAD_REQUEST,
+                "Sign-in no longer active",
+                "Nothing changed. You can close this tab.",
+            );
+        }
         return page(
             StatusCode::OK,
             "Sign-in cancelled",

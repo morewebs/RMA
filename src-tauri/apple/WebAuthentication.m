@@ -10,6 +10,8 @@ void rma_log_sign_in_return(bool accepted) {
 
 @interface RMAWebAuthenticationContext : NSObject <ASWebAuthenticationPresentationContextProviding>
 @property(nonatomic, strong) UIWindow *window;
+@property(nonatomic, copy) NSString *state;
+@property(nonatomic, strong) dispatch_source_t timer;
 @end
 
 @implementation RMAWebAuthenticationContext
@@ -24,7 +26,10 @@ void rma_log_sign_in_return(bool accepted) {
 static RMAWebAuthenticationContext *activeContext;
 
 bool rma_start_web_authentication(void *view, const char *address, const char *callbackScheme,
-                                  void (*returned)(const char *)) {
+                                  double remainingSeconds,
+                                  void (*returned)(const char *), void (*cancelled)(const char *)) {
+    // Match the daemon's elapsed time even when the user adjusts the clock.
+    dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remainingSeconds * NSEC_PER_SEC));
     UIView *webView = (__bridge UIView *)view;
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:address]];
     NSString *scheme = [NSString stringWithUTF8String:callbackScheme];
@@ -35,6 +40,15 @@ bool rma_start_web_authentication(void *view, const char *address, const char *c
 
     RMAWebAuthenticationContext *context = [RMAWebAuthenticationContext new];
     context.window = window;
+    for (NSURLQueryItem *item in [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].queryItems) {
+        if ([item.name isEqualToString:@"state"]) {
+            context.state = item.value;
+            break;
+        }
+    }
+    if (!context.state.length) {
+        return false;
+    }
     // The callback-object initializer requires iOS 17.4; RMA supports iOS 15.
     ASWebAuthenticationSession *session = [[ASWebAuthenticationSession alloc]
         initWithURL:url
@@ -44,12 +58,13 @@ bool rma_start_web_authentication(void *view, const char *address, const char *c
                 if (activeContext != context) {
                     return;
                 }
+                dispatch_source_cancel(context.timer);
                 activeContext = nil;
                 if (!error && callbackURL) {
                     returned(callbackURL.absoluteString.UTF8String);
                 } else if ([error.domain isEqualToString:ASWebAuthenticationSessionErrorDomain]
                            && error.code == ASWebAuthenticationSessionErrorCodeCanceledLogin) {
-                    returned(NULL);
+                    cancelled(context.state.UTF8String);
                 }
             });
         }];
@@ -59,5 +74,22 @@ bool rma_start_web_authentication(void *view, const char *address, const char *c
         activeContext = nil;
         return false;
     }
+    // A sheet can outlive the original request. Do not retain a finished
+    // session or let its timer dismiss a subsequent sign-in.
+    __weak ASWebAuthenticationSession *weakSession = session;
+    __weak RMAWebAuthenticationContext *weakContext = context;
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    context.timer = timer;
+    dispatch_source_set_timer(timer, deadline, DISPATCH_TIME_FOREVER, 0);
+    dispatch_source_set_event_handler(timer, ^{
+        if (activeContext && activeContext == weakContext) {
+            NSString *state = activeContext.state;
+            dispatch_source_cancel(activeContext.timer);
+            activeContext = nil;
+            [weakSession cancel];
+            cancelled(state.UTF8String);
+        }
+    });
+    dispatch_activate(timer);
     return true;
 }

@@ -308,7 +308,9 @@ mod ios {
             view: *mut c_void,
             address: *const c_char,
             callback_scheme: *const c_char,
+            remaining_seconds: f64,
             returned: extern "C" fn(*const c_char),
+            cancelled: extern "C" fn(*const c_char),
         ) -> bool;
     }
 
@@ -328,15 +330,22 @@ mod ios {
         window
             .with_webview(move |platform| {
                 let view = platform.inner();
+                let remaining = super::DAEMON
+                    .get()
+                    .and_then(|daemon| daemon.cloud.ios_signin_remaining())
+                    .unwrap_or_default();
                 // SAFETY: with_webview supplies a live WKWebView on the main
                 // thread. The bridge copies both strings before returning.
                 let started = !view.is_null()
+                    && !remaining.is_zero()
                     && unsafe {
                         rma_start_web_authentication(
                             view,
                             address.as_ptr(),
                             scheme.as_ptr(),
+                            remaining.as_secs_f64(),
                             returned,
+                            cancelled,
                         )
                     };
                 let _ = send.send(started);
@@ -351,13 +360,22 @@ mod ios {
         }
     }
 
+    extern "C" fn cancelled(state: *const c_char) {
+        if state.is_null() {
+            return;
+        }
+        // SAFETY: the sheet owns this NUL-terminated state for the call.
+        if let (Some(daemon), Ok(state)) = (
+            super::DAEMON.get(),
+            unsafe { CStr::from_ptr(state) }.to_str(),
+        ) {
+            daemon.cloud.cancel_browser_signin(state);
+            daemon.supervisor.bump_workspace_rev();
+        }
+    }
+
     extern "C" fn returned(url: *const c_char) {
-        if url.is_null() {
-            if let Some(daemon) = super::DAEMON.get() {
-                daemon.cloud.cancel_signin();
-                daemon.supervisor.bump_workspace_rev();
-            }
-        } else {
+        if !url.is_null() {
             // SAFETY: the bridge supplies a NUL-terminated UTF-8 string
             // valid for this call. Copy it before handing it to the daemon.
             if let Ok(url) = unsafe { CStr::from_ptr(url) }.to_str() {
