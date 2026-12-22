@@ -114,6 +114,7 @@ const ROWS = [
   row('install-updates', 'this-install', 'Updates', 'Looks for a newer signed release, and installs it when you say so.', ['update', 'updates', 'upgrade', 'new version', 'release', 'check']),
   row('install-updates-play', 'this-install', 'Updates on Google Play', 'Google Play handles updates for this build.', ['update', 'upgrade', 'new version', 'check', 'play store']),
   row('install-updates-auto', 'this-install', 'Tell me when a new version is out', 'RMA asks GitHub for the newest release every 6 hours. Nothing about you is sent.', ['update', 'updates', 'automatic', 'look for updates', 'launch', 'check']),
+  row('install-privacy', 'this-install', 'Privacy', 'No telemetry. What RMA connects to, and why.', ['telemetry', 'tracking', 'analytics', 'network', 'data']),
   row('daemon-connection', 'diagnostics', 'Connection', 'The background service the chats run through.', ['connect', 'connection', 'token', 'local']),
   row('daemon-connect', 'diagnostics', 'Connect by address', 'An RMA service you run yourself, by its address and access key.', ['connect', 'address', 'token', 'manual', 'elsewhere']),
   row('daemon-chats', 'diagnostics', 'Chats on record', 'Chats survive a restart of the background service; stopped ones can resume.', ['sessions', 'record', 'history', 'resume']),

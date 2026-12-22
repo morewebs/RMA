@@ -21,6 +21,8 @@ import CloudLegalSettings from './CloudLegalSettings.jsx'
 import { SettingsCategoryHeader, SettingsCategoryNav } from './SettingsCategoryNav.jsx'
 import SettingsModelsSection from './SettingsModelsSection.jsx'
 import SettingsSearchResults from './SettingsSearchResults.jsx'
+import { PRIVACY_STATEMENT } from './privacy-statement.js'
+import { t } from './i18n/index.js'
 import UpdatesRow from './UpdatesRow.jsx'
 import PlayStoreUpdateButton from './PlayStoreUpdateButton.jsx'
 import { githubAndroidUpdates, playAndroidUpdates } from './android-updates.js'
@@ -1142,7 +1144,7 @@ export default function SettingsView({
                     <PickerMenu
                       label="Effort"
                       searchPlaceholder="Search efforts"
-                      items={effortTiers.map((t) => ({ id: t, name: t }))}
+                      items={effortTiers.map((tier) => ({ id: tier, name: tier }))}
                       groups={null}
                       selectedId={chosenEffort ?? ''}
                       onChoose={(id) =>
@@ -2271,6 +2273,12 @@ export default function SettingsView({
               </div>
             )}
             {!isMobile && hasTauri && <UpdatesRow />}
+            <div className="pn-row" data-stg="install-privacy">
+              <div>
+                <div className="pn-name">Privacy</div>
+                <div className="pn-detail">{t(PRIVACY_STATEMENT)}</div>
+              </div>
+            </div>
           </div>
         </section>
 
