@@ -1,0 +1,148 @@
+/* The Studio: a flat room, a canvas over it, and the card at the door. */
+.stu-panel {
+  overflow-y: auto;
+}
+
+.stu-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  inline-size: 100%;
+  max-inline-size: var(--workspace-reading-width);
+  margin-inline: auto;
+  padding: var(--space-6) var(--space-4);
+  box-sizing: border-box;
+}
+
+.stu-title {
+  margin: 0;
+  color: var(--text-primary);
+  font: 600 var(--type-title) var(--font-sans);
+}
+
+.stu-scene {
+  position: relative;
+  inline-size: 100%;
+  flex: none;
+  aspect-ratio: 1344 / 752;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+}
+
+.stu-room,
+.stu-live {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.stu-wall { fill: var(--surface-canvas); }
+.stu-floor { fill: var(--surface-rail); }
+.stu-solid { fill: var(--surface-field); stroke: var(--line-control); stroke-width: 2; }
+.stu-raised { fill: var(--surface-composer); }
+.stu-screen { fill: var(--surface-canvas); }
+.stu-line { fill: none; stroke: var(--line-control); stroke-width: 6; }
+.stu-leg { fill: none; stroke: var(--line-control); stroke-width: 12; stroke-linecap: round; }
+
+/* A fixed height: a request arriving or leaving moves nothing else. */
+.stu-slot {
+  block-size: 176px;
+  flex: none;
+}
+
+.stu-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  block-size: 100%;
+  box-sizing: border-box;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+}
+
+.stu-card-head,
+.stu-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.stu-card-title {
+  color: var(--text-primary);
+  font: 600 var(--type-label) var(--font-sans);
+}
+
+.stu-card-count,
+.stu-card-error {
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.stu-card-text {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font: 400 var(--type-ui) var(--font-mono);
+}
+
+.stu-card-actions {
+  justify-content: flex-end;
+  margin-block-start: auto;
+}
+
+.stu-primary {
+  border-color: var(--accent);
+  color: var(--text-accent);
+}
+
+.stu-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.stu-stat {
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.stu-stat dd {
+  margin: 0;
+  color: var(--text-primary);
+  font: 600 var(--type-title) var(--font-sans);
+}
+
+.stu-stat .stu-note {
+  min-block-size: 16px;
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.stu-feedback {
+  min-block-size: 16px;
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.stu-intro {
+  color: var(--text-secondary);
+  font: 400 var(--type-label) var(--font-sans);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .stu-card {
+    animation: ui-settle var(--motion-unfold) var(--motion-out);
+  }
+}

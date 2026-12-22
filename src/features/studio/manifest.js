@@ -1,0 +1,15 @@
+export default {
+  id: 'studio',
+  label: 'Studio',
+  icon: 'Armchair',
+  terms: ['room', 'companion', 'desk'],
+  group: null,
+  tile: true,
+  shortcut: { keys: null },
+  mobileScoped: false,
+  web: false,
+  paired: false,
+  directHidden: false,
+  popup: false,
+  smoke: { palette: true },
+}
