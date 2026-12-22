@@ -319,6 +319,9 @@ pub struct Supervisor {
     /// receives it - never to what is stored or shown (the browser's open
     /// tabs). Set once by whoever assembles the app.
     prompt_note: std::sync::OnceLock<Arc<dyn PromptNotes>>,
+    turn_hooks: std::sync::OnceLock<Arc<dyn TurnHooks>>,
+    /// What a turn that carries on steered messages was sent.
+    continued: std::sync::Mutex<std::collections::HashMap<(SessionId, u64), String>>,
     /// The plugin runtime's ear for a plugin folder replaced here.
     plugin_changed: std::sync::OnceLock<PluginChanged>,
     /// Agent teams: the user's limits and the reports in flight.
@@ -359,6 +362,34 @@ pub trait PromptNotes: Send + Sync {
     }
     /// Whether the prompt carrying the one-time Bot Brief reached the harness.
     fn bot_brief_settled(&self, _id: &SessionId, _delivered: bool) {}
+}
+
+/// The plugins that hear of a chat's turns (plugin_runtime/hooks.rs).
+pub trait TurnHooks: Send + Sync {
+    /// Whether any plugin wants to be asked before this chat's messages.
+    fn wants_start(&self, id: &SessionId) -> bool;
+    /// What those plugins add to the message, at most `budget` characters.
+    fn start(
+        &self,
+        id: SessionId,
+        turn: u64,
+        text: String,
+        origin: Option<Origin>,
+        budget: usize,
+    ) -> futures_util::future::BoxFuture<'static, Option<String>>;
+    /// A turn closed. Returns at once; the plugins are told on their own task.
+    /// `continued` is what a turn with no message of its own was sent.
+    fn ended(&self, id: SessionId, turn: u64, outcome: TurnOutcome, continued: Option<String>);
+}
+
+/// The room hooks' context has in one message, in characters; less for an
+/// App that takes its prompt on the command line.
+const HOOK_CONTEXT: usize = 8_000;
+const HOOK_CONTEXT_ARGV: usize = 4_000;
+
+enum HookContext {
+    Send(Option<String>),
+    Dropped,
 }
 
 type PluginChanged =
@@ -463,6 +494,8 @@ impl Supervisor {
             listed_commands: StdMutex::new(HashMap::new()),
             controls: std::sync::OnceLock::new(),
             prompt_note: std::sync::OnceLock::new(),
+            turn_hooks: Default::default(),
+            continued: Default::default(),
             plugin_changed: std::sync::OnceLock::new(),
             team: team::Team::open(&data_dir),
             receipts: StdMutex::new(receipts),
@@ -789,8 +822,21 @@ impl Supervisor {
         Ok(events)
     }
 
+    /// A chat's stored events, for the hooks told of its turns.
+    pub(crate) fn turn_events(&self, id: &SessionId) -> Vec<Event> {
+        self.with_store(|s| s.events_after(id, None).unwrap_or_default())
+    }
+
     fn publish_batch(&self, id: &SessionId, events: &[Event]) {
         crate::features::recap::record(self, id, events);
+        if let Some(hooks) = self.turn_hooks.get() {
+            for event in events {
+                if let EventPayload::TurnCompleted { turn, coarse, .. } = &event.payload {
+                    let continued = lock_recovering(&self.continued).remove(&(*id, *turn));
+                    hooks.ended(*id, *turn, *coarse, continued);
+                }
+            }
+        }
         let mut structural = false;
         for event in events {
             if !matches!(
@@ -2896,7 +2942,8 @@ impl Supervisor {
         // leaves no turn behind.
         let pictures = self.harness_images(entry, images).await?;
         self.bind_prompt_permission(id, entry).await?;
-        self.open_prompt_locked(id, entry, text, origin, images)
+        let held = self
+            .open_prompt_locked(id, entry, text, origin, images)
             .await?;
         drop(order);
         match verdict {
@@ -2904,7 +2951,7 @@ impl Supervisor {
                 self.run_command_turn(id, entry, action, &args).await
             }
             _ => {
-                self.send_prompt_text(id, entry, text, origin, pictures)
+                self.send_prompt_text(id, entry, text, origin, pictures, held)
                     .await
             }
         }
@@ -3063,7 +3110,7 @@ impl Supervisor {
         text: &str,
         origin: Option<&Origin>,
         images: &[ImageRef],
-    ) -> Result<(), SupervisorError> {
+    ) -> Result<Option<oneshot::Receiver<()>>, SupervisorError> {
         self.require_no_question(id)?;
         // The Working gate: a driver that runs one
         // process per prompt cannot take a second while a turn is open -
@@ -3149,7 +3196,13 @@ impl Supervisor {
             pending.text.push_str(text);
             pending.images.extend_from_slice(images);
         }
-        Ok(())
+        // Only a message that opens a turn on an idle chat is held: one that
+        // joins a running turn goes straight on.
+        Ok(if turn_open {
+            None
+        } else {
+            self.hold_for_hooks(id, entry, text)
+        })
     }
 
     async fn begin_prompt_turn(&self, id: &SessionId) -> Result<u64, SupervisorError> {
@@ -3175,6 +3228,11 @@ impl Supervisor {
     /// The note added to a chat's delivered messages, from here on.
     pub fn set_prompt_notes(&self, notes: Arc<dyn PromptNotes>) {
         let _ = self.prompt_note.set(notes);
+    }
+
+    /// The plugins told of chats' turns, from here on.
+    pub fn set_turn_hooks(&self, hooks: Arc<dyn TurnHooks>) {
+        let _ = self.turn_hooks.set(hooks);
     }
 
     /// A chat's conversation starts over, or the chat is gone.
@@ -3242,6 +3300,85 @@ impl Supervisor {
         (words, noted, briefed)
     }
 
+    /// Whether plugins are to be asked about a message that opens a turn:
+    /// if so, the mark an interrupt takes, and its other end for the send.
+    /// Made under the order lock, so no interrupt can fall between the turn
+    /// opening and the mark.
+    fn hold_for_hooks(
+        &self,
+        id: &SessionId,
+        entry: &SessionEntry,
+        text: &str,
+    ) -> Option<oneshot::Receiver<()>> {
+        let hooks = self.turn_hooks.get()?;
+        let said = text.trim_start();
+        if said.is_empty() || said.starts_with('/') || !hooks.wants_start(id) {
+            return None;
+        }
+        let (cancel, cancelled) = oneshot::channel();
+        lock_recovering(&entry.hooking).replace(cancel);
+        Some(cancelled)
+    }
+
+    /// End the turn of a message still with the hooks: the App has not had
+    /// it, so there is nothing to interrupt. The turn it ended, if there was
+    /// one. The caller holds the order lock.
+    async fn drop_held(
+        &self,
+        id: &SessionId,
+        entry: &SessionEntry,
+    ) -> Result<Option<u64>, SupervisorError> {
+        if lock_recovering(&entry.hooking).take().is_none() {
+            return Ok(None);
+        }
+        // Follow-ups waiting behind it are stopped with it.
+        entry.cancels.fetch_add(1, AtomicOrdering::SeqCst);
+        lock_recovering(&entry.process).pending_steers = None;
+        let ended = self.current_turn(id);
+        let mut payloads = self.open_turn_boundary_with(id, TurnOutcome::Interrupted);
+        payloads.push(EventPayload::SessionStatusChanged {
+            status: SessionStatus::Idle,
+            reason: None,
+        });
+        self.capture_post_turn_for_payloads(id, &payloads).await;
+        self.emit_all(id, payloads)?;
+        Ok(Some(ended))
+    }
+
+    /// Ask the plugins what to add to a held message, outside the chat's
+    /// locks so a slow one never holds up an interrupt or a stop.
+    async fn hook_context(
+        &self,
+        id: &SessionId,
+        entry: &SessionEntry,
+        cancelled: oneshot::Receiver<()>,
+        text: &str,
+        origin: Option<&Origin>,
+    ) -> HookContext {
+        let Some(hooks) = self.turn_hooks.get() else {
+            return HookContext::Send(None);
+        };
+        let budget = if entry.driver.lock().await.per_prompt_process() {
+            HOOK_CONTEXT_ARGV
+        } else {
+            HOOK_CONTEXT
+        };
+        let turn = self.current_turn(id);
+        let context = tokio::select! {
+            biased;
+            _ = cancelled => return HookContext::Dropped,
+            context = hooks.start(*id, turn, text.to_string(), origin.cloned(), budget) => context,
+        };
+        // Whoever takes the mark wins: an interrupt that got there first has
+        // already closed the turn.
+        if lock_recovering(&entry.hooking).take().is_none()
+            || entry.stopping.load(AtomicOrdering::SeqCst)
+        {
+            return HookContext::Dropped;
+        }
+        HookContext::Send(context)
+    }
+
     /// Write a prompt whose turn is already open to the harness. A failed
     /// write settles that turn (and the session, when the process died).
     async fn send_prompt_text(
@@ -3251,14 +3388,34 @@ impl Supervisor {
         text: &str,
         origin: Option<&Origin>,
         images: Vec<openremote_harness::Image>,
+        held: Option<oneshot::Receiver<()>>,
     ) -> Result<(), SupervisorError> {
+        // Messages of one chat reach its App in the order they were sent,
+        // however long the hooks take over one of them.
+        let cancels = entry.cancels.load(AtomicOrdering::SeqCst);
+        let _sending = entry.sending.lock().await;
+        if entry.cancels.load(AtomicOrdering::SeqCst) != cancels {
+            return Ok(());
+        }
+        let context = match held {
+            None => None,
+            Some(cancelled) => match self.hook_context(id, entry, cancelled, text, origin).await {
+                HookContext::Send(context) => context,
+                // Interrupted or stopped while the hooks ran: nothing is sent.
+                HookContext::Dropped => return Ok(()),
+            },
+        };
         let mut driver = entry.driver.lock().await;
         // The first plain message after a move the harness's conversation
         // couldn't follow carries the chat so far (carry.rs); the
         // transcript keeps the message as the user wrote it.
         let carried = self.carried_prompt(id, text, driver.per_prompt_process());
         let said = carried.as_deref().unwrap_or(text);
-        let (text, noted, briefed) = self.with_prompt_note(id, driver.rides_mcp(), said, origin);
+        let (mut text, noted, briefed) =
+            self.with_prompt_note(id, driver.rides_mcp(), said, origin);
+        if let Some(context) = context {
+            text = format!("{text}\n\n{context}");
+        }
         let prompt = openremote_harness::Prompt { text, images };
         let sent = driver.send_prompt(&prompt).await;
         drop(driver);
@@ -3587,8 +3744,14 @@ impl Supervisor {
         let entry = self.entry(id).await?;
         // An interrupt usually means "wait, not that": the queue holds
         // until the user resumes it, instead of firing the next message.
-        let _order = entry.order.lock().await;
+        let order = entry.order.lock().await;
         self.hold_queue(id)?;
+        if let Some(ended) = self.drop_held(id, &entry).await? {
+            drop(order);
+            self.team_held_turn_interrupted(id, ended).await;
+            self.after_turn(id, ended).await;
+            return Ok(());
+        }
         if lock_recovering(&self.steer_next).contains_key(id) {
             return Ok(());
         }
@@ -4423,6 +4586,9 @@ impl Supervisor {
             process: Arc::clone(&entry.process),
             order: Arc::clone(&entry.order),
             stopping: Arc::clone(&entry.stopping),
+            sending: Arc::clone(&entry.sending),
+            cancels: Arc::clone(&entry.cancels),
+            hooking: Arc::clone(&entry.hooking),
             done: None,
         })
     }
@@ -4612,6 +4778,15 @@ impl Supervisor {
         if entry.stopping.load(AtomicOrdering::SeqCst) {
             return Err(SupervisorError::Conflict("The chat is stopping.".into()));
         }
+        let (per_prompt, steers_mid_turn) = {
+            let driver = entry.driver.lock().await;
+            (driver.per_prompt_process(), driver.steers_mid_turn())
+        };
+        // A message still with the hooks is replaced outright: its App has
+        // nothing to interrupt yet.
+        if per_prompt || !steers_mid_turn {
+            self.drop_held(id, &entry).await?;
+        }
         let turn_open = matches!(
             self.session(id)?.status,
             SessionStatus::Working | SessionStatus::Waiting
@@ -4638,10 +4813,6 @@ impl Supervisor {
         if !dismiss {
             self.require_no_question(id)?;
         }
-        let (per_prompt, steers_mid_turn) = {
-            let driver = entry.driver.lock().await;
-            (driver.per_prompt_process(), driver.steers_mid_turn())
-        };
         if turn_open && (dismiss || per_prompt || !steers_mid_turn) {
             // Validate slash commands and image support before interrupting
             // the running turn so a refusal leaves the active turn intact.
@@ -4823,7 +4994,8 @@ impl Supervisor {
         let pictures = self.harness_images(&entry, &next.images).await?;
         self.bind_prompt_permission(id, &entry).await?;
         self.emit_queue(id, queue, false)?;
-        self.open_prompt_locked(id, &entry, &next.text, next.origin.as_ref(), &next.images)
+        let held = self
+            .open_prompt_locked(id, &entry, &next.text, next.origin.as_ref(), &next.images)
             .await?;
         drop(order);
         // A queued command was checked when it was queued; one the App runs
@@ -4835,7 +5007,7 @@ impl Supervisor {
                 return Box::pin(self.run_command_turn(id, &entry, action, &args)).await;
             }
         }
-        self.send_prompt_text(id, &entry, &next.text, next.origin.as_ref(), pictures)
+        self.send_prompt_text(id, &entry, &next.text, next.origin.as_ref(), pictures, held)
             .await
     }
 
@@ -4913,8 +5085,14 @@ impl Supervisor {
                 EventPayload::TurnStarted { turn },
             ],
         )?;
+        // This turn adds no message of its own; the hooks are told the
+        // words it carries on with.
+        if self.turn_hooks.get().is_some() {
+            lock_recovering(&self.continued).insert((*id, turn), pending.text.clone());
+        }
+        let held = self.hold_for_hooks(id, entry, &pending.text);
         drop(order);
-        self.send_prompt_text(id, entry, &pending.text, None, pictures)
+        self.send_prompt_text(id, entry, &pending.text, None, pictures, held)
             .await
     }
 

@@ -2023,6 +2023,16 @@ async fn stage_plugin(State(app): State<Arc<App>>, Json(body): Json<StageBody>) 
                     .collect(),
                 None => Vec::new(),
             };
+            let new_hooks: Vec<String> = match &installed {
+                Some(have) => manifest
+                    .contributes
+                    .hooks
+                    .iter()
+                    .filter(|h| !have.contributes.hooks.contains(h))
+                    .cloned()
+                    .collect(),
+                None => Vec::new(),
+            };
             Ok(json!({
                 // Who it may be for (global, machine, project_local,
                 // project), and where the copy it would replace is.
@@ -2043,6 +2053,7 @@ async fn stage_plugin(State(app): State<Arc<App>>, Json(body): Json<StageBody>) 
                 // new version adds.
                 "replaces": installed.as_ref().map(|p| p.version.clone().unwrap_or_default()),
                 "new_powers": new_powers,
+                "new_hooks": new_hooks,
                 "command": command,
             }))
         }
@@ -4797,7 +4808,28 @@ fn hash_prompt_payload(
     crate::receipts::hash_payload(&buf)
 }
 
+/// Run a send on its own task. A console that reloads or loses its line
+/// while hooks hold the message must not leave the turn open and unsent.
+async fn to_the_end(
+    work: impl std::future::Future<Output = Response> + Send + 'static,
+) -> Response {
+    tokio::spawn(work).await.unwrap_or_else(|_| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the message stopped early",
+        )
+    })
+}
+
 async fn post_prompt(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<PromptBody>,
+) -> Response {
+    to_the_end(post_prompt_now(State(app), AxumPath(id), Json(body))).await
+}
+
+async fn post_prompt_now(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
     Json(body): Json<PromptBody>,
@@ -4918,6 +4950,14 @@ async fn post_queue(
     AxumPath(id): AxumPath<String>,
     Json(body): Json<PromptBody>,
 ) -> Response {
+    to_the_end(post_queue_now(State(app), AxumPath(id), Json(body))).await
+}
+
+async fn post_queue_now(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<PromptBody>,
+) -> Response {
     // The pictures are checked before anything is recorded.
     let images = match crate::images::decode(&body.attachments) {
         Ok(images) => images,
@@ -4975,6 +5015,19 @@ async fn post_queue_steer(
     AxumPath((id, item)): AxumPath<(String, String)>,
     Json(body): Json<RequestBody>,
 ) -> Response {
+    to_the_end(post_queue_steer_now(
+        State(app),
+        AxumPath((id, item)),
+        Json(body),
+    ))
+    .await
+}
+
+async fn post_queue_steer_now(
+    State(app): State<Arc<App>>,
+    AxumPath((id, item)): AxumPath<(String, String)>,
+    Json(body): Json<RequestBody>,
+) -> Response {
     let payload_hash = crate::receipts::hash_payload(format!("queue_steer:{item}").as_bytes());
     let sup = Arc::clone(&app.supervisor);
     receipted(
@@ -4992,6 +5045,14 @@ async fn post_queue_steer(
 }
 
 async fn post_queue_resume(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<RequestBody>,
+) -> Response {
+    to_the_end(post_queue_resume_now(State(app), AxumPath(id), Json(body))).await
+}
+
+async fn post_queue_resume_now(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
     Json(body): Json<RequestBody>,
@@ -5015,6 +5076,14 @@ async fn post_queue_resume(
 /// Steer a message straight into the running turn (the composer's
 /// Ctrl+Enter), never through the queue.
 async fn post_steer(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<PromptBody>,
+) -> Response {
+    to_the_end(post_steer_now(State(app), AxumPath(id), Json(body))).await
+}
+
+async fn post_steer_now(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
     Json(body): Json<PromptBody>,

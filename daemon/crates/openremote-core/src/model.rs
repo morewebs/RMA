@@ -917,6 +917,10 @@ pub struct PluginContributions {
     /// The values the user sets for it (Settings > Plugins > its name).
     #[serde(default)]
     pub settings: Vec<SettingField>,
+    /// The moments of a chat's turn its program is told of. Words, not an
+    /// enum: a record a newer daemon wrote must still load on an older one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hooks: Vec<String>,
 }
 
 impl PluginContributions {

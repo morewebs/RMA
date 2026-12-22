@@ -1,7 +1,7 @@
 # What OpenRemote adds to an agent's requests
 
 OpenRemote never writes a system prompt. What it adds reaches the model in
-two ways, and both are kept small because they are paid again and again:
+these ways, and each is kept small because it is paid again and again:
 
 1. **Tool definitions** from each chat's `openremote` MCP server
    (`daemon/crates/openremote-daemon/src/mcp_chat.rs`). Every tool listed is
@@ -12,9 +12,22 @@ two ways, and both are kept small because they are paid again and again:
    (`browser/mod.rs`, `tabs_note`). It stays in the conversation, so every
    note is paid for the rest of the chat.
 
-Claude Code, Codex, OpenCode, ACP and plugin Apps whose manifest says
-`"mcp": true` (and granted `AgentTools`) get both. Pi, Antigravity and Grok
-get neither.
+3. **The bot brief** put in front of a bot chat's message (`app.rs`,
+   `bot_brief`), inside `<rma-bot-brief>`. It is sent again only after the
+   chat's brief is reset (a fresh conversation, another bot or brief mode),
+   and it stays in the conversation.
+
+4. **Plugin turn-hook context** appended to a message that opens a turn
+   (`plugin_runtime/hooks.rs`), one `<rma-plugin-context>` block per plugin.
+   It stays in the conversation, so it is paid for the rest of the chat and
+   grows with every turn a plugin adds to.
+
+Claude Code, Codex, OpenCode, ACP, Pi 0.99.0 and later, and plugin Apps whose
+manifest says `"mcp": true` (and granted `AgentTools`) get the tools and the
+tabs note. Antigravity, Grok and older Pi get neither. A Pi with MCP turned off
+or taken over by another extension gets neither too. Bot briefs and hook
+context do not depend on either. A Pi team worker is briefed with
+`rma-cli team` rather than the team tools.
 
 When a chat switches Apps, it keeps its RMA history but starts a fresh native
 conversation. The first plain message includes a marked excerpt of earlier
@@ -150,6 +163,13 @@ title cut to 60, to keep it short. That is not a privacy boundary:
 `browser_tabs` gives the agent the whole address. Private tabs the user has
 not handed to agents never reach the daemon, so they are never in a note.
 
+**Hook context is capped per message.** Each plugin gets at most 4,000
+characters and all plugins together 8,000, or 4,000 for Apps that take the
+prompt on the command line; the block's own tags are not counted. Longer
+replies are cut. All plugins together have 8 seconds, and a late reply is
+dropped. A `/` command, a message steered into a running turn and the
+Direct integration level get none.
+
 **Plugin tools are capped at install review.** A plugin offering more than
 16 agent tools, a description over 1,024 characters or an input schema over
 4,096 bytes is refused when the user reviews the install, with the reason
@@ -170,6 +190,8 @@ team reads, `read_chat`, and `plugin_tool_info`) reach Claude Code through
 `--allowedTools` and Codex as
 `mcp_servers.<server>.tools.<tool>.approval_mode = "approve"`, except
 `agents_report`, which sends a note to the lead and so still asks on Codex.
+On Pi, RMA's extension does the asking: the same list, and any tool its server
+marks read only, runs without a question.
 
 ## Measured cost per model request
 

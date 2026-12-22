@@ -5,8 +5,8 @@ and share one tool contract:
 
 - **Process plugins** (`"runtime": "process"`): a program in the plugin's
   folder that OpenRemote starts and talks to over its stdin and stdout. It
-  can give agents tools and answer its own views. It runs as the user, not
-  sandboxed.
+  can give agents tools, answer its own views and take part in chats'
+  turns. It runs as the user, not sandboxed.
 - **WASM plugins** (`"runtime": "wasm"`): agent tools compiled to
   WebAssembly, run inside the daemon, sandboxed.
 
@@ -58,8 +58,8 @@ you support.
 ### Lifecycle
 
 - One program per plugin per machine, started the first time something
-  needs it: an agent's tool call, or one of its views asking it something.
-  Nothing starts at install or at boot.
+  needs it: an agent's tool call, one of its views asking it something, or
+  a turn hook it declared. Nothing starts at install or at boot.
 - It is started only while the plugin is on, its install record holds
   `run_programs` (a process plugin always declares it), and every setting
   marked `required` is set. Otherwise the call fails and says which
@@ -202,6 +202,87 @@ result:
   permission mode decides whether the user is asked. A tool's
   `read_only` flag reaches the agent as MCP's `readOnlyHint` and never
   skips that approval.
+
+### Turn hooks
+
+A process plugin that declares `contributes.hooks`
+([authoring.md](authoring.md#hooks)) is sent these for the chats it rides:
+every chat on the machine for a Global or Machine plugin, the project's
+chats for a project's. Both are JSON-RPC requests. Hooks run on the
+machine that runs the chat.
+
+#### `chat/turn_start` (OpenRemote to plugin)
+
+A message that opens a turn is about to go to the App.
+
+```json
+{"jsonrpc": "2.0", "id": 9, "method": "chat/turn_start", "params": {
+  "chat": {"id": "2320d324-78ce-4ee1-b13e-18e7ca310f14", "workspace": "/home/me/code/site",
+           "harness": "claude", "model": null},
+  "turn": 3,
+  "text": "what the user wrote",
+  "origin": null
+}}
+```
+
+- `origin` is null for the user's own message. For one another agent sent
+  it is `{"kind": "agent", "chat", "title"}`, with `report` or `note` set
+  to true when it is a worker's report or note.
+- `text` is cut at 100,000 characters.
+
+Answer with the context to add, or `{}` to add nothing:
+
+```json
+{"jsonrpc": "2.0", "id": 9, "result": {"context": "Last week the user chose Postgres."}}
+```
+
+OpenRemote appends it to the message the App receives, inside
+`<rma-plugin-context plugin="name">` ... `</rma-plugin-context>`. It is not
+stored or shown in the transcript, but it stays in the App's own
+conversation.
+
+- Sent once for the message that opens a turn. Not for empty text, a
+  message that starts with `/`, a message steered into a running turn, or
+  a command OpenRemote runs itself.
+- All plugins together have 8 seconds, starting the program and
+  `initialize` included. A late or failed reply is dropped and the message
+  goes without it. A program that is still starting carries on, so it is
+  there for the next turn.
+- Each plugin gets at most 4,000 characters and all of them together 8,000,
+  or 4,000 for Apps that take the prompt on the command line. The rest is
+  cut off.
+- Messages of one chat reach the App in the order they were sent. An
+  interrupt or stop while the hooks run sends nothing to the App.
+
+#### `chat/turn_end` (OpenRemote to plugin)
+
+A turn closed.
+
+```json
+{"jsonrpc": "2.0", "id": 10, "method": "chat/turn_end", "params": {
+  "chat": {"id": "2320d324-78ce-4ee1-b13e-18e7ca310f14", "workspace": "/home/me/code/site",
+           "harness": "claude", "model": null},
+  "turn": 3,
+  "outcome": "completed",
+  "origin": null,
+  "user": "what the user wrote",
+  "assistant": "what the agent replied"
+}}
+```
+
+- `outcome` is `completed`, `interrupted` or `failed`.
+- `origin` is null for the user's own words. When another agent sent the
+  turn's message it is that agent's object, as in `chat/turn_start`.
+- `user` and `assistant` are the turn's messages from the stored
+  transcript, several joined by a blank line, each side cut at 100,000
+  characters. OpenRemote's hidden notes, bot briefs and plugins' context
+  are not in them.
+- Not sent for a turn that starts with `/`, or one with no messages.
+- Answer `{}`; the result is ignored. Nothing waits for it, but answer
+  within 60 seconds.
+
+Neither is sent at the Direct integration level, for chats driven in an
+App's own terminal, or for replies to an agent's questions.
 
 ### Views: `ui/request` (OpenRemote to plugin)
 

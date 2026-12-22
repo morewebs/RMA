@@ -26,6 +26,12 @@ export const POWER_SHORT = {
   microphone: 'Microphone',
 }
 
+// Each turn hook as what it lets the plugin do (contributes.hooks).
+export const HOOK_LABEL = {
+  turn_start: 'Reads each message before the App gets it, and can add text to it that the chat does not show',
+  turn_end: 'Gets what was written and what the agent replied after each turn',
+}
+
 // Marketplace IDs can double as labels when no display name is supplied.
 export function pluginTitle(value) {
   const label = String(value ?? '').trim()
@@ -96,6 +102,7 @@ export function contributionLines(contributes) {
   add(c.composer_inputs, 'Composer button', 'Composer buttons', 'label')
   add(c.views, 'View', 'Views', 'title')
   add(c.settings, 'Setting', 'Settings', 'label')
+  for (const hook of c.hooks ?? []) lines.push(HOOK_LABEL[hook] ?? hook)
   return lines
 }
 

@@ -410,6 +410,26 @@ fn emit(stdout: &mut impl Write, value: serde_json::Value) {
     stdout.flush().expect("flush an event");
 }
 
+/// Append one hook call to `hooks.jsonl` in the plugin's data folder.
+fn keep_hook(method: &str, params: &serde_json::Value) {
+    let Some(data) = std::env::var_os("OPENREMOTE_PLUGIN_DATA") else {
+        return;
+    };
+    let data = std::path::PathBuf::from(data);
+    let _ = std::fs::create_dir_all(&data);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data.join("hooks.jsonl"))
+    {
+        let _ = writeln!(
+            file,
+            "{}",
+            serde_json::json!({"method": method, "params": params})
+        );
+    }
+}
+
 /// A process plugin's program: answers `initialize`, `tools/call` and
 /// `ui/request`; `ask` makes its own call to OpenRemote and waits for it.
 fn plugin_rpc() {
@@ -469,6 +489,21 @@ fn plugin_rpc() {
                 params["chat"]["id"],
             )}]}),
             "ui/request" => json!({"pong": params["name"]}),
+            // Turn hooks: the context names the words it was asked about, a
+            // message saying SLOWHOOK is held, and what each hook was handed
+            // is kept in the plugin's own folder.
+            method @ ("chat/turn_start" | "chat/turn_end") => {
+                keep_hook(method, params);
+                let text = params["text"].as_str().unwrap_or_default();
+                if text.contains("SLOWHOOK") {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                }
+                if method == "chat/turn_start" {
+                    json!({"context": format!("remembered about: {text}")})
+                } else {
+                    json!({})
+                }
+            }
             other => {
                 emit(
                     &mut stdout,

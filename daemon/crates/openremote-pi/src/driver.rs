@@ -5,7 +5,8 @@
 //! notifications carry the stream (`message_update`,
 //! `tool_execution_start|update|end`, `message_end`, `agent_settled`)
 //! and the dialogs (`extension_ui_request` - answered with
-//! `extension_ui_response` carrying `{value}` or `{cancelled}`). The
+//! `extension_ui_response` carrying `{value}`, `{confirmed}` or
+//! `{cancelled}`). The
 //! turn boundary is `agent_settled`, Pi's word for "no more work without
 //! you": a run holds one assistant message per model call, so a
 //! `message_end` is never the end on its own. The last assistant
@@ -29,6 +30,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
+
+use crate::mcp;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const HANDSHAKE_EXIT_GRACE: Duration = Duration::from_millis(500);
@@ -109,6 +112,7 @@ struct Shared {
     child: Arc<AsyncMutex<Child>>,
     /// Host calls in flight, keyed by pi's own string call id.
     pending: PendingCalls,
+    mcp: mcp::Taken,
 }
 
 pub struct Driver {
@@ -134,9 +138,15 @@ impl Driver {
                 return Err(DriverError::Spawn("pi CLI not found".to_string()));
             }
         };
-        let args = build_args(&opts, &session_dir(&opts)?)?;
+        let mcp = mcp::prepare(&opts)?;
+        let extension = mcp.as_ref().map(|(path, _)| path.as_path());
+        let args = build_args(&opts, &session_dir(&opts)?, extension)?;
         let mut command = Command::new(program);
         command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        match &mcp {
+            Some((_, servers)) => command.env(mcp::SERVERS_ENV, servers),
+            None => command.env_remove(mcp::SERVERS_ENV),
+        };
         command
             .args(&prefix)
             .args(&args)
@@ -169,6 +179,7 @@ impl Driver {
         let shared = Arc::new(Shared {
             child: Arc::new(AsyncMutex::new(child)),
             pending: PendingCalls::new(),
+            mcp: mcp::Taken::default(),
         });
         tokio::spawn(read_stdout(
             openremote_harness::LineReader::new(BufReader::new(stdout)),
@@ -263,6 +274,12 @@ impl Driver {
             });
         }
         Ok((driver, rx))
+    }
+
+    /// Whether the chat's MCP servers reached this Pi. Pi before 0.99.0 has
+    /// no MCP, and MCP can be turned off or replaced in its settings.
+    pub fn rides_mcp(&self) -> bool {
+        self.shared.mcp.taken()
     }
 
     /// Fire one prompt; pi's turn boundary arrives as `agent_settled`.
@@ -373,7 +390,7 @@ impl Driver {
             Some(Response::Answers { answers }) => match answers.as_slice() {
                 [group] if group.len() == 1 => match method {
                     "confirm" if matches!(group[0].as_str(), "true" | "false") => {
-                        json!({"value": group[0] == "true"})
+                        json!({"confirmed": group[0] == "true"})
                     }
                     "confirm" => return Err(invalid()),
                     _ => json!({"value": group[0]}),
@@ -383,7 +400,7 @@ impl Driver {
             Some(Response::Text { .. }) => return Err(invalid()),
             None => match method {
                 "input" | "editor" => json!({"cancelled": true}),
-                "confirm" => json!({"value": choice == "true"}),
+                "confirm" => json!({"confirmed": choice == "true"}),
                 _ => json!({"value": choice}),
             },
         };
@@ -641,10 +658,12 @@ fn workspace_key(cwd: &std::path::Path) -> String {
 ///
 /// Every word a chat chooses arrives as the value of a flag, so a value that is
 /// empty or dash-leading would change what the command means instead of naming
-/// one. The session folder is OpenRemote's own path, never a chat's word.
+/// one. The session folder and the extension are OpenRemote's own paths, never
+/// a chat's words.
 fn build_args(
     opts: &SpawnOptions,
     session_dir: &std::path::Path,
+    extension: Option<&std::path::Path>,
 ) -> Result<Vec<std::ffi::OsString>, DriverError> {
     let mut args: Vec<std::ffi::OsString> = vec![
         "--mode".into(),
@@ -652,6 +671,10 @@ fn build_args(
         "--session-dir".into(),
         session_dir.as_os_str().to_owned(),
     ];
+    if let Some(extension) = extension {
+        args.push("-e".into());
+        args.push(extension.as_os_str().to_owned());
+    }
     if let Some(model) = &opts.model {
         push_word(&mut args, "--model", model)?;
     }
@@ -789,6 +812,7 @@ async fn read_stdout(
         let Ok(frame) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
+        shared.mcp.note(&frame);
         if frame.get("type") == Some(&json!("response")) {
             if let Some(id) = frame.get("id").and_then(Value::as_str) {
                 shared.pending.deliver(id, frame.clone());
@@ -890,7 +914,14 @@ impl Run {
                     parent_call_id: None,
                 }]
             }
-            "extension_ui_request" => {
+            // Only a dialog waits for an answer: `notify`, `setStatus` and
+            // the rest are Pi telling its own screen something.
+            "extension_ui_request"
+                if matches!(
+                    frame.get("method").and_then(Value::as_str),
+                    Some("select" | "confirm" | "input" | "editor")
+                ) =>
+            {
                 let id = frame
                     .get("id")
                     .and_then(Value::as_str)
@@ -1134,6 +1165,38 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn the_extension_rides_as_its_own_flag() {
+        let extension = std::path::Path::new("/data/rma-mcp.js");
+        let argv = build_args(
+            &SpawnOptions::default(),
+            std::path::Path::new("/data/sessions"),
+            Some(extension),
+        )
+        .expect("argv builds");
+        assert!(argv.windows(2).any(|w| w[0] == "-e" && w[1] == extension));
+    }
+
+    #[test]
+    fn only_a_dialog_becomes_a_decision() {
+        let mut run = Run::default();
+        for method in [
+            "notify",
+            "setStatus",
+            "setWidget",
+            "setTitle",
+            "set_editor_text",
+        ] {
+            let frame = json!({"type": "extension_ui_request", "id": "1", "method": method});
+            assert!(run.on_frame(&frame).is_empty(), "{method}");
+        }
+        let frame = json!({"type": "extension_ui_request", "id": "2", "method": "confirm"});
+        assert!(matches!(
+            run.on_frame(&frame).as_slice(),
+            [DriverEvent::ApprovalRequested { .. }]
+        ));
+    }
+
     #[tokio::test]
     async fn a_closed_boot_pipe_keeps_the_exit_diagnostic() {
         #[cfg(unix)]
@@ -1248,7 +1311,7 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            build_args(&opts, dir()).is_err(),
+            build_args(&opts, dir(), None).is_err(),
             "a dash-leading model is refused, never passed"
         );
 
@@ -1259,6 +1322,7 @@ mod tests {
                 ..Default::default()
             },
             dir(),
+            None,
         )
         .expect("argv builds");
         assert!(!argv.iter().any(|word| {
@@ -1284,14 +1348,17 @@ mod tests {
                 resume: Some(bad.to_string()),
                 ..Default::default()
             };
-            assert!(build_args(&opts, dir()).is_err(), "{bad:?} must not pass");
+            assert!(
+                build_args(&opts, dir(), None).is_err(),
+                "{bad:?} must not pass"
+            );
         }
         let opts = SpawnOptions {
             cwd: std::path::PathBuf::from("/w"),
             resume: Some("01J8Z6Q4X9R7M2K3".into()),
             ..Default::default()
         };
-        let argv = build_args(&opts, dir()).expect("argv builds");
+        let argv = build_args(&opts, dir(), None).expect("argv builds");
         let at = argv
             .iter()
             .position(|word| *word == std::ffi::OsStr::new("--session"))
@@ -1587,7 +1654,7 @@ mod tests {
             !workspace.path().join(WORKSPACE_SESSIONS).exists(),
             "the workspace gains nothing"
         );
-        let argv = build_args(&opts, &dir).expect("argv builds");
+        let argv = build_args(&opts, &dir, None).expect("argv builds");
         let at = argv
             .iter()
             .position(|word| *word == std::ffi::OsStr::new("--session-dir"))

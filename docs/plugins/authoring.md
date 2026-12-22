@@ -110,7 +110,7 @@ sees everything a plugin adds before approving it.
 
 - **`process`**: a program in the plugin's folder that OpenRemote starts
   and talks to over stdio ([protocol.md](protocol.md)). It can give agents
-  tools and answer its own views. It **runs as you, not sandboxed**, and
+  tools, answer its own views and take part in chats' turns. It **runs as you, not sandboxed**, and
   the install screen says so. It gets a cleared environment (only the
   variables protocol.md lists), so it can't count on whatever the daemon
   was started with. A harness driver (the `harness` block) is different:
@@ -128,8 +128,8 @@ sees everything a plugin adds before approving it.
 ### entry
 
 An entry is needed only when the plugin contributes something that runs:
-a process plugin's tools, views or composer buttons, a wasm plugin's
-tools. A harness plugin's driver is named by its `harness` block, not by
+a process plugin's tools, views, composer buttons or turn hooks, a wasm
+plugin's tools. A harness plugin's driver is named by its `harness` block, not by
 `entry`.
 
 - A **process** plugin's entry is its program:
@@ -175,8 +175,9 @@ What a plugin may do, approved by the user at install, in these words:
 
 Some powers come with what a plugin is, and are shown like the rest
 without being listed: a process plugin runs programs, a harness block runs
-programs, a plugin with agent tools has `agent_tools`, and a Claude Code
-plugin's hooks and MCP servers run programs.
+programs, a plugin with agent tools has `agent_tools`, a plugin with turn
+hooks has `read_chats`, and a Claude Code plugin's hooks and MCP servers
+run programs.
 
 **Powers come only from the install review.** What the user approved is
 written into the plugin's install record, and every check reads the
@@ -203,7 +204,8 @@ user decides on what you say.
 
 ### contributes
 
-`contributes` takes `tools`, `composer_inputs`, `views` and `settings`.
+`contributes` takes `tools`, `composer_inputs`, `views`, `settings` and
+`hooks`.
 A harness is not a contribution: `contributes.harnesses` is refused, and
 the plugin's `harness` block is the one place a harness is declared (the
 review still lists it under what the plugin adds).
@@ -248,6 +250,38 @@ a process plugin starts at its first call. Every chat on the machine gets
 a Global or Machine plugin's tools; a chat in a project gets that
 project's too. Two installed plugins with the same name can't both offer
 tools to the same chats: the second install is refused.
+
+#### hooks
+
+Moments of a chat's turn the plugin's program is told of. Process plugins
+only: a WASM or JavaScript plugin that declares one is refused.
+
+```json
+"contributes": {"hooks": ["turn_start", "turn_end"]}
+```
+
+| Hook | What it lets the plugin do | The review says |
+|---|---|---|
+| `turn_start` | Read a message before the App gets it, and add up to 4,000 characters of context to it. The chat's transcript does not show what was added. | Reads each message before the App gets it, and can add text to it that the chat does not show |
+| `turn_end` | Get what was written and what the agent replied once the turn closes. | Gets what was written and what the agent replied after each turn |
+
+- These are words written in the chat by the user, and also messages other
+  agents send it (`origin` says which).
+- Declaring a hook implies the `read_chats` power. The review lists each
+  hook, and an update that adds one marks it as new. A command plugin's
+  rebuild that adds one is not swapped in.
+- An entry is required. A plugin may contribute hooks and nothing else.
+- A Global or Machine plugin hears every chat on the machine; a project's
+  plugin hears that project's chats.
+- Do not count on context arriving: all plugins together have 8 seconds
+  at `turn_start`, and a late reply is dropped.
+
+`turn_start` and `turn_end` are not Claude Code hooks, which go in the
+plugin's `hooks/` folder and reach Claude chats only.
+[protocol.md](protocol.md#turn-hooks) has the requests and their limits.
+
+An OpenRemote that does not know `contributes.hooks` refuses the plugin at
+review.
 
 #### composer_inputs
 
