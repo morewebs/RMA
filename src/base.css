@@ -186,3 +186,6 @@ button {
 .vp-page :is(.vp-body, .stg-panel, .stg-side, .pn-view, .mm-scope-bar)::-webkit-scrollbar {
   display: none;
 }
+
+/* A finger needs a little more than a pointer: the phone layout's controls. */
+.app-frame.is-mobile { --control-touch: 48px; }

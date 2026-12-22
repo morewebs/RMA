@@ -45,6 +45,8 @@ import { chatStatus } from './state/reducer.js'
 import { attentionForSession, attentionTitle, needsYou } from './needs-you.js'
 import RowLive from './features/attention/RowLive.jsx'
 import { recordIsCurrent } from './features/attention/live.js'
+import { factsOf, spokenLine } from './features/attention/facts.js'
+import { spokenChat } from './features/attention/spoken.js'
 import { duplicatedNames, folderless, followLeads, heldStates, projectFor, projectIndex, projectLine, projectName, projectWorkspace, sections, unreadProjects, waitingProjects } from './projects.js'
 import { activeSessions } from './archive.js'
 import { deviceName, machinePickerItems, sessionsForMode, signedIn } from './cloud.js'
@@ -1390,6 +1392,8 @@ export default function Sidebar({
         // arrows walk the whole list from wherever focus is, Home and End go
         // to the ends, and Enter is the button's own.
         data-chat-row={row.id}
+        // One sentence for a screen reader: name, App, state, current line.
+        aria-label={spokenChat({ ...row, attention }, spokenLine(factsOf(row.record, row.status)))}
         tabIndex={rovingRow === row.id ? 0 : -1}
         aria-current={row.id === active ? 'page' : undefined}
         aria-keyshortcuts="Shift+F10"

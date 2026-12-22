@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatDate, t } from '../../i18n/index.js'
 import { FINISH_MOMENT_MS } from './alerts.js'
 import { fileChangeCards } from '../../file-change-card.js'
-import { liveFacts } from './live.js'
+import { factsOf } from './facts.js'
 import { createPacer } from './pacer.js'
 import { revealStore } from './reveal.js'
 import './attention.css'
@@ -32,10 +32,7 @@ function lineOf(facts, step, status) {
  * else null: a line read from a stale transcript would be about the past.
  */
 export default function RowLive({ record, status }) {
-  const facts = useMemo(
-    () => (record ? liveFacts(record.timeline, record.status ?? status, { error: record.lastError }) : null),
-    [record, status],
-  )
+  const facts = factsOf(record, status)
 
   const [step, setStep] = useState(null)
   const pacer = useRef(null)

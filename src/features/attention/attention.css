@@ -1,5 +1,14 @@
 /* The attention feature: the live line under a chat row. */
 
+.at-sr {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .at-live {
   display: grid;
   grid-template-rows: 1fr;
