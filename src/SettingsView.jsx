@@ -23,6 +23,7 @@ import SettingsModelsSection from './SettingsModelsSection.jsx'
 import SettingsSearchResults from './SettingsSearchResults.jsx'
 import { PRIVACY_STATEMENT } from './privacy-statement.js'
 import { t } from './i18n/index.js'
+import { sampleChats } from './demo/store.js'
 import UpdatesRow from './UpdatesRow.jsx'
 import PlayStoreUpdateButton from './PlayStoreUpdateButton.jsx'
 import { githubAndroidUpdates, playAndroidUpdates } from './android-updates.js'
@@ -759,6 +760,7 @@ export default function SettingsView({
     if (autoStart == null) keys.add('startup-launch')
     if (!tray?.available) keys.add('startup-tray')
     if (!above) keys.add('startup-above')
+    if (web || isMobile) keys.add('startup-demo')
     if (!daemonDetail?.url || web || isMobile) keys.add('daemon-address')
     if (!hasTauri || web || isMobile) keys.add('daemon-restart')
     if (!onReplay || web || isMobile) keys.add('install-first-run')
@@ -1349,6 +1351,15 @@ export default function SettingsView({
                     onChange={toggleAbove}
                     label="Keep above other windows"
                   />
+                </div>
+              )}
+              {!web && !isMobile && (
+                <div className="pn-row" data-stg="startup-demo">
+                  <div>
+                    <div className="pn-name">{t('Try RMA with sample chats')}</div>
+                    <div className="pn-detail">{t('Nothing is sent or saved.')}</div>
+                  </div>
+                  <button type="button" className="pn-btn" onClick={sampleChats.start}>{t('Try sample chats')}</button>
                 </div>
               )}
               {/* One line under the startup rows for either failure: a row the

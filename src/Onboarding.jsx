@@ -19,6 +19,7 @@ import {
 } from './onboarding-steps.js'
 import { MAX_NAME, NAME_KEY, OFFERED_KEY, STEP_KEY, cleanName } from './onboarding-story.js'
 import PracticeStep from './PracticeStep.jsx'
+import { sampleChats } from './demo/store.js'
 import { t } from './i18n/index.js'
 import './onboarding.css'
 
@@ -331,6 +332,11 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
             <button className="ob-cta ob-cta--primary" onClick={onDone}>
               Open RMA
             </button>
+            {!isMobile && (
+              <button type="button" className="ob-cta" onClick={sampleChats.start}>
+                {t('Try sample chats')}
+              </button>
+            )}
           </>
         )}
         </div>

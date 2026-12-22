@@ -95,6 +95,8 @@ const ROWS = [
   row('startup-tray', 'startup', 'Keep running in the tray', 'Closing the window leaves RMA running.', ['background', 'close', 'quit', 'tray']),
   row('startup-above', 'startup', 'Keep above other windows', 'The window stays in front of other apps while RMA is open.', ['always on top', 'topmost', 'above', 'front', 'z-order', 'window']),
 
+  row('startup-demo', 'startup', 'Try RMA with sample chats', 'Nothing is sent or saved.', ['demo', 'sample', 'example', 'preview', 'tour']),
+
   row('cloud-account', 'cloud', 'Account', "Your moreweb account and this device's place in it.", ['sign in', 'sign out', 'email', 'sync', 'device']),
   row('cloud-privacy', 'cloud', 'Privacy policy', 'How RMA handles account and device data.', ['privacy', 'personal data']),
   row('cloud-terms', 'cloud', 'Terms of service', 'The terms for RMA Cloud.', ['terms', 'legal']),

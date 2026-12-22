@@ -100,6 +100,7 @@ import NotifyWatcher from './features/notify/NotifyWatcher.jsx'
 import WhatsNew from './whats-new/WhatsNew.jsx'
 import { OFFERED_KEY, STEP_KEY, decideFirstRun } from './onboarding-story.js'
 import UpdateOffers from './UpdateCard.jsx'
+import SampleChats from './demo/SampleChats.jsx'
 import {
   canPopOutChat,
   getChatWindowState,
@@ -1911,6 +1912,7 @@ function Shell() {
       <NotifyWatcher visible={popup ? '' : watchKey} onOpenChat={(id) => { setPopup(null); openInFocus(id) }} />
       <WhatsNew busy={!onboarded || manualConnect || Boolean(popup)} />
       <UpdateOffers busy={!onboarded || manualConnect} />
+      <SampleChats />
       {manualConnect ? (
         <div className="app-body">
           <Onboarding
