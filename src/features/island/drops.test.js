@@ -48,3 +48,28 @@ test('dragged files are accepted, and only the outermost enter and leave are tol
   stop()
   assert.equal(fileDrag(target, 'drop').defaultPrevented, false)
 })
+
+// Chromium sends no dragleave to a node that was taken out of the page, and the
+// island redraws itself under the first dragenter.
+test('a drag that leaves is heard even when a node it entered has been replaced', () => {
+  const handlers = {}
+  const target = { addEventListener: (type, fn) => { handlers[type] = fn }, removeEventListener: () => {} }
+  const told = []
+  acceptDrops(target, { enter: () => told.push('enter'), leave: () => told.push('leave') })
+  const at = (type, node) => handlers[type]({
+    type, target: node, preventDefault: () => {}, dataTransfer: { types: ['Files'] },
+  })
+  const old = { isConnected: true }
+  const tabs = { isConnected: true }
+  const zone = { isConnected: true }
+  at('dragenter', old)
+  old.isConnected = false
+  at('dragenter', tabs)
+  at('dragenter', zone)
+  at('dragleave', tabs)
+  assert.deepEqual(told, ['enter'], 'still over the island')
+  at('dragleave', zone)
+  assert.deepEqual(told, ['enter', 'leave'])
+  at('dragenter', zone)
+  assert.deepEqual(told, ['enter', 'leave', 'enter'])
+})

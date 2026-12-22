@@ -25,23 +25,27 @@ export const refuseDrops = (target) => listen(target, refuse)
  * and the last leave are told. `over` hears every movement, `drop` the files.
  */
 export function acceptDrops(target, { enter, over, leave, drop }) {
-  let depth = 0
+  // The elements the drag is inside. A count would never come back to zero: a
+  // node taken out of the page while the drag is on it sends no leave.
+  let inside = []
   return listen(target, (event) => {
     if (!carriesFiles(event)) return refuse(event)
     if (event.type === 'dragenter') {
       event.preventDefault()
-      depth += 1
-      if (depth === 1) enter?.(event)
+      inside.push(event.target)
+      if (inside.length === 1) enter?.(event)
     } else if (event.type === 'dragover') {
       event.preventDefault()
       event.dataTransfer.dropEffect = 'copy'
       over?.(event)
     } else if (event.type === 'dragleave') {
-      depth = Math.max(0, depth - 1)
-      if (depth === 0) leave?.(event)
+      if (!inside.length) return
+      inside.splice(inside.lastIndexOf(event.target), 1)
+      inside = inside.filter((node) => node?.isConnected !== false)
+      if (!inside.length) leave?.(event)
     } else {
       event.preventDefault()
-      depth = 0
+      inside = []
       drop?.(event)
     }
   })
