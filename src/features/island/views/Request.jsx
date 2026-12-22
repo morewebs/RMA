@@ -67,8 +67,11 @@ export default function Request({ request, item, failed, slot, prefs, bots, sess
         ) : question ? (
           <QuestionCard key={item.id} item={item} model={question} onAnswer={answer} busy={busy} reachable />
         ) : (
-          <DecisionCard item={item} chatId={request.chat.id} sessions={sessions} busy={busy} reachable
-            onAnswer={(id, choice) => { answer(id, choice).catch(() => {}) }} />
+          <>
+            {!item.input && <p className="isl-note">{t('Open the chat to see what this changes.')}</p>}
+            <DecisionCard item={item} chatId={request.chat.id} sessions={sessions} busy={busy} reachable
+              onAnswer={(id, choice) => { answer(id, choice).catch(() => {}) }} />
+          </>
         )}
         {error && !question && <p className="isl-error" role="alert">{error}</p>}
       </div>

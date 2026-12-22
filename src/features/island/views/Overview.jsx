@@ -31,7 +31,7 @@ function Card({ slot, prefs, bots, turn, onOpen }) {
       {chat && <div className="isl-sub">{[app, chat.machine].filter(Boolean).join(' - ')}</div>}
       <div className={`isl-step is-${slot.state} pv`}>{line}</div>
       <div className="isl-final">
-        {detail?.steps > 0 && <span className="isl-count">{detail.step}/{detail.steps}</span>}
+        {detail?.steps > 0 && <span className="isl-count">{t('Step {step} of {steps}', { step: detail.step, steps: detail.steps })}</span>}
         {detail?.final && <span className="isl-said pv">{detail.final}</span>}
       </div>
     </section>

@@ -103,6 +103,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.isl-ruler {
+  position: fixed;
+  visibility: hidden;
+  white-space: pre;
+  font: 500 var(--type-caption) var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
 .isl-folded-text {
   min-inline-size: 0;
   overflow: hidden;
@@ -445,8 +453,10 @@
   min-block-size: 0;
 }
 
+/* A long title is what gives way; the App's name stays readable. */
 .isl-request .isl-name { flex: 0 1 auto; }
-.isl-request .isl-sub { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.isl-request .isl-sub { flex: none; max-inline-size: 180px; overflow: hidden; text-overflow: ellipsis; }
+.isl-request .isl-sub + * { margin-inline-start: auto; }
 
 .isl-ask {
   flex: 1;
@@ -542,6 +552,6 @@
 .isl-ask .cv-question-status { display: none; }
 .isl-ask .cv-question-form fieldset { margin: 0; }
 .isl-ask .cv-question-text { font-size: 13px; margin: 0 0 2px; }
-.isl-ask .cv-question-option { min-height: 28px; padding: 4px 8px; font-size: 12px; }
+.isl-ask .cv-question-option { min-height: 24px; padding: 2px 8px; font-size: 12px; }
 .isl-ask .cv-question-option small { display: none; }
 .isl-ask .cv-question-hint { margin: 0; color: var(--text-muted); font-size: 11px; }

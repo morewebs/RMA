@@ -23,7 +23,12 @@ export function decisionItem(chatId, decisions) {
     .sort((a, b) => (a.created_at ?? 0) - (b.created_at ?? 0))[0]
   if (!pending) return null
   const chat = chatFromSession({ id: chatId })
-  return foldEvents(chat, [{ type: 'decision.requested', decision: pending }]).timeline[0] ?? null
+  const item = foldEvents(chat, [{ type: 'decision.requested', decision: pending }]).timeline[0] ?? null
+  // Codex sends the command beside the request's ids, not under `input`. The
+  // conversation shows it on the tool row; the island has only this card.
+  const command = pending.harness_request?.command
+  if (item && !item.input && typeof command === 'string' && command) item.input = { command }
+  return item
 }
 
 export function slotName(slotId, bots) {

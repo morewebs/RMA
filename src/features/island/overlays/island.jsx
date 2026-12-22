@@ -292,12 +292,29 @@ function useNow(on) {
   return now
 }
 
+// Measured by the page rather than a canvas, which cannot set the folded
+// line's even-width figures and cut the last letters off.
 let ruler = null
 function textWidth(text) {
-  ruler ??= document.createElement('canvas').getContext('2d')
-  const style = getComputedStyle(document.documentElement)
-  ruler.font = `500 ${style.getPropertyValue('--type-caption').split('/')[0].trim()} ${style.getPropertyValue('--font-sans')}`
-  return ruler.measureText(text).width
+  if (!ruler) {
+    ruler = document.body.appendChild(document.createElement('span'))
+    ruler.className = 'isl-ruler'
+    ruler.setAttribute('aria-hidden', 'true')
+  }
+  ruler.textContent = text
+  return ruler.offsetWidth + 1
+}
+
+// A line measured before the font arrives is a few letters short: draw again
+// when it lands.
+function useFontsLanded() {
+  const [, setLanded] = useState(0)
+  useEffect(() => {
+    const again = () => setLanded((n) => n + 1)
+    document.fonts.addEventListener('loadingdone', again)
+    document.fonts.ready.then(again)
+    return () => document.fonts.removeEventListener('loadingdone', again)
+  }, [])
 }
 
 /** The request holding the card, its decision, and the face that was in front before it. */
@@ -349,6 +366,7 @@ function useRequest({ island, chats, feed, focus, setFocus, slots, setView }) {
 
 export default function Island() {
   useLanguage()
+  useFontsLanded()
   useMainWindowPrefs()
   useFixedZoom()
   useEffect(() => refuseDrops(window), [])

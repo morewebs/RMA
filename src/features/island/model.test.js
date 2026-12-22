@@ -19,6 +19,12 @@ test('the card reads the oldest blocking decision', () => {
   assert.equal(decisionItem('c', []), null)
 })
 
+test('a command sent as bare request fields is still on the card', () => {
+  const [decision] = [{ id: 'x', kind: 'approval', state: 'pending', created_at: 1, tool_name: 'commandExecution', options: [], harness_request: { command: 'npm test', itemId: 'call-1' } }]
+  assert.deepEqual(decisionItem('c', [decision]).input, { command: 'npm test' })
+  assert.equal(decisionItem('c', [{ ...decision, harness_request: { itemId: 'call-1' } }]).input, null)
+})
+
 test('an App slot is named for the App and a Bot slot for the Bot', () => {
   assert.equal(slotName('app:claude', []), 'Claude Code')
   assert.equal(slotName('bot:7', [{ id: '7', name: 'Scout' }]), 'Scout')

@@ -1,6 +1,6 @@
 // What the folded island shows: one short line, or the face, or nothing.
 
-import { formatDate, t } from '../../i18n/index.js'
+import { formatDate, t, tn } from '../../i18n/index.js'
 
 export const FOLDED_STYLES = ['companion', 'time', 'datetime', 'usage', 'playing', 'empty', 'nothing']
 export const foldedStyle = (raw) => (FOLDED_STYLES.includes(raw) ? raw : 'companion')
@@ -40,4 +40,21 @@ export function foldedText(style, { now = new Date(), locale, usage = null, play
     return { text: [playing.title, playing.artist].filter(Boolean).join(' - '), dot: null, note: true }
   }
   return plain(clockText(now, locale))
+}
+
+function statusWords({ connected, waiting, working }) {
+  if (connected === null) return ''
+  if (!connected) return t('Connecting')
+  if (waiting) return tn('{count} needs you', '{count} need you', waiting)
+  if (working) return tn('{count} working', '{count} working', working)
+  return t('Idle')
+}
+
+/**
+ * The compact island has room for one of the two. The clock wins while there
+ * is nothing to read; the faces' dots still show who is working.
+ */
+export function compactWords(chats, clock) {
+  const urgent = chats.connected !== true || chats.waiting > 0
+  return clock && !urgent ? { label: '', clock } : { label: statusWords(chats), clock: null }
 }

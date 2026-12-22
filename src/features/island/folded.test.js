@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { FOLDED_STYLES, dominantUsed, foldedStyle, foldedText, foldedWidth, usageBand } from './folded.js'
+import { FOLDED_STYLES, dominantUsed, foldedStyle, foldedText, foldedWidth, usageBand, compactWords } from './folded.js'
 
 const now = new Date(2026, 11, 22, 14, 5)
 
@@ -41,4 +41,12 @@ test('the dominant window is the more used one, and a window past its reset coun
 
 test('bands change at 50 and 80 percent used', () => {
   assert.deepEqual([null, 49, 50, 79, 80].map(usageBand), ['unknown', 'green', 'amber', 'amber', 'red'])
+})
+
+test('the compact clock takes the status line unless it has to be read', () => {
+  const clock = 'Tue 22'
+  assert.deepEqual(compactWords({ connected: true, waiting: 0, working: 2 }, clock), { label: '', clock })
+  assert.deepEqual(compactWords({ connected: true, waiting: 1, working: 0 }, clock), { label: '1 needs you', clock: null })
+  assert.deepEqual(compactWords({ connected: false, waiting: 0, working: 0 }, clock), { label: 'Connecting', clock: null })
+  assert.deepEqual(compactWords({ connected: true, waiting: 0, working: 2 }, null), { label: '2 working', clock: null })
 })
