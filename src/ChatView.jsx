@@ -73,6 +73,9 @@ import { useComposerDraft } from './useComposerDraft.js'
 import FileChangeCard from './FileChangeCard.jsx'
 import { fileChangeCards } from './file-change-card.js'
 import { toolTitle } from './decision-text.js'
+import { t } from './i18n/index.js'
+import { offeredOptions } from './features/attention/roles.js'
+import { secretTarget } from './features/attention/secret.js'
 import { addAttachment, removeAttachment, setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
@@ -601,12 +604,14 @@ function TextIo({ label, raw }) {
 }
 
 /// Permission approvals keep their existing action order and wording.
-function DecisionCard({ item, onAnswer, chatId, busy, reachable }) {
+function DecisionCard({ item, onAnswer, chatId, busy, reachable, away }) {
   const { sessions } = useConsole()
   const command = isCommandRun(item.input) ? item.input : null
   const team = isTeamTool(item.toolName) ? teamTool(item.toolName, item.input, { ask: true, sessions, chatId }) : null
   const browser = isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input) : null
   if (!item.pending) return null
+  const secret = secretTarget(item.toolName, item.input)
+  const options = offeredOptions(item.options, { request: item.request, secret, away })
   return (
     <div className="cv-decision">
       {command && (
@@ -630,9 +635,15 @@ function DecisionCard({ item, onAnswer, chatId, busy, reachable }) {
           No choices were offered - stop the session to end this turn.
         </p>
       )}
-      {item.pending && item.options.length > 0 && (
+      {secret && (
+        <p className="cv-decision-nochoice" role="note">
+          {t('This reads a file that looks like a secret ({pattern}).', { pattern: secret })}
+          {options.length < item.options.length && ` ${t('Allow it on the computer.')}`}
+        </p>
+      )}
+      {item.pending && options.length > 0 && (
         <div className="cv-tool-actions" role="group" aria-label="Approval options">
-          {item.options.map((option, index) => (
+          {options.map((option, index) => (
             <button
               key={option.id}
               type="button"
@@ -1100,7 +1111,7 @@ export default function ChatView({
   // draft, then the focus comes back so the user keeps writing. Claimed
   // again on focus, so the focused composer wins when panes split.
   const attach = (snippet) => {
-    setText((t) => (t ? `${t}\n\n${snippet}` : snippet))
+    setText((draft) => (draft ? `${draft}\n\n${snippet}` : snippet))
     requestAnimationFrame(() => inputRef.current?.focus())
   }
   // Both claims belong to this composer and end with it: a chat that closed
@@ -1867,7 +1878,7 @@ export default function ChatView({
           {!item.pending && <span className="cv-tool-state">{item.state === 'retired' ? 'Unanswered' : `Answered: ${decisionAnswer(item)}`}</span>}
         </div>
         <MotionFold open={item.pending}>
-          <DecisionCard item={item} onAnswer={answer} chatId={chat.id} busy={busy} reachable={reachable} />
+          <DecisionCard item={item} onAnswer={answer} chatId={chat.id} busy={busy} reachable={reachable} away={web || paired || isMobile || Boolean(elsewhere)} />
         </MotionFold>
       </section>
     )
