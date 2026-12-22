@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { formatResetCountdown, quotaTone } from './acp-manager.js'
 import { accountUsage, usageView } from './app-usage.js'
+import { ageLabel, codexResetsLabel, isWeekly, weeklyResetLabel } from './usage-plan.js'
+import { t } from './i18n/index.js'
 import './app-usage.css'
 
 // Both consumers are keyed by machine. Fetch once for the whole list, including
@@ -67,10 +69,19 @@ export function ManagerUsage({ usage, app, accountId }) {
   )
 }
 
-export function UsageDetails({ account, now, full = false }) {
+// Weekly windows name the day; shorter ones count down.
+function resetLabel(w, now) {
+  if (w.resetReady) return t('Reset ready')
+  return isWeekly(w.label) ? weeklyResetLabel(w.reset) : formatResetCountdown(w.reset, now)
+}
+
+export function UsageDetails({ account, now, full = false, aged = true }) {
   const { windows, credits, weeklyMissing, status } = account
+  const age = aged ? ageLabel(account.updated_at, now) : null
+  // Sent only by a background service that asks Codex about its free resets.
+  const resets = account.app === 'codex' && (account.resets !== undefined || account.resets_checked !== undefined)
   const throttled = status === 'rate_limited'
-  if (!windows.length && credits == null) {
+  if (!windows.length && credits == null && !resets) {
     return <small>{throttled ? 'Anthropic is temporarily limiting usage checks. RMA will retry automatically.' : 'Limits unavailable'}</small>
   }
   return (
@@ -80,11 +91,13 @@ export function UsageDetails({ account, now, full = false }) {
         {windows.map((w, i) => <div key={i} className="usage-window">
           <div>{w.label}<b data-tone={quotaTone(w.left)}>{w.left}% left</b></div>
           {full && <meter aria-label={`${w.label} remaining`} min="0" max="100" value={w.left} data-tone={quotaTone(w.left)} />}
-          {w.reset != null && <small title={new Date(w.reset).toLocaleString()}>{formatResetCountdown(w.reset, now)}</small>}
+          {w.reset != null && <small title={new Date(w.reset).toLocaleString()}>{resetLabel(w, now)}</small>}
         </div>)}
         {weeklyMissing && <div className="usage-balance">Weekly limit<small>Unavailable</small></div>}
         {!full && credits != null && <div className="usage-balance">Credits<b>{credits}</b></div>}
+        {resets && <div className="usage-balance">{t('Free resets')}<b>{codexResetsLabel(account.resets, { checked: account.resets_checked !== false })}</b></div>}
       </div>
+      {age && <small className="usage-updated">{age}</small>}
     </>
   )
 }

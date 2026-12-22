@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import * as usage from './app-usage.js'
 
@@ -21,10 +22,19 @@ test('manager matches the App and account id, never falling back to another sign
 
 test('a missing weekly figure stays explicitly unavailable without changing the ring', () => {
   const view = usage.usageView([{ app: 'claude', windows: [
-    { label: '5-hour limit', left: 83 }, { label: 'Weekly', left: 4, reset: 1000 },
+    { label: '5-hour limit', left: 83 },
   ] }], { harness: 'claude' }, 1001)
   assert.equal(view.accounts[0].weeklyMissing, true)
   assert.deepEqual(view.ring, { fiveHour: 83, weekly: null })
+})
+
+test('a window whose reset has passed reads as unused, not as missing', () => {
+  const view = usage.usageView([{ app: 'claude', windows: [
+    { label: '5-hour limit', left: 83 }, { label: 'Weekly', left: 4, reset: 1000 },
+  ] }], { harness: 'claude' }, 1001)
+  assert.equal(view.accounts[0].weeklyMissing, false)
+  assert.deepEqual(view.accounts[0].windows[1], { label: 'Weekly limit', left: 100, reset: 1000, resetReady: true })
+  assert.deepEqual(view.ring, { fiveHour: 83, weekly: 100 })
 })
 
 test('the upper and lower arcs show only the active account’s five-hour and weekly limits', () => {
@@ -37,7 +47,8 @@ test('the upper and lower arcs show only the active account’s five-hour and we
   ]
   const view = usage.usageView(rows, { harness: 'codex', appAccountId: 'work' }, 1000)
   assert.equal(view.accounts[0].id, 'work')
-  assert.deepEqual(view.ring, { fiveHour: 74, weekly: 59 })
+  // The first 5-hour window has started over, so it reads as unused.
+  assert.deepEqual(view.ring, { fiveHour: 100, weekly: 59 })
   assert.deepEqual(usage.usageView(rows, { harness: 'codex' }, 1000).ring, { fiveHour: null, weekly: 2 })
   assert.deepEqual(usage.usageView(rows, {}, 1000).ring, { fiveHour: null, weekly: null })
 })
@@ -46,4 +57,11 @@ test('missing data never looks like a full or exhausted plan', () => {
   const rows = [{ app: 'grok', windows: [{ label: 'Weekly', left: null }] }, { app: 'claude', windows: [{ label: 'Weekly', left: 0 }] }]
   assert.equal(usage.usageView(rows, { harness: 'grok' }).ring.weekly, null)
   assert.equal(usage.usageView(rows, { harness: 'claude' }).ring.weekly, 0)
+})
+
+test('the panel shows freshness and resets only from what the daemon sent', () => {
+  const source = readFileSync(new URL('./UsageDetails.jsx', import.meta.url), 'utf8')
+  assert.match(source, /ageLabel\(account\.updated_at, now\)/)
+  assert.match(source, /account\.resets !== undefined/)
+  assert.doesNotMatch(source, /probe=codex/)
 })
