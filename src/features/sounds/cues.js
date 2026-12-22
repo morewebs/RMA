@@ -36,7 +36,7 @@ export const CUES = Object.freeze([
   cue('peek', 'island', N_('Island appears'), { listed: true }),
   cue('open', 'island', N_('Island opens'), { listed: true }),
   cue('close', 'island', N_('Island closes'), { listed: true }),
-  cue('blip', 'island', N_('Selection')),
+  cue('blip', 'island', N_('Selection'), { listed: true }),
   cue('tick', 'island', N_('Progress step')),
   cue('chime', 'island', N_('Upload complete')),
   cue('send', 'island', N_('Sent')),

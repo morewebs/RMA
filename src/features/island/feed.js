@@ -155,11 +155,13 @@ export function createIslandFeed({
       ...row,
       botId: bots.get(row.id)?.bot_id ?? null,
       executor: bots.get(row.id)?.executor ?? null,
+      // Named only for a chat that runs on another Machine.
+      machine: devices?.find((d) => d.id === bots.get(row.id)?.executor && d.id !== thisDevice)?.name ?? null,
     })))
     const ids = new Set(summary.rows.map((row) => `${row.id}:${row.waiting}`))
     const fresh = seen && [...ids].some((id) => !seen.has(id))
     seen = ids
-    publish({ connected: true, ...summary })
+    publish({ connected: true, sessions, ...summary })
     if (fresh) onWork()
   }
 

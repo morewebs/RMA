@@ -2,7 +2,7 @@
 // the console suite has no renderer.
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
 import { findOverlay, overlayKind } from '../../overlay-entry.js'
 import { STRIP, FOLDED, PANEL, HIT_MARGIN } from './geometry.js'
@@ -34,7 +34,7 @@ test('the page and the shell agree on the events, the commands and the sizes', (
 })
 
 test('the island never mounts the console state', () => {
-  for (const file of ['overlays/island.jsx', 'feed.js']) {
+  for (const file of ['overlays/island.jsx', 'feed.js', 'model.js', 'views/Overview.jsx', 'views/Request.jsx']) {
     assert.doesNotMatch(read(`src/features/island/${file}`), /state\/console|ConsoleProvider|useConsole/, file)
   }
 })
@@ -47,9 +47,11 @@ test('motion is gated by both switches, chat titles are private, and there are n
   assert.match(gated, /opacity var\(--motion-retract\)/, 'a hidden island fades away with its shape')
   // Content of a fixed size at the top: nothing in it moves as the shape resizes.
   assert.match(css, /\.isl-compact-button \{[^}]*inline-size: 286px;\s*block-size: 31px;/)
-  assert.match(css, /\.isl-folded \{[^}]*inline-size: 78px;\s*block-size: 23px;/)
-  assert.match(read('src/features/island/overlays/island.jsx'), /className="isl-name pv"/)
-  for (const file of ['island.css', 'overlays/island.jsx', 'Settings.jsx', 'settings.js']) {
+  assert.match(css, /\.isl-folded \{[^}]*inline-size: 100%;\s*block-size: 23px;/)
+  for (const file of ['views/Overview.jsx', 'views/Request.jsx']) assert.match(read(`src/features/island/${file}`), / pv/, file)
+  const files = readdirSync(new URL('.', import.meta.url), { recursive: true })
+    .map((name) => name.replaceAll('\\', '/')).filter((name) => /\.(jsx?|css)$/.test(name) && !name.endsWith('.test.js'))
+  for (const file of files) {
     assert.doesNotMatch(read(`src/features/island/${file}`), /\u2014/, file)
   }
 })

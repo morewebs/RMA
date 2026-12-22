@@ -89,11 +89,37 @@
 }
 
 .isl-folded {
-  display: grid;
-  place-items: center;
-  inline-size: 78px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  inline-size: 100%;
   block-size: 23px;
+  padding: 0 var(--space-3);
+  box-sizing: border-box;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font: 500 var(--type-caption) var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
+
+.isl-folded-text {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.isl-usage-dot {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--dot-idle);
+}
+
+.isl-usage-dot.is-green { background: var(--green); }
+.isl-usage-dot.is-amber { background: var(--attention); }
+.isl-usage-dot.is-red { background: var(--red); }
 
 .isl-compact-button {
   display: block;
@@ -127,19 +153,11 @@
   font: 500 var(--type-caption) var(--font-sans);
 }
 
-.isl-dot {
-  flex: none;
-  inline-size: 8px;
-  block-size: 8px;
-  border-radius: 50%;
-  background: var(--dot-idle);
-}
-
-.isl-dot.is-working { background: var(--accent); }
-.isl-dot.is-waiting { background: var(--attention); }
-
 /* The content is laid out at the open size, so nothing reflows while the shape grows. */
 .isl-open {
+  /* The reused conversation cards read these. */
+  --cv-paper: var(--surface-raised);
+  --cv-attention: var(--attention);
   position: absolute;
   top: 0;
   left: 50%;
@@ -196,61 +214,6 @@
   outline-offset: -2px;
 }
 
-.isl-rows {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  justify-content: flex-start;
-  gap: var(--space-1);
-  min-block-size: 0;
-  margin: var(--space-2) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.isl-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  block-size: 30px;
-  flex: none;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--surface-raised);
-}
-
-.isl-name {
-  flex: 1;
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.isl-status {
-  flex: none;
-  font: 500 var(--type-caption) var(--font-sans);
-  color: var(--text-muted);
-}
-
-.isl-status.is-waiting { color: var(--attention); }
-
-.isl-more {
-  padding: 0 var(--space-3);
-  color: var(--text-muted);
-  font: 400 var(--type-caption) var(--font-sans);
-}
-
-.isl-empty {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-3);
-  color: var(--text-secondary);
-}
-
 .isl-countdown {
   position: absolute;
   bottom: 0;
@@ -261,3 +224,324 @@
   border-radius: 2px;
   background: color-mix(in srgb, var(--text-primary) 35%, transparent);
 }
+
+/* A face, its dot, and the small life it has when resting. */
+.isl-slotface {
+  position: relative;
+  display: block;
+  flex: none;
+  inline-size: var(--face);
+  block-size: var(--face);
+}
+
+.isl .isl-slotface .isl-face {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.isl-face svg path:last-of-type {
+  transform-origin: 16px 14px;
+}
+
+.isl-face.is-blink svg path:last-of-type { transform: scaleY(0.15); }
+.isl-face.is-glance svg path:last-of-type { transform: translateX(2px); }
+
+.isl-badge {
+  position: absolute;
+  inset-block-end: -1px;
+  inset-inline-end: -1px;
+  inline-size: 38%;
+  block-size: 38%;
+  border-radius: 50%;
+  border: 1px solid var(--surface-rail);
+  background: var(--attention);
+}
+
+.isl-slotface.is-finished .isl-badge { background: var(--green); }
+.isl-slotface.is-failed .isl-badge { background: var(--red); }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .isl-slotface.is-working .isl-face {
+    animation: isl-work 1.2s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes isl-work {
+  to { transform: translateY(-2px); }
+}
+
+.isl-clock {
+  flex: none;
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+
+.isl-grid {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(2, 13px);
+  grid-auto-rows: 13px;
+  gap: 2px;
+}
+
+.isl-overview {
+  display: flex;
+  flex: 1;
+  gap: var(--space-2);
+  min-block-size: 0;
+  margin-block-start: var(--space-1);
+}
+
+.isl-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+
+.isl-card-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--control-compact);
+}
+
+.isl-colour {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+}
+
+.isl-name {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.isl-sub,
+.isl-queue,
+.isl-count {
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+  white-space: nowrap;
+}
+
+.isl-queue { color: var(--attention); }
+
+.isl-step,
+.isl-final {
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.isl-step.is-waiting { color: var(--attention); }
+.isl-step.is-failed { color: var(--red); }
+
+.isl-final {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.isl-said {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.isl-text-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  block-size: var(--control-compact);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-compact);
+  background: none;
+  color: var(--text-primary);
+  font: 500 var(--type-caption) var(--font-sans);
+  cursor: pointer;
+}
+
+.isl-text-button:hover,
+.isl-other:hover { background: var(--surface-hover); }
+
+.isl-text-button:focus-visible,
+.isl-other:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.isl-others {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(2, 92px);
+  grid-auto-rows: minmax(0, 52px);
+  align-content: center;
+  gap: var(--space-1);
+}
+
+.isl-other {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-inline-size: 0;
+  padding: var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--text-secondary);
+  font: 400 var(--type-caption) var(--font-sans);
+  cursor: pointer;
+}
+
+.isl-other-name {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.isl-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  color: var(--text-secondary);
+}
+
+.isl-empty .isl-others {
+  display: flex;
+}
+
+.isl-empty .isl-other {
+  inline-size: 92px;
+}
+
+/* The request card: the head stays, the card under it scrolls. */
+.isl-request {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.isl-request .isl-name { flex: 0 1 auto; }
+.isl-request .isl-sub { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+
+.isl-ask {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.isl-note { margin: var(--space-3) 0; color: var(--text-secondary); }
+.isl-error { margin: var(--space-1) 0; color: var(--red); font: 400 var(--type-caption) var(--font-sans); }
+
+.isl-ask .cv-cmd,
+.isl-ask .cv-decision-io {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-compact);
+  background: var(--surface-field);
+}
+
+.isl-ask .cv-cmd-text {
+  display: block;
+  max-block-size: 44px;
+  overflow: auto;
+  padding: var(--space-1) var(--space-2);
+  font: 400 12px/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.isl-ask .cv-cmd-desc,
+.isl-ask .cv-bt,
+.isl-ask .cv-bt-detail {
+  display: block;
+  margin: 0;
+  padding: var(--space-1) var(--space-2) 0;
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.isl-ask .cv-decision-io {
+  display: flex;
+  gap: var(--space-2);
+  max-block-size: 52px;
+  overflow: auto;
+  padding: var(--space-1) var(--space-2);
+}
+
+.isl-ask .cv-decision-io code {
+  font: 400 12px/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The buttons stay in sight however long the request is. */
+.isl-ask .cv-tool-actions,
+.isl-ask .cv-question-actions {
+  position: sticky;
+  inset-block-end: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+  background: var(--surface-rail);
+}
+
+.isl-ask .cv-tool-actions button,
+.isl-ask .cv-question-actions button {
+  min-block-size: var(--control-compact);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-compact);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font: 500 var(--type-caption) var(--font-sans);
+  cursor: pointer;
+}
+
+.isl-ask .cv-tool-actions button.primary,
+.isl-ask .cv-question-actions .cv-question-submit {
+  border-color: var(--attention);
+  background: var(--attention);
+  color: #1b1b1b;
+}
+
+.isl-ask .cv-tool-actions button:disabled,
+.isl-ask .cv-question-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.isl-ask .cv-question-form { padding: 0; background: none; }
+.isl-ask .cv-question-header { margin: 0; }
+.isl-ask .cv-question-status { display: none; }
+.isl-ask .cv-question-form fieldset { margin: 0; }
+.isl-ask .cv-question-text { font-size: 13px; margin: 0 0 2px; }
+.isl-ask .cv-question-option { min-height: 28px; padding: 4px 8px; font-size: 12px; }
+.isl-ask .cv-question-option small { display: none; }
+.isl-ask .cv-question-hint { margin: 0; color: var(--text-muted); font-size: 11px; }

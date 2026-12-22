@@ -3,15 +3,15 @@
 // and tells it where the pointer is. In a plain browser (the mock preview) the
 // page's own mouse events stand in for the shell.
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { CaretUp, PushPin, PushPinSlash, SpeakerHigh, SpeakerSlash } from '@phosphor-icons/react'
 import { DaemonApi, loadConnection } from '../../../api/daemon.js'
 import { loadArchived } from '../../../archive.js'
-import BotFace from '../../../BotFace.jsx'
 import { useEscLayer } from '../../../esc-layer.js'
 import { t, tn } from '../../../i18n/index.js'
 import { useLanguage } from '../../../i18n/react.jsx'
 import { hasTauri } from '../../../platform.js'
+import { loadOverrides, typesIn } from '../../../shortcuts.js'
 import { applyPrivacyMode, applyReduceMotion, loadPrefs } from '../../../settings.js'
 import { motionAllowed } from '../../../workspace-motion.js'
 import { createNotifyStore, isQuietAt } from '../../notify/prefs.js'
@@ -19,15 +19,26 @@ import { playCue, soundStore, soundsAvailable, toggleSounds } from '../../sounds
 import { createIslandController } from '../controller.js'
 import { refuseDrops } from '../drops.js'
 import { createIslandFeed } from '../feed.js'
-import { COUNTDOWN_WIDTH, PANEL, countdownFraction, insideShape, shapeRect, shouldPushRect, targetSize } from '../geometry.js'
+import { COUNTDOWN_WIDTH, FOLDED, PANEL, countdownFraction, insideShape, shapeRect, shouldPushRect, targetSize } from '../geometry.js'
 import { DEFAULT_PREFS, listenIsland, shell } from '../island-ipc.js'
 import { islandKeyAction } from '../keys.js'
+import { dateTimeText, dominantUsed, foldedStyle, foldedText, foldedWidth } from '../folded.js'
+import { decisionItem, requestOf, slotName } from '../model.js'
+import {
+  cycleSlot, islandSlots, openingView, otherSlots, pressSlot, requestFocus, restoreFocus,
+  slotByNumber, slotIdOf,
+} from '../slots.js'
+import Compact from '../views/Compact.jsx'
+import Folded from '../views/Folded.jsx'
+import Overview, { Empty } from '../views/Overview.jsx'
+import Request from '../views/Request.jsx'
+import { chatQuestion } from '../../../chat-question.js'
 import '../island.css'
 
 // The window shrinks once the fold has been seen to finish.
 const SHRINK_MS = 420
-const MAX_ROWS = 3
 const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
+const TEXT_STYLES = ['time', 'datetime', 'usage', 'playing']
 
 // Quiet hours are set in the main window; the stored setting is read as it is.
 const notifyPrefs = createNotifyStore({ storage: typeof localStorage === 'undefined' ? null : localStorage })
@@ -45,6 +56,13 @@ function previewPrefs() {
   } catch {
     return DEFAULT_PREFS
   }
+}
+
+// The main App's own limits; Claude Code's when the main App reports none.
+function usageOf(prefs, accounts) {
+  const app = prefs.mainApp.slice('app:'.length)
+  const row = accounts.find((a) => a.app === app && !a.id) ?? accounts.find((a) => a.app === 'claude' && !a.id)
+  return row ? { app: slotName(`app:${row.app}`, []), used: dominantUsed(row.windows) } : null
 }
 
 // Reduce motion and Privacy mode follow the main window as they change there.
@@ -90,7 +108,10 @@ function useIsland() {
   }))
   const view = useSyncExternalStore(island.subscribe, island.snapshot)
   const [prefs, setPrefs] = useState(null)
-  const [chats, setChats] = useState({ connected: null, rows: [], waiting: 0, working: 0 })
+  const [chats, setChats] = useState({ connected: null, chats: [], rows: [], waiting: 0, working: 0 })
+  const [bots, setBots] = useState([])
+  const [accounts, setAccounts] = useState([])
+  const [turn, setTurn] = useState(null)
   const feed = useRef(null)
   const pointer = useRef(null)
   const shape = useRef(shapeRect('folded'))
@@ -101,6 +122,9 @@ function useIsland() {
       archived: loadArchived,
       onSnapshot: setChats,
       onWork: island.reveal,
+      onBots: setBots,
+      onUsage: setAccounts,
+      onTurn: (next) => setTurn({ ...next }),
     })
     feed.current = next
     next.start()
@@ -120,6 +144,7 @@ function useIsland() {
         listen('island:cursor', moved),
         listen('island:folded-hover', () => island.wake()),
         listen('island:prefs', (value) => setPrefs(value)),
+        listen('island:toggle', () => shell.focus(island.toggle()).catch(() => {})),
         listen('island:screen-changed', () => shell.fitZoom(window.devicePixelRatio).catch(() => {})),
       ])
         // Listening first, so nothing said while the window shows is lost.
@@ -148,19 +173,20 @@ function useIsland() {
   useEffect(() => { if (prefs) island.setPrefs(prefs) }, [island, prefs])
   useEffect(() => { feed.current?.setOpen(view.state === 'open') }, [view.state])
 
-  return { island, view, prefs, chats, shape }
+  return { island, view, prefs, chats, bots, accounts, turn, feed, shape }
 }
 
 // The state the page draws. It lags the machine in one direction: the window
 // grows back to the panel before the island animates out of the fold.
-function useDrawnState(state, wake, shape) {
+function useDrawnState(state, flags, shape) {
+  const { wake, foldedWidth: width, view, picker } = flags
   const [drawn, setDrawn] = useState({ state, motion: 'close' })
   // The shell first shows the window already folded.
   const last = useRef({ state: 'folded', rect: null, shrunk: true })
 
   useEffect(() => {
     let gone = false
-    const rect = shapeRect(state, { wake })
+    const rect = shapeRect(state, { wake, foldedWidth: width, view, picker })
     const order = ['folded', 'compact', 'open']
     const motion = order.indexOf(state) > order.indexOf(last.current.state) ? 'open' : 'close'
     last.current.state = state
@@ -176,7 +202,7 @@ function useDrawnState(state, wake, shape) {
       draw()
       timer = setTimeout(() => {
         last.current.shrunk = true
-        if (hasTauri) shell.setFolded(true, targetSize('folded', { wake })).catch(() => {})
+        if (hasTauri) shell.setFolded(true, targetSize('folded', { wake, foldedWidth: width })).catch(() => {})
       }, SHRINK_MS)
     } else if (hasTauri && last.current.shrunk) {
       last.current.shrunk = false
@@ -190,7 +216,7 @@ function useDrawnState(state, wake, shape) {
       gone = true
       if (timer !== null) clearTimeout(timer)
     }
-  }, [state, wake, shape])
+  }, [state, wake, width, view, picker, shape])
 
   return drawn
 }
@@ -219,79 +245,106 @@ function Countdown({ dueAt, delay }) {
   return <div className="isl-countdown" ref={line} aria-hidden="true" />
 }
 
-function headline({ connected, waiting, working }) {
+function headline({ connected }) {
   if (connected === null) return ''
-  if (!connected) return t('Connecting to RMA')
-  if (waiting) return tn('{count} chat needs you', '{count} chats need you', waiting)
-  if (working) return tn('{count} chat working', '{count} chats working', working)
-  return t('Nothing is running right now.')
+  return connected ? t('Nothing is running right now.') : t('Connecting to RMA')
 }
 
-const faceId = (chats) => chats.rows[0]?.id ?? 'island'
-const tone = (chats) => (chats.waiting ? 'waiting' : chats.working ? 'working' : 'idle')
-
-function Compact({ chats }) {
-  return (
-    <div className="isl-compact">
-      <BotFace botId={faceId(chats)} className="isl-face" />
-      <span className="isl-line">{headline(chats)}</span>
-      <span className={`isl-dot is-${tone(chats)}`} aria-hidden="true" />
-    </div>
-  )
-}
-
-function Header({ island, pinned }) {
+function Header({ island, pinned, title, asking }) {
   const sounds = useSyncExternalStore(soundStore.subscribe, soundStore.read)
   const pinLabel = pinned ? t('Let it fold') : t('Keep open')
   const soundLabel = sounds.on ? t('Turn sound off') : t('Turn sound on')
   return (
     <div className="isl-head">
-      <span className="isl-title">{t('Chats')}</span>
+      <span className="isl-title">{title}</span>
       {soundsAvailable && (
         <button type="button" className="isl-button" aria-label={soundLabel} title={soundLabel}
           onClick={() => toggleSounds()}>
           {sounds.on ? <SpeakerHigh aria-hidden="true" /> : <SpeakerSlash aria-hidden="true" />}
         </button>
       )}
-      <button type="button" className="isl-button isl-pin" aria-pressed={pinned} aria-label={t('Keep open')}
-        title={pinLabel} onClick={() => island.setPinned(!pinned)}>
-        {pinned ? <PushPinSlash aria-hidden="true" /> : <PushPin aria-hidden="true" />}
-      </button>
-      <button type="button" className="isl-button" aria-label={t('Fold')} title={t('Fold')}
-        onClick={() => island.collapse()}>
-        <CaretUp aria-hidden="true" />
-      </button>
+      {/* A waiting request holds the island: its card has its own way out. */}
+      {!asking && (
+        <>
+          <button type="button" className="isl-button isl-pin" aria-pressed={pinned} aria-label={t('Keep open')}
+            title={pinLabel} onClick={() => island.setPinned(!pinned)}>
+            {pinned ? <PushPinSlash aria-hidden="true" /> : <PushPin aria-hidden="true" />}
+          </button>
+          <button type="button" className="isl-button" aria-label={t('Fold')} title={t('Fold')}
+            onClick={() => island.collapse()}>
+            <CaretUp aria-hidden="true" />
+          </button>
+        </>
+      )}
     </div>
   )
 }
 
-function Open({ island, pinned, chats }) {
-  const extra = chats.rows.length > MAX_ROWS ? chats.rows.length - MAX_ROWS + 1 : 0
-  const rows = chats.rows.slice(0, extra ? MAX_ROWS - 1 : MAX_ROWS)
-  return (
-    <div className="isl-open">
-      <Header island={island} pinned={pinned} />
-      {rows.length && chats.connected ? (
-        <ul className="isl-rows">
-          {rows.map((row) => (
-            <li className="isl-row" key={row.id}>
-              <BotFace botId={row.id} className="isl-face" />
-              <span className="isl-name pv">{row.title}</span>
-              <span className={`isl-status is-${row.waiting ? 'waiting' : 'working'}`}>
-                {row.waiting ? t('Needs you') : t('Working')}
-              </span>
-            </li>
-          ))}
-          {extra > 0 && <li className="isl-more">{tn('{count} more chat', '{count} more chats', extra)}</li>}
-        </ul>
-      ) : (
-        <div className="isl-empty">
-          <BotFace botId="island" className="isl-face isl-face--large" />
-          <span>{headline(chats)}</span>
-        </div>
-      )}
-    </div>
-  )
+// A clock that ticks only while something shows it.
+function useNow(on) {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    if (!on) return undefined
+    setNow(new Date())
+    const timer = setInterval(() => setNow(new Date()), 10_000)
+    return () => clearInterval(timer)
+  }, [on])
+  return now
+}
+
+let ruler = null
+function textWidth(text) {
+  ruler ??= document.createElement('canvas').getContext('2d')
+  const style = getComputedStyle(document.documentElement)
+  ruler.font = `500 ${style.getPropertyValue('--type-caption').split('/')[0].trim()} ${style.getPropertyValue('--font-sans')}`
+  return ruler.measureText(text).width
+}
+
+/** The request holding the card, its decision, and the face that was in front before it. */
+function useRequest({ island, chats, feed, focus, setFocus, slots, setView }) {
+  const held = useRef({ key: null, remembered: null })
+  const request = requestOf(chats.chats, held.current.key)
+  const key = request?.key ?? null
+  const [loaded, setLoaded] = useState({ key: null, item: null, failed: false })
+  const latest = useRef(null)
+  latest.current = { request, focus, slots, chats }
+
+  useEffect(() => {
+    const before = held.current
+    const { request: now, focus: front, slots: shown } = latest.current
+    if (before.key === key) return
+    // A list that could not be read says nothing about the request.
+    if (!key && latest.current.chats.connected === false) return
+    if (key) {
+      const next = requestFocus({ focus: front, remembered: before.remembered }, slotIdOf(now.chat))
+      held.current = { key, remembered: next.remembered }
+      setFocus(next.focus)
+      setView('request')
+      island.alert()
+    } else {
+      const back = restoreFocus({ focus: front, remembered: before.remembered }, shown)
+      held.current = { key: null, remembered: null }
+      setFocus(back.focus)
+      setView(openingView({ request: null, slots: shown }))
+      island.endAlert()
+    }
+  }, [key, island, setFocus, setView])
+
+  const chatId = request?.chat.id ?? null
+  useEffect(() => {
+    if (!key) return undefined
+    let gone = false
+    feed.current?.decisions(chatId).then(
+      (list) => {
+        const item = decisionItem(chatId, list)
+        if (!gone) setLoaded({ key, item, failed: !item })
+      },
+      () => { if (!gone) setLoaded({ key, item: null, failed: true }) },
+    )
+    return () => { gone = true }
+  }, [key, chatId, feed])
+
+  return { request, item: loaded.key === key ? loaded.item : null, failed: loaded.key === key && loaded.failed }
 }
 
 export default function Island() {
@@ -299,46 +352,135 @@ export default function Island() {
   useMainWindowPrefs()
   useFixedZoom()
   useEffect(() => refuseDrops(window), [])
-  const { island, view, prefs, chats, shape } = useIsland()
-  const wake = Boolean(prefs?.hideWhenFolded)
-  const drawn = useDrawnState(view.state, wake, shape)
+  const { island, view, prefs: stored, chats, bots, accounts, turn, feed, shape } = useIsland()
+  const prefs = stored ?? DEFAULT_PREFS
+  const [front, setFront] = useState(null)
+  const [page, setPage] = useState('empty')
+
+  const slots = islandSlots(prefs, chats.chats)
+  const focused = slots.find((slot) => slot.id === front) ?? slots[0]
+  const others = otherSlots(slots, focused?.id)
+  const { request, item, failed } = useRequest({
+    island, chats, feed, focus: focused?.id ?? null, setFocus: setFront, slots, setView: setPage,
+  })
 
   const open = view.state === 'open'
+  const busy = slots.some((slot) => slot.state !== 'idle')
+  // A card that has gone, or an empty page with work on it, moves on by itself.
+  const shownPage = page === 'request' && !request ? openingView({ request: null, slots })
+    : page === 'empty' && busy ? 'overview' : page
+
+  // What the island opens on is decided as it opens.
+  const opening = useRef(null)
+  opening.current = openingView({ request, slots })
+  useLayoutEffect(() => { if (open) setPage(opening.current) }, [open])
+  // The keyboard goes back when the island is left.
+  useEffect(() => { if (!open && hasTauri && stored) shell.focus(false).catch(() => {}) }, [open])
+
+  const style = foldedStyle(prefs.foldedStyle)
+  const wake = style === 'nothing'
+  const now = useNow((view.state === 'folded' && TEXT_STYLES.includes(style)) || (view.state === 'compact' && prefs.compactClock))
+  const usage = style === 'usage' ? usageOf(prefs, accounts) : null
+  const content = TEXT_STYLES.includes(style) ? foldedText(style, { now, usage }) : null
+  const width = content ? foldedWidth(textWidth(content.text), content.dot ? 12 : content.note ? 16 : 0) : FOLDED.w
+  const picker = shownPage === 'request' && Boolean(item && chatQuestion(item)?.fields.some((f) => f.options.length))
+
+  useEffect(() => { feed.current?.setUsage(style === 'usage') }, [style, feed])
+  const watching = open && shownPage === 'overview' ? focused?.chat?.id ?? null : null
+  useEffect(() => { feed.current?.watchChat(watching) }, [watching, feed])
+
+  const drawn = useDrawnState(view.state, { wake, foldedWidth: width, view: shownPage, picker }, shape)
+
+  const openChat = useCallback((chatId, popout) => {
+    if (hasTauri) shell.openChat(chatId, Boolean(popout)).catch((error) => console.error('RMA: the chat could not open', error))
+  }, [])
+
+  const blip = () => { if (!quietNow()) playCue('blip')?.catch?.(() => {}) }
+  const show = (slot) => {
+    setFront(slot.id)
+    if (slot.chat?.id && slot.chat.badge) feed.current?.seen(slot.chat.id)
+    blip()
+  }
+  const press = (slot, shift) => {
+    const next = pressSlot(slot, { requestChatId: request?.chat.id, clickOpens: prefs.clickOpens, shift })
+    // Opened before its badge clears, which can take the chat out of the slot.
+    if (next.open) openChat(slot.chat.id, next.open.popout)
+    show(slot)
+    setPage(next.view)
+  }
+  const later = () => island.collapse({ requestWaiting: true })
+
+  const act = useRef(null)
+  act.current = (event) => {
+    const action = islandKeyAction(event, {
+      open, pinned: view.pinned, requestWaiting: Boolean(request), mac,
+      inTextField: typesIn(event.target), overrides: loadOverrides(),
+    })
+    if (!action) return false
+    if (action.kind === 'cycle' || action.kind === 'slot') {
+      const id = action.kind === 'cycle' ? cycleSlot(slots, focused?.id, action.delta) : slotByNumber(slots, action.number)
+      const slot = slots.find((s) => s.id === id)
+      if (slot) {
+        show(slot)
+        setPage('overview')
+      }
+    } else if (action.kind === 'settings') {
+      if (hasTauri) shell.openSettings().catch(() => {})
+    } else if (action.kind === 'pin') island.setPinned(!view.pinned)
+    else if (action.kind === 'collapse') island.collapse()
+    else later()
+    return true
+  }
   useEffect(() => {
     const onKey = (event) => {
-      if (event.key === 'Escape') return
-      const action = islandKeyAction(event, { open, pinned: view.pinned, mac })
-      if (action !== 'pin') return
+      if (event.key === 'Escape' || !act.current(event)) return
       event.preventDefault()
-      island.setPinned(!view.pinned)
+      event.stopPropagation()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [island, open, view.pinned])
+  }, [])
   // Esc goes through the layer stack, so anything opened over the island closes first.
-  useEscLayer(open, () => {
-    if (islandKeyAction({ key: 'Escape' }, { open, pinned: view.pinned }) === 'collapse') island.collapse()
-  })
+  useEscLayer(open, () => act.current({ key: 'Escape' }))
 
   const hidden = drawn.state === 'folded' && wake
-  const size = targetSize(drawn.state, { wake })
+  const size = targetSize(drawn.state, { wake, foldedWidth: width, view: shownPage, picker })
+  const faces = { prefs, bots }
+  const asking = shownPage === 'request'
   return (
     <div className="isl">
       <div className={`isl-shape is-${drawn.state}${hidden ? ' is-hidden' : ''}`} data-motion={drawn.motion}
         style={{ width: size.w, height: size.h }}
         onPointerDown={(event) => { if (event.button === 0) island.press() }}>
         {drawn.state === 'folded' && !wake && (
-          <div className="isl-folded"><BotFace botId={faceId(chats)} className="isl-face" /></div>
+          <Folded content={content} empty={style === 'empty'} slot={focused} {...faces} />
         )}
         {drawn.state === 'compact' && (
           <button type="button" className="isl-compact-button" aria-label={t('Open the island')}
             onClick={(event) => { if (event.detail === 0) island.press() }}>
-            <Compact chats={chats} />
+            <Compact chats={chats} slot={focused} others={others} {...faces}
+              clock={prefs.compactClock ? dateTimeText(now) : null} />
           </button>
         )}
         {drawn.state === 'open' && (
           <>
-            <Open island={island} pinned={view.pinned} chats={chats} />
+            <div className="isl-open" style={{ blockSize: size.h - 1 }}>
+              <Header island={island} pinned={view.pinned} asking={asking}
+                title={asking ? t('Needs you') : t('Overview')} />
+              {asking ? (
+                <Request request={request} item={item} failed={failed} {...faces}
+                  slot={slots.find((slot) => slot.id === slotIdOf(request.chat))}
+                  sessions={chats.sessions} onLater={later} onOpen={openChat}
+                  onAnswer={(id, response) => feed.current.answer(id, response)}
+                  onType={(field) => { if (hasTauri) shell.focus(true).then(() => field.focus(), () => {}) }} />
+              ) : !chats.connected ? (
+                <div className="isl-empty"><span>{headline(chats)}</span></div>
+              ) : shownPage === 'empty' ? (
+                <Empty slots={slots} {...faces} text={headline(chats)} onPress={press} />
+              ) : (
+                <Overview slot={focused} others={others} {...faces} turn={turn} onPress={press} onOpen={openChat} />
+              )}
+            </div>
             <Countdown dueAt={view.autoFoldDueAt} delay={view.autoFoldSeconds} />
           </>
         )}

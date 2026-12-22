@@ -8,7 +8,9 @@ export const WINDOW = 'ovl-island'
 export const settingsAvailable = hasTauri && !isMobile && !isPopoutChatWindow()
 
 export const DEFAULT_PREFS = Object.freeze({
-  enabled: false, openOnHover: false, hideWhenFolded: false, foldAwayMinutes: 3, autoFoldSeconds: 15,
+  enabled: false, openOnHover: false, foldAwayMinutes: 3, autoFoldSeconds: 15,
+  foldedStyle: 'companion', compactClock: false, display: 'primary', clickOpens: false,
+  mainApp: 'app:claude', slots: [], slotColours: {},
 })
 
 async function invoke(command, args) {
@@ -17,6 +19,9 @@ async function invoke(command, args) {
 }
 
 export const readPrefs = () => invoke('island_prefs')
+export const listDisplays = () => invoke('island_list_displays')
+/** The open-island shortcut, heard by the console: the island opens or folds. */
+export const toggleIsland = () => invoke('island_toggle')
 export const savePrefs = (patch) => invoke('island_set_prefs', { patch })
 
 export const shell = {
@@ -25,6 +30,9 @@ export const shell = {
   setRect: (rect) => invoke('island_set_rect', { x: rect.x, y: rect.y, width: rect.w, height: rect.h }),
   fitZoom: (dpr) => invoke('island_fit_zoom', { dpr }),
   daemonInfo: () => invoke('daemon_info'),
+  focus: (focused) => invoke('island_focus', { focused }),
+  openChat: (chatId, popout) => invoke('island_open_chat', { chatId, popout }),
+  openSettings: () => invoke('island_open_settings'),
 }
 
 /** Listens for one of the shell's events to this window; resolves to the disposer. */
