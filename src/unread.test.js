@@ -252,7 +252,7 @@ test('ordering never consults the mark', () => {
 test('the mark is one tint step below hover, and waiting keeps the amber dot', () => {
   const hover = css.indexOf('.chat-item:hover > .chat-row')
   const unreadRule = css.slice(css.indexOf(".chat-row[data-unread='true']"), hover)
-  assert.match(unreadRule, /background: rgba\(255, 255, 255, 0\.03\)/)
+  assert.match(unreadRule, /background: rgb\(var\(--ink-rgb\) \/ 3%\)/)
   // The tint rule comes before hover, so hover and active still win.
   assert.ok(css.indexOf(".chat-row[data-unread='true']") < hover)
   // Waiting uses the same attention color as a pending decision in chat.

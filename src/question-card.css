@@ -140,8 +140,8 @@
   cursor: pointer;
 }
 .cv-question-actions .cv-question-submit {
-  background: var(--cv-attention);
-  color: #1f170d;
+  background: var(--attention-button);
+  color: var(--on-attention-button);
   font-weight: 650;
 }
 .cv-question-steps .cv-question-skip { margin-inline-end: auto; }

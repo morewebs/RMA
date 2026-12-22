@@ -250,8 +250,8 @@
 }
 
 .web-boot-btn--primary:hover:not(:disabled) {
-  background: #ffffff;
-  border-color: #ffffff;
+  background: var(--text-strong);
+  border-color: var(--text-strong);
 }
 
 /* Inline and in-pane loading indicators (sign-in door, chat open, machine switch). */

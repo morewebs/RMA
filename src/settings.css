@@ -458,7 +458,7 @@
 }
 
 .stg-kb-clear:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgb(var(--ink-rgb) / 8%);
   color: var(--text-1);
 }
 
@@ -812,16 +812,16 @@ html[data-density='compact'] .am-rule {
   padding: 14px;
   text-align: left;
   border-radius: 10px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
-  background: var(--surface-2, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--line, rgb(var(--ink-rgb) / 10%));
+  background: var(--surface-2, rgb(var(--ink-rgb) / 3%));
   color: inherit;
   cursor: pointer;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .stg-int-card:hover:not(:disabled) {
-  border-color: var(--line-strong, rgba(255, 255, 255, 0.22));
-  background: var(--surface-3, rgba(255, 255, 255, 0.05));
+  border-color: var(--line-strong, rgb(var(--ink-rgb) / 22%));
+  background: var(--surface-3, rgb(var(--ink-rgb) / 5%));
 }
 
 .stg-int-card.is-selected {
@@ -857,7 +857,7 @@ html[data-density='compact'] .am-rule {
   font-weight: 500;
   padding: 2px 7px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgb(var(--ink-rgb) / 8%);
   color: var(--ink-muted, var(--text-muted, #9aa0a6));
 }
 

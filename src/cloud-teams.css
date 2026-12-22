@@ -5,9 +5,9 @@
 .panel.teams-panel {
   --tm-canvas: var(--surface-canvas);
   --tm-surface: var(--surface-rail);
-  --tm-surface-soft: rgb(255 255 255 / 2.5%);
+  --tm-surface-soft: var(--surface-field);
   --tm-control: var(--surface-control);
-  --tm-well: rgb(0 0 0 / 22%);
+  --tm-well: var(--surface-well);
   --tm-line: var(--line);
   --tm-line-strong: var(--line-control);
   --tm-text: var(--text-1);
@@ -88,15 +88,15 @@
 .teams-btn:active:not(:disabled) { transform: scale(0.98); }
 .teams-btn:disabled { opacity: 0.55; cursor: default; }
 .teams-btn[aria-expanded='true']:not(.is-primary) { background: rgb(255 255 255 / 11%); border-color: rgb(255 255 255 / 30%); }
-.teams-btn.is-primary { border-color: var(--tm-text); background: var(--tm-text); color: #0b0c0f; }
-.teams-btn.is-primary:hover:not(:disabled) { border-color: #fff; background: #fff; }
+.teams-btn.is-primary { border-color: var(--tm-text); background: var(--tm-text); color: var(--tm-on-ink, var(--surface-canvas)); }
+.teams-btn.is-primary:hover:not(:disabled) { border-color: var(--tm-strong, var(--text-strong)); background: var(--tm-strong, var(--text-strong)); }
 .teams-btn.is-primary[aria-expanded='true'] { box-shadow: 0 0 0 3px rgb(255 255 255 / 16%); }
 .teams-btn.is-quiet { border-color: transparent; background: transparent; color: var(--tm-muted); }
 .teams-btn.is-quiet:hover:not(:disabled) { border-color: transparent; background: var(--tm-control); color: var(--tm-text); }
 .teams-btn.is-danger {
   border-color: color-mix(in srgb, var(--red) 42%, transparent);
   background: color-mix(in srgb, var(--red) 16%, transparent);
-  color: #ffc4c4;
+  color: var(--tm-danger, var(--red));
 }
 .teams-btn.is-danger:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--red) 60%, transparent);
@@ -181,7 +181,7 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
 .teams-start-row { display: flex; gap: 8px; }
 .teams-start-row .teams-btn { min-height: 40px; }
 .teams-start-hint { min-height: 18px; margin-top: 8px !important; color: var(--tm-subtle); font-size: 12px; line-height: 1.45; }
-.teams-start-hint.is-problem, .is-problem { color: #ffc0a8; }
+.teams-start-hint.is-problem, .is-problem { color: var(--tm-warn, var(--attention)); }
 
 /* Teams waiting for you */
 .teams-offers {
@@ -260,7 +260,7 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
   border: 1px solid rgb(255 195 36 / 28%);
   border-radius: var(--tm-radius);
   background: rgb(255 195 36 / 8%);
-  color: #f3dfb0;
+  color: var(--tm-warn, var(--attention));
   font-size: 13px;
   line-height: 1.55;
 }
@@ -421,7 +421,7 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
   transition: background-color 180ms var(--motion-land), border-color 180ms var(--motion-land), color 180ms var(--motion-land);
 }
 .teams-setup-check svg { transform: scale(0.6); transition: transform 180ms var(--motion-land); }
-.teams-setup li[data-done] .teams-setup-check { border-color: var(--tm-accent); background: var(--tm-accent); color: #0b0c0f; }
+.teams-setup li[data-done] .teams-setup-check { border-color: var(--tm-accent); background: var(--tm-accent); color: var(--tm-on-ink, var(--surface-canvas)); }
 .teams-setup li[data-done] .teams-setup-check svg { transform: none; }
 .teams-setup li > div { display: grid; min-width: 0; gap: 1px; }
 .teams-setup strong { font: 500 13px/1.4 var(--font-sans); }
@@ -509,7 +509,7 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
 .teams-invite-row .teams-btn { min-height: 40px; }
 .teams-invite-row .teams-btn.is-quiet { margin-left: auto; }
 .teams-invite-count { flex: 1; min-width: 120px; padding-bottom: 11px; color: var(--tm-subtle); font-size: 12px; }
-.teams-invite-count.is-problem { color: #ffc0a8; }
+.teams-invite-count.is-problem { color: var(--tm-warn, var(--attention)); }
 .teams-invite .teams-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 
 .teams-seg { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -867,7 +867,7 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
   font: 500 14px/1 var(--font-sans);
 }
 .teams-domain-row .teams-field { border-radius: 0 var(--tm-field-radius) var(--tm-field-radius) 0; }
-.teams-setting.is-danger h3 { color: #ffc4c4; }
+.teams-setting.is-danger h3 { color: var(--tm-danger, var(--red)); }
 
 /* A note sits in the section whose action it answers. */
 .teams-notice {
@@ -884,7 +884,7 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
   font-size: 13px;
   line-height: 1.5;
 }
-.teams-notice.is-problem { border-color: rgb(255 140 80 / 30%); background: rgb(255 140 80 / 8%); color: #ffc0a8; }
+.teams-notice.is-problem { border-color: rgb(255 140 80 / 30%); background: rgb(255 140 80 / 8%); color: var(--tm-warn, var(--attention)); }
 .teams-notice-close {
   display: grid;
   flex: none;

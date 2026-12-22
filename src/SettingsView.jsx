@@ -35,6 +35,7 @@ import DeleteChatModal from './DeleteChatModal.jsx'
 import { AppsManager } from './HarnessManagerModal.jsx'
 
 import PickerMenu from './PickerMenu.jsx'
+import AppearanceSetting from './AppearanceSetting.jsx'
 import Toggle from './Toggle.jsx'
 import SidebarSearchSetting from './SidebarSearchSetting.jsx'
 import SidebarShortcutsSetting from './SidebarShortcutsSetting.jsx'
@@ -70,6 +71,7 @@ import {
   loadPrefs,
   savePrefs,
   applyReduceMotion,
+  applyAppearance,
   applyDensity,
   applyPrivacyMode,
 } from './settings.js'
@@ -1191,9 +1193,12 @@ export default function SettingsView({
         >
           <header className="stg-head">
             <h2 className="stg-title" id="stg-title-appearance">Appearance</h2>
-            <p className="stg-lead">Customize the sidebar, spacing, motion and privacy.</p>
+            <p className="stg-lead">Customize the theme, sidebar, spacing, motion and privacy.</p>
           </header>
           <div className="pn-list pn-list--tight">
+            <AppearanceSetting value={prefs.appearance} onChange={(appearance) => {
+              if (setPref({ appearance })) applyAppearance(document, appearance)
+            }} />
             <SidebarSearchSetting mode={prefs.sidebar_search} onChange={(mode) => {
               if (setPref({ sidebar_search: mode })) onSidebarSearchChange?.(mode)
             }} />

@@ -9,7 +9,7 @@ import './base.css'
 import './privacy.css'
 import App from './App.jsx'
 import RootBoundary from './RootBoundary.jsx'
-import { restoreBootPrefs } from './settings.js'
+import { restoreBootPrefs, watchAppearance } from './settings.js'
 import { openLinksOutside } from './platform.js'
 import { startUpdateChecks } from './updates.js'
 import { isPopoutChatWindow } from './chat-windows.js'
@@ -18,6 +18,7 @@ import { isPopoutChatWindow } from './chat-windows.js'
 // mode, so the app never flashes animated, mis-spaced or readable on a
 // restart.
 restoreBootPrefs(document, window.location)
+watchAppearance(document)
 openLinksOutside(document)
 // The once-a-day look for a newer signed release (desktop main window only;
 // pop-out conversation windows skip duplicate update timers).

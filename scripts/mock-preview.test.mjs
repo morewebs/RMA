@@ -114,3 +114,21 @@ test('the Cloud scenario carries a large team and every Teams route the page use
   const emails = Array.from({ length: 201 }, (_, i) => `p${i}@example.test`)
   await assert.rejects(teams('POST', '/product/invites', { emails, role: 'member' }), (error) => error.status === 400 && error.code === 'batch_too_large')
 })
+
+
+test('the showcase has one workflow across chats and the bot workspace', async t => {
+  const { api, origin } = await fixture(t)
+  const reset = await fetch(origin + '/__preview/reset', {
+    method: 'POST', body: JSON.stringify({ scenario: 'showcase' }),
+  })
+  assert.equal(reset.status, 200)
+  const chats = await api.sessions()
+  assert.ok(chats.some(chat => chat.status === 'running'))
+  const parser = chats.find(chat => chat.id === 'parser-review')
+  assert.equal(parser.attention.kind, 'approval')
+  const requested = parser.events.find(event => event.type === 'decision.requested')
+  assert.match(requested.decision.harness_request.input.command, /^git commit /)
+  const { bots } = await api.call('GET', '/bots?include=full')
+  assert.equal(bots[0].threads[0].status, 'needs_you')
+  assert.equal(bots[0].automations[0].schedule_or_event, 'pull_request.opened')
+})

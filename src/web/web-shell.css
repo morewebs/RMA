@@ -189,6 +189,14 @@
   border-bottom: 0;
 }
 
+/* iOS standalone uses light status-bar ink over a translucent safe area.
+   Paint only that inset, not the titlebar or the workspace. */
+@media (display-mode: standalone) {
+  .web-titlebar--phone {
+    background: linear-gradient(to bottom, #191919 env(safe-area-inset-top), var(--bg-app) env(safe-area-inset-top));
+  }
+}
+
 .web-titlebar--phone .web-tb-title {
   justify-content: flex-start;
   padding-left: 6px;

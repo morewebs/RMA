@@ -435,7 +435,7 @@
   margin-top: 14px;
   border-top: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.03);
+  background: rgb(var(--ink-rgb) / 3%);
   box-shadow: none;
 }
 
@@ -479,7 +479,7 @@
 }
 
 .nc-signin-btn:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgb(var(--ink-rgb) / 5%);
 }
 
 /* ---- phone width: the greeting centers its margins ---- */
@@ -517,15 +517,15 @@
   padding: 0 5px 0 0;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.028);
+  background: rgb(var(--ink-rgb) / 2.8%);
   transition:
     border-color 120ms ease,
     background 120ms ease;
 }
 
 .nc-preset-wrap:hover {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.055);
+  border-color: rgb(var(--ink-rgb) / 14%);
+  background: rgb(var(--ink-rgb) / 5.5%);
 }
 
 .nc-preset {
@@ -564,7 +564,7 @@
 }
 
 .nc-preset:focus-visible {
-  outline: 1px solid rgba(255, 255, 255, 0.22);
+  outline: 1px solid rgb(var(--ink-rgb) / 22%);
   outline-offset: 1px;
 }
 
@@ -586,8 +586,8 @@
 }
 
 .nc-preset-save:hover {
-  border-color: rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.04);
+  border-color: rgb(var(--ink-rgb) / 16%);
+  background: rgb(var(--ink-rgb) / 4%);
   color: var(--text-1);
 }
 
@@ -595,7 +595,7 @@
    field reads as editable. */
 .nc-preset-input {
   min-width: 140px;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgb(var(--ink-rgb) / 5%);
   color: var(--text-1);
   cursor: text;
 }
@@ -633,7 +633,7 @@
 }
 
 .nc-preset-hover:hover {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgb(var(--ink-rgb) / 9%);
   color: var(--text-1);
 }
 

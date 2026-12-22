@@ -200,7 +200,7 @@ test('installVisualViewportKeyboardPin tracks soft keyboard height and resets cl
 test('PWA manifest, service worker, web.html, CSS, and WebPushSection satisfy conventions', () => {
   const manifest = JSON.parse(read('public/manifest.webmanifest'))
   assert.equal(manifest.name, 'RMA')
-  const canvas = read('src/base.css').match(/--surface-canvas: (#[0-9a-f]{6});/i)?.[1]
+  const canvas = read('src/palette.css').match(/--surface-canvas: (#[0-9a-f]{6});/i)?.[1]
   assert.ok(canvas)
   assert.equal(manifest.theme_color, canvas)
   assert.equal(manifest.background_color, canvas)

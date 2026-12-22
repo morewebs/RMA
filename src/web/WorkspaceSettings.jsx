@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import MachinesView from '../MachinesView.jsx'
+import AppearanceSetting from '../AppearanceSetting.jsx'
+import { applyAppearance, loadPrefs, savePrefs } from '../settings.js'
 import { useConsole } from '../state/console.jsx'
 import { accountFetch } from './account-session.js'
 import { machinesOf } from './devices.js'
@@ -54,6 +56,7 @@ export default function WorkspaceSettings({ target, gateway, activeMachineId, on
   const [endpoints, setEndpoints] = useState(null)
   const [problem, setProblem] = useState(null)
   const [notice, setNotice] = useState(null)
+  const [appearance, setAppearance] = useState(() => loadPrefs().appearance)
   const [retry, setRetry] = useState(0)
   const [busy, setBusy] = useState(false)
   const [editor, setEditor] = useState(null)
@@ -95,12 +98,24 @@ export default function WorkspaceSettings({ target, gateway, activeMachineId, on
     <h1>Settings</h1>
     <nav className="rma-setting-tabs" aria-label="Settings sections">{sections.map(([id, label]) =>
       <button type="button" key={id} aria-current={section === id ? 'page' : undefined} onClick={() => {
+        if (id === 'general') setAppearance(loadPrefs().appearance)
         setSection(id); setProblem(null); setNotice(null); setConfirmation(null); setEditor(null)
       }}>{label}</button>)}</nav>
     {problem && <p role="alert">{problem} <button type="button" onClick={() => { setProblem(null); setRetry((current) => current + 1) }}>Reload settings</button></p>}
     {notice && <p role="status">{notice}</p>}
     {section === 'devices' && <MachinesView web embedded activeMachineId={activeMachineId} onPickMachine={onPickMachine} openDevice={openDevice} />}
     {section === 'general' && <div className="rma-setting-group">
+      <div className="pn-list pn-list--tight">
+        <AppearanceSetting value={appearance} onChange={(value) => {
+          if (!savePrefs({ appearance: value })) {
+            setNotice('The browser could not save the color theme. It is unchanged.')
+            return
+          }
+          setNotice(null)
+          setAppearance(value)
+          applyAppearance(document, value)
+        }} />
+      </div>
       <h2>Moreweb account</h2><p className="pv">{cloud?.account?.email ?? 'Signed in'}</p>
       <div className="rma-setting-actions"><a href="https://dash.moreweb.space/#account" target="_blank" rel="noreferrer">Manage account</a><button type="button" onClick={signOutCloud}>Sign out</button></div>
       <h2>Updates</h2>

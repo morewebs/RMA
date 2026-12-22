@@ -387,6 +387,10 @@
   --tm-muted: var(--door-muted);
   --tm-subtle: var(--door-subtle);
   --tm-focus: #42c6ff;
+  --tm-strong: #ffffff;
+  --tm-on-ink: #0b0c0f;
+  --tm-warn: #ffc0a8;
+  --tm-danger: #ffc4c4;
   --tm-radius: 16px;
   --tm-btn-radius: 999px;
   --tm-title: 500 28px/1.22 Inter, system-ui, -apple-system, sans-serif;

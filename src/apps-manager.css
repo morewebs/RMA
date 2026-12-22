@@ -4,9 +4,9 @@
 
 .dv-modal.dv-apps {
   --apps-surface: var(--bg-app);
-  --apps-nav: #1c1b1e;
-  --apps-selected: #322f38;
-  --apps-scroll: #514d56;
+  --apps-nav: var(--surface-rail);
+  --apps-selected: var(--surface-selected);
+  --apps-scroll: var(--dot-idle);
   display: flex;
   flex-direction: column;
   width: 740px;
@@ -14,7 +14,7 @@
   max-height: 100%;
   padding: 0;
   overflow: hidden;
-  border-color: #3a373d;
+  border-color: var(--line-control);
   border-radius: 16px;
   background: var(--apps-surface);
 }
@@ -392,8 +392,8 @@
 
 .dv-modal.dv-apps-editor {
   width: 380px;
-  border-color: #48424f;
-  color-scheme: dark;
+  border-color: var(--line-control);
+  color-scheme: inherit;
   overflow-wrap: anywhere;
 }
 
@@ -637,7 +637,7 @@ html[data-reduce-motion] .dv-modal.dv-apps {
   background: var(--apps-surface);
   color: var(--text-1);
   font-size: 12.5px;
-  color-scheme: dark;
+  color-scheme: inherit;
 }
 
 .dv-as-select-btn {
@@ -1258,7 +1258,7 @@ html[data-reduce-motion] .dv-modal.dv-apps {
 /* The Apps window lists Apps beside the details. Settings > Apps and phone
    screens use the single-column dropdown layout above. */
 .dv-modal.dv-apps:not(.dv-apps--embedded):not([data-phone-screen]) {
-  --apps-surface: #222123;
+  --apps-surface: var(--surface-raised);
 }
 
 .dv-apps-layout {

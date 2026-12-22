@@ -349,11 +349,11 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
 
 .sb-list::-webkit-scrollbar-thumb {
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgb(var(--ink-rgb) / 8%);
 }
 
 .sb-list::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgb(var(--ink-rgb) / 14%);
 }
 
 .section-title {
@@ -765,7 +765,7 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
 
 /* Unread stays below hover and selection. Leave the status column for work. */
 .chat-row[data-unread='true'] {
-  background: rgba(255, 255, 255, 0.03);
+  background: rgb(var(--ink-rgb) / 3%);
 }
 
 .chat-item:hover > .chat-row {

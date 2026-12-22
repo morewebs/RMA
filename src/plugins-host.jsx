@@ -289,6 +289,7 @@ export function PluginProvider({ children }) {
       entry: entry ? { path: entry } : null,
       error: entry ? null : `${record.name} names no page for this place.`,
       theme: themeTokens(),
+      colorScheme: document.documentElement.dataset.theme,
       reduceMotion: reduceMotionNow(),
     })
   }
@@ -378,6 +379,19 @@ export function PluginProvider({ children }) {
       for (const frame of framesRef.current.values()) postEvent(frame, 'motion', { reduce })
     })
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-reduce-motion'] })
+    return () => observer.disconnect()
+    // postEvent reads refs only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Match the console without remounting a plugin or losing its view state.
+  useEffect(() => {
+    const root = document.documentElement
+    const observer = new MutationObserver(() => {
+      const detail = { theme: themeTokens(), colorScheme: root.dataset.theme }
+      for (const frame of framesRef.current.values()) postEvent(frame, 'theme', detail)
+    })
+    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
     return () => observer.disconnect()
     // postEvent reads refs only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
