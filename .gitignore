@@ -1,3 +1,5 @@
+# the translator's list of keys (node scripts/i18n.mjs extract)
+src/i18n/keys.json
 # build output
 dist/
 # the web console's build (npm run build:web copies it into the site repo)

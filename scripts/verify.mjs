@@ -19,6 +19,7 @@ function runNpmStep(args, cwd) {
 const steps = [
   { label: 'console + npm + script + sdk tests', npm: ['test'], cwd: root },
   { label: 'biome lint', npm: ['run', 'lint'], cwd: root },
+  { label: 'translation catalogs', cmd: process.execPath, args: ['scripts/i18n.mjs', 'check'], cwd: root },
   { label: 'capability ACL guard', cmd: process.execPath, args: ['scripts/check-tab-acl.mjs'], cwd: root },
   { label: 'capability ACL self-test', cmd: process.execPath, args: ['scripts/check-tab-acl.mjs', '--self-test'], cwd: root },
   { label: 'desktop console build', npm: ['run', 'build'], cwd: root },

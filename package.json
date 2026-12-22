@@ -20,6 +20,7 @@
     "test": "node --test \"src/**/*.test.js\" \"npm/**/*.test.mjs\" \"scripts/**/*.test.mjs\" \"packages/**/*.test.mjs\"",
     "lint": "biome lint src scripts npm packages",
     "verify": "node scripts/verify.mjs",
+    "i18n": "node scripts/i18n.mjs",
     "daemon": "node scripts/sync-daemon.mjs",
     "tauri": "tauri",
     "tauri:dev": "node scripts/dev-app.mjs"
