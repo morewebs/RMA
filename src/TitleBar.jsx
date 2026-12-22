@@ -8,6 +8,7 @@ import { isMobile } from './platform.js'
 import { isMac, useHint } from './keyboard.jsx'
 import { isUltraMode } from './integration-mode.js'
 import './titlebar.css'
+import { SecretMark } from './CreditsModal.jsx'
 
 const hasTauri = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__
 
@@ -150,7 +151,7 @@ export default function TitleBar({
         </button>
       </div>
       <div className="tb-title" data-tauri-drag-region>
-        RMA
+        <SecretMark>RMA</SecretMark>
         {isUltraMode(capabilities) && (
           <span className="tb-ultra-pill" title="Ultra integration mode active (change in Settings)">
             Ultra

@@ -6,6 +6,7 @@ import './about.css'
 import { hasTauri, isMobile, openExternal } from './platform.js'
 import { t } from './i18n/index.js'
 import { SUPPORT_URL } from './support.js'
+import CreditsModal from './CreditsModal.jsx'
 import { usePhoneLayout } from './phone-layout.js'
 import { SplashMark } from './Splash.jsx'
 import { useBack } from './use-back.js'
@@ -25,6 +26,7 @@ const AndroidUpdateBadge = (distribution === 'github' || distribution === 'githu
 export default function AboutModal({ onClose, daemonVersion, api }) {
   const phone = usePhoneLayout()
   const [view, setView] = useState('about')
+  const [credits, setCredits] = useState(false)
   const [version, setVersion] = useState(hasTauri ? null : packageVersion)
   useEffect(() => {
     if (!hasTauri) return
@@ -62,6 +64,7 @@ export default function AboutModal({ onClose, daemonVersion, api }) {
 
   if (phone) {
     return (
+      <>
       <AboutScreen
         panelRef={panelRef}
         view={view}
@@ -72,7 +75,10 @@ export default function AboutModal({ onClose, daemonVersion, api }) {
         onClose={onClose}
         onLicenses={() => setView('licenses')}
         onBack={() => setView('about')}
+        onCredits={() => setCredits(true)}
       />
+      {credits && <CreditsModal onClose={() => setCredits(false)} />}
+      </>
     )
   }
 
@@ -108,6 +114,9 @@ export default function AboutModal({ onClose, daemonVersion, api }) {
             <button type="button" className="ab-btn ab-btn--block" onClick={() => setView('licenses')}>
               Third-party licenses
             </button>
+            <button type="button" className="ab-btn ab-btn--block" onClick={() => setCredits(true)}>
+              {t('Credits')}
+            </button>
             {SUPPORT_URL && (
               <button type="button" className="ab-btn ab-btn--block" onClick={() => openExternal(SUPPORT_URL).catch(() => {})}>
                 {t('Support RMA')}
@@ -137,6 +146,7 @@ export default function AboutModal({ onClose, daemonVersion, api }) {
           </>
         )}
       </div>
+      {credits && <CreditsModal onClose={() => setCredits(false)} />}
     </div>
   )
 }
@@ -151,6 +161,7 @@ function AboutScreen({
   onClose,
   onLicenses,
   onBack,
+  onCredits,
 }) {
   const title = view === 'licenses' ? 'Third-party licenses' : 'About'
   const back = view === 'licenses' ? onBack : onClose
@@ -192,6 +203,10 @@ function AboutScreen({
                 <span className="ab-row-label">Third-party licenses</span>
                 <span className="ab-row-value">Notices bundled with this build</span>
               </span>
+              <CaretRight size={18} />
+            </button>
+            <button type="button" className="ab-row ab-row--link" onClick={onCredits}>
+              <span className="ab-row-copy"><span className="ab-row-label">{t('Credits')}</span></span>
               <CaretRight size={18} />
             </button>
             {SUPPORT_URL && (
