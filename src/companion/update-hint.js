@@ -17,12 +17,13 @@ export function showsUpdateHint({ state, approvalPending = false, quiet = false,
   return updateWaiting(waiting) && !approvalPending && !quiet && (state === 'idle' || state === 'asleep')
 }
 
-/** The inputs as the console's updater holds them (updates.js). */
-export function updateInputs(update, automatic = true) {
+/** The inputs as the console's updater holds them (updates.js). Only a person who said yes to looking is told. */
+export function updateInputs(update) {
   return {
-    allowed: automatic && update.enabled !== false,
+    allowed: update.consent === true && update.enabled !== false,
     latest: update.available ? String(update.available.version ?? update.available) : null,
     busy: Boolean(update.checking || update.installing),
     failed: Boolean(update.error),
+    later: update.later ?? null,
   }
 }

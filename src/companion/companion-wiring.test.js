@@ -19,6 +19,7 @@ test('choosing the look already worn does nothing', () => {
   assert.match(read('../features/companion/Settings.jsx'), /if \(value === choice\) return/)
 })
 
-test('the update tint follows the automatic-look switch', () => {
-  assert.match(read('./CompanionSlot.jsx'), /updateInputs\(update, autoCheck\(\)\)/)
+test('the update tint follows the answer about looking', () => {
+  // The answer about looking travels inside the updater's state.
+  assert.match(read('./CompanionSlot.jsx'), /updateInputs\(update\)/)
 })

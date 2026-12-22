@@ -21,7 +21,7 @@ const prefs = createUpdatePrefs(storage)
 
 let state = {
   checking: false, enabled: true, available: null, error: null, failed: null, checkedAt: null, installing: false,
-  consent: prefs.read().consent, offer: null, offerId: 0,
+  consent: prefs.read().consent, later: prefs.read().later ?? null, offer: null, offerId: 0,
 }
 const listeners = new Set()
 
@@ -69,7 +69,13 @@ export function markOfferShown(offer, { store = prefs, now = Date.now } = {}) {
 
 /** Later: quiet about this version for a day. The badge and Settings still offer it. */
 export function postponeUpdate({ store = prefs, now = Date.now } = {}) {
-  if (state.available) store.write({ snoozedVersion: state.available.version, snoozedAt: now() })
+  if (state.available) {
+    // Kept apart from the snooze, which a card merely being shown also sets:
+    // only a pressed Later quietens the companion's tint.
+    const later = { version: state.available.version, at: now() }
+    store.write({ snoozedVersion: later.version, snoozedAt: later.at, later })
+    set({ later })
+  }
   set({ error: null, offer: null })
 }
 
@@ -205,7 +211,7 @@ export function startUpdateChecks({
 } = {}) {
   if (!enabled) return () => {}
   store.migrate()
-  set({ consent: store.read().consent })
+  set({ consent: store.read().consent, later: store.read().later ?? null })
   const tick = (launch) => {
     const action = tickAction(store.read(), { launch, now: now() })
     if (action === 'ask') offer('ask')

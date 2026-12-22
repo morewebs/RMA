@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n/index.js'
-import { autoCheck, subscribeUpdates, updateState } from '../updates.js'
+import { subscribeUpdates, updateState } from '../updates.js'
 import CompanionCanvas from './CompanionCanvas.jsx'
 import { CompanionEngine } from './engine.js'
 import { createPointerLink, followPageCursor } from './island-link.js'
@@ -18,7 +18,7 @@ export function useCompanionEngine(options) {
 // The update tint and its arrow, while a newer version waits.
 export function useUpdateHint(engine, state, approvalPending = false) {
   const update = useSyncExternalStore(subscribeUpdates, updateState, updateState)
-  const show = showsUpdateHint({ ...updateInputs(update, autoCheck()), state, approvalPending })
+  const show = showsUpdateHint({ ...updateInputs(update), state, approvalPending })
   useEffect(() => { engine.setUpdateHint(show) }, [engine, show])
   return show
 }

@@ -14,6 +14,8 @@ import {
   confirmCopy,
   installCommand,
   startUpdateChecks,
+  postponeUpdate,
+  updateState,
   updateBadge,
   aboutUpdateStatus,
 } from './updates.js'
@@ -410,4 +412,14 @@ test('a card with nothing left to say takes itself away', () => {
 test('a newer offer takes the older card with it', () => {
   // Each offer is told under its own key, so the old one is settled by that key.
   assert.match(read('./UpdateCard.jsx'), /settle\(`\$\{KEY\}:\$\{raised\.current\}`\)/)
+})
+
+test('Later is remembered apart from a card merely shown', () => {
+  const { store } = memory()
+  postponeUpdate({ store, now: () => 123 })
+  assert.equal(updateState().offer, null)
+  // With no version found there is nothing to put off.
+  assert.equal(store.read().later, undefined)
+  assert.match(read('./updates.js'), /const later = \{ version: state\.available\.version, at: now\(\) \}/)
+  assert.match(read('./updates.js'), /store\.write\(\{ snoozedVersion: later\.version, snoozedAt: later\.at, later \}\)/)
 })

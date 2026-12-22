@@ -28,8 +28,12 @@ test('shown only idle or asleep, with no approval and no quiet', () => {
 })
 
 test('the updater state reads into those inputs', () => {
-  assert.deepEqual(updateInputs({ enabled: true, available: { version: '2.0.0' }, checking: false, error: null }),
-    { allowed: true, latest: '2.0.0', busy: false, failed: false })
-  // With automatic looking off, a version found by hand tints nothing.
-  assert.equal(updateInputs({ enabled: true, available: { version: '2.0.0' } }, false).allowed, false)
+  const found = { consent: true, enabled: true, available: { version: '2.0.0' }, checking: false, error: null }
+  assert.deepEqual(updateInputs(found), { allowed: true, latest: '2.0.0', busy: false, failed: false, later: null })
+  // Later on the update card quietens the tint for the same day.
+  const later = { version: '2.0.0', at: 5 }
+  assert.deepEqual(updateInputs({ ...found, later }).later, later)
+  assert.equal(showsUpdateHint({ ...updateInputs({ ...found, later }), state: 'idle', now: 6 }), false)
+  // With automatic looking off or unanswered, a version found by hand tints nothing.
+  for (const consent of [false, null]) assert.equal(updateInputs({ ...found, consent }).allowed, false)
 })
