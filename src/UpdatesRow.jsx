@@ -1,12 +1,11 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import Toggle from './Toggle.jsx'
 import { errorCopy } from './error-copy.js'
 import { openExternal } from './platform.js'
 import {
-  autoCheck,
+  answerUpdates,
   checkForUpdates,
   installUpdate,
-  setAutoCheck,
   subscribeUpdates,
   updateState,
 } from './updates.js'
@@ -21,7 +20,7 @@ const RELEASE_PAGE = 'https://github.com/morewebs/RMA/releases/latest'
 
 export default function UpdatesRow() {
   const s = useSyncExternalStore(subscribeUpdates, updateState)
-  const [auto, setAuto] = useState(autoCheck)
+  const auto = s.consent === true
   const status = s.installing
     ? "Installing. The app restarts when it's done."
     : s.checking
@@ -35,7 +34,7 @@ export default function UpdatesRow() {
             : s.checkedAt
               ? 'This is the newest version.'
               : auto
-                ? 'Looks on launch and every 2 hours while the app runs.'
+                ? 'Looks on launch and every 6 hours while the app runs.'
                 : 'Not checked yet. Press Check now.'
   return (
     <>
@@ -57,7 +56,7 @@ export default function UpdatesRow() {
             Update and restart
           </button>
         ) : (
-          <button type="button" className="pn-btn" onClick={checkForUpdates} disabled={s.checking || s.installing}>
+          <button type="button" className="pn-btn" onClick={() => checkForUpdates()} disabled={s.checking || s.installing}>
             Check now
           </button>
         )}
@@ -66,16 +65,13 @@ export default function UpdatesRow() {
       {s.enabled && (
       <div className="pn-row" data-stg="install-updates-auto">
         <div>
-          <div className="pn-name">Look for updates automatically</div>
-          <div className="pn-detail">On launch and every 2 hours. Installing still waits for you.</div>
+          <div className="pn-name">Tell me when a new version is out</div>
+          <div className="pn-detail">RMA asks GitHub for the newest release every 6 hours. Nothing about you is sent.</div>
         </div>
         <Toggle
           checked={auto}
-          label="Look for updates automatically"
-          onChange={() => {
-            setAutoCheck(!auto)
-            setAuto(!auto)
-          }}
+          label="Tell me when a new version is out"
+          onChange={() => answerUpdates(!auto)}
         />
       </div>
       )}

@@ -52,7 +52,7 @@ gh() {
 `
 
 const installers = [
-  'OpenRemote-Setup-x64.exe', 'OpenRemote-Setup-x64.msi', 'OpenRemote-x86_64.AppImage', 'OpenRemote-amd64.deb',
+  'OpenRemote-Setup-x64.exe', 'OpenRemote-Setup-x64.msi', 'OpenRemote-x86_64.AppImage', 'OpenRemote-amd64.deb', 'OpenRemote-x86_64.rpm',
   'OpenRemote-universal.dmg', 'OpenRemote-universal.apk', 'OpenRemote-arm64.apk', 'OpenRemote-armv7.apk',
 ]
 const updates = ['OpenRemote-Setup-x64.exe', 'OpenRemote-x86_64.AppImage', 'OpenRemote-universal.app.tar.gz']
@@ -106,6 +106,7 @@ function publish(t, { args = [], tagName = tag, state = 'none', remote = null, w
     writes: calls.filter((c) => /^release (create|upload|edit|delete)/.test(c)),
     feed: existsSync(uploaded) ? JSON.parse(readFileSync(uploaded, 'utf8')) : null,
     output: readFileSync(join(cwd, 'output'), 'utf8'),
+    sums: existsSync(join(cwd, 'release-check-work', 'SHA256SUMS')) ? readFileSync(join(cwd, 'release-check-work', 'SHA256SUMS'), 'utf8') : '',
     state: readFileSync(join(cwd, 'mock', 'state'), 'utf8').trim(),
   }
 }
@@ -153,6 +154,12 @@ test('a fresh tag is published from a complete draft and becomes the latest rele
   assert.equal(run.feed.platforms['darwin-aarch64'].url, `https://github.com/${repo}/releases/download/${tag}/OpenRemote-universal.app.tar.gz`)
   assert.ok(run.calls.findIndex((c) => c.startsWith(`api repos/${repo}/releases/latest`)) > edit, 'latest is checked once published')
   assert.equal(run.state, 'published')
+  // The checksum file covers every other file, under both of its names.
+  const summed = run.sums.trim().split(/\r?\n/).map((line) => line.replace(/^[0-9a-f]{64} [ *]/, ''))
+  const uploaded = run.calls.filter((c) => c.startsWith(`release upload ${tag} --clobber `)).map((c) => c.split('/').pop().split(' ').pop())
+  assert.deepEqual([...summed].sort(), uploaded.filter((name) => name !== 'SHA256SUMS').sort())
+  assert.ok(summed.includes('RMA-x86_64.rpm'))
+  assert.equal(uploaded.filter((name) => name === 'SHA256SUMS').length, 1)
 })
 
 test('a run that did not build the macOS files creates nothing and names them', { skip: !bash }, (t) => {

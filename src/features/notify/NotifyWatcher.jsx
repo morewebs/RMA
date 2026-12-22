@@ -5,6 +5,8 @@
 import { useEffect, useRef } from 'react'
 import { harnessName } from '../../harness-names.js'
 import { useConsole } from '../../state/console.jsx'
+import { createFocusAnnouncer } from '../focus/announce.js'
+import { watchFocus } from '../focus/focus-ipc.js'
 import { BEAT_MS } from './looking.js'
 import { isQuietHours, notify, presence, setChatOpener, settle } from './notify.js'
 import { playCue } from '../sounds/sounds.js'
@@ -38,6 +40,9 @@ export default function NotifyWatcher({ visible, onOpenChat }) {
   const open = useRef(onOpenChat)
   open.current = onOpenChat
   useEffect(() => setChatOpener((id) => open.current(id)), [])
+
+  // Does nothing outside the desktop app's main window.
+  useEffect(() => watchFocus(createFocusAnnouncer({ notify })), [])
 
   const tracker = useRef(null)
   tracker.current ??= createSignalTracker()

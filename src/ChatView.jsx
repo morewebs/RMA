@@ -613,7 +613,7 @@ function TextIo({ label, raw }) {
 }
 
 /// Permission approvals keep their existing action order and wording.
-function DecisionCard({ item, onAnswer, chatId, busy, reachable, away, within }) {
+export function DecisionCard({ item, onAnswer, chatId, busy, reachable, away, within }) {
   const { sessions, chats, archived, devices, thisDevice } = useConsole()
   const guard = useClickGuard(item.pending ? item.id : null)
   const command = isCommandRun(item.input) ? item.input : null

@@ -81,6 +81,9 @@ nothing older than ten minutes, no finishes from workers (their lead reports),
 none for a turn the person stopped. Push to phones and the web stays the
 daemon's own and is separate from the `push` channel here.
 
+In the desktop app it also tells each new phase of the Focus timer, once, from
+the shell's notice (`src/features/focus/announce.js`).
+
 ## The stack
 
 `src/toasts.js` is the queue (four on screen, twenty waiting, requests first),

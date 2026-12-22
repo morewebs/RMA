@@ -15,7 +15,7 @@ const tag = 'v0.6.18'
 // Everything a complete stable release carries, built from the same tables the
 // check reads, so a name added there is exercised here.
 function completeRelease({ releaseTag = tag, without = [] } = {}) {
-  const names = [...requiredNames(releaseTag), 'LICENSE', 'SHA256SUMS'].filter((n) => !without.includes(n))
+  const names = [...requiredNames(releaseTag), 'LICENSE'].filter((n) => !without.includes(n))
   const sigs = {}
   for (const name of Object.keys(UPDATE_ASSETS)) {
     if (!without.includes(`${name}.sig`)) sigs[name] = `signature of ${name}`

@@ -94,6 +94,7 @@ fi
 # OpenRemote- name each one sits beside, which installed apps and feeds use.
 for name in OpenRemote-Setup-x64.exe OpenRemote-Setup-x64.msi \
             OpenRemote-x86_64.AppImage OpenRemote-amd64.deb \
+            OpenRemote-x86_64.rpm \
             OpenRemote-universal.dmg OpenRemote-universal.apk \
             OpenRemote-arm64.apk OpenRemote-armv7.apk; do
   if [ -s "assets/$name" ]; then
@@ -135,16 +136,23 @@ assets=()
 while IFS= read -r file; do
   assets+=("$file")
 done < <(find assets -maxdepth 1 -type f \
-  \( -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \
+  \( -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \
      -o -name '*.dmg' -o -name '*.apk' -o -name 'openremote-daemon-linux-x86_64' \
      -o -name 'openremote-daemon-macos-universal' \
      -o -name 'rma-cli-*' -o -name 'rma-mcp-*' \
-     -o -name 'LICENSE' -o -name 'THIRD-PARTY_NOTICES.md' -o -name 'SHA256SUMS' \
+     -o -name 'LICENSE' -o -name 'THIRD-PARTY_NOTICES.md' \
      -o -name 'SHA256SUMS-portable-windows-x64' -o -name 'SHA256SUMS-cli-*' \
      -o -name '*.app.tar.gz' -o -name '*.sig' -o -name '*.update.zst' -o -name '*.patch.zst' \) | sort)
 if [ -f latest.json ]; then
   assets+=(latest.json)
 fi
+
+# One checksum file over everything the release carries. It replaces the Linux
+# job's own, which lists the daemon only; readers pick their line by name.
+for file in "${assets[@]}"; do
+  (cd "$(dirname "$file")" && sha256sum "${file##*/}")
+done > "$work/SHA256SUMS"
+assets+=("$work/SHA256SUMS")
 
 # What this run built must already be a complete release: a gap found here
 # costs nothing, because nothing has been created yet.

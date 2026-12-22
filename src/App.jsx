@@ -98,6 +98,10 @@ import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } f
 import ChatWindowShell from './ChatWindowShell.jsx'
 import NotifyWatcher from './features/notify/NotifyWatcher.jsx'
 import AttentionHost from './features/attention/AttentionHost.jsx'
+import WhatsNew from './whats-new/WhatsNew.jsx'
+import { OFFERED_KEY, STEP_KEY, decideFirstRun } from './onboarding-story.js'
+import UpdateOffers from './UpdateCard.jsx'
+import SampleChats from './demo/SampleChats.jsx'
 import {
   canPopOutChat,
   getChatWindowState,
@@ -343,13 +347,25 @@ function Shell() {
   }, [layout])
   // The tour sets up this computer's harnesses; a phone has none, and
   // Cloud's sign-in screen is its welcome.
+  // Read once, before anything writes the keys it looks at.
+  const [firstRun] = useState(() => {
+    try {
+      return decideFirstRun((key) => localStorage.getItem(key))
+    } catch {
+      return { action: 'done' }
+    }
+  })
+  const [resumeAt, setResumeAt] = useState(firstRun.step ?? null)
   const [onboarded, setOnboarded] = useState(() => {
     if (isMobile) return true
-    try {
-      return localStorage.getItem(OB_KEY) === '1'
-    } catch {
-      return true
+    if (firstRun.action === 'mark-done') {
+      try {
+        localStorage.setItem(OB_KEY, '1')
+      } catch {
+        /* storage unavailable */
+      }
     }
+    return firstRun.action === 'done' || firstRun.action === 'mark-done'
   })
   // Local vs Cloud: Local is this computer's chats; Cloud is the synced
   // chats of every device, behind a moreweb sign-in the first time.
@@ -936,18 +952,24 @@ function Shell() {
   const finishOnboarding = () => {
     try {
       localStorage.setItem(OB_KEY, '1')
+      localStorage.removeItem(STEP_KEY)
+      localStorage.removeItem(OFFERED_KEY)
     } catch {
       /* storage unavailable */
     }
+    setResumeAt(null)
     setOnboarded(true)
   }
 
   const replayOnboarding = () => {
     try {
       localStorage.removeItem(OB_KEY)
+      localStorage.removeItem(STEP_KEY)
+      localStorage.removeItem(OFFERED_KEY)
     } catch {
       /* storage unavailable */
     }
+    setResumeAt(null)
     setOnboarded(false)
   }
 
@@ -1898,6 +1920,9 @@ function Shell() {
       {/* A view over the app covers the chats, so none counts as looked at. */}
       <NotifyWatcher visible={popup ? '' : watchKey} onOpenChat={(id) => { setPopup(null); openInFocus(id) }} />
       <AttentionHost />
+      <WhatsNew busy={!onboarded || manualConnect || Boolean(popup)} />
+      <UpdateOffers busy={!onboarded || manualConnect} />
+      <SampleChats />
       {manualConnect ? (
         <div className="app-body">
           <Onboarding
@@ -1927,7 +1952,13 @@ function Shell() {
         </div>
       ) : !onboarded ? (
         <div className="app-body">
-          <Onboarding onDone={finishOnboarding} />
+          <Onboarding
+            resumeAt={resumeAt}
+            onDone={() => {
+              finishOnboarding()
+              goView('new')
+            }}
+          />
         </div>
       ) : (
         <div className="app-body">

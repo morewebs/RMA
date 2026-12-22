@@ -61,15 +61,6 @@ Bundled by Vite into every artifact:
   @tauri-apps/plugin-autostart 2.7.0 - Apache-2.0 OR MIT. Copyright
   the Tauri contributors.
 
-## Adapted code
-
-Some rules in `src/features/attention/` are adapted from Coucou
-(Copyright (c) 2026 Louis Raillé, MIT, text under "MIT" below): the line diff
-with its limits and count fallback, the one-line reply, the prompt step, the
-field order of an approval's target, the secret file patterns, and the rule
-for which folders a terminal launch may offer. No artwork, sound, name or
-wording is taken.
-
 ## The fonts
 
 The fonts below ride in every artifact, shipped unmodified; the SIL
@@ -1800,15 +1791,26 @@ files).
 
 ## Adapted code
 
+Some rules in `src/features/attention/` are adapted from Coucou: the line
+diff with its limits and count fallback, the one-line reply, the prompt step,
+the field order of an approval's target, the secret file patterns, and the
+rule for which folders a terminal launch may offer. No artwork, sound, name or
+wording is taken.
+
 `src/i18n/` adapts the language resolution, plural fallback, interpolation and
-short date names of Coucou's `windows/src/i18n/i18n.ts`, under the MIT license.
+short date names of Coucou's `windows/src/i18n/i18n.ts`. The behaviour of
+`src/settings-search.js`, `src/update-schedule.js`, `src/update-card.js`,
+`src/whats-new/`, `src/credits.js`, `src/onboarding-story.js`, `src/demo/`,
+`src/global-key-table.js`, `src/global-keys-record.js`, `src/app-links.js`,
+`src/plans.js`, `src/review-policy.js`, `scripts/channels/` and `flake.nix`
+follows Coucou's rules for the same features.
 
 `src/companion/` and `src/features/studio/` adapt algorithms of the same
 project closely: the companion engine's tweens, eye projection and particles,
 the desktop geometry and life cycle, the looks file format and formula parser,
 the seasonal and Easter rules, the room rules, the living page headers, and the
 mood layer and work streak. Every drawing, name and sound is RMA's own. The
-same license covers them:
+same license covers all of them:
 
 ```text
 MIT License

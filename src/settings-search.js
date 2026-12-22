@@ -17,6 +17,7 @@ import { CATALOG, GROUPS, fuzzyScore } from './shortcuts.js'
 import { harnessName } from './harness-names.js'
 import { chatTitle, text } from './shape.js'
 import { pluginSlug } from './plugin-runtime.js'
+import { t } from './i18n/index.js'
 import { FEATURE_ENTRIES } from '#feature-manifests'
 import { buildSettingsRegistry, placeGroups, placeSections, row } from './features/settings-registry.js'
 
@@ -94,6 +95,8 @@ const ROWS = [
   row('startup-tray', 'startup', 'Keep running in the tray', 'Closing the window leaves RMA running.', ['background', 'close', 'quit', 'tray']),
   row('startup-above', 'startup', 'Keep above other windows', 'The window stays in front of other apps while RMA is open.', ['always on top', 'topmost', 'above', 'front', 'z-order', 'window']),
 
+  row('startup-demo', 'startup', 'Try RMA with sample chats', 'Nothing is sent or saved.', ['demo', 'sample', 'example', 'preview', 'tour']),
+
   row('cloud-account', 'cloud', 'Account', "Your moreweb account and this device's place in it.", ['sign in', 'sign out', 'email', 'sync', 'device']),
   row('cloud-privacy', 'cloud', 'Privacy policy', 'How RMA handles account and device data.', ['privacy', 'personal data']),
   row('cloud-terms', 'cloud', 'Terms of service', 'The terms for RMA Cloud.', ['terms', 'legal']),
@@ -112,7 +115,8 @@ const ROWS = [
   row('install-version', 'this-install', 'RMA version', 'The build you are running.', ['about', 'build', 'release', 'update']),
   row('install-updates', 'this-install', 'Updates', 'Looks for a newer signed release, and installs it when you say so.', ['update', 'updates', 'upgrade', 'new version', 'release', 'check']),
   row('install-updates-play', 'this-install', 'Updates on Google Play', 'Google Play handles updates for this build.', ['update', 'upgrade', 'new version', 'check', 'play store']),
-  row('install-updates-auto', 'this-install', 'Look for updates automatically', 'On launch and every 2 hours. Installing still waits for you.', ['update', 'updates', 'automatic', 'launch', 'check']),
+  row('install-updates-auto', 'this-install', 'Tell me when a new version is out', 'RMA asks GitHub for the newest release every 6 hours. Nothing about you is sent.', ['update', 'updates', 'automatic', 'look for updates', 'launch', 'check']),
+  row('install-privacy', 'this-install', 'Privacy', 'No telemetry. What RMA connects to, and why.', ['telemetry', 'tracking', 'analytics', 'network', 'data']),
   row('daemon-connection', 'diagnostics', 'Connection', 'The background service the chats run through.', ['connect', 'connection', 'token', 'local']),
   row('daemon-connect', 'diagnostics', 'Connect by address', 'An RMA service you run yourself, by its address and access key.', ['connect', 'address', 'token', 'manual', 'elsewhere']),
   row('daemon-chats', 'diagnostics', 'Chats on record', 'Chats survive a restart of the background service; stopped ones can resume.', ['sessions', 'record', 'history', 'resume']),
@@ -374,7 +378,7 @@ function endpointRowsFor(harnessId, endpoints) {
 // detail line is the weakest.
 const WEIGHT = { terms: -20, section: -30, detail: -40 }
 
-function scoreEntry(query, entry) {
+function scoreEntry(query, entry, sectionText) {
   const scores = []
   const label = fuzzyScore(query, entry.label)
   if (label !== null) scores.push(label)
@@ -382,34 +386,74 @@ function scoreEntry(query, entry) {
     const score = fuzzyScore(query, term)
     if (score !== null) scores.push(score + WEIGHT.terms)
   }
-  const section = fuzzyScore(query, SECTION_LABEL[entry.section] ?? '')
+  const section = fuzzyScore(query, sectionText)
   if (section !== null) scores.push(section + WEIGHT.section)
   const detail = fuzzyScore(query, entry.detail)
   if (detail !== null) scores.push(detail + WEIGHT.detail)
   return scores.length ? Math.max(...scores) : null
 }
 
+// Coucou's window allows thirty, and the list scrolls past what is on screen.
+export const RESULT_LIMIT = 30
+
+/** Text as the search compares it: no case, no accents, no width forms. */
+export function fold(value) {
+  return String(value ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+}
+
+// The words on screen and the English ones, so an English query still works in
+// another language.
+function bothWays(value) {
+  const english = String(value ?? '')
+  const shown = english ? t(english) : english
+  return shown === english ? fold(english) : `${fold(english)} ${fold(shown)}`
+}
+
+function folded(entry) {
+  return {
+    key: entry.key,
+    section: entry.section,
+    label: bothWays(entry.label),
+    detail: bothWays(entry.detail),
+    terms: (entry.terms ?? []).map(bothWays),
+  }
+}
+
+// A tab's group, by its name now and the one it had.
+function groupText(sectionId) {
+  const group = CATEGORY_BY_ID[SECTIONS.find((each) => each.id === sectionId)?.group]
+  return `${bothWays(group?.label)} ${bothWays(group?.previousLabel)}`
+}
+
+/**
+ * Every word typed must be somewhere on the entry. A tab whose name (and
+ * group) hold them all comes first, then the rows by how many of the words
+ * their own name holds, then by the fuzzy score.
+ */
 export function searchSettings(query, entries = SETTINGS_ENTRIES) {
-  const q = query.trim()
-  if (!q) return []
-  const words = q.split(/\s+/).filter(Boolean)
-  return entries
-    .map((entry, index) => {
-      // The whole query first, so a phrase keeps its strong score. When that
-      // finds nothing, every word must match somewhere on the same entry:
-      // "install claude" is two words in two places (a term and the label),
-      // and a person does not think in one string.
-      let score = scoreEntry(q, entry)
-      if (score === null && words.length > 1) {
-        const each = words.map((word) => scoreEntry(word, entry))
-        score = each.every((part) => part !== null)
-          ? each.reduce((sum, part) => sum + part, 0) / each.length
-          : null
-      }
-      return { entry, index, score }
-    })
-    .filter((r) => r.score !== null)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
+  const words = fold(query).split(/\s+/).filter(Boolean)
+  if (!words.length) return []
+  const q = words.join(' ')
+  const found = []
+  entries.forEach((entry, index) => {
+    const text = folded(entry)
+    const section = bothWays(SECTION_LABEL[entry.section] ?? '')
+    const all = [text.label, text.detail, ...text.terms, section].join(' ')
+    if (!words.every((word) => all.includes(word))) return
+    const box = entry.key === entry.section && words.every((word) => `${text.label} ${groupText(entry.section)}`.includes(word))
+    // Tabs keep their own order among themselves.
+    const named = box ? 0 : words.filter((word) => text.label.includes(word)).length
+    // The whole query first, so a phrase keeps its strong score; else the
+    // average of the words, which are each known to be somewhere.
+    let score = scoreEntry(q, text, section)
+    if (score === null) {
+      score = words.reduce((sum, word) => sum + (scoreEntry(word, text, section) ?? 0), 0) / words.length
+    }
+    found.push({ entry, index, box, named, score })
+  })
+  return found
+    .sort((a, b) => b.box - a.box || b.named - a.named || b.score - a.score || a.index - b.index)
+    .slice(0, RESULT_LIMIT)
     .map((r) => r.entry)
 }
 

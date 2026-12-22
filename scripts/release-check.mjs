@@ -22,10 +22,14 @@ import { UPDATE_ASSETS } from './updater-manifest.mjs'
 // update file whose signature the feed carries for that platform.
 export const PLATFORMS = {
   Windows: { installers: ['OpenRemote-Setup-x64.exe', 'OpenRemote-Setup-x64.msi'], update: 'OpenRemote-Setup-x64.exe' },
-  Linux: { installers: ['OpenRemote-x86_64.AppImage', 'OpenRemote-amd64.deb'], update: 'OpenRemote-x86_64.AppImage' },
+  Linux: { installers: ['OpenRemote-x86_64.AppImage', 'OpenRemote-amd64.deb', 'OpenRemote-x86_64.rpm'], update: 'OpenRemote-x86_64.AppImage' },
   macOS: { installers: ['OpenRemote-universal.dmg'], update: 'OpenRemote-universal.app.tar.gz' },
   Android: { installers: ['OpenRemote-universal.apk', 'OpenRemote-arm64.apk', 'OpenRemote-armv7.apk'] },
 }
+
+// The checksum of every other file (scripts/publish-stable.sh), which the
+// machine installer and the package channels verify against.
+const CHECKSUMS = 'SHA256SUMS'
 
 const STABLE = /^v(\d+\.\d+\.\d+)$/
 
@@ -40,6 +44,7 @@ function platformNames({ installers, update }) {
 /// Every asset name a complete release for `tag` carries.
 export function requiredNames(tag) {
   const names = Object.values(PLATFORMS).flatMap(platformNames)
+  names.push(CHECKSUMS)
   if (STABLE.test(tag)) names.push('latest.json')
   return names
 }
@@ -55,6 +60,7 @@ export function releaseProblems({ tag, repo, names, manifest }) {
       if (!have.has(name)) problems.push(`${platform}: ${name} is missing`)
     }
   }
+  if (!have.has(CHECKSUMS)) problems.push(`every platform: ${CHECKSUMS} is missing`)
   const version = STABLE.exec(tag)?.[1]
   if (!version) return problems
 

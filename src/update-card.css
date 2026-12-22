@@ -1,0 +1,4 @@
+/* The update card's words keep their lines, so a phase change moves no button. */
+.upd-card { display: grid; gap: var(--space-2); }
+.upd-detail { min-block-size: calc(2 * 1.4em); }
+.upd-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }

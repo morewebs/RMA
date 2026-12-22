@@ -16,6 +16,7 @@ https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-Setup-x64.ex
 https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-Setup-x64.msi
 https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-x86_64.AppImage
 https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-amd64.deb
+https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-x86_64.rpm
 https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-universal.dmg
 https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-arm64.apk
 https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-armv7.apk
@@ -30,6 +31,10 @@ https://github.com/morewebs/RMA/releases/latest/download/SHA256SUMS-portable-win
 Every published release carries both names for each bundle: the versioned
 one Tauri produces (`RMA_0.6.16_x64-setup.exe`) and the version-free
 one above. A version bump never edits a download link anywhere.
+
+`SHA256SUMS` lists every other file of the release by name
+(`scripts/publish-stable.sh` writes it). The `.rpm` starts with the first tag
+after it was added to the Linux job.
 
 On Android, choose `OpenRemote-arm64.apk` for 64-bit ARM Android or
 `OpenRemote-armv7.apk` for 32-bit ARM Android. Each is a complete installable
@@ -163,6 +168,31 @@ the release job's preflight fails such a tag before it builds; the way on is
 the next version. A release published for the same version under another tag
 becomes `releases/latest` in its turn, and the download links, the site and
 the in-app updater all follow whatever that release carries.
+
+## Package channels
+
+None of these is published yet. Each needs an account or repository of its
+own, so publishing one is a separate decision. The generators take a public
+stable release's `SHA256SUMS` and write to `dist/channels/`:
+
+```
+gh release download vX.Y.Z --pattern SHA256SUMS
+node scripts/channels/winget.mjs vX.Y.Z morewebs/RMA SHA256SUMS
+node scripts/channels/cask.mjs vX.Y.Z morewebs/RMA SHA256SUMS
+node scripts/channels/pkgbuild.mjs vX.Y.Z morewebs/RMA SHA256SUMS
+node scripts/channels/nix.mjs vX.Y.Z morewebs/RMA SHA256SUMS
+```
+
+| Channel | Output | To publish it |
+| :--- | :--- | :--- |
+| winget (`moreweb.RMA`) | `winget/` | A pull request to `microsoft/winget-pkgs`. |
+| Homebrew (`rma`) | `Casks/rma.rb` | A tap repository. Test the cask on a Mac first. |
+| Arch (`rma-bin`) | `rma-bin/PKGBUILD` | An AUR account; add `.SRCINFO` with `makepkg --printsrcinfo`. |
+| Nix | `release.json` | Copy it over `nix/release.json`; `flake.nix` reads it. |
+
+The flake has not been built yet; run `nix flake check` on a Linux machine
+before naming it anywhere public. Installs from a package manager can still be
+offered the in-app update: the app cannot yet tell how it was installed.
 
 ## Nightly
 

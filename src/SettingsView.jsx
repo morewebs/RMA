@@ -21,6 +21,9 @@ import CloudLegalSettings from './CloudLegalSettings.jsx'
 import { SettingsCategoryHeader, SettingsCategoryNav } from './SettingsCategoryNav.jsx'
 import SettingsModelsSection from './SettingsModelsSection.jsx'
 import SettingsSearchResults from './SettingsSearchResults.jsx'
+import { PRIVACY_STATEMENT } from './privacy-statement.js'
+import { t } from './i18n/index.js'
+import { sampleChats } from './demo/store.js'
 import UpdatesRow from './UpdatesRow.jsx'
 import PlayStoreUpdateButton from './PlayStoreUpdateButton.jsx'
 import { githubAndroidUpdates, playAndroidUpdates } from './android-updates.js'
@@ -38,7 +41,7 @@ import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
 import SidebarSearchSetting from './SidebarSearchSetting.jsx'
 import SidebarShortcutsSetting from './SidebarShortcutsSetting.jsx'
-import { FEATURE_SETTINGS, SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, visibleSettingGroups } from './settings-search.js'
+import { FEATURE_SETTINGS, RESULT_LIMIT, SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, visibleSettingGroups } from './settings-search.js'
 import { FEATURE_CATEGORY_ICONS, FeatureSettingsSection } from './features/settings-sections.jsx'
 import { projectName } from './projects.js'
 import { focusables } from './dialog-focus.js'
@@ -110,7 +113,6 @@ const CATEGORY_ICONS = {
   ...FEATURE_CATEGORY_ICONS,
 }
 const COMPACT_WIDTH = 680
-const MAX_RESULTS = 24
 
 // The browser's keys are listed only where there is a browser: the desktop
 // app, not a phone or a plain browser tab.
@@ -758,6 +760,7 @@ export default function SettingsView({
     if (autoStart == null) keys.add('startup-launch')
     if (!tray?.available) keys.add('startup-tray')
     if (!above) keys.add('startup-above')
+    if (web || isMobile) keys.add('startup-demo')
     if (!daemonDetail?.url || web || isMobile) keys.add('daemon-address')
     if (!hasTauri || web || isMobile) keys.add('daemon-restart')
     if (!onReplay || web || isMobile) keys.add('install-first-run')
@@ -803,7 +806,7 @@ export default function SettingsView({
     [index, absent, sectionIds],
   )
   const results = useMemo(() => searchSettings(query, searchable), [query, searchable])
-  const shown = results.slice(0, MAX_RESULTS)
+  const shown = results.slice(0, RESULT_LIMIT)
 
   // The Keyboard tab's own filter: an action answers by its name, its
   // group, and both spellings of its key, and the row being rebound stays
@@ -1143,7 +1146,7 @@ export default function SettingsView({
                     <PickerMenu
                       label="Effort"
                       searchPlaceholder="Search efforts"
-                      items={effortTiers.map((t) => ({ id: t, name: t }))}
+                      items={effortTiers.map((tier) => ({ id: tier, name: tier }))}
                       groups={null}
                       selectedId={chosenEffort ?? ''}
                       onChoose={(id) =>
@@ -1348,6 +1351,15 @@ export default function SettingsView({
                     onChange={toggleAbove}
                     label="Keep above other windows"
                   />
+                </div>
+              )}
+              {!web && !isMobile && (
+                <div className="pn-row" data-stg="startup-demo">
+                  <div>
+                    <div className="pn-name">{t('Try RMA with sample chats')}</div>
+                    <div className="pn-detail">{t('Nothing is sent or saved.')}</div>
+                  </div>
+                  <button type="button" className="pn-btn" onClick={sampleChats.start}>{t('Try sample chats')}</button>
                 </div>
               )}
               {/* One line under the startup rows for either failure: a row the
@@ -2272,6 +2284,12 @@ export default function SettingsView({
               </div>
             )}
             {!isMobile && hasTauri && <UpdatesRow />}
+            <div className="pn-row" data-stg="install-privacy">
+              <div>
+                <div className="pn-name">Privacy</div>
+                <div className="pn-detail">{t(PRIVACY_STATEMENT)}</div>
+              </div>
+            </div>
           </div>
         </section>
 

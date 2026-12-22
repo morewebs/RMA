@@ -219,6 +219,10 @@ A Task Board, automations on a schedule or webhook, bots with editable instructi
 | **16 MB** | The Windows installer (.exe) | [Latest release](https://github.com/morewebs/RMA/releases/latest) |
 | **$0** | RMA, including Cloud for every machine you own. RMA never charges for AI usage. | [Pricing](https://rma.sh/pricing) |
 
+## Privacy
+
+No telemetry. RMA sends no usage data. It connects to your Apps and their providers, asks each App's publisher for its newest version, and reaches RMA Cloud when you sign in, GitHub for its own updates once you allow it, and the services, plugins and sites you add.
+
 ## Limits, plainly
 
 - Desktop installers aren't code-signed yet, so Windows and macOS ask before the first open.

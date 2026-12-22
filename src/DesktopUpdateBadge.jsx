@@ -4,16 +4,18 @@ import { useConsole } from './state/console.jsx'
 import { stopTargets } from './stop-everything.js'
 import { errorCopy } from './error-copy.js'
 import { UpdateConfirm } from './InfoBadge.jsx'
-import { aboutUpdateStatus, checkForUpdates, subscribeUpdates, updateState } from './updates.js'
+import { aboutUpdateStatus, checkForUpdates, subscribeUpdates, updateConsent, updateState } from './updates.js'
 
 // Shares the desktop updater's feed, staged installer and confirmation.
-// Opening About asks for a fresh check without changing the auto-check setting.
+// Opening About asks for a fresh check only once the person has said RMA may
+// look; until then it offers Check now.
 export default function DesktopUpdateBadge() {
   const state = useSyncExternalStore(subscribeUpdates, updateState)
   const { sessions, thisDevice } = useConsole()
   const [confirming, setConfirming] = useState(false)
-  useEffect(() => { checkForUpdates() }, [])
-  const status = aboutUpdateStatus(state)
+  useEffect(() => { if (updateConsent() === true) checkForUpdates({ manual: false }) }, [])
+  const unasked = state.consent !== true && !state.checkedAt && !state.checking && !state.error
+  const status = unasked ? 'unasked' : aboutUpdateStatus(state)
   const runningChats = stopTargets(sessions ?? [], { thisDevice }).runningHere.length
   const working = status === 'checking' || status === 'installing'
 
@@ -25,6 +27,10 @@ export default function DesktopUpdateBadge() {
             <CircleNotch className="ab-update-spinner" size={16} aria-hidden="true" />
             {status === 'installing' ? 'Installing…' : 'Checking…'}
           </span>
+        ) : status === 'unasked' ? (
+          <button type="button" className="ab-update-badge" onClick={() => checkForUpdates()}>
+            <ArrowClockwise size={16} aria-hidden="true" /> Check now
+          </button>
         ) : status === 'current' ? (
           <span className="ab-update-badge"><CheckCircle size={16} weight="fill" aria-hidden="true" /> Up to date</span>
         ) : status === 'available' ? (
@@ -39,7 +45,7 @@ export default function DesktopUpdateBadge() {
             <ArrowCircleUp size={16} weight="fill" aria-hidden="true" /> Update available
           </button>
         ) : status === 'error' ? (
-          <button type="button" className="ab-update-badge" onClick={checkForUpdates} title={`${errorCopy(state.error)} Click to retry.`}>
+          <button type="button" className="ab-update-badge" onClick={() => checkForUpdates()} title={`${errorCopy(state.error)} Click to retry.`}>
             <ArrowClockwise size={16} aria-hidden="true" /> Retry check
           </button>
         ) : (
