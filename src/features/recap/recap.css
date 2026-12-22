@@ -104,3 +104,41 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+.wr-foot .wr-share-open { margin-inline-start: auto; }
+
+.wr-share {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+/* Drawn at 1080 x 1920 and scaled down, so the box is its size before it is drawn. */
+.wr-share-canvas {
+  block-size: min(480px, 50dvh);
+  aspect-ratio: 9 / 16;
+  max-inline-size: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-canvas);
+}
+
+.wr-share-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.wr-share-note,
+.wr-share-status {
+  min-block-size: 2lh;
+  margin: 0;
+  text-align: center;
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+}

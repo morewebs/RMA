@@ -1,4 +1,4 @@
-import { useEffect, useId, useReducer, useState } from 'react'
+import { useEffect, useId, useMemo, useReducer, useState } from 'react'
 import { useConsole } from '../../state/console.jsx'
 import { errorCopy } from '../../error-copy.js'
 import { openPopup } from '../../popups.js'
@@ -6,6 +6,7 @@ import { t } from '../../i18n/index.js'
 import { useLanguage } from '../../i18n/react.jsx'
 import { addDays, previousWeekStart, summarize, weekRangeLabel } from '../../recap-summary.js'
 import { createRecapClient, recapReadout } from './client.js'
+import { ShareDialog } from './SharePanel.jsx'
 import './recap.css'
 
 const EMPTY = { counts: [], details: [] }
@@ -33,10 +34,11 @@ function Readout({ items, slots, className }) {
 
 export default function WeekReview() {
   const { api } = useConsole()
-  useLanguage()
+  const { lang } = useLanguage()
   const id = useId()
   const [request, refresh] = useReducer((n) => n + 1, 0)
   const [result, setResult] = useState(null)
+  const [sharing, setSharing] = useState(false)
   const current = result?.api === api && result.request === request ? result : null
   const weekStart = current?.weekStart ?? previousWeekStart(new Date())
 
@@ -64,8 +66,9 @@ export default function WeekReview() {
   }, [])
 
   const history = current?.history
-  const summary = history ? summarize(history, weekStart) : null
-  const { counts, details } = summary ? recapReadout(summary, history.prefs.hide_projects) : EMPTY
+  // Held across renders: the share picture is drawn again only when the week changes.
+  const summary = useMemo(() => (history ? summarize(history, weekStart) : null), [history, lang])
+  const { counts, details } = summary ? recapReadout(summary, false) : EMPTY
   const status = !api?.ready
     ? t('Connect to this computer to view weekly history.')
     : current?.error
@@ -75,6 +78,11 @@ export default function WeekReview() {
         : !summary
           ? t('No activity last week. RMA counts your Apps’ turns as they happen. Check back next Monday.')
           : ''
+
+  async function hideProjects(hide) {
+    const prefs = await createRecapClient(api).setHideProjects(hide)
+    setResult((last) => (last?.history ? { ...last, history: { ...last.history, prefs } } : last))
+  }
 
   return (
     <section className="wr-recap" aria-labelledby={id}>
@@ -97,7 +105,11 @@ export default function WeekReview() {
           </span>
         )}
         {current?.error && <button type="button" className="pn-btn" onClick={refresh}>{t('Try again')}</button>}
+        {summary && <button type="button" className="pn-btn wr-share-open" aria-haspopup="dialog" onClick={() => setSharing(true)}>{t('Share image')}</button>}
       </div>
+      {sharing && summary && (
+        <ShareDialog summary={summary} hideProjects={history.prefs.hide_projects} onHideProjects={hideProjects} onClose={() => setSharing(false)} />
+      )}
     </section>
   )
 }

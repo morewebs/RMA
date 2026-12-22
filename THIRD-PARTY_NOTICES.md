@@ -1795,7 +1795,9 @@ files).
 short date names of Coucou's `windows/src/i18n/i18n.ts`, under the MIT license.
 The address classes in `src/form-checks.js` (`urlExposure`, `isLoopbackHost`)
 adapt Coucou's `windows/src/core/providers.ts` under the same license, and the
-plan window rules in `src/usage-plan.js` its `windows/src/core/plan.ts`:
+plan window rules in `src/usage-plan.js` its `windows/src/core/plan.ts`. The
+weekly share image (`src/features/recap/share.js`) adapts the layout of
+`windows/src/recap/share.ts`:
 
 ```text
 MIT License

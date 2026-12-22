@@ -13,6 +13,9 @@ export function createRecapClient(api) {
     setEnabled(enabled) {
       return api.call('PUT', '/recap/prefs', { enabled })
     },
+    setHideProjects(hide) {
+      return api.call('PUT', '/recap/prefs', { hide_projects: hide })
+    },
     clear() {
       return api.call('DELETE', '/recap/history')
     },
