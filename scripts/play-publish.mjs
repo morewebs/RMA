@@ -163,28 +163,48 @@ async function candidates() {
   emit([stableCandidate(), nightlyCandidate()].filter(Boolean))
 }
 
-async function plan() {
-  const call = playClient({ token: process.env.PLAY_ACCESS_TOKEN })
-  const targets = []
-  let rejected = ''
+/// Each track is decided on its own, so a failure reading one never costs the
+/// other its release.
+export async function planTracks(tracks) {
+  const plan = { targets: [], rejected: '', errors: [] }
+  for (const track of tracks) {
+    try {
+      const { target, rejected } = await track()
+      if (target) plan.targets.push(target)
+      if (rejected) plan.rejected = rejected
+    } catch (error) {
+      plan.errors.push(error)
+    }
+  }
+  return plan
+}
 
+async function planProduction(call) {
   const stable = stableCandidate()
   const { releases = [] } = await call('GET', '/tracks/production/releases')
-  const production = decideProduction(releases, stable.versionCode)
-  console.log(`::notice title=Google Play production::${stable.versionName}: ${production.reason}`)
-  if (production.action === 'submit') targets.push(stable)
-  if (production.action === 'rejected') rejected = stable.versionName
+  const { action, reason } = decideProduction(releases, stable.versionCode)
+  console.log(`::notice title=Google Play production::${stable.versionName}: ${reason}`)
+  if (action === 'submit') return { target: stable }
+  return action === 'rejected' ? { rejected: stable.versionName } : {}
+}
 
+async function planInternal(call) {
   const nightly = nightlyCandidate()
-  if (nightly) {
-    const { id } = await call('POST', '/edits')
-    const internal = decideInternal(await call('GET', `/edits/${id}/tracks/internal`), nightly.versionCode)
-    await call('DELETE', `/edits/${id}`)
-    console.log(`::notice title=Google Play internal testing::${nightly.versionName}: ${internal.reason}`)
-    if (internal.action === 'submit') targets.push(nightly)
-  }
+  if (!nightly) return {}
+  const { id } = await call('POST', '/edits')
+  const track = await call('GET', `/edits/${id}/tracks/internal`)
+  // Only read. An edit left behind expires by itself.
+  await call('DELETE', `/edits/${id}`).catch(() => {})
+  const { action, reason } = decideInternal(track, nightly.versionCode)
+  console.log(`::notice title=Google Play internal testing::${nightly.versionName}: ${reason}`)
+  return action === 'submit' ? { target: nightly } : {}
+}
 
+async function plan() {
+  const call = playClient({ token: process.env.PLAY_ACCESS_TOKEN })
+  const { targets, rejected, errors } = await planTracks([() => planProduction(call), () => planInternal(call)])
   emit(targets, rejected)
+  if (errors.length) throw new AggregateError(errors, errors.map((error) => error.message).join('; '))
 }
 
 async function publish(path) {

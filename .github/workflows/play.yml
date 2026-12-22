@@ -86,7 +86,7 @@ jobs:
         run: node scripts/play-publish.mjs plan
       # One issue and one failed run per rejected version, not one every run.
       - name: report a rejection
-        if: steps.plan.outputs.rejected != ''
+        if: ${{ !cancelled() && steps.plan.outputs.rejected != '' }}
         env:
           VERSION: ${{ steps.plan.outputs.rejected }}
         run: |

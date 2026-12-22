@@ -24,19 +24,21 @@ gcloud iam service-accounts describe "$email" --project "$project" >/dev/null 2>
 gcloud iam workload-identity-pools describe "$pool" --project "$project" --location global >/dev/null 2>&1 ||
   gcloud iam workload-identity-pools create "$pool" --project "$project" --location global
 
+# Created or brought up to date, so a provider left from before cannot be wider.
+verb=create-oidc
 gcloud iam workload-identity-pools providers describe "$provider" \
-  --project "$project" --location global --workload-identity-pool "$pool" >/dev/null 2>&1 ||
-  gcloud iam workload-identity-pools providers create-oidc "$provider" \
-    --project "$project" --location global --workload-identity-pool "$pool" \
-    --issuer-uri "https://token.actions.githubusercontent.com" \
-    --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository" \
-    --attribute-condition "assertion.repository == '$repo' && assertion.environment == 'google-play'"
+  --project "$project" --location global --workload-identity-pool "$pool" >/dev/null 2>&1 && verb=update-oidc
+gcloud iam workload-identity-pools providers "$verb" "$provider" \
+  --project "$project" --location global --workload-identity-pool "$pool" \
+  --issuer-uri "https://token.actions.githubusercontent.com" \
+  --attribute-mapping "google.subject=assertion.sub,attribute.publisher=assertion.repository+':'+assertion.environment" \
+  --attribute-condition "assertion.repository == '$repo' && assertion.environment == 'google-play'"
 
 pool_name="$(gcloud iam workload-identity-pools describe "$pool" --project "$project" --location global --format 'value(name)')"
 
 gcloud iam service-accounts add-iam-policy-binding "$email" --project "$project" \
   --role roles/iam.workloadIdentityUser \
-  --member "principalSet://iam.googleapis.com/$pool_name/attribute.repository/$repo" >/dev/null
+  --member "principalSet://iam.googleapis.com/$pool_name/attribute.publisher/$repo:google-play" >/dev/null
 
 cat <<EOF
 

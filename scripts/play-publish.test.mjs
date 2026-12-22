@@ -4,6 +4,7 @@ import {
   decideInternal,
   decideProduction,
   latestNightlyTag,
+  planTracks,
   playClient,
   publishBundle,
   releaseNotes,
@@ -65,6 +66,17 @@ test('release notes are whole plain-text bullets within the Play limit', () => {
   assert.equal(releaseNotes(markdown), '- Run a team from one place with rma.\n- Short one.')
   assert.equal(releaseNotes('## Nothing to list', 'RMA 1.2.3'), 'RMA 1.2.3')
   assert.ok(releaseNotes(`- ${'y'.repeat(600)}`, 'z'.repeat(600)).length <= 500)
+})
+
+test('a track that cannot be read does not cost the other its release or its rejection', async () => {
+  const plan = await planTracks([
+    async () => ({ rejected: '1.2.3' }),
+    async () => { throw new Error('no nightly manifest') },
+    async () => ({ target: { track: 'internal' } }),
+  ])
+  assert.deepEqual(plan.targets, [{ track: 'internal' }])
+  assert.equal(plan.rejected, '1.2.3')
+  assert.deepEqual(plan.errors.map((error) => error.message), ['no nightly manifest'])
 })
 
 function fakePlay(commit = { status: 200, body: {} }) {
