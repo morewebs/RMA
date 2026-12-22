@@ -1,6 +1,7 @@
 import { harnessLabel } from './harness-names.js'
+import { N_, t } from './i18n/index.js'
 
-const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+const DAYS = [N_('Monday'), N_('Tuesday'), N_('Wednesday'), N_('Thursday'), N_('Friday'), N_('Saturday'), N_('Sunday')]
 const OUTSIDE_NAMES = new Map([
   ['amp', 'Amp'],
   ['antigravity', 'Antigravity'],
@@ -115,11 +116,14 @@ export function summarize(history, weekStart) {
     if (decision === 'allow' || decision === 'always') result.permissionsAllowed++
     else if (decision === 'deny') result.permissionsDenied++
   }
+  const topAppId = leader(apps, compareName)
+  const busiest = DAYS[leader(days, compareDay)]
   return {
     ...result,
-    topApp: appName(leader(apps, compareName)),
+    topAppId,
+    topApp: appName(topAppId),
     topProject: leader(projects, compareName),
-    busiestDay: DAYS[leader(days, compareDay)] ?? null,
+    busiestDay: busiest ? t(busiest) : null,
     longestTurnMinutes: Math.floor(longest / 60),
   }
 }
@@ -127,8 +131,8 @@ export function summarize(history, weekStart) {
 export function formatDuration(minutes) {
   const hours = Math.floor(minutes / 60)
   const rest = minutes % 60
-  if (!hours) return `${rest}m`
-  return rest ? `${hours}h ${rest}m` : `${hours}h`
+  if (!hours) return t('{n}m', { n: rest })
+  return rest ? t('{h}h {m}m', { h: hours, m: rest }) : t('{n}h', { n: hours })
 }
 
 export function formatCount(count) {

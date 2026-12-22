@@ -103,6 +103,7 @@ test('start time assigns the whole turn to a week, and Monday starts a new week'
     questions: 1,
     permissionsAllowed: 2,
     permissionsDenied: 1,
+    topAppId: 'claude',
     topApp: 'Claude Code',
     topProject: 'Local',
     busiestDay: 'Monday',

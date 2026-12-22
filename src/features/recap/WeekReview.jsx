@@ -2,6 +2,8 @@ import { useEffect, useId, useReducer, useState } from 'react'
 import { useConsole } from '../../state/console.jsx'
 import { errorCopy } from '../../error-copy.js'
 import { openPopup } from '../../popups.js'
+import { t } from '../../i18n/index.js'
+import { useLanguage } from '../../i18n/react.jsx'
 import { addDays, previousWeekStart, summarize, weekRangeLabel } from '../../recap-summary.js'
 import { createRecapClient, recapReadout } from './client.js'
 import './recap.css'
@@ -16,7 +18,7 @@ function Readout({ items, slots, className }) {
       {items.map(([label, value]) => (
         <div key={label} className="wr-entry">
           <dt>{label}</dt>
-          <dd className={label === 'Top project' ? 'pv' : undefined}>{value}</dd>
+          <dd className={label === t('Top project') ? 'pv' : undefined}>{value}</dd>
         </div>
       ))}
       {Array.from({ length: slots - items.length }, (_, n) => (
@@ -31,6 +33,7 @@ function Readout({ items, slots, className }) {
 
 export default function WeekReview() {
   const { api } = useConsole()
+  useLanguage()
   const id = useId()
   const [request, refresh] = useReducer((n) => n + 1, 0)
   const [result, setResult] = useState(null)
@@ -64,19 +67,19 @@ export default function WeekReview() {
   const summary = history ? summarize(history, weekStart) : null
   const { counts, details } = summary ? recapReadout(summary, history.prefs.hide_projects) : EMPTY
   const status = !api?.ready
-    ? 'Connect to this computer to view weekly history.'
+    ? t('Connect to this computer to view weekly history.')
     : current?.error
       ? errorCopy(current.error)
       : !history
-        ? 'Loading weekly history'
+        ? t('Loading weekly history')
         : !summary
-          ? 'No activity last week.'
+          ? t('No activity last week. RMA counts your Apps’ turns as they happen. Check back next Monday.')
           : ''
 
   return (
     <section className="wr-recap" aria-labelledby={id}>
       <header className="wr-head">
-        <h2 className="pn-section" id={id}>Week in review</h2>
+        <h2 className="pn-section" id={id}>{t('Week in review')}</h2>
         <span className="wr-range">{weekRangeLabel({ weekStart, weekEnd: addDays(weekStart, 6) })}</span>
       </header>
       <div className="wr-body" aria-busy={Boolean(api?.ready && !current)}>
@@ -87,13 +90,13 @@ export default function WeekReview() {
       <div className="wr-foot">
         {history?.prefs.enabled === false && (
           <span>
-            History is off. New turns aren’t counted.{' '}
+            {t('History is off, so new turns aren’t counted.')}{' '}
             <button type="button" className="pn-btn" onClick={() => openPopup('settings', { section: 'recap', key: 'recap-history' })}>
-              Settings
+              {t('Turn it on')}
             </button>
           </span>
         )}
-        {current?.error && <button type="button" className="pn-btn" onClick={refresh}>Try again</button>}
+        {current?.error && <button type="button" className="pn-btn" onClick={refresh}>{t('Try again')}</button>}
       </div>
     </section>
   )
