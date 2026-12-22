@@ -243,7 +243,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
           <>
             {backStep && (
               <button type="button" className="ob-back" onClick={() => setStep(backStep)}>
-                <CaretLeft size={14} weight="bold" />
+                <CaretLeft className="rtl-flip" size={14} weight="bold" />
                 Back
               </button>
             )}

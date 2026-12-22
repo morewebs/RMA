@@ -395,7 +395,7 @@ export function AppsManager({
         {screen && (
           <header className="dv-modal-head dv-apps-toolbar">
             <button type="button" className="dv-modal-close screen-back" disabled={!canClose} onClick={onClose} aria-label="Back">
-              <CaretLeft />
+              <CaretLeft className="rtl-flip" />
             </button>
             <h2 className="dv-modal-title">Apps</h2>
           </header>
@@ -632,7 +632,7 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
       )}
       {(version || probe || row.installCommand || row.updateCommand || row.caps) && (
         <details className="dv-install-more">
-          <summary><CaretRight size={12} aria-hidden="true" />{row.installCommand ? 'Show the command' : 'App details'}</summary>
+          <summary><CaretRight className="rtl-flip" size={12} aria-hidden="true" />{row.installCommand ? 'Show the command' : 'App details'}</summary>
           {version && <div className="dv-apps-version">Version: {version}</div>}
           {probe && probe !== version && <code className="dv-apps-code pv">{probe}</code>}
           {row.installCommand && <code className="dv-apps-code">{row.installCommand}</code>}

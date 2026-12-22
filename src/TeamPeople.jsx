@@ -575,7 +575,7 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
                             {pending === row.key ? 'Saving...' : roleLabel(row.role)}<CaretDown size={11} weight="bold" aria-hidden="true" />
                           </button>
                           {menu === row.key && (
-                            <PickerMenu label={`Role for ${row.email}`} items={roleItems(choices)} selectedId={row.role} hideSearch portal wide align="right"
+                            <PickerMenu label={`Role for ${row.email}`} items={roleItems(choices)} selectedId={row.role} hideSearch portal wide align="end"
                               opener={opener.current}
                               onClose={() => setMenu(null)} onChoose={(role) => setRole(row, role)} />
                           )}
@@ -593,7 +593,7 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
                           <DotsThree size={18} weight="bold" aria-hidden="true" />
                         </button>
                         {menu === 'actions:' + row.key && (
-                          <PickerMenu label={`Actions for ${row.email}`} presentation="actions" items={actions} hideSearch portal align="right"
+                          <PickerMenu label={`Actions for ${row.email}`} presentation="actions" items={actions} hideSearch portal align="end"
                             opener={opener.current}
                             renderIcon={({ icon: Icon }) => <Icon size={16} aria-hidden="true" />}
                             onClose={() => setMenu(null)} onChoose={(action) => rowAction(row, action)} />

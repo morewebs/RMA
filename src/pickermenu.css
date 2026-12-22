@@ -180,7 +180,7 @@
 }
 
 .nc-item-path {
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--text-3);
   font-size: 11.5px;
 }
@@ -232,7 +232,7 @@
 
 .nc-check {
   flex: none;
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--accent);
 }
 
@@ -279,7 +279,7 @@
   color: var(--text-2);
   font: 400 var(--type-ui) var(--font-sans);
   cursor: default;
-  text-align: left;
+  text-align: start;
 }
 
 .nc-footer button:hover {

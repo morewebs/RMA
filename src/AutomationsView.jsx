@@ -182,7 +182,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
                       <span className="am-caption">Next scheduled run</span>
                       {next ? (
                         <button type="button" className="am-upcoming-name" onClick={() => revealNext(next.rule.id)}>
-                          <span className="pv">{next.rule.name}</span><ArrowRight size={14} aria-hidden="true" />
+                          <span className="pv">{next.rule.name}</span><ArrowRight className="rtl-flip" size={14} aria-hidden="true" />
                         </button>
                       ) : <strong>No scheduled run</strong>}
                       <span className="am-upcoming-time">

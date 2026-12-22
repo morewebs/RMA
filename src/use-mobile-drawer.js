@@ -1,3 +1,4 @@
+import { dirSign } from './i18n/direction.js'
 import { useLayoutEffect, useRef } from 'react'
 import { flushSync } from 'react-dom'
 
@@ -26,7 +27,7 @@ export function useMobileDrawer(enabled, open, setOpen) {
     active.current = null
     if (!drag.claimed) return
     if (!cancelled) {
-      const dx = event.clientX - drag.x
+      const dx = (event.clientX - drag.x) * drag.sign
       const next = open ? dx > -COMMIT : dx > COMMIT
       // Commit the resting position before removing the live transform,
       // so CSS eases straight to it, not back to the previous side first.
@@ -46,13 +47,15 @@ export function useMobileDrawer(enabled, open, setOpen) {
       const sidebar = frame.querySelector('.sidebar')
       const width = sidebar?.offsetWidth
       if (!width || (!sheet.contains(event.target) && !(open && sidebar.contains(event.target)))) return
-      const origin = sheet.getBoundingClientRect().left - frame.getBoundingClientRect().left
-      active.current = { id: event.pointerId, x: event.clientX, y: event.clientY, origin, width, frame, sheet, claimed: false }
+      // Distances are measured from the edge the drawer opens at.
+      const sign = dirSign()
+      const origin = (sheet.getBoundingClientRect().left - frame.getBoundingClientRect().left) * sign
+      active.current = { id: event.pointerId, x: event.clientX, y: event.clientY, origin, width, frame, sheet, sign, claimed: false }
     },
     onPointerMove(event) {
       const drag = active.current
       if (!drag || drag.id !== event.pointerId) return
-      const dx = event.clientX - drag.x
+      const dx = (event.clientX - drag.x) * drag.sign
       const dy = event.clientY - drag.y
       if (!drag.claimed) {
         if (Math.max(Math.abs(dx), Math.abs(dy)) <= START) return
@@ -67,7 +70,7 @@ export function useMobileDrawer(enabled, open, setOpen) {
         drag.frame.classList.add('drawer-dragging')
       }
       const offset = Math.max(0, Math.min(drag.width, drag.origin + dx))
-      drag.sheet.style.setProperty('--drawer-transform', `translate3d(${offset}px, 0, 0)`)
+      drag.sheet.style.setProperty('--drawer-transform', `translate3d(${offset * drag.sign}px, 0, 0)`)
     },
     onPointerUp: event => finish(event),
     onPointerCancel: event => finish(event, true),

@@ -24,12 +24,13 @@
   justify-content: flex-start;
   gap: 12px;
   min-height: 62px;
-  padding: 10px 16px 10px 20px;
+  padding-block: 10px;
+  padding-inline: 20px 16px;
   border-bottom: 1px solid var(--line);
 }
 
 .dv-apps-head .dv-modal-title {
-  margin-right: auto;
+  margin-inline-end: auto;
   font-size: 16px;
   font-weight: 650;
 }
@@ -117,7 +118,8 @@
   gap: 8px;
   max-width: 100%;
   min-height: 36px;
-  margin: -6px 0 -4px -5px;
+  margin-block: -6px -4px;
+  margin-inline: -5px 0;
   padding: 4px 5px;
   border: 0;
   border-radius: var(--radius-control);
@@ -127,7 +129,7 @@
   font-weight: 650;
   line-height: 1.2;
   overflow-wrap: anywhere;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -259,7 +261,8 @@
 }
 
 .dv-apps-account-head h4 {
-  margin: 0 auto 0 0;
+  margin-block: 0;
+  margin-inline: 0 auto;
   font-size: 14px;
   font-weight: 650;
 }
@@ -318,7 +321,7 @@
 }
 
 .manager-plan > span + span::before {
-  margin-right: 8px;
+  margin-inline-end: 8px;
 }
 
 .dv-apps-account-name > span:first-child {
@@ -445,7 +448,8 @@
 @media (max-width: 639px) {
   .dv-apps .dv-apps-head {
     min-height: 56px;
-    padding: 5px 8px 5px 14px;
+    padding-block: 5px;
+    padding-inline: 14px 8px;
   }
 
   .dv-apps-app-head {
@@ -626,7 +630,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -730,7 +734,7 @@
   border: 0;
   background: transparent;
   color: var(--text-1);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -843,7 +847,7 @@
 }
 
 .dv-as-model-flags > .dv-as-mini {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .dv-as-key-meta {
@@ -1054,10 +1058,10 @@
   .dv-as-card-toggle {
     flex-wrap: wrap;
     gap: 4px 8px;
-    padding-left: 22px;
+    padding-inline-start: 22px;
   }
 
-  .dv-as-card-toggle > svg:first-child { margin-left: -22px; }
+  .dv-as-card-toggle > svg:first-child { margin-inline-start: -22px; }
 
   .dv-as-card-toggle .dv-as-card-title {
     flex-basis: 100%;
@@ -1092,7 +1096,7 @@
   }
 
   .dv-as-footer-actions {
-    margin-left: auto;
+    margin-inline-start: auto;
   }
 
   .dv-as-footer:has(.ok) .dv-as-footer-actions {
@@ -1171,19 +1175,19 @@
 .dv-apps-head-check {
   display: flex;
   align-items: center;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .dv-apps .dv-apps-machine + .dv-apps-head-check {
-  margin-left: 0;
+  margin-inline-start: 0;
 }
 
 .dv-apps-head:has(.dv-apps-head-check) .dv-apps-machine {
-  margin-right: auto;
+  margin-inline-end: auto;
 }
 
 .dv-apps-head:has(.dv-apps-head-check) .dv-modal-title {
-  margin-right: 0;
+  margin-inline-end: 0;
 }
 
 .dv-apps-check-note {
@@ -1252,7 +1256,8 @@
 .dv-apps--window .dv-apps-head {
   min-height: 66px;
   gap: clamp(8px, 1.5vw, 18px);
-  padding: 8px 16px 8px 24px;
+  padding-block: 8px;
+  padding-inline: 24px 16px;
   background: var(--apps-nav);
 }
 
@@ -1333,7 +1338,7 @@
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-2);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 

@@ -169,7 +169,8 @@
   justify-content: center;
   gap: 6px;
   min-height: 32px;
-  padding: 6px 12px 6px 10px;
+  padding-block: 6px;
+  padding-inline: 10px 12px;
   border: 1px solid var(--line-control);
   border-radius: var(--radius-control);
   background: var(--surface-control);
@@ -536,7 +537,7 @@
   border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -693,7 +694,7 @@
 
   .mobile-device--interactive:hover .mobile-device-chevron {
     color: var(--text-1);
-    transform: translateX(2px);
+    transform: translateX(calc(2px * var(--dir-sign, 1)));
   }
 }
 

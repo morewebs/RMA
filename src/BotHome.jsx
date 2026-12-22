@@ -394,7 +394,7 @@ export default function BotHome({
     <div className="bt-home">
       {onBack && (
         <button type="button" className="bt-back-btn" onClick={onBack}>
-          <ArrowLeft size={14} aria-hidden="true" />
+          <ArrowLeft className="rtl-flip" size={14} aria-hidden="true" />
           All bots
         </button>
       )}
@@ -985,7 +985,7 @@ export default function BotHome({
                     title="Send answer"
                     aria-label="Send answer"
                   >
-                    <PaperPlaneTilt size={13} weight="bold" />
+                    <PaperPlaneTilt className="rtl-flip" size={13} weight="bold" />
                   </button>
                 </form>
               </article>
@@ -1060,7 +1060,7 @@ export default function BotHome({
                     title="Send reply"
                     aria-label="Send reply"
                   >
-                    <PaperPlaneTilt size={13} weight="bold" />
+                    <PaperPlaneTilt className="rtl-flip" size={13} weight="bold" />
                   </button>
                 </form>
               </article>
@@ -1210,7 +1210,7 @@ export default function BotHome({
                 {openDoc === 'soul' ? (
                   <CaretDown size={12} weight="bold" aria-hidden="true" />
                 ) : (
-                  <CaretRight size={12} weight="bold" aria-hidden="true" />
+                  <CaretRight className="rtl-flip" size={12} weight="bold" aria-hidden="true" />
                 )}
                 <FileText size={14} className="bt-doc-icon" aria-hidden="true" />
                 <span className="bt-list-copy">
@@ -1238,7 +1238,7 @@ export default function BotHome({
                 {openDoc === 'memory' ? (
                   <CaretDown size={12} weight="bold" aria-hidden="true" />
                 ) : (
-                  <CaretRight size={12} weight="bold" aria-hidden="true" />
+                  <CaretRight className="rtl-flip" size={12} weight="bold" aria-hidden="true" />
                 )}
                 <Brain size={14} className="bt-doc-icon" aria-hidden="true" />
                 <span className="bt-list-copy">

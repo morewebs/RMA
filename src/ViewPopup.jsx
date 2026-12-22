@@ -36,7 +36,7 @@ export default function ViewPopup({ label, onClose, children, bare = false }) {
         {!bare && (phone ? (
           <header className="vp-phone-head">
             <button type="button" className="vp-close vp-phone-back" onClick={dismiss} aria-label="Back">
-              <CaretLeft size={20} weight="bold" aria-hidden="true" />
+              <CaretLeft className="rtl-flip" size={20} weight="bold" aria-hidden="true" />
             </button>
             <span className="vp-phone-title">{label}</span>
           </header>

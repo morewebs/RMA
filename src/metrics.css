@@ -54,7 +54,7 @@
   position: absolute;
   top: -3px;
   bottom: -3px;
-  right: -1px;
+  inset-inline-end: -1px;
   width: 1px;
   background: rgba(255, 255, 255, 0.22);
 }

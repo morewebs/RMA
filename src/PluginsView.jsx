@@ -461,7 +461,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                     {p.project && <span className="pg-sub">{scope}</span>}
                     {notSandboxed(p) && <span className="pg-chip pg-warn">Runs as you, not sandboxed</span>}
                   </span>
-                  <CaretRight size={14} aria-hidden="true" />
+                  <CaretRight className="rtl-flip" size={14} aria-hidden="true" />
                 </button>
                 <div className="pn-actions">
                   {entry?.update && (

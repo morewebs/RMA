@@ -29,16 +29,21 @@ export function stepCursor(list, at, key) {
 }
 
 /**
- * Where a submenu opens: beside its row, to the right where there is room,
- * else to the left. On a phone there is room on neither side, so it opens
+ * Where a submenu opens: beside its row, toward the end of the line where
+ * there is room, else toward its start. On a phone there is room on neither side, so it opens
  * over the menu, just under its row. Always inside the window.
  */
-export function submenuPlace({ menu, row, list, vw, vh, offsetTop = 0 }) {
-  let left = menu.right + 4
+export function submenuPlace({ menu, row, list, vw, vh, offsetTop = 0, dir = 'ltr' }) {
+  const rtl = dir === 'rtl'
+  const rightOf = menu.right + 4
+  const leftOf = menu.left - 4 - list.width
+  const fits = (at) => at >= 8 && at + list.width <= vw - 8
+  let left = rtl ? leftOf : rightOf
   let top = row.top - 7
-  if (left + list.width > vw - 8) left = menu.left - 4 - list.width
-  if (left < 8) {
-    left = Math.max(8, Math.min(row.left + 16, vw - list.width - 8))
+  if (!fits(left)) left = rtl ? rightOf : leftOf
+  if (!fits(left)) {
+    const inset = rtl ? row.right - 16 - list.width : row.left + 16
+    left = Math.max(8, Math.min(inset, vw - list.width - 8))
     top = row.bottom + 2
   }
   top = Math.max(offsetTop + 8, Math.min(top, offsetTop + vh - list.height - 8))

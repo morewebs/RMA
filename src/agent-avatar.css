@@ -23,7 +23,7 @@
 
 .agent-avatar-app {
   position: absolute;
-  right: -3px;
+  inset-inline-end: -3px;
   bottom: -2px;
   display: grid;
   place-items: center;

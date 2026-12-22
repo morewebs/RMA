@@ -125,7 +125,7 @@
 .web-boot-links--left {
   justify-content: flex-start;
   margin-top: 14px;
-  margin-left: -8px;
+  margin-inline-start: -8px;
 }
 
 .web-boot-link {
@@ -164,7 +164,7 @@
   border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
   border-radius: var(--radius-panel, 12px);
   background: var(--surface-field, #242424);
-  text-align: left;
+  text-align: start;
 }
 
 .web-boot-panel-brand {

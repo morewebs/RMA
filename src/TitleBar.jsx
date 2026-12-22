@@ -143,10 +143,10 @@ export default function TitleBar({
           </button>
         )}
         <button className="tb-toggle" onClick={onBack} disabled={!canBack} title="Back">
-          <ArrowLeft size={16} weight="bold" />
+          <ArrowLeft className="rtl-flip" size={16} weight="bold" />
         </button>
         <button className="tb-toggle" onClick={onForward} disabled={!canForward} title="Forward">
-          <ArrowRight size={16} weight="bold" />
+          <ArrowRight className="rtl-flip" size={16} weight="bold" />
         </button>
       </div>
       <div className="tb-title" data-tauri-drag-region>

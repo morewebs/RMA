@@ -194,7 +194,7 @@ export function AccountEditor({ editor, appName, plan, onSave, onClose }) {
     }}>
       <form className="dv-modal dv-apps-editor" data-confirm={disconnecting || undefined} role="dialog" aria-modal="true" aria-label={title} ref={panelRef} tabIndex={-1} onSubmit={submit}>
         <div className="dv-modal-head">
-          {screen && <button type="button" className="dv-modal-close screen-back" aria-label="Back" onClick={close} disabled={busy}><CaretLeft /></button>}
+          {screen && <button type="button" className="dv-modal-close screen-back" aria-label="Back" onClick={close} disabled={busy}><CaretLeft className="rtl-flip" /></button>}
           <h2 className="dv-modal-title">{title}</h2>
           {!screen && <button type="button" className="dv-modal-close" aria-label="Close" onClick={close} disabled={busy}><X size={14} /></button>}
         </div>

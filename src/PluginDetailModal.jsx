@@ -118,7 +118,7 @@ export function PluginDetailModal({ entry, onClose, onInstall }) {
             {canReview ? (
               <button type="button" className="dv-act primary pg-detail-primary" onClick={review}>
                 {state === 'update' ? 'Review update' : 'Review install'}
-                <ArrowRight size={14} aria-hidden="true" />
+                <ArrowRight className="rtl-flip" size={14} aria-hidden="true" />
               </button>
             ) : (
               <span className="pg-detail-status" data-installed={state === 'installed' || undefined}>

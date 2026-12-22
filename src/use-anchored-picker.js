@@ -15,6 +15,6 @@ export function useAnchoredPicker(scope) {
   return {
     anyOpen: request !== null,
     isOpen, trigger, close,
-    menu: { opener: request?.element, align: 'right', onClose: close },
+    menu: { opener: request?.element, align: 'end', onClose: close },
   }
 }

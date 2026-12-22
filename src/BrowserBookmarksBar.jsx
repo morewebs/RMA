@@ -72,7 +72,7 @@ export default function BrowserBookmarksBar({ marks, onOpen, onMenu, onFolderMen
           title="More bookmarks"
           onClick={(e) => onFolderMenu(bar.slice(fit), e)}
         >
-          <CaretDoubleRight size={14} />
+          <CaretDoubleRight className="rtl-flip" size={14} />
         </button>
       )}
       {other.length > 0 && (

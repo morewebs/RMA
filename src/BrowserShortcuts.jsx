@@ -196,7 +196,7 @@ export default function BrowserShortcuts({ onOpen, onError }) {
       {menu && (
         <ContextMenu
           anchor={menu.anchor}
-          anchorAlign="left"
+          anchorAlign="start"
           onClose={() => setMenu(null)}
           items={[
             { label: 'Edit shortcut', icon: <PencilSimple size={14} />, onSelect: () => setDialog({ tile: menu.tile }) },

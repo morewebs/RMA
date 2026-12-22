@@ -73,7 +73,7 @@
 .startup-short { width: 36%; }
 .startup-medium { width: 55%; }
 .startup-long { width: 68%; }
-.startup-kicker { width: 37px; height: 8px; opacity: .65; margin: 6px 0 8px 8px; }
+.startup-kicker { width: 37px; height: 8px; opacity: .65; margin-block: 6px 8px; margin-inline: 8px 0; }
 .startup-dot { width: 8px; height: 8px; border-radius: 50%; opacity: .8; }
 .startup-avatar { width: 24px; height: 24px; border-radius: 50%; }
 .startup-tool { height: 30px; flex: 1; }
@@ -99,7 +99,7 @@
   padding: 0 40px;
   overflow: auto;
 }
-.startup-pane-tools { position: absolute; inset: 18px 24px auto auto; display: flex; gap: 12px; }
+.startup-pane-tools { position: absolute; inset-block: 18px auto; inset-inline: auto 24px; display: flex; gap: 12px; }
 .startup-heading {
   grid-row: 1;
   align-self: end;
@@ -168,7 +168,8 @@
 .startup-native :is(.startup-bar, .startup-notice) { display: none; }
 .startup-native-status {
   position: absolute;
-  inset: auto 20px 12px calc(var(--rail-width, 264px) + 20px);
+  inset-block: auto 12px;
+  inset-inline: calc(var(--rail-width, 264px) + 20px) 20px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

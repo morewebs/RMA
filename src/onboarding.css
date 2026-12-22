@@ -112,7 +112,7 @@
   font-size: 13px;
   font-weight: 500;
   cursor: default;
-  text-align: left;
+  text-align: start;
 }
 
 .ob-harness:hover {
@@ -133,7 +133,7 @@
 }
 
 .ob-harness-state {
-  margin-left: auto;
+  margin-inline-start: auto;
   font-size: 11.5px;
   color: var(--text-3);
 }
@@ -169,7 +169,8 @@
   align-items: center;
   gap: 4px;
   height: 32px;
-  margin: -20px 0 -6px -8px;
+  margin-block: -20px -6px;
+  margin-inline: -8px 0;
   padding: 0 8px;
   border: 0;
   border-radius: 8px;

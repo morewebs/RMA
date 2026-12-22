@@ -184,7 +184,7 @@ export default function AppProvidersEditor({ appId, settings, modelsConfig, onCh
                       aria-expanded={isOpen}
                       onClick={() => toggleExpand(id)}
                     >
-                      {isOpen ? <CaretDown size={14} /> : <CaretRight size={14} />}
+                      {isOpen ? <CaretDown size={14} /> : <CaretRight className="rtl-flip" size={14} />}
                       <span className="dv-as-card-title">{entry.name || id}</span>
                       {entry.name && entry.name !== id && <code className="dv-as-badge pv">{id}</code>}
                       {active && <span className="dv-as-pill active">Active</span>}
@@ -237,7 +237,7 @@ export default function AppProvidersEditor({ appId, settings, modelsConfig, onCh
                       aria-expanded={isOpen}
                       onClick={() => toggleExpand(id)}
                     >
-                      {isOpen ? <CaretDown size={14} /> : <CaretRight size={14} />}
+                      {isOpen ? <CaretDown size={14} /> : <CaretRight className="rtl-flip" size={14} />}
                       <span className="dv-as-card-title pv">{id}</span>
                       <span className="dv-as-meta">{models.length} {models.length === 1 ? 'model' : 'models'}</span>
                       <span className={`dv-as-pill ${keyInfo.kind}`}>{keyInfo.label}</span>
@@ -279,7 +279,7 @@ export default function AppProvidersEditor({ appId, settings, modelsConfig, onCh
                     aria-expanded={isOpen}
                     onClick={() => toggleExpand(id)}
                   >
-                    {isOpen ? <CaretDown size={14} /> : <CaretRight size={14} />}
+                    {isOpen ? <CaretDown size={14} /> : <CaretRight className="rtl-flip" size={14} />}
                     <span className="dv-as-card-title">{entry.name || id}</span>
                     {entry.name && entry.name !== id && <code className="dv-as-badge pv">{id}</code>}
                     <span className="dv-as-meta">{ocModels.length} {ocModels.length === 1 ? 'model' : 'models'}</span>

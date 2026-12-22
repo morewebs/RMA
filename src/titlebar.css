@@ -168,7 +168,7 @@
 .titlebar.is-mobile .tb-toggle:first-child {
   place-items: center;
   width: 44px;
-  padding-right: 0;
+  padding-inline-end: 0;
 }
 
 .titlebar.is-mobile .tb-toggle:hover {
@@ -177,7 +177,7 @@
 
 .titlebar.is-mobile .tb-title {
   flex: 1;
-  padding-left: 6px;
+  padding-inline-start: 6px;
   font-size: 17px;
   font-weight: 600;
   line-height: 1;
@@ -193,7 +193,7 @@
 
 /* macOS: the system's traffic lights sit over the bar's left end */
 .titlebar.is-mac .tb-left {
-  padding-left: 76px;
+  padding-left: 76px; /* physical: macOS window buttons stay on the left */
 }
 
 /* The browser preview can be narrower than the native window's minimum. */
@@ -214,7 +214,7 @@
 .tb-ultra-pill {
   display: inline-flex;
   align-items: center;
-  margin-left: 6px;
+  margin-inline-start: 6px;
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 10px;

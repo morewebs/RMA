@@ -146,7 +146,7 @@ export function EffortSlider({
         {modelLabel && (onPickModel ? (
           <button type="button" className="effort-panel-model" onClick={onPickModel} title="Switch model">
             <span>{modelLabel}</span>
-            <CaretRight size={12} aria-hidden="true" />
+            <CaretRight className="rtl-flip" size={12} aria-hidden="true" />
           </button>
         ) : (
           <span className="effort-panel-caption">{modelLabel}</span>

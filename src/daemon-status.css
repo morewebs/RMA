@@ -138,7 +138,7 @@ html[data-reduce-motion] .ds-cta:active {
   background: transparent;
   color: var(--text-3);
   font-size: 12.5px;
-  text-align: left;
+  text-align: start;
   cursor: default;
 }
 

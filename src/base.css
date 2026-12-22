@@ -9,6 +9,7 @@
 */
 @import './surface-motion.css';
 @import './phone-screen.css';
+@import './rtl.css';
 
 :root {
   color-scheme: dark;
@@ -109,6 +110,8 @@
   --type-section: 15px/20px;
   --type-title: 22px/28px;
   --leading-ui: normal;
+  /* -1 in a right-to-left page: for offsets that CSS has no logical form of. */
+  --dir-sign: 1;
   /* Letter spacing is always one of these, so a language can switch it off. */
   --tracking-tightest: -0.035em;
   --tracking-title: -0.034em;

@@ -513,7 +513,7 @@
   background: var(--surface-field);
   color: var(--text-2);
   font: 450 12px/1.35 var(--font-sans);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -725,7 +725,7 @@
   border: 0;
   background: transparent;
   color: var(--fg, var(--text-1));
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -895,7 +895,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 4px 3px 8px;
+  padding-block: 3px;
+  padding-inline: 8px 4px;
   border: 1px solid var(--border, var(--line));
   border-radius: var(--radius-compact);
   background: var(--surface-field);
@@ -938,7 +939,7 @@
   max-width: 100%;
   min-height: 0;
   background: var(--bg-side);
-  border-left: 1px solid var(--border, var(--line));
+  border-inline-start: 1px solid var(--border, var(--line));
 }
 
 .bs-resize-handle {
@@ -946,13 +947,13 @@
   flex: none;
   cursor: col-resize;
   background: transparent;
-  border-right: 1px solid transparent;
+  border-inline-end: 1px solid transparent;
 }
 
 .bs-resize-handle:hover,
 .bs-art-drawer-wrap.is-dragging .bs-resize-handle {
   background: var(--surface-selected);
-  border-right-color: var(--accent);
+  border-inline-end-color: var(--accent);
 }
 
 .bs-art-drawer {
@@ -1082,7 +1083,7 @@
 
 .bs-slide-bullets {
   margin: 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -1185,8 +1186,8 @@
 .bs-table td {
   padding: 6px 9px;
   border-bottom: 1px solid var(--border, var(--line));
-  border-right: 1px solid var(--border, var(--line));
-  text-align: left;
+  border-inline-end: 1px solid var(--border, var(--line));
+  text-align: start;
   color: var(--fg, var(--text-1));
   white-space: nowrap;
 }
@@ -1203,13 +1204,13 @@
 
 .bs-table th:last-child,
 .bs-table td:last-child {
-  border-right: 0;
+  border-inline-end: 0;
 }
 
 .bs-sheet-rownum,
 .bs-sheet-corner {
   width: 34px;
-  text-align: right;
+  text-align: end;
   color: var(--muted, var(--text-3));
   background: var(--surface-field);
 }
@@ -1221,7 +1222,7 @@
 
 .bs-formula-tag {
   display: inline-block;
-  margin-right: 5px;
+  margin-inline-end: 5px;
   padding: 0 4px;
   border-radius: 3px;
   background: var(--surface-selected);
@@ -1272,7 +1273,7 @@
 
 .bs-cap-log ul {
   margin: 4px 0 0;
-  padding-left: 16px;
+  padding-inline-start: 16px;
   font-size: 11px;
   color: var(--text-2);
 }
@@ -1322,7 +1323,7 @@
   flex-direction: column;
   gap: 5px;
   padding: 10px 12px;
-  border-left: 2px solid var(--accent);
+  border-inline-start: 2px solid var(--accent);
   border-radius: var(--radius-control);
   background: var(--bg-side);
 }
@@ -1413,7 +1414,7 @@ html[data-reduce-motion] .bs-art-drawer {
   .bs-art-drawer-wrap {
     width: 100%;
     min-width: 0;
-    border-left: 0;
+    border-inline-start: 0;
     border-top: 1px solid var(--border, var(--line));
   }
 

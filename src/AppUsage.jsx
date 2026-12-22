@@ -27,7 +27,7 @@ function UsageAccount({ account, now }) {
         <span aria-hidden="true" style={{ display: 'flex' }}><HarnessMark harness={account.app} size={16} /></span>
         <strong>{harnessName(account.app)}{account.label && ` · ${account.label}`}</strong>
         <span className="usage-plan">{account.plan}</span>
-        <CaretRight size={13} aria-hidden="true" />
+        <CaretRight className="rtl-flip" size={13} aria-hidden="true" />
       </button>
       <MotionFold id={details} open={expanded}>
         <UsageDetails account={account} now={now} />
@@ -79,7 +79,7 @@ function UsageButton({ apiFor, target, chat, onMetrics }) {
       }}
       onToggle={event => setOpen(event.newState === 'open')}>
       <header>
-        {phone && <button type="button" aria-label="Back" onClick={close}><CaretLeft size={20} /></button>}
+        {phone && <button type="button" aria-label="Back" onClick={close}><CaretLeft className="rtl-flip" size={20} /></button>}
         App usage
         <button type="button" aria-label="Refresh usage" title="Refresh usage" disabled={busy}
           onClick={refresh}><ArrowClockwise size={16} /></button>
@@ -94,7 +94,7 @@ function UsageButton({ apiFor, target, chat, onMetrics }) {
           close()
           onMetrics()
         }}>
-          <ChartLineUp size={16} /> View metrics <CaretRight size={14} />
+          <ChartLineUp size={16} /> View metrics <CaretRight className="rtl-flip" size={14} />
         </button>
       </footer>
     </div>

@@ -12,7 +12,7 @@
 .sb-foot-tools:has(.usage-trigger) { min-width: 0; flex-wrap: nowrap; justify-content: end; }
 .usage-panel {
   position: fixed;
-  inset: auto auto var(--usage-bottom) var(--usage-left);
+  inset: auto auto var(--usage-bottom) var(--usage-left); /* physical: placed by script from the trigger */
   margin: 0;
   width: min(308px, calc(100vw - 16px));
   max-height: calc(100dvh - 90px);
@@ -47,7 +47,7 @@
   place-items: center;
   width: 32px;
   height: 32px;
-  margin-right: -7px;
+  margin-inline-end: -7px;
   background: none;
   border: none;
   border-radius: var(--radius-control);
@@ -69,7 +69,7 @@
   font: inherit;
   cursor: pointer;
 }
-.usage-metrics svg:last-child { margin-left: auto; color: var(--text-2); }
+.usage-metrics svg:last-child { margin-inline-start: auto; color: var(--text-2); }
 .usage-panel :is(.usage-identity, .usage-metrics) {
   width: calc(100% + 16px);
   margin-inline: -8px;
@@ -104,7 +104,7 @@
 }
 .usage-panel[data-fullscreen] header button { width: var(--control-touch); height: var(--control-touch); }
 .usage-panel[data-fullscreen] header button:first-child { margin-inline: -12px 0; }
-.usage-panel[data-fullscreen] header button:last-child { margin-left: auto; }
+.usage-panel[data-fullscreen] header button:last-child { margin-inline-start: auto; }
 .usage-panel[data-fullscreen] :is(.usage-identity, .usage-metrics) { min-height: var(--control-touch); }
 .usage-list:not(:has(section)) { padding: 12px 0; }
 .usage-list section { padding: 4px 0; }
@@ -117,7 +117,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
@@ -128,7 +128,7 @@
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .usage-identity > svg:last-child { transition: rotate var(--motion-menu) ease; }
 }
-.usage-identity strong { margin-right: auto; font-weight: 600; }
+.usage-identity strong { margin-inline-end: auto; font-weight: 600; }
 .usage-plan { text-transform: capitalize; }
 .usage-plan, .usage-list small, .manager-usage small { font-size: 12px; color: var(--text-2); }
 .usage-list .usage-details > div + div { margin-top: 8px; }

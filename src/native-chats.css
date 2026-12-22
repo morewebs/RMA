@@ -67,4 +67,4 @@
 .native-message small { display: block; margin-top: 5px; color: var(--text-3); }
 .native-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--text-3); font-size: 13px; line-height: 1.5; padding: 6px 0; }
 .native-older { margin-bottom: 6px; }
-.native-chats .native-jump { position: absolute; bottom: 12px; right: 18px; background: var(--bg-side); border-color: var(--line-control); color: var(--text-1); }
+.native-chats .native-jump { position: absolute; bottom: 12px; inset-inline-end: 18px; background: var(--bg-side); border-color: var(--line-control); color: var(--text-1); }

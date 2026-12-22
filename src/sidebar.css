@@ -75,7 +75,7 @@
      keeps shedding speed for the whole 340ms, so the eye reads one long
      deceleration instead of a fast middle or a heavy ramp-up. */
   transition:
-    margin-left 0.34s cubic-bezier(0.25, 0.46, 0.45, 0.94),
+    margin-inline-start 0.34s cubic-bezier(0.25, 0.46, 0.45, 0.94),
     width 0.34s cubic-bezier(0.25, 0.46, 0.45, 0.94),
     margin-right 0.34s cubic-bezier(0.25, 0.46, 0.45, 0.94),
     visibility 0s;
@@ -92,11 +92,11 @@
 .sidebar.collapsed,
 .sidebar.collapsed:has(.search:focus-within) {
   width: var(--rail-width);
-  margin-left: calc(-1 * var(--rail-width));
-  margin-right: 0;
+  margin-inline-start: calc(-1 * var(--rail-width));
+  margin-inline-end: 0;
   visibility: hidden;
   transition:
-    margin-left 0.34s cubic-bezier(0.25, 0.46, 0.45, 0.94),
+    margin-inline-start 0.34s cubic-bezier(0.25, 0.46, 0.45, 0.94),
     width 0.34s cubic-bezier(0.25, 0.46, 0.45, 0.94),
     margin-right 0.34s cubic-bezier(0.25, 0.46, 0.45, 0.94),
     visibility 0s 0.34s;
@@ -105,7 +105,7 @@
 /* Focused search borrows space from the main pane without changing its layout. */
 .sidebar:has(.search:focus-within) {
   width: calc(var(--rail-width) + 56px);
-  margin-right: -56px;
+  margin-inline-end: -56px;
 }
 
 .sb-actions {
@@ -376,7 +376,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
   font-size: 13px;
   font-weight: 600;
   cursor: default;
-  text-align: left;
+  text-align: start;
 }
 
 .project-head:hover {
@@ -444,8 +444,8 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding-left: 8px;
-  padding-right: 2px;
+  padding-inline-start: 8px;
+  padding-inline-end: 2px;
 }
 
 .sb-projects-head {
@@ -454,11 +454,11 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
 
 .sb-section-add,
 .sb-project-organize {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .sb-project-organize + .sb-section-add {
-  margin-left: 0;
+  margin-inline-start: 0;
 }
 
 @media (any-hover: hover) {
@@ -503,7 +503,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
 .sb-chats-title {
   margin-top: var(--sb-chats-section-gap, 4px);
   margin-bottom: var(--sb-chat-gap, 0px);
-  padding-left: 0;
+  padding-inline-start: 0;
 }
 
 .sb-chats-toggle {
@@ -561,7 +561,8 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
 
 .sb-needs {
   margin: 5px 0 12px;
-  padding: 0 0 1px 7px;
+  padding-block: 0 1px;
+  padding-inline: 7px 0;
   border-inline-start: 1px solid color-mix(in srgb, var(--attention) 46%, transparent);
 }
 
@@ -618,7 +619,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
   :has(> :is(.project-head, .sb-project-new, .sb-project-more):is(:hover, :focus-visible))
 ) {
   .project-head {
-    padding-right: calc(2 * var(--sb-action-size) + 6px);
+    padding-inline-end: calc(2 * var(--sb-action-size) + 6px);
   }
 
   .project-count {
@@ -635,7 +636,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
 .sb-project-more {
   position: absolute;
   top: calc((var(--sb-project-height) - var(--sb-action-size)) / 2);
-  right: 2px;
+  inset-inline-end: 2px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.12s ease;
@@ -643,7 +644,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
 
 /* Keep the menu immediately to the left of the new-chat shortcut. */
 .sb-project-more {
-  right: calc(var(--sb-action-size) + 4px);
+  inset-inline-end: calc(var(--sb-action-size) + 4px);
 }
 
 @media (hover: none) {
@@ -662,7 +663,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
   }
 
   .project .project-head {
-    padding-right: calc(2 * var(--sb-action-size) + 6px);
+    padding-inline-end: calc(2 * var(--sb-action-size) + 6px);
   }
 }
 
@@ -707,7 +708,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
    show a number under the cursor. Red is the console's own destructive colour
    (a failed tool card's), with no fill and no shadow. */
 .project.armed > .project-head {
-  padding-right: 96px;
+  padding-inline-end: 96px;
 }
 
 .project.armed .project-count {
@@ -717,7 +718,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
 .sb-unregister {
   position: absolute;
   top: calc((var(--sb-project-height) - 22px) / 2);
-  right: 6px;
+  inset-inline-end: 6px;
   height: 22px;
   padding: 0 6px;
   border: 0;
@@ -739,7 +740,8 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
    says why, indented under the name so it reads as the project's own state
    rather than as another section. */
 .sb-project-empty {
-  padding: 2px 10px 4px 26px;
+  padding-block: 2px 4px;
+  padding-inline: 26px 10px;
   font-size: 12px;
 }
 
@@ -754,7 +756,7 @@ html:not([data-density='compact']) .app-frame:not(.is-mobile) .sidebar {
   border-radius: var(--sb-row-radius);
   background: transparent;
   color: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -790,7 +792,7 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
 /* the sidebar row's dot sits at the right edge - every status scans in
    one vertical column (the New-chat in-progress row keeps its dot first) */
 .chat-row .dot {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .dot--running {
@@ -888,7 +890,7 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
   color: var(--text-3);
   font: inherit;
   font-size: 12px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -1042,7 +1044,7 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
 .sb-phone-dot {
   position: absolute;
   top: 0;
-  left: calc(100% + 1px);
+  inset-inline-start: calc(100% + 1px);
   width: 6px;
   height: 6px;
   border: 1px solid currentColor;
@@ -1060,7 +1062,7 @@ html[data-density='compact'] :not(.is-mobile) > .sidebar .chat-row {
   flex: none;
   width: 6px;
   height: 6px;
-  margin-left: -2px;
+  margin-inline-start: -2px;
   border-radius: 50%;
   background: var(--accent);
 }
@@ -1141,7 +1143,7 @@ of the list rather than as a banner that arrived from somewhere else. */
 }
 
 .chat-undo-act {
-  margin-left: auto;
+  margin-inline-start: auto;
   padding: 2px 6px;
   border: 0;
   border-radius: 5px;
@@ -1199,8 +1201,8 @@ of the list rather than as a banner that arrived from somewhere else. */
 }
 
 .app-frame.is-mobile.drawer-open .app-sheet {
-  transform: var(--drawer-transform, translate3d(var(--mobile-drawer-width), 0, 0));
-  box-shadow: -16px 0 36px rgba(0, 0, 0, 0.52);
+  transform: var(--drawer-transform, translate3d(calc(var(--mobile-drawer-width) * var(--dir-sign, 1)), 0, 0));
+  box-shadow: calc(-16px * var(--dir-sign, 1)) 0 36px rgba(0, 0, 0, 0.52);
 }
 
 /* The sheet slides across a sidebar that stays put: while it moves, it is
@@ -1218,11 +1220,11 @@ of the list rather than as a banner that arrived from somewhere else. */
   position: fixed;
   top: 0;
   bottom: 0;
-  left: 0;
+  inset-inline-start: 0;
   z-index: 1;
   width: var(--mobile-drawer-width);
   margin: 0;
-  border-right: 0;
+  border-inline-end: 0;
   box-shadow: none;
   transform: none;
   touch-action: pan-y;
@@ -1275,7 +1277,7 @@ of the list rather than as a banner that arrived from somewhere else. */
   position: fixed;
   top: 36px;
   bottom: 0;
-  left: 0;
+  inset-inline-start: 0;
   z-index: 30;
   width: 264px;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
@@ -1286,9 +1288,9 @@ of the list rather than as a banner that arrived from somewhere else. */
 
 .app-frame.is-narrow .sidebar.collapsed,
 .app-frame.is-narrow .sidebar.collapsed:has(.search:focus-within) {
-  transform: translateX(-100%);
-  margin-left: 0;
-  margin-right: 0;
+  transform: translateX(calc(-100% * var(--dir-sign, 1)));
+  margin-inline-start: 0;
+  margin-inline-end: 0;
   width: 264px;
   pointer-events: none;
   transition:
@@ -1377,7 +1379,7 @@ html[data-reduce-motion] .app-frame .sidebar {
   top: 0;
   bottom: 0;
   margin-block: auto;
-  right: 2px;
+  inset-inline-end: 2px;
   opacity: 0;
   pointer-events: none;
 
@@ -1385,7 +1387,7 @@ html[data-reduce-motion] .app-frame .sidebar {
 
 .chat-item:is(:hover, :focus-within, [data-menu-open='true']) {
   > .chat-row {
-    padding-right: calc(var(--sb-action-size) + 6px);
+    padding-inline-end: calc(var(--sb-action-size) + 6px);
   }
 
   > .chat-more {
@@ -1441,7 +1443,7 @@ html[data-reduce-motion] .app-frame .sidebar {
 /* Touch has no hover. Leave room for the actions instead of covering the title. */
 .app-frame.is-mobile .chat-item > .chat-row {
   min-height: 52px;
-  padding-right: 50px;
+  padding-inline-end: 50px;
 }
 
 .app-frame.is-mobile .chat-item > .chat-more {
@@ -1567,25 +1569,25 @@ html[data-reduce-motion] .app-frame .sidebar {
 }
 
 .pn-btn[aria-haspopup='listbox'][data-unset] {
-  padding-right: 24px;
+  padding-inline-end: 24px;
 }
 
 .af-pick[aria-haspopup='listbox'][data-unset] {
-  padding-right: 26px;
+  padding-inline-end: 26px;
 }
 
 .nc-meta[aria-haspopup='listbox'][data-unset]:not(.nc-meta--picker, :has(> .nc-picker-caret)) {
-  padding-right: 18px;
+  padding-inline-end: 18px;
 }
 
 [aria-haspopup='listbox']::after {
   content: '';
   position: absolute;
   top: 50%;
-  right: 10px;
+  inset-inline-end: 10px;
   width: 5px;
   height: 5px;
-  border-right: 1.3px solid currentColor;
+  border-inline-end: 1.3px solid currentColor;
   border-bottom: 1.3px solid currentColor;
   transform: translateY(-65%) rotate(45deg);
   opacity: 0;
@@ -1597,7 +1599,7 @@ html[data-reduce-motion] .app-frame .sidebar {
 }
 
 .nc-meta[aria-haspopup='listbox']::after {
-  right: 7px;
+  inset-inline-end: 7px;
 }
 
 .nc-meta--picker[aria-haspopup='listbox']::after {
@@ -1707,7 +1709,8 @@ html[data-density='compact'] .app-frame.is-mobile .chat-row {
    chats, its folder). The tooltip keeps the same sentence for a hover, but a
    person pressing a second time is not hovering, so it is written here too. */
 .sb-unregister-note {
-  padding: 2px 10px 6px 26px;
+  padding-block: 2px 6px;
+  padding-inline: 26px 10px;
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--text-3);

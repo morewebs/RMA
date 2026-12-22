@@ -1,3 +1,4 @@
+import { direction } from './i18n/index.js'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, MagnifyingGlass, X, ArrowLeft } from '@phosphor-icons/react'
@@ -83,7 +84,7 @@ export default function PickerMenu({
   hideSearch,
   leaving,
   place = 'below',
-  align = 'left',
+  align = 'start',
   presentation = 'picker',
   onBack = null,
 }) {
@@ -110,7 +111,7 @@ export default function PickerMenu({
     const opensHere = rect && (!isRealPoint(anchor) || button.getAttribute('aria-expanded') === 'true' ||
       (anchor.left >= rect.left && anchor.left <= rect.right && anchor.top >= rect.top && anchor.top <= rect.bottom))
     openerRef.current = opener ?? (opensHere ? button : null)
-    return resolvePickerSpot(anchor, triggerRef.current?.getBoundingClientRect?.() ?? null)
+    return resolvePickerSpot(anchor, triggerRef.current?.getBoundingClientRect?.() ?? null, direction())
   })
 
   const filtered = filterPickerItems(items, query)
@@ -173,8 +174,8 @@ export default function PickerMenu({
       el.style.maxWidth = `${Math.max(0, viewport.width - 16)}px`
       const size = el.getBoundingClientRect()
       const rect = openerRef.current?.getBoundingClientRect()
-      const anchored = fitTriggerPicker(rect, size, viewport, { prefer: place, align })
-      const position = anchored ?? fitPicker(spot, size, viewport, place)
+      const anchored = fitTriggerPicker(rect, size, viewport, { prefer: place, align, dir: direction() })
+      const position = anchored ?? fitPicker(spot, size, viewport, place, direction())
       if (anchored) {
         el.style.maxHeight = `${Math.min(heightLimit, anchored.maxHeight)}px`
         markScrolling(el)
@@ -306,7 +307,7 @@ export default function PickerMenu({
       onKeyDown={onKeyDown}
     >
       {actions && (phone || onBack) && <div className="ca-add-heading">
-        {onBack ? <button type="button" onClick={onBack} aria-label="Back to Add to chat"><ArrowLeft size={20} /></button> : <span className="ca-add-heading-space" />}
+        {onBack ? <button type="button" onClick={onBack} aria-label="Back to Add to chat"><ArrowLeft className="rtl-flip" size={20} /></button> : <span className="ca-add-heading-space" />}
         <span>{label}</span>
         <button type="button" onClick={onClose} aria-label="Close Add to chat"><X size={20} /></button>
       </div>}

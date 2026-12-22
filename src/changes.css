@@ -51,7 +51,7 @@
   background: transparent;
   color: var(--text-1);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: default;
 }
 
@@ -168,15 +168,15 @@
   grid-template-columns: 44px minmax(0, 1fr);
   align-items: start;
   min-width: 0;
-  border-left: 2px solid transparent;
+  border-inline-start: 2px solid transparent;
 }
 
 .chg-side--annotated {
-  border-left-color: var(--accent);
+  border-inline-start-color: var(--accent);
 }
 
 .chg-side--selected {
-  border-left-color: var(--accent);
+  border-inline-start-color: var(--accent);
   background: var(--bg-active);
 }
 
@@ -185,8 +185,9 @@
   align-items: center;
   justify-content: flex-end;
   gap: 2px;
-  padding: 1px 4px 1px 2px;
-  border-right: 1px solid var(--line);
+  padding-block: 1px;
+  padding-inline: 2px 4px;
+  border-inline-end: 1px solid var(--line);
   color: var(--text-3);
   font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
   font-size: 10.5px;
@@ -197,7 +198,7 @@
 
 .chg-lno {
   min-width: 18px;
-  text-align: right;
+  text-align: end;
 }
 
 .chg-gutter-add {

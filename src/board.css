@@ -406,7 +406,7 @@
   border-radius: 9px 9px 0 0;
   background: transparent;
   color: var(--text-1);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 

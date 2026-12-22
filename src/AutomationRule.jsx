@@ -49,7 +49,7 @@ export default function AutomationRule({
       <div className="am-rule-main">
         <button type="button" className="am-rule-disclosure" ref={disclosureRef} aria-controls={detailId}
           aria-expanded={expanded} onClick={() => { setShowHook(false); onToggle() }}>
-          <CaretRight size={13} className="am-rule-caret" aria-hidden="true" />
+          <CaretRight size={13} className="rtl-flip am-rule-caret" aria-hidden="true" />
           <span className="am-trigger-icon"><Trigger size={18} aria-hidden="true" /></span>
           <span className="am-rule-body">
             <span className="am-name pv">{rule.name}</span>

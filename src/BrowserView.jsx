@@ -1282,7 +1282,7 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
       const m = menu.mark
       return [
         { header: labelFor(m) },
-        { label: 'Open', icon: <ArrowRight size={14} />, onSelect: () => openUrl(m.url) },
+        { label: 'Open', icon: <ArrowRight className="rtl-flip" size={14} />, onSelect: () => openUrl(m.url) },
         { label: 'Open in a new tab', icon: <Plus size={14} />, onSelect: () => openUrl(m.url, { newTab: true }) },
         { divider: true },
         { label: 'Edit', onSelect: () => setEditor({ mark: m, fresh: false }) },
@@ -1438,10 +1438,10 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
 
       <div className="bw-bar" onPointerEnter={precapture}>
         <button type="button" className="bw-btn" title="Back (Alt+Left)" disabled={!current?.canBack} onClick={() => onNative('browser_back')}>
-          <ArrowLeft size={16} />
+          <ArrowLeft className="rtl-flip" size={16} />
         </button>
         <button type="button" className="bw-btn" title="Forward (Alt+Right)" disabled={!current?.canForward} onClick={() => onNative('browser_forward')}>
-          <ArrowRight size={16} />
+          <ArrowRight className="rtl-flip" size={16} />
         </button>
         {current?.loading && live ? (
           <button type="button" className="bw-btn" title="Stop loading" onClick={() => onNative('browser_stop')}>
@@ -1841,7 +1841,7 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
           onRemove={removeEdited}
         />
       )}
-      {menu && <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} anchorAlign="left" items={menuItems()} onClose={() => setMenu(null)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} anchorAlign="start" items={menuItems()} onClose={() => setMenu(null)} />}
     </div>
   )
 }

@@ -270,7 +270,7 @@
 }
 .web-machine-display > svg:first-child { display: block; width: 100%; height: 100%; }
 .web-machine-screen { fill: #181c24; }
-.web-machine-mark { position: absolute; top: 15px; left: 27px; width: 18px; height: 18px; }
+.web-machine-mark { position: absolute; top: 15px; inset-inline-start: 27px; width: 18px; height: 18px; }
 .is-offline .web-machine-display { opacity: 0.65; }
 .is-offline .web-machine-mark { filter: grayscale(1); opacity: 0.55; }
 
@@ -498,7 +498,7 @@
     padding: 18px;
   }
   .web-signin-machine-row > .web-machine-display { grid-row: 1 / span 2; width: 52px; height: 42px; }
-  .web-signin-machine-row .web-machine-mark { top: 11px; left: 20px; width: 12px; height: 12px; }
+  .web-signin-machine-row .web-machine-mark { top: 11px; inset-inline-start: 20px; width: 12px; height: 12px; }
   .web-signin-machine-status { grid-column: 2; }
   .web-signin-open { grid-column: 1 / -1; width: 100%; margin-top: 6px; min-height: 40px; }
   .web-signin-machine-note { padding: 12px 18px; }

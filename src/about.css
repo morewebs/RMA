@@ -192,7 +192,7 @@
   align-items: center;
   flex: none;
   height: 56px;
-  padding-right: 16px;
+  padding-inline-end: 16px;
 }
 
 .ab-back {
@@ -200,7 +200,7 @@
   place-items: center;
   width: 48px;
   height: 48px;
-  margin-left: 4px;
+  margin-inline-start: 4px;
   border: 0;
   border-radius: 24px;
   background: transparent;
@@ -265,7 +265,7 @@
   border: 0;
   background: transparent;
   color: inherit;
-  text-align: left;
+  text-align: start;
 }
 
 .ab-row--link {

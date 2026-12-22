@@ -13,7 +13,7 @@ export default function FileChangeCard({ file, result }) {
         <span className="file-change-name pv" title={file.path}>{file.name}</span>
         {file.added > 0 && <span className="file-change-added" aria-label={`${file.added} lines added`}>+{file.added}</span>}
         {file.removed > 0 && <span className="file-change-removed" aria-label={`${file.removed} lines removed`}>−{file.removed}</span>}
-        {open ? <CaretDown size={12} /> : <CaretRight size={12} />}
+        {open ? <CaretDown size={12} /> : <CaretRight className="rtl-flip" size={12} />}
       </button>
       {open && (
         <section className="file-change-panel" id={id} aria-label={`Changes to ${file.name}`}>

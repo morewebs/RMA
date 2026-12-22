@@ -939,7 +939,7 @@ export default function SettingsView({
         <header className="stg-side-head">
           {phone && onClose && (
             <button type="button" className="stg-back" onClick={backToDirectory} aria-label={query ? 'Clear the search' : 'Close settings'}>
-              <CaretLeft size={20} aria-hidden="true" />
+              <CaretLeft className="rtl-flip" size={20} aria-hidden="true" />
             </button>
           )}
           <h1 className="stg-side-title">Settings</h1>

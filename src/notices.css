@@ -135,7 +135,8 @@
 
 .cn-panel {
   box-sizing: border-box;
-  inset: 96px auto auto 24px;
+  inset-block: 96px auto;
+  inset-inline: 24px auto;
   inline-size: min(360px, calc(100vw - 32px));
   max-block-size: min(440px, 65dvh);
   margin: 0;
@@ -180,7 +181,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 8px 0 16px;
+  padding-block: 8px 0;
+  padding-inline: 16px 8px;
   background: inherit;
 }
 
@@ -262,13 +264,14 @@
   display: inline-block;
   width: 6px;
   height: 6px;
-  margin-right: 6px;
+  margin-inline-end: 6px;
   border-radius: 50%;
   background: var(--green);
 }
 
 .cn-device-details {
-  padding: 0 10px 10px 40px;
+  padding-block: 0 10px;
+  padding-inline: 40px 10px;
 }
 
 .cn-device-meta,

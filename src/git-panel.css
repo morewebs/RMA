@@ -37,7 +37,7 @@
 
 .gp-refresh {
   flex: none;
-  margin-left: auto;
+  margin-inline-start: auto;
   min-height: 26px;
   padding: 3px 7px;
 }
@@ -140,14 +140,14 @@
 }
 
 .gp-remove {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .gp-check {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-right: auto;
+  margin-inline-end: auto;
   color: var(--text-2);
   font-size: 12px;
 }
@@ -169,7 +169,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: 6px;
+  margin-inline-start: 6px;
   padding: 0;
   border: 0;
   background: none;

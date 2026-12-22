@@ -64,7 +64,7 @@ function MarketplaceDialog({ remove, value, setValue, onClose }) {
             <p className="dv-modal-hint">Use a Claude Code marketplace. One built in a similar layout works too.</p>
             <label htmlFor="pg-market-source">GitHub repository, Git URL, folder or marketplace.json link</label>
             <div className="pg-add-row">
-              <input id="pg-market-source" className="pg-add-input" data-dialog-initial
+              <input id="pg-market-source" dir="ltr" className="pg-add-input" data-dialog-initial
                 value={value} disabled={busy} onChange={e => setValue(e.target.value)}
                 placeholder="owner/repo" spellCheck={false} autoComplete="off" />
               {canPickFolder && <button type="button" className="pn-btn" disabled={busy} onClick={browse}>Browse</button>}
@@ -129,7 +129,7 @@ export default function PluginMarketplaces({ adding, onClose }) {
                           <span role="status">{busy === m.name ? 'Updating…' : fetchedLabel(m)}</span>
                         </span>
                       </span>
-                      <CaretRight size={14} aria-hidden="true" />
+                      <CaretRight className="rtl-flip" size={14} aria-hidden="true" />
                     </summary>
                     <div className="pg-mkt-detail">
                       {m.description || (m.owner && `By ${m.owner}`)}

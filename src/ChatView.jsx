@@ -120,7 +120,7 @@ function OriginChip({ origin, chatId, started }) {
             : 'Another agent sent this, not you - open its chat beside this one'
       }
     >
-      <ArrowBendUpLeft size={11} />
+      <ArrowBendUpLeft className="rtl-flip" size={11} />
       <span className="pv">
         {started ? 'Started by ' : 'from '}
         {origin.title}
@@ -339,7 +339,7 @@ function WorkCluster({ items, active, chat }) {
         <WorkingRing live={active} />
         <SwapText text={words} />
         {active && <Elapsed since={Math.min(since, Date.now())} />}
-        <CaretRight className="cv-work-caret" size={12} aria-hidden="true" />
+        <CaretRight className="rtl-flip cv-work-caret" size={12} aria-hidden="true" />
       </button>
       <MotionFold open={open}>
         {open && <ol className="cv-steps" id={id}>
@@ -364,7 +364,7 @@ function WorkStepRow({ item, live, chat }) {
         <button type="button" className="cv-step-line" aria-expanded={open} aria-controls={open ? id : undefined}
           onClick={() => setOpen(!open)} disabled={!item.text}>
           <span className="cv-step-words">{reasoningLabel({ live: thinking, durationMs: item.durationMs })}</span>
-          {item.text && (open ? <CaretDown size={13} aria-hidden="true" /> : <CaretRight size={13} aria-hidden="true" />)}
+          {item.text && (open ? <CaretDown size={13} aria-hidden="true" /> : <CaretRight className="rtl-flip" size={13} aria-hidden="true" />)}
         </button>
         <MotionFold open={open}><div id={id} className="cv-step-body"><MarkdownBody text={item.text} live={thinking} className="cv-reasoning-body pv" /></div></MotionFold>
       </li>
@@ -467,7 +467,7 @@ function OutRow({ raw, fold }) {
       <div className="cv-io-row">
         <span className="cv-io-label">Out</span>
         <button type="button" className="cv-fold" onClick={() => setOpen(true)} aria-expanded={false}>
-          <CaretRight size={13} aria-hidden="true" />
+          <CaretRight className="rtl-flip" size={13} aria-hidden="true" />
           Show the page text
         </button>
       </div>
@@ -2157,6 +2157,7 @@ export default function ChatView({
           <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={harnessText ?? 'This app'} />
           <textarea
             ref={inputRef}
+            dir="auto"
             aria-label="Message"
             value={text}
             onFocus={() => {
@@ -2426,7 +2427,7 @@ export default function ChatView({
                   label={permissionTitle}
                   portal
                   wide
-                  align="right"
+                  align="end"
                   hideSearch
                   items={permissionItems.map((item) => ({
                     ...item,

@@ -66,7 +66,7 @@
 }
 
 .cv-team-bar > .cv-team-btn {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .cv-team-btn:hover {
@@ -102,7 +102,7 @@
   background: transparent;
   color: var(--text-1);
   font: inherit;
-  text-align: left;
+  text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
@@ -186,7 +186,7 @@
     /* As tall as a button, so a row keeps its height when its last one goes. */
     min-height: 20px;
     /* Under the name, past the avatar and its gap. */
-    padding-left: 31px;
+    padding-inline-start: 31px;
     box-sizing: border-box;
   }
 
@@ -198,7 +198,7 @@
   .cv-team-actions {
     flex-wrap: wrap;
     justify-content: flex-end;
-    margin-left: auto;
+    margin-inline-start: auto;
   }
 }
 
@@ -229,7 +229,8 @@
 /* A row's own outcome (an action on it that failed, a stop that did not
    reach it), under the row's name, in a fold that eases open. */
 .cv-team-note {
-  margin: 0 6px 4px 37px;
+  margin-block: 0 4px;
+  margin-inline: 37px 6px;
   color: #f87171;
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -261,7 +262,7 @@
 .cv-team-confirm-actions {
   display: flex;
   gap: 6px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .cv-team-btn--danger {
@@ -323,13 +324,13 @@
 
 /* A lead's row leaves room for its fold caret at the left edge. */
 .chat-item--lead .chat-row {
-  padding-left: 17px;
+  padding-inline-start: 17px;
 }
 
 .chat-fold {
   position: absolute;
   top: 50%;
-  left: 3px;
+  inset-inline-start: 3px;
   display: grid;
   place-items: center;
   width: 14px;
@@ -358,8 +359,8 @@
 /* Its workers: indented under it behind a 1px line, their own rows and
    their own dots. */
 .chat-team {
-  margin-left: 17px;
-  border-left: 1px solid var(--line);
+  margin-inline-start: 17px;
+  border-inline-start: 1px solid var(--line);
 }
 
 /* ---- Settings > Agents ---- */

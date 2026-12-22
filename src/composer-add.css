@@ -6,14 +6,14 @@
 .ca-add-heading button { background: none; border: 0; border-radius: 50%; color: var(--text-2); cursor: pointer; }
 .ca-add-heading button:hover { background: var(--bg-hover); }
 .ca-add-icon { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 50%; background: rgba(255,255,255,.065); color: #e8e8e8; }
-.ca-add-menu .nc-item-detail { padding-left: 46px; color: var(--text-3); font-size: 11px; }
+.ca-add-menu .nc-item-detail { padding-inline-start: 46px; color: var(--text-3); font-size: 11px; }
 .ca-add-hint { display: flex; align-items: center; color: var(--text-3); font-size: 12px; }
 .ca-action-status { color: var(--accent); font-size: 11px; }
 .ca-add-footnote { margin: 3px 6px; color: var(--text-3); font-size: 10px; line-height: 1.5; }
 /* Desktop: the shared rows, one line each, the hint pushed to the end. */
 .ca-add-menu:not(.is-phone) .ca-add-heading { justify-content: flex-start; padding: 0 2px 4px; font-size: 12px; }
 .ca-add-menu:not(.is-phone) .ca-add-heading button { width: 26px; height: 26px; }
-.ca-add-menu:not(.is-phone) .ca-add-heading button:last-child { margin-left: auto; }
+.ca-add-menu:not(.is-phone) .ca-add-heading button:last-child { margin-inline-start: auto; }
 .ca-add-menu:not(.is-phone) .nc-item-main { flex-wrap: nowrap; }
 .ca-add-menu:not(.is-phone) .nc-item-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ca-add-menu:not(.is-phone) .ca-add-icon { width: var(--icon-ui); height: var(--icon-ui); background: none; border-radius: 0; color: var(--text-2); }
@@ -22,7 +22,7 @@
 .ca-add-menu:not(.is-phone) .nc-item-detail { order: 0; flex: 0 1 auto; max-width: 90px; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ca-add-menu:not(.is-phone) .nc-footer { display: none; }
 /* Phone: the sheet. */
-.nc-menu.ca-add-menu.is-phone .nc-item { padding: 8px 12px; border-radius: 12px; text-align: left; font-weight: 500; }
+.nc-menu.ca-add-menu.is-phone .nc-item { padding: 8px 12px; border-radius: 12px; text-align: start; font-weight: 500; }
 .nc-menu.ca-add-menu.is-phone .nc-item:not(.is-danger, .cursor, .selected) { color: var(--text-secondary); }
 .ca-add-menu.is-phone .nc-item-main { width: 100%; gap: 12px; }
 .ca-add-menu.is-phone .nc-item-name { flex: 1; font-size: 13px; white-space: normal; overflow-wrap: anywhere; }
@@ -30,7 +30,7 @@
 .ca-add-backdrop { position: fixed; inset: 0; z-index: 119; background: rgba(0,0,0,.48); }
 .nc-menu.ca-add-menu.is-phone { width: 100%; max-width: none; padding: 10px 16px max(18px, env(safe-area-inset-bottom)); border-radius: 28px 28px 0 0; background: #171717; border: 1px solid rgba(255,255,255,.05); transform: none;}
 .ca-add-menu.is-phone .ca-add-heading { position: relative; padding: 10px 0 18px; font-size: 18px; }
-.ca-add-menu.is-phone .ca-add-heading::before { content: ''; position: absolute; width: 38px; height: 4px; border-radius: 4px; background: #414141; top: -2px; left: calc(50% - 19px); }
+.ca-add-menu.is-phone .ca-add-heading::before { content: ''; position: absolute; width: 38px; height: 4px; border-radius: 4px; background: #414141; top: -2px; inset-inline-start: calc(50% - 19px); }
 .ca-add-menu.is-phone .ca-add-heading button { width: 44px; height: 44px; }
 .ca-add-menu.is-phone .ca-add-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px,1fr)); gap: 9px; padding-bottom: 8px; }
 .ca-add-menu.is-phone .ca-add-tiles .nc-item { min-height: 106px; padding: 14px 6px; background: #242424; border-radius: 18px; }
@@ -44,8 +44,8 @@
 /* Desktop rows take the shared inset ring, which a scrolling list cannot clip. */
 .ca-add-menu.is-phone :is(button, [tabindex]):focus-visible, .ca-add-heading button:focus-visible, .ca-attach:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ca-add-menu.is-phone .ca-add-tiles .nc-item:is(.cursor,:hover) { background: #303030; }
-.ca-document { padding: 5px 30px 5px 6px; min-width: 150px; max-width: min(280px,100%); }
-.ca-document-open { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 0; border: 0; background: none; text-align: left; color: inherit; cursor: pointer; }
+.ca-document { padding-block: 5px; padding-inline: 6px 30px; min-width: 150px; max-width: min(280px,100%); }
+.ca-document-open { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 0; border: 0; background: none; text-align: start; color: inherit; cursor: pointer; }
 .ca-document[data-status="error"] { border-color: #b3716c; }
 .ca-document[data-status="error"] .ca-where { color: #dfa39b; white-space: normal; }
 .ca-document .ca-name { max-width: 180px; }

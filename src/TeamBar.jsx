@@ -172,7 +172,7 @@ export default function TeamBar({ chat, canAct }) {
           onClick={() => setOpen(!open)}
           aria-expanded={open}
         >
-          {open ? <CaretDown size={11} /> : <CaretRight size={11} />}
+          {open ? <CaretDown size={11} /> : <CaretRight className="rtl-flip" size={11} />}
           <span className="cv-team-title">Workers ({members.length})</span>
           {roll && <span className={`dot dot--${roll}`} />}
           {summary && <span className="cv-team-summary">{summary}</span>}
@@ -207,7 +207,7 @@ export default function TeamBar({ chat, canAct }) {
               <Fragment key={session.id}>
               <div
                 className="cv-team-row"
-                style={depth > 1 ? { paddingLeft: 6 + (depth - 1) * 16 } : undefined}
+                style={depth > 1 ? { paddingInlineStart: 6 + (depth - 1) * 16 } : undefined}
               >
                 <AgentAvatar agent={session} size={22} showAppBadge />
                 <button
@@ -293,7 +293,7 @@ export default function TeamBar({ chat, canAct }) {
                   so the rows below move down smoothly instead of jumping. */}
               <MotionFold open={Boolean(note)}>
                 {note && (
-                  <p className="cv-team-note" role="status" style={depth > 1 ? { marginLeft: 37 + (depth - 1) * 16 } : undefined}>
+                  <p className="cv-team-note" role="status" style={depth > 1 ? { marginInlineStart: 37 + (depth - 1) * 16 } : undefined}>
                     {note}
                   </p>
                 )}

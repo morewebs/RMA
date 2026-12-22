@@ -1,3 +1,4 @@
+import { dirSign, inlineArrow } from './i18n/direction.js'
 import ComponentBoundary from './ComponentBoundary.jsx'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Sidebar from './Sidebar.jsx'
@@ -386,7 +387,7 @@ function Shell() {
     target.setPointerCapture(e.pointerId)
     let latest = startWidth
     const move = (ev) => {
-      latest = clampPaneWidth(startWidth + (startX - ev.clientX), window.innerWidth)
+      latest = clampPaneWidth(startWidth + (startX - ev.clientX) * dirSign(), window.innerWidth)
       setBrowserWidth(latest)
     }
     const done = () => {
@@ -895,9 +896,9 @@ function Shell() {
     const items = [
       // The arrows alone do not say what they do: the label names their row.
       { header: full ? `Split (${MAX_PANES} panes is the most)` : 'Split' },
-      { label: 'Split right', inline: true, icon: <ArrowRight size={14} />, hint: kb.label('split-right'), disabled: blocked('row', false), onSelect: split('row', false) },
+      { label: 'Split right', inline: true, icon: <ArrowRight className="rtl-flip" size={14} />, hint: kb.label('split-right'), disabled: blocked('row', false), onSelect: split('row', false) },
       { label: 'Split down', inline: true, icon: <ArrowDown size={14} />, hint: kb.label('split-down'), disabled: blocked('col', false), onSelect: split('col', false) },
-      { label: 'Split left', inline: true, icon: <ArrowLeft size={14} />, disabled: blocked('row', true), onSelect: split('row', true) },
+      { label: 'Split left', inline: true, icon: <ArrowLeft className="rtl-flip" size={14} />, disabled: blocked('row', true), onSelect: split('row', true) },
       { label: 'Split up', inline: true, icon: <ArrowUp size={14} />, disabled: blocked('col', true), onSelect: split('col', true) },
     ]
     const title = chats[v]?.title
@@ -1993,9 +1994,10 @@ function Shell() {
                       savePaneWidth(DEFAULT_PANE_WIDTH)
                     }}
                     onKeyDown={(e) => {
-                      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+                      const along = inlineArrow(e.key)
+                      if (!along) return
                       e.preventDefault()
-                      const step = e.key === 'ArrowLeft' ? -24 : 24
+                      const step = along === 'prev' ? -24 : 24
                       const next = clampPaneWidth(browserWidth + step, window.innerWidth)
                       setBrowserWidth(next)
                       savePaneWidth(next)

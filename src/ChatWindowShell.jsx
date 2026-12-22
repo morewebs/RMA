@@ -570,7 +570,7 @@ export default function ChatWindowShell({ initialChatId }) {
         {menuAnchor && (
           <ContextMenu
             anchor={menuAnchor}
-            anchorAlign="left"
+            anchorAlign="start"
             compact
             label="Conversation actions"
             items={menuItems}

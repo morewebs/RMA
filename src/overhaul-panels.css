@@ -529,7 +529,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -576,7 +576,7 @@
 .op-scope-label {
   font: 500 var(--type-caption) var(--font-sans);
   color: var(--accent);
-  margin-right: 4px;
+  margin-inline-end: 4px;
 }
 
 .op-row-detail {

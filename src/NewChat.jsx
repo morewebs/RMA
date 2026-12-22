@@ -1590,7 +1590,7 @@ export default function NewChat({
           label={permissionTitle}
           portal
           wide
-          align="right"
+          align="end"
           place={phone ? 'above' : 'below'}
           hideSearch
           leaving={permissionLeaving}
@@ -1751,7 +1751,7 @@ export default function NewChat({
                   : mobileStatus.action === 'machine' ? 'Choose a computer'
                   : mobileStatus.kind === 'no-apps' ? 'Manage Apps'
                   : mobileStatus.kind === 'disabled-apps' ? 'View computer' : 'Connect a computer'}
-                <ArrowRight size={16} />
+                <ArrowRight className="rtl-flip" size={16} />
               </button>
             )}
           </div>
@@ -1796,6 +1796,7 @@ export default function NewChat({
         {menus.element}
         <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={harnessLabel(currentHarness) ?? 'This app'} />
         <textarea
+          dir="auto"
           value={text}
           onFocus={takeInserter}
           onPaste={attachInput.onPaste}
@@ -2117,7 +2118,7 @@ export default function NewChat({
             </p>
             {SIGNIN_HARNESSES.has(currentHarness.id) && (
               <button type="button" className="nc-auth-btn" onClick={providerAccounts ? openAccounts : () => setSignInFor(currentHarness.id)}>
-                {providerAccounts ? 'Add account' : 'Sign in'} <ArrowRight size={13} />
+                {providerAccounts ? 'Add account' : 'Sign in'} <ArrowRight className="rtl-flip" size={13} />
               </button>
             )}
           </div>

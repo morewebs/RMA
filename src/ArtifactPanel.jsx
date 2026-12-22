@@ -4,6 +4,7 @@
 // and strictly sandboxed `page` iframe with CSP `connect-src 'none'` and
 // MessageChannel / MessagePort capability bridge with 1-time per-artifact consent.
 
+import { dirSign, mirrorArrow } from './i18n/direction.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Browser,
@@ -389,7 +390,7 @@ function SlidesRenderer({ content, onPickAnchor }) {
           disabled={safeIndex <= 0}
           onClick={() => setIndex((i) => Math.max(0, i - 1))}
         >
-          <CaretLeft size={12} aria-hidden="true" />
+          <CaretLeft className="rtl-flip" size={12} aria-hidden="true" />
           Prev
         </button>
         <div className="bs-slide-dots" role="tablist" aria-label="Slides">
@@ -413,7 +414,7 @@ function SlidesRenderer({ content, onPickAnchor }) {
           onClick={() => setIndex((i) => Math.min(slides.length - 1, i + 1))}
         >
           Next
-          <CaretRight size={12} aria-hidden="true" />
+          <CaretRight className="rtl-flip" size={12} aria-hidden="true" />
         </button>
       </div>
 
@@ -897,7 +898,7 @@ export default function ArtifactPanel({
     let latest = startWidth
 
     const onMove = (ev) => {
-      latest = clampDrawerWidth(startWidth + (startX - ev.clientX), containerWidth)
+      latest = clampDrawerWidth(startWidth + (startX - ev.clientX) * dirSign(), containerWidth)
       setDrawerWidth(latest)
     }
     const onEnd = () => {
@@ -915,7 +916,7 @@ export default function ArtifactPanel({
   const handleKeyResize = (e) => {
     if (standalone) return
     const containerWidth = measureContainerWidth()
-    const next = nextDrawerWidthForKey(e.key, drawerWidth, containerWidth)
+    const next = nextDrawerWidthForKey(mirrorArrow(e.key), drawerWidth, containerWidth)
     if (next == null) return
     e.preventDefault()
     setDrawerWidth(next)
@@ -1209,7 +1210,7 @@ export default function ArtifactPanel({
                   label="Export format"
                   portal
                   hideSearch
-                  align="right"
+                  align="end"
                   items={EXPORT_FORMATS.map((f) => ({ id: f.id, name: f.label }))}
                   groups={null}
                   selectedId=""
@@ -1356,7 +1357,7 @@ export default function ArtifactPanel({
                     setStatusNote('Sent comment to Bot composer.')
                   }}
                 >
-                  <PaperPlaneTilt size={12} aria-hidden="true" />
+                  <PaperPlaneTilt className="rtl-flip" size={12} aria-hidden="true" />
                   Send to Bot
                 </button>
               )}
@@ -1384,7 +1385,7 @@ export default function ArtifactPanel({
                           setStatusNote('Sent comment to Bot composer.')
                         }}
                       >
-                        <PaperPlaneTilt size={12} aria-hidden="true" />
+                        <PaperPlaneTilt className="rtl-flip" size={12} aria-hidden="true" />
                         Send to Bot
                       </button>
                     )}

@@ -199,7 +199,7 @@
   border-radius: 3px;
   background: transparent;
   font-family: inherit;
-  text-align: left;
+  text-align: start;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
@@ -275,7 +275,7 @@
 
 .am-search > svg {
   position: absolute;
-  left: 10px;
+  inset-inline-start: 10px;
   color: var(--text-2);
   pointer-events: none;
 }
@@ -316,7 +316,7 @@
 
 .am-search .am-search-clear {
   position: absolute;
-  right: 4px;
+  inset-inline-end: 4px;
   width: 26px;
   height: 26px;
 }
@@ -373,7 +373,7 @@
   background: transparent;
   color: var(--text-1);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -474,7 +474,8 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  margin: 7px 0 0 22px;
+  margin-block: 7px 0;
+  margin-inline: 22px 0;
   color: var(--accent);
   font-size: 12px;
   line-height: 1.45;
@@ -485,10 +486,14 @@
 }
 
 .am-rule-detail {
-  margin: 10px 0 1px 22px;
+  margin-block: 10px 1px;
+  margin-inline: 22px 0;
   padding: 14px 16px;
   border-inline-start: 2px solid var(--accent);
-  border-radius: 0 8px 8px 0;
+  border-start-start-radius: 0;
+  border-start-end-radius: 8px;
+  border-end-end-radius: 8px;
+  border-end-start-radius: 0;
   background: var(--bg-side);
 }
 
@@ -718,7 +723,8 @@
   display: inline-block;
   width: 5px;
   height: 5px;
-  margin: 0 6px 2px 0;
+  margin-block: 0 2px;
+  margin-inline: 0 6px;
   border-radius: 50%;
   background: currentColor;
   content: '';
@@ -797,7 +803,7 @@
   background: transparent;
   color: var(--text-1);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -960,7 +966,7 @@
   color: var(--text-1);
   font: inherit;
   font-size: 12px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 

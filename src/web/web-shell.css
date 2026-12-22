@@ -134,7 +134,7 @@
 
 .web-titlebar--phone .web-tb-title {
   justify-content: flex-start;
-  padding-left: 6px;
+  padding-inline-start: 6px;
   color: var(--text-1);
   font-size: 17px;
   font-weight: 600;
@@ -188,7 +188,7 @@
 
 .web-push-steps {
   margin: 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
 }
 
 .web-push-steps li + li {

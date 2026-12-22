@@ -70,7 +70,7 @@
 }
 
 .tf-push-right {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 /* Notices & Errors */
