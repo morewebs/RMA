@@ -30,6 +30,7 @@ import { pairingRoute } from './web/paired-link.js'
 import RootBoundary from './RootBoundary.jsx'
 import { bootLanguage } from './i18n/boot.js'
 import { LanguageProvider } from './i18n/react.jsx'
+import { installSoundUnlock } from './features/sounds/sounds.js'
 import { dashboardContext, relayPopupCallback } from './web/dashboard-embed.js'
 import { configureIdentityScope } from './peer/identity.js'
 import { registerServiceWorker } from './web/pwa.js'
@@ -40,6 +41,8 @@ import { afterBackLayers } from './use-back.js'
 // so the page never flashes animated, mis-spaced or readable.
 restoreBootPrefs(document, window.location)
 openLinksOutside(document)
+// Sound cues may only start after a gesture.
+installSoundUnlock()
 function WebRoot({ embeddedAccount, dashboard }) {
   const [route, setRoute] = useState(() => {
     const query = new URLSearchParams(location.search)

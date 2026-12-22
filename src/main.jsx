@@ -17,6 +17,7 @@ import { isPopoutChatWindow } from './chat-windows.js'
 import { findOverlay, overlayKind } from './overlay-entry.js'
 import { bootLanguage } from './i18n/boot.js'
 import { LanguageProvider } from './i18n/react.jsx'
+import { installSoundUnlock } from './features/sounds/sounds.js'
 
 // An overlay window shows one feature component in place of the app. Each is
 // its own chunk, loaded only in the window that names it.
@@ -30,6 +31,8 @@ if (overlay) document.documentElement.dataset.overlay = overlay
 // restart.
 restoreBootPrefs(document, window.location)
 openLinksOutside(document)
+// Sound cues may only start after a gesture.
+installSoundUnlock()
 // The once-a-day look for a newer signed release (desktop main window only;
 // pop-out conversation and overlay windows skip duplicate update timers).
 if (!overlay && !isPopoutChatWindow()) startUpdateChecks()
