@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ISLAND_ACTIONS, rebind } from '../../shortcuts.js'
-import { islandKeyAction } from './keys.js'
+import { isEngineKey, islandKeyAction } from './keys.js'
 
 const press = (code, extra = {}) => ({ code, key: code.replace(/^(Key|Digit)/, ''), ctrlKey: true, altKey: false, shiftKey: false, metaKey: false, ...extra })
 const open = { open: true, overrides: {} }
@@ -41,4 +41,12 @@ test('the island keys are their own scope and can be rebound', () => {
   assert.deepEqual(displaced, [])
   assert.deepEqual(islandKeyAction(press('KeyK'), { open: true, overrides }), { kind: 'pin' })
   assert.equal(islandKeyAction(press('KeyP'), { open: true, overrides }), null)
+})
+
+test('the engine’s own print, find and reload keys are stopped', () => {
+  for (const code of ['KeyP', 'KeyF', 'KeyR', 'KeyS', 'KeyG', 'KeyJ', 'KeyO', 'KeyU']) assert.equal(isEngineKey(press(code)), true, code)
+  assert.equal(isEngineKey({ key: 'F5' }), true)
+  assert.equal(isEngineKey({ key: 'F3' }), true)
+  for (const code of ['KeyA', 'KeyC', 'KeyV', 'KeyX', 'KeyZ']) assert.equal(isEngineKey(press(code)), false, code)
+  assert.equal(isEngineKey(press('KeyP', { ctrlKey: false })), false)
 })

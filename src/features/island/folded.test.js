@@ -43,10 +43,10 @@ test('bands change at 50 and 80 percent used', () => {
   assert.deepEqual([null, 49, 50, 79, 80].map(usageBand), ['unknown', 'green', 'amber', 'amber', 'red'])
 })
 
-test('the compact clock takes the status line unless it has to be read', () => {
+test('the compact clock is always there when on, and words join it only when they must be read', () => {
   const clock = 'Tue 22'
   assert.deepEqual(compactWords({ connected: true, waiting: 0, working: 2 }, clock), { label: '', clock })
-  assert.deepEqual(compactWords({ connected: true, waiting: 1, working: 0 }, clock), { label: '1 needs you', clock: null })
-  assert.deepEqual(compactWords({ connected: false, waiting: 0, working: 0 }, clock), { label: 'Connecting', clock: null })
+  assert.deepEqual(compactWords({ connected: true, waiting: 1, working: 0 }, clock), { label: '1 needs you', clock })
+  assert.deepEqual(compactWords({ connected: false, waiting: 0, working: 0 }, clock), { label: 'Connecting', clock })
   assert.deepEqual(compactWords({ connected: true, waiting: 0, working: 2 }, null), { label: '2 working', clock: null })
 })

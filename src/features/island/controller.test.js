@@ -184,3 +184,18 @@ test('the open-island shortcut opens from anywhere and folds when open', () => {
   assert.equal(i.ctl.toggle(), false)
   assert.equal(i.ctl.snapshot().state, 'compact')
 })
+
+test('while a request waits, nothing unpins or folds it away', () => {
+  const i = island()
+  i.ctl.alert()
+  i.ctl.setPinned(false)
+  assert.equal(i.ctl.snapshot().pinned, true)
+  // The fold button from another page is a fold for later, not a dismissal.
+  i.ctl.collapse()
+  assert.deepEqual([i.ctl.snapshot().state, i.ctl.snapshot().pinned], ['compact', true])
+  i.clock.advance(600_000)
+  assert.equal(i.ctl.snapshot().state, 'compact')
+  i.ctl.endAlert()
+  i.clock.advance(600_000)
+  assert.equal(i.ctl.snapshot().state, 'folded')
+})

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  clampAutoFold, clampFoldAway, countdownFraction, insideShape, shapeRect, shouldPushRect, targetSize,
+  SHRINK_MS, clampAutoFold, clampFoldAway, countdownFraction, insideShape, shapeRect, shouldPushRect, shrinkDelay, targetSize,
 } from './geometry.js'
 
 test('each state has its size', () => {
@@ -53,4 +53,13 @@ test('the request card is taller with a picker, and the folded width follows its
   assert.equal(targetSize('open', { view: 'request', picker: true }).h, 200)
   assert.equal(targetSize('folded', { foldedWidth: 150 }).w, 150)
   assert.equal(targetSize('folded', { wake: true, foldedWidth: 150 }).w, 240)
+})
+
+test('a folded window grows at once and shrinks after the fold', () => {
+  const small = { w: 80, h: 24 }
+  const wide = { w: 200, h: 24 }
+  assert.equal(shrinkDelay(true, small, wide), 0)
+  assert.equal(shrinkDelay(true, { w: 240, h: 6 }, small), 0)
+  assert.equal(shrinkDelay(true, wide, small), SHRINK_MS)
+  assert.equal(shrinkDelay(false, small, wide), SHRINK_MS)
 })

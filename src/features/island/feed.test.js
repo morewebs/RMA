@@ -188,3 +188,19 @@ test('limits are asked for only while they are shown, every 300 s', async () => 
   await settle()
   assert.equal(h.state.usage, 2)
 })
+
+test('the finished mark goes by itself, with no news from the daemon', async () => {
+  const h = harness({ list: [session('a', 'working')] })
+  h.feed.start()
+  await settle()
+  h.state.list = [session('a', 'idle')]
+  h.clock.advance(1000)
+  h.state.tick(2)
+  await settle()
+  assert.equal(h.seen.snapshots.at(-1).chats[0].badge, 'finished')
+  const fetches = h.state.fetches
+  h.clock.advance(5300)
+  await settle()
+  assert.equal(h.seen.snapshots.at(-1).chats[0].badge, null)
+  assert.equal(h.state.fetches, fetches)
+})

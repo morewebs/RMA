@@ -58,7 +58,8 @@ export function createIslandFeed({
   let thisDevice = null
   let seen = null
   let last = { connected: false, chats: [], rows: [], waiting: 0, working: 0 }
-  const tracker = createSlotTracker()
+  const tracker = createSlotTracker({ now: () => now() })
+  let marks = null
   let usageOn = false
   let usageTimer = null
   let watched = null
@@ -163,6 +164,17 @@ export function createIslandFeed({
     seen = ids
     publish({ connected: true, sessions, ...summary })
     if (fresh) onWork()
+    expireMarks()
+  }
+
+  // A finished mark goes by itself, so the list is drawn again when it does.
+  function expireMarks() {
+    if (marks !== null) clearTimeout(marks)
+    const wait = tracker.expiresIn()
+    marks = wait === null ? null : setTimeout(() => {
+      marks = null
+      if (api) show()
+    }, wait)
   }
 
   async function fetch() {
@@ -216,6 +228,8 @@ export function createIslandFeed({
     unfollow()
     if (usageTimer !== null) clearTimeout(usageTimer)
     usageTimer = null
+    if (marks !== null) clearTimeout(marks)
+    marks = null
     stop?.()
     stop = null
     api = null

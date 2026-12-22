@@ -51,10 +51,10 @@ function statusWords({ connected, waiting, working }) {
 }
 
 /**
- * The compact island has room for one of the two. The clock wins while there
- * is nothing to read; the faces' dots still show who is working.
+ * The clock is there whenever it is switched on. The words join it only when
+ * they have to be read; the faces' dots already show who is working.
  */
 export function compactWords(chats, clock) {
   const urgent = chats.connected !== true || chats.waiting > 0
-  return clock && !urgent ? { label: '', clock } : { label: statusWords(chats), clock: null }
+  return { label: clock && !urgent ? '' : statusWords(chats), clock: clock ?? null }
 }

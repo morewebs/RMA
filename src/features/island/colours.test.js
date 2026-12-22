@@ -36,3 +36,8 @@ test('ten colours, each at least 3:1 on the island and on the canvas', () => {
     for (const colour of ISLAND_PALETTE) assert.ok((light(colour) + 0.05) / (light(back) + 0.05) >= 3, `${colour} on ${surface}`)
   }
 })
+
+test('a damaged stored colour reads as the default', () => {
+  assert.equal(slotColour('app:claude', { 'app:claude': 'url(#x)' }), defaultColour('app:claude'))
+  assert.equal(slotColour('app:claude', { 'app:claude': 'ff8585' }), '#FF8585')
+})

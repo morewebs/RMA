@@ -13,21 +13,39 @@ export function requestOf(chats, current) {
     .sort((a, b) => (a.attention.since ?? 0) - (b.attention.since ?? 0))
   const keyOf = (chat) => `${chat.id}:${chat.attention.id ?? chat.attention.since}`
   const chat = waiting.find((c) => keyOf(c) === current) ?? waiting[0]
-  return chat ? { key: keyOf(chat), chat, others: waiting.length - 1 } : null
+  const queued = waiting.reduce((sum, c) => sum + (c.attention.count ?? 1), 0)
+  return chat ? { key: keyOf(chat), chat, others: queued - 1 } : null
 }
 
-/** The oldest of the chat's blocking requests, as the conversation's card reads one. */
-export function decisionItem(chatId, decisions) {
-  const pending = (decisions ?? []).filter((d) => d.state === 'pending'
+const filled = (value) => value && typeof value === 'object' && Object.keys(value).length > 0
+
+/** Each App sends what it wants to do in its own place. */
+function asked(request) {
+  const raw = request?.params?.toolCall?.rawInput
+  const command = request?.command ?? raw?.command
+  if (typeof command === 'string' && command) return { command }
+  if (Array.isArray(command) && command.length) return { command: command.join(' ') }
+  if (filled(raw)) return raw
+  const resources = request?.resources ?? request?.patterns
+  if (Array.isArray(resources) && resources.length) return { resources }
+  return typeof request?.message === 'string' && request.message ? request.message : null
+}
+
+/**
+ * The chat's blocking request as the conversation's card reads one: the one the
+ * list named (`wanted`), else the oldest.
+ */
+export function decisionItem(chatId, decisions, wanted = null) {
+  const open = (decisions ?? []).filter((d) => d.state === 'pending'
     && d.harness_request?.openremote_nonblocking_question !== true)
-    .sort((a, b) => (a.created_at ?? 0) - (b.created_at ?? 0))[0]
+    .sort((a, b) => (a.created_at ?? 0) - (b.created_at ?? 0))
+  const pending = open.find((d) => d.id === wanted) ?? open[0]
   if (!pending) return null
   const chat = chatFromSession({ id: chatId })
   const item = foldEvents(chat, [{ type: 'decision.requested', decision: pending }]).timeline[0] ?? null
-  // Codex sends the command beside the request's ids, not under `input`. The
+  // Some Apps send this beside the request's ids, not under `input`. The
   // conversation shows it on the tool row; the island has only this card.
-  const command = pending.harness_request?.command
-  if (item && !item.input && typeof command === 'string' && command) item.input = { command }
+  if (item && !item.input) item.input = asked(pending.harness_request)
   return item
 }
 

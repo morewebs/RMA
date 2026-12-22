@@ -33,7 +33,8 @@ export function defaultColour(slotId, avatar) {
   return botFace(key, avatar).color.toUpperCase()
 }
 
-export const slotColour = (slotId, stored, avatar) => stored?.[slotId] ?? defaultColour(slotId, avatar)
+export const slotColour = (slotId, stored, avatar) =>
+  normalizeHex(stored?.[slotId]) ?? defaultColour(slotId, avatar)
 
 /** Picking the default colour, or nothing, clears the entry. */
 export function withSlotColour(stored, slotId, value, avatar) {

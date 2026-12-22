@@ -29,3 +29,27 @@ test('an App slot is named for the App and a Bot slot for the Bot', () => {
   assert.equal(slotName('app:claude', []), 'Claude Code')
   assert.equal(slotName('bot:7', [{ id: '7', name: 'Scout' }]), 'Scout')
 })
+
+const pendingOf = (harness_request, extra = {}) => ({ id: 'x', kind: 'approval', state: 'pending', created_at: 1, options: [], harness_request, ...extra })
+
+test('the count of waiting requests includes a chat’s own queue', () => {
+  const two = { id: 'a', attention: { id: 'd1', since: 1, count: 3 } }
+  assert.equal(requestOf([two, chat('b', 5)], null).others, 3)
+})
+
+test('the card reads the decision the list names', () => {
+  const list = [pendingOf({}, { id: 'old', created_at: 1 }), pendingOf({}, { id: 'named', created_at: 2 })]
+  assert.equal(decisionItem('c', list, 'named').id, 'named')
+  assert.equal(decisionItem('c', list, 'settled').id, 'old')
+})
+
+test('what other Apps ask to run is on the card', () => {
+  const acp = pendingOf({ method: 'session/request_permission', params: { toolCall: { rawInput: { command: 'rm -rf build' } } } })
+  assert.deepEqual(decisionItem('c', [acp]).input, { command: 'rm -rf build' })
+  const edit = pendingOf({ params: { toolCall: { rawInput: { path: 'src/a.js' } } } })
+  assert.deepEqual(decisionItem('c', [edit]).input, { path: 'src/a.js' })
+  const opencode = pendingOf({ action: 'bash', resources: ['git push'] })
+  assert.deepEqual(decisionItem('c', [opencode]).input, { resources: ['git push'] })
+  const pi = pendingOf({ type: 'extension_ui_request', method: 'confirm', message: 'Delete the folder?' })
+  assert.equal(decisionItem('c', [pi]).input, 'Delete the folder?')
+})

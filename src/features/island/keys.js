@@ -21,3 +21,13 @@ export function islandKeyAction(event, { open, requestWaiting = false, pinned = 
   const slot = /^island-slot-([1-9])$/.exec(id)
   return slot ? { kind: 'slot', number: Number(slot[1]) } : null
 }
+
+/**
+ * The webview's own print, find, save and reload keys: none of them has any
+ * place in the island, and a reload would drop a waiting card.
+ */
+export function isEngineKey(event) {
+  if (['F3', 'F5', 'F7'].includes(event.key)) return true
+  return Boolean(event.ctrlKey || event.metaKey) && !event.altKey
+    && /^Key[FGJOPRSU]$/.test(event.code ?? '')
+}

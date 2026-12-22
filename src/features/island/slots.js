@@ -6,6 +6,8 @@ import { toolHint, toolLabel } from '../../quiet-rail.js'
 
 export const MAX_SLOTS = 4
 export const MAX_STEPS = 20
+/** How long a finished mark stays on a face. */
+export const FINISHED_MS = 5200
 export const DEFAULT_MAIN = 'app:claude'
 export const APP_ORDER = ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo', 'freehand']
 
@@ -13,9 +15,10 @@ const SLOT_ID = /^(app|bot):[\w.@-]+$/
 const isSlotId = (id) => typeof id === 'string' && SLOT_ID.test(id)
 const isApp = (id) => isSlotId(id) && id.startsWith('app:')
 
-export function sanitizeSlots({ mainApp, slots } = {}) {
-  const main = isApp(mainApp) ? mainApp : DEFAULT_MAIN
-  const kept = [...new Set((slots ?? []).filter((id) => isSlotId(id) && id !== main))]
+/** `known` drops what this Machine no longer has, such as a deleted Bot. */
+export function sanitizeSlots({ mainApp, slots } = {}, known = () => true) {
+  const main = isApp(mainApp) && known(mainApp) ? mainApp : DEFAULT_MAIN
+  const kept = [...new Set((slots ?? []).filter((id) => isSlotId(id) && id !== main && known(id)))]
   return { mainApp: main, slots: kept.slice(0, MAX_SLOTS) }
 }
 
@@ -34,12 +37,13 @@ export const slotIdOf = (chat) => (chat.botId ? `bot:${chat.botId}` : `app:${cha
 const isBusy = (status) => status === 'working' || status === 'starting' || status === 'waiting'
 
 /**
- * Adds what a list of chats cannot say: when each one's turn started, and
- * whether it has finished or failed since it was last looked at. The first
- * sight of a chat is the picture, not news.
+ * Adds what a list of chats cannot say: when each one's turn started, whether
+ * it was seen running, and whether it has just finished or has failed since it
+ * was last looked at. The first sight of a chat is the picture, not news.
  */
-export function createSlotTracker() {
+export function createSlotTracker({ now = () => Date.now() } = {}) {
   const known = new Map()
+  const left = (entry) => (entry.doneAt == null ? 0 : Math.max(0, entry.doneAt + FINISHED_MS - now()))
   return {
     observe(chats) {
       const present = new Set()
@@ -49,16 +53,32 @@ export function createSlotTracker() {
         const busy = isBusy(chat.status) || Boolean(chat.attention)
         let turnAt = before?.turnAt ?? chat.updatedAt
         let badge = before?.badge ?? null
+        let doneAt = before?.doneAt ?? null
         if (before && busy && !before.busy) turnAt = chat.updatedAt
-        if (busy) badge = null
-        else if (before && chat.status === 'failed' && before.status !== 'failed') badge = 'failed'
-        else if (before?.busy && chat.status === 'idle') badge = 'finished'
-        known.set(chat.id, { busy, status: chat.status, turnAt, badge })
-        return { ...chat, turnAt, badge }
+        if (busy) {
+          badge = null
+          doneAt = null
+        } else if (before && chat.status === 'failed' && before.status !== 'failed') {
+          badge = 'failed'
+          doneAt = null
+        } else if (before?.busy && chat.status === 'idle') {
+          badge = 'finished'
+          doneAt = now()
+        }
+        const entry = { busy, status: chat.status, turnAt, badge, doneAt, ran: busy || Boolean(before?.ran) }
+        if (badge === 'finished' && !left(entry)) entry.badge = null
+        known.set(chat.id, entry)
+        return { ...chat, turnAt, badge: entry.badge, ran: entry.ran, fresh: left(entry) > 0 }
       })
       for (const id of known.keys()) if (!present.has(id)) known.delete(id)
       return out
     },
+    /** Milliseconds until the next finished mark goes, or null with none up. */
+    expiresIn() {
+      const waits = [...known.values()].map(left).filter((ms) => ms > 0)
+      return waits.length ? Math.min(...waits) : null
+    },
+    /** The mark goes; the face stays until its time is up. */
     seen(chatId) {
       const entry = known.get(chatId)
       if (entry) entry.badge = null
@@ -73,13 +93,21 @@ const rank = (id) => {
   return at === -1 ? -1 : at
 }
 
-/** A waiting chat holds the slot; else the one whose turn started last. */
-function slotChat(chats) {
+const latest = (chats) => chats.sort((a, b) => b.turnAt - a.turnAt)[0] ?? null
+
+/**
+ * A waiting chat holds the slot; else the one whose turn started last among
+ * those with something to show. A slot that stays on screen (`kept`) then
+ * holds on to its last turn, for its final words.
+ */
+function slotChat(chats, kept = false, front = false) {
   const waiting = chats.filter((chat) => chat.attention)
     .sort((a, b) => (a.attention.since ?? 0) - (b.attention.since ?? 0))
   if (waiting.length) return waiting[0]
-  return chats.filter((chat) => isBusy(chat.status) || chat.badge)
-    .sort((a, b) => b.turnAt - a.turnAt)[0] ?? null
+  return latest(chats.filter((chat) => isBusy(chat.status) || chat.badge || chat.fresh
+    // A failure being read does not vanish from under the pointer.
+    || (front && chat.ran && chat.status === 'failed')))
+    ?? (kept ? latest(chats.filter((chat) => chat.ran)) : null)
 }
 
 const stateOf = (chat) => {
@@ -89,8 +117,8 @@ const stateOf = (chat) => {
 }
 
 /** The slots on screen, in order: main, then Apps outside the catalog, then catalog order. */
-export function islandSlots(prefs, chats) {
-  const { mainApp, slots } = sanitizeSlots(prefs)
+export function islandSlots(prefs, chats, { front = null, known } = {}) {
+  const { mainApp, slots } = sanitizeSlots(prefs, known)
   const bySlot = new Map()
   for (const chat of chats) {
     const id = slotIdOf(chat)
@@ -98,11 +126,11 @@ export function islandSlots(prefs, chats) {
   }
   const declared = new Set([mainApp, ...slots])
   const ids = [...declared]
-  for (const [id, own] of bySlot) if (!declared.has(id) && slotChat(own)) ids.push(id)
+  for (const [id, own] of bySlot) if (!declared.has(id) && slotChat(own, false, id === front)) ids.push(id)
   return ids
     .sort((a, b) => (a === mainApp ? -1 : b === mainApp ? 1 : rank(a) - rank(b)))
     .map((id) => {
-      const chat = slotChat(bySlot.get(id) ?? [])
+      const chat = slotChat(bySlot.get(id) ?? [], declared.has(id), id === front)
       return { id, chat, state: stateOf(chat) }
     })
 }
@@ -119,7 +147,7 @@ export const slotByNumber = (slots, n) => slots[n - 1]?.id ?? null
 
 export function openingView({ request, slots }) {
   if (request) return 'request'
-  return slots.some((slot) => slot.state !== 'idle') ? 'overview' : 'empty'
+  return slots.some((slot) => slot.chat || slot.state !== 'idle') ? 'overview' : 'empty'
 }
 
 /** What pressing a face does. The one holding the request always shows its card. */

@@ -10,6 +10,11 @@ export const STRIP = Object.freeze({ w: 240, h: 6 })
 /** How far outside the shape the pointer still counts as on it. */
 export const HIT_MARGIN = 14
 export const COUNTDOWN_WIDTH = 160
+/** The window shrinks once the fold has been seen to finish. */
+export const SHRINK_MS = 420
+
+/** A folded window that is already small grows at once, or its new words are cut off. */
+export const shrinkDelay = (shrunk, from, to) => (shrunk && (to.w > from.w || to.h > from.h) ? 0 : SHRINK_MS)
 
 export function targetSize(state, { wake = false, foldedWidth = FOLDED.w, view, picker = false } = {}) {
   if (state === 'folded') return wake ? STRIP : { w: foldedWidth, h: FOLDED.h }

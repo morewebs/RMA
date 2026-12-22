@@ -35,20 +35,6 @@ test('main first, then Apps outside the catalog, then catalog order', () => {
   assert.deepEqual(outside.map((s) => s.id), ['app:claude', 'app:my-plugin', 'app:codex'])
 })
 
-test('an undeclared slot leaves once its chat is done and seen; a declared one goes idle', () => {
-  const tracker = createSlotTracker()
-  const at = (status) => tracker.observe([chat('a', { harness: 'grok', status, updatedAt: 5 })])
-  const ids = (rows) => islandSlots({ mainApp: 'app:claude', slots: [] }, rows).map((s) => s.id)
-  assert.deepEqual(ids(at('working')), ['app:claude', 'app:grok'])
-  const done = at('idle')
-  assert.equal(done[0].badge, 'finished')
-  assert.deepEqual(ids(done), ['app:claude', 'app:grok'])
-  tracker.seen('a')
-  assert.deepEqual(ids(at('idle')), ['app:claude'])
-  const [main] = islandSlots({ mainApp: 'app:grok', slots: [] }, at('idle'))
-  assert.deepEqual([main.chat, main.state], [null, 'idle'])
-})
-
 test('a chat that fails wears the failed badge, and a first look is not news', () => {
   const tracker = createSlotTracker()
   assert.equal(tracker.observe([chat('a', { status: 'failed' })])[0].badge, null)
@@ -83,6 +69,8 @@ test('a request comes first, then nothing running, then the overview', () => {
   assert.equal(openingView({ request: {}, slots }), 'request')
   assert.equal(openingView({ request: null, slots }), 'empty')
   assert.equal(openingView({ request: null, slots: [{ id: 'a', state: 'finished', chat: {} }] }), 'overview')
+  // A turn that is over still has its last words to show.
+  assert.equal(openingView({ request: null, slots: [{ id: 'a', state: 'idle', chat: {} }] }), 'overview')
 })
 
 test('pressing a face: the waiting one shows its card, the setting opens, Shift pops out', () => {
@@ -110,4 +98,64 @@ test('the step count is the turn’s, capped at 20, and the last words show once
   const said = [...timeline, { kind: 'message', role: 'agent', text: 'All done.\nMore.' }]
   assert.equal(turnDetail({ timeline: said }, 'idle').final, 'All done. More.')
   assert.deepEqual(turnDetail({ timeline: [] }, 'idle'), { line: null, step: 0, steps: 0, final: null })
+})
+
+const prefsOf = (mainApp, slots = []) => ({ mainApp, slots })
+
+test('a finished mark lasts 5.2 s, and an undeclared slot leaves with it', () => {
+  let at = 0
+  const tracker = createSlotTracker({ now: () => at })
+  const read = (status) => tracker.observe([chat('a', { harness: 'grok', status, updatedAt: 5 })])
+  const ids = (rows) => islandSlots(prefsOf('app:claude'), rows).map((s) => s.id)
+  read('working')
+  assert.equal(tracker.expiresIn(), null)
+  assert.equal(read('idle')[0].badge, 'finished')
+  assert.equal(tracker.expiresIn(), 5200)
+  at = 5199
+  assert.deepEqual(ids(read('idle')), ['app:claude', 'app:grok'])
+  at = 5200
+  assert.equal(read('idle')[0].badge, null)
+  assert.deepEqual(ids(read('idle')), ['app:claude'])
+  assert.equal(tracker.expiresIn(), null)
+})
+
+test('looking at a finished face does not take it away under the pointer', () => {
+  let at = 0
+  const tracker = createSlotTracker({ now: () => at })
+  const read = (status) => tracker.observe([chat('a', { harness: 'grok', status })])
+  read('working')
+  read('idle')
+  tracker.seen('a')
+  const [, grok] = islandSlots(prefsOf('app:claude'), read('idle'))
+  assert.deepEqual([grok.id, grok.chat.id, grok.state], ['app:grok', 'a', 'idle'])
+})
+
+test('a declared slot keeps the chat of its last turn, for its final words', () => {
+  let at = 0
+  const tracker = createSlotTracker({ now: () => at })
+  const read = (status) => tracker.observe([chat('old', { updatedAt: 1 }), chat('a', { status, updatedAt: 5 })])
+  read('working')
+  read('idle')
+  at = 60_000
+  const [slot] = islandSlots(prefsOf('app:codex'), read('idle'))
+  assert.deepEqual([slot.chat.id, slot.state], ['a', 'idle'])
+  // A chat never seen running is not picked up.
+  assert.equal(islandSlots(prefsOf('app:codex'), [chat('old', { ran: false })])[0].chat, null)
+})
+
+test('a failed face being read stays until another is in front', () => {
+  const tracker = createSlotTracker()
+  const read = (status) => tracker.observe([chat('a', { harness: 'grok', status })])
+  read('working')
+  read('failed')
+  tracker.seen('a')
+  const rows = read('failed')
+  assert.deepEqual(islandSlots(prefsOf('app:claude'), rows).map((s) => s.id), ['app:claude'])
+  assert.deepEqual(islandSlots(prefsOf('app:claude'), rows, { front: 'app:grok' }).map((s) => s.id), ['app:claude', 'app:grok'])
+})
+
+test('a slot for something that is gone is dropped, not drawn as an id', () => {
+  const known = (id) => id !== 'bot:gone'
+  assert.deepEqual(sanitizeSlots(prefsOf('app:claude', ['bot:gone', 'bot:a']), known).slots, ['bot:a'])
+  assert.deepEqual(islandSlots(prefsOf('app:claude', ['bot:gone']), [], { known }).map((s) => s.id), ['app:claude'])
 })

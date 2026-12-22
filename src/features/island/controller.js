@@ -103,14 +103,16 @@ export function createIslandController({ play = () => {}, hushed = () => false, 
       return opening
     },
     setPinned: act((on) => {
+      // A waiting request is pinned until it is answered.
+      if (held) return
       fsm.pinned = on
       if (on) fsm.cancelTimers()
       else if (!inside && fsm.state === 'open') fsm.pointerLeft()
     }),
     /** The fold button and Esc. A waiting request is folded, never dropped. */
     collapse: act(({ requestWaiting = false } = {}) => {
-      held = requestWaiting
-      fsm.pinned = requestWaiting
+      held ||= requestWaiting
+      fsm.pinned = held
       fsm.forceCompact()
     }),
     dispose: () => fsm.cancelTimers(),
