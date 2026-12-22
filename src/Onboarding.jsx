@@ -5,6 +5,7 @@ import { loadConnection } from './api/daemon.js'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { harnessName } from './harness-names.js'
 import { HarnessMark } from './brand-marks.jsx'
+import { SplashMark } from './Splash.jsx'
 import { isMobile } from './platform.js'
 import {
   CONNECT_OFFER_MS,
@@ -17,7 +18,7 @@ import {
   readyLine,
   stepIndex,
 } from './onboarding-steps.js'
-import { MAX_NAME, NAME_KEY, OFFERED_KEY, STEP_KEY, cleanName } from './onboarding-story.js'
+import { OFFERED_KEY, STEP_KEY } from './onboarding-story.js'
 import PracticeStep from './PracticeStep.jsx'
 import { sampleChats } from './demo/store.js'
 import { t } from './i18n/index.js'
@@ -25,9 +26,8 @@ import './onboarding.css'
 
 // Every harness the daemon can drive, in their own spellings - the
 // welcome names them all rather than one.
-const ALL_HARNESSES = new Intl.ListFormat('en', { type: 'conjunction' }).format(
-  ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo'].map(harnessName),
-)
+const APPS = ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo']
+const ALL_HARNESSES = new Intl.ListFormat('en', { type: 'conjunction' }).format(APPS.map(harnessName))
 
 const stored = (key) => {
   try {
@@ -80,7 +80,6 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
   // welcome | setup | agents | practice | ready
   const [resume] = useState(() => (resumeAt === 'welcome' ? null : resumeAt))
   const [step, setStep] = useState(resume ? 'setup' : startManual ? 'setup' : 'welcome')
-  const [name, setName] = useState(() => stored(NAME_KEY))
   const [manual, setManual] = useState(startManual)
   // Whether the beat has offered the connect form yet, and whether the form
   // on screen was opened from that offer (nothing has failed) or by the wait
@@ -176,27 +175,17 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
         <div className="ob-stage" data-step={step} key={step}>
         {step === 'welcome' && (
           <>
+            <SplashMark className="ob-mark" />
             <h1 className="ob-title">One window for all your coding agents</h1>
-            <p className="ob-sub">
-              Run {ALL_HARNESSES} side by side. Start tasks, follow every session as it
-              runs, approve what the agents do, and put routine work on a schedule.
-            </p>
-            {!startManual && (
-              <label className="ob-name">
-                <span className="pn-detail">{t('What should RMA call you?')}</span>
-                <input
-                  className="ob-input"
-                  value={name}
-                  maxLength={MAX_NAME}
-                  autoComplete="off"
-                  onChange={(e) => {
-                    setName(e.target.value)
-                    store(NAME_KEY, cleanName(e.target.value))
-                  }}
-                />
-              </label>
-            )}
-            <button className="ob-cta ob-cta--outline" onClick={begin}>
+            <p className="ob-sub">Run them side by side, follow every chat, and approve what they do.</p>
+            <ul className="ob-apps" aria-label={`Works with ${ALL_HARNESSES}`}>
+              {APPS.map((id) => (
+                <li key={id} title={harnessName(id)}>
+                  <HarnessMark harness={id} size={18} />
+                </li>
+              ))}
+            </ul>
+            <button type="button" className="ob-cta ob-cta--primary ob-start" onClick={begin}>
               Get started
             </button>
           </>
@@ -312,7 +301,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
                 Back
               </button>
             )}
-            <h1 className="ob-title">You&apos;re all set{cleanName(name) ? `, ${cleanName(name)}` : ''}</h1>
+            <h1 className="ob-title">You&apos;re all set</h1>
             <p className="ob-sub">{readyLine(installed, { known: capabilities != null })}</p>
             <div className="ob-harnesses">
               {installed.map((h) => {
