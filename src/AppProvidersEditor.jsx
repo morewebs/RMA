@@ -326,6 +326,7 @@ function SecretKeyInput({ appId, value, placeholder, onChange }) {
         className="dv-as-input"
         value={display}
         onChange={(e) => onChange(e.target.value)}
+        dir="ltr"
         placeholder={status.kind === 'saved' ? 'Saved secret (enter new key to replace)' : placeholder}
         autoComplete="off"
         spellCheck={false}
@@ -398,6 +399,7 @@ function PiProviderFields({ id, entry, onRename, onPatch }) {
             className="dv-as-input pv"
             value={entry.baseUrl ?? ''}
             onChange={(e) => updateField('baseUrl', e.target.value)}
+            dir="ltr"
             placeholder="http://127.0.0.1:11434/v1"
           />
         </label>
@@ -406,6 +408,7 @@ function PiProviderFields({ id, entry, onRename, onPatch }) {
           <SecretKeyInput
             appId="pi"
             value={entry.apiKey ?? ''}
+            dir="ltr"
             placeholder="ENV_VAR_NAME or literal API key"
             onChange={(val) => updateField('apiKey', val)}
           />
@@ -586,6 +589,7 @@ function OpenCodeProviderFields({ id, entry, onRename, onPatch }) {
             className="dv-as-input pv"
             value={getIn(entry, ['settings', 'baseURL'], '')}
             onChange={(e) => setSetting('baseURL', e.target.value)}
+            dir="ltr"
             placeholder="https://api.example.com/v1"
           />
         </label>
@@ -594,6 +598,7 @@ function OpenCodeProviderFields({ id, entry, onRename, onPatch }) {
           <SecretKeyInput
             appId="opencode"
             value={getIn(entry, ['settings', 'apiKey'], '')}
+            dir="ltr"
             placeholder="{env:OPENAI_API_KEY} or literal API key"
             onChange={(val) => setSetting('apiKey', val)}
           />
@@ -786,6 +791,7 @@ function FreehandConnectionFields({ id, entry, onRename, onPatch }) {
           type="url"
           className="dv-as-input pv"
           value={cfg.api_base ?? ''}
+          dir="ltr"
           placeholder="https://api.openai.com/v1"
           onChange={(e) => setCfg('api_base', e.target.value)}
         />

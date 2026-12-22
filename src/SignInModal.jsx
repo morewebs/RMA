@@ -353,6 +353,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canCho
               <label className="si-field">
                 {pasteRedirectPrompt ? 'Redirect URL (optional if automatic callback finishes)' : 'Authorization code'}
                 <input className="si-input" value={answer} onChange={(e) => setAnswer(e.target.value)}
+                  dir="ltr"
                   placeholder={pasteRedirectPrompt ? 'Paste http://127.0.0.1:1455/auth/callback?...' : 'Paste your code here'}
                   spellCheck={false} autoComplete="off" disabled={stopping} />
               </label>

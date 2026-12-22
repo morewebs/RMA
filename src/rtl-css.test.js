@@ -76,6 +76,10 @@ test('fields for addresses and commands run left to right, the composer follows 
   assert.equal(read('EndpointManager.jsx').match(/dir="ltr"/g).length, 3)
   assert.match(read('PluginMarketplaces.jsx'), /id="pg-market-source" dir="ltr"/)
   assert.match(read('AddMcpServerModal.jsx'), /dir=\{\['command', 'args', 'url'\]\.includes\(key\) \? 'ltr'/)
+  for (const file of ['AppProvidersEditor.jsx', 'AppSettingsPanel.jsx', 'BotEditorModal.jsx', 'Onboarding.jsx', 'SignInModal.jsx']) {
+    assert.match(read(file), /dir="ltr"/, file)
+  }
+  assert.match(read('rtl.css'), /\.bw-address input,/)
   for (const file of ['ChatView.jsx', 'NewChat.jsx']) assert.match(read(file), /dir="auto"/, file)
 })
 

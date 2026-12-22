@@ -543,6 +543,7 @@ function DefaultModelSection({ appId, settings, onPatch }) {
             type="url"
             className="dv-as-input pv"
             value={settings?.api_base ?? ''}
+            dir="ltr"
             placeholder="https://api.openai.com/v1"
             onChange={(e) => onPatch(['api_base'], e.target.value || undefined)}
           />
@@ -576,6 +577,7 @@ function DefaultModelSection({ appId, settings, onPatch }) {
             type="url"
             className="dv-as-input pv"
             value={settings?.model_catalog_url ?? ''}
+            dir="ltr"
             placeholder="Optional custom catalog JSON URL"
             onChange={(e) => onPatch(['model_catalog_url'], e.target.value || undefined)}
           />
@@ -808,6 +810,7 @@ function PiBehaviorTab({ settings, onPatch }) {
               type="text"
               className="dv-as-input pv"
               value={settings?.shellCommandPrefix ?? ''}
+              dir="ltr"
               placeholder="Optional wrapper command"
               onChange={(e) => onPatch(['shellCommandPrefix'], e.target.value || undefined)}
             />
@@ -1335,6 +1338,7 @@ function AuthAccountsTab({ appId, appName, installed, view, busy, notice, onSign
             className="dv-as-input"
             value={secretInput}
             onChange={(e) => setSecretInput(e.target.value)}
+            dir="ltr"
             placeholder="Paste API key (write-only)"
             autoComplete="off"
             aria-label="API key value"

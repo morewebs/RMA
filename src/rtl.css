@@ -28,6 +28,8 @@ html[dir='rtl'] :is(
   .mx-band,
   .effort-panel-slider,
   .split-targets,
+  .bw-address input,
+  .bp-address,
   .bs-mono,
   .bs-count,
   .bs-code-box,

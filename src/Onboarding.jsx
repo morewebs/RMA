@@ -190,6 +190,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
                 type="password"
                 name="daemon-key"
                 aria-label="Access key"
+                dir="ltr"
                 placeholder="Key (from ~/.openremote/token)"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}

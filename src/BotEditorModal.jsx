@@ -898,6 +898,7 @@ export default function BotEditorModal({
                       className="bt-mono-input"
                       value={remoteEndpoint}
                       onChange={(e) => updateRemoteBackend({ endpoint: e.target.value })}
+                      dir="ltr"
                       placeholder="https://agent.example.com/agui"
                       spellCheck={false}
                     />
