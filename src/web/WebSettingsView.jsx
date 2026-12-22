@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import SettingsView from '../SettingsView.jsx'
+import LanguageRow from '../LanguageRow.jsx'
 import Toggle from '../Toggle.jsx'
 import SidebarSearchSetting from '../SidebarSearchSetting.jsx'
 import WebPushSection from './WebPushSection.jsx'
@@ -137,6 +138,7 @@ function PairedWebSettingsView({ onSidebarSearchChange, target }) {
       </header>
       <h2 className="pn-section">Appearance</h2>
       <div className="pn-list pn-list--tight">
+        <LanguageRow />
         <SidebarSearchSetting mode={prefs.sidebar_search} onChange={(mode) => {
           const landed = set({ sidebar_search: mode })
           setSaveError(!landed)

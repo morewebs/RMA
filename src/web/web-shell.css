@@ -91,7 +91,7 @@
 .rma-scope-shortcut span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rma-scope-shortcut .rma-scope-caret { margin-inline-start: auto; }
 .rma-workspace-state { margin: auto; max-width: 34rem; padding: 20px 26px; text-align: start; align-self: center; }
-.rma-workspace-state h2 { font-size: clamp(20px, 4vw, 27px); letter-spacing: -.035em; margin: 0; }
+.rma-workspace-state h2 { font-size: clamp(20px, 4vw, 27px); letter-spacing: var(--tracking-tightest); margin: 0; }
 .rma-workspace-state p { color: var(--text-3); line-height: 1.5; margin-block: 8px 18px; }
 .rma-workspace-state > div { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .rma-workspace-state button {
@@ -138,7 +138,7 @@
   color: var(--text-1);
   font-size: 17px;
   font-weight: 600;
-  letter-spacing: -.02em;
+  letter-spacing: var(--tracking-tight);
 }
 
 .web-titlebar--phone .web-tb-toggle {

@@ -45,7 +45,7 @@
   margin: 0;
   color: var(--text-1);
   font: 570 28px/1.2 var(--font-sans);
-  letter-spacing: -0.02em;
+  letter-spacing: var(--tracking-tight);
 }
 
 .bd-warning {
@@ -323,7 +323,7 @@
   color: var(--text-1);
   font-size: 12.5px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-snug);
 }
 
 .bd-col-count {

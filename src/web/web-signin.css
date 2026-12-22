@@ -18,7 +18,7 @@
     radial-gradient(46% 38% at 14% 92%, rgba(255, 148, 72, 0.08), transparent 62%),
     var(--door-frame);
   color: var(--door-text);
-  font: 14px/1.5 Inter, system-ui, -apple-system, sans-serif;
+  font: 14px/1.5 var(--font-sans, Inter, system-ui, sans-serif);
 }
 .web-signin.is-embedded {
   background: var(--door-frame);
@@ -65,7 +65,7 @@
   gap: 10px;
   font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.025em;
+  letter-spacing: var(--tracking-display);
   color: var(--door-text);
 }
 .web-signin-brand.is-centered {
@@ -131,7 +131,7 @@
   font-size: 28px;
   line-height: 1.22;
   font-weight: 500;
-  letter-spacing: -0.034em;
+  letter-spacing: var(--tracking-title);
 }
 .web-signin-panel-heading {
   display: flex;
@@ -166,7 +166,7 @@
   box-shadow: 0 28px 80px -30px rgba(0, 0, 0, 0.78);
 }
 .web-signin-door > .web-machine-display { margin-bottom: 22px; }
-.web-signin-door h1 { font-size: 23px; letter-spacing: -0.03em; }
+.web-signin-door h1 { font-size: 23px; letter-spacing: var(--tracking-headline); }
 .web-signin-door > p {
   margin: 10px 0 0;
   color: var(--door-muted);
@@ -251,7 +251,7 @@
   font-size: 15px;
   font-weight: 500;
   line-height: 1.45;
-  letter-spacing: -0.015em;
+  letter-spacing: var(--tracking-close);
   overflow-wrap: anywhere;
 }
 .web-signin-machine-platform {

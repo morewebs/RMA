@@ -284,7 +284,7 @@
   margin-top: 14px;
   color: var(--text-1);
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-snug);
 }
 
 .cv-agent .md-h1 { font-size: 17px; }
@@ -784,7 +784,7 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
   color: var(--text-3);
   font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: var(--tracking-wider);
   text-transform: uppercase;
 }
 
@@ -1099,7 +1099,7 @@ html[data-reduce-motion] .cv-caret {
   color: var(--text-3);
   font-size: 11px;
   font-weight: 500;
-  letter-spacing: 0.02em;
+  letter-spacing: var(--tracking-wide);
 }
 
 .cv-queue-resume {

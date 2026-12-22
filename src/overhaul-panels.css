@@ -39,7 +39,7 @@
 .op-head h1 {
   margin: 0;
   font: 570 28px/1.2 var(--font-sans);
-  letter-spacing: -0.02em;
+  letter-spacing: var(--tracking-tight);
   color: var(--text-1);
 }
 

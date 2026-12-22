@@ -107,7 +107,7 @@
   font-size: 24px;
   font-weight: 600;
   line-height: 30px;
-  letter-spacing: -.02em;
+  letter-spacing: var(--tracking-tight, -0.02em);
 }
 .startup-composer {
   grid-row: 2;
@@ -187,7 +187,7 @@
   .startup-brand { font-size: 17px; font-weight: 600; color: inherit; }
   .startup-brand img, .startup-back, .startup-sidebar, .startup-pane-tools { display: none; }
   .startup-pane { display: flex; flex-direction: column; padding: 0 16px calc(12px + env(safe-area-inset-bottom)); background: none; }
-  .startup-heading { flex: 1; min-height: clamp(76px, 100dvh - 220px, 160px); display: grid; place-items: center; align-self: stretch; margin: 0; font-weight: 500; letter-spacing: -.035em; }
+  .startup-heading { flex: 1; min-height: clamp(76px, 100dvh - 220px, 160px); display: grid; place-items: center; align-self: stretch; margin: 0; font-weight: 500; letter-spacing: var(--tracking-tightest, -0.035em); }
   .startup-composer { order: 2; padding: 14px 12px 8px; border-radius: 22px; }
   .startup-composer textarea { min-height: 24px; padding-inline: 4px; font-size: 16px; line-height: 24px; }
   .startup-composer-tools { height: 44px; margin-top: 6px; }

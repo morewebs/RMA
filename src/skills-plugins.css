@@ -19,7 +19,7 @@
 .skills-plugins-head h1 {
   margin: 0 0 10px;
   font: 600 24px/30px var(--font-sans);
-  letter-spacing: -.02em;
+  letter-spacing: var(--tracking-tight);
 }
 
 .skills-plugins-head nav {

@@ -96,7 +96,9 @@
   --motion-travel: 290ms;
   --motion-step: 40ms;
   --motion-land: cubic-bezier(.22, .72, .18, 1);
-  --font-sans: 'Inter', -apple-system, 'Segoe UI', system-ui, sans-serif;
+  /* The family for a script Inter lacks, set per language below. */
+  --font-script: 'Segoe UI';
+  --font-sans: 'Inter', var(--font-script), -apple-system, 'Segoe UI', system-ui, sans-serif;
   /* The sheets already read var(--font-mono, 'Geist Mono', ...) and fell back
      to the stack below; naming it here makes the fallback unreachable and the
      contract's mono family one token, the way the sans family already is. */
@@ -106,6 +108,91 @@
   --type-label: 14px/20px;
   --type-section: 15px/20px;
   --type-title: 22px/28px;
+  --leading-ui: normal;
+  /* Letter spacing is always one of these, so a language can switch it off. */
+  --tracking-tightest: -0.035em;
+  --tracking-title: -0.034em;
+  --tracking-heading: -0.032em;
+  --tracking-headline: -0.03em;
+  --tracking-display: -0.025em;
+  --tracking-tight: -0.02em;
+  --tracking-close: -0.015em;
+  --tracking-snug: -0.01em;
+  --tracking-slight: -0.005em;
+  --tracking-loose: 0.01em;
+  --tracking-wide: 0.02em;
+  --tracking-wider: 0.04em;
+}
+
+/* Each language names fonts for its own script. <html lang> also picks which
+   shapes Han characters take in Chinese and Japanese. */
+:root:lang(zh-Hans) {
+  --font-script: 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC';
+}
+
+:root:lang(zh-Hant) {
+  --font-script: 'Microsoft JhengHei UI', 'PingFang TC';
+}
+
+:root:lang(ja) {
+  --font-script: 'Yu Gothic UI', 'Hiragino Sans';
+}
+
+:root:lang(ko) {
+  --font-script: 'Malgun Gothic', 'Apple SD Gothic Neo';
+}
+
+:root:lang(hi) {
+  --font-script: 'Nirmala UI', 'Kohinoor Devanagari', 'Noto Sans Devanagari';
+}
+
+:root:lang(bn) {
+  --font-script: 'Nirmala UI', 'Kohinoor Bangla', 'Noto Sans Bengali';
+}
+
+:root:lang(th) {
+  --font-script: 'Leelawadee UI', 'Thonburi', 'Noto Sans Thai';
+}
+
+:root:lang(ar) {
+  --font-script: 'Segoe UI', 'Geeza Pro', 'Noto Sans Arabic';
+}
+
+/* Letter spacing breaks Arabic joining and pulls apart the other scripts'
+   clusters. */
+:root:lang(ar),
+:root:lang(hi),
+:root:lang(bn),
+:root:lang(th),
+:root:lang(zh-Hans),
+:root:lang(zh-Hant),
+:root:lang(ja),
+:root:lang(ko) {
+  --tracking-tightest: 0;
+  --tracking-title: 0;
+  --tracking-heading: 0;
+  --tracking-headline: 0;
+  --tracking-display: 0;
+  --tracking-tight: 0;
+  --tracking-close: 0;
+  --tracking-snug: 0;
+  --tracking-slight: 0;
+  --tracking-loose: 0;
+  --tracking-wide: 0;
+  --tracking-wider: 0;
+}
+
+/* Marks above and below the line need room in fixed-height controls. */
+:root:lang(th),
+:root:lang(hi),
+:root:lang(bn),
+:root:lang(ar) {
+  --leading-ui: 1.6;
+  --type-caption: 12px/18px;
+  --type-ui: 13px/20px;
+  --type-label: 14px/22px;
+  --type-section: 15px/22px;
+  --type-title: 22px/32px;
 }
 
 /* Surface fades leave layout and hit targets in place. */
@@ -149,6 +236,7 @@ body {
   background: var(--bg-app);
   color: var(--text-1);
   font-family: var(--font-sans);
+  line-height: var(--leading-ui);
   -webkit-font-smoothing: antialiased;
 }
 

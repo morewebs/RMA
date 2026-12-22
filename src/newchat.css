@@ -59,7 +59,7 @@
   font-size: 1.5rem;
   font-weight: 600;
   line-height: 1.25;
-  letter-spacing: -0.02em;
+  letter-spacing: var(--tracking-tight);
   text-wrap: balance;
 }
 
@@ -725,7 +725,7 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   font-size: 24px;
   font-weight: 500;
   line-height: 1.25;
-  letter-spacing: -0.035em;
+  letter-spacing: var(--tracking-tightest);
   color: var(--text-1);
   text-wrap: balance;
 }

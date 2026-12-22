@@ -17,7 +17,7 @@
 .dv-title {
   margin: 0;
   font: 600 var(--type-title) var(--font-sans);
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-snug);
   color: var(--text-1);
 }
 

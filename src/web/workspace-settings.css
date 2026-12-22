@@ -146,7 +146,7 @@
 .wst-content:focus { outline: none; }
 .wst-content-inner { width: 100%; max-width: 850px; margin-inline: auto; padding: 25px var(--wst-inset) 42px; }
 .wst .wst-heading, .wst .settings--embedded .stg-head { margin-block-end: 22px; }
-.wst-heading h2, .wst .settings--embedded .stg-title { font: 650 28px/1.18 var(--font-sans); letter-spacing: -.032em; }
+.wst-heading h2, .wst .settings--embedded .stg-title { font: 650 28px/1.18 var(--font-sans); letter-spacing: var(--tracking-heading); }
 .wst-heading h2:focus { outline: none; }
 .wst .wst-heading p, .wst .settings--embedded .stg-lead { margin-top: 6px; max-width: 62ch; color: var(--text-3); font: 400 var(--type-label) var(--font-sans); }
 .wst-section { min-width: 0; margin-top: var(--wst-section-gap); }

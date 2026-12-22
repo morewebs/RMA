@@ -61,7 +61,7 @@
   gap: 14px 24px;
   margin-bottom: 20px;
 }
-.teams-panel .teams-head h1 { font: var(--tm-title); letter-spacing: -0.035em; }
+.teams-panel .teams-head h1 { font: var(--tm-title); letter-spacing: var(--tracking-tightest); }
 .teams-head p { max-width: 60ch; margin-top: 6px; color: var(--tm-muted); font-size: 14px; line-height: 1.55; }
 .teams-head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
@@ -287,7 +287,7 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
   box-shadow: inset 0 0 0 1px oklch(0.62 0.09 var(--tm-hue) / 0.4);
   color: oklch(0.92 0.06 var(--tm-hue));
   font: 650 15px/1 var(--font-sans);
-  letter-spacing: 0.02em;
+  letter-spacing: var(--tracking-wide);
 }
 .teams-mark.is-small { width: 24px; height: 24px; border-radius: var(--radius-compact); font-size: 11px; letter-spacing: 0; }
 .teams-picker-count { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -301,7 +301,7 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
   gap: 10px 20px;
 }
 .teams-switcher { display: flex; min-width: 0; align-items: center; gap: 12px; }
-.teams-switcher h2 { min-width: 0; font: 650 22px/1.25 var(--font-sans); letter-spacing: -0.025em; overflow-wrap: anywhere; text-align: left; }
+.teams-switcher h2 { min-width: 0; font: 650 22px/1.25 var(--font-sans); letter-spacing: var(--tracking-display); overflow-wrap: anywhere; text-align: left; }
 .teams-switcher-btn {
   display: flex;
   min-width: 0;

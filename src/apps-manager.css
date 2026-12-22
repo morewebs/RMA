@@ -1393,7 +1393,7 @@
   margin: 0;
   color: var(--text-1);
   font: 650 clamp(20px, 2.4vw, 28px)/1.15 var(--font-sans);
-  letter-spacing: -0.025em;
+  letter-spacing: var(--tracking-display);
   overflow-wrap: anywhere;
 }
 

@@ -356,7 +356,12 @@ export default function PickerMenu({
                     {renderIcon?.(item)}
                     {/* an item marked veiled carries the user's own name for a thing
                         (a project, a machine): privacy mode blurs it */}
-                    <span className={item.veiled ? 'nc-item-name pv' : 'nc-item-name'}>{markMatch(item.name, query)}</span>
+                    <span
+                      className={item.veiled ? 'nc-item-name pv' : 'nc-item-name'}
+                      // A name in its own language is read and shaped as that language.
+                      lang={item.lang}
+                      dir={item.lang ? 'auto' : undefined}
+                    >{markMatch(item.name, query)}</span>
                     {/* the catalog's second fact about the row (a model's cost
                         tier): ordered after the marks so it takes the full
                         width under them, see nc-item-detail */}

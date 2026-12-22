@@ -7,6 +7,7 @@
 // serves every desktop. `Ctrl` in a combo is only ever the literal
 // Control key on macOS (on the others it is `Mod`).
 
+import { normalizeSearch } from './i18n/search-text.js'
 import { FEATURES } from './features/views.js'
 
 const PREFS_KEY = 'openremote-shortcuts'
@@ -429,9 +430,9 @@ export function isOverridden(overrides, actionId) {
 // beat gaps. Null when the text doesn't contain the query's letters in
 // order at all.
 export function fuzzyScore(query, text) {
-  const q = query.trim().toLowerCase()
+  const q = normalizeSearch(query)
   if (!q) return 0
-  const t = String(text ?? '').toLowerCase()
+  const t = normalizeSearch(text)
   const at = t.indexOf(q)
   if (at !== -1) {
     const wordStart = at === 0 || /[\s\-_/.\\]/.test(t[at - 1])

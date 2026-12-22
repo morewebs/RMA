@@ -71,7 +71,7 @@
   white-space: nowrap;
   color: var(--text-1);
   font: 500 12.5px/16px var(--font-sans);
-  letter-spacing: -0.005em;
+  letter-spacing: var(--tracking-slight);
 }
 
 .cw-meta-hint {

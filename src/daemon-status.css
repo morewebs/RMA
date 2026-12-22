@@ -42,7 +42,7 @@
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-snug);
   color: var(--text-1);
 }
 

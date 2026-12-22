@@ -1792,7 +1792,8 @@ files).
 ## Adapted code
 
 `src/i18n/` adapts the language resolution, plural fallback, interpolation and
-short date names of Coucou's `windows/src/i18n/i18n.ts`, under the MIT license:
+short date names of Coucou's `windows/src/i18n/i18n.ts`, and `src/i18n/search-text.js` the search
+normalisation of its `windows/src/hub/search.ts`, under the MIT license:
 
 ```text
 MIT License

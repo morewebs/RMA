@@ -35,6 +35,7 @@ import DeleteChatModal from './DeleteChatModal.jsx'
 import { AppsManager } from './HarnessManagerModal.jsx'
 
 import PickerMenu from './PickerMenu.jsx'
+import LanguageRow from './LanguageRow.jsx'
 import Toggle from './Toggle.jsx'
 import SidebarSearchSetting from './SidebarSearchSetting.jsx'
 import SidebarShortcutsSetting from './SidebarShortcutsSetting.jsx'
@@ -1207,6 +1208,7 @@ export default function SettingsView({
             <p className="stg-lead">Customize the sidebar, spacing, motion and privacy.</p>
           </header>
           <div className="pn-list pn-list--tight">
+            <LanguageRow />
             <SidebarSearchSetting mode={prefs.sidebar_search} onChange={(mode) => {
               if (setPref({ sidebar_search: mode })) onSidebarSearchChange?.(mode)
             }} />

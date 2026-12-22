@@ -1284,7 +1284,7 @@ html[data-reduce-motion] .pg-spin {
 .pg-detail-identity h2 {
   margin: 0;
   font: 600 var(--type-title) var(--font-sans);
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-snug);
 }
 
 .pg-detail-identity p {

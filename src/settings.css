@@ -38,7 +38,7 @@
   margin: 0;
   color: var(--text-1);
   font: 650 var(--type-title) var(--font-sans);
-  letter-spacing: -0.03em;
+  letter-spacing: var(--tracking-headline);
 }
 
 /* ── search ── */
@@ -242,7 +242,7 @@
   margin: 0;
   color: var(--text-1);
   font: 650 26px/1.15 var(--font-sans);
-  letter-spacing: -0.035em;
+  letter-spacing: var(--tracking-tightest);
 }
 
 .stg-lead {
@@ -901,4 +901,9 @@ html[data-density='compact'] .am-rule {
 
 html[data-reduce-motion] .stg-int-card {
   transition: none;
+}
+
+/* The mark beside a row name sits on the text line. */
+.pn-name > svg {
+  vertical-align: -2px;
 }

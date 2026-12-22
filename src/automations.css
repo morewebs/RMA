@@ -38,7 +38,7 @@
   color: var(--text-1);
   font-size: 26px;
   font-weight: 650;
-  letter-spacing: -0.035em;
+  letter-spacing: var(--tracking-tightest);
 }
 
 .am-head p,
@@ -239,7 +239,7 @@
   color: var(--text-1);
   font-size: 21px;
   font-weight: 600;
-  letter-spacing: -0.035em;
+  letter-spacing: var(--tracking-tightest);
   font-variant-numeric: tabular-nums;
 }
 
