@@ -75,11 +75,14 @@ export default function Overview({ slot, others, prefs, bots, turn, onPress, onO
   )
 }
 
-export function Empty({ slots, prefs, bots, text, onPress }) {
+export function Empty({ slots, prefs, bots, text, onPress, onNewChat }) {
   return (
     <div className="isl-empty">
       <span>{text}</span>
-      <Others others={slots} prefs={prefs} bots={bots} onPress={onPress} />
+      <div className="isl-empty-row">
+        <Others others={slots} prefs={prefs} bots={bots} onPress={onPress} />
+        <button type="button" className="isl-text-button" onClick={onNewChat}>{t('New chat')}</button>
+      </div>
     </div>
   )
 }

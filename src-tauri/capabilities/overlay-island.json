@@ -4,5 +4,5 @@
   "description": "The island reads the daemon with the console's own token",
   "webviews": ["ovl-island"],
   "platforms": ["windows", "linux", "macOS"],
-  "permissions": ["allow-daemon-info"]
+  "permissions": ["allow-daemon-info", "dialog:allow-open"]
 }

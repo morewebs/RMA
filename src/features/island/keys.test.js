@@ -36,10 +36,10 @@ test('Esc folds for later with a request, collapses unless pinned', () => {
 test('the island keys are their own scope and can be rebound', () => {
   assert.equal(new Set(ISLAND_ACTIONS.map((a) => a.id)).size, ISLAND_ACTIONS.length)
   assert.equal(new Set(ISLAND_ACTIONS.map((a) => a.keys)).size, ISLAND_ACTIONS.length)
-  const { overrides, displaced } = rebind({}, 'island-pin', 'Mod+K')
-  // Mod+K is the palette's in the console: another scope keeps it.
+  const { overrides, displaced } = rebind({}, 'island-pin', 'Mod+J')
+  // Mod+J is the browser's in the console: another scope keeps it.
   assert.deepEqual(displaced, [])
-  assert.deepEqual(islandKeyAction(press('KeyK'), { open: true, overrides }), { kind: 'pin' })
+  assert.deepEqual(islandKeyAction(press('KeyJ'), { open: true, overrides }), { kind: 'pin' })
   assert.equal(islandKeyAction(press('KeyP'), { open: true, overrides }), null)
 })
 
@@ -49,4 +49,10 @@ test('the engine’s own print, find and reload keys are stopped', () => {
   assert.equal(isEngineKey({ key: 'F3' }), true)
   for (const code of ['KeyA', 'KeyC', 'KeyV', 'KeyX', 'KeyZ']) assert.equal(isEngineKey(press(code)), false, code)
   assert.equal(isEngineKey(press('KeyP', { ctrlKey: false })), false)
+})
+
+test('Ctrl+K clears the new chat card and does nothing elsewhere', () => {
+  const event = { key: 'k', code: 'KeyK', ctrlKey: true }
+  assert.deepEqual(islandKeyAction(event, { open: true, view: 'new' }), { kind: 'newChat' })
+  assert.equal(islandKeyAction(event, { open: true, view: 'overview' }), null)
 })

@@ -11,6 +11,8 @@ export function createIslandController({ play = () => {}, hushed = () => false, 
   let inside = false
   // A request folded for later keeps its pin while the island is compact.
   let held = false
+  // A system dialog or a drag holds the island open for as long as it lasts.
+  let busy = false
   let value = null
 
   const read = () => ({
@@ -18,6 +20,7 @@ export function createIslandController({ play = () => {}, hushed = () => false, 
     pinned: fsm.pinned,
     autoFoldDueAt: fsm.autoFoldDueAt,
     autoFoldSeconds: fsm.autoFoldSeconds,
+    inside,
   })
   value = read()
 
@@ -32,7 +35,7 @@ export function createIslandController({ play = () => {}, hushed = () => false, 
     if (to === 'open') cue('open')
     if (from === 'open') {
       cue('close')
-      if (!held) fsm.pinned = false
+      if (!held && !busy) fsm.pinned = false
     }
     if (from === 'folded' && to === 'compact') cue('peek')
     // Arriving where the pointer is not counts as the pointer leaving.
@@ -108,6 +111,23 @@ export function createIslandController({ play = () => {}, hushed = () => false, 
       fsm.pinned = on
       if (on) fsm.cancelTimers()
       else if (!inside && fsm.state === 'open') fsm.pointerLeft()
+    }),
+    /** Stays open while something outside its shape is being used. */
+    holdOpen: act((on) => {
+      if (on === busy) return
+      busy = on
+      if (on) {
+        fsm.pinned = true
+        if (fsm.state === 'open') fsm.cancelTimers()
+        else fsm.forceOpen()
+      } else {
+        fsm.pinned = held
+        if (!inside) fsm.pointerLeft()
+      }
+    }),
+    /** Typing counts as being there: the countdown starts again. */
+    touch: act(() => {
+      if (fsm.state === 'open' && !inside && !fsm.pinned) fsm.pointerLeft()
     }),
     /** The fold button and Esc. A waiting request is folded, never dropped. */
     collapse: act(({ requestWaiting = false } = {}) => {

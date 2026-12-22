@@ -121,6 +121,7 @@ export const ISLAND_ACTIONS = [
   })),
   { id: 'island-settings', group: 'island', label: 'Island: open its settings', keys: 'Mod+,' },
   { id: 'island-pin', group: 'island', label: 'Island: keep it open', keys: 'Mod+P' },
+  { id: 'island-new-chat', group: 'island', label: 'Island: clear the new chat', keys: 'Mod+K' },
 ]
 
 // Global actions are native desktop bindings, never dispatched by keydown.

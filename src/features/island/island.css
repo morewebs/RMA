@@ -740,3 +740,115 @@
 .isl-usage-card { overflow-y: auto; font: 400 var(--type-caption) var(--font-sans); }
 .isl-usage-card .usage-details { gap: var(--space-1); }
 .isl-usage-card .isl-note { margin: 0; }
+
+.isl-tabs {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.isl-tab {
+  block-size: var(--control-compact);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: none;
+  color: var(--text-muted);
+  font: 600 var(--type-caption) var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.isl-tab[aria-selected='true'] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+}
+
+.isl-tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.isl-empty-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.isl-new {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  block-size: 111px;
+  margin-block-start: var(--space-2);
+}
+
+.isl-new-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.isl-folder { max-inline-size: 240px; }
+
+.isl-folder span,
+.isl-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.isl-file {
+  margin-inline-start: auto;
+  min-inline-size: 0;
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.isl-field {
+  flex: 1;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  block-size: var(--control-standard);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-compact);
+  background: var(--surface-field);
+  color: var(--text-primary);
+  font: 400 var(--type-ui) var(--font-sans);
+  user-select: text;
+}
+
+textarea.isl-field {
+  padding-block: var(--space-1);
+  resize: none;
+}
+
+.isl-field:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.isl-text-button.isl-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #14202e;
+}
+
+.isl-text-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.isl-hint {
+  overflow: hidden;
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.isl-hint.is-error { color: var(--red); }

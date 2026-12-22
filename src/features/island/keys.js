@@ -3,7 +3,7 @@
 
 import { actionForCombo, comboFromEvent, islandBindings } from '../../shortcuts.js'
 
-export function islandKeyAction(event, { open, requestWaiting = false, pinned = false, inTextField = false, overrides = {}, mac = false }) {
+export function islandKeyAction(event, { open, view = null, requestWaiting = false, pinned = false, inTextField = false, overrides = {}, mac = false }) {
   if (!open) return null
   if (event.key === 'Escape') {
     if (requestWaiting) return { kind: 'foldForLater' }
@@ -17,6 +17,8 @@ export function islandKeyAction(event, { open, requestWaiting = false, pinned = 
     return inTextField ? null : { kind: 'cycle', delta: id === 'island-next-slot' ? 1 : -1 }
   }
   if (id === 'island-settings') return { kind: 'settings' }
+  // Only on the new chat card, where it clears it.
+  if (id === 'island-new-chat') return view === 'new' ? { kind: 'newChat' } : null
   if (id === 'island-pin') return requestWaiting ? null : { kind: 'pin' }
   const slot = /^island-slot-([1-9])$/.exec(id)
   return slot ? { kind: 'slot', number: Number(slot[1]) } : null

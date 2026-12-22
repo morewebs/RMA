@@ -37,12 +37,16 @@ import Compact from '../views/Compact.jsx'
 import Folded from '../views/Folded.jsx'
 import Overview, { Empty } from '../views/Overview.jsx'
 import QuickSettings from '../views/QuickSettings.jsx'
+import NewChat from '../views/NewChat.jsx'
 import Request from '../views/Request.jsx'
 import { chatQuestion } from '../../../chat-question.js'
 import '../island.css'
 
 const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 const TEXT_STYLES = ['time', 'datetime', 'usage', 'playing']
+const EMPTY_DRAFT = { harness: null, folder: null, text: '', chatId: null }
+// The views that are typed into take the keyboard while they are up.
+const TYPING = ['new']
 
 // Quiet hours are set in the main window; the stored setting is read as it is.
 const notifyPrefs = createNotifyStore({ storage: typeof localStorage === 'undefined' ? null : localStorage })
@@ -192,14 +196,14 @@ function useIsland() {
 // The state the page draws. It lags the machine in one direction: the window
 // grows back to the panel before the island animates out of the fold.
 function useDrawnState(state, flags, shape) {
-  const { wake, foldedWidth: width, view, picker, clock, gauge } = flags
+  const { wake, foldedWidth: width, view, picker, clock, gauge, menu } = flags
   const [drawn, setDrawn] = useState({ state, motion: 'close' })
   // The shell first shows the window already folded.
   const last = useRef({ state: 'folded', rect: null, shrunk: true, size: FOLDED })
 
   useEffect(() => {
     let gone = false
-    const rect = shapeRect(state, { wake, foldedWidth: width, view, picker, clock, gauge })
+    const rect = shapeRect(state, { wake, foldedWidth: width, view, picker, clock, gauge, menu })
     const order = ['folded', 'compact', 'open']
     const motion = order.indexOf(state) > order.indexOf(last.current.state) ? 'open' : 'close'
     last.current.state = state
@@ -231,7 +235,7 @@ function useDrawnState(state, flags, shape) {
       gone = true
       if (timer !== null) clearTimeout(timer)
     }
-  }, [state, wake, width, view, picker, clock, gauge, shape])
+  }, [state, wake, width, view, picker, clock, gauge, menu, shape])
 
   return drawn
 }
@@ -276,13 +280,21 @@ function SoundButton() {
 }
 
 // The request card's own head takes this row's place.
-function Header({ island, pinned, waiting, onShowCard, quick, onQuick, usage }) {
+function Header({ island, pinned, waiting, onShowCard, page, onPage, onQuick, usage }) {
   const pinLabel = pinned ? t('Let it fold') : t('Keep open')
+  const tabs = [['overview', t('Overview')], ['new', t('New chat')]]
   return (
     <div className="isl-head">
-      <span className="isl-title">{t('Overview')}</span>
+      <div className="isl-tabs" role="tablist">
+        {tabs.map(([id, label]) => (
+          <button key={id} type="button" role="tab" className="isl-tab"
+            aria-selected={page === id || (id === 'overview' && page === 'empty')} onClick={() => onPage(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
       {usage}
-      <button type="button" className="isl-button isl-gear" aria-pressed={quick} aria-label={t('Quick settings')}
+      <button type="button" className="isl-button isl-gear" aria-pressed={page === 'quick'} aria-label={t('Quick settings')}
         title={t('Quick settings')} onClick={onQuick}>
         <GearSix aria-hidden="true" />
       </button>
@@ -410,6 +422,8 @@ export default function Island() {
   const { island, view, prefs: stored, setPrefs, chats, bots, accounts, turn, feed, shape } = useIsland()
   const prefs = stored ?? DEFAULT_PREFS
   const [front, setFront] = useState(null)
+  const [draft, setDraft] = useState(EMPTY_DRAFT)
+  const [menu, setMenu] = useState(false)
   const [page, setPage] = useState('empty')
 
   // A Bot that was deleted is dropped from the slots, not drawn as its id.
@@ -475,8 +489,20 @@ export default function Island() {
   useEffect(() => { if (shownPage !== 'overview' && shownPage !== 'empty') setUsageCard(null) }, [shownPage])
 
   const gauge = prefs.usageCompact
-  const sizing = { wake, foldedWidth: width, view: shownPage, picker, clock: Boolean(prefs.compactClock), gauge }
+  const sizing = {
+    wake, foldedWidth: width, view: shownPage, picker, clock: Boolean(prefs.compactClock), gauge,
+    menu: menu && view.state === 'open',
+  }
   const drawn = useDrawnState(view.state, sizing, shape)
+
+  const typingView = open && TYPING.includes(shownPage)
+  useEffect(() => {
+    if (!typingView) return undefined
+    const field = () => document.querySelector('.isl-autofocus')?.focus()
+    if (hasTauri) shell.focus(true).then(field, () => {})
+    else field()
+    return () => { if (hasTauri) shell.focus(false).catch(() => {}) }
+  }, [typingView])
 
   const openChat = useCallback((chatId, popout) => {
     if (hasTauri) shell.openChat(chatId, Boolean(popout)).catch((error) => console.error('RMA: the chat could not open', error))
@@ -510,11 +536,21 @@ export default function Island() {
     else setPrefs((value) => ({ ...value, autoFoldSeconds: seconds }))
   }
   const openSettings = () => { if (hasTauri) shell.openSettings().catch(() => {}) }
+  const showPage = (next) => setPage(next === 'overview' ? openingView({ request: null, slots }) === 'empty' ? 'empty' : 'overview' : next)
+  const onDraft = useCallback((patch) => setDraft((value) => ({ ...value, ...patch })), [])
+  const holdOpen = useCallback((on) => island.holdOpen(on), [island])
+  // A new chat takes its App's slot and the front; the island folds back.
+  const started = (harness) => {
+    setDraft(EMPTY_DRAFT)
+    setFront(`app:${harness}`)
+    setPage('overview')
+    island.collapse()
+  }
 
   const act = useRef(null)
   act.current = (event) => {
     const action = islandKeyAction(event, {
-      open, pinned: view.pinned, requestWaiting: Boolean(request), mac,
+      open, view: shownPage, pinned: view.pinned, requestWaiting: Boolean(request), mac,
       inTextField: typesIn(event.target), overrides: loadOverrides(),
     })
     if (!action) return false
@@ -525,6 +561,8 @@ export default function Island() {
         show(slot)
         setPage('overview')
       }
+    } else if (action.kind === 'newChat') {
+      setDraft(EMPTY_DRAFT)
     } else if (action.kind === 'settings') {
       openSettings()
     } else if (action.kind === 'pin') island.setPinned(!view.pinned)
@@ -577,7 +615,7 @@ export default function Island() {
             <div className="isl-open" style={{ blockSize: size.h - 1 }}>
               {!asking && (
                 <Header island={island} pinned={view.pinned} waiting={Boolean(request)}
-                  onShowCard={() => setPage('request')} quick={shownPage === 'quick'} onQuick={toggleQuick}
+                  onShowCard={() => setPage('request')} page={shownPage} onPage={showPage} onQuick={toggleQuick}
                   usage={(
                     <UsagePills apps={prefs.usageOpen} accounts={accounts} shown={usageCard}
                       onShow={(app) => {
@@ -595,13 +633,17 @@ export default function Island() {
                     typing.current = true
                     if (hasTauri) shell.focus(true).then(() => field.focus(), () => {})
                   }} />
+              ) : shownPage === 'new' && chats.connected ? (
+                <NewChat api={feed.current?.api()} sessions={chats.sessions} draft={draft} onDraft={onDraft}
+                  onStarted={started} onMenu={setMenu} onDialog={holdOpen} onTyping={island.touch} />
               ) : shownPage === 'quick' ? (
                 <QuickSettings autoFoldSeconds={prefs.autoFoldSeconds} connected={chats.connected}
                   readCloud={readCloud} onAutoFold={saveAutoFold} onOpenSettings={openSettings} />
               ) : !chats.connected ? (
                 <div className="isl-empty"><span>{headline(chats)}</span></div>
               ) : shownPage === 'empty' && !usageCard ? (
-                <Empty slots={slots} {...faces} text={headline(chats)} onPress={press} />
+                <Empty slots={slots} {...faces} text={headline(chats)} onPress={press}
+                  onNewChat={() => setPage('new')} />
               ) : (
                 <Overview slot={focused} others={others} {...faces} turn={turn} onPress={press} onOpen={openChat}
                   card={usageCard && (

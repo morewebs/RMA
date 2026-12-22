@@ -16,10 +16,12 @@ export const SHRINK_MS = 420
 /** A folded window that is already small grows at once, or its new words are cut off. */
 export const shrinkDelay = (shrunk, from, to) => (shrunk && (to.w > from.w || to.h > from.h) ? 0 : SHRINK_MS)
 
-export function targetSize(state, { wake = false, foldedWidth = FOLDED.w, view, picker = false, clock = false, gauge = false } = {}) {
+export function targetSize(state, { wake = false, foldedWidth = FOLDED.w, view, picker = false, clock = false, gauge = false, menu = false } = {}) {
   if (state === 'folded') return wake ? STRIP : { w: foldedWidth, h: FOLDED.h }
   // The clock and the usage gauge together need room of their own.
   if (state === 'compact') return clock && gauge ? { w: COMPACT.w + 64, h: COMPACT.h } : COMPACT
+  // A dropdown has to fit inside the shape, which is what takes the mouse.
+  if (menu) return { w: OPEN.w, h: PANEL.h - 20 }
   // A card with options to pick from needs the extra room.
   return view === 'request' && picker ? { w: OPEN.w, h: 200 } : OPEN
 }
