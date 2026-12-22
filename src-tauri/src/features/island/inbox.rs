@@ -273,7 +273,7 @@ mod tests {
         assert!(inbox.collect("chat", "main", |_| false).is_empty());
         assert_eq!(
             inbox.collect("chat", "chat-win-1", |_| false),
-            [path.clone()]
+            std::slice::from_ref(&path)
         );
         // Closed before it took the file: whoever shows the chat next gets it.
         inbox.queue("chat", &token, "chat-win-1").unwrap();
