@@ -97,6 +97,7 @@ import LeadWorkersModal from './LeadWorkersModal.jsx'
 import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } from './features/index.jsx'
 import ChatWindowShell from './ChatWindowShell.jsx'
 import NotifyWatcher from './features/notify/NotifyWatcher.jsx'
+import WhatsNew from './whats-new/WhatsNew.jsx'
 import {
   canPopOutChat,
   getChatWindowState,
@@ -1888,6 +1889,7 @@ function Shell() {
       <FeatureShortcuts onOpen={goView} enabled={activeKeys} />
       {/* A view over the app covers the chats, so none counts as looked at. */}
       <NotifyWatcher visible={popup ? '' : watchKey} onOpenChat={(id) => { setPopup(null); openInFocus(id) }} />
+      <WhatsNew busy={!onboarded || manualConnect || Boolean(popup)} />
       {manualConnect ? (
         <div className="app-body">
           <Onboarding

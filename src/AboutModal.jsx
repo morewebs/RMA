@@ -3,7 +3,9 @@ import { CaretLeft, CaretRight, CircleNotch, X } from '@phosphor-icons/react'
 import { getVersion } from '@tauri-apps/api/app'
 import { version as packageVersion } from '../package.json'
 import './about.css'
-import { hasTauri, isMobile } from './platform.js'
+import { hasTauri, isMobile, openExternal } from './platform.js'
+import { t } from './i18n/index.js'
+import { SUPPORT_URL } from './support.js'
 import { usePhoneLayout } from './phone-layout.js'
 import { SplashMark } from './Splash.jsx'
 import { useBack } from './use-back.js'
@@ -106,6 +108,11 @@ export default function AboutModal({ onClose, daemonVersion, api }) {
             <button type="button" className="ab-btn ab-btn--block" onClick={() => setView('licenses')}>
               Third-party licenses
             </button>
+            {SUPPORT_URL && (
+              <button type="button" className="ab-btn ab-btn--block" onClick={() => openExternal(SUPPORT_URL).catch(() => {})}>
+                {t('Support RMA')}
+              </button>
+            )}
           </>
         ) : noticesError !== null ? (
           <>
@@ -187,6 +194,12 @@ function AboutScreen({
               </span>
               <CaretRight size={18} />
             </button>
+            {SUPPORT_URL && (
+              <button type="button" className="ab-row ab-row--link" onClick={() => openExternal(SUPPORT_URL).catch(() => {})}>
+                <span className="ab-row-copy"><span className="ab-row-label">{t('Support RMA')}</span></span>
+                <CaretRight size={18} />
+              </button>
+            )}
           </div>
         </div>
       ) : (

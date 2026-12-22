@@ -166,6 +166,13 @@ runs, and that the app comes back on the new version with its chats.
 Older nightlies that lack the in-app installer need one manual update before
 they can use it. This applies to Android and to Linux AppImages.
 
+## What's new in the app
+
+A version bump also adds that version's entry to
+`src/whats-new/whats-new.json`: one to four items, each a known glyph, a title of
+at most 48 characters and a line of at most 110, in every shipped language.
+`npm test` fails without it.
+
 ## Group the downloads in release notes
 
 End each `release-notes/vX.Y.Z.md` with a short **Downloads** section so people can find their file among the assets:

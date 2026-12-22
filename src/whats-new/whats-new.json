@@ -1,0 +1,22 @@
+[
+  {
+    "version": "0.6.19",
+    "items": [
+      {
+        "icon": "bell",
+        "title": { "en": "Cards and sounds when a chat needs you" },
+        "detail": { "en": "Choose what each event does in Settings, with quiet hours for the night." }
+      },
+      {
+        "icon": "clock",
+        "title": { "en": "A Focus timer" },
+        "detail": { "en": "Work, then rest, on repeat. Turn it on in Settings, under Focus timer." }
+      },
+      {
+        "icon": "eye",
+        "title": { "en": "Settings search reads every word" },
+        "detail": { "en": "Accents no longer matter, and the tab you name comes first." }
+      }
+    ]
+  }
+]
