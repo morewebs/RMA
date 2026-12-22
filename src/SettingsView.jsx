@@ -38,7 +38,7 @@ import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
 import SidebarSearchSetting from './SidebarSearchSetting.jsx'
 import SidebarShortcutsSetting from './SidebarShortcutsSetting.jsx'
-import { FEATURE_SETTINGS, SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, visibleSettingGroups } from './settings-search.js'
+import { FEATURE_SETTINGS, RESULT_LIMIT, SETTINGS_ENTRIES, dynamicEntries, resultToOpen, searchSettings, visibleSettingGroups } from './settings-search.js'
 import { FEATURE_CATEGORY_ICONS, FeatureSettingsSection } from './features/settings-sections.jsx'
 import { projectName } from './projects.js'
 import { focusables } from './dialog-focus.js'
@@ -110,7 +110,6 @@ const CATEGORY_ICONS = {
   ...FEATURE_CATEGORY_ICONS,
 }
 const COMPACT_WIDTH = 680
-const MAX_RESULTS = 24
 
 // The browser's keys are listed only where there is a browser: the desktop
 // app, not a phone or a plain browser tab.
@@ -803,7 +802,7 @@ export default function SettingsView({
     [index, absent, sectionIds],
   )
   const results = useMemo(() => searchSettings(query, searchable), [query, searchable])
-  const shown = results.slice(0, MAX_RESULTS)
+  const shown = results.slice(0, RESULT_LIMIT)
 
   // The Keyboard tab's own filter: an action answers by its name, its
   // group, and both spellings of its key, and the row being rebound stays
