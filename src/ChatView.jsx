@@ -73,6 +73,16 @@ import { useComposerDraft } from './useComposerDraft.js'
 import FileChangeCard from './FileChangeCard.jsx'
 import { fileChangeCards } from './file-change-card.js'
 import { toolTitle } from './decision-text.js'
+import { t } from './i18n/index.js'
+import { offeredOptions } from './features/attention/roles.js'
+import { secretTarget } from './features/attention/secret.js'
+import { revealStore } from './features/attention/reveal.js'
+import { cardKey, takesText } from './features/attention/keys.js'
+import { placeInLine, requestLine } from './features/attention/queue.js'
+import { planOf, planTitle } from './features/attention/plan.js'
+import { useClickGuard } from './features/attention/use-guard.js'
+import './features/attention/attention.css'
+import { useReveal } from './features/attention/use-reveal.js'
 import { addAttachment, removeAttachment, setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
@@ -327,6 +337,7 @@ function useSteadyWords(words, live) {
 function WorkCluster({ items, active, chat }) {
   const { sessions } = useConsole()
   const [open, setOpen] = useState(false)
+  useReveal((wanted) => items.some((item) => item.id === wanted), setOpen)
   const id = useId()
   const mounted = useRef(Date.now())
   const tools = items.filter((item) => item.kind === 'tool')
@@ -356,6 +367,7 @@ function WorkCluster({ items, active, chat }) {
 function WorkStepRow({ item, live, chat }) {
   const { sessions } = useConsole()
   const [open, setOpen] = useState(false)
+  useReveal((wanted) => wanted === item.id, setOpen)
   const id = useId()
   if (item.kind !== 'tool') {
     const thinking = item.kind === 'reasoning-stream' && live
@@ -402,7 +414,7 @@ function WorkStepRow({ item, live, chat }) {
           {team && <TeamFacts facts={team} />}
           {files.length > 0 && (
             <section className="cv-file-list" aria-label="File changes">
-              {files.map((file, i) => <FileChangeCard key={`${item.id}-${i}`} file={file} result={item.result} />)}
+              {files.map((file, i) => <FileChangeCard key={`${item.id}-${i}`} file={file} result={item.result} stepId={item.id} />)}
             </section>
           )}
           {step.out && !files.length && <StepOut step={step} />}
@@ -601,14 +613,31 @@ function TextIo({ label, raw }) {
 }
 
 /// Permission approvals keep their existing action order and wording.
-function DecisionCard({ item, onAnswer, chatId, busy, reachable }) {
-  const { sessions } = useConsole()
+function DecisionCard({ item, onAnswer, chatId, busy, reachable, away, within }) {
+  const { sessions, chats, archived, devices, thisDevice } = useConsole()
+  const guard = useClickGuard(item.pending ? item.id : null)
   const command = isCommandRun(item.input) ? item.input : null
   const team = isTeamTool(item.toolName) ? teamTool(item.toolName, item.input, { ask: true, sessions, chatId }) : null
   const browser = isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input) : null
   if (!item.pending) return null
+  const plan = planOf(item.toolName, item.input)
+  const secret = secretTarget(item.toolName, item.input, item.request)
+  const options = offeredOptions(item.options, { request: item.request, secret, away })
+  const place = placeInLine(requestLine({ sessions, chats, archived, devices, thisDevice }), chatId, within)
+  const card = { kind: 'approval', options, request: item.request }
+  const answer = (optionId) => {
+    if (guard.ready() && !busy && reachable) onAnswer(item.id, optionId)
+  }
+  const onKeyDown = (event) => {
+    const picked = cardKey(event, card, { typing: takesText(event.target), armed: guard.ready() })
+    // Esc stays the chat's own: it interrupts the turn.
+    if (!picked || picked === 'later') return
+    event.preventDefault()
+    event.stopPropagation()
+    answer(picked)
+  }
   return (
-    <div className="cv-decision">
+    <div className="cv-decision" data-decision={item.id} onKeyDown={onKeyDown}>
       {command && (
         <div className="cv-cmd pv">
           {command.description && (
@@ -619,7 +648,12 @@ function DecisionCard({ item, onAnswer, chatId, busy, reachable }) {
       )}
       {team && <TeamFacts facts={team} />}
       {browser && <BrowserFacts facts={browser} />}
-      {item.input && !command && !team && !browser && (
+      {plan && (
+        <div className="at-plan pv" tabIndex={0} role="region" aria-label={planTitle(plan)}>
+          <MarkdownBody text={plan} />
+        </div>
+      )}
+      {item.input && !plan && !command && !team && !browser && (
         <div className="cv-decision-io pv">
           <span className="cv-io-label">In</span>
           <code>{typeof item.input === 'string' ? item.input : JSON.stringify(item.input, null, 2)}</code>
@@ -630,19 +664,34 @@ function DecisionCard({ item, onAnswer, chatId, busy, reachable }) {
           No choices were offered - stop the session to end this turn.
         </p>
       )}
-      {item.pending && item.options.length > 0 && (
+      {secret && (
+        <p className="cv-decision-nochoice" role="note">
+          {t('This reads a file that looks like a secret ({pattern}).', { pattern: secret })}
+          {options.length < item.options.length && ` ${t('Allow it on the computer.')}`}
+        </p>
+      )}
+      {item.pending && options.length > 0 && (
         <div className="cv-tool-actions" role="group" aria-label="Approval options">
-          {item.options.map((option, index) => (
-            <button
-              key={option.id}
-              type="button"
-              className={index === 0 ? 'primary' : undefined}
-              disabled={busy || !reachable}
-              onClick={() => onAnswer(item.id, option.id)}
-            >
-              {option.label}
-            </button>
-          ))}
+          {options.map((option, index) => {
+            const hint = ['y', 'n'].find((key) => cardKey({ key }, card) === option.id)?.toUpperCase()
+            return (
+              <button
+                key={option.id}
+                type="button"
+                className={index === 0 ? 'primary' : undefined}
+                disabled={busy || !reachable}
+                aria-disabled={!guard.armed || undefined}
+                aria-keyshortcuts={hint}
+                data-decision-option
+                onClick={() => answer(option.id)}
+              >
+                {option.label}
+                {hint && !isMobile && <kbd className="at-kbd" aria-hidden="true">{hint}</kbd>}
+              </button>
+            )
+          })}
+          {/* Last in the row: a request arriving elsewhere moves no button. */}
+          {place && <span className="at-place">{t('Request {position} of {total}', place)}</span>}
         </div>
       )}
     </div>
@@ -1100,7 +1149,7 @@ export default function ChatView({
   // draft, then the focus comes back so the user keeps writing. Claimed
   // again on focus, so the focused composer wins when panes split.
   const attach = (snippet) => {
-    setText((t) => (t ? `${t}\n\n${snippet}` : snippet))
+    setText((draft) => (draft ? `${draft}\n\n${snippet}` : snippet))
     requestAnimationFrame(() => inputRef.current?.focus())
   }
   // Both claims belong to this composer and end with it: a chat that closed
@@ -1682,6 +1731,15 @@ export default function ChatView({
     }
   }
   useShortcut('steer', steerNow, focused)
+  useShortcut('latest-change', () => {
+    const newest = chat.timeline?.findLast((item) => item.kind === 'tool' && fileChangeCards(item).length)
+    if (!newest) {
+      setSlashNote(t('No changes in this chat yet.'))
+      return
+    }
+    followLatest.current = false
+    revealStore.toggle(newest.id)
+  }, focused)
   // Keep the draft and queue unchanged if a picture can't be recovered
   // or the queued message already started on another device.
   const pullBack = (message) => {
@@ -1862,12 +1920,14 @@ export default function ChatView({
           <span className="cv-tool-name" title={isTeamTool(item.toolName) || isBrowserTool(item.toolName) ? item.toolName : undefined}>
             {isTeamTool(item.toolName)
               ? teamTool(item.toolName, item.input, { ask: true, sessions, chatId: chat.id }).label
-              : isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input).label : toolTitle(item.toolName) ?? 'Decision'}
+              : isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input).label
+              : planOf(item.toolName, item.input) ? t('Plan ready') : toolTitle(item.toolName) ?? 'Decision'}
           </span>
           {!item.pending && <span className="cv-tool-state">{item.state === 'retired' ? 'Unanswered' : `Answered: ${decisionAnswer(item)}`}</span>}
         </div>
         <MotionFold open={item.pending}>
-          <DecisionCard item={item} onAnswer={answer} chatId={chat.id} busy={busy} reachable={reachable} />
+          <DecisionCard item={item} onAnswer={answer} chatId={chat.id} busy={busy} reachable={reachable} away={web || paired || isMobile || Boolean(elsewhere)}
+            within={rail.filter((each) => each.kind === 'decision' && each.pending).indexOf(item)} />
         </MotionFold>
       </section>
     )

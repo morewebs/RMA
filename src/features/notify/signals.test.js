@@ -127,3 +127,27 @@ test('a live stream that has caught up answers before the next list', () => {
   assert.equal(signalRows({ sessions: [older], chats: { a: live }, devices: [] })[0].status, 'idle')
   assert.equal(signalRows({ sessions: [older], chats: { a: { ...live, foldedAt: T - 1 } }, devices: [] })[0].status, 'working')
 })
+
+test('a finish carries the last line, a failure its reason, a limit its own kind', () => {
+  const prompt = { kind: 'message', role: 'user', text: 'go' }
+  const said = { kind: 'message', role: 'agent', text: 'All **done**.' }
+  const failed = (reason) => ({ kind: 'message', turnEnd: 'failed', reason })
+  const end = (over) => {
+    const t = tracker()
+    t.observe([row()])
+    const [event] = t.observe([row({ updatedAt: T + 1, ...over })])
+    return [event.kind, event.line]
+  }
+  assert.deepEqual(end({ status: 'idle', transcript: [prompt, said] }), ['finished', 'All done.'])
+  assert.deepEqual(end({ status: 'idle', turnEnd: 'failed', transcript: [prompt, failed('disk full')] }), ['failed', 'disk full'])
+  assert.deepEqual(end({ status: 'idle', turnEnd: 'failed', transcript: [prompt, failed('usage limit reached')] }), ['limited', undefined])
+  assert.deepEqual(end({ status: 'failed', error: 'API Error: 429' }), ['limited', undefined])
+  assert.deepEqual(end({ status: 'idle' }), ['finished', undefined])
+})
+
+test('a chat that appears already working has been started', () => {
+  const t = tracker()
+  assert.deepEqual(t.observe([row()]), [], 'the first picture is not news')
+  assert.deepEqual(t.observe([row(), row({ id: 'new' })]), [{ started: 'new' }])
+  assert.deepEqual(t.observe([row(), row({ id: 'new' }), row({ id: 'w', child: true }), row({ id: 'old', updatedAt: T - RECENT_MS - 1 })]), [])
+})

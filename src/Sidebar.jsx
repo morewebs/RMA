@@ -43,6 +43,15 @@ import { SidebarSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useConsole } from './state/console.jsx'
 import { chatStatus } from './state/reducer.js'
 import { attentionForSession, attentionTitle, needsYou } from './needs-you.js'
+import RowLive from './features/attention/RowLive.jsx'
+import { recordIsCurrent } from './features/attention/live.js'
+import { factsOf, spokenLine } from './features/attention/facts.js'
+import { spokenChat } from './features/attention/spoken.js'
+import { dropIntoChat } from './features/attention/drop.js'
+import { dragsFiles, takesPictures } from './composer-attachments.js'
+import { takeFiles } from './document-input.js'
+import { toastStore } from './toasts.js'
+import { t, tn } from './i18n/index.js'
 import { duplicatedNames, folderless, followLeads, heldStates, projectFor, projectIndex, projectLine, projectName, projectWorkspace, sections, unreadProjects, waitingProjects } from './projects.js'
 import { activeSessions } from './archive.js'
 import { deviceName, machinePickerItems, sessionsForMode, signedIn } from './cloud.js'
@@ -157,6 +166,8 @@ export default function Sidebar({
   renamedTitles = NO_TITLES,
   onPopOut = null,
   popoutChatIds = NO_POPOUTS,
+  // Which composer a chat opened from the list will use: split panes keep their own.
+  composerKeyFor = null,
   nativeHistory = null,
   nativeSessions = NO_NATIVE_ROWS,
   nativeLinks = null,
@@ -362,6 +373,7 @@ export default function Sidebar({
         liveStatus,
         polledStatus: chatStatus(session.status),
         attention: attentionForSession(session, live),
+        record: recordIsCurrent(session, live) ? live : null,
         harness: session.harness,
         workspace: session.workspace ?? null,
         updatedAt: session.updated_at ?? 0,
@@ -1332,6 +1344,31 @@ export default function Sidebar({
     </ComponentBoundary>
   )
 
+  // Files held over a chat's row drop into that chat. A dragged chat carries
+  // no files and keeps the row's own handlers.
+  const fileDropTarget = (row, placement) => (phone || row.native ? placement : {
+    ...placement,
+    onDragOver: (e) => {
+      if (!dragsFiles(e)) return placement.onDragOver?.(e)
+      e.preventDefault()
+      e.stopPropagation()
+      e.dataTransfer.dropEffect = 'copy'
+    },
+    onDrop: (e) => {
+      if (!dragsFiles(e)) return placement.onDrop?.(e)
+      e.preventDefault()
+      e.stopPropagation()
+      const harness = (capabilities?.harnesses ?? []).find((each) => each.id === row.harness)
+      dropIntoChat(row, e.dataTransfer.files, {
+        key: composerKeyFor?.(row.id),
+        take: takeFiles,
+        open: onSelect,
+        images: takesPictures(harness, row.harness),
+        onError: (message) => toastStore.push({ title: message, tone: 'red' }),
+      })
+    },
+  })
+
   const renderChatItem = (row, workerCount, open, group, attention) => (
     <div
       key={row.id}
@@ -1339,7 +1376,7 @@ export default function Sidebar({
       data-menu-open={menu?.chatId === row.id ? 'true' : undefined}
       data-insertion={!workerCount && rowDrop?.id === row.id ? rowDrop.side : undefined}
       data-dragging={dragging?.id === row.id ? 'true' : undefined}
-      {...(group ? placementTarget(group, row.id) : {})}
+      {...fileDropTarget(row, group ? placementTarget(group, row.id) : {})}
       // A chat is a thing you can drag into a pane: the middle opens it
       // there, an edge band splits. Right-click and the palette still do
       // the same job for anyone who never drags.
@@ -1387,6 +1424,19 @@ export default function Sidebar({
         // arrows walk the whole list from wherever focus is, Home and End go
         // to the ends, and Enter is the button's own.
         data-chat-row={row.id}
+        // One sentence for a screen reader: name, App, state, current line,
+        // then what else the row shows, since the label stands in for it.
+        aria-label={spokenChat(
+          { ...row, attention },
+          attention ? attention.text : spokenLine(factsOf(row.record, row.status)),
+          [
+            attention?.count > 1 && tn('{count} more request', '{count} more requests', attention.count - 1),
+            row.device,
+            mode === 'local' && row.synced && t('syncs to your devices'),
+            pins.includes(row.id) && t('pinned'),
+            popoutSet.has(row.id) && t('open in a separate window'),
+          ],
+        )}
         tabIndex={rovingRow === row.id ? 0 : -1}
         aria-current={row.id === active ? 'page' : undefined}
         aria-keyshortcuts="Shift+F10"
@@ -1450,6 +1500,7 @@ export default function Sidebar({
             {phone && mode === 'cloud' && row.device && (
               <span className="chat-device pv">{row.device}</span>
             )}
+            <RowLive record={row.record} status={row.status} />
           </div>
           {!phone && mode === 'cloud' && row.device && (
             <span className="chat-device pv">{row.device}</span>

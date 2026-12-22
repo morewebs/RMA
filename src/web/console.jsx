@@ -27,6 +27,9 @@ import { browserDeviceName } from './peer.js'
 import { accountFetch, accountTokens } from './account-session.js'
 import { startPolling } from './poll.js'
 import { firstMessageDelivery } from '../first-message.js'
+import { answerCue } from '../features/attention/feedback.js'
+import { isQuietHours } from '../features/notify/notify.js'
+import { playCue } from '../features/sounds/sounds.js'
 import { relayAppSignIn } from '../app-signin.js'
 import { workspaceMachine, workspaceSummaries } from './workspace-route.js'
 
@@ -775,7 +778,9 @@ export function WebConsoleProvider({
           row.timeline.some((item) => item.kind === 'decision' && item.id === decisionId),
       )
       if (!chat?.executor) return Promise.reject(new Error('That decision is not in a reachable chat.'))
+      const asked = chat.timeline.find((item) => item.kind === 'decision' && item.id === decisionId)
       const reply = await apiFor(chat.executor).answer(decisionId, choice)
+      if (!isQuietHours()) playCue(answerCue(choice, asked?.request)).catch(() => {})
       catchUpChat(chat.id)
       return reply
     },

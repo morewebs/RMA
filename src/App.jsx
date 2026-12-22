@@ -97,6 +97,7 @@ import LeadWorkersModal from './LeadWorkersModal.jsx'
 import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } from './features/index.jsx'
 import ChatWindowShell from './ChatWindowShell.jsx'
 import NotifyWatcher from './features/notify/NotifyWatcher.jsx'
+import AttentionHost from './features/attention/AttentionHost.jsx'
 import {
   canPopOutChat,
   getChatWindowState,
@@ -1687,6 +1688,13 @@ function Shell() {
       openSession(id)
     } else setLayout(l => paneCompletion(l, leafId, id).layout)
   }
+  // The composer a chat will use once the list opens it: the pane that holds
+  // it, else the focused one, as openInFocus picks.
+  const composerKeyFor = (id) => {
+    const leaf = paneForView(layout, view, id)
+      ?? (focused?.view !== null ? focused : leaves(layout.root).find((p) => p.view === null))
+    return scopedComposerKey(id, Object.hasOwn(leaf, 'scope') ? leaf.scope : leaf.view === null ? null : leaf.id)
+  }
   const paneContent = (leaf) => {
     const primary = leaf.view === null
     const paneView = leaf.view ?? view
@@ -1796,6 +1804,7 @@ function Shell() {
       onRenameChat={openRename}
       onPopOut={desktopPopout ? popOutChat : null}
       popoutChatIds={popoutChatIds}
+      composerKeyFor={composerKeyFor}
       renamedTitles={Object.fromEntries(
         Object.entries(renamed).map(([id, entry]) => [id, entry?.name ?? entry]),
       )}
@@ -1888,6 +1897,7 @@ function Shell() {
       <FeatureShortcuts onOpen={goView} enabled={activeKeys} />
       {/* A view over the app covers the chats, so none counts as looked at. */}
       <NotifyWatcher visible={popup ? '' : watchKey} onOpenChat={(id) => { setPopup(null); openInFocus(id) }} />
+      <AttentionHost />
       {manualConnect ? (
         <div className="app-body">
           <Onboarding

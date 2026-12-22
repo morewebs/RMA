@@ -1,0 +1,78 @@
+/* The attention feature: the live line under a chat row. */
+
+.at-sr {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.at-live {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+  text-align: start;
+}
+
+.at-live-words {
+  min-height: 0;
+  height: 1lh;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.at-live[data-tone='attention'] { color: var(--attention); }
+.at-live[data-tone='red'] { color: var(--red); }
+.at-live[data-tone='green'] { color: var(--green); }
+
+.at-added { color: var(--green); font-family: var(--font-mono); }
+.at-removed { color: var(--red); font-family: var(--font-mono); }
+
+.at-plan {
+  max-height: 40vh;
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  border-radius: var(--radius-control);
+  background: var(--surface-field);
+}
+
+.at-place {
+  margin-inline-start: auto;
+  align-self: center;
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.at-kbd {
+  margin-inline-start: var(--space-2);
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-compact);
+  font: 400 var(--type-caption) var(--font-mono);
+  opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .at-live {
+    animation: at-unfold var(--motion-unfold) var(--motion-land);
+    transition: color 600ms ease;
+  }
+  html:not([data-reduce-motion]) .at-live-words {
+    animation: at-fade 120ms ease-out;
+  }
+}
+
+@keyframes at-unfold {
+  from { grid-template-rows: 0fr; }
+}
+
+@keyframes at-fade {
+  from { opacity: 0; }
+}

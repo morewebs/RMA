@@ -6,7 +6,8 @@ import { useEffect, useRef } from 'react'
 import { harnessName } from '../../harness-names.js'
 import { useConsole } from '../../state/console.jsx'
 import { BEAT_MS } from './looking.js'
-import { notify, presence, setChatOpener, settle } from './notify.js'
+import { isQuietHours, notify, presence, setChatOpener, settle } from './notify.js'
+import { playCue } from '../sounds/sounds.js'
 import { createSignalTracker, signalRows } from './signals.js'
 
 /** `visible` is the ids of the chats on screen, joined by commas. */
@@ -52,6 +53,10 @@ export default function NotifyWatcher({ visible, onOpenChat }) {
     }
     const rows = signalRows({ sessions, chats, archived, devices, thisDevice })
     for (const event of tracker.current.observe(rows)) {
+      if (event.started) {
+        if (!isQuietHours()) playCue('started').catch(() => {})
+        continue
+      }
       if (event.settle) {
         settle(event.settle)
         continue

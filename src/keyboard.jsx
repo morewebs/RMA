@@ -103,6 +103,8 @@ export function KeyboardProvider({ children }) {
       if (!id) return
       if (overlayOpen()) return
       const typing = typesIn(document.activeElement)
+      // AltGr arrives as Ctrl+Alt: in a field it is writing a character.
+      if (typing && e.key?.length === 1 && e.getModifierState?.('AltGraph')) return
       if (typing && !firesWhileTyping(combo)) return
       // An action that leaves the chat does not fire while the caret is in a
       // field: the draft lives in the composer's view, and the shell cannot

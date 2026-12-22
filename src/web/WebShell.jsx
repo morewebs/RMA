@@ -92,6 +92,7 @@ import { webTeamsRequest } from './teams-api.js'
 import WebSettingsView from './WebSettingsView.jsx'
 import LeadWorkersModal from '../LeadWorkersModal.jsx'
 import NotifyWatcher from '../features/notify/NotifyWatcher.jsx'
+import AttentionHost from '../features/attention/AttentionHost.jsx'
 import { installVisualViewportKeyboardPin } from './pwa.js'
 import 'katex/dist/katex.min.css'
 import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } from '../features/index.jsx'
@@ -1067,6 +1068,13 @@ function Shell({
     return null
   }
 
+  // The composer a chat will use once the list opens it: the pane that holds
+  // it, else the focused one, as openInFocus picks.
+  const composerKeyFor = (id) => {
+    const leaf = paneForView(layout, view, id)
+      ?? (focused?.view !== null ? focused : leaves(layout.root).find((p) => p.view === null))
+    return scopedComposerKey(id, paneScopeOf(leaf))
+  }
   const paneContent = (leaf) => {
     const primary = leaf.view === null
     const paneView = leaf.view ?? view
@@ -1182,6 +1190,7 @@ function Shell({
         open={sidebarOpen}
         botSlot={view === 'bots' ? setBotSidebar : null}
         active={sidebarActive}
+        composerKeyFor={composerKeyFor}
         mode="cloud"
         web
         paired={paired}
@@ -1267,6 +1276,7 @@ function Shell({
             />
             <FeatureShortcuts onOpen={goView} enabled={full} web />
             <NotifyWatcher visible={popup ? '' : watchKey} onOpenChat={(id) => { setPopup(null); openSession(id) }} />
+            <AttentionHost />
             <div className="app-body" inert={phone && sidebarOpen}>
               {!phone && sidebar}
               <main className="main" onContextMenu={onMainContextMenu}>

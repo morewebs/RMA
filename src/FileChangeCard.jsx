@@ -1,13 +1,21 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { CaretDown, CaretRight } from '@phosphor-icons/react'
+import { useRevealCard } from './features/attention/use-reveal.js'
 import './file-change-card.css'
 
-export default function FileChangeCard({ file, result }) {
+export default function FileChangeCard({ file, result, stepId = null }) {
   const [open, setOpen] = useState(false)
+  const card = useRef(null)
+  const scroll = useRef(null)
+  useRevealCard(stepId, open, setOpen, () => {
+    // After the folds around it have opened.
+    scroll.current = setTimeout(() => card.current?.scrollIntoView({ block: 'nearest' }), 300)
+  })
+  useEffect(() => () => clearTimeout(scroll.current), [])
   const id = useId()
   const shown = file.lines.slice(0, 2000)
   return (
-    <div className={`file-change${file.failed ? ' is-failed' : ''}${file.pending ? ' is-pending' : ''}`}>
+    <div ref={card} className={`file-change${file.failed ? ' is-failed' : ''}${file.pending ? ' is-pending' : ''}`}>
       <button type="button" className="file-change-toggle" onClick={() => setOpen(value => !value)} aria-expanded={open} aria-controls={id}>
         <span className="file-change-action">{file.label}</span>
         <span className="file-change-name pv" title={file.path}>{file.name}</span>

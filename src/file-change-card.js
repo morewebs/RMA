@@ -1,4 +1,5 @@
 import { editRows } from './diff.js'
+import { fileDiff, lineRows, tooLargeToDiff } from './features/attention/live-diff.js'
 
 const linesOf = text => text === '' ? [] : text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n')
 
@@ -45,6 +46,15 @@ function editLines(oldText, newText) {
   if (!newText) return linesOf(oldText).map((text, i) => ({ kind: 'del', number: i + 1, text }))
   let before = 1, after = 1
   const lines = []
+  // The matched diff, so the header, the live line and the lines agree. Past
+  // its limits the quick pairing draws the lines.
+  if (!tooLargeToDiff(oldText, newText)) {
+    return lineRows(oldText, newText).map(({ kind, text }) => {
+      const number = kind === 'del' ? before++ : after++
+      if (kind === 'same') before++
+      return { kind, number, text }
+    })
+  }
   for (const row of editRows(linesOf(oldText).join('\n'), linesOf(newText).join('\n'))) {
     if (row.left.kind === 'same') { lines.push({ kind: 'same', number: after++, text: row.left.text }); before++ }
     else {
@@ -72,6 +82,12 @@ function card(item, path, lines, operation, excerpt = false) {
 // Normalize data already present in the tool event. A path alone is never
 // enough: reads and listings must not become fabricated file changes.
 export function fileChangeCards(item) {
+  const cards = changeCards(item)
+  // An edit that arrived cut short shows no counts rather than wrong ones.
+  return item?.truncated ? cards.map((change) => ({ ...change, added: 0, removed: 0 })) : cards
+}
+
+function changeCards(item) {
   let input = item?.input
   if (item?.name === 'fileChange' && typeof item.result === 'string') {
     try {
@@ -93,6 +109,11 @@ export function fileChangeCards(item) {
     const created = /\bcreated\b/i.test(typeof item.result === 'string' ? item.result : JSON.stringify(item.result ?? ''))
     return [card(item, path, linesOf(content).map((text, i) => ({ kind: 'add', number: i + 1, text })), created ? 'create' : 'write')]
   }
-  if (typeof before === 'string' && typeof after === 'string') return [card(item, path, editLines(before, after), 'edit', true)]
+  if (typeof before === 'string' && typeof after === 'string') {
+    const change = card(item, path, editLines(before, after), 'edit', true)
+    if (!tooLargeToDiff(before, after)) return [change]
+    const counted = fileDiff('Edit', { file_path: path, old_string: before, new_string: after })
+    return [{ ...change, added: counted?.added ?? 0, removed: counted?.removed ?? 0 }]
+  }
   return []
 }

@@ -244,6 +244,11 @@ test('every action in the catalog is wired to the window', async () => {
   const dir = new URL('./', import.meta.url)
   const files = readdirSync(dir).filter((name) => name.endsWith('.jsx'))
   const sources = files.map((name) => readFileSync(new URL(name, dir), 'utf8'))
+  // A feature's always-mounted wire, mounted by both shells.
+  sources.push(readFileSync(new URL('features/attention/AttentionHost.jsx', dir), 'utf8'))
+  for (const shell of ['App.jsx', 'web/WebShell.jsx']) {
+    assert.match(readFileSync(new URL(shell, dir), 'utf8'), /<AttentionHost \/>/, shell)
+  }
   const wired = new Set()
   for (const text of sources) {
     for (const match of text.matchAll(/useShortcut\(\s*'([a-z0-9-]+)'/g)) wired.add(match[1])
