@@ -39,6 +39,7 @@ export const shell = {
   takeFile: (path) => invoke('island_take_file', { path }),
   readFile: (token) => invoke('island_read_file', { token }),
   fileToChat: (chatId, token) => invoke('island_file_to_chat', { chatId, token }),
+  mail: (token, { to, subject, body }) => invoke('island_mail', { token, to, subject, body }),
 }
 
 /** Listens for one of the shell's events to this window; resolves to the disposer. */

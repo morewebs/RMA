@@ -22,6 +22,7 @@
     "allow-island-pick-file",
     "allow-island-take-file",
     "allow-island-read-file",
-    "allow-island-file-to-chat"
+    "allow-island-file-to-chat",
+    "allow-island-mail"
   ]
 }

@@ -337,6 +337,7 @@ pub fn run() {
             crate::features::island::island_take_file,
             crate::features::island::island_read_file,
             crate::features::island::island_file_to_chat,
+            crate::features::island::island_mail,
             crate::features::island_settings::island_prefs,
             crate::features::island_settings::island_set_prefs,
             crate::features::island_settings::island_list_displays,

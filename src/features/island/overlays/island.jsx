@@ -38,6 +38,8 @@ import Overview, { Empty } from '../views/Overview.jsx'
 import QuickSettings from '../views/QuickSettings.jsx'
 import NewChat from '../views/NewChat.jsx'
 import Drop from '../views/Drop.jsx'
+import Email from '../views/Email.jsx'
+import { mailError, mailMessage } from '../mail.js'
 import { useDrop } from '../use-drop.js'
 import { dropTargets } from '../upload.js'
 import Request from '../views/Request.jsx'
@@ -48,7 +50,9 @@ const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 const TEXT_STYLES = ['time', 'datetime', 'usage', 'playing']
 const EMPTY_DRAFT = { harness: null, folder: null, text: '', chatId: null, file: null }
 // The views that are typed into take the keyboard while they are up.
-const TYPING = ['new']
+const TYPING = ['new', 'email']
+// A mail app can be opened with the file attached on Windows alone.
+const CAN_MAIL = typeof navigator !== 'undefined' && /Win/i.test(navigator.platform)
 
 // Quiet hours are set in the main window; the stored setting is read as it is.
 const notifyPrefs = createNotifyStore({ storage: typeof localStorage === 'undefined' ? null : localStorage })
@@ -501,6 +505,39 @@ export default function Island() {
     setPage('new')
   }
 
+  // The message being written about a dropped file.
+  const [mail, setMail] = useState(null)
+  const writeMail = (file) => {
+    setMail({ file: { token: file.token, name: file.name }, to: '', subject: file.name, body: '' })
+    drop.cancel()
+    setPage('email')
+  }
+  const onMail = (patch) => setMail((value) => value && { ...value, ...patch })
+  const sendMail = async () => {
+    if (mail.busy) return
+    const message = mailMessage(mail, mail.file.name)
+    if (message.error) return onMail({ error: message.error })
+    onMail({ busy: true, error: null })
+    try {
+      const sent = hasTauri ? await shell.mail(mail.file.token, message) : true
+      if (!sent) return onMail({ busy: false })
+      onMail({ busy: false, done: true })
+      if (!quietNow()) playCue('send')?.catch?.(() => {})
+    } catch (code) {
+      onMail({ busy: false, error: mailError(code) })
+    }
+  }
+  // It says so for two seconds, then the island folds.
+  useEffect(() => {
+    if (!mail?.done) return undefined
+    const timer = setTimeout(() => {
+      setMail(null)
+      setPage('overview')
+      island.collapse()
+    }, 2000)
+    return () => clearTimeout(timer)
+  }, [mail?.done, island])
+
   const gauge = prefs.usageCompact
   const sizing = {
     wake, foldedWidth: width, view: shownPage, picker, clock: Boolean(prefs.compactClock), gauge,
@@ -647,7 +684,14 @@ export default function Island() {
                     if (hasTauri) shell.focus(true).then(() => field.focus(), () => {})
                   }} />
               ) : shownPage === 'drop' ? (
-                <Drop drop={drop} targets={dropTargets(slots)} slot={focused} {...faces} onAsk={askAbout} />
+                <Drop drop={drop} targets={dropTargets(slots)} slot={focused} {...faces} onAsk={askAbout}
+                  onEmail={CAN_MAIL ? writeMail : null} />
+              ) : shownPage === 'email' && mail ? (
+                <Email mail={mail} onMail={onMail} onSend={sendMail} onTyping={island.touch}
+                  onCancel={() => {
+                    setMail(null)
+                    setPage('overview')
+                  }} />
               ) : shownPage === 'new' && chats.connected ? (
                 <NewChat api={feed.current?.api()} sessions={chats.sessions} draft={draft} onDraft={onDraft}
                   onStarted={started} onMenu={setMenu} onDialog={holdOpen} onTyping={island.touch} />

@@ -1014,3 +1014,18 @@ textarea.isl-field {
 
 .isl-file { display: inline-flex; align-items: center; gap: var(--space-1); }
 .isl-file .pv { overflow: hidden; text-overflow: ellipsis; }
+
+.isl-mail {
+  display: grid;
+  flex: none;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-1) var(--space-2);
+  margin-block-start: var(--space-1);
+}
+
+.isl-mail > .isl-name,
+.isl-mail > textarea,
+.isl-mail > .isl-new-row { grid-column: 1 / -1; }
+
+.isl-mail .isl-field { block-size: var(--control-compact); }
+.isl-mail textarea.isl-field { block-size: 48px; }

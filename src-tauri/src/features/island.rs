@@ -5,6 +5,8 @@ mod displays;
 #[cfg(windows)]
 mod drop;
 mod inbox;
+#[cfg(windows)]
+mod mail;
 mod prefs;
 mod rules;
 
@@ -616,6 +618,39 @@ pub async fn island_chat_files(
         .expect("island inbox lock")
         .collect(&chat_id);
     paths.iter().map(|path| file_bytes(path)).collect()
+}
+
+/// Opens a dropped file in the computer's mail app, filled in. Answers false
+/// when the person closed the message without sending it.
+#[tauri::command]
+pub async fn island_mail(
+    app: AppHandle,
+    token: String,
+    to: String,
+    subject: String,
+    body: String,
+) -> Result<bool, String> {
+    let file = app
+        .state::<Island>()
+        .inbox
+        .lock()
+        .expect("island inbox lock")
+        .path(&token)?;
+    #[cfg(windows)]
+    {
+        let draft = mail::draft(&to, &subject, &body, &file);
+        let (done, sent) = tokio::sync::oneshot::channel();
+        // A thread of its own: the mail app's window is modal and may stay long.
+        std::thread::spawn(move || done.send(mail::compose(&draft)));
+        sent.await
+            .map_err(|_| "no-mail-app".to_owned())?
+            .map_err(str::to_owned)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (file, to, subject, body);
+        Err("no-mail-app".to_owned())
+    }
 }
 
 /// The open-island shortcut, which the console hears: pass it on.
