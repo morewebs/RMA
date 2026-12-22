@@ -4,6 +4,7 @@ import { CaretRight } from '@phosphor-icons/react'
 import { captureOpener, focusOpener } from './dialog-focus.js'
 import { useBack } from './use-back.js'
 import { isMobile } from './platform.js'
+import { dismissesOnResize, pressedByTouch } from './touch.js'
 import { fitPicker, fitTriggerPicker } from './picker-anchor.js'
 import { SUBMENU_LINGER_MS, menuActions, stepCursor, submenuPlace } from './context-menu.js'
 import './pickermenu.css'
@@ -65,6 +66,10 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
       if (!inside(e.target) && !anchor?.contains(e.target)) close.current()
     }
     const shut = () => close.current()
+    const openWidth = window.innerWidth
+    const resized = () => {
+      if (dismissesOnResize({ touch: pressedByTouch(), openWidth, width: window.innerWidth })) shut()
+    }
     // Anything that moves the page under the cursor strands the menu - but a
     // long submenu scrolls its own list. The listeners wait a tick: the
     // right-click that opened the menu is still bubbling and must not count
@@ -75,7 +80,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
     const listeners = [
       ['mousedown', away],
       ['contextmenu', away],
-      ...(!isMobile ? [['resize', shut]] : []),
+      ...(!isMobile ? [['resize', resized]] : []),
       ['blur', shut],
       ['wheel', wheel, { passive: true }],
     ]

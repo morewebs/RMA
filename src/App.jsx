@@ -55,6 +55,7 @@ import WorkspacePane from './WorkspacePane.jsx'
 import ContextMenu from './ContextMenu.jsx'
 import { useMoveChat } from './useMoveChat.jsx'
 import { textFieldOf, textMenuItems } from './text-menu.js'
+import { keepsNativeTextMenu } from './touch.js'
 import CommandPalette from './CommandPalette.jsx'
 import ShortcutSheet from './ShortcutSheet.jsx'
 import ChangesModal, { openChanges } from './ChangesModal.jsx'
@@ -849,7 +850,7 @@ function Shell() {
   useEffect(() => {
     const onMenu = (e) => {
       const el = textFieldOf(e.target)
-      if (!el) return
+      if (!el || keepsNativeTextMenu(e)) return
       e.preventDefault()
       e.stopPropagation()
       setTextMenu({ x: e.clientX, y: e.clientY, el })

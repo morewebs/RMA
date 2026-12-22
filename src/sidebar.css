@@ -1451,6 +1451,39 @@ html[data-reduce-motion] .app-frame .sidebar {
   pointer-events: auto;
 }
 
+/* A phone with a stylus or a mouse reports hover, but a tap has none: an icon
+   that waits for hover would take two taps. */
+.app-frame.is-mobile .sidebar :is(.sb-section-add, .sb-project-organize),
+.app-frame.is-mobile .project:not(.armed) :is(.sb-project-new, .sb-project-more) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.app-frame.is-mobile .project:not(.armed) > .project-head {
+  padding-right: calc(2 * var(--sb-action-size) + 6px);
+}
+
+/* The same on a tablet, where the sidebar keeps its desktop layout. Pin stays
+   in the chat menu. */
+@media (hover: none) {
+  .app-frame:not(.is-mobile) .chat-item > .chat-row {
+    padding-inline-end: calc(var(--sb-action-size) + 6px);
+  }
+
+  .app-frame:not(.is-mobile) .chat-item > .chat-more {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .app-frame:not(.is-mobile) .chat-item > .chat-quick-pin {
+    display: none;
+  }
+
+  .app-frame:not(.is-mobile) .chat-item:is(:hover, :focus-within, [data-menu-open='true']) > .chat-row:not(:has(> .chat-device)) > .chat-titles {
+    mask-image: none;
+  }
+}
+
 /* Attention uses the same navigation, but not the same text budget. Keep
    the action in the label row so hovering cannot shorten the question. */
 .sidebar .sb-needs .attention-item > .chat-row {
