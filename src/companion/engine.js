@@ -521,6 +521,7 @@ export class CompanionEngine {
       this.tgSx = 1; this.tgSy = 1; this.tgEs = 1; this.sx = 1; this.sy = 1; this.es = 1
       this.tgTilt = this.cfg.tilt; this.tilt = this.cfg.tilt; this.oy = 0; this.mix = 1
       this.dancingLevel = 0
+      this.moodLayer?.still(this, now)
       if (this.eyeOverride && now > this.eyeOverrideUntil) this.eyeOverride = this.permanentEye
       return
     }
@@ -549,6 +550,8 @@ export class CompanionEngine {
     }
 
     if (this.isMini && now > this.miniNextBehavior) this.miniBehavior(now)
+
+    this.moodLayer?.step(this, dt, now)
 
     const kLook = 1 - Math.pow(0.0025, dt)
     if (!this.locks.has('yaw')) this.yaw += (this.tgYaw - this.yaw) * kLook
@@ -605,8 +608,6 @@ export class CompanionEngine {
     this.prevYaw = this.yaw
     this.prevOy = this.oy
     this.prevRoll = this.roll
-
-    this.moodLayer?.step(this, dt, now)
   }
 
   miniBehavior(now) {

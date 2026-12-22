@@ -434,8 +434,9 @@ function drawParticles(ctx, engine, R, cx, cy, palette) {
  */
 export function drawCompanion(ctx, engine, { width, height, overhang = 0, palette, body = null, time = engine.clock() }) {
   const R = width * 0.3
-  const cx = width / 2 + engine.ox * R
-  const cy = height / 2 + overhang / 2 + engine.oy * R + R * 0.06
+  const hop = engine.moodLayer?.offset
+  const cx = width / 2 + (engine.ox + (hop?.x ?? 0)) * R
+  const cy = height / 2 + overhang / 2 + (engine.oy + (hop?.y ?? 0)) * R + R * 0.06
   const flat = body ? parseColor(body) : null
 
   ctx.save()
@@ -458,6 +459,7 @@ export function drawCompanion(ctx, engine, { width, height, overhang = 0, palett
   drawCore(ctx, engine, R, palette)
   drawRing(ctx, engine, R, palette, flat, time)
   drawBlush(ctx, engine, R)
+  engine.moodLayer?.drawBody(ctx, engine, { R, core: R * CORE_RATIO, palette })
   drawLook(ctx, look, head, worn, 'body')
   drawEyes(ctx, engine, R, palette, time)
   if (engine.morph > 0.05) drawSlot(ctx, engine, R, palette)
