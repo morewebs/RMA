@@ -1,30 +1,28 @@
-// Updates, as the console knows them: what the last look found, and a look
-// every two hours while the app runs (unless the user turned that off). The
-// shell does the looking and the installing through Tauri's updater, which
-// verifies every download against the public key the app was built with;
-// nothing here runs on a phone or in a browser tab.
+// Updates, as the console knows them: whether to look at all, what the last
+// look found, and the offer waiting to be shown. The rules are in
+// update-schedule.js. The shell does the looking and the installing through
+// Tauri's updater, which verifies every download against the public key the app
+// was built with; nothing here runs on a phone or in a browser tab.
 //
 // The look is the updater plugin's own request for the release's latest.json,
 // and nothing else: the console adds no id, no count and no header of its own.
 
 import { hasTauri, isMobile } from './platform.js'
+import { FIRST_TICK, TICK, createUpdatePrefs, shouldAnnounce, tickAction } from './update-schedule.js'
 
-const AUTO_KEY = 'openremote-check-updates'
-const LAST_KEY = 'openremote-last-update-check'
+const storage = (() => {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage
+  } catch {
+    return null
+  }
+})()
+const prefs = createUpdatePrefs(storage)
 
-const HOUR = 3600 * 1000
-// The launch look waits for the app to come up, so it never competes with the
-// daemon starting or the first paint. Every launch looks once, whatever the
-// last look was: a restart is the user saying they want to see what is new.
-export const FIRST_LOOK_AFTER = 30_000
-// How long after a look the next one is due.
-export const LOOK_EVERY = 2 * HOUR
-// How often a running app asks whether a look is due. Asking reads one number
-// from storage, so it is free. A look lands at the first ask after two hours
-// have passed, so it can be up to this long after the two hours.
-export const ASK_EVERY = 5 * 60 * 1000
-
-let state = { checking: false, enabled: true, available: null, error: null, checkedAt: null, installing: false }
+let state = {
+  checking: false, enabled: true, available: null, error: null, checkedAt: null, installing: false,
+  consent: prefs.read().consent, offer: null, offerId: 0,
+}
 const listeners = new Set()
 
 function set(change) {
@@ -52,33 +50,31 @@ export function aboutUpdateStatus(state) {
   return state.checkedAt ? 'current' : 'checking'
 }
 
-function readAuto(storage) {
-  try {
-    return storage.getItem(AUTO_KEY) !== 'off'
-  } catch {
-    return true
-  }
+const raise = (offer) => set({ offer, offerId: state.offerId + 1 })
+
+export const updateConsent = () => prefs.read().consent
+
+/** The person's answer, from the card or the switch. Yes looks at once. */
+export function answerUpdates(allowed, { store = prefs, check = checkForUpdates } = {}) {
+  store.write({ consent: Boolean(allowed) })
+  set({ consent: Boolean(allowed), ...(state.offer === 'ask' || !allowed ? { offer: null } : null) })
+  if (allowed) return check()
 }
 
-export function autoCheck() {
-  return typeof localStorage === 'undefined' ? true : readAuto(localStorage)
+/** The card was on screen: ask again, or announce this version again, a day on. */
+export function markOfferShown(offer, { store = prefs, now = Date.now } = {}) {
+  if (offer === 'ask') store.write({ askedAt: now() })
+  if (offer === 'announce' && state.available) store.write({ snoozedVersion: state.available.version, snoozedAt: now() })
 }
 
-export function setAutoCheck(on) {
-  try {
-    localStorage.setItem(AUTO_KEY, on ? 'on' : 'off')
-  } catch {
-    /* storage unavailable: the default (on) stays */
-  }
-  set({})
+/** Later: quiet about this version for a day. The badge and Settings still offer it. */
+export function postponeUpdate({ store = prefs, now = Date.now } = {}) {
+  if (state.available) store.write({ snoozedVersion: state.available.version, snoozedAt: now() })
+  set({ error: null, offer: null })
 }
 
-/// Whether the automatic look is due. A last look in the future means the
-/// clock was set back, and waiting for it to catch up could take years.
-export function isDue({ auto, last, now }) {
-  if (!auto) return false
-  if (!Number.isFinite(last) || last <= 0 || last > now) return true
-  return now - last >= LOOK_EVERY
+export function dismissOffer() {
+  set({ offer: null, error: null })
 }
 
 async function shell(command) {
@@ -88,18 +84,31 @@ async function shell(command) {
 
 /// Ask the shell whether a newer signed release exists. The shell answers
 /// `{ enabled, available }`: a build without the signing key's public half
-/// is not switched on and asks nothing of the network.
-export async function checkForUpdates() {
-  if (!hasTauri || isMobile || state.checking) return
+/// is not switched on and asks nothing of the network. `manual` is a press of
+/// Check now, which works whatever the switch says.
+export async function checkForUpdates(options) {
+  const manual = options?.manual !== false
+  if (!hasTauri || isMobile || state.checking || state.installing) return
+  const store = options?.store ?? prefs
   set({ checking: true, error: null })
+  store.write({ lastCheck: Date.now() })
   try {
     const found = await shell('update_check')
-    set({ enabled: found?.enabled !== false, available: found?.available ?? null, checkedAt: Date.now() })
+    const available = found?.available ?? null
+    set({ enabled: found?.enabled !== false, available, checkedAt: Date.now() })
+    if (!available) set({ offer: state.offer === 'ask' ? 'ask' : null })
+    else if (manual) raise('show')
+    else announce(store, Date.now())
   } catch (e) {
     set({ error: e })
   } finally {
     set({ checking: false })
   }
+}
+
+function announce(store, now) {
+  const version = state.available?.version
+  if (shouldAnnounce(store.read(), version, now) && state.offer !== 'announce') raise('announce')
 }
 
 /// Which shell command the offer uses. Only a build that can install itself
@@ -183,46 +192,39 @@ export function confirmCopy({ available = null, runningChats = 0, canInstall = f
   }
 }
 
-/// The schedule: one look shortly after every launch, then one each time two
-/// hours have passed since the last attempt. Every argument is there for the
-/// tests: the console calls it bare. Returns a stop function.
+/// The schedule: a tick thirty seconds after launch, then one an hour. Every
+/// argument is there for the tests: the console calls it bare. Returns a stop
+/// function.
 export function startUpdateChecks({
   enabled = hasTauri && !isMobile,
   timers = globalThis,
-  storage = typeof localStorage === 'undefined' ? null : localStorage,
+  store = prefs,
   now = Date.now,
-  check = checkForUpdates,
+  check = () => checkForUpdates({ manual: false }),
+  offer = raise,
 } = {}) {
   if (!enabled) return () => {}
-  // `launch` is the look that follows the start of the app: it runs whatever
-  // the last attempt was, and only the automatic-check switch can stop it.
-  const look = (launch) => {
-    const auto = storage ? readAuto(storage) : true
-    let last = 0
-    try {
-      last = Number(storage?.getItem(LAST_KEY) ?? 0)
-    } catch {
-      last = 0
-    }
-    if (launch ? !auto : !isDue({ auto, last, now: now() })) return
-    // The attempt is what is recorded, not the success: a release page that
-    // is not answering is asked again in two hours, not at every ask.
-    try {
-      storage?.setItem(LAST_KEY, String(now()))
-    } catch {
-      /* the next start looks again */
-    }
-    try {
-      const pending = check()
-      if (pending && typeof pending.catch === 'function') pending.catch(() => {})
-    } catch {
-      /* the look reports its own failure in the state */
+  store.migrate()
+  set({ consent: store.read().consent })
+  const tick = (launch) => {
+    const action = tickAction(store.read(), { launch, now: now() })
+    if (action === 'ask') offer('ask')
+    else if (action === 'announce') announce(store, now())
+    else if (action === 'check') {
+      try {
+        check()?.catch?.(() => {})
+      } catch {
+        /* the look reports its own failure in the state */
+      }
     }
   }
-  const first = timers.setTimeout(() => look(true), FIRST_LOOK_AFTER)
-  const every = timers.setInterval(() => look(false), ASK_EVERY)
+  let every
+  const first = timers.setTimeout(() => {
+    tick(true)
+    every = timers.setInterval(() => tick(false), TICK)
+  }, FIRST_TICK)
   return () => {
     timers.clearTimeout(first)
-    timers.clearInterval(every)
+    if (every !== undefined) timers.clearInterval(every)
   }
 }

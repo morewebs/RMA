@@ -11,6 +11,7 @@ import { signalRows } from '../features/notify/signals.js'
 import { formatNumber, language, t, tn } from '../i18n/index.js'
 import { hasTauri, isMobile, openExternal } from '../platform.js'
 import { formatDuration } from '../recap-summary.js'
+import { updateConsent } from '../updates.js'
 import { useConsole } from '../state/console.jsx'
 import { SUPPORT_URL } from '../support.js'
 import { startWhatsNew } from './controller.js'
@@ -78,7 +79,7 @@ export default function WhatsNew({ busy = false }) {
         current: version,
         hasEntry: Boolean(entryFor(releases, version)),
         usedBefore: usedBefore({
-          consent: read('openremote-check-updates'),
+          consent: updateConsent() ?? read('openremote-check-updates'),
           onboarded: ONBOARDED_AT_START,
           turns: found?.turns.length,
           decisions: found?.decisions.length,

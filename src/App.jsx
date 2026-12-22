@@ -98,6 +98,7 @@ import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } f
 import ChatWindowShell from './ChatWindowShell.jsx'
 import NotifyWatcher from './features/notify/NotifyWatcher.jsx'
 import WhatsNew from './whats-new/WhatsNew.jsx'
+import UpdateOffers from './UpdateCard.jsx'
 import {
   canPopOutChat,
   getChatWindowState,
@@ -1890,6 +1891,7 @@ function Shell() {
       {/* A view over the app covers the chats, so none counts as looked at. */}
       <NotifyWatcher visible={popup ? '' : watchKey} onOpenChat={(id) => { setPopup(null); openInFocus(id) }} />
       <WhatsNew busy={!onboarded || manualConnect || Boolean(popup)} />
+      <UpdateOffers busy={!onboarded || manualConnect} />
       {manualConnect ? (
         <div className="app-body">
           <Onboarding

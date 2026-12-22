@@ -8,13 +8,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
+import { ASK_AGAIN, CHECK_INTERVAL, FIRST_TICK, OLD_SWITCH_KEY, SNOOZE, TICK, createUpdatePrefs, due, headline, shouldAnnounce } from './update-schedule.js'
+import { cardModel, mayOffer } from './update-card.js'
 import {
-  ASK_EVERY,
-  FIRST_LOOK_AFTER,
-  LOOK_EVERY,
   confirmCopy,
   installCommand,
-  isDue,
   startUpdateChecks,
   updateBadge,
   aboutUpdateStatus,
@@ -39,8 +37,6 @@ test('About reflects live checking, offers and installation ahead of an older re
   assert.equal(aboutUpdateStatus({ enabled: true, available, installing: true }), 'installing')
   assert.equal(aboutUpdateStatus({ enabled: false, available, checkedAt: 100 }), 'unavailable')
 })
-const LAST_KEY = 'openremote-last-update-check'
-const AUTO_KEY = 'openremote-check-updates'
 
 // A clock and timers the test moves by hand.
 function world({ now = 1_000_000_000_000, stored = {} } = {}) {
@@ -53,6 +49,7 @@ function world({ now = 1_000_000_000_000, stored = {} } = {}) {
     storage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
       setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
     },
     store,
     timers: {
@@ -86,139 +83,137 @@ function world({ now = 1_000_000_000_000, stored = {} } = {}) {
   return w
 }
 
-const start = (w, extra = {}) =>
+const memory = (stored) => {
+  const w = world({ stored })
+  return { w, store: createUpdatePrefs(w.storage) }
+}
+
+const start = (w, store, extra = {}) =>
   startUpdateChecks({
     enabled: true,
     timers: w.timers,
-    storage: w.storage,
+    store,
     now: () => w.now,
     check: () => {
       w.looks += 1
       w.lookAt.push(w.now)
+      store.write({ lastCheck: w.now })
     },
+    offer: (kind) => w.asked.push(kind),
     ...extra,
   })
 
 const offer = { version: '0.6.0', notes: null, date: null, page: 'https://example.test/releases/v0.6.0', can_install: true, ready: false }
 
-test('a look is due two hours after the last, and not before', () => {
+test('a time is due after its interval, or when the clock went back', () => {
   const now = 10 * DAY
-  assert.equal(isDue({ auto: true, last: 0, now }), true, 'never looked')
-  assert.equal(isDue({ auto: true, last: NaN, now }), true, 'an unreadable record is no record')
-  assert.equal(isDue({ auto: true, last: now - LOOK_EVERY + 1, now }), false, 'two hours not yet passed')
-  assert.equal(isDue({ auto: true, last: now - LOOK_EVERY, now }), true, 'exactly two hours')
-  assert.equal(isDue({ auto: true, last: now - HOUR, now }), false, 'an hour ago is not due')
-  assert.equal(isDue({ auto: false, last: 0, now }), false, 'switched off never looks')
-  // A clock set back would otherwise put the last look in the future and stop
-  // every look until the clock caught up, possibly years later.
-  assert.equal(isDue({ auto: true, last: now + 5 * DAY, now }), true, 'a last look in the future')
-  assert.equal(isDue({ auto: true, last: now + 10 * 60 * 1000, now }), true, 'a few minutes in the future')
+  assert.equal(due(0, now, CHECK_INTERVAL), true, 'never')
+  assert.equal(due(NaN, now, CHECK_INTERVAL), true)
+  assert.equal(due(now - CHECK_INTERVAL + 1, now, CHECK_INTERVAL), false)
+  assert.equal(due(now - CHECK_INTERVAL, now, CHECK_INTERVAL), true)
+  assert.equal(due(now + 1, now, CHECK_INTERVAL), true, 'a clock set back')
 })
 
-test('the cadence is two hours, with the first look thirty seconds after start', () => {
-  assert.equal(LOOK_EVERY, 2 * HOUR)
-  assert.equal(FIRST_LOOK_AFTER, 30_000)
-  // Asking is cheap, so the schedule asks often enough that a look never lands
-  // more than one ask after its two hours.
-  assert.ok(ASK_EVERY > 0 && ASK_EVERY <= 10 * 60 * 1000)
-  assert.equal(LOOK_EVERY % ASK_EVERY, 0, 'the asks divide the two hours evenly')
+test('the timings are thirty seconds, one hour, six hours and a day', () => {
+  assert.deepEqual([FIRST_TICK, TICK, CHECK_INTERVAL, SNOOZE, ASK_AGAIN], [30_000, HOUR, 6 * HOUR, DAY, DAY])
 })
 
-test('the first look waits thirty seconds for the app to come up', () => {
-  const w = world()
-  start(w)
-  assert.equal(w.looks, 0, 'nothing at start')
-  w.advance(FIRST_LOOK_AFTER - 1)
-  assert.equal(w.looks, 0, 'not before the start-up delay')
+test('nothing is looked for before the person answers, and the question returns after a day', () => {
+  const { w, store } = memory()
+  w.asked = []
+  start(w, store, { offer: (kind) => { w.asked.push(w.now); store.write({ askedAt: w.now }); assert.equal(kind, 'ask') } })
+  w.advance(FIRST_TICK - 1)
+  assert.equal(w.asked.length, 0)
   w.advance(1)
-  assert.equal(w.looks, 1, 'one look once the app is up')
-})
-
-test('an app left running looks once every two hours, not on every ask', () => {
-  const w = world()
-  const launched = w.now
-  start(w)
+  assert.equal(w.asked.length, 1)
   w.advance(DAY)
-  assert.equal(w.lookAt[0], launched + FIRST_LOOK_AFTER, 'the first look at thirty seconds')
-  for (let i = 1; i < w.lookAt.length; i++) {
-    const gap = w.lookAt[i] - w.lookAt[i - 1]
-    assert.ok(gap >= LOOK_EVERY, `look ${i + 1} came ${gap} ms after the one before: under two hours`)
-    assert.ok(gap <= LOOK_EVERY + ASK_EVERY, `look ${i + 1} came ${gap} ms after the one before: more than an ask late`)
-  }
-  assert.equal(w.looks, 12, 'one at thirty seconds, then one every two hours')
-})
-
-test('every launch looks once, even within two hours of the last look', () => {
-  const now = 1_000_000_000_000
-  const w = world({ now, stored: { [LAST_KEY]: String(now - HOUR) } })
-  start(w)
-  w.advance(FIRST_LOOK_AFTER - 1)
-  assert.equal(w.looks, 0, 'not before the start-up delay')
-  w.advance(1)
-  assert.equal(w.looks, 1, 'a launch looks, whatever the last look was')
-  w.advance(HOUR)
-  assert.equal(w.looks, 1, 'an hour after that look is still inside the two hours')
-  // Due at two hours after the launch look, and asks run every five minutes,
-  // so the next ask that counts is the first one at or after that point.
-  w.advance(HOUR + ASK_EVERY)
-  assert.equal(w.looks, 2, 'the first ask two hours after that look')
-})
-
-test('the attempt is recorded, so a failing look still waits two hours', () => {
-  const w = world()
-  start(w, {
-    check: () => {
-      w.looks += 1
-      w.lookAt.push(w.now)
-      throw new Error('offline')
-    },
-  })
-  w.advance(FIRST_LOOK_AFTER)
-  assert.equal(w.looks, 1)
-  assert.equal(Number(w.store.get(LAST_KEY)), w.now)
-  w.advance(LOOK_EVERY - 1)
-  assert.equal(w.looks, 1, 'no retries inside two hours against a release page that is not answering')
-  w.advance(LOOK_EVERY)
-  assert.equal(w.looks, 2, 'the next attempt once two hours have passed')
-})
-
-test('switched off, it never looks; switched back on, the next ask does', () => {
-  const w = world({ stored: { [AUTO_KEY]: 'off' } })
-  start(w)
-  w.advance(DAY * 2)
+  assert.equal(w.asked.length, 1, 'a day must have passed, not just been reached')
+  w.advance(TICK)
+  assert.equal(w.asked.length, 2)
   assert.equal(w.looks, 0)
-  w.store.set(AUTO_KEY, 'on')
-  w.advance(ASK_EVERY)
-  assert.equal(w.looks, 1)
 })
 
-test('a phone, a browser tab and a stopped schedule never look', () => {
-  const w = world()
-  const stop = start(w, { enabled: false })
-  w.advance(DAY * 2)
-  assert.equal(w.looks, 0, 'not enabled here')
-  const w2 = world()
-  const stop2 = start(w2)
-  stop2()
-  w2.advance(DAY * 2)
-  assert.equal(w2.looks, 0, 'stopped before the first look')
-  assert.equal(typeof stop, 'function')
+test('after a yes it looks at launch and then every six hours', () => {
+  const { w, store } = memory()
+  w.asked = []
+  store.write({ consent: true, lastCheck: w.now - HOUR })
+  start(w, store)
+  w.advance(FIRST_TICK)
+  assert.equal(w.looks, 1, 'a launch looks, whatever the last look was')
+  w.advance(CHECK_INTERVAL - TICK)
+  assert.equal(w.looks, 1)
+  w.advance(TICK)
+  assert.equal(w.looks, 2)
 })
 
-test('storage that throws reads as never looked and on', () => {
-  const w = world()
-  start(w, {
-    storage: {
-      getItem: () => {
-        throw new Error('blocked')
-      },
-      setItem: () => {
-        throw new Error('blocked')
-      },
-    },
-  })
-  w.advance(FIRST_LOOK_AFTER)
-  assert.equal(w.looks, 1)
+test('after a no it never looks, and a phone or browser never ticks', () => {
+  const { w, store } = memory()
+  w.asked = []
+  store.write({ consent: false })
+  start(w, store)
+  w.advance(DAY * 3)
+  assert.deepEqual([w.looks, w.asked.length], [0, 0])
+  const other = memory()
+  start(other.w, other.store, { enabled: false })
+  other.w.advance(DAY)
+  assert.equal(other.w.looks, 0)
+})
+
+test('a switch the person had set carries over; an untouched one is asked', () => {
+  for (const [old, consent] of [['on', true], ['off', false]]) {
+    const { w, store } = memory({ [OLD_SWITCH_KEY]: old })
+    store.migrate()
+    assert.equal(store.read().consent, consent)
+    assert.equal(w.storage.getItem(OLD_SWITCH_KEY), null)
+  }
+  const { store } = memory()
+  store.migrate()
+  assert.equal(store.read().consent, null)
+})
+
+test('storage that refuses keeps the answer for this run', () => {
+  const store = createUpdatePrefs({ getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') } })
+  assert.equal(store.read().consent, null)
+  store.write({ consent: true })
+  assert.equal(store.read().consent, true)
+})
+
+test('a version is announced once a day, and another version at once', () => {
+  const prefs = { snoozedVersion: '0.7.0', snoozedAt: 5 * DAY }
+  assert.equal(shouldAnnounce(prefs, '0.7.0', 6 * DAY - 1), false)
+  assert.equal(shouldAnnounce(prefs, '0.7.0', 6 * DAY), true)
+  assert.equal(shouldAnnounce(prefs, '0.7.1', 5 * DAY), true)
+  assert.equal(shouldAnnounce(prefs, undefined, 5 * DAY), false)
+})
+
+test('the headline is the first bullet under What or New', () => {
+  assert.equal(headline('## New in 0.7\n\n- **Faster chats.** More words.'), 'Faster chats.')
+  assert.equal(headline("## what's changed\n* plain *words*\n"), 'plain words')
+  const long = 'x'.repeat(71)
+  assert.equal(headline(`## What\n- ${long}`), `${'x'.repeat(68)}…`)
+  assert.equal(headline(`## What\n- ${'x'.repeat(70)}`), 'x'.repeat(70))
+  assert.equal(headline('## Fixes\n- no'), null)
+  assert.equal(headline('## What\n\n## Downloads\n- file'), null)
+  assert.equal(headline(null), null)
+})
+
+test('an offer never covers a request, and waits for a free window unless asked for', () => {
+  assert.equal(mayOffer({ offer: 'show', pendingDecision: true }), false)
+  assert.equal(mayOffer({ offer: 'show', busy: true }), true)
+  assert.equal(mayOffer({ offer: 'announce', busy: true }), false)
+  assert.equal(mayOffer({ offer: 'ask' }), true)
+  assert.equal(mayOffer({ offer: null }), false)
+})
+
+test('the card has the buttons of its state', () => {
+  const ids = (more) => cardModel({ offer: 'announce', available: offer, ...more }).buttons.map((button) => button.id)
+  assert.deepEqual(cardModel({ offer: 'ask' }).buttons.map((button) => button.id), ['yes', 'no'])
+  assert.deepEqual(ids(), ['install', 'page', 'later'])
+  assert.deepEqual(ids({ available: { ...offer, can_install: false } }), ['page', 'later'])
+  assert.deepEqual(ids({ error: 'No.' }), ['page', 'dismiss'])
+  assert.deepEqual(ids({ installing: true }), [])
+  assert.equal(cardModel({ offer: 'show', available: offer, runningChats: 2 }).chats, '2 chats are running. They stop while RMA restarts.')
+  assert.equal(cardModel({ offer: 'announce' }), null)
 })
 
 test('the schedule starts with the console, and the look sends nothing of its own', () => {

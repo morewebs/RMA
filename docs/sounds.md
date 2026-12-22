@@ -36,7 +36,7 @@ switch, as a mute shortcut does, and plays `unmuted` when turning sound on.
 
 Names and groups are in `cues.js`. Only `listed` cues have a switch in
 Settings, and only cues something plays are listed: `approval`, `question`,
-`finished`, `failed`, `started` (also `work`) and `unmuted` today. A feature that starts playing more
+`finished`, `failed`, `started` (also `work`), `peek` and `unmuted` today. A feature that starts playing more
 sets `listed` on them.
 `CUE_ALIASES` accepts other words (`work`, `finish`, `error`, `rma_request`).
 
