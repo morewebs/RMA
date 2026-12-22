@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useReducer, useState } from 'react'
+import { useEffect, useId, useMemo, useReducer, useRef, useState } from 'react'
 import { useConsole } from '../../state/console.jsx'
 import { errorCopy } from '../../error-copy.js'
 import { openPopup } from '../../popups.js'
@@ -7,6 +7,7 @@ import { useLanguage } from '../../i18n/react.jsx'
 import { addDays, previousWeekStart, summarize, weekRangeLabel } from '../../recap-summary.js'
 import { createRecapClient, recapReadout } from './client.js'
 import { ShareDialog } from './SharePanel.jsx'
+import { weekReviewRequest } from './open.js'
 import './recap.css'
 
 const EMPTY = { counts: [], details: [] }
@@ -39,6 +40,17 @@ export default function WeekReview() {
   const [request, refresh] = useReducer((n) => n + 1, 0)
   const [result, setResult] = useState(null)
   const [sharing, setSharing] = useState(false)
+  const heading = useRef(null)
+
+  useEffect(() => {
+    const reveal = () => {
+      if (!weekReviewRequest.take()) return
+      heading.current?.scrollIntoView({ block: 'nearest' })
+      heading.current?.focus()
+    }
+    reveal()
+    return weekReviewRequest.on(reveal)
+  }, [])
   const current = result?.api === api && result.request === request ? result : null
   const weekStart = current?.weekStart ?? previousWeekStart(new Date())
 
@@ -87,7 +99,7 @@ export default function WeekReview() {
   return (
     <section className="wr-recap" aria-labelledby={id}>
       <header className="wr-head">
-        <h2 className="pn-section" id={id}>{t('Week in review')}</h2>
+        <h2 className="pn-section" id={id} ref={heading} tabIndex={-1}>{t('Week in review')}</h2>
         <span className="wr-range">{weekRangeLabel({ weekStart, weekEnd: addDays(weekStart, 6) })}</span>
       </header>
       <div className="wr-body" aria-busy={Boolean(api?.ready && !current)}>

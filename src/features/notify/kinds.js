@@ -29,7 +29,7 @@ export const KINDS = Object.freeze([
   kind('update', N_('Updates'), N_('Update'), 'peek'),
   kind('whats-new', N_("What's new"), N_("What's new"), null),
   kind('focus', N_('Focus timer'), N_('Focus timer'), 'tick'),
-  kind('recap', N_('Weekly recap'), N_('Weekly recap'), null),
+  kind('recap', N_('Weekly recap'), N_('Weekly recap'), null, { listed: true }),
 ])
 
 export const kindById = (id) => KINDS.find((each) => each.id === id) ?? null

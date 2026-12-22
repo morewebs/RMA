@@ -58,7 +58,7 @@ function NotifySettings() {
               <div className="pn-name">{t(kind.label)}</div>
               <div className="ntf-choices">
                 {channel(kind, 'toast', t('Card'))}
-                {soundsAvailable && channel(kind, 'sound', t('Sound'))}
+                {soundsAvailable && kind.cue && channel(kind, 'sound', t('Sound'))}
               </div>
             </li>
           ))}

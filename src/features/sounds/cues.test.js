@@ -64,7 +64,7 @@ test('cues are synthesised: the feature ships no recording', () => {
 })
 
 test('a cue has a switch in Settings only when something plays it', () => {
-  const played = new Set(KINDS.filter((kind) => kind.listed).map((kind) => kind.cue))
+  const played = new Set(KINDS.filter((kind) => kind.listed && kind.cue).map((kind) => kind.cue))
   played.add(EVENT_CUES.unmuted)
   assert.deepEqual(CUES.filter((cue) => cue.listed).map((cue) => cue.name).sort(), [...played].sort())
 })

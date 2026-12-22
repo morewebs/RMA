@@ -1797,7 +1797,8 @@ The address classes in `src/form-checks.js` (`urlExposure`, `isLoopbackHost`)
 adapt Coucou's `windows/src/core/providers.ts` under the same license, and the
 plan window rules in `src/usage-plan.js` its `windows/src/core/plan.ts`. The
 weekly share image (`src/features/recap/share.js`) adapts the layout of
-`windows/src/recap/share.ts`:
+`windows/src/recap/share.ts`, and the Monday card's timing
+(`recap-controller.js`) `windows/src/recap/recap.ts`:
 
 ```text
 MIT License
