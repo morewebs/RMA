@@ -20,9 +20,11 @@ import { rows } from './settings.js'
 import './island-settings.css'
 
 const byKey = Object.fromEntries(rows.map((row) => [row.key, row]))
-const [onRow, hoverRow, foldAwayRow, autoFoldRow, foldedRow, clockRow, displayRow, clickRow, shortcutRow, mainRow,
-  usageOpenRow, usageCompactRow] = rows
-const slotsRow = byKey['island-slots']
+const [onRow, hoverRow, foldAwayRow, autoFoldRow, foldedRow, clockRow, displayRow] = rows
+const {
+  'island-position': positionRow, 'island-click': clickRow, 'island-shortcut': shortcutRow, 'island-main': mainRow,
+  'island-usage-open': usageOpenRow, 'island-usage-compact': usageCompactRow, 'island-slots': slotsRow,
+} = byKey
 
 // What's playing is stored but not offered: nothing in RMA knows it yet.
 const foldedChoices = () => [
@@ -32,6 +34,14 @@ const foldedChoices = () => [
   { id: 'usage', name: t('App usage') },
   { id: 'empty', name: t('Empty shape') },
   { id: 'nothing', name: t('Nothing') },
+]
+
+const positionChoices = () => [
+  { id: 'top', name: t('Top centre') },
+  { id: 'top-left', name: t('Top left') },
+  { id: 'top-right', name: t('Top right') },
+  { id: 'bottom-left', name: t('Bottom left') },
+  { id: 'bottom-right', name: t('Bottom right') },
 ]
 
 function Words({ row, htmlFor, detailId }) {
@@ -272,6 +282,10 @@ function IslandSettings() {
           <Picker row={displayRow} items={displayItems} selected={display.id} disabled={off}
             shown={display.gone ? t('Saved display (not connected)') : undefined}
             onChoose={(display) => save({ display })} />
+        </div>
+        <div className="pn-row" data-stg="island-position">
+          <Picker row={positionRow} items={positionChoices()} selected={shown.position} disabled={off}
+            onChoose={(position) => save({ position })} />
         </div>
         <div className="pn-row" data-stg="island-click">{toggle(clickRow, 'clickOpens')}</div>
         <div className="pn-row" data-stg="island-shortcut">

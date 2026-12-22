@@ -9,6 +9,9 @@ pub(crate) const FOLDED: (f64, f64) = (80.0, 24.0);
 pub(crate) const STRIP: (f64, f64) = (240.0, 6.0);
 /// The compact island; anything taller is open.
 pub(crate) const COMPACT_HEIGHT: f64 = 32.0;
+/// The tile a corner island rests as, and its room from the work area's edges.
+pub(crate) const TILE: (f64, f64) = (60.0, 60.0);
+const CORNER_MARGIN: f64 = 10.0;
 /// Around the shape, what still counts as on it: a click is never swallowed.
 const HIT_MARGIN: f64 = 14.0;
 /// How far around the window the pointer is still worth telling the page about.
@@ -74,18 +77,39 @@ pub(crate) fn top_inset_from(monitor_y: i32, work_y: i32) -> i32 {
     }
 }
 
-/// Centred at the top of the monitor, below a top taskbar.
+/// Centred at the top of the monitor, below a top taskbar; or, for a corner,
+/// held 10 px inside that corner of the work area.
 pub(crate) fn island_bounds(
     monitor: Bounds,
-    work_y: i32,
+    work: Bounds,
     scale: f64,
     (w, h): (f64, f64),
+    position: &str,
 ) -> Bounds {
     let width = (w * scale).round().max(1.0) as u32;
     let height = (h * scale).round().max(1.0) as u32;
+    let margin = (CORNER_MARGIN * scale).round() as i32;
+    let (x, y) = match position.split_once('-') {
+        Some((edge, side)) => (
+            if side == "right" {
+                work.x + work.width as i32 - margin - width as i32
+            } else {
+                work.x + margin
+            },
+            if edge == "bottom" {
+                work.y + work.height as i32 - margin - height as i32
+            } else {
+                work.y + margin
+            },
+        ),
+        None => (
+            monitor.x + (monitor.width as i32 - width as i32) / 2,
+            monitor.y + top_inset_from(monitor.y, work.y),
+        ),
+    };
     Bounds {
-        x: monitor.x + (monitor.width as i32 - width as i32) / 2,
-        y: monitor.y + top_inset_from(monitor.y, work_y),
+        x,
+        y,
         width,
         height,
     }
@@ -147,8 +171,13 @@ mod tests {
             width: 2560,
             height: 1440,
         };
+        let work = Bounds {
+            y: -128,
+            height: 1368,
+            ..monitor
+        };
         assert_eq!(
-            island_bounds(monitor, -128, 1.5, PANEL),
+            island_bounds(monitor, work, 1.5, PANEL, "top"),
             Bounds {
                 x: -1820,
                 y: -128,
@@ -156,6 +185,38 @@ mod tests {
                 height: 480
             }
         );
+    }
+
+    #[test]
+    fn a_corner_island_keeps_10_px_from_the_work_area_edges() {
+        let monitor = Bounds {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        // A taskbar along the bottom.
+        let work = Bounds {
+            height: 1032,
+            ..monitor
+        };
+        let at = |position, size| {
+            let b = island_bounds(monitor, work, 1.0, size, position);
+            (b.x, b.y)
+        };
+        assert_eq!(at("top-left", TILE), (10, 10));
+        assert_eq!(at("top-right", TILE), (1850, 10));
+        assert_eq!(at("bottom-left", PANEL), (10, 702));
+        assert_eq!(at("bottom-right", PANEL), (1190, 702));
+        // The hit rect of a tile in a bottom right panel, with its margin.
+        let shape = Some(Shape {
+            x: 660.0,
+            y: 260.0,
+            w: 60.0,
+            h: 60.0,
+        });
+        assert!(hit_test(shape, (646.0, 246.0), false));
+        assert!(!hit_test(shape, (645.0, 280.0), false));
     }
 
     #[test]

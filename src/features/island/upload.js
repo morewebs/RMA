@@ -12,9 +12,9 @@ export const CHOOSE_AT = DONE_AT + 1000
 export const MAX_TARGETS = 3
 const SLACK = 4
 
-const eOut = (t) => 1 - (1 - t) ** 3
-const eIn = (t) => t ** 3
-const eInOut = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2)
+const eOut = (x) => 1 - (1 - x) ** 3
+const eIn = (x) => x ** 3
+const eInOut = (x) => (x < 0.5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2)
 
 export function uploadCurve(u) {
   if (u < 0.4) return 0.6 * eOut(u / 0.4)

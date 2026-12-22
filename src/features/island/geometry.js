@@ -1,6 +1,8 @@
 // The island's sizes, in logical pixels, inside a fixed panel window that the
 // shape hangs from at the top centre.
 
+import { HOME_HEIGHT, TILE, isCorner, peekWidth } from './corner.js'
+
 export const PANEL = Object.freeze({ w: 720, h: 320 })
 export const COMPACT = Object.freeze({ w: 288, h: 32 })
 export const OPEN = Object.freeze({ w: 640, h: 160 })
@@ -16,7 +18,12 @@ export const SHRINK_MS = 420
 /** A folded window that is already small grows at once, or its new words are cut off. */
 export const shrinkDelay = (shrunk, from, to) => (shrunk && (to.w > from.w || to.h > from.h) ? 0 : SHRINK_MS)
 
-export function targetSize(state, { wake = false, foldedWidth = FOLDED.w, view, picker = false, clock = false, gauge = false, menu = false } = {}) {
+export function targetSize(state, { wake = false, foldedWidth = FOLDED.w, view, picker = false, clock = false, gauge = false, menu = false, position, bubbles = 0 } = {}) {
+  if (isCorner(position)) {
+    if (state === 'folded') return { w: TILE, h: TILE }
+    if (state === 'compact') return { w: peekWidth(bubbles), h: TILE }
+    if (view === 'overview' || view === 'empty') return { w: OPEN.w, h: HOME_HEIGHT }
+  }
   if (state === 'folded') return wake ? STRIP : { w: foldedWidth, h: FOLDED.h }
   // The clock and the usage gauge together need room of their own.
   if (state === 'compact') return clock && gauge ? { w: COMPACT.w + 64, h: COMPACT.h } : COMPACT
@@ -30,7 +37,10 @@ export function targetSize(state, { wake = false, foldedWidth = FOLDED.w, view, 
 
 export function shapeRect(state, flags) {
   const { w, h } = targetSize(state, flags)
-  return { x: (PANEL.w - w) / 2, y: 0, w, h }
+  // In a corner the shape holds on to the panel's own corner.
+  const corner = isCorner(flags?.position) ? flags.position : null
+  const x = !corner ? (PANEL.w - w) / 2 : corner.endsWith('right') ? PANEL.w - w : 0
+  return { x, y: corner?.startsWith('bottom') ? PANEL.h - h : 0, w, h }
 }
 
 export const shouldPushRect = (prev, next) =>

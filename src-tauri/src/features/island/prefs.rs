@@ -17,6 +17,8 @@ const FOLDED_STYLES: [&str; 7] = [
 ];
 pub(crate) const PRIMARY: &str = "primary";
 pub(crate) const CURSOR: &str = "cursor";
+const TOP: &str = "top";
+pub(crate) const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 /// Beside the main App, which takes none.
 const MAX_SLOTS: usize = 4;
 
@@ -39,6 +41,8 @@ pub struct Prefs {
     pub usage_compact: bool,
     /// The App the compact gauge and the folded line speak for.
     pub usage_app: String,
+    /// The top centre, or a corner such as `bottom-right`.
+    pub position: String,
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -58,6 +62,7 @@ pub struct Patch {
     pub usage_open: Option<Vec<String>>,
     pub usage_compact: Option<bool>,
     pub usage_app: Option<String>,
+    pub position: Option<String>,
 }
 
 impl Default for Prefs {
@@ -77,6 +82,7 @@ impl Default for Prefs {
             usage_open: Vec::new(),
             usage_compact: false,
             usage_app: "claude".into(),
+            position: TOP.into(),
         }
     }
 }
@@ -99,8 +105,13 @@ impl Prefs {
             usage_open: patch.usage_open.unwrap_or(kept.usage_open),
             usage_compact: patch.usage_compact.unwrap_or(kept.usage_compact),
             usage_app: patch.usage_app.unwrap_or(kept.usage_app),
+            position: patch.position.unwrap_or(kept.position),
         }
         .normalized()
+    }
+
+    pub(crate) fn in_corner(&self) -> bool {
+        self.position != TOP
     }
 
     /// Whether the folded island is only the strip that wakes it.
@@ -113,6 +124,9 @@ impl Prefs {
         self.auto_fold_seconds = self.auto_fold_seconds.clamp(5, 120);
         if !FOLDED_STYLES.contains(&self.folded_style.as_str()) {
             self.folded_style = "companion".into();
+        }
+        if !CORNERS.contains(&self.position.as_str()) {
+            self.position = TOP.into();
         }
         if !(self.display == CURSOR || self.display.starts_with("at:")) {
             self.display = PRIMARY.into();
@@ -148,6 +162,7 @@ impl Prefs {
             usage_open: list(&value["usageOpen"]),
             usage_compact: value["usageCompact"].as_bool(),
             usage_app: text("usageApp"),
+            position: text("position"),
         })
     }
 
@@ -235,6 +250,7 @@ mod tests {
             usage_open: Some(vec!["codex".into()]),
             usage_compact: Some(true),
             usage_app: Some("codex".into()),
+            position: Some("bottom-right".into()),
             ..Patch::default()
         });
         prefs.save(&path).unwrap();

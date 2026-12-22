@@ -39,6 +39,8 @@ import QuickSettings from '../views/QuickSettings.jsx'
 import NewChat from '../views/NewChat.jsx'
 import Drop from '../views/Drop.jsx'
 import Email from '../views/Email.jsx'
+import { Arc, Tile } from '../views/Corner.jsx'
+import { ARC_MAX, isCorner, placement } from '../corner.js'
 import { mailError, mailMessage } from '../mail.js'
 import { useDrop } from '../use-drop.js'
 import { dropTargets } from '../upload.js'
@@ -202,14 +204,14 @@ function useIsland() {
 // The state the page draws. It lags the machine in one direction: the window
 // grows back to the panel before the island animates out of the fold.
 function useDrawnState(state, flags, shape) {
-  const { wake, foldedWidth: width, view, picker, clock, gauge, menu } = flags
+  const { wake, foldedWidth: width, view, picker, clock, gauge, menu, position, bubbles } = flags
   const [drawn, setDrawn] = useState({ state, motion: 'close' })
   // The shell first shows the window already folded.
   const last = useRef({ state: 'folded', rect: null, shrunk: true, size: FOLDED })
 
   useEffect(() => {
     let gone = false
-    const rect = shapeRect(state, { wake, foldedWidth: width, view, picker, clock, gauge, menu })
+    const rect = shapeRect(state, { wake, foldedWidth: width, view, picker, clock, gauge, menu, position, bubbles })
     const order = ['folded', 'compact', 'open']
     const motion = order.indexOf(state) > order.indexOf(last.current.state) ? 'open' : 'close'
     last.current.state = state
@@ -223,7 +225,7 @@ function useDrawnState(state, flags, shape) {
     }
     if (state === 'folded') {
       draw()
-      const size = targetSize('folded', { wake, foldedWidth: width })
+      const size = targetSize('folded', { wake, foldedWidth: width, position })
       timer = setTimeout(() => {
         last.current.shrunk = true
         last.current.size = size
@@ -241,7 +243,7 @@ function useDrawnState(state, flags, shape) {
       gone = true
       if (timer !== null) clearTimeout(timer)
     }
-  }, [state, wake, width, view, picker, clock, gauge, menu, shape])
+  }, [state, wake, width, view, picker, clock, gauge, menu, position, bubbles, shape])
 
   return drawn
 }
@@ -286,7 +288,7 @@ function SoundButton() {
 }
 
 // The request card's own head takes this row's place.
-function Header({ island, pinned, waiting, onShowCard, page, onPage, onQuick, usage }) {
+function Header({ island, pinned, waiting, onShowCard, page, onPage, onQuick, usage, narrow }) {
   const pinLabel = pinned ? t('Let it fold') : t('Keep open')
   const tabs = [['overview', t('Overview')], ['drop', t('Drop')], ['new', t('New chat')]]
   return (
@@ -304,7 +306,7 @@ function Header({ island, pinned, waiting, onShowCard, page, onPage, onQuick, us
         title={t('Quick settings')} onClick={onQuick}>
         <GearSix aria-hidden="true" />
       </button>
-      <SoundButton />
+      {!narrow && <SoundButton />}
       {waiting && (
         <button type="button" className="isl-text-button isl-back" onClick={onShowCard}>{t('Needs you')}</button>
       )}
@@ -435,6 +437,8 @@ export default function Island() {
   const known = bots ? (id) => !id.startsWith('bot:') || bots.some((bot) => `bot:${bot.id}` === id) : undefined
   const slots = islandSlots(prefs, chats.chats, { front, known })
   const focused = slots.find((slot) => slot.id === front) ?? slots[0]
+  const position = placement(prefs.position)
+  const corner = isCorner(position)
   const others = otherSlots(slots, focused?.id)
   const { request, item, failed } = useRequest({
     island, chats, feed, focus: focused?.id ?? null, setFocus: setFront, slots, setView: setPage,
@@ -539,7 +543,12 @@ export default function Island() {
   }, [mail?.done, island])
 
   const gauge = prefs.usageCompact
+  // In a corner the others come out of the tile while the pointer is on it.
+  const peek = corner && view.state === 'compact' && view.inside
+  const [picked, setPicked] = useState(null)
+  useEffect(() => { if (view.state === 'folded') setPicked(null) }, [view.state])
   const sizing = {
+    position, bubbles: peek ? others.length : 0,
     wake, foldedWidth: width, view: shownPage, picker, clock: Boolean(prefs.compactClock), gauge,
     menu: menu && view.state === 'open',
   }
@@ -559,17 +568,18 @@ export default function Island() {
   }, [])
 
   const blip = () => { if (!quietNow()) playCue('blip')?.catch?.(() => {}) }
-  const show = (slot) => {
+  const show = (slot, heard = false) => {
     setUsageCard(null)
     setFront(slot.id)
     if (slot.chat?.id && slot.chat.badge) feed.current?.seen(slot.chat.id)
-    blip()
+    if (!heard) blip()
   }
-  const press = (slot, shift) => {
+  // `heard`: the swap around a corner has already made its sound.
+  const press = (slot, shift, heard) => {
     const next = pressSlot(slot, { requestChatId: request?.chat.id, clickOpens: prefs.clickOpens, shift })
     // Opened before its badge clears, which can take the chat out of the slot.
     if (next.open) openChat(slot.chat.id, next.open.popout)
-    show(slot)
+    show(slot, heard)
     setPage(next.view)
   }
   const later = () => island.collapse({ requestWaiting: true })
@@ -632,19 +642,27 @@ export default function Island() {
   // Esc goes through the layer stack, so anything opened over the island closes first.
   useEscLayer(open, () => act.current({ key: 'Escape' }))
 
-  const hidden = drawn.state === 'folded' && wake
+  // A corner island always rests with its face showing.
+  const hidden = drawn.state === 'folded' && wake && !corner
+  // The face in front sits in the corner, with the others around it.
+  const around = corner && drawn.state === 'open' && (shownPage === 'overview' || shownPage === 'empty') && !usageCard
   const size = targetSize(drawn.state, sizing)
   const faces = { prefs, bots: bots ?? [] }
   const asking = shownPage === 'request'
   return (
     <div className="isl">
-      <div className={`isl-shape is-${drawn.state}${hidden ? ' is-hidden' : ''}`} data-motion={drawn.motion}
+      <div className={`isl-shape is-${drawn.state}${hidden ? ' is-hidden' : ''}${corner ? ` is-corner at-${position}` : ''}`}
+        data-motion={drawn.motion}
         style={{ width: size.w, height: size.h }}
         onPointerDown={(event) => { if (event.button === 0) island.press() }}>
-        {drawn.state === 'folded' && !wake && (
+        {corner && drawn.state !== 'open' && (
+          <Tile slot={focused} others={others} position={position} {...faces}
+            peek={peek && drawn.state === 'compact'} onOpen={island.press} onPick={setPicked} />
+        )}
+        {!corner && drawn.state === 'folded' && !wake && (
           <Folded content={content} empty={style === 'empty'} slot={focused} {...faces} />
         )}
-        {drawn.state === 'compact' && (
+        {!corner && drawn.state === 'compact' && (
           <>
             <button type="button" className="isl-compact-button" aria-label={t('Open the island')}
               style={{ inlineSize: size.w - 2 }} onClick={(event) => { if (event.detail === 0) island.press() }}>
@@ -662,12 +680,17 @@ export default function Island() {
         )}
         {drawn.state === 'open' && (
           <>
-            <div className="isl-open" style={{ blockSize: size.h - 1 }}>
+            {around && chats.connected && (
+              <Arc slot={focused} others={otherSlots(slots, focused?.id, ARC_MAX)} position={position} size={size} {...faces}
+                pending={picked} onPending={setPicked} onBlip={blip} onChoose={(slot) => press(slot, false, true)} />
+            )}
+            <div className={`isl-open${around ? ` is-around at-${position}` : ''}`} style={{ blockSize: size.h - 1 }}>
               {!asking && (
                 <Header island={island} pinned={view.pinned} waiting={Boolean(request)}
+                  narrow={around}
                   onShowCard={() => setPage('request')} page={shownPage} onPage={showPage} onQuick={toggleQuick}
                   usage={(
-                    <UsagePills apps={prefs.usageOpen} accounts={accounts} shown={usageCard}
+                    <UsagePills apps={around ? prefs.usageOpen.slice(0, 2) : prefs.usageOpen} accounts={accounts} shown={usageCard} short={around}
                       onShow={(app) => {
                         setUsageCard((current) => (current === app ? null : app))
                         setPage('overview')
@@ -700,11 +723,11 @@ export default function Island() {
                   readCloud={readCloud} onAutoFold={saveAutoFold} onOpenSettings={openSettings} />
               ) : !chats.connected ? (
                 <div className="isl-empty"><span>{headline(chats)}</span></div>
-              ) : shownPage === 'empty' && !usageCard ? (
+              ) : shownPage === 'empty' && !usageCard && !corner ? (
                 <Empty slots={slots} {...faces} text={headline(chats)} onPress={press}
                   onNewChat={() => setPage('new')} />
               ) : (
-                <Overview slot={focused} others={others} {...faces} turn={turn} onPress={press} onOpen={openChat}
+                <Overview slot={focused} others={corner ? [] : others} {...faces} turn={turn} onPress={press} onOpen={openChat}
                   card={usageCard && (
                     <UsageCard app={usageCard} accounts={accounts} slot={focused} {...faces}
                       onClose={() => setUsageCard(null)} />

@@ -12,6 +12,7 @@ import { pickable } from '../../../harness-manager.js'
 import { harnessLabel } from '../../../harness-names.js'
 import { t } from '../../../i18n/index.js'
 import { canPickFolder, pickFolder } from '../../../pick-folder.js'
+import { hasTauri } from '../../../platform.js'
 import PickerMenu from '../../../PickerMenu.jsx'
 import { loadRecentWorkspaces } from '../../../settings.js'
 import { useAnchoredPicker } from '../../../use-anchored-picker.js'
@@ -30,7 +31,8 @@ const attachKey = (file) => `island-new:${file.token}`
 // first message under the same limits.
 function useDroppedFile(file, onError) {
   useEffect(() => {
-    if (!file || attachments(attachKey(file)).length) return
+    // A plain browser has no shell to read it from.
+    if (!hasTauri || !file || attachments(attachKey(file)).length) return
     shell.readFile(file.token)
       .then((value) => takeFiles(attachKey(file), [fileFrom(value)], { onError }))
       .catch((code) => onError(dropError(code)))

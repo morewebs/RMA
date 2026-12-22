@@ -217,7 +217,10 @@ mod tests {
         let (copy, _) = copy_in(&source, &inbox).unwrap();
         sweep(&inbox, SystemTime::now());
         assert!(copy.exists(), "a copy made now is not a week old");
-        sweep(&inbox, SystemTime::now() + KEEP_FOR + Duration::from_secs(60));
+        sweep(
+            &inbox,
+            SystemTime::now() + KEEP_FOR + Duration::from_secs(60),
+        );
         assert!(!copy.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }

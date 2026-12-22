@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
 import { findOverlay, overlayKind } from '../../overlay-entry.js'
+import { TILE } from './corner.js'
 import { STRIP, FOLDED, PANEL, HIT_MARGIN } from './geometry.js'
 
 const read = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n')
@@ -27,7 +28,7 @@ test('the page and the shell agree on the events, the commands and the sizes', (
   for (const command of commands) assert.ok(ipc.includes(`'${command}'`), command)
   const rules = read('src-tauri/src/features/island/rules.rs')
   const pair = ({ w, h }) => `(${w}.0, ${h}.0)`
-  for (const [name, size] of [['PANEL', PANEL], ['FOLDED', FOLDED], ['STRIP', STRIP]]) {
+  for (const [name, size] of [['PANEL', PANEL], ['FOLDED', FOLDED], ['STRIP', STRIP], ['TILE', { w: TILE, h: TILE }]]) {
     assert.ok(rules.includes(`const ${name}: (f64, f64) = ${pair(size)};`), name)
   }
   assert.ok(rules.includes(`const HIT_MARGIN: f64 = ${HIT_MARGIN}.0;`))

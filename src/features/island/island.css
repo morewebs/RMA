@@ -47,6 +47,10 @@
   html:not([data-reduce-motion]) .isl-shape[data-motion='open'] {
     transition-duration: var(--motion-unfold);
   }
+
+  html:not([data-reduce-motion]) .isl-orbit > svg {
+    transition: stroke-dashoffset 240ms ease-in-out;
+  }
 }
 
 /* With motion reduced the size changes at once and only the content fades. */
@@ -738,7 +742,15 @@
 .isl-pill[aria-pressed='true'] { background: var(--surface-selected); }
 
 .isl-usage-card { overflow-y: auto; font: 400 var(--type-caption) var(--font-sans); }
-.isl-usage-card .usage-details { gap: var(--space-1); }
+.isl-usage-card .usage-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-1) var(--space-4);
+  padding: 0;
+}
+
+.isl-usage-card::-webkit-scrollbar { inline-size: 6px; }
+.isl-usage-card::-webkit-scrollbar-thumb { border-radius: 3px; background: var(--line-control); }
 .isl-usage-card .isl-note { margin: 0; }
 
 .isl-tabs {
@@ -1029,3 +1041,148 @@ textarea.isl-field {
 
 .isl-mail .isl-field { block-size: var(--control-compact); }
 .isl-mail textarea.isl-field { block-size: 48px; }
+
+/* In a corner the shape holds on to that corner and is rounded all round. */
+.isl-shape.is-corner {
+  transform: none;
+  border-top: 1px solid var(--line-control);
+  border-radius: var(--radius-panel);
+}
+
+.isl-shape.is-corner.at-top-left { top: 0; left: 0; }
+.isl-shape.is-corner.at-top-right { top: 0; right: 0; left: auto; }
+.isl-shape.is-corner.at-bottom-left { top: auto; bottom: 0; left: 0; }
+.isl-shape.is-corner.at-bottom-right { top: auto; right: 0; bottom: 0; left: auto; }
+
+/* The row is only its tiles: what is between them shows the screen. */
+.isl-shape.is-corner:not(.is-open) {
+  border: 0;
+  background: none;
+}
+
+.isl-corner {
+  position: absolute;
+  inset: 0;
+}
+
+.isl-tile,
+.isl-bubble {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-panel);
+  background: var(--surface-rail);
+  cursor: pointer;
+}
+
+.isl-tile {
+  top: 0;
+  inline-size: 60px;
+  block-size: 60px;
+}
+
+.isl-tile.at-top-left, .isl-tile.at-bottom-left { left: 0; }
+.isl-tile.at-top-right, .isl-tile.at-bottom-right { right: 0; }
+
+.isl-bubble {
+  inline-size: 40px;
+  block-size: 40px;
+  translate: -50% -50%;
+}
+
+.isl-tile:focus-visible,
+.isl-bubble:focus-visible,
+.isl-orbit:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.isl-open.is-around { inline-size: 638px; }
+.isl-open.is-around.at-top-left,
+.isl-open.is-around.at-bottom-left { padding-inline-start: 230px; }
+.isl-open.is-around.at-top-right,
+.isl-open.is-around.at-bottom-right { padding-inline-end: 230px; }
+/* The card's side is narrow: sound stays in quick settings. */
+.isl-open.is-around .isl-tab { padding-inline: 6px; }
+.isl-open.is-around .isl-pill { padding-inline: var(--space-1); }
+
+.isl-arc {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.isl-arc-line {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  fill: none;
+  stroke: var(--line);
+  stroke-dasharray: 2 5;
+}
+
+.isl-home,
+.isl-flyer {
+  position: absolute;
+  translate: 0 0;
+  transform: translate(-50%, -50%);
+}
+
+.isl-orbit {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  inline-size: 40px;
+  block-size: 40px;
+  padding: 0;
+  translate: -50% -50%;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.isl-orbit:hover { background: color-mix(in srgb, var(--ring) 18%, transparent); }
+
+.isl-orbit > svg {
+  position: absolute;
+  inset: 0;
+  inline-size: 40px;
+  block-size: 40px;
+  fill: none;
+  stroke: var(--ring);
+  stroke-width: 1.2;
+  stroke-dasharray: 100 100;
+  opacity: 0.5;
+}
+
+.isl-orbit.is-leaving > svg { stroke-dashoffset: 100; }
+
+.isl-orbit-name {
+  position: absolute;
+  top: 41px;
+  max-inline-size: 72px;
+  overflow: hidden;
+  font: 600 var(--type-caption) var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.isl-orbit.is-leaving .isl-orbit-name { opacity: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .isl-bubble {
+    animation: isl-bubble 260ms var(--motion-land) backwards;
+  }
+}
+
+@keyframes isl-bubble {
+  from { opacity: 0; scale: 0.3; }
+}

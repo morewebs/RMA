@@ -11,7 +11,7 @@ export const DEFAULT_PREFS = Object.freeze({
   enabled: false, openOnHover: false, foldAwayMinutes: 3, autoFoldSeconds: 15,
   foldedStyle: 'companion', compactClock: false, display: 'primary', clickOpens: false,
   mainApp: 'app:claude', slots: [], slotColours: {},
-  usageOpen: [], usageCompact: false, usageApp: 'claude',
+  usageOpen: [], usageCompact: false, usageApp: 'claude', position: 'top',
 })
 
 async function invoke(command, args) {

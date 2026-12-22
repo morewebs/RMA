@@ -13,6 +13,7 @@ export const rows = [
   row('island-folded', 'island', N_('When folded, show'), N_('The folded island stays as a small shape at the top of the screen. With Nothing, point at the very top edge to bring it back.'), ['clock', 'time', 'usage', 'hide', 'invisible']),
   row('island-clock', 'island', N_('Show the clock in the compact island'), N_('The date and time beside the chats.'), ['time', 'date']),
   row('island-display', 'island', N_('Show on'), N_('Which display the island lives on. A display that is unplugged is used again when it returns.'), ['monitor', 'screen']),
+  row('island-position', 'island', N_('Position'), N_('The top centre of the display, or one of its corners.'), ['corner', 'place', 'move']),
   row('island-click', 'island', N_('Clicking a chat opens it'), N_('A click on a face in the open island also opens that chat. Shift and click opens it in its own window.'), ['open', 'pop out']),
   row('island-shortcut', 'island', N_('Shortcut to open the island'), N_('Works from any app and gives the island the keyboard. Off until you set one.'), ['keys', 'desktop wide']),
   row('island-main', 'island', N_('Main App'), N_('Always in the island, and takes none of the four slots.'), ['slot', 'face']),

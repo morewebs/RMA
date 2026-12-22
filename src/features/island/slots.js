@@ -135,7 +135,7 @@ export function islandSlots(prefs, chats, { front = null, known } = {}) {
     })
 }
 
-export const otherSlots = (slots, focus) => slots.filter((slot) => slot.id !== focus).slice(0, 4)
+export const otherSlots = (slots, focus, most = 4) => slots.filter((slot) => slot.id !== focus).slice(0, most)
 
 export function cycleSlot(slots, current, delta) {
   if (!slots.length) return null

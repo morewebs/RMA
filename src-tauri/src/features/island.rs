@@ -23,8 +23,8 @@ use crate::overlays::{
 };
 use crate::{browser, chat_windows, tray};
 pub use displays::DisplayChoice;
-pub use prefs::{Patch, Prefs};
 use inbox::Inbox;
+pub use prefs::{Patch, Prefs};
 use rules::Shape;
 
 const LABEL: &str = "ovl-island";
@@ -53,7 +53,7 @@ struct Island {
 #[derive(Clone, Copy, PartialEq)]
 struct Screen {
     monitor: Bounds,
-    work_y: i32,
+    work: Bounds,
     scale: f64,
 }
 
@@ -70,6 +70,10 @@ struct Gate {
     zoom: f64,
     /// The chosen display, as the preferences have it.
     display: String,
+    /// The top centre or a corner, as the preferences have it.
+    position: String,
+    /// The window stands where an earlier position put it.
+    placed_elsewhere: bool,
     /// The preferences moved the island: place it at the next tick.
     moved: bool,
     /// The window that had the keyboard before the island took it.
@@ -89,6 +93,8 @@ impl Default for Gate {
             screen_checked: Instant::now(),
             zoom: 1.0,
             display: prefs::PRIMARY.to_owned(),
+            position: "top".to_owned(),
+            placed_elsewhere: false,
             moved: false,
             keyboard_from: None,
         }
@@ -157,8 +163,10 @@ pub(crate) fn change(app: &AppHandle, patch: Patch) -> Result<Prefs, String> {
     let _ = app.emit_to(EventTarget::webview(LABEL), "island:prefs", &next);
     {
         let mut gate = island.gate.lock().expect("island gate lock");
-        if gate.display != next.display {
+        if gate.display != next.display || gate.position != next.position {
             gate.display.clone_from(&next.display);
+            gate.placed_elsewhere = gate.position != next.position;
+            gate.position.clone_from(&next.position);
             gate.moved = true;
         }
     }
@@ -181,6 +189,7 @@ fn sync(app: &AppHandle) -> Result<(), String> {
     drop(overlay.take());
     *island.gate.lock().expect("island gate lock") = Gate {
         display: current(app).display,
+        position: current(app).position,
         ..Gate::default()
     };
     let mut created = Overlay::create(app, "island")?;
@@ -209,18 +218,25 @@ fn sync(app: &AppHandle) -> Result<(), String> {
 fn screen(app: &AppHandle, display: &str, cursor: Option<(f64, f64)>) -> Option<Screen> {
     let monitor = displays::target(app, display, cursor)?;
     let (at, size) = (*monitor.position(), *monitor.size());
+    let area = monitor.work_area();
+    let whole = Bounds {
+        x: at.x,
+        y: at.y,
+        width: size.width,
+        height: size.height,
+    };
     Some(Screen {
-        monitor: Bounds {
-            x: at.x,
-            y: at.y,
-            width: size.width,
-            height: size.height,
-        },
+        monitor: whole,
         // Only Windows lets the island sit under a top taskbar.
-        work_y: if cfg!(windows) {
-            monitor.work_area().position.y
+        work: if cfg!(windows) {
+            Bounds {
+                x: area.position.x,
+                y: area.position.y,
+                width: area.size.width,
+                height: area.size.height,
+            }
         } else {
-            at.y
+            whole
         },
         scale: monitor.scale_factor(),
     })
@@ -235,8 +251,15 @@ fn place(app: &AppHandle, window: &WebviewWindow, gate: &mut Gate) -> Result<(),
     } else {
         rules::PANEL
     };
-    let bounds = rules::island_bounds(screen.monitor, screen.work_y, screen.scale, size);
+    let bounds = rules::island_bounds(
+        screen.monitor,
+        screen.work,
+        screen.scale,
+        size,
+        &gate.position,
+    );
     gate.screen = Some(screen);
+    gate.placed_elsewhere = false;
     // The folded window always takes the mouse; otherwise the next tick says.
     gate.ignoring = gate.folded.then_some(false);
     gate.pointer = None;
@@ -284,10 +307,18 @@ fn tick(app: &AppHandle, window: &WebviewWindow, gate: &mut Gate) -> Duration {
             || displays::should_follow(
                 gate.folded,
                 gate.shape.map_or(0.0, |shape| shape.h),
+                if gate.position == "top" {
+                    rules::COMPACT_HEIGHT
+                } else {
+                    rules::TILE.1
+                },
                 left_button_down(),
             );
         let cursor = window.cursor_position().ok().map(|at| (at.x, at.y));
-        let what = look(may_move, screen(app, &gate.display, cursor), gate.screen);
+        let found = screen(app, &gate.display, cursor);
+        // A new corner on the same screen still has to be gone to.
+        let last = gate.screen.filter(|_| !gate.placed_elsewhere);
+        let what = look(may_move, found, last);
         // A choice that lands on the screen already in use is settled too.
         gate.moved &= what == Look::Wait;
         if what == Look::Move {
@@ -366,7 +397,10 @@ pub fn island_hello(app: AppHandle) -> Result<Prefs, String> {
         let mut gate = island.gate.lock().expect("island gate lock");
         gate.folded = true;
         gate.display.clone_from(&prefs.display);
-        gate.folded_size = if prefs.shows_nothing() {
+        gate.position.clone_from(&prefs.position);
+        gate.folded_size = if prefs.in_corner() {
+            rules::TILE
+        } else if prefs.shows_nothing() {
             rules::STRIP
         } else {
             rules::FOLDED
@@ -607,10 +641,7 @@ pub async fn island_file_to_chat(
 
 /// What the island has put by for this chat, for its composer to take.
 #[tauri::command]
-pub async fn island_chat_files(
-    app: AppHandle,
-    chat_id: String,
-) -> Result<Vec<FileBytes>, String> {
+pub async fn island_chat_files(app: AppHandle, chat_id: String) -> Result<Vec<FileBytes>, String> {
     let paths = app
         .state::<Island>()
         .inbox

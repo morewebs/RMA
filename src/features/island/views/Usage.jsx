@@ -35,14 +35,15 @@ export function Gauge({ usage, beside, onPress }) {
   )
 }
 
-export function UsagePills({ apps, accounts, shown, onShow }) {
+/** `short` leaves out "left" where the row is narrow; the name still says it. */
+export function UsagePills({ apps, accounts, shown, onShow, short }) {
   return apps.map((app) => {
     const usage = appUsage(accounts, app)
     const name = `${harnessName(app)} ${usageWords(usage.left)}`
     return (
       <button key={app} type="button" className={`isl-text-button isl-pill is-${usage.band}`} aria-pressed={shown === app}
         aria-label={name} title={name} onClick={() => onShow(app)}>
-        <HarnessMark harness={app} size={12} /><span>{usageWords(usage.left)}</span>
+        <HarnessMark harness={app} size={12} /><span>{short && usage.left != null ? `${usage.left}%` : usageWords(usage.left)}</span>
       </button>
     )
   })

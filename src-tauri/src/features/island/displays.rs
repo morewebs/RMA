@@ -74,8 +74,8 @@ pub(crate) fn pick_display(pref: &str, displays: &[DisplayId]) -> Option<usize> 
 
 /// Whether an island that follows the pointer may move now: never while it is
 /// open, so it does not jump away from a reader, or during a drag.
-pub(crate) fn should_follow(folded: bool, shape_height: f64, dragging: bool) -> bool {
-    !dragging && (folded || shape_height <= super::rules::COMPACT_HEIGHT)
+pub(crate) fn should_follow(folded: bool, shape_height: f64, resting: f64, dragging: bool) -> bool {
+    !dragging && (folded || shape_height <= resting)
 }
 
 /// The monitor for a choice; anything unplugged falls back to the primary one.
@@ -200,10 +200,11 @@ mod tests {
 
     #[test]
     fn an_open_or_dragged_over_island_stays_where_it_is() {
-        assert!(should_follow(true, 0.0, false));
-        assert!(should_follow(false, 32.0, false));
-        assert!(!should_follow(false, 160.0, false));
-        assert!(!should_follow(true, 0.0, true));
+        assert!(should_follow(true, 0.0, 32.0, false));
+        assert!(should_follow(false, 32.0, 32.0, false));
+        assert!(!should_follow(false, 160.0, 32.0, false));
+        assert!(should_follow(false, 60.0, 60.0, false));
+        assert!(!should_follow(true, 0.0, 32.0, true));
     }
 
     #[test]
@@ -214,10 +215,14 @@ mod tests {
         let saved = d("HDMI-1", -1920, 0, 1920, 1080).key();
         let list = choices(&[lap.clone(), ext.clone()], Some(&lap), &saved);
         assert_eq!(
-            list.iter().map(|c| (c.primary, c.chosen)).collect::<Vec<_>>(),
+            list.iter()
+                .map(|c| (c.primary, c.chosen))
+                .collect::<Vec<_>>(),
             [(true, false), (false, true)]
         );
-        assert!(choices(&[lap, ext], None, "primary").iter().all(|c| !c.chosen));
+        assert!(choices(&[lap, ext], None, "primary")
+            .iter()
+            .all(|c| !c.chosen));
     }
 
     #[test]
