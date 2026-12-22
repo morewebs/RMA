@@ -4,6 +4,8 @@ One window for local and Cloud AI coding Apps (Claude Code, Codex, Grok, Pi, Ope
 
 Workspace build rule (Windows RAM disk for Rust): see `../../../AGENTS.md`.
 
+Work in the existing checkout on its current branch, even where a skill says to start a worktree. Create one only when asked, when another session's uncommitted work is in the way, or for a clean release build; commit, merge and `git worktree remove` it in the same task. Release only committed source that is on `main`.
+
 ## Terminology (Single Source of Truth)
 
 - **App** (user-facing copy everywhere): a coding agent runtime (Claude Code, Codex, Grok, Pi, OpenCode, Antigravity, ACP, or plugin App). Never use `harness` in user-facing UI or CLI help; `src/app-naming.test.js` guards this. Code, daemon routes, and `docs/harness-plugins.md` retain `harness`.
