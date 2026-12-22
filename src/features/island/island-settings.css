@@ -1,0 +1,25 @@
+.isl-number {
+  inline-size: 84px;
+  block-size: var(--control-standard);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-field);
+  color: var(--text-primary);
+  font: 400 var(--type-ui) var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.isl-number:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.isl-number:disabled {
+  opacity: 0.4;
+}
+
+.isl-settings-note {
+  min-block-size: 18px;
+  margin-block-start: var(--space-2);
+}

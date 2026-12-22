@@ -1,0 +1,51 @@
+// How the island is attached to the shell and the console. Source text, because
+// the console suite has no renderer.
+
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { findOverlay, overlayKind } from '../../overlay-entry.js'
+import { STRIP, FOLDED, PANEL, HIT_MARGIN } from './geometry.js'
+
+const read = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n')
+
+test('?window=island shows the island, without the console startup screen', () => {
+  const load = () => {}
+  assert.equal(findOverlay({ './features/island/overlays/island.jsx': load }, overlayKind('?window=island')), load)
+  assert.match(read('src/main.jsx'), /if \(overlay\) \{[^}]*getElementById\('ui-recovery'\)\?\.remove\(\)/s)
+})
+
+test('the page and the shell agree on the events, the commands and the sizes', () => {
+  const shell = read('src-tauri/src/features/island.rs')
+  const page = read('src/features/island/overlays/island.jsx')
+  for (const event of ['island:cursor', 'island:folded-hover', 'island:screen-changed', 'island:prefs']) {
+    assert.ok(shell.includes(`"${event}"`), `the shell sends ${event}`)
+    assert.ok(page.includes(`'${event}'`), `the page hears ${event}`)
+  }
+  const ipc = read('src/features/island/island-ipc.js')
+  const commands = ['island', 'island-settings'].flatMap((id) => JSON.parse(read(`src-tauri/features/${id}.json`)).commands)
+  for (const command of commands) assert.ok(ipc.includes(`'${command}'`), command)
+  const rules = read('src-tauri/src/features/island/rules.rs')
+  const pair = ({ w, h }) => `(${w}.0, ${h}.0)`
+  for (const [name, size] of [['PANEL', PANEL], ['FOLDED', FOLDED], ['STRIP', STRIP]]) {
+    assert.ok(rules.includes(`const ${name}: (f64, f64) = ${pair(size)};`), name)
+  }
+  assert.ok(rules.includes(`const HIT_MARGIN: f64 = ${HIT_MARGIN}.0;`))
+})
+
+test('the island never mounts the console state', () => {
+  for (const file of ['overlays/island.jsx', 'feed.js']) {
+    assert.doesNotMatch(read(`src/features/island/${file}`), /state\/console|ConsoleProvider|useConsole/, file)
+  }
+})
+
+test('motion is gated by both switches, chat titles are private, and there are no em dashes', () => {
+  const css = read('src/features/island/island.css')
+  const gated = css.match(/@media \(prefers-reduced-motion: no-preference\) \{\n(?: {2}html:not\(\[data-reduce-motion\]\)[^{]*\{[^}]*\}\n\n?)+\}/)?.[0] ?? ''
+  assert.match(gated, /transition:/)
+  assert.doesNotMatch(css.replace(gated, ''), /transition/)
+  assert.match(read('src/features/island/overlays/island.jsx'), /className="isl-name pv"/)
+  for (const file of ['island.css', 'overlays/island.jsx', 'Settings.jsx', 'settings.js']) {
+    assert.doesNotMatch(read(`src/features/island/${file}`), /\u2014/, file)
+  }
+})

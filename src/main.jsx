@@ -24,7 +24,11 @@ import { installSoundUnlock } from './features/sounds/sounds.js'
 const overlay = overlayKind(window.location.search)
 const load = findOverlay(import.meta.glob('./features/*/overlays/*.jsx'), overlay)
 const Overlay = load ? lazy(load) : null
-if (overlay) document.documentElement.dataset.overlay = overlay
+if (overlay) {
+  document.documentElement.dataset.overlay = overlay
+  // The console's startup screen has no place in a transparent window.
+  document.getElementById('ui-recovery')?.remove()
+}
 
 // Before first paint: the persisted reduce-motion, density and privacy
 // mode, so the app never flashes animated, mis-spaced or readable on a

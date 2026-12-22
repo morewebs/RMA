@@ -1,0 +1,251 @@
+/* The island: one shape hanging from the top of a transparent window. Prefix isl-. */
+
+.isl {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  font: 400 var(--type-ui) var(--font-sans);
+  color: var(--text-primary);
+  user-select: none;
+}
+
+.isl-shape {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--surface-rail);
+  border: 1px solid var(--line-control);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
+}
+
+.isl-shape.is-folded {
+  border-radius: 0 0 var(--radius-control) var(--radius-control);
+}
+
+.isl-shape.is-open {
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+}
+
+.isl-shape.is-hidden {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .isl-shape {
+    transition:
+      width var(--motion-retract) var(--motion-land),
+      height var(--motion-retract) var(--motion-land),
+      border-radius var(--motion-retract) var(--motion-land),
+      box-shadow var(--motion-retract) var(--motion-land);
+  }
+
+  html:not([data-reduce-motion]) .isl-shape[data-motion='open'] {
+    transition-duration: var(--motion-unfold);
+  }
+}
+
+/* With motion reduced the size changes at once and only the content fades. */
+.isl-folded,
+.isl-compact,
+.isl-open {
+  animation: isl-appear var(--motion-view) ease-out;
+}
+
+@keyframes isl-appear {
+  from { opacity: 0; }
+}
+
+.isl .isl-face {
+  display: block;
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+}
+
+.isl .isl-face svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.isl .isl-face--large {
+  inline-size: 40px;
+  block-size: 40px;
+}
+
+.isl-folded {
+  display: grid;
+  place-items: center;
+  block-size: 100%;
+}
+
+.isl-compact-button {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* The face keeps the same distance from the shape's edge compact and open. */
+.isl-compact {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  block-size: 100%;
+  padding: 0 var(--space-4);
+}
+
+.isl-line {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font: 500 var(--type-caption) var(--font-sans);
+}
+
+.isl-dot {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--dot-idle);
+}
+
+.isl-dot.is-working { background: var(--accent); }
+.isl-dot.is-waiting { background: var(--attention); }
+
+/* The content is laid out at the open size, so nothing reflows while the shape grows. */
+.isl-open {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  inline-size: 638px;
+  block-size: 159px;
+  padding: var(--space-2) var(--space-4) var(--space-3);
+}
+
+.isl-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  block-size: var(--control-compact);
+  flex: none;
+}
+
+.isl-title {
+  flex: 1;
+  color: var(--text-muted);
+  font: 600 var(--type-caption) var(--font-sans);
+}
+
+.isl-button {
+  display: grid;
+  place-items: center;
+  inline-size: var(--control-compact);
+  block-size: var(--control-compact);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: none;
+  color: var(--text-secondary);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.isl-button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.isl-button.isl-pin[aria-pressed='true'] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+}
+
+.isl-button:focus-visible,
+.isl-compact-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.isl-rows {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: var(--space-1);
+  min-block-size: 0;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.isl-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  block-size: 30px;
+  flex: none;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+
+.isl-name {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.isl-status {
+  flex: none;
+  font: 500 var(--type-caption) var(--font-sans);
+  color: var(--text-muted);
+}
+
+.isl-status.is-waiting { color: var(--attention); }
+
+.isl-more {
+  padding: 0 var(--space-3);
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.isl-empty {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  color: var(--text-secondary);
+}
+
+.isl-countdown {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  block-size: 2px;
+  inline-size: 0;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text-primary) 35%, transparent);
+}

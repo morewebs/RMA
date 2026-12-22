@@ -33,9 +33,9 @@ export const CUES = Object.freeze([
   chat('unmuted', N_('Sound turned on'), true),
   chat('message', N_('Message')),
 
-  cue('peek', 'island', N_('Island appears')),
-  cue('open', 'island', N_('Island opens')),
-  cue('close', 'island', N_('Island closes')),
+  cue('peek', 'island', N_('Island appears'), { listed: true }),
+  cue('open', 'island', N_('Island opens'), { listed: true }),
+  cue('close', 'island', N_('Island closes'), { listed: true }),
   cue('blip', 'island', N_('Selection')),
   cue('tick', 'island', N_('Progress step')),
   cue('chime', 'island', N_('Upload complete')),
