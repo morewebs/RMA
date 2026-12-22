@@ -47,3 +47,10 @@ test('the delays are held to their ranges', () => {
   assert.deepEqual(['', 3, 60, 500, 'x'].map(clampAutoFold), [15, 5, 60, 120, 15])
   assert.deepEqual(['', 0, -2, 7.6, 'x'].map(clampFoldAway), [3, 3, 1, 7, 3])
 })
+
+test('the request card is taller with a picker, and the folded width follows its words', () => {
+  assert.equal(targetSize('open', { view: 'request' }).h, 160)
+  assert.equal(targetSize('open', { view: 'request', picker: true }).h, 200)
+  assert.equal(targetSize('folded', { foldedWidth: 150 }).w, 150)
+  assert.equal(targetSize('folded', { wake: true, foldedWidth: 150 }).w, 240)
+})

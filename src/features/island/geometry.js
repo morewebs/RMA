@@ -11,9 +11,11 @@ export const STRIP = Object.freeze({ w: 240, h: 6 })
 export const HIT_MARGIN = 14
 export const COUNTDOWN_WIDTH = 160
 
-export function targetSize(state, { wake = false } = {}) {
-  if (state === 'folded') return wake ? STRIP : FOLDED
-  return state === 'compact' ? COMPACT : OPEN
+export function targetSize(state, { wake = false, foldedWidth = FOLDED.w, view, picker = false } = {}) {
+  if (state === 'folded') return wake ? STRIP : { w: foldedWidth, h: FOLDED.h }
+  if (state === 'compact') return COMPACT
+  // A card with options to pick from needs the extra room.
+  return view === 'request' && picker ? { w: OPEN.w, h: 200 } : OPEN
 }
 
 export function shapeRect(state, flags) {

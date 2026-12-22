@@ -20,6 +20,7 @@ export const GROUPS = [
   { id: 'pickers', label: 'Pickers' },
   { id: 'layout', label: 'Layout' },
   { id: 'browser', label: 'Browser' },
+  { id: 'island', label: 'Island' },
 ]
 
 const modelSwitches = Array.from({ length: 9 }, (_, i) => ({
@@ -108,6 +109,18 @@ export const BROWSER_ACTIONS = [
   { id: 'browser-devtools', group: 'browser', label: 'Developer tools', keys: 'F12' },
 ]
 
+// The island's keys, acting only while its own window has the keyboard: a
+// scope of their own, so they never take a key from the console.
+export const ISLAND_ACTIONS = [
+  { id: 'island-next-slot', group: 'island', label: 'Next face in the island', keys: 'Mod+Right' },
+  { id: 'island-prev-slot', group: 'island', label: 'Previous face in the island', keys: 'Mod+Left' },
+  ...Array.from({ length: 9 }, (_, i) => ({
+    id: `island-slot-${i + 1}`, group: 'island', label: `Island face ${i + 1}`, keys: `Mod+${i + 1}`,
+  })),
+  { id: 'island-settings', group: 'island', label: 'Island: open its settings', keys: 'Mod+,' },
+  { id: 'island-pin', group: 'island', label: 'Island: keep it open', keys: 'Mod+P' },
+]
+
 // Global actions are native desktop bindings, never dispatched by keydown.
 // A feature that adds one must leave its default keys null and opt in separately.
 export function globalActions(catalog = ACTIONS) {
@@ -118,10 +131,10 @@ const WINDOW_ACTIONS = ACTIONS.filter((action) => action.scope !== 'global')
 
 // Every action, app and browser, in the order Settings and the cheat sheet
 // list them.
-export const CATALOG = [...WINDOW_ACTIONS, ...BROWSER_ACTIONS]
+export const CATALOG = [...WINDOW_ACTIONS, ...BROWSER_ACTIONS, ...ISLAND_ACTIONS]
 
-// The actions listed where this console runs: the browser's only where
-// there is a browser (the desktop app).
+// The actions listed where this console runs: the browser's and the island's
+// only in the desktop app, the one with a browser.
 export function shownActions(hasBrowser) {
   return hasBrowser ? CATALOG : WINDOW_ACTIONS
 }
@@ -146,7 +159,10 @@ const MAC_KEYS = {
 const ACTION_IDS = new Set(CATALOG.map((a) => a.id))
 const BROWSER_IDS = new Set(BROWSER_ACTIONS.map((a) => a.id))
 
+const ISLAND_IDS = new Set(ISLAND_ACTIONS.map((a) => a.id))
+
 function scopeOf(id) {
+  if (ISLAND_IDS.has(id)) return ISLAND_ACTIONS
   return BROWSER_IDS.has(id) ? BROWSER_ACTIONS : WINDOW_ACTIONS
 }
 
@@ -369,6 +385,10 @@ export function effectiveBindings(overrides, mac = false) {
 // itself, while it has focus.
 export function browserBindings(overrides, mac = false) {
   return scopeBindings(BROWSER_ACTIONS, overrides, mac)
+}
+
+export function islandBindings(overrides, mac = false) {
+  return scopeBindings(ISLAND_ACTIONS, overrides, mac)
 }
 
 // Translate only the platform shorthand. Rust parses and compares the same

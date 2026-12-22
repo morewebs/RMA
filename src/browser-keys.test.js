@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 import {
   ACTIONS,
   BROWSER_ACTIONS,
+  ISLAND_ACTIONS,
   CATALOG,
   GROUPS,
   actionForCombo,
@@ -25,13 +26,13 @@ import { SETTINGS_ENTRIES, searchSettings } from './settings-search.js'
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 test('the browser keys are a Browser group of their own, after the app', () => {
-  assert.equal(GROUPS.at(-1).id, 'browser')
+  assert.equal(GROUPS.at(-2).id, 'browser')
   assert.ok(BROWSER_ACTIONS.length > 0)
   for (const a of BROWSER_ACTIONS) {
     assert.equal(a.group, 'browser')
     assert.match(a.id, /^browser-/)
   }
-  assert.deepEqual(CATALOG, [...ACTIONS, ...BROWSER_ACTIONS])
+  assert.deepEqual(CATALOG, [...ACTIONS, ...BROWSER_ACTIONS, ...ISLAND_ACTIONS])
   assert.ok(!ACTIONS.some((a) => a.group === 'browser'))
   assert.deepEqual(shownActions(false), ACTIONS)
   assert.deepEqual(shownActions(true), CATALOG)
@@ -130,7 +131,7 @@ test('Settings and the cheat sheet list the Browser group only in the desktop ap
     assert.match(src, /const BROWSER_KEYS = hasTauri && !isMobile/)
     assert.match(src, /shownActions\(BROWSER_KEYS\)/)
   }
-  assert.match(settings, /if \(!BROWSER_KEYS\) for \(const a of BROWSER_ACTIONS\) keys\.add\(`keyboard-\$\{a\.id\}`\)/)
+  assert.match(settings, /if \(!BROWSER_KEYS\) for \(const a of \[\.\.\.BROWSER_ACTIONS, \.\.\.ISLAND_ACTIONS\]\) keys\.add\(`keyboard-\$\{a\.id\}`\)/)
   assert.match(settings, /These act while the browser has focus\./)
 })
 

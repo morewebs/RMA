@@ -1,27 +1,44 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { ISLAND_ACTIONS, rebind } from '../../shortcuts.js'
 import { islandKeyAction } from './keys.js'
 
-const key = (name, mods = {}) => ({ key: name, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods })
-const open = { open: true, requestWaiting: false, pinned: false }
+const press = (code, extra = {}) => ({ code, key: code.replace(/^(Key|Digit)/, ''), ctrlKey: true, altKey: false, shiftKey: false, metaKey: false, ...extra })
+const open = { open: true, overrides: {} }
 
-test('Esc folds, folds a request for later, and does nothing while pinned', () => {
-  assert.equal(islandKeyAction(key('Escape'), open), 'collapse')
-  assert.equal(islandKeyAction(key('Escape'), { ...open, requestWaiting: true, pinned: true }), 'foldForLater')
-  assert.equal(islandKeyAction(key('Escape'), { ...open, pinned: true }), null)
-  assert.equal(islandKeyAction(key('Escape'), { ...open, open: false }), null)
+test('Ctrl with arrows, digits, comma and P act in the open island', () => {
+  assert.deepEqual(islandKeyAction(press('ArrowRight'), open), { kind: 'cycle', delta: 1 })
+  assert.deepEqual(islandKeyAction(press('ArrowLeft'), open), { kind: 'cycle', delta: -1 })
+  assert.deepEqual(islandKeyAction(press('Digit3'), open), { kind: 'slot', number: 3 })
+  assert.deepEqual(islandKeyAction(press('Comma'), open), { kind: 'settings' })
+  assert.deepEqual(islandKeyAction(press('KeyP'), open), { kind: 'pin' })
 })
 
-test('Ctrl+P pins, never while a request waits', () => {
-  assert.equal(islandKeyAction(key('p', { ctrlKey: true }), open), 'pin')
-  assert.equal(islandKeyAction(key('P', { ctrlKey: true }), open), 'pin')
-  assert.equal(islandKeyAction(key('p', { ctrlKey: true }), { ...open, requestWaiting: true }), null)
-})
-
-test('the key is Ctrl alone, or Cmd on a Mac', () => {
-  for (const mods of [{}, { ctrlKey: true, altKey: true }, { ctrlKey: true, shiftKey: true }, { ctrlKey: true, metaKey: true }]) {
-    assert.equal(islandKeyAction(key('p', mods), open), null)
+test('nothing while closed, or with Alt, Shift or the Windows key', () => {
+  assert.equal(islandKeyAction(press('KeyP'), { open: false }), null)
+  for (const extra of [{ altKey: true }, { shiftKey: true }, { metaKey: true }, { ctrlKey: false }]) {
+    assert.equal(islandKeyAction(press('KeyP', extra), open), null)
   }
-  assert.equal(islandKeyAction(key('p', { metaKey: true }), { ...open, mac: true }), 'pin')
-  assert.equal(islandKeyAction(key('p', { ctrlKey: true }), { ...open, mac: true }), null)
+})
+
+test('arrows are left to text fields, and pin is refused while a request waits', () => {
+  assert.equal(islandKeyAction(press('ArrowRight'), { ...open, inTextField: true }), null)
+  assert.equal(islandKeyAction(press('KeyP'), { ...open, requestWaiting: true }), null)
+})
+
+test('Esc folds for later with a request, collapses unless pinned', () => {
+  const esc = { key: 'Escape' }
+  assert.deepEqual(islandKeyAction(esc, { open: true, requestWaiting: true, pinned: true }), { kind: 'foldForLater' })
+  assert.equal(islandKeyAction(esc, { open: true, pinned: true }), null)
+  assert.deepEqual(islandKeyAction(esc, { open: true }), { kind: 'collapse' })
+})
+
+test('the island keys are their own scope and can be rebound', () => {
+  assert.equal(new Set(ISLAND_ACTIONS.map((a) => a.id)).size, ISLAND_ACTIONS.length)
+  assert.equal(new Set(ISLAND_ACTIONS.map((a) => a.keys)).size, ISLAND_ACTIONS.length)
+  const { overrides, displaced } = rebind({}, 'island-pin', 'Mod+K')
+  // Mod+K is the palette's in the console: another scope keeps it.
+  assert.deepEqual(displaced, [])
+  assert.deepEqual(islandKeyAction(press('KeyK'), { open: true, overrides }), { kind: 'pin' })
+  assert.equal(islandKeyAction(press('KeyP'), { open: true, overrides }), null)
 })
