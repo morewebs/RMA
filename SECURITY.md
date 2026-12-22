@@ -74,8 +74,9 @@ report that they exist is not a finding:
   audit log and no actor attribution on events yet.
 
 Cloud mode is end-to-end encrypted by default. Cloud MCP is a separate, opt-in
-boundary: an account that turns on Cloud features lets moreweb's server join its
-devices to carry out MCP calls, so the server can read what passes through them.
+boundary: an account that turns on Cloud features lets moreweb's server join it as
+one of its devices to carry out MCP calls, so the server can technically read and
+act on synced chats and machines while it is on.
 
 The full route-by-route model (236 rows, enforced by `peer_gate`) is in
 [`docs/cloud-trust-model.md`](docs/cloud-trust-model.md). A report that

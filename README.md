@@ -10,7 +10,7 @@
 <h1 align="center">One workspace for all your coding agents.</h1>
 
 <p align="center">
-  RMA is the open-source, end-to-end encrypted workspace and remote control for your AI coding agents. Run Claude Code, Codex, OpenCode, Pi Agent, Grok Build, Antigravity, Kilo Code, Freehand, or any ACP or plugin agent on your own machines, steer them from desktop, browser, Android or Cloud MCP, and manage your team in one place. Free and Apache-2.0 on every machine you own.
+  RMA is the open-source, end-to-end encrypted workspace and remote control for your AI coding agents. Run Claude Code, Codex, OpenCode, Pi Agent, Grok Build, Antigravity, Kilo Code, Freehand, or any ACP or plugin agent on your own machines, steer them from desktop, browser, Android or opt-in Cloud MCP, and manage your team in one place. Free and Apache-2.0 on every machine you own.
 </p>
 
 <h3 align="center">Claude delegates. Codex reports. You approve.</h3>
@@ -125,7 +125,7 @@ Every route another of your devices can reach is listed, with what it can and ca
 ### E2EE by default, opt-in Cloud MCP
 
 - **End-to-end encrypted by default.** Traffic between your devices uses Noise KK (X25519, ChaChaPoly). The relay (`openremote-relay`) keeps its state in memory, routes on a 16-byte device UUID prefix, stores no chats, and can be [self-hosted with Docker](docs/self-hosting-relay.md). What another of your devices can ask this computer to do is checked in code (`peer_gate`) and listed in the [236-row trust model](docs/cloud-trust-model.md).
-- **Cloud MCP is opt-in.** To drive your agents from the Claude app or another remote MCP client through one endpoint, turn on Cloud features in your account. moreweb's server then joins your devices to carry out those calls, so it can read what passes through them. It stays off until you choose it, and turning it off disables every endpoint.
+- **Cloud MCP is opt-in.** To drive your agents from the Claude app or another remote MCP client through one endpoint, turn on Cloud features in your account. moreweb's server then joins your account as one of your devices, so while this is on it can technically read and act on your synced chats and machines, not only what an MCP call asks for. Cloud MCP is not end-to-end encrypted from moreweb. It stays off until you choose it, and turning it off disables every endpoint.
 - **Phone pairing without an account.** Scan a QR code to chat with your computer's agents. The invite secret stays in the URL `#` fragment and never reaches the relay. Pair only a phone you trust ([guest pairing](docs/guest-pairing.md)).
 
 ## Away from your desk
@@ -231,7 +231,7 @@ A Task Board, automations on a schedule or webhook, bots with editable instructi
 ## Cloud Machines and founding membership
 
 - RMA on your own machines (desktop, home server, VPS, browser and Android) is **$0** under Apache-2.0.
-- **Cloud Machines**, always-on Linux machines we run, are **coming** at $29 a month or $290 a year. They don't get the end-to-end protection your own machines have from us.
+- **Cloud Machines**, always-on Linux machines we run, are **coming** at $29 a month or $290 a year per machine. They don't get the end-to-end protection your own machines have from us.
 - A **founding membership** is $99 once, 500 numbered seats: first access to Cloud Machines, two months of one free, then 30% off for as long as you keep the plan. Checkout isn't open yet; reserve by email on the [pricing page](https://rma.sh/pricing#founding).
 
 ## FAQ
