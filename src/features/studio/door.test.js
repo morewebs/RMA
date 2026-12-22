@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { choiceOrder, createGuard, loadedFor, pendingDecision, requestText } from './door.js'
+import { choiceOrder, createGuard, doorChoices, loadedFor, pendingDecision, requestText } from './door.js'
 
 test('the guard stays closed for 600 ms and starts again for a new request', () => {
   let now = 1000
@@ -45,4 +45,12 @@ test('what was loaded for an earlier request is never shown for the next one', (
   assert.equal(loadedFor(loaded, 'c', 'a'), loaded)
   assert.equal(loadedFor(loaded, 'c', 'b'), null)
   assert.equal(loadedFor(loaded, 'd', 'a'), null)
+})
+
+test('a request that reads a secret can be refused at the door but not allowed', () => {
+  const options = [{ id: 'allow', label: 'Allow' }, { id: 'always', label: 'Always' }, { id: 'deny', label: 'Deny' }]
+  const read = (input) => ({ options, harness_request: { tool_name: 'Read', input } })
+  assert.deepEqual(doorChoices(read({ file_path: 'src/.env' })), { secret: '.env', options: [options[2]] })
+  assert.deepEqual(doorChoices(read({ file_path: 'src/app.js' })), { secret: null, options: [options[2], options[1], options[0]] })
+  assert.deepEqual(doorChoices(null), { secret: null, options: [] })
 })

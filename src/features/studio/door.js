@@ -1,6 +1,8 @@
 // The request at the Studio door. Pure.
 
 import { isCommandRun } from '../../command-card.js'
+import { offeredOptions } from '../attention/roles.js'
+import { secretTarget } from '../attention/secret.js'
 
 /** Clicks in the first moments after a request's card appears are ignored. */
 export const GUARD_MS = 600
@@ -30,6 +32,16 @@ export function pendingDecision(decisions, id = null) {
 
 /** The App's own choices with its yes last, on the right: Deny, Always, Allow. */
 export const choiceOrder = (options) => [...(options ?? [])].reverse()
+
+/**
+ * The buttons the door may offer. It is a quick card, so a request that reads
+ * what looks like a secret can only be refused here; its chat can allow it.
+ */
+export function doorChoices(decision) {
+  const request = decision?.harness_request ?? null
+  const secret = secretTarget(request?.tool_name ?? decision?.tool_name, request?.input, request)
+  return { secret, options: choiceOrder(offeredOptions(decision?.options ?? [], { request, secret, away: true })) }
+}
 
 /** What the card says is being asked, whole: the command, else the input, else the tool. */
 export function requestText(decision) {
