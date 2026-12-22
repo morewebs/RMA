@@ -165,3 +165,13 @@ that the app offers the new version, that the daemon stops before the installer
 runs, and that the app comes back on the new version with its chats.
 Older nightlies that lack the in-app installer need one manual update before
 they can use it. This applies to Android and to Linux AppImages.
+
+## Group the downloads in release notes
+
+End each `release-notes/vX.Y.Z.md` with a short **Downloads** section so people can find their file among the assets:
+
+- **Desktop and Android:** `RMA-*`
+- **CLI and MCP:** `rma-cli-*`, `rma-mcp-*`
+- **Server daemon:** `openremote-daemon-*`
+
+`OpenRemote-*` files stay attached so that older installs keep updating. Say so, and don't list them as downloads.

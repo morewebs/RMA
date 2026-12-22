@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://rma.moreweb.space/">
+  <a href="https://rma.sh/">
     <picture>
       <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/header-light.svg">
       <img src="docs/assets/readme/header-dark.svg" width="100%" alt="RMA by moreweb">
@@ -7,7 +7,11 @@
   </a>
 </p>
 
-<h1 align="center">Claude Code and Codex, working together.</h1>
+<h1 align="center">One workspace for all your coding agents.</h1>
+
+<p align="center">
+  RMA is the open-source, end-to-end encrypted workspace and remote control for your AI coding agents. Run Claude Code, Codex, OpenCode, Pi Agent, Grok Build, Antigravity, Kilo Code, Freehand, or any ACP or plugin agent on your own machines, steer them from desktop, browser, Android or Cloud MCP, and manage your team in one place. Free and Apache-2.0 on every machine you own.
+</p>
 
 <h3 align="center">Claude delegates. Codex reports. You approve.</h3>
 
@@ -29,6 +33,7 @@
 
 <p align="center">
   <a href="https://github.com/morewebs/RMA/releases/latest"><img src="https://img.shields.io/github/v/release/morewebs/RMA?label=release&amp;style=flat-square&amp;labelColor=28323f&amp;color=3b5065" alt="Latest RMA release" height="20"></a>
+  <a href="https://play.google.com/store/apps/details?id=space.moreweb.openremote"><img src="https://img.shields.io/badge/Google%20Play-28323f?style=flat-square" alt="Get RMA on Google Play" height="20"></a>
   <a href="#download"><img src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux%20%C2%B7%20Android-28323f?style=flat-square" alt="Windows, macOS, Linux and Android" height="20"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/Apache--2.0-28323f?style=flat-square" alt="Apache-2.0 license" height="20"></a>
   <a href="docs/cloud-trust-model.md"><img src="https://img.shields.io/badge/end--to--end%20encrypted-28323f?style=flat-square" alt="End-to-end encrypted: read the trust model" height="20"></a>
@@ -65,11 +70,20 @@
 | **Windows**<br><sub>x64</sub> | [![Download the Windows x64 EXE installer](docs/assets/readme/downloads/exe.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-Setup-x64.exe) [![Download the Windows x64 MSI package](docs/assets/readme/downloads/msi.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-Setup-x64.msi)<br><sub>.exe is 16 MB</sub> | Not code-signed yet. SmartScreen asks first: choose **More info**, then **Run anyway**. |
 | **macOS**<br><sub>Universal</sub> | [![Download the universal macOS DMG](docs/assets/readme/downloads/dmg.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-universal.dmg) | Not code-signed yet. macOS blocks the first open until you approve RMA. |
 | **Linux**<br><sub>x64</sub> | [![Download the Linux x64 AppImage](docs/assets/readme/downloads/appimage.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-x86_64.AppImage) [![Download the Linux x64 Debian package](docs/assets/readme/downloads/deb.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-amd64.deb) | AppImage: make it executable first (`chmod +x RMA-x86_64.AppImage`). |
-| **Android**<br><sub>8 or later</sub> | [![Download the universal Android APK](docs/assets/readme/downloads/apk.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-universal.apk) | Signed APK. |
+| **Android**<br><sub>8 or later</sub> | [**Get it on Google Play**](https://play.google.com/store/apps/details?id=space.moreweb.openremote)<br>or a signed APK: [![Download the universal Android APK](docs/assets/readme/downloads/apk.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-universal.apk) [arm64](https://github.com/morewebs/RMA/releases/latest/download/RMA-arm64.apk) · [armv7](https://github.com/morewebs/RMA/releases/latest/download/RMA-armv7.apk) | Google Play needs no sideloading. |
 
 Open RMA, pick a coding App you already use, open a project, and start a chat. No account needed on one computer. Missing an App? RMA installs it with the vendor's own installer. In-app updates are signature-checked.
 
-<sub>No iPhone app yet: use the <a href="https://rma.moreweb.space/app/">web console</a> in Safari for now. <a href="https://github.com/morewebs/RMA/releases/latest">Release notes and all files</a></sub>
+<sub>No iPhone app yet: use the <a href="https://rma.sh/app/">web app</a> in Safari for now. <a href="https://github.com/morewebs/RMA/releases/latest">Release notes and all files</a></sub>
+
+### CLI and MCP binaries
+
+Standalone native binaries ship with every release. `rma-cli` scripts and controls your RMA daemon. `rma-mcp` is a local stdio MCP server, so an MCP client on the same computer can drive your chats and approvals.
+
+| Binary | Linux x86_64 | macOS universal | Windows x64 |
+| :--- | :--- | :--- | :--- |
+| `rma-cli` | [download](https://github.com/morewebs/RMA/releases/latest/download/rma-cli-linux-x86_64) | [download](https://github.com/morewebs/RMA/releases/latest/download/rma-cli-macos-universal) | [download](https://github.com/morewebs/RMA/releases/latest/download/rma-cli-windows-x64.exe) |
+| `rma-mcp` | [download](https://github.com/morewebs/RMA/releases/latest/download/rma-mcp-linux-x86_64) | [download](https://github.com/morewebs/RMA/releases/latest/download/rma-mcp-macos-universal) | [download](https://github.com/morewebs/RMA/releases/latest/download/rma-mcp-windows-x64.exe) |
 
 ## Start a team in one prompt
 
@@ -108,6 +122,12 @@ When a worker needs permission, it asks you, not the lead. The request shows up 
 
 Every route another of your devices can reach is listed, with what it can and cannot do, in the [route-by-route trust model](docs/cloud-trust-model.md) (236 rows). Report security problems as [SECURITY.md](SECURITY.md) describes.
 
+### E2EE by default, opt-in Cloud MCP
+
+- **End-to-end encrypted by default.** Traffic between your devices uses Noise KK (X25519, ChaChaPoly). The relay (`openremote-relay`) keeps its state in memory, routes on a 16-byte device UUID prefix, stores no chats, and can be [self-hosted with Docker](docs/self-hosting-relay.md). What another of your devices can ask this computer to do is checked in code (`peer_gate`) and listed in the [236-row trust model](docs/cloud-trust-model.md).
+- **Cloud MCP is opt-in.** To drive your agents from the Claude app or another remote MCP client through one endpoint, turn on Cloud features in your account. moreweb's server then joins your devices to carry out those calls, so it can read what passes through them. It stays off until you choose it, and turning it off disables every endpoint.
+- **Phone pairing without an account.** Scan a QR code to chat with your computer's agents. The invite secret stays in the URL `#` fragment and never reaches the relay. Pair only a phone you trust ([guest pairing](docs/guest-pairing.md)).
+
 ## Away from your desk
 
 In Cloud mode, pick up a synced chat, steer it, and answer Allow or Deny approvals from Android or any browser. Your agents keep running on your own machines. No VPN, and end-to-end encrypted.
@@ -137,7 +157,13 @@ Claude Code, Codex and OpenCode chats get RMA's team tools over MCP, with delega
 
 **8 built-in Apps:** Claude Code, Codex, Grok Build, Pi Agent, OpenCode, Antigravity, Kilo Code and Freehand. Add any ACP agent or a [plugin App](docs/harness-plugins.md). Missing one? RMA installs it with the vendor's own installer.
 
-Teams are tested with Claude Code, Codex and OpenCode as leads and workers.
+**ACP presets:** Cursor Agent, GitHub Copilot and Hermes.
+
+**Choose how much RMA joins a chat:** Direct runs straight to the coding App, Standard (the default) keeps every RMA integration and in-chat App switching, and Ultra adds expanded control with a title-bar indicator.
+
+**Extend it:** build WASM, JS or process plugins, custom harnesses, ACP agents and bots with [rma-sdk](https://github.com/morewebs/rma-sdk). Your agent can learn it with `npx skills add morewebs/rma-sdk`.
+
+Agent teams are tested with Claude Code, Codex and OpenCode as leads and workers.
 
 <sub>RMA is an independent open-source project by moreweb. It is not affiliated with or endorsed by Anthropic, OpenAI, xAI, Google or the maker of any other App it runs.</sub>
 
@@ -146,11 +172,14 @@ Teams are tested with Claude Code, Codex and OpenCode as leads and workers.
 A Task Board, automations on a schedule or webhook, bots with editable instructions and memory, a built-in browser agents can drive, and plugins. [Browse plugins](https://github.com/morewebs/OpenRemote-plugins) · [Build with the SDK](https://github.com/morewebs/rma-sdk)
 
 - **Work side by side.** Run as many chats as your machines can handle. Follow up to four in one window, or use Race to send the same prompt to multiple Apps.
-- **Review and undo.** See the changes a chat made and restore a turn's snapshot or fork the chat.
+- **Review and undo.** See what a chat changed (`/diff`), comment on individual lines and send the comments back together, restore a turn's snapshot, or fork the chat. Agent team workers can each take their own git worktree.
 - **Switch mid-chat.** Change the model, effort, approval mode, or even the App itself. Each App's slash commands pass through.
+- **Teams for people.** One page with People, Apps and Settings, free for up to 3 people. Invite by pasting emails or dropping a CSV, let people join by company domain, and set roles for many at once. ([release notes](release-notes/v0.6.19.md))
+- **Work and personal accounts.** Keep two Codex sign-ins on one machine and pick per chat. Sign in to Claude Code, Codex and most other agents on any of your machines from anywhere.
+- **Dictate.** The [Dictation plugin](examples/plugins/dictation) writes what you say into the composer through OpenAI or any compatible transcription service, including a Whisper server of your own.
 - **Install on a headless machine.** Use **Cloud > Machines > Add a machine** on a Linux host. The Windows [npm launcher](npm/README.md) is not published to npm yet.
 
-[See all features](https://rma.moreweb.space/features).
+[See all features](https://rma.sh/features).
 
 <details>
 <summary>Four Apps side by side</summary>
@@ -188,7 +217,7 @@ A Task Board, automations on a schedule or webhook, bots with editable instructi
 | **623 tokens** | What RMA's tools add to each request of a Claude Code chat that doesn't use the browser, team leads included. 2,223 once the chat browses. Down from 3,725 before the redesign. An estimate (characters / 4). | [docs/prompt-budget.md](docs/prompt-budget.md#measured-cost-per-model-request), printed by the test `what_a_chat_pays_per_request` |
 | **236** | Rows in the trust model: what another of your devices can ask this computer to do, route by route | [docs/cloud-trust-model.md](docs/cloud-trust-model.md#the-rows) |
 | **16 MB** | The Windows installer (.exe) | [Latest release](https://github.com/morewebs/RMA/releases/latest) |
-| **$0** | RMA, including Cloud for every machine you own. RMA never charges for AI usage. | [Pricing](https://rma.moreweb.space/pricing/) |
+| **$0** | RMA, including Cloud for every machine you own. RMA never charges for AI usage. | [Pricing](https://rma.sh/pricing) |
 
 ## Limits, plainly
 
@@ -196,8 +225,14 @@ A Task Board, automations on a schedule or webhook, bots with editable instructi
 - A team runs on one computer: workers start on the same machine as their lead.
 - Teams are tested on the desktop app. Following a team from the phone or browser isn't verified yet.
 - Tested leads and workers: Claude Code, Codex and OpenCode. Codex leading Claude Code hasn't been run end to end yet.
-- No iPhone app. On iPhone, use the [web console](https://rma.moreweb.space/app/) in Safari for now.
+- No iPhone app. On iPhone, use the [web app](https://rma.sh/app/) in Safari for now.
 - Only the relay can be self-hosted. A fully self-hosted Cloud is coming.
+
+## Cloud Machines and founding membership
+
+- RMA on your own machines (desktop, home server, VPS, browser and Android) is **$0** under Apache-2.0.
+- **Cloud Machines**, always-on Linux machines we run, are **coming** at $29 a month or $290 a year. They don't get the end-to-end protection your own machines have from us.
+- A **founding membership** is $99 once, 500 numbered seats: first access to Cloud Machines, two months of one free, then 30% off for as long as you keep the plan. Checkout isn't open yet; reserve by email on the [pricing page](https://rma.sh/pricing#founding).
 
 ## FAQ
 
@@ -217,7 +252,7 @@ No. RMA is an independent open-source project by [moreweb](https://moreweb.space
 No. RMA runs the Claude Code and Codex you already have, signed in with your Claude or ChatGPT plan. An API key works too. RMA never charges for AI usage.
 
 **Is RMA free?**<br>
-Yes. Free and open source under Apache-2.0. Free includes Cloud for every machine you own and team accounts for up to 3 people. See [pricing](https://rma.moreweb.space/pricing/).
+Yes. Free and open source under Apache-2.0. Free includes Cloud for every machine you own and team accounts for up to 3 people. See [pricing](https://rma.sh/pricing).
 
 **Can I approve Claude Code or Codex commands from my phone?**<br>
 For chats in Cloud mode, yes: on Android 8 or later, or in any browser, after a free moreweb sign-in. Without an account, [QR pairing](docs/guest-pairing.md) can read and send messages but can't approve. Following a whole team from the phone isn't verified yet.
@@ -239,9 +274,9 @@ Build and test from source with [docs/development.md](docs/development.md). Bugs
 [Apache-2.0](LICENSE) since v0.6.17 (14 December 2026). Releases up to v0.6.16 were AGPL-3.0-only. See the [RMA license notice](THIRD-PARTY_NOTICES.md#rma-license-notice) for project-specific notices.
 
 <p align="center">
-  <a href="https://rma.moreweb.space/">Website</a> ·
-  <a href="https://rma.moreweb.space/app/">Web console</a> ·
-  <a href="https://rma.moreweb.space/pricing/">Pricing</a> ·
+  <a href="https://rma.sh/">Website</a> ·
+  <a href="https://rma.sh/app/">Web app</a> ·
+  <a href="https://rma.sh/pricing">Pricing</a> ·
   <a href="docs/cloud-trust-model.md">Trust model</a> ·
   <a href="SECURITY.md">Security</a>
 </p>

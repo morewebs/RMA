@@ -6,7 +6,7 @@ makes its own trust boundary worth attacking, and reports about it welcome.
 ## Supported versions
 
 The newest published release is supported. Older builds are not patched; the
-fix is to upgrade. The current line is 0.6.x (0.6.14 as this is written).
+fix is to upgrade. The current line is 0.6.x.
 
 ## Reporting a vulnerability
 
@@ -73,7 +73,11 @@ report that they exist is not a finding:
 - **Chats are stored locally, not hash-chained.** There is no tamper-evident
   audit log and no actor attribution on events yet.
 
-The full route-by-route model is in
+Cloud mode is end-to-end encrypted by default. Cloud MCP is a separate, opt-in
+boundary: an account that turns on Cloud features lets moreweb's server join its
+devices to carry out MCP calls, so the server can read what passes through them.
+
+The full route-by-route model (236 rows, enforced by `peer_gate`) is in
 [`docs/cloud-trust-model.md`](docs/cloud-trust-model.md). A report that
 *exceeds* one of those limits - a peer answering an approval it should not, a
 plugin reading an inherited secret, a chat surviving where it should not - is
