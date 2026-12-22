@@ -9,7 +9,8 @@ import { rewrite, toLogical } from '../scripts/css-mechanical.mjs'
 
 const root = new URL('./', import.meta.url)
 const files = readdirSync(root, { recursive: true }).map((file) => file.replaceAll('\\', '/'))
-const read = (file) => readFileSync(new URL(file, root), 'utf8')
+// A Windows checkout ends lines with CRLF; the patterns below are written for LF.
+const read = (file) => readFileSync(new URL(file, root), 'utf8').replaceAll('\r\n', '\n')
 const sheets = files.filter((file) => file.endsWith('.css'))
 
 test('the rewrite turns left and right into start and end', () => {

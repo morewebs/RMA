@@ -98,7 +98,11 @@ html[dir='rtl'] :is(
   .si-transcript,
   .cv-team-branch,
   .tf-inline-code,
-  .tf-mono
+  .tf-mono,
+  .at-added,
+  .at-removed,
+  .at-kbd,
+  .stu-card-text
 ) {
   direction: ltr;
   unicode-bidi: isolate;

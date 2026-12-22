@@ -275,7 +275,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
         {step === 'agents' && (
           <>
             <button type="button" className="ob-back" onClick={() => setStep('welcome')}>
-              <CaretLeft size={14} weight="bold" />
+              <CaretLeft className="rtl-flip" size={14} weight="bold" />
               Back
             </button>
             <h1 className="ob-title">Add an App</h1>
@@ -298,7 +298,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
         {step === 'practice' && (
           <>
             <button type="button" className="ob-back" onClick={() => setStep(offer.offer ? 'agents' : 'welcome')}>
-              <CaretLeft size={14} weight="bold" />
+              <CaretLeft className="rtl-flip" size={14} weight="bold" />
               Back
             </button>
             <PracticeStep onContinue={() => setStep('ready')} />

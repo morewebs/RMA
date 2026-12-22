@@ -17,7 +17,7 @@
 
 .cmp-slot-canvas {
   position: absolute;
-  inset: auto auto 0 0;
+  inset: auto auto 0 0; /* physical: the drawing's own frame */
   pointer-events: none;
 }
 
@@ -30,6 +30,6 @@
 
 .cmp-mini-canvas {
   position: absolute;
-  inset: 50% auto auto 50%;
+  inset: 50% auto auto 50%; /* physical: centred by the translate below, which never mirrors */
   translate: -50% -50%;
 }

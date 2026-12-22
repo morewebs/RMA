@@ -207,12 +207,12 @@ function AboutScreen({
             </button>
             <button type="button" className="ab-row ab-row--link" onClick={onCredits}>
               <span className="ab-row-copy"><span className="ab-row-label">{t('Credits')}</span></span>
-              <CaretRight size={18} />
+              <CaretRight className="rtl-flip" size={18} />
             </button>
             {SUPPORT_URL && (
               <button type="button" className="ab-row ab-row--link" onClick={() => openExternal(SUPPORT_URL).catch(() => {})}>
                 <span className="ab-row-copy"><span className="ab-row-label">{t('Support RMA')}</span></span>
-                <CaretRight size={18} />
+                <CaretRight className="rtl-flip" size={18} />
               </button>
             )}
           </div>

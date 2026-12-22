@@ -1,6 +1,12 @@
 {
   "agentFacing": ["src/browser-pick.js", "src/permission-modes.js"],
   "checked": ["src/i18n", "src/features/notify", "src/features/sounds", "src/LanguageRow.jsx"],
-  "allow": {},
+  "allow": {
+    "idle": "a status id; the companion also says it as a word",
+    "running": "a status and audio context id; the companion also says it as a word",
+    "failed": "a notification kind and cue id; the companion also says it as a word",
+    "finished": "a notification kind and cue id; the companion also says it as a word",
+    "limited": "a notification kind and cue id; the companion also says it as a word"
+  },
   "identical": {}
 }
