@@ -12,11 +12,17 @@ project="${1:?usage: play-setup.sh <google-cloud-project-id>}"
 repo="morewebs/RMA"
 account="play-publisher"
 pool="github"
-provider="rma"
+provider="github-rma" # Google wants 4 to 32 characters.
 email="$account@$project.iam.gserviceaccount.com"
 
 gcloud services enable --project "$project" \
   androidpublisher.googleapis.com iamcredentials.googleapis.com sts.googleapis.com iam.googleapis.com
+
+# Owner alone cannot create a sign-in pool. If the pool step below is still
+# refused, the grant has not reached it yet: wait a minute and run this again.
+gcloud projects add-iam-policy-binding "$project" --condition None \
+  --member "user:$(gcloud config get-value account 2>/dev/null)" \
+  --role roles/iam.workloadIdentityPoolAdmin >/dev/null
 
 gcloud iam service-accounts describe "$email" --project "$project" >/dev/null 2>&1 ||
   gcloud iam service-accounts create "$account" --project "$project" --display-name "Google Play publisher"
