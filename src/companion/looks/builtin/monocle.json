@@ -1,0 +1,39 @@
+{
+ "id": "monocle",
+ "name": "Monocle",
+ "kind": "face",
+ "lookRange": 0.55,
+ "shapes": [
+  {
+   "type": "ellipse",
+   "x": "(xShift*1.6+R*0.32)-(2*R*0.25)/2",
+   "y": "(0.1*R)-(2*R*0.25)/2",
+   "w": "2*R*0.25",
+   "h": "2*R*0.25",
+   "stroke": "#C9CCD3",
+   "lineWidth": "R*0.07",
+   "follow": true,
+   "fill": "rgba(66,198,255,0.16)"
+  },
+  {
+   "type": "poly",
+   "points": [
+    [
+     "xShift*1.6+R*0.54",
+     "0.22*R"
+    ],
+    [
+     "xShift+R*(0.68+physDx*0.08)",
+     "0.6*R"
+    ],
+    [
+     "xShift+R*0.56",
+     "0.92*R"
+    ]
+   ],
+   "stroke": "#C9CCD3",
+   "lineWidth": "R*0.04",
+   "follow": true
+  }
+ ]
+}

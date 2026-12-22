@@ -1,0 +1,49 @@
+{
+ "id": "pointed-hat",
+ "name": "Pointed hat",
+ "kind": "hat",
+ "shapes": [
+  {
+   "type": "ellipse",
+   "x": "(xShift)-(2.2*R*xs)/2",
+   "y": "(-0.84*R)-(0.34*R)/2",
+   "w": "2.2*R*xs",
+   "h": "0.34*R",
+   "fill": "#2B2340"
+  },
+  {
+   "type": "poly",
+   "points": [
+    [
+     "xShift+(-0.6)*R*xs",
+     "-0.88*R"
+    ],
+    [
+     "xShift+(0.6)*R*xs",
+     "-0.88*R"
+    ],
+    [
+     "xShift+(0.22)*R*xs",
+     "-1.6*R"
+    ],
+    [
+     "xShift+R*(0.66+physDx*0.16)*xs",
+     "-1.86*R"
+    ],
+    [
+     "xShift+(0.02)*R*xs",
+     "-1.72*R"
+    ]
+   ],
+   "fill": "#3A2E5C"
+  },
+  {
+   "type": "rect",
+   "x": "xShift+(-0.5)*R*xs",
+   "y": "-1.1*R",
+   "w": "1.0*R*xs",
+   "h": "0.16*R",
+   "fill": "#FF5A2C"
+  }
+ ]
+}

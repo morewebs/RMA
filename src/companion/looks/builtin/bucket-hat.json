@@ -1,0 +1,51 @@
+{
+ "id": "bucket-hat",
+ "name": "Bucket hat",
+ "kind": "hat",
+ "shapes": [
+  {
+   "type": "poly",
+   "points": [
+    [
+     "xShift+(-0.58)*R*xs",
+     "-1.42*R"
+    ],
+    [
+     "xShift+(0.58)*R*xs",
+     "-1.42*R"
+    ],
+    [
+     "xShift+(0.74)*R*xs",
+     "-0.82*R"
+    ],
+    [
+     "xShift+(-0.74)*R*xs",
+     "-0.82*R"
+    ]
+   ],
+   "fill": "#B8A67E"
+  },
+  {
+   "type": "poly",
+   "points": [
+    [
+     "xShift+(-0.76)*R*xs",
+     "-0.9*R"
+    ],
+    [
+     "xShift+(0.76)*R*xs",
+     "-0.9*R"
+    ],
+    [
+     "xShift+(1.08)*R*xs",
+     "-0.62*R"
+    ],
+    [
+     "xShift+(-1.08)*R*xs",
+     "-0.62*R"
+    ]
+   ],
+   "fill": "#9F8E68"
+  }
+ ]
+}

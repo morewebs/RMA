@@ -1,0 +1,40 @@
+{
+ "id": "rabbit-ears",
+ "name": "Rabbit ears",
+ "kind": "hat",
+ "layer": "behind",
+ "shapes": [
+  {
+   "type": "ellipse",
+   "x": "(xShift+R*(-0.42+physDx*0.1)*xs)-(0.36*R)/2",
+   "y": "(-1.45*R)-(1.15*R)/2",
+   "w": "0.36*R",
+   "h": "1.15*R",
+   "fill": "#E9E4EE"
+  },
+  {
+   "type": "ellipse",
+   "x": "(xShift+R*(-0.42+physDx*0.1)*xs)-(0.16*R)/2",
+   "y": "(-1.45*R)-(0.82*R)/2",
+   "w": "0.16*R",
+   "h": "0.82*R",
+   "fill": "#C65CE0"
+  },
+  {
+   "type": "ellipse",
+   "x": "(xShift+R*(0.42+physDx*0.14)*xs)-(0.36*R)/2",
+   "y": "(-1.45*R)-(1.15*R)/2",
+   "w": "0.36*R",
+   "h": "1.15*R",
+   "fill": "#E9E4EE"
+  },
+  {
+   "type": "ellipse",
+   "x": "(xShift+R*(0.42+physDx*0.14)*xs)-(0.16*R)/2",
+   "y": "(-1.45*R)-(0.82*R)/2",
+   "w": "0.16*R",
+   "h": "0.82*R",
+   "fill": "#C65CE0"
+  }
+ ]
+}

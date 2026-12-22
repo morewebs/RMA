@@ -1,0 +1,20 @@
+{
+ "id": "example-repeat",
+ "name": "Example repeat",
+ "shapes": [
+  {
+   "type": "repeat",
+   "count": 5,
+   "shapes": [
+    {
+     "type": "ellipse",
+     "x": "(-R*0.6+i*R*0.3)-(2*R*0.06)/2",
+     "y": "(-R*1.1)-(2*R*0.06)/2",
+     "w": "2*R*0.06",
+     "h": "2*R*0.06",
+     "fill": "#F2F2F2"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,30 @@
+/* A living page header: a fixed height, so nothing under it ever moves. */
+.pb-band {
+  position: relative;
+  flex: none;
+  inline-size: 100%;
+  block-size: 88px;
+  overflow: hidden;
+  border-radius: var(--radius-panel);
+  background: var(--surface-rail);
+  margin-block-end: var(--space-4);
+}
+
+.pb-canvas {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+/* Bots already spaces its parts. */
+.bt-workspace > .pb-band {
+  margin-block-end: 0;
+}
+
+/* Skills and Plugins: as wide as their shared heading. */
+.skills-plugins > .pb-band {
+  inline-size: calc(100% - 2 * clamp(16px, 3vw, 32px) - 16px);
+  max-inline-size: var(--workspace-reading-width);
+  margin: var(--space-4) auto 0;
+}

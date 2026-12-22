@@ -1,0 +1,33 @@
+{
+ "id": "hard-hat",
+ "name": "Hard hat",
+ "kind": "hat",
+ "shapes": [
+  {
+   "type": "dome",
+   "cx": "xShift",
+   "cy": "-0.82*R",
+   "r": "R*0.74*xs",
+   "base": "-0.82*R",
+   "fill": "#FFC324"
+  },
+  {
+   "type": "rect",
+   "x": "xShift-R*0.1",
+   "y": "-1.62*R",
+   "w": "0.2*R",
+   "h": "0.5*R",
+   "fill": "#FFD766",
+   "r": "R*0.08"
+  },
+  {
+   "type": "rect",
+   "x": "xShift-R*0.98*xs",
+   "y": "-0.9*R",
+   "w": "1.96*R*xs",
+   "h": "0.18*R",
+   "fill": "#E5AC14",
+   "r": "R*0.09"
+  }
+ ]
+}

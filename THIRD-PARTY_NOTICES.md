@@ -1801,7 +1801,14 @@ files).
 ## Adapted code
 
 `src/i18n/` adapts the language resolution, plural fallback, interpolation and
-short date names of Coucou's `windows/src/i18n/i18n.ts`, under the MIT license:
+short date names of Coucou's `windows/src/i18n/i18n.ts`, under the MIT license.
+
+`src/companion/` and `src/features/studio/` adapt algorithms of the same
+project closely: the companion engine's tweens, eye projection and particles,
+the desktop geometry and life cycle, the looks file format and formula parser,
+the seasonal and Easter rules, the room rules, the living page headers, and the
+mood layer and work streak. Every drawing, name and sound is RMA's own. The
+same license covers them:
 
 ```text
 MIT License

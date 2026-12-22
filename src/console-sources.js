@@ -18,5 +18,9 @@ export function consoleSources(test = () => true) {
       .filter((file) => statSync(new URL(`${name}/${file}`, features)).isFile())
       .map((file) => `features/${name}/${file}`)
   })
-  return [...own, ...nested].filter(test).sort()
+  // The companion's drawing and logic, which feature views and tool views share.
+  const companion = readdirSync(new URL('companion/', SRC), { recursive: true })
+    .map((name) => `companion/${name.replaceAll('\\', '/')}`)
+    .filter((name) => statSync(new URL(name, SRC)).isFile())
+  return [...own, ...nested, ...companion].filter(test).sort()
 }

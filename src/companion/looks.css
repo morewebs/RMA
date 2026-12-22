@@ -1,0 +1,69 @@
+/* The grid of looks, and the companion trying them on above it. */
+.lk-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  /* Room for hats and particles above the body. */
+  padding-block: var(--space-8) var(--space-3);
+}
+
+.lk-header {
+  min-height: 18px;
+  text-align: center;
+  color: var(--text-muted);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.lk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+  gap: var(--space-2);
+  inline-size: 100%;
+}
+
+.lk-tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  block-size: 60px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-field);
+  cursor: pointer;
+}
+
+.lk-tile:hover {
+  background: var(--surface-hover);
+}
+
+.lk-tile[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+}
+
+.lk-tile:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.lk-icon {
+  inline-size: 40px;
+  block-size: 40px;
+  /* Auto's word sits under its picture, so every picture keeps the same line. */
+  margin-block-end: var(--space-2);
+}
+
+.lk-auto {
+  position: absolute;
+  inset-block-end: 1px;
+  color: var(--text-muted);
+  font: 500 var(--type-caption) var(--font-sans);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .lk-tile {
+    transition: background var(--motion-feedback) var(--motion-out), border-color var(--motion-feedback) var(--motion-out);
+  }
+}

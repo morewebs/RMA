@@ -1,0 +1,15 @@
+{
+ "id": "example-rect",
+ "name": "Example rect",
+ "shapes": [
+  {
+   "type": "rect",
+   "x": "-R*0.5",
+   "y": "-R*1.3",
+   "w": "R",
+   "h": "R*0.3",
+   "fill": "#5983FC",
+   "r": "R*0.1"
+  }
+ ]
+}

@@ -47,6 +47,7 @@ import { harnessLabel } from './harness-names.js'
 import { errorCopy } from './error-copy.js'
 import { useConsole } from './state/console.jsx'
 import './bots.css'
+import PageBand from './companion/PageBand.jsx'
 
 const VIEWS = [
   { id: 'bots', label: 'Roster' },
@@ -515,6 +516,7 @@ export default function BotsView({ onStartChat = null, onStartGroupChat = null, 
           />
         ) : (
           <div className="bt-workspace">
+            <PageBand id="bots" />
             <header className="bt-page-head">
               <h1>Bots</h1>
               <div className="bt-head-actions">

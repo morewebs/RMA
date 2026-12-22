@@ -1,0 +1,33 @@
+{
+ "id": "flower",
+ "name": "Flower",
+ "kind": "hat",
+ "shapes": [
+  {
+   "type": "repeat",
+   "count": 6,
+   "as": "p",
+   "vars": {
+    "a": "p*1.0472+physDx*0.2"
+   },
+   "shapes": [
+    {
+     "type": "ellipse",
+     "x": "(xShift+R*0.62*xs+cos(a)*R*0.2)-(2*R*0.15)/2",
+     "y": "(-R*0.86+sin(a)*R*0.2)-(2*R*0.15)/2",
+     "w": "2*R*0.15",
+     "h": "2*R*0.15",
+     "fill": "#F2A6C9"
+    }
+   ]
+  },
+  {
+   "type": "ellipse",
+   "x": "(xShift+R*0.62*xs)-(2*R*0.14)/2",
+   "y": "(-0.86*R)-(2*R*0.14)/2",
+   "w": "2*R*0.14",
+   "h": "2*R*0.14",
+   "fill": "#FFC324"
+  }
+ ]
+}
