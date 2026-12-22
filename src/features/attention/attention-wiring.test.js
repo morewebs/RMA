@@ -22,3 +22,11 @@ test('the feature moves only when motion is welcome, in tokens', () => {
   }
   assert.doesNotMatch(css, /box-shadow|#[0-9a-f]{3}|\u2014/i)
 })
+
+test('both request cards take keys only from inside, after the click guard', () => {
+  const chat = read('ChatView.jsx')
+  assert.match(chat, /<div className="cv-decision" onKeyDown=\{onKeyDown\}>/)
+  assert.match(chat, /armed: guard\.ready\(\)/)
+  assert.match(chat, /aria-keyshortcuts=\{hint\}/)
+  assert.match(read('QuestionCard.jsx'), /cardKey\(event, numbered, \{ typing: takesText\(event\.target\), armed: guard\.ready\(\) \}\)/)
+})

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { decisionText, toolTitle } from './decision-text.js'
+import { approvalTarget, decisionText, toolTitle } from './decision-text.js'
 
 const decision = (over = {}) => ({
   id: 'd1',
@@ -78,4 +78,16 @@ test('the approval card in a chat reads its title through the same words', () =>
   assert.match(view, /import \{ toolTitle \} from '\.\/decision-text\.js'/)
   assert.match(view, /: toolTitle\(item\.toolName\) \?\? 'Decision'\}/)
   assert.doesNotMatch(view, /: item\.toolName \?\? 'Decision'/)
+})
+
+test('an approval target names the tool and the first field that says something', () => {
+  const target = (input, tool_name = 'Bash') => approvalTarget({ tool_name, harness_request: { input } })
+  const order = ['command', 'file_path', 'path', 'url', 'query', 'pattern', 'prompt']
+  const input = Object.fromEntries(order.map((field) => [field, `v-${field}`]))
+  for (const field of order) {
+    assert.equal(target(input), `Bash \u00b7 v-${field}`)
+    delete input[field]
+  }
+  assert.equal(target(input), 'Bash')
+  assert.equal(approvalTarget({}), 'Tool')
 })

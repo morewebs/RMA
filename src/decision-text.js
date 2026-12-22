@@ -50,3 +50,14 @@ export function decisionText(decision) {
   if (decision?.kind === 'question') return { text: 'It is waiting for your answer.', via: 'kind' }
   return { text: 'It is waiting.', via: 'kind' }
 }
+
+const TARGET_FIELDS = ['command', 'file_path', 'path', 'url', 'query', 'pattern', 'prompt']
+
+/** What an approval is for, in one line: the tool and the first thing it names. */
+export function approvalTarget(decision) {
+  const request = decision?.harness_request ?? {}
+  const input = request.input ?? request
+  const tool = toolTitle(str(decision, 'tool_name') ?? str(request, 'tool_name')) ?? 'Tool'
+  const value = TARGET_FIELDS.map((field) => str(input, field)).find(Boolean)
+  return value ? `${tool} \u00b7 ${value}` : tool
+}

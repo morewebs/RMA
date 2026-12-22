@@ -3,6 +3,8 @@ import { CaretRight, ChatDots } from '@phosphor-icons/react'
 import { questionOutcome, submitQuestion } from './chat-question.js'
 import { questionDrafts } from './question-drafts.js'
 import { errorCopy } from './error-copy.js'
+import { cardKey, takesText } from './features/attention/keys.js'
+import { useClickGuard } from './features/attention/use-guard.js'
 import './question-card.css'
 
 function QuestionHistory({ item, model }) {
@@ -51,6 +53,11 @@ function QuestionForm({ item, model, onAnswer, busy, reachable }) {
   const heading = useRef(null)
   const focusStep = useRef(false)
   const disabled = busy || sending || !reachable
+  const guard = useClickGuard(item.id)
+  const numbered = { kind: 'question', options: field.options.map((_, index) => ({ id: index })) }
+  const pick = (index) => update(field.multiple
+    ? { selected: value.selected.includes(index) ? value.selected.filter((n) => n !== index) : [...value.selected, index] }
+    : { selected: [index], other: false })
   const groups = model.fields.map((field, i) => {
     const value = values[i]
     const selected = value.selected.map((index) => field.options[index].id)
@@ -74,7 +81,7 @@ function QuestionForm({ item, model, onAnswer, busy, reachable }) {
     questionDrafts.write(item.id, (previous = initial) => ({ ...previous, step: next }))
   }
   const advance = async (skip = false) => {
-    if (disabled || inFlight.current || (!skip && !ready)) return
+    if (disabled || inFlight.current || !guard.ready() || (!skip && !ready)) return
     if (!skip && !last) {
       goTo(step + 1)
       return
@@ -95,6 +102,12 @@ function QuestionForm({ item, model, onAnswer, busy, reachable }) {
     <form className="cv-question-form" aria-label="Question from the App" aria-busy={sending}
       onSubmit={(event) => { event.preventDefault(); advance() }}
       onKeyDown={(event) => {
+        const picked = cardKey(event, numbered, { typing: takesText(event.target), armed: guard.ready() })
+        if (picked !== null && picked !== 'later' && !disabled) {
+          event.preventDefault()
+          pick(picked)
+          return
+        }
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
           event.preventDefault()
           if (!event.repeat) advance()
@@ -144,7 +157,7 @@ function QuestionForm({ item, model, onAnswer, busy, reachable }) {
           onClick={() => advance(true)}>{batch ? 'Skip all' : 'Skip'}</button>}
         {step > 0 && <button className="cv-question-back" type="button" disabled={disabled} onClick={() => goTo(step - 1)}>Back</button>}
         <button className="cv-question-submit" type="submit" aria-keyshortcuts="Control+Enter Meta+Enter"
-          disabled={disabled || !ready}>
+          disabled={disabled || !ready} aria-disabled={!guard.armed || undefined}>
           {sending ? 'Sending…' : !last ? 'Next' : batch ? 'Send answers' : 'Send answer'}
         </button>
       </div>

@@ -77,6 +77,10 @@ import { t } from './i18n/index.js'
 import { offeredOptions } from './features/attention/roles.js'
 import { secretTarget } from './features/attention/secret.js'
 import { revealStore } from './features/attention/reveal.js'
+import { cardKey, takesText } from './features/attention/keys.js'
+import { placeInLine, requestLine } from './features/attention/queue.js'
+import { useClickGuard } from './features/attention/use-guard.js'
+import './features/attention/attention.css'
 import { useReveal } from './features/attention/use-reveal.js'
 import { addAttachment, removeAttachment, setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
@@ -608,16 +612,31 @@ function TextIo({ label, raw }) {
 }
 
 /// Permission approvals keep their existing action order and wording.
-function DecisionCard({ item, onAnswer, chatId, busy, reachable, away }) {
-  const { sessions } = useConsole()
+function DecisionCard({ item, onAnswer, chatId, busy, reachable, away, within }) {
+  const { sessions, chats, archived, devices, thisDevice } = useConsole()
+  const guard = useClickGuard(item.pending ? item.id : null)
   const command = isCommandRun(item.input) ? item.input : null
   const team = isTeamTool(item.toolName) ? teamTool(item.toolName, item.input, { ask: true, sessions, chatId }) : null
   const browser = isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input) : null
   if (!item.pending) return null
   const secret = secretTarget(item.toolName, item.input)
   const options = offeredOptions(item.options, { request: item.request, secret, away })
+  const place = placeInLine(requestLine({ sessions, chats, archived, devices, thisDevice }), chatId, within)
+  const card = { kind: 'approval', options, request: item.request }
+  const answer = (optionId) => {
+    if (guard.ready() && !busy && reachable) onAnswer(item.id, optionId)
+  }
+  const onKeyDown = (event) => {
+    const picked = cardKey(event, card, { typing: takesText(event.target), armed: guard.ready() })
+    // Esc stays the chat's own: it interrupts the turn.
+    if (!picked || picked === 'later') return
+    event.preventDefault()
+    event.stopPropagation()
+    answer(picked)
+  }
   return (
-    <div className="cv-decision">
+    <div className="cv-decision" onKeyDown={onKeyDown}>
+      {place && <p className="cv-decision-nochoice">{t('Request {position} of {total}', place)}</p>}
       {command && (
         <div className="cv-cmd pv">
           {command.description && (
@@ -647,17 +666,24 @@ function DecisionCard({ item, onAnswer, chatId, busy, reachable, away }) {
       )}
       {item.pending && options.length > 0 && (
         <div className="cv-tool-actions" role="group" aria-label="Approval options">
-          {options.map((option, index) => (
-            <button
-              key={option.id}
-              type="button"
-              className={index === 0 ? 'primary' : undefined}
-              disabled={busy || !reachable}
-              onClick={() => onAnswer(item.id, option.id)}
-            >
-              {option.label}
-            </button>
-          ))}
+          {options.map((option, index) => {
+            const hint = ['y', 'n'].find((key) => cardKey({ key }, card) === option.id)?.toUpperCase()
+            return (
+              <button
+                key={option.id}
+                type="button"
+                className={index === 0 ? 'primary' : undefined}
+                disabled={busy || !reachable}
+                aria-disabled={!guard.armed || undefined}
+                aria-keyshortcuts={hint}
+                data-decision-option
+                onClick={() => answer(option.id)}
+              >
+                {option.label}
+                {hint && !isMobile && <kbd className="at-kbd" aria-hidden="true">{hint}</kbd>}
+              </button>
+            )
+          })}
         </div>
       )}
     </div>
@@ -1891,7 +1917,8 @@ export default function ChatView({
           {!item.pending && <span className="cv-tool-state">{item.state === 'retired' ? 'Unanswered' : `Answered: ${decisionAnswer(item)}`}</span>}
         </div>
         <MotionFold open={item.pending}>
-          <DecisionCard item={item} onAnswer={answer} chatId={chat.id} busy={busy} reachable={reachable} away={web || paired || isMobile || Boolean(elsewhere)} />
+          <DecisionCard item={item} onAnswer={answer} chatId={chat.id} busy={busy} reachable={reachable} away={web || paired || isMobile || Boolean(elsewhere)}
+            within={rail.filter((each) => each.kind === 'decision' && each.pending).indexOf(item)} />
         </MotionFold>
       </section>
     )

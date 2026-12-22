@@ -25,6 +25,15 @@
 .at-added { color: var(--green); font-family: var(--font-mono); }
 .at-removed { color: var(--red); font-family: var(--font-mono); }
 
+.at-kbd {
+  margin-inline-start: var(--space-2);
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-compact);
+  font: 400 var(--type-caption) var(--font-mono);
+  opacity: 0.6;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .at-live {
     animation: at-unfold var(--motion-unfold) var(--motion-land);
