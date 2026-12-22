@@ -56,3 +56,9 @@ test('Ctrl+K clears the new chat card and does nothing elsewhere', () => {
   assert.deepEqual(islandKeyAction(event, { open: true, view: 'new' }), { kind: 'newChat' })
   assert.equal(islandKeyAction(event, { open: true, view: 'overview' }), null)
 })
+
+test('Ctrl+K does not clear a new chat that is on its way', () => {
+  const card = { ...open, view: 'new' }
+  assert.deepEqual(islandKeyAction(press('KeyK'), card), { kind: 'newChat' })
+  assert.equal(islandKeyAction(press('KeyK'), { ...card, sending: true }), null)
+})

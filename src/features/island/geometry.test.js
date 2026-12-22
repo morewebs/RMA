@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  SHRINK_MS, clampAutoFold, clampFoldAway, countdownFraction, insideShape, shapeRect, shouldPushRect, shrinkDelay, targetSize,
+  OPEN, SHRINK_MS, clampAutoFold, clampFoldAway, contentHeight, countdownFraction, insideShape, shapeRect, shouldPushRect, shrinkDelay,
+  targetSize,
 } from './geometry.js'
 
 test('each state has its size', () => {
@@ -62,4 +63,15 @@ test('a folded window grows at once and shrinks after the fold', () => {
   assert.equal(shrinkDelay(true, { w: 240, h: 6 }, small), 0)
   assert.equal(shrinkDelay(true, wide, small), SHRINK_MS)
   assert.equal(shrinkDelay(false, small, wide), SHRINK_MS)
+})
+
+test('a menu opening in a bottom corner leaves what is on the card where it was', () => {
+  const flags = { view: 'new', menu: true }
+  // The shape grows upward there, so the card keeps its height and its place.
+  assert.equal(contentHeight('open', { ...flags, position: 'bottom-right' }), OPEN.h)
+  assert.equal(contentHeight('open', { ...flags, position: 'bottom-left' }), OPEN.h)
+  // Everywhere else the card is as tall as the shape, as before.
+  for (const position of ['top', 'top-left', 'top-right']) {
+    assert.equal(contentHeight('open', { ...flags, position }), targetSize('open', { ...flags, position }).h, position)
+  }
 })

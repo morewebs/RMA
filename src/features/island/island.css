@@ -806,6 +806,18 @@
 
 .isl-folder { max-inline-size: 240px; }
 
+/* The row under the cursor is what shows where the keyboard is. */
+.isl-menu:focus-visible { outline: none; }
+
+.isl-folder-path {
+  display: block;
+  overflow: hidden;
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .isl-folder span,
 .isl-file {
   overflow: hidden;
@@ -1053,6 +1065,10 @@ textarea.isl-field {
 .isl-shape.is-corner.at-top-right { top: 0; right: 0; left: auto; }
 .isl-shape.is-corner.at-bottom-left { top: auto; bottom: 0; left: 0; }
 .isl-shape.is-corner.at-bottom-right { top: auto; right: 0; bottom: 0; left: auto; }
+
+/* The card holds on to the same edge, so room made above it does not move it. */
+.isl-shape.is-corner.at-bottom-left .isl-open,
+.isl-shape.is-corner.at-bottom-right .isl-open { top: auto; bottom: 0; }
 
 /* The row is only its tiles: what is between them shows the screen. */
 .isl-shape.is-corner:not(.is-open) {

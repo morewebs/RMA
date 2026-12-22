@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MAX_PROJECTS, recentProjects } from './projects.js'
+import { MAX_PROJECTS, folderItems, recentProjects } from './projects.js'
 
 const chat = (workspace, updated_at, extra = {}) => ({ workspace, updated_at, ...extra })
 
@@ -29,4 +29,8 @@ test('one folder is listed once, letter case mattering only off Windows', () => 
 test('ten at most', () => {
   const recents = Array.from({ length: 14 }, (_, i) => `/srv/${i}`)
   assert.equal(recentProjects({ recents }).length, MAX_PROJECTS)
+})
+
+test('a folder row names its path once, on a line Privacy mode can blur', () => {
+  assert.deepEqual(folderItems(['C:\\work\\a']), [{ id: 'C:\\work\\a', name: 'a', veiled: true, path: 'C:\\work\\a' }])
 })

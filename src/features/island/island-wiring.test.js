@@ -77,3 +77,34 @@ test('a dropped file reaches a composer only through the shell, and is never sen
     assert.match(read(`src-tauri/capabilities/${capability}.json`), /allow-island-chat-files/, capability)
   }
 })
+
+test('nothing covers, folds away or types past a waiting card', () => {
+  const page = read('src/features/island/overlays/island.jsx')
+  assert.match(page, /setPage\(viewOnOpen\(\{/)
+  // A closed island keeps no typing view: reopening would take the keyboard.
+  assert.match(page, /if \(!open\) setPage\('empty'\)/)
+  // A start or a sent mail that lands late leaves what has taken its place.
+  assert.equal(page.match(/shownRef\.current (?:!==|===) '(?:new|email)'/g)?.length, 2)
+})
+
+test('a field clicked again asks for the keyboard again', () => {
+  for (const view of ['NewChat', 'Email']) {
+    assert.match(read(`src/features/island/views/${view}.jsx`), /onPointerDown(=\{|: )[^\n]*onKeyboard\(/, view)
+  }
+  assert.match(read('src/features/island/overlays/island.jsx'), /onKeyboard=\{takeKeyboard\}/)
+})
+
+test('a drop the shell never answers does not hold the island open', () => {
+  const drop = read('src/features/island/use-drop.js')
+  assert.match(drop, /if \(!paths\?\.length\) return fail\(/)
+  assert.match(drop, /later\(\(\) => fail\('no-answer'\), ANSWER_MS\)/)
+})
+
+test('a menu in the island stays on the shape, and off the button that opened it', () => {
+  const view = read('src/features/island/views/NewChat.jsx')
+  // Aligned to its button's left edge, neither list hangs off the island.
+  assert.equal(view.match(/\{\.\.\.menus\.menu\} align="left"/g)?.length, 2)
+  assert.match(read('src/features/island/overlays/island.jsx'), /blockSize: contentHeight\(drawn\.state, sizing\) - 1/)
+  assert.match(read('src/features/island/island.css'),
+    /\.is-corner\.at-bottom-left \.isl-open,\s*\.isl-shape\.is-corner\.at-bottom-right \.isl-open \{ top: auto; bottom: 0; \}/)
+})

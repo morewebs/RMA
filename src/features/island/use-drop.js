@@ -6,7 +6,7 @@ import { hasTauri } from '../../platform.js'
 import { playCue } from '../sounds/sounds.js'
 import { acceptDrops } from './drops.js'
 import { listenIsland, shell } from './island-ipc.js'
-import { CHOOSE_AT, LEAVE_MS, NOTE_MS, dropError, dropTargetAt, sequenceAt } from './upload.js'
+import { ANSWER_MS, CHOOSE_AT, LEAVE_MS, NOTE_MS, dropError, dropTargetAt, sequenceAt } from './upload.js'
 
 const cue = (name, hushed) => { if (!hushed()) playCue(name)?.catch?.(() => {}) }
 
@@ -24,13 +24,15 @@ function targetAt(event) {
 
 /**
  * `file` is null, or `{ name, phase, progress, token }` with phase `taking` or
- * `ready`; `note` is a refusal in words; `over` is the chat a drag is over.
+ * `ready`; `note` is a refusal in words; `over` is the chat a drag is over;
+ * `dragging` while a file is over the island and the drop zone shows.
  */
 export function useDrop({ island, hushed, show, leave }) {
   const [file, setFile] = useState(null)
   const [note, setNote] = useState(null)
   const [over, setOver] = useState(null)
-  const run = useRef({ id: 0, target: null, timers: new Set(), active: false })
+  const [dragging, setDragging] = useState(false)
+  const run = useRef({ id: 0, target: null, timers: new Set(), note: null, dragging: false, holding: false, taking: false, token: null })
   const latest = useRef(null)
   latest.current = { show, leave, hushed }
 
@@ -45,7 +47,9 @@ export function useDrop({ island, hushed, show, leave }) {
 
   const clear = useCallback(() => {
     run.current.id += 1
-    run.current.active = false
+    run.current.holding = false
+    run.current.taking = false
+    run.current.token = null
     for (const timer of run.current.timers) clearTimeout(timer)
     run.current.timers.clear()
     setFile(null)
@@ -56,12 +60,12 @@ export function useDrop({ island, hushed, show, leave }) {
 
   const fail = useCallback((code) => {
     clear()
-    run.current.active = true
+    run.current.holding = true
     setNote(dropError(code))
     cue('failed', latest.current.hushed)
     latest.current.show('drop')
-    later(() => {
-      run.current.active = false
+    run.current.note = later(() => {
+      run.current.holding = false
       setNote(null)
       latest.current.leave()
     }, NOTE_MS)
@@ -76,7 +80,8 @@ export function useDrop({ island, hushed, show, leave }) {
     let taken = null
     let tens = 0
     let chimed = false
-    run.current.active = true
+    run.current.holding = true
+    run.current.taking = true
     island.holdOpen(true)
     latest.current.show('drop')
     setFile({ name, phase: 'taking', progress: 0 })
@@ -91,6 +96,8 @@ export function useDrop({ island, hushed, show, leave }) {
         cue('chime', latest.current.hushed)
       }
       if (at.choose && taken) {
+        run.current.taking = false
+        run.current.token = taken.token
         island.holdOpen(false)
         setFile({ name: taken.name, phase: 'ready', progress: 1, token: taken.token })
         return
@@ -120,10 +127,11 @@ export function useDrop({ island, hushed, show, leave }) {
   const receive = useCallback((paths, names) => {
     const target = run.current.target
     run.current.target = null
-    if (!paths?.length) return
+    // A folder, say: the shell found no file in what was dropped.
+    if (!paths?.length) return fail('none')
     if (target && hasTauri) intoChat(paths[0], target)
     else swallow(paths[0], names?.[0] ?? '')
-  }, [intoChat, swallow])
+  }, [fail, intoChat, swallow])
 
   useEffect(() => {
     let away = null
@@ -131,11 +139,19 @@ export function useDrop({ island, hushed, show, leave }) {
       clearTimeout(away)
       away = null
     }
+    // Ahead of the island opening for it, so it opens on the drop zone.
+    const over = (on) => {
+      run.current.dragging = on
+      setDragging(on)
+    }
     const stop = acceptDrops(window, {
       enter: () => {
         stay()
-        clear()
-        run.current.active = true
+        // A refusal still up would fold the zone away mid-drag. A file already
+        // taken stays: this drag may only be passing.
+        clearTimeout(run.current.note)
+        setNote(null)
+        over(true)
         island.holdOpen(true)
         latest.current.show('drop')
       },
@@ -143,13 +159,15 @@ export function useDrop({ island, hushed, show, leave }) {
       leave: () => {
         setOver(null)
         away = setTimeout(() => {
-          run.current.active = false
+          over(false)
+          if (run.current.taking) return
           island.holdOpen(false)
           latest.current.leave()
         }, LEAVE_MS)
       },
       drop: (event) => {
         stay()
+        over(false)
         setOver(null)
         const files = event.dataTransfer?.files
         if (!files?.length) return clear()
@@ -158,6 +176,8 @@ export function useDrop({ island, hushed, show, leave }) {
         const webview = window.chrome?.webview
         if (!webview?.postMessageWithAdditionalObjects) return fail('unsupported')
         webview.postMessageWithAdditionalObjects({ kind: 'island-file' }, files)
+        // Silence must not leave the island pinned open on the zone.
+        later(() => fail('no-answer'), ANSWER_MS)
       },
     })
     return () => {
@@ -192,6 +212,9 @@ export function useDrop({ island, hushed, show, leave }) {
     }
   }, [fail, island, swallow])
 
-  const active = useCallback(() => run.current.active, [])
-  return { file, note, over, pick, active, cancel: clear }
+  const isDragging = useCallback(() => run.current.dragging, [])
+  const holding = useCallback(() => run.current.holding, [])
+  /** The taken file has been used; a newer one on its way is left alone. */
+  const used = useCallback((token) => { if (run.current.token === token) clear() }, [clear])
+  return { file, note, over, dragging, pick, isDragging, holding, used, cancel: clear }
 }

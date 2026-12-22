@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { CaretDown, X } from '@phosphor-icons/react'
-import { attachments } from '../../../attachments.js'
+import { attachments, removeAttachment } from '../../../attachments.js'
 import { HarnessMark } from '../../../brand-marks.jsx'
-import { outgoing, takesPictures } from '../../../composer-attachments.js'
+import { takesPictures } from '../../../composer-attachments.js'
 import { loadDefaults } from '../../../defaults.js'
 import { takeFiles } from '../../../document-input.js'
 import { errorCopy } from '../../../error-copy.js'
@@ -14,12 +14,13 @@ import { t } from '../../../i18n/index.js'
 import { canPickFolder, pickFolder } from '../../../pick-folder.js'
 import { hasTauri } from '../../../platform.js'
 import PickerMenu from '../../../PickerMenu.jsx'
+import { usePrivacyMode } from '../../../privacy.js'
 import { loadRecentWorkspaces } from '../../../settings.js'
 import { useAnchoredPicker } from '../../../use-anchored-picker.js'
 import { fileFrom } from '../chat-files.js'
 import { shell } from '../island-ipc.js'
-import { startChat, submitChat } from '../newchat.js'
-import { projectName, recentProjects } from '../projects.js'
+import { firstMessage, startChat, submitChat } from '../newchat.js'
+import { folderItems, projectName, recentProjects } from '../projects.js'
 import { dropError } from '../upload.js'
 
 const LAST = 'openremote-island-folder'
@@ -27,28 +28,50 @@ const CHOOSE = 'choose'
 
 const attachKey = (file) => `island-new:${file.token}`
 
+// Once for each file, however often the card is drawn again: answers why it
+// could not be taken, or null.
+const reads = new Map()
+function readDropped(file) {
+  if (!reads.has(file.token)) {
+    let problem = null
+    reads.set(file.token, shell.readFile(file.token).then(
+      (value) => takeFiles(attachKey(file), [fileFrom(value)], { onError: (words) => { problem = words } })
+        .then(() => problem),
+      (code) => dropError(code),
+    ))
+  }
+  return reads.get(file.token)
+}
+
 // A dropped file is read and prepared as the composer would, so it rides the
 // first message under the same limits.
-function useDroppedFile(file, onError) {
+function useDroppedFile(file, onDraft) {
   useEffect(() => {
     // A plain browser has no shell to read it from.
-    if (!hasTauri || !file || attachments(attachKey(file)).length) return
-    shell.readFile(file.token)
-      .then((value) => takeFiles(attachKey(file), [fileFrom(value)], { onError }))
-      .catch((code) => onError(dropError(code)))
+    if (!hasTauri || !file) return undefined
+    let gone = false
+    readDropped(file).then((problem) => {
+      if (!gone && problem) onDraft({ error: problem, fileProblem: problem })
+    })
+    return () => { gone = true }
   }, [file?.token])
 }
 
-/** `draft` lives with the island, so folding keeps what was typed. */
-export default function NewChat({ api, sessions, draft, onDraft, onStarted, onMenu, onDialog, onTyping }) {
+/**
+ * `draft` lives with the island, so folding keeps what was typed, what went
+ * wrong and whether it is on its way.
+ */
+export default function NewChat({ api, sessions, draft, onDraft, onSettle, onStarted, onMenu, onDialog, onKeyboard, onTyping }) {
   const [apps, setApps] = useState(null)
   const [projects, setProjects] = useState([])
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
   const menus = useAnchoredPicker('island-new')
   const sending = useRef(false)
-  const { file } = draft
-  useDroppedFile(file, setError)
+  const field = useRef(null)
+  const privacy = usePrivacyMode()
+  const { file, error = null } = draft
+  const busy = Boolean(draft.sending)
+  const setError = (words) => onDraft({ error: words })
+  useDroppedFile(file, onDraft)
 
   useEffect(() => {
     let gone = false
@@ -80,45 +103,47 @@ export default function NewChat({ api, sessions, draft, onDraft, onStarted, onMe
       return null
     } finally {
       onDialog(false)
+      // The dialog had the keyboard.
+      onKeyboard(field.current)
     }
   }
 
+  // It can land after the card has gone, so the island keeps the answer.
   const start = async (workspace) => {
-    let message = { text: draft.text, attachments: [] }
-    if (file) {
-      const images = takesPictures(row, row.id)
-      const made = outgoing(draft.text, attachments(attachKey(file)), { images, app: harnessLabel(row) })
-      if (made.error) return setError(made.error)
-      message = { text: made.text, attachments: made.attachments }
-    }
+    const held = file ? attachments(attachKey(file)) : []
+    const message = firstMessage(draft.text, file, held, {
+      problem: draft.fileProblem, images: takesPictures(row, row.id), app: harnessLabel(row),
+    })
+    if (message.error) return setError(message.error)
+    onDraft({ sending: true })
     try {
       const id = await startChat(api, {
         harness: row.id, workspace, row, defaults, chatId: draft.chatId, ...message,
       })
       localStorage.setItem(LAST, workspace)
+      for (const { id: taken } of held) removeAttachment(attachKey(file), taken)
       onStarted(row.id, id)
     } catch (err) {
-      if (err.chatId) onDraft({ chatId: err.chatId })
-      setError(errorCopy(err))
+      // A chat that has since gone is not one to try again.
+      const chatId = err.status === 404 ? null : err.chatId ?? draft.chatId
+      onSettle({ chatId, error: errorCopy(err) })
     }
   }
 
   const submit = async (event) => {
     event?.preventDefault()
-    if (sending.current || !row || !api) return
+    if (sending.current || busy || !row || !api) return
     sending.current = true
-    setBusy(true)
     setError(null)
     try {
       await submitChat({ text: draft.text, folder, pick: choose, start })
     } finally {
       sending.current = false
-      setBusy(false)
     }
   }
 
-  const folderItems = [
-    ...folders.map((path) => ({ id: path, name: projectName(path), detail: path })),
+  const rows = [
+    ...folderItems(folders),
     ...(canPickFolder ? [{ id: CHOOSE, name: t('Choose a folder') }] : []),
   ]
 
@@ -132,7 +157,7 @@ export default function NewChat({ api, sessions, draft, onDraft, onStarted, onMe
           <CaretDown aria-hidden="true" />
         </button>
         <button type="button" className="isl-text-button isl-folder" disabled={Boolean(draft.chatId)}
-          aria-label={t('Folder')} title={folder ?? undefined} {...menus.trigger('folder')}>
+          aria-label={t('Folder')} title={privacy ? undefined : folder ?? undefined} {...menus.trigger('folder')}>
           <span className="pv">{folder ? projectName(folder) : t('Choose a folder')}</span>
           <CaretDown aria-hidden="true" />
         </button>
@@ -140,14 +165,15 @@ export default function NewChat({ api, sessions, draft, onDraft, onStarted, onMe
           <span className="isl-file">
             <span className="pv">{file.name}</span>
             <button type="button" className="isl-button" aria-label={t('Leave the file out')} title={t('Leave the file out')}
-              onClick={() => onDraft({ file: null })}>
+              onClick={() => onDraft({ file: null, fileProblem: null, error: null })}>
               <X aria-hidden="true" />
             </button>
           </span>
         )}
       </div>
       <div className="isl-new-row">
-        <input className="isl-field isl-autofocus pv" value={draft.text} aria-label={t('What should the chat do?')}
+        <input ref={field} className="isl-field isl-autofocus pv" value={draft.text} aria-label={t('What should the chat do?')}
+          onPointerDown={(event) => onKeyboard(event.currentTarget)}
           placeholder={file ? t('What do you want to know about {name}?', { name: file.name }) : t('What should the chat do?')}
           onChange={(event) => {
             onDraft({ text: event.target.value })
@@ -161,18 +187,19 @@ export default function NewChat({ api, sessions, draft, onDraft, onStarted, onMe
         {error ?? t('Starts the chat on this Machine with your new chat settings.')}
       </div>
       {menus.isOpen('app') && (
-        <PickerMenu portal compact hideSearch label={t('App')} groups={null} selectedId={row?.id}
+        <PickerMenu portal compact hideSearch className="isl-menu" label={t('App')} groups={null} selectedId={row?.id}
           items={(apps ?? []).map((h) => ({ id: h.id, name: harnessLabel(h) }))}
-          onChoose={(harness) => { onDraft({ harness }); menus.close() }} {...menus.menu} />
+          onChoose={(harness) => { onDraft({ harness }); menus.close() }} {...menus.menu} align="left" />
       )}
       {menus.isOpen('folder') && (
         <PickerMenu portal compact hideSearch wide label={t('Folder')} groups={null} selectedId={folder}
-          className="isl-folder-menu" items={folderItems} renderSubline={(item) => item.detail}
+          className="isl-folder-menu isl-menu" items={rows}
+          renderSubline={(item) => item.path && <span className="isl-folder-path pv">{item.path}</span>}
           onChoose={(id) => {
             menus.close()
             if (id === CHOOSE) choose()
             else onDraft({ folder: id })
-          }} {...menus.menu} />
+          }} {...menus.menu} align="left" />
       )}
     </form>
   )

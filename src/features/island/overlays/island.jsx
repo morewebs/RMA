@@ -20,7 +20,7 @@ import { playCue, soundStore, soundsAvailable, toggleSounds } from '../../sounds
 import { createIslandController } from '../controller.js'
 import { RETRY_MS, createIslandFeed } from '../feed.js'
 import {
-  COUNTDOWN_WIDTH, FOLDED, PANEL, countdownFraction, insideShape, shapeRect, shouldPushRect, shrinkDelay, targetSize,
+  COUNTDOWN_WIDTH, FOLDED, PANEL, contentHeight, countdownFraction, insideShape, shapeRect, shouldPushRect, shrinkDelay, targetSize,
 } from '../geometry.js'
 import { DEFAULT_PREFS, listenIsland, shell } from '../island-ipc.js'
 import { isEngineKey, islandKeyAction } from '../keys.js'
@@ -44,6 +44,7 @@ import { ARC_MAX, isCorner, placement } from '../corner.js'
 import { mailError, mailMessage } from '../mail.js'
 import { useDrop } from '../use-drop.js'
 import { dropTargets } from '../upload.js'
+import { viewOnOpen } from '../opening.js'
 import Request from '../views/Request.jsx'
 import { chatQuestion } from '../../../chat-question.js'
 import '../island.css'
@@ -454,7 +455,16 @@ export default function Island() {
   const opening = useRef(null)
   opening.current = openingView({ request, slots })
   const dropping = useRef(null)
-  useLayoutEffect(() => { if (open) setPage(dropping.current?.() ? 'drop' : opening.current) }, [open])
+  useLayoutEffect(() => {
+    // A closed island keeps no page: one left on a typing view would take the
+    // keyboard for a moment each time the island opened again.
+    if (!open) setPage('empty')
+    else {
+      setPage(viewOnOpen({
+        opening: opening.current, dragging: dropping.current?.isDragging(), holding: dropping.current?.holding(),
+      }))
+    }
+  }, [open])
   // The keyboard goes back when the island is left, and when the card it was
   // typed into goes.
   const typing = useRef(false)
@@ -472,7 +482,8 @@ export default function Island() {
 
   const style = foldedStyle(prefs.foldedStyle)
   const wake = style === 'nothing'
-  const now = useNow((view.state === 'folded' && TEXT_STYLES.includes(style)) || (view.state === 'compact' && prefs.compactClock))
+  // A corner island rests as a tile, so it has no folded line or clock to keep.
+  const now = useNow(!corner && ((view.state === 'folded' && TEXT_STYLES.includes(style)) || (view.state === 'compact' && prefs.compactClock)))
   const usage = style === 'usage' ? usageOf(prefs, accounts) : null
   const content = TEXT_STYLES.includes(style) ? foldedText(style, { now, usage }) : null
   const width = content ? foldedWidth(textWidth(content.text), content.dot ? 12 : content.note ? 16 : 0) : FOLDED.w
@@ -502,7 +513,12 @@ export default function Island() {
     setPage((now) => (now === 'drop' ? opening.current : now))
   }, [])
   const drop = useDrop({ island, hushed: quietNow, show: setPage, leave: leaveDrop })
-  dropping.current = drop.active
+  dropping.current = drop
+  // What a start or a sent mail that lands late may still move.
+  const shownRef = useRef(shownPage)
+  shownRef.current = shownPage
+  const asked = useRef(null)
+  asked.current = request
   const askAbout = (file) => {
     setDraft({ ...EMPTY_DRAFT, file: { token: file.token, name: file.name } })
     drop.cancel()
@@ -511,31 +527,39 @@ export default function Island() {
 
   // The message being written about a dropped file.
   const [mail, setMail] = useState(null)
+  // The file stays on the island until the mail has gone, so Cancel comes back to
+  // it, and picking it again finds what was already typed.
   const writeMail = (file) => {
-    setMail({ file: { token: file.token, name: file.name }, to: '', subject: file.name, body: '' })
-    drop.cancel()
+    setMail((value) => (value?.file.token === file.token ? value
+      : { file: { token: file.token, name: file.name }, to: '', subject: file.name, body: '' }))
     setPage('email')
   }
   const onMail = (patch) => setMail((value) => value && { ...value, ...patch })
   const sendMail = async () => {
     if (mail.busy) return
-    const message = mailMessage(mail, mail.file.name)
+    const { token, name } = mail.file
+    const message = mailMessage(mail, name)
     if (message.error) return onMail({ error: message.error })
-    onMail({ busy: true, error: null })
+    // The mail app may answer long after another message has taken this one's place.
+    const answer = (patch) => setMail((value) => (value?.file.token === token ? { ...value, ...patch } : value))
+    answer({ busy: true, error: null })
     try {
-      const sent = hasTauri ? await shell.mail(mail.file.token, message) : true
-      if (!sent) return onMail({ busy: false })
-      onMail({ busy: false, done: true })
+      const sent = hasTauri ? await shell.mail(token, message) : true
+      if (!sent) return answer({ busy: false })
+      answer({ busy: false, done: true })
       if (!quietNow()) playCue('send')?.catch?.(() => {})
     } catch (code) {
-      onMail({ busy: false, error: mailError(code) })
+      answer({ busy: false, error: mailError(code) })
     }
   }
   // It says so for two seconds, then the island folds.
   useEffect(() => {
     if (!mail?.done) return undefined
     const timer = setTimeout(() => {
+      drop.used(mail.file.token)
       setMail(null)
+      // Not over a request, or whatever else was opened while it said so.
+      if (shownRef.current !== 'email') return
       setPage('overview')
       island.collapse()
     }, 2000)
@@ -598,11 +622,20 @@ export default function Island() {
   const openSettings = () => { if (hasTauri) shell.openSettings().catch(() => {}) }
   const showPage = (next) => setPage(next === 'overview' ? openingView({ request: null, slots }) === 'empty' ? 'empty' : 'overview' : next)
   const onDraft = useCallback((patch) => setDraft((value) => ({ ...value, ...patch })), [])
+  // A refused start answers the draft it was sent from, not one begun since.
+  const onSettle = useCallback((patch) => setDraft((value) => (value.sending ? { ...value, ...patch, sending: false } : value)), [])
+  // A field clicked after the keyboard went to another app asks for it again,
+  // or what is typed next lands in that app.
+  const takeKeyboard = useCallback((field) => {
+    if (hasTauri) shell.focus(true).then(() => field?.focus(), () => {})
+  }, [])
   const holdOpen = useCallback((on) => island.holdOpen(on), [island])
   // A new chat takes its App's slot and the front; the island folds back.
   const started = (harness) => {
-    setDraft(EMPTY_DRAFT)
-    setFront(`app:${harness}`)
+    setDraft((value) => (value.sending ? EMPTY_DRAFT : value))
+    if (!asked.current) setFront(`app:${harness}`)
+    // A start can take long enough for a request to take the card's place.
+    if (shownRef.current !== 'new') return
     setPage('overview')
     island.collapse()
   }
@@ -611,7 +644,7 @@ export default function Island() {
   act.current = (event) => {
     const action = islandKeyAction(event, {
       open, view: shownPage, pinned: view.pinned, requestWaiting: Boolean(request), mac,
-      inTextField: typesIn(event.target), overrides: loadOverrides(),
+      inTextField: typesIn(event.target), overrides: loadOverrides(), sending: Boolean(draft.sending),
     })
     if (!action) return false
     if (action.kind === 'cycle' || action.kind === 'slot') {
@@ -684,7 +717,7 @@ export default function Island() {
               <Arc slot={focused} others={otherSlots(slots, focused?.id, ARC_MAX)} position={position} size={size} {...faces}
                 pending={picked} onPending={setPicked} onBlip={blip} onChoose={(slot) => press(slot, false, true)} />
             )}
-            <div className={`isl-open${around ? ` is-around at-${position}` : ''}`} style={{ blockSize: size.h - 1 }}>
+            <div className={`isl-open${around ? ` is-around at-${position}` : ''}`} style={{ blockSize: contentHeight(drawn.state, sizing) - 1 }}>
               {!asking && (
                 <Header island={island} pinned={view.pinned} waiting={Boolean(request)}
                   narrow={around}
@@ -710,14 +743,15 @@ export default function Island() {
                 <Drop drop={drop} targets={dropTargets(slots)} slot={focused} {...faces} onAsk={askAbout}
                   onEmail={CAN_MAIL ? writeMail : null} />
               ) : shownPage === 'email' && mail ? (
-                <Email mail={mail} onMail={onMail} onSend={sendMail} onTyping={island.touch}
+                <Email mail={mail} onMail={onMail} onSend={sendMail} onTyping={island.touch} onKeyboard={takeKeyboard}
                   onCancel={() => {
                     setMail(null)
-                    setPage('overview')
+                    setPage('drop')
                   }} />
               ) : shownPage === 'new' && chats.connected ? (
                 <NewChat api={feed.current?.api()} sessions={chats.sessions} draft={draft} onDraft={onDraft}
-                  onStarted={started} onMenu={setMenu} onDialog={holdOpen} onTyping={island.touch} />
+                  onSettle={onSettle} onStarted={started} onMenu={setMenu} onDialog={holdOpen} onKeyboard={takeKeyboard}
+                  onTyping={island.touch} />
               ) : shownPage === 'quick' ? (
                 <QuickSettings autoFoldSeconds={prefs.autoFoldSeconds} connected={chats.connected}
                   readCloud={readCloud} onAutoFold={saveAutoFold} onOpenSettings={openSettings} />

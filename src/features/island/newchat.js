@@ -1,6 +1,8 @@
 // Starting a chat from the island: the new-chat defaults, then the words. Pure
 // but for the daemon calls it is handed.
 
+import { outgoing } from '../../composer-attachments.js'
+import { t } from '../../i18n/index.js'
 import { resolvePermissionWord } from '../../permission-modes.js'
 
 async function choices(api, harness, row, defaults) {
@@ -26,6 +28,18 @@ export async function startChat(api, { harness, workspace, text, attachments = [
     throw error
   }
   return id
+}
+
+/**
+ * The words and the dropped file as the first message, or why it cannot be sent
+ * yet. A question about a file never goes without it. `problem` is why the file
+ * could not be read, when it could not.
+ */
+export function firstMessage(text, file, items, { problem = null, images = true, app } = {}) {
+  if (!file) return { text, attachments: [] }
+  if (!items.length) return { error: problem ?? t('The file is still being read. Try again in a moment.') }
+  const made = outgoing(text, items, { images, app })
+  return made.error ? { error: made.error } : { text: made.text, attachments: made.attachments }
 }
 
 /** Enter or Start: no words, nothing; no folder, the picker first. */

@@ -4,6 +4,8 @@ import { t } from '../../i18n/index.js'
 
 export const LEAVE_MS = 800
 export const NOTE_MS = 2400
+/** How long the shell has to say what was dropped. */
+export const ANSWER_MS = 4000
 /** Taking the file, before the bar starts. */
 export const TAKE_MS = 1300
 export const FILL_MS = 2400

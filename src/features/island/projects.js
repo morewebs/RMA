@@ -22,3 +22,6 @@ export function recentProjects({ last = null, sessions = [], recents = [], proje
 }
 
 export const projectName = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
+
+/** A folder menu's rows. `veiled` and the path's own line are what Privacy mode blurs. */
+export const folderItems = (folders) => folders.map((path) => ({ id: path, name: projectName(path), veiled: true, path }))

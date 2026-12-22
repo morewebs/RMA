@@ -35,6 +35,15 @@ export function targetSize(state, { wake = false, foldedWidth = FOLDED.w, view, 
   return view === 'request' && picker ? { w: OPEN.w, h: 200 } : OPEN
 }
 
+/**
+ * How tall the card inside is. A bottom corner grows upward, so there a menu's
+ * room is added above the card and nothing on it moves.
+ */
+export function contentHeight(state, flags) {
+  const held = flags?.menu && isCorner(flags.position) && flags.position.startsWith('bottom')
+  return targetSize(state, held ? { ...flags, menu: false } : flags).h
+}
+
 export function shapeRect(state, flags) {
   const { w, h } = targetSize(state, flags)
   // In a corner the shape holds on to the panel's own corner.

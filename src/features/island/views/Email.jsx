@@ -3,13 +3,14 @@
 import { Check } from '@phosphor-icons/react'
 import { t } from '../../../i18n/index.js'
 
-export default function Email({ mail, onMail, onSend, onCancel, onTyping }) {
+export default function Email({ mail, onMail, onSend, onCancel, onKeyboard, onTyping }) {
   if (mail.done) {
     return <div className="isl-empty" role="status"><span><Check aria-hidden="true" /> {t('Handed to your mail app.')}</span></div>
   }
   const field = (name) => ({
     value: mail[name],
     'aria-label': { to: t('To'), subject: t('Subject'), body: t('Message') }[name],
+    onPointerDown: (event) => onKeyboard(event.currentTarget),
     onChange: (event) => {
       onMail({ [name]: event.target.value })
       onTyping()
@@ -17,6 +18,11 @@ export default function Email({ mail, onMail, onSend, onCancel, onTyping }) {
   })
   return (
     <form className="isl-mail" onSubmit={(event) => {
+      event.preventDefault()
+      onSend()
+    }} onKeyDown={(event) => {
+      // In the message, Enter is a new line.
+      if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return
       event.preventDefault()
       onSend()
     }}>

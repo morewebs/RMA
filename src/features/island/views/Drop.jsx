@@ -70,11 +70,14 @@ function Choose({ file, onAsk, onEmail, onCancel }) {
 }
 
 export default function Drop({ drop, targets, slot, prefs, bots, onAsk, onEmail }) {
+  const zone = <Zone targets={targets} over={drop.over} prefs={prefs} bots={bots} onPick={drop.pick} />
+  // A drag over the island has the zone, whatever else was up.
+  if (drop.dragging) return zone
   if (drop.note) return <div className="isl-empty"><p className="isl-error" role="alert">{drop.note}</p></div>
   if (drop.file?.phase === 'taking') return <Taking file={drop.file} slot={slot} prefs={prefs} bots={bots} />
   if (drop.file) {
     return <Choose file={drop.file} onAsk={() => onAsk(drop.file)} onEmail={onEmail && (() => onEmail(drop.file))}
       onCancel={drop.cancel} />
   }
-  return <Zone targets={targets} over={drop.over} prefs={prefs} bots={bots} onPick={drop.pick} />
+  return zone
 }
