@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# One-time Google Cloud setup for .github/workflows/play.yml: a service account
+# that only this repository's `google-play` environment can act as, with no key
+# file anywhere. Run it where gcloud is signed in (Google Cloud Shell works):
+#
+#   bash play-setup.sh <google-cloud-project-id>
+#
+# Safe to run again. It prints what to put in GitHub and Play Console.
+set -euo pipefail
+
+project="${1:?usage: play-setup.sh <google-cloud-project-id>}"
+repo="morewebs/RMA"
+account="play-publisher"
+pool="github"
+provider="rma"
+email="$account@$project.iam.gserviceaccount.com"
+
+gcloud services enable --project "$project" \
+  androidpublisher.googleapis.com iamcredentials.googleapis.com sts.googleapis.com iam.googleapis.com
+
+gcloud iam service-accounts describe "$email" --project "$project" >/dev/null 2>&1 ||
+  gcloud iam service-accounts create "$account" --project "$project" --display-name "Google Play publisher"
+
+gcloud iam workload-identity-pools describe "$pool" --project "$project" --location global >/dev/null 2>&1 ||
+  gcloud iam workload-identity-pools create "$pool" --project "$project" --location global
+
+gcloud iam workload-identity-pools providers describe "$provider" \
+  --project "$project" --location global --workload-identity-pool "$pool" >/dev/null 2>&1 ||
+  gcloud iam workload-identity-pools providers create-oidc "$provider" \
+    --project "$project" --location global --workload-identity-pool "$pool" \
+    --issuer-uri "https://token.actions.githubusercontent.com" \
+    --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository" \
+    --attribute-condition "assertion.repository == '$repo' && assertion.environment == 'google-play'"
+
+pool_name="$(gcloud iam workload-identity-pools describe "$pool" --project "$project" --location global --format 'value(name)')"
+
+gcloud iam service-accounts add-iam-policy-binding "$email" --project "$project" \
+  --role roles/iam.workloadIdentityUser \
+  --member "principalSet://iam.googleapis.com/$pool_name/attribute.repository/$repo" >/dev/null
+
+cat <<EOF
+
+Done. Two things left.
+
+1. Play Console > Users and permissions > Invite new users
+   Email: $email
+   App permissions (RMA only): "Release apps to testing tracks" and
+   "Release to production, exclude devices, and use Play App Signing"
+
+2. In GitHub:
+   gh variable set GCP_SERVICE_ACCOUNT --env google-play -R $repo --body "$email"
+   gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER --env google-play -R $repo --body "$pool_name/providers/$provider"
+EOF

@@ -1,0 +1,249 @@
+name: Google Play
+
+# Keeps Google Play in step with GitHub. Each run asks what Play is missing and
+# publishes only that, so a run that had to wait is made up by a later one:
+#
+#   production        the newest stable release (a v* tag), once no release
+#                     is in review. A review is never cancelled.
+#   internal testing  the newest nightly's commit, built as the stable package
+#                     with the Play upload key.
+#
+# docs/play-publishing.md has the rules and the one-time setup.
+
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+    branches: [main, 'v*']
+  # Google sends nothing when a review ends, so ask.
+  schedule:
+    - cron: '23 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      build_only:
+        description: Build and verify both bundles, publish nothing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Two runs editing the Play listing at once discard each other's edit.
+concurrency:
+  group: google-play
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
+    runs-on: ubuntu-latest
+    environment: google-play
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    outputs:
+      targets: ${{ steps.plan.outputs.targets || steps.candidates.outputs.targets }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the bundles to build, without asking Play
+        id: candidates
+        if: inputs.build_only
+        run: node scripts/play-publish.mjs candidates
+      - name: is Google Play set up?
+        if: ${{ !inputs.build_only }}
+        id: setup
+        env:
+          PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+        run: |
+          if [ -n "$PROVIDER" ] && [ -n "$ACCOUNT" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Google Play publishing is not set up yet: see docs/play-publishing.md"
+          fi
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        if: steps.setup.outputs.ready == 'true'
+        id: auth
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+      - name: what does Play need?
+        if: steps.setup.outputs.ready == 'true'
+        id: plan
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: node scripts/play-publish.mjs plan
+      # One issue and one failed run per rejected version, not one every run.
+      - name: report a rejection
+        if: steps.plan.outputs.rejected != ''
+        env:
+          VERSION: ${{ steps.plan.outputs.rejected }}
+        run: |
+          set -euo pipefail
+          title="Google Play rejected $VERSION"
+          seen="$(gh issue list --state all --search "in:title \"$title\"" --json title --jq '.[].title')"
+          if grep -Fxq "$title" <<< "$seen"; then
+            echo "::warning::$title (already reported)"
+            exit 0
+          fi
+          gh issue create --title "$title" --body "Google Play did not approve $VERSION. The reason is in Play Console under Publishing overview and in the email to the account owner. It will not be submitted again; the next stable release will be. If Play Console asks you to send changes for review by hand, do that first."
+          echo "::error::$title"
+          exit 1
+
+  build:
+    name: build ${{ matrix.track }} ${{ matrix.versionName }}
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.targets != '' && needs.plan.outputs.targets != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.targets) }}
+    runs-on: ubuntu-latest
+    environment: google-play
+    env:
+      # Play delivers updates itself, so this frontend has no sideload updater.
+      VITE_ANDROID_DISTRIBUTION: play
+      VERSION: ${{ matrix.versionName }}
+      VERSION_CODE: ${{ matrix.versionCode }}
+      # The certificate Play Console has for uploads.
+      UPLOAD_CERT_SHA256: 448530b8faf7f79f0d8ec41216fd5f6853600cee42021b45cbb0b401166ac374
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            src-tauri/gen/android/**/*.gradle*
+            src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          shared-key: android-play
+      - name: point the build at the SDK and its NDK
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          set -o pipefail
+          "$SDKMANAGER" --install "platforms;android-37.0"
+          NDK="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -n 1)"
+          test -n "$NDK"
+          echo "NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "sdk.dir=$ANDROID_HOME" > src-tauri/gen/android/local.properties
+      - run: npm ci
+      # tauri's config lists the sidecar; on Android the daemon is a library.
+      - name: placeholder sidecar
+        run: |
+          set -euo pipefail
+          triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
+          mkdir -p src-tauri/binaries
+          touch "src-tauri/binaries/openremote-daemon-$triple"
+      - name: build and verify the Play bundle
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          KEYSTORE_ALIAS: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_ALIAS }}
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?missing Play upload keystore}" "${KEYSTORE_PASSWORD:?missing Play upload password}" "${KEYSTORE_ALIAS:?missing Play upload alias}"
+          umask 077
+          trap 'rm -f src-tauri/gen/android/play-keystore.properties src-tauri/gen/android/app/openremote-play-upload.keystore.p12' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > src-tauri/gen/android/app/openremote-play-upload.keystore.p12
+          printf 'storeFile=openremote-play-upload.keystore.p12\npassword=%s\nkeyAlias=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_ALIAS" > src-tauri/gen/android/play-keystore.properties
+          config="$RUNNER_TEMP/play.conf.json"
+          node -p 'JSON.stringify({ version: process.env.VERSION, bundle: { android: { versionCode: Number(process.env.VERSION_CODE) } } })' > "$config"
+          npx tauri android build --aab --config "$config"
+          mapfile -t bundles < <(find src-tauri/gen/android/app/build/outputs/bundle -type f -path '*/*[Rr]elease/*.aab')
+          if [[ "${#bundles[@]}" -ne 1 ]]; then
+            echo "::error::expected exactly one release AAB, found ${#bundles[@]}"
+            exit 1
+          fi
+          bundle="${bundles[0]}"
+          # jarsigner can exit zero for an unsigned archive; check its result.
+          verification="$(jarsigner -verify "$bundle")"
+          grep -Fxq 'jar verified.' <<< "$verification"
+          certificate="$(keytool -printcert -jarfile "$bundle")"
+          sha256="$(awk '/SHA256:/{gsub(/:/,"",$2); print tolower($2); exit}' <<< "$certificate")"
+          if [[ "$sha256" != "$UPLOAD_CERT_SHA256" ]]; then
+            echo "::error::the bundle is signed by $sha256, not the Play upload key"
+            exit 1
+          fi
+          abis="$(unzip -Z1 "$bundle" | sed -n 's|^base/lib/\([^/]*\)/.*\.so$|\1|p' | sort -u)"
+          expected="$(printf '%s\n' arm64-v8a armeabi-v7a x86 x86_64 | sort)"
+          if [[ "$abis" != "$expected" ]]; then
+            echo "::error::Play bundle contains unexpected native architectures: $abis"
+            exit 1
+          fi
+          cp "$bundle" OpenRemote-play.aab
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: play-${{ matrix.track }}
+          path: OpenRemote-play.aab
+          retention-days: 7
+          if-no-files-found: error
+
+  # Apart from the build, so that nothing npm installs sees the Play token.
+  publish:
+    name: publish ${{ matrix.track }} ${{ matrix.versionName }}
+    needs: [plan, build]
+    if: ${{ !cancelled() && !inputs.build_only && needs.plan.outputs.targets != '' && needs.plan.outputs.targets != '[]' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.targets) }}
+    runs-on: ubuntu-latest
+    environment: google-play
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: fetch the bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRACK: ${{ matrix.track }}
+        run: gh run download "$GITHUB_RUN_ID" -n "play-$TRACK" -D bundle
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        id: auth
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+      - name: publish to Google Play
+        env:
+          PLAY_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          TARGET: ${{ toJSON(matrix) }}
+        run: node scripts/play-publish.mjs publish bundle/OpenRemote-play.aab
