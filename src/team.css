@@ -204,7 +204,7 @@
 
 .cv-team-error {
   margin: 6px 6px 0;
-  color: #f87171;
+  color: var(--red);
   font-size: 12.5px;
 }
 
@@ -230,7 +230,7 @@
    reach it), under the row's name, in a fold that eases open. */
 .cv-team-note {
   margin: 0 6px 4px 37px;
-  color: #f87171;
+  color: var(--red);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
@@ -266,7 +266,7 @@
 
 .cv-team-btn--danger {
   border-color: color-mix(in srgb, #f87171 45%, var(--line));
-  color: #f87171;
+  color: var(--red);
 }
 
 .cv-team-btn--danger:hover {

@@ -194,8 +194,8 @@
 }
 .wst-button:hover:not(:disabled) { background: var(--surface-selected); color: var(--text-1); }
 .wst-button:disabled { opacity: .55; cursor: default; }
-.wst-button.wst-primary { background: var(--accent); border-color: transparent; color: #161f2a; }
-.wst-button.wst-primary:hover:not(:disabled) { background: var(--text-accent); color: #161f2a; }
+.wst-button.wst-primary { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+.wst-button.wst-primary:hover:not(:disabled) { background: var(--text-accent); color: var(--on-accent); }
 .wst-button.wst-danger, .wst-button.wst-danger-text { color: var(--red); }
 .wst-button.wst-danger { border-color: color-mix(in srgb, var(--red) 35%, transparent); }
 .wst-button:is(.wst-danger, .wst-danger-text):hover:not(:disabled) { color: var(--red); }

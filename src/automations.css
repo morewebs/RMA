@@ -5,7 +5,7 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable both-edges;
-  color-scheme: dark;
+  color-scheme: inherit;
   container: automations / inline-size;
 }
 
@@ -1027,7 +1027,7 @@
   width: auto;
   max-width: 100%;
   min-height: 34px;
-  color-scheme: dark;
+  color-scheme: inherit;
 }
 
 .af-loading {

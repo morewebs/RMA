@@ -12,7 +12,7 @@
   scrollbar-gutter: stable both-edges;
   background: var(--bg-app);
   color: var(--fg, var(--text-1));
-  color-scheme: dark;
+  color-scheme: inherit;
 }
 
 .bs-page {

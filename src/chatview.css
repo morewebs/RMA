@@ -39,7 +39,7 @@
 
 .cv-scroll::-webkit-scrollbar-thumb {
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgb(var(--ink-rgb) / 8%);
 }
 
 .cv-thread {
@@ -433,7 +433,7 @@
 
 .cv-agent s {
   color: var(--text-3);
-  text-decoration-color: rgba(255, 255, 255, 0.35);
+  text-decoration-color: rgb(var(--ink-rgb) / 35%);
 }
 
 /* ── math: KaTeX's own output, in the room's colors ── */
@@ -465,7 +465,7 @@
 }
 
 .cv-agent .md-math-block:hover::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgb(var(--ink-rgb) / 8%);
 }
 
 .cv-agent .katex {
@@ -485,7 +485,7 @@
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: rgba(0, 0, 0, 0.28);
+  background: var(--surface-inset);
 }
 
 .cv-agent .md-pre code {
@@ -765,7 +765,7 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: rgba(0, 0, 0, 0.28);
+  background: var(--surface-inset);
 }
 
 .cv-io-row {
@@ -914,7 +914,7 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: rgba(0, 0, 0, 0.28);
+  background: var(--surface-inset);
 }
 
 .cv-cmd-text {
@@ -980,14 +980,14 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
 }
 
 .cv-tool-actions button.primary {
-  background: var(--cv-attention);
-  color: #1f170d;
+  background: var(--attention-button);
+  color: var(--on-attention-button);
   font-weight: 600;
 }
 
 .cv-tool-actions button:disabled { opacity: 0.55; cursor: default; }
 .cv-tool-actions button:not(:disabled):hover { background: var(--bg-active); }
-.cv-tool-actions button.primary:not(:disabled):hover { background: #efc594; }
+.cv-tool-actions button.primary:not(:disabled):hover { background: var(--attention-button-hover); }
 
 .cv-tool-actions button > svg { flex: none; color: var(--text-2); }
 .is-mobile .cv-tool-actions button { min-height: 44px; }
@@ -1063,7 +1063,7 @@ html[data-reduce-motion] .cv-caret {
 
 
 .cv-error-line {
-  color: #f87171;
+  color: var(--red);
   font-size: 12.5px;
   margin: 8px 2px 0;
 }
@@ -1127,7 +1127,7 @@ html[data-reduce-motion] .cv-caret {
 }
 
 .cv-queue-row:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: rgb(var(--ink-rgb) / 4%);
 }
 
 .cv-queue-text {
@@ -1157,7 +1157,7 @@ html[data-reduce-motion] .cv-caret {
 }
 
 .cv-queue-icon:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgb(var(--ink-rgb) / 6%);
   color: var(--text-1);
 }
 
@@ -1168,9 +1168,9 @@ html[data-reduce-motion] .cv-caret {
   gap: 6px;
   height: 30px;
   padding: 0 12px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgb(var(--ink-rgb) / 14%);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgb(var(--ink-rgb) / 6%);
   color: var(--text-1);
   font: inherit;
   font-size: 12.5px;
@@ -1179,8 +1179,8 @@ html[data-reduce-motion] .cv-caret {
 }
 
 .cv-queue-steer:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.1);
+  border-color: rgb(var(--ink-rgb) / 22%);
+  background: rgb(var(--ink-rgb) / 10%);
 }
 
 .cv-queue-steer:disabled {
@@ -1263,13 +1263,13 @@ html[data-reduce-motion] .cv-dev-chip {
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: rgba(0, 0, 0, 0.28);
+  background: var(--surface-inset);
   cursor: default;
   transition: border-color 0.12s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .ci-thumb:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.14);
+  border-color: rgb(var(--ink-rgb) / 14%);
 }
 
 .ci-thumb img {
@@ -1663,7 +1663,7 @@ html[data-reduce-motion] .cv-user-action {
 .cv-step-line:disabled { cursor: default; }
 .cv-step-line:not(:disabled):hover,
 .cv-step-line:focus-visible,
-.cv-step-line[aria-expanded="true"] { color: var(--text-1); background: rgba(255, 255, 255, 0.025); }
+.cv-step-line[aria-expanded="true"] { color: var(--text-1); background: rgb(var(--ink-rgb) / 2.5%); }
 .cv-step-line svg { flex: none; color: var(--text-3); }
 
 .cv-step-words { min-width: 0; overflow-wrap: anywhere; }
@@ -1685,7 +1685,7 @@ html[data-reduce-motion] .cv-user-action {
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: rgba(0, 0, 0, 0.2);
+  background: var(--surface-well);
   color: var(--text-1);
   font-family: var(--font-mono);
   font-size: 12.5px;

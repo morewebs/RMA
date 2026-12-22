@@ -5,7 +5,7 @@
 // selected machine. QR-paired guest sessions stay scoped to guest-safe controls.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, X } from '@phosphor-icons/react'
+import { Archive, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowSquareOut, Copy, Desktop, Terminal, X } from '@phosphor-icons/react'
 import ComponentBoundary from '../ComponentBoundary.jsx'
 import Sidebar from '../Sidebar.jsx'
 import NewChat from '../NewChat.jsx'
@@ -33,6 +33,7 @@ import CommandPalette from '../CommandPalette.jsx'
 import ShortcutSheet from '../ShortcutSheet.jsx'
 import ChangesModal, { openChanges } from '../ChangesModal.jsx'
 import RaceModal from '../RaceModal.jsx'
+import AddMachineModal from '../AddMachineModal.jsx'
 import SaveLayoutModal from '../SaveLayoutModal.jsx'
 import RestoreLayoutConfirm from '../RestoreLayoutConfirm.jsx'
 import { restoreConfirm } from '../layouts.js'
@@ -122,6 +123,33 @@ const WEB_POPUPS = new Set(['settings', 'metrics', ...FEATURES.popupIds.filter((
 const SPLIT_KEY = 'openremote-web-split-layout'
 
 const isChatView = (v) => Boolean(v) && !STATIC.has(v) && !isPluginView(v)
+
+function FirstMachine({ onSetupLinux }) {
+  return (
+    <div className="rma-workspace-state rma-first-machine">
+      <h2>Connect your first machine</h2>
+      <p>RMA needs a computer to run your coding Apps. This browser is where you start chats and follow their progress.</p>
+      <ul className="rma-machine-paths">
+        <li>
+          <Desktop size={22} aria-hidden="true" />
+          <div>
+            <h3>Use this or another computer</h3>
+            <p>Install RMA, sign in with this moreweb account, then choose <strong>Machines → Start hosting</strong>.</p>
+            <a href="https://rma.sh/#download" target="_blank" rel="noreferrer">Download RMA <ArrowSquareOut size={15} aria-hidden="true" /></a>
+          </div>
+        </li>
+        <li>
+          <Terminal size={22} aria-hidden="true" />
+          <div>
+            <h3>Use a Linux server</h3>
+            <p>Get a one-time command to link an always-on computer or VPS to this account.</p>
+            <button type="button" aria-haspopup="dialog" onClick={onSetupLinux}>Get Linux setup command</button>
+          </div>
+        </li>
+      </ul>
+    </div>
+  )
+}
 
 function loadWebLayout(singlePane, storageKey) {
   if (singlePane) return newLayout()
@@ -285,6 +313,7 @@ function Shell({
   const [settingsTarget, setSettingsTarget] = useState(null)
   const [sheet, setSheet] = useState(false)
   const [racing, setRacing] = useState(false)
+  const [addingLinuxMachine, setAddingLinuxMachine] = useState(false)
   const [savingLayout, setSavingLayout] = useState(false)
   const [pendingRestore, setPendingRestore] = useState(null)
   const [renaming, setRenaming] = useState(null)
@@ -1111,11 +1140,7 @@ function Shell({
         )
       }
       if (!paired && devicesAnswered && !(devices ?? []).some((device) => device.kind === 'machine')) {
-        return <div className="rma-workspace-state">
-          <h2>Link your first device</h2>
-          <p>Add a computer running RMA to start and pick up chats here.</p>
-          <div><button type="button" onClick={() => showPopup('settings', { section: 'workspace-devices' })}>Add a device</button></div>
-        </div>
+        return <FirstMachine onSetupLinux={() => setAddingLinuxMachine(true)} />
       }
       return (
         <NewChat
@@ -1329,6 +1354,7 @@ function Shell({
               onStarted={startRace}
             />
           )}
+          {addingLinuxMachine && !paired && <AddMachineModal onClose={() => setAddingLinuxMachine(false)} />}
           {savingLayout && !singlePane && (
             <SaveLayoutModal
               layout={layout}

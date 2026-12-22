@@ -1,5 +1,6 @@
 /* Before React loads, the shell uses the same geometry and neutral surfaces
    as the workspace it becomes. Only the composer can accept input. */
+@import './palette.css';
 #ui-recovery:has(> .startup-workspace) {
   display: block;
 }
@@ -12,9 +13,9 @@
 .startup-workspace {
   --startup-canvas: var(--surface-canvas, #191919);
   --startup-rail: var(--surface-rail, #202020);
-  --startup-edge: var(--line, rgb(255 255 255 / 8%));
+  --startup-edge: var(--line, rgb(var(--ink-rgb) / 8%));
   --startup-quiet: var(--text-secondary, #c9c9c9);
-  --startup-fill: var(--surface-hover, rgb(255 255 255 / 8%));
+  --startup-fill: var(--surface-hover, rgb(var(--ink-rgb) / 8%));
   position: relative;
   flex: 1;
   min-width: 0;
@@ -117,7 +118,7 @@
   border-radius: var(--radius-panel, 12px);
   background: var(--surface-composer, #303030);
 }
-.startup-composer:focus-within { border-color: rgb(255 255 255 / 28%); }
+.startup-composer:focus-within { border-color: var(--focus-edge); }
 .startup-composer textarea {
   display: block;
   width: 100%;

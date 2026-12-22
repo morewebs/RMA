@@ -72,10 +72,9 @@ export function CodexMark() {
 }
 
 export function GrokMark() {
-  // xAI renders its mark black-on-light or white-on-dark (x.ai itself
-  // is dark with a white mark). White it is.
+  // xAI renders its mark black-on-light or white-on-dark.
   return (
-    <Mark viewBox="0 0 466.04 516.93" color="#FFFFFF" title="Grok Build">
+    <Mark viewBox="0 0 466.04 516.93" color="var(--mono-mark, #FFFFFF)" title="Grok Build">
       <g fill="var(--mark)">
         {XAI_POLYGONS.map((points) => (
           <polygon key={points} points={points} />
@@ -105,9 +104,9 @@ export function PiMark() {
 }
 
 export function OpencodeMark() {
-  // OpenCode's own mark is black; white is its dark-mode rendition.
+  // Use OpenCode's monochrome mark in both appearances.
   return (
-    <Mark viewBox="0 0 24 24" color="#FFFFFF" title="OpenCode">
+    <Mark viewBox="0 0 24 24" color="var(--mono-mark, #FFFFFF)" title="OpenCode">
       <path fill="var(--mark)" d={siOpencode.path} />
     </Mark>
   )

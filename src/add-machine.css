@@ -2,7 +2,7 @@
   width: 460px;
   padding: 22px;
   border-color: color-mix(in srgb, var(--accent) 22%, transparent);
-  background: #1e1c23;
+  background: var(--surface-rail);
 }
 
 .enroll-machine-head {
@@ -96,7 +96,7 @@
   border: 1px solid var(--line);
   border-inline-start: 2px solid var(--accent);
   border-radius: 8px;
-  background: #151418;
+  background: var(--surface-inset);
 }
 
 .enroll-machine-terminal-head {

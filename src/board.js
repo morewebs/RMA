@@ -8,6 +8,7 @@
 // every rule runs without a DOM.
 
 import { deviceName, sessionsForMode } from './cloud.js'
+import { attentionForSession } from './needs-you.js'
 import { harnessLabel } from './harness-names.js'
 import { projectIndex, projectName, projectWorkspace } from './projects.js'
 import { shownTitle } from './rename-chat.js'
@@ -182,10 +183,10 @@ export function saveBoardState(state, storage = defaultStorage()) {
  * - completed with unread activity -> `review`
  * - otherwise active unarchived chat -> `in_progress`
  */
-export function deriveChatStage(row, { archived = false, unread = false } = {}) {
+export function deriveChatStage(row, { archived = false, unread = false, waiting } = {}) {
   if (archived || row?.archived === true) return 'settled'
   const status = canonical(row?.liveStatus ?? row?.polledStatus ?? row?.status)
-  if (!row?.offline && (row?.pendingDecision === true || isWaiting(status))) return 'review'
+  if (!row?.offline && (waiting ?? (row?.pendingDecision === true || isWaiting(status)))) return 'review'
   if (isBusy(status)) return 'in_progress'
   if (status === 'failed') return 'review'
   if (unread) return 'review'
@@ -354,18 +355,18 @@ export function buildBoardCards({
     const status = liveStatus ?? (offline ? 'idle' : polledStatus ?? 'idle')
     const updatedAt = Math.max(session.updated_at ?? 0, record?.updatedAt ?? 0)
     const unread = !isArchived && isUnread(seen, { id: session.id, liveStatus, polledStatus, status, updatedAt })
-    const pendingDecision = Boolean(record?.pendingDecisionId)
+    const attention = !isArchived && !offline ? attentionForSession(session, record) : null
+    const waiting = Boolean(attention)
     const derivedStage = deriveChatStage(
-      { liveStatus, polledStatus, status, offline, pendingDecision },
-      { archived: isArchived, unread },
+      { liveStatus, polledStatus, status, offline },
+      { archived: isArchived, unread, waiting },
     )
     const override = isValidStage(overrides[session.id]) ? overrides[session.id] : null
     const stage = override ?? derivedStage
     const workspace = record?.workspace ?? session.workspace ?? null
     const project = workspace ? folders.get(projectWorkspace({ workspace })) ?? null : null
-    const waiting = !isArchived && !offline && (pendingDecision || isWaiting(liveStatus ?? polledStatus ?? status))
-    const failed = !isArchived && canonical(liveStatus ?? polledStatus ?? status) === 'failed'
-    const busy = !isArchived && isBusy(liveStatus ?? polledStatus ?? status)
+    const failed = !isArchived && !offline && canonical(liveStatus ?? polledStatus ?? status) === 'failed'
+    const busy = !isArchived && !offline && !waiting && isBusy(liveStatus ?? polledStatus ?? status)
 
     cards.push({
       kind: 'chat',
@@ -374,10 +375,11 @@ export function buildBoardCards({
       prompt: '',
       stage,
       derivedStage,
-      overridden: Boolean(override && override !== derivedStage),
+      overridden: Boolean(override),
       status,
       busy,
       waiting,
+      attention,
       failed,
       unread,
       archived: isArchived,
@@ -429,7 +431,7 @@ export function buildBoardCards({
 }
 
 /** Filter board cards by registered project id (or NO_PROJECT_FILTER) and free-text query. */
-export function filterBoardCards(cards, { projectId = null, query = '' } = {}) {
+export function filterBoardCards(cards, { projectId = null, query = '', activity = null } = {}) {
   const needle = typeof query === 'string' ? query.trim().toLowerCase() : ''
   return (Array.isArray(cards) ? cards : []).filter((card) => {
     if (projectId === NO_PROJECT_FILTER) {
@@ -437,41 +439,68 @@ export function filterBoardCards(cards, { projectId = null, query = '' } = {}) {
     } else if (projectId) {
       if (card.projectId !== projectId) return false
     }
+    if (activity != null && boardActivity(card) !== activity) return false
     if (!needle) return true
     const fields = [card.title, card.prompt, card.projectLabel, card.workspace, card.appLabel, card.harness, card.device]
     return fields.some((value) => typeof value === 'string' && value.toLowerCase().includes(needle))
   })
 }
 
+// Stage is where the person organized the card. Activity is what its chat
+// is doing now. A stage override must never hide a request in this filter.
+export function boardActivity(card) {
+  if (card?.kind !== 'chat' || card.archived || card.offline) return null
+  if (card.waiting || card.failed) return 'attention'
+  if (card.busy) return 'running'
+  if (card.unread) return 'unread'
+  return null
+}
+
+export function countBoardActivity(cards) {
+  const counts = { attention: 0, running: 0, unread: 0 }
+  for (const card of cards) {
+    const activity = boardActivity(card)
+    if (activity) counts[activity] += 1
+  }
+  return counts
+}
+
+const byRecency = (a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || String(a.id).localeCompare(String(b.id))
+
 function compareReview(a, b) {
-  const rank = (card) => (card.waiting ? 0 : card.failed ? 1 : card.unread ? 2 : card.kind === 'chat' ? 3 : 4)
+  const rank = (card) => card.unread ? 0 : card.kind === 'chat' ? 1 : 2
+  return rank(a) - rank(b) || byRecency(a, b)
+}
+
+function compareAttention(a, b) {
+  const rank = (card) => card.waiting ? 0 : card.failed ? 1 : 2
   const diff = rank(a) - rank(b)
-  if (diff !== 0) return diff
-  // Waiting chats sort oldest-wait-first, matching the sidebar's Needs you list.
-  if (a.waiting && b.waiting) return (a.updatedAt ?? 0) - (b.updatedAt ?? 0) || String(a.id).localeCompare(String(b.id))
-  return (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || String(a.id).localeCompare(String(b.id))
+  if (diff) return diff
+  // Follow the sidebar: unrelated activity such as a rename must not
+  // move a blocker below requests that arrived later.
+  if (a.waiting && b.waiting) {
+    return (a.attention?.since ?? a.updatedAt ?? 0) - (b.attention?.since ?? b.updatedAt ?? 0)
+      || String(a.id).localeCompare(String(b.id))
+  }
+  return a.failed && b.failed ? byRecency(a, b) : 0
 }
 
 function compareInProgress(a, b) {
   if (a.busy !== b.busy) return a.busy ? -1 : 1
   if (a.kind !== b.kind) return a.kind === 'chat' ? -1 : 1
-  return (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || String(a.id).localeCompare(String(b.id))
+  return byRecency(a, b)
 }
 
 function comparePending(a, b) {
   if (a.kind !== b.kind) return a.kind === 'backlog' ? -1 : 1
-  return (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || String(a.id).localeCompare(String(b.id))
-}
-
-function compareSettled(a, b) {
-  return (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || String(a.id).localeCompare(String(b.id))
+  return byRecency(a, b)
 }
 
 const COMPARATORS = {
   pending: comparePending,
   in_progress: compareInProgress,
   review: compareReview,
-  settled: compareSettled,
+  settled: byRecency,
 }
 
 /** Group board cards into the four ordered column lists. */
@@ -481,7 +510,7 @@ export function groupCardsByStage(cards) {
     if (isValidStage(card?.stage)) columns[card.stage].push(card)
   }
   for (const id of STAGE_IDS) {
-    columns[id].sort(COMPARATORS[id])
+    columns[id].sort((a, b) => compareAttention(a, b) || COMPARATORS[id](a, b))
   }
   return columns
 }

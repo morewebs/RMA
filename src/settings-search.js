@@ -79,6 +79,7 @@ const ROWS = [
   row('new-tasks-model', 'new-tasks', 'Model', 'Which model answers in the chat.', ['default', 'catalog']),
   row('new-tasks-effort', 'new-tasks', 'Effort', 'How much reasoning the model does before answering.', ['reasoning', 'tier', 'thinking', 'depth']),
   row('new-tasks-permission', 'new-tasks', 'Permission', 'When the app must ask before taking an action.', ['approval', 'ask', 'mode']),
+  row('appearance-theme', 'appearance', 'Color theme', 'Use light, dark or the device appearance.', ['system', 'light mode', 'dark mode', 'color scheme']),
   row('appearance-density', 'appearance', 'Compact density', 'Pulls the rows and gutters in.', ['spacing', 'layout', 'comfortable']),
   row('appearance-motion', 'appearance', 'Reduce motion', 'Turns off decorative motion and picker transitions.', ['animation', 'accessibility', 'transition']),
   row('appearance-privacy', 'appearance', 'Privacy mode', 'Blurs titles, paths, and the transcript for recordings.', ['blur', 'recording', 'stream', 'hide', 'screen']),

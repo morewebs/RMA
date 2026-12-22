@@ -17,7 +17,7 @@ import './base.css'
 import './privacy.css'
 import WebLoadingScreen from './web/WebLoadingScreen.jsx'
 import { resolveWebBootState, SLOW_BOOT_MS } from './web/boot-state.js'
-import { restoreBootPrefs } from './settings.js'
+import { restoreBootPrefs, watchAppearance } from './settings.js'
 import { openLinksOutside } from './platform.js'
 import { loadPeer, browserDeviceName } from './web/peer.js'
 import { cloudTarget, PRODUCTION } from './web/cloud.js'
@@ -37,6 +37,7 @@ import { afterBackLayers } from './use-back.js'
 // Before first paint: the persisted reduce-motion, density and privacy mode,
 // so the page never flashes animated, mis-spaced or readable.
 restoreBootPrefs(document, window.location)
+watchAppearance(document)
 openLinksOutside(document)
 function WebRoot({ embeddedAccount, dashboard }) {
   const [route, setRoute] = useState(() => {

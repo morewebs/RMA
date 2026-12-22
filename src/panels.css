@@ -19,11 +19,11 @@
 
 .panel::-webkit-scrollbar-thumb {
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgb(var(--ink-rgb) / 8%);
 }
 
 .panel::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgb(var(--ink-rgb) / 14%);
 }
 
 .pn-list {
@@ -42,7 +42,7 @@
   padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.03);
+  background: rgb(var(--ink-rgb) / 3%);
 }
 
 .pn-row--stack {
@@ -307,7 +307,7 @@
 
 .pn-search input:focus {
   outline: none;
-  border-color: rgba(255, 255, 255, 0.2);
+  border-color: rgb(var(--ink-rgb) / 20%);
 }
 
 @media (max-width: 639px) {
@@ -394,11 +394,11 @@
 .dv-host textarea:focus,
 .dv-host input[type='time']:focus {
   outline: none;
-  border-color: rgba(255, 255, 255, 0.2);
+  border-color: rgb(var(--ink-rgb) / 20%);
 }
 
 .dv-host input[type='time'] {
-  color-scheme: dark;
+  color-scheme: inherit;
 }
 
 /* slice-3 additions */

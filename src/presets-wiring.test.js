@@ -85,7 +85,7 @@ test('a preset is a chip with an edge at rest, and the mark that says its harnes
   const wrap = css.slice(css.indexOf('.nc-preset-wrap {'), css.indexOf('.nc-preset {'))
   assert.match(wrap, /border: 1px solid var\(--line\)/)
   assert.match(wrap, /border-radius: 999px/)
-  assert.match(wrap, /background: rgba\(255, 255, 255, 0\.028\)/)
+  assert.match(wrap, /background: rgb\(var\(--ink-rgb\) \/ 2\.8%\)/)
   const chip = css.slice(css.indexOf('.nc-preset {'), css.indexOf('.nc-preset:hover'))
   assert.match(chip, /display: inline-flex/)
   assert.match(chip, /gap: 7px/)

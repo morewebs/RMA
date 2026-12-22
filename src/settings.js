@@ -23,6 +23,24 @@ const CHAT_SEEN_KEY = 'openremote-chat-seen'
 const OLD_REDUCE_KEY = 'openremote-reduce-motion'
 
 const DENSITIES = ['comfortable', 'compact']
+export const APPEARANCES = ['system', 'light', 'dark']
+const systemLight = '(prefers-color-scheme: light)'
+
+export function applyAppearance(doc, value, light = doc.defaultView?.matchMedia?.(systemLight).matches) {
+  const theme = value === 'light' || (value === 'system' && light) ? 'light' : 'dark'
+  if (doc.documentElement.getAttribute?.('data-theme') !== theme) {
+    doc.documentElement.setAttribute('data-theme', theme)
+  }
+  doc.querySelector?.('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#fbfcfe' : '#191919')
+}
+
+export function watchAppearance(doc) {
+  const media = doc.defaultView?.matchMedia?.(systemLight)
+  media?.addEventListener?.('change', (event) => applyAppearance(doc, loadPrefs().appearance, event.matches))
+  doc.defaultView?.addEventListener('storage', (event) => {
+    if (event.key === PREFS_KEY || event.key === null) applyAppearance(doc, loadPrefs().appearance)
+  })
+}
 
 export function loadPrefs() {
   let raw = {}
@@ -43,6 +61,7 @@ export function loadPrefs() {
   const reduce =
     typeof raw.reduce_motion === 'boolean' ? raw.reduce_motion : migrated
   return {
+    appearance: APPEARANCES.includes(raw.appearance) ? raw.appearance : 'dark',
     reduce_motion: reduce === true,
     density: DENSITIES.includes(raw.density) ? raw.density : 'comfortable',
     startup_view: raw.startup_view === 'last' ? 'last' : 'new',
@@ -112,6 +131,7 @@ export function applyPrivacyMode(doc, value) {
 // for loadViewState's known-set to fall back from - never a crash.
 export function restoreBootPrefs(doc, loc = window.location) {
   const prefs = loadPrefs()
+  applyAppearance(doc, prefs.appearance)
   applyReduceMotion(doc, prefs.reduce_motion)
   applyDensity(doc, prefs.density)
   applyPrivacyMode(doc, prefs.privacy_mode)

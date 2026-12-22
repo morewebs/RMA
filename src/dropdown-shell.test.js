@@ -8,9 +8,10 @@ import test from 'node:test'
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8')
 const base = read('./base.css')
+const palettes = read('./palette.css').split(':root[data-theme="light"]')
 
-function luminance(token) {
-  const hex = base.match(new RegExp(`--${token}: #([0-9a-f]{6});`, 'i'))?.[1]
+function luminance(token, palette) {
+  const hex = palette.match(new RegExp(`--${token}: #([0-9a-f]{6});`, 'i'))?.[1]
   assert.ok(hex, `${token} must be an opaque colour`)
   const [r, g, b] = hex.match(/../g)
     .map((pair) => Number.parseInt(pair, 16) / 255)
@@ -25,7 +26,7 @@ const block = (css, selector) => {
 }
 
 test('a menu is never darker than the composer it opens over', () => {
-  assert.ok(luminance('surface-menu') >= luminance('surface-composer'))
+  for (const palette of palettes) assert.ok(luminance('surface-menu', palette) >= luminance('surface-composer', palette))
 })
 
 test('the pickers, the / menu and the effort panel wear the one shell', () => {

@@ -38,7 +38,7 @@ function indexAtTheSiteRoot() {
 
       // Prime the entry and workspace together, but not optional document
       // workers. A startup document is never cached without its own bundle.
-      const files = new Set(['ui-recovery.css', 'app-icon.svg', 'manifest.webmanifest'])
+      const files = new Set(['appearance-boot.js', 'ui-recovery.css', 'app-icon.svg', 'manifest.webmanifest'])
       const visit = (chunk) => {
         if (chunk?.type !== 'chunk' || files.has(chunk.fileName)) return
         files.add(chunk.fileName)

@@ -165,5 +165,5 @@
 .manager-usage meter::-webkit-meter-bar { border: 0; background: transparent; }
 .manager-usage meter::-webkit-meter-optimum-value { background: currentColor; border-radius: 4px; }
 .manager-usage meter::-moz-meter-bar { background: currentColor; border-radius: 4px; }
-:is(.usage-trigger, .usage-list, .manager-usage) [data-tone="warning"] { color: #edb458; }
+:is(.usage-trigger, .usage-list, .manager-usage) [data-tone="warning"] { color: var(--attention); }
 :is(.usage-trigger, .usage-list, .manager-usage) [data-tone="critical"] { color: var(--red); }

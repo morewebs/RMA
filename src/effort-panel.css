@@ -8,7 +8,7 @@
 
 .effort-panel {
   /* 5.4:1 on --surface-menu, so the 16px level label reads at body contrast. */
-  --effort-blue: #7aaaff;
+  --effort-blue: var(--text-accent);
   position: fixed;
   z-index: 120;
   box-sizing: border-box;
@@ -152,7 +152,7 @@
 
 .effort-panel-track {
   inset-inline-end: 0;
-  background: rgb(255 255 255 / 11%);
+  background: rgb(var(--ink-rgb) / 11%);
 }
 
 .effort-panel-fill {
@@ -170,7 +170,7 @@
 .effort-panel-stop {
   inline-size: 4.5px;
   block-size: 4.5px;
-  background: rgb(255 255 255 / 30%);
+  background: rgb(var(--ink-rgb) / 30%);
 }
 
 .effort-panel-stop[data-passed] {

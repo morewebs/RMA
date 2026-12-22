@@ -13,7 +13,7 @@
 }
 
 :is(.nc-box, .cv-box):focus-within {
-  border-color: rgb(255 255 255 / 28%);
+  border-color: var(--focus-edge);
   box-shadow: 0 2px 5px rgb(0 0 0 / 16%), 0 6px 18px rgb(0 0 0 / 12%);
 }
 
@@ -75,9 +75,9 @@
   min-width: 0;
   height: 30px;
   padding: 0 10px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgb(var(--ink-rgb) / 10%);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgb(var(--ink-rgb) / 4%);
   color: var(--text-1);
   font-size: 12.5px;
 }
@@ -188,8 +188,8 @@ button.nc-meta:not(:disabled) {
    surface, so it borrows nobody's color. */
 .brand-mark-mono {
   border-radius: 33%;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgb(var(--ink-rgb) / 10%);
+  background: rgb(var(--ink-rgb) / 5%);
   color: var(--text-2);
   font-family: 'Geist Mono', monospace;
   font-weight: 500;
@@ -215,9 +215,9 @@ button.nc-meta:not(:disabled) {
   border-radius: 5px;
   background: linear-gradient(
     100deg,
-    rgba(255, 255, 255, 0.05) 40%,
-    rgba(255, 255, 255, 0.12) 50%,
-    rgba(255, 255, 255, 0.05) 60%
+    rgb(var(--ink-rgb) / 5%) 40%,
+    rgb(var(--ink-rgb) / 12%) 50%,
+    rgb(var(--ink-rgb) / 5%) 60%
   );
   background-size: 200% 100%;
   animation: nc-shimmer 2.4s ease-in-out infinite;
@@ -284,7 +284,7 @@ html[data-reduce-motion] .nc-skeleton {
 
 @media (hover: hover) and (pointer: fine) {
   .nc-send:not(:disabled):hover {
-    background: white;
+    background: var(--text-strong);
   }
 }
 
