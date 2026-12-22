@@ -71,3 +71,8 @@
 .focus-feedback .pn-btn {
   margin-block-start: var(--space-2);
 }
+
+/* Compact settings drop row padding; this row draws a border. */
+.settings--compact .stg-panel .pn-row.focus-card {
+  padding-inline: var(--space-3);
+}
