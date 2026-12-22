@@ -67,7 +67,7 @@ export default function AutomationStarter({ onClose, onDraft }) {
           <button type="button" className="am-starter-row am-starter-blank" onClick={() => onDraft({})} autoFocus>
             <Plus size={19} aria-hidden="true" />
             <span><strong>Start from scratch</strong><small>Set the trigger, project, and task yourself.</small></span>
-            <ArrowRight size={16} aria-hidden="true" />
+            <ArrowRight className="rtl-flip" size={16} aria-hidden="true" />
           </button>
 
           <section className="am-starter-section">
@@ -78,7 +78,7 @@ export default function AutomationStarter({ onClose, onDraft }) {
                 placeholder="Every day at 09:00, open a chat to summarize changes." />
               {(notice || bound) && <p className="am-starter-notice" role="status">{bound || notice}</p>}
               <button type="submit" className="am-button" disabled={!description.trim() || Boolean(bound)}>
-                Review draft <ArrowRight size={14} aria-hidden="true" />
+                Review draft <ArrowRight className="rtl-flip" size={14} aria-hidden="true" />
               </button>
             </form>
           </section>
@@ -89,7 +89,7 @@ export default function AutomationStarter({ onClose, onDraft }) {
               {PRESETS.map((preset) => (
                 <button key={preset.id} type="button" className="am-starter-row" onClick={() => onDraft(presetDraft(preset))}>
                   <span><strong>{preset.name}</strong><small>{preset.description}</small></span>
-                  <ArrowRight size={15} aria-hidden="true" />
+                  <ArrowRight className="rtl-flip" size={15} aria-hidden="true" />
                 </button>
               ))}
             </div>
@@ -103,7 +103,7 @@ export default function AutomationStarter({ onClose, onDraft }) {
                 {suggestions.map(({ key, workspace, preset, count }) => (
                   <button key={key} type="button" className="am-starter-row" onClick={() => onDraft({ ...presetDraft(preset), workspace })}>
                     <span><strong>{preset.name}</strong><small className="pv">{workspace} · {count} matching chat titles</small></span>
-                    <ArrowRight size={15} aria-hidden="true" />
+                    <ArrowRight className="rtl-flip" size={15} aria-hidden="true" />
                   </button>
                 ))}
               </div>

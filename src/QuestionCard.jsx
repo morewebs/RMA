@@ -13,7 +13,7 @@ function QuestionHistory({ item, model }) {
   return (
     <details className="cv-question-history">
       <summary>
-        <CaretRight size={13} aria-hidden="true" />
+        <CaretRight className="rtl-flip" size={13} aria-hidden="true" />
         <span className="cv-question-summary pv">{model.fields[0].text}</span>
         <span className="cv-question-result">{model.fields.length > 1 ? `${model.fields.length} questions · ` : ''}{label}</span>
         {preview && <span className="cv-question-preview pv">{preview}</span>}

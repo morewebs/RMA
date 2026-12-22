@@ -74,7 +74,7 @@
   color: var(--text-1);
   font: inherit;
   font-size: 14px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -138,7 +138,7 @@
 .bp-progress {
   position: absolute;
   bottom: -1px;
-  left: 0;
+  inset-inline-start: 0;
   height: 2px;
   background: var(--accent);
 }
@@ -149,7 +149,8 @@
   align-items: center;
   gap: 8px;
   min-height: 36px;
-  padding: 0 8px 0 16px;
+  padding-block: 0;
+  padding-inline: 16px 8px;
   border-top: 1px solid var(--line);
   color: var(--text-2);
   font-size: 12.5px;
@@ -205,7 +206,8 @@
 /* Find in page takes the bar's place, as in Chrome. */
 .bp-find-icon {
   flex: none;
-  margin: 0 6px 0 12px;
+  margin-block: 0;
+  margin-inline: 12px 6px;
   color: var(--text-3);
 }
 
@@ -226,7 +228,7 @@
   min-width: 34px;
   color: var(--text-3);
   font-size: 12.5px;
-  text-align: right;
+  text-align: end;
 }
 
 /* ---- the page area ---- */
@@ -308,7 +310,7 @@
   color: var(--text-3);
   font: inherit;
   font-size: 14px;
-  text-align: left;
+  text-align: start;
   cursor: text;
 }
 
@@ -520,7 +522,7 @@
 .bp-surface-title {
   flex: 1;
   min-width: 0;
-  padding-left: 8px;
+  padding-inline-start: 8px;
   overflow: hidden;
   font-size: 16px;
   font-weight: 600;
@@ -567,7 +569,8 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 6px 8px 16px;
+  padding-block: 8px;
+  padding-inline: 16px 6px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -577,12 +580,13 @@
   gap: 12px;
   width: 100%;
   min-height: 56px;
-  padding: 6px 10px 6px 16px;
+  padding-block: 6px;
+  padding-inline: 16px 10px;
   border: 0;
   background: none;
   color: var(--text-1);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: background-color 0.12s ease;
 }
@@ -611,7 +615,7 @@ button.bp-row:active {
   background: none;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -741,7 +745,8 @@ button.bp-row:active {
   align-items: center;
   gap: 6px;
   height: 34px;
-  padding: 0 4px 0 10px;
+  padding-block: 0;
+  padding-inline: 10px 4px;
 }
 
 .bp-card-icon {
@@ -772,7 +777,7 @@ button.bp-row:active {
   place-items: center;
   width: 36px;
   height: 36px;
-  margin-right: -4px;
+  margin-inline-end: -4px;
   border: 0;
   border-radius: 999px;
   background: none;
@@ -808,7 +813,7 @@ button.bp-row:active {
 .bp-card-agent {
   position: absolute;
   top: 8px;
-  right: 8px;
+  inset-inline-end: 8px;
   width: 8px;
   height: 8px;
   border-radius: 999px;
@@ -830,7 +835,7 @@ button.bp-row:active {
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
+  margin-inline-start: auto;
   padding: 6px 4px;
   border: 0;
   background: none;
@@ -852,7 +857,7 @@ button.bp-row:active {
 .bp-menu {
   position: absolute;
   top: 6px;
-  right: 6px;
+  inset-inline-end: 6px;
   width: min(284px, calc(100vw - 12px));
   max-height: calc(100% - 12px);
   overflow-y: auto;
@@ -889,7 +894,7 @@ button.bp-row:active {
   color: var(--text-1);
   font: inherit;
   font-size: 14px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: background-color 0.12s ease;
 }
@@ -1073,7 +1078,7 @@ html[data-reduce-motion] .bp-button.primary:active {
 .bp-read {
   position: absolute;
   bottom: -1px;
-  left: 0;
+  inset-inline-start: 0;
   height: 2px;
   background: var(--text-3);
   opacity: 0.55;
@@ -1105,7 +1110,7 @@ html[data-reduce-motion] .bp-button.primary:active {
 
 .bp-group-count {
   flex: none;
-  margin-right: 8px;
+  margin-inline-end: 8px;
   color: var(--text-3);
   font-size: 12px;
 }
@@ -1175,7 +1180,7 @@ html[data-reduce-motion] .bp-button.primary:active {
   background: none;
   color: var(--text-1);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -1211,7 +1216,7 @@ html[data-reduce-motion] .bp-button.primary:active {
   content: '';
   position: absolute;
   top: 2px;
-  left: 2px;
+  inset-inline-start: 2px;
   width: 16px;
   height: 16px;
   border-radius: 999px;
@@ -1225,7 +1230,7 @@ html[data-reduce-motion] .bp-button.primary:active {
 
 .bp-switch.on::after {
   background: var(--bg-app);
-  transform: translateX(16px);
+  transform: translateX(calc(16px * var(--dir-sign, 1)));
 }
 
 @media (prefers-reduced-motion: reduce) {

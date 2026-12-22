@@ -22,7 +22,8 @@
   align-items: flex-end;
   gap: 4px;
   min-width: 0;
-  padding: 6px 6px 0 8px;
+  padding-block: 6px 0;
+  padding-inline: 8px 6px;
 }
 
 .bw-tabs-scroll {
@@ -52,7 +53,8 @@
   align-items: center;
   gap: 8px;
   height: 34px;
-  padding: 0 6px 0 11px;
+  padding-block: 0;
+  padding-inline: 11px 6px;
   border-radius: 10px 10px 0 0;
   color: var(--text-2);
   font-size: 12.5px;
@@ -97,7 +99,7 @@
   height: 14px;
   border: 2px solid rgba(255, 255, 255, 0.12);
   border-top-color: var(--accent);
-  border-right-color: var(--accent);
+  border-inline-end-color: var(--accent);
   border-radius: 50%;
   animation: bw-breathe 1.2s ease-in-out infinite;
 }
@@ -146,7 +148,8 @@
   place-items: center;
   width: 28px;
   height: 28px;
-  margin: 0 0 3px 2px;
+  margin-block: 0 3px;
+  margin-inline: 2px 0;
   border: 0;
   border-radius: 8px;
   background: none;
@@ -215,7 +218,7 @@
 .bw-btn.busy::after {
   position: absolute;
   top: 6px;
-  right: 6px;
+  inset-inline-end: 6px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -231,7 +234,8 @@
   min-width: 0;
   height: 34px;
   margin: 0 6px;
-  padding: 0 6px 0 4px;
+  padding-block: 0;
+  padding-inline: 4px 6px;
   border: 1px solid transparent;
   border-radius: 999px;
   background: var(--bg-app);
@@ -378,7 +382,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-left: 6px;
+  margin-inline-start: 6px;
   color: var(--text-3);
 }
 
@@ -413,7 +417,7 @@
 .bw-picture {
   position: absolute;
   top: 0;
-  left: 0;
+  left: 0; /* physical: lines up with the native page view */
   z-index: 1;
   visibility: hidden;
   object-fit: cover;
@@ -463,7 +467,7 @@
   margin: 0 0 4px;
   font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: var(--tracking-wide);
   text-transform: uppercase;
   color: var(--text-3);
 }
@@ -538,7 +542,7 @@
 .bw-tile-more {
   position: absolute;
   top: 4px;
-  right: 4px;
+  inset-inline-end: 4px;
   display: grid;
   place-items: center;
   width: 24px;
@@ -572,7 +576,7 @@
 }
 
 .bw-ntp-label {
-  margin-right: 4px;
+  margin-inline-end: 4px;
   color: var(--text-3);
   font-size: 12px;
 }
@@ -588,7 +592,7 @@
 .bw-ntp-icon {
   position: absolute;
   top: 50%;
-  left: 18px;
+  inset-inline-start: 18px;
   color: var(--text-3);
   transform: translateY(-50%);
 }
@@ -596,7 +600,8 @@
 .bw-ntp-search input {
   width: 100%;
   height: 48px;
-  padding: 0 20px 0 48px;
+  padding-block: 0;
+  padding-inline: 48px 20px;
   border: 1px solid var(--line);
   border-radius: 999px;
   outline: 0;
@@ -627,7 +632,8 @@
 .bw-info {
   gap: 10px;
   min-height: 40px;
-  padding: 5px 10px 5px 14px;
+  padding-block: 5px;
+  padding-inline: 14px 10px;
   color: var(--text-2);
 }
 
@@ -680,7 +686,8 @@
   min-width: 0;
   max-width: 96px;
   height: 18px;
-  padding: 0 7px 0 6px;
+  padding-block: 0;
+  padding-inline: 6px 7px;
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--text-3);
@@ -810,7 +817,7 @@ html[data-reduce-motion] .bw-btn {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--line);
+  border-inline-start: 1px solid var(--line);
   background: var(--bg-app);
 }
 
@@ -819,7 +826,7 @@ html[data-reduce-motion] .bw-btn {
    the arrow keys, and a double click puts it back to the default width. */
 .bw-grip {
   flex: 0 0 5px;
-  margin-left: -3px;
+  margin-inline-start: -3px;
   cursor: col-resize;
   align-self: stretch;
   position: relative;
@@ -847,7 +854,7 @@ html[data-reduce-motion] .bw-btn {
 .bw-tabsearch.is-more {
   width: 56px;
   gap: 4px;
-  padding-right: 5px;
+  padding-inline-end: 5px;
 }
 
 .bw-tab-more-count {
@@ -977,7 +984,7 @@ html[data-reduce-motion] .bw-btn {
   margin: 0 0 4px;
   font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: var(--tracking-wide);
   text-transform: uppercase;
   color: var(--text-3);
 }
@@ -991,7 +998,7 @@ html[data-reduce-motion] .bw-btn {
   border-radius: 7px;
   background: transparent;
   color: var(--text-1);
-  text-align: left;
+  text-align: start;
   cursor: default;
 }
 .bw-history-row:hover {
@@ -1024,7 +1031,8 @@ html[data-reduce-motion] .bw-btn {
   gap: 7px;
   height: 28px;
   margin: 0 4px;
-  padding: 0 11px 0 10px;
+  padding-block: 0;
+  padding-inline: 10px 11px;
   border: 1px solid rgba(248, 113, 113, 0.4);
   border-radius: 999px;
   background: none;
@@ -1141,7 +1149,7 @@ html[data-reduce-motion] .bw-rec-dot {
 }
 .bw-mark-grip {
   flex: none;
-  margin-left: 4px;
+  margin-inline-start: 4px;
   color: var(--text-3);
   cursor: grab;
 }
@@ -1155,7 +1163,7 @@ html[data-reduce-motion] .bw-rec-dot {
   border: 0;
   background: transparent;
   color: var(--text-1);
-  text-align: left;
+  text-align: start;
   cursor: default;
 }
 .bw-mark-rename {
@@ -1176,8 +1184,8 @@ html[data-reduce-motion] .bw-rec-dot {
 }
 .bw-suggest {
   position: absolute;
-  left: 8px;
-  right: 8px;
+  inset-inline-start: 8px;
+  inset-inline-end: 8px;
   top: calc(100% - 1px);
   z-index: 30;
   display: flex;

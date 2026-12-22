@@ -185,7 +185,7 @@ export default function AppProvidersEditor({ appId, settings, modelsConfig, onCh
                       aria-expanded={isOpen}
                       onClick={() => toggleExpand(id)}
                     >
-                      {isOpen ? <CaretDown size={14} /> : <CaretRight size={14} />}
+                      {isOpen ? <CaretDown size={14} /> : <CaretRight className="rtl-flip" size={14} />}
                       <span className="dv-as-card-title">{entry.name || id}</span>
                       {entry.name && entry.name !== id && <code className="dv-as-badge pv">{id}</code>}
                       {active && <span className="dv-as-pill active">Active</span>}
@@ -238,7 +238,7 @@ export default function AppProvidersEditor({ appId, settings, modelsConfig, onCh
                       aria-expanded={isOpen}
                       onClick={() => toggleExpand(id)}
                     >
-                      {isOpen ? <CaretDown size={14} /> : <CaretRight size={14} />}
+                      {isOpen ? <CaretDown size={14} /> : <CaretRight className="rtl-flip" size={14} />}
                       <span className="dv-as-card-title pv">{id}</span>
                       <span className="dv-as-meta">{models.length} {models.length === 1 ? 'model' : 'models'}</span>
                       <span className={`dv-as-pill ${keyInfo.kind}`}>{keyInfo.label}</span>
@@ -280,7 +280,7 @@ export default function AppProvidersEditor({ appId, settings, modelsConfig, onCh
                     aria-expanded={isOpen}
                     onClick={() => toggleExpand(id)}
                   >
-                    {isOpen ? <CaretDown size={14} /> : <CaretRight size={14} />}
+                    {isOpen ? <CaretDown size={14} /> : <CaretRight className="rtl-flip" size={14} />}
                     <span className="dv-as-card-title">{entry.name || id}</span>
                     {entry.name && entry.name !== id && <code className="dv-as-badge pv">{id}</code>}
                     <span className="dv-as-meta">{ocModels.length} {ocModels.length === 1 ? 'model' : 'models'}</span>
@@ -330,6 +330,7 @@ function SecretKeyInput({ appId, value, placeholder, onChange }) {
         className="dv-as-input"
         value={display}
         onChange={(e) => onChange(e.target.value)}
+        dir="ltr"
         placeholder={status.kind === 'saved' ? 'Saved secret (enter new key to replace)' : placeholder}
         autoComplete="off"
         spellCheck={false}
@@ -402,6 +403,7 @@ function PiProviderFields({ id, entry, onRename, onPatch }) {
             className="dv-as-input pv"
             value={entry.baseUrl ?? ''}
             onChange={(e) => updateField('baseUrl', e.target.value)}
+            dir="ltr"
             placeholder="http://127.0.0.1:11434/v1"
             aria-label="Base URL"
           />
@@ -412,6 +414,7 @@ function PiProviderFields({ id, entry, onRename, onPatch }) {
           <SecretKeyInput
             appId="pi"
             value={entry.apiKey ?? ''}
+            dir="ltr"
             placeholder="ENV_VAR_NAME or literal API key"
             onChange={(val) => updateField('apiKey', val)}
           />
@@ -592,6 +595,7 @@ function OpenCodeProviderFields({ id, entry, onRename, onPatch }) {
             className="dv-as-input pv"
             value={getIn(entry, ['settings', 'baseURL'], '')}
             onChange={(e) => setSetting('baseURL', e.target.value)}
+            dir="ltr"
             aria-label="Base URL"
             placeholder="https://api.example.com/v1"
           />
@@ -602,6 +606,7 @@ function OpenCodeProviderFields({ id, entry, onRename, onPatch }) {
           <SecretKeyInput
             appId="opencode"
             value={getIn(entry, ['settings', 'apiKey'], '')}
+            dir="ltr"
             placeholder="{env:OPENAI_API_KEY} or literal API key"
             onChange={(val) => setSetting('apiKey', val)}
           />
@@ -784,7 +789,7 @@ function FreehandConnectionFields({ id, entry, onRename, onPatch }) {
           type="text"
           className="dv-as-input pv"
           value={cfg.model ?? ''}
-          placeholder="gpt-5 or claude-sonnet-4"
+          dir="ltr" placeholder="gpt-5 or claude-sonnet-4"
           onChange={(e) => setCfg('model', e.target.value)}
         />
       </label>
@@ -794,6 +799,7 @@ function FreehandConnectionFields({ id, entry, onRename, onPatch }) {
           type="url"
           className="dv-as-input pv"
           value={cfg.api_base ?? ''}
+          dir="ltr"
           placeholder="https://api.openai.com/v1"
           aria-label="Base URL override"
           onChange={(e) => setCfg('api_base', e.target.value)}

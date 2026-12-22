@@ -283,7 +283,7 @@ export default function SideChatDrawer({
                       onClick={() => sendConclusion(msg.text, precedingUser)}
                       title="Insert this answer into the main composer"
                     >
-                      <ArrowBendUpLeft size={11} aria-hidden="true" />
+                      <ArrowBendUpLeft className="rtl-flip" size={11} aria-hidden="true" />
                       Send to main
                     </button>
                   )}
@@ -334,7 +334,7 @@ export default function SideChatDrawer({
                 sendConclusion(takeawayCandidate.conclusion, takeawayCandidate.question)
               }
             >
-              <ArrowBendUpLeft size={12} aria-hidden="true" />
+              <ArrowBendUpLeft className="rtl-flip" size={12} aria-hidden="true" />
               Send takeaway to main
             </button>
           ) : (
@@ -346,7 +346,7 @@ export default function SideChatDrawer({
             disabled={busy || !input.trim()}
             aria-label="Send side question"
           >
-            <PaperPlaneTilt size={12} weight="bold" aria-hidden="true" />
+            <PaperPlaneTilt className="rtl-flip" size={12} weight="bold" aria-hidden="true" />
             Ask
           </button>
         </div>

@@ -39,7 +39,7 @@
 .op-head h1 {
   margin: 0;
   font: 570 28px/1.2 var(--font-sans);
-  letter-spacing: -0.02em;
+  letter-spacing: var(--tracking-tight);
   color: var(--text-1);
 }
 
@@ -529,7 +529,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -576,7 +576,7 @@
 .op-scope-label {
   font: 500 var(--type-caption) var(--font-sans);
   color: var(--accent);
-  margin-right: 4px;
+  margin-inline-end: 4px;
 }
 
 .op-row-detail {

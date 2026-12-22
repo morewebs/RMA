@@ -48,7 +48,7 @@ html :is(.dv-modal-backdrop, .si-backdrop, .kb-backdrop) > [data-phone-screen][r
 }
 
 [data-phone-screen] .dv-modal-close.screen-back {
-  margin-left: calc(-1 * var(--space-3));
+  margin-inline-start: calc(-1 * var(--space-3));
   color: var(--text-1);
 }
 

@@ -200,7 +200,7 @@ export default function TeamApps({ detail, path, request, refresh, reload, harne
                           <DotsThree size={18} weight="bold" aria-hidden="true" />
                         </button>
                         {menu === row.app && (
-                          <PickerMenu label={`Actions for ${name}`} presentation="actions" hideSearch portal align="right" opener={opener.current}
+                          <PickerMenu label={`Actions for ${name}`} presentation="actions" hideSearch portal align="end" opener={opener.current}
                             items={[{ id: 'edit', name: 'Edit', icon: PencilSimple }, { id: 'remove', name: 'Remove from team', icon: Trash, tone: 'danger' }]}
                             renderIcon={({ icon: Icon }) => <Icon size={16} aria-hidden="true" />}
                             onClose={() => setMenu(null)} onChoose={(action) => {

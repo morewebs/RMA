@@ -162,7 +162,7 @@
 
 .effort-panel-stop,
 .effort-panel-thumb {
-  left: calc(var(--effort-thumb-size) / 2 + (100% - var(--effort-thumb-size)) * var(--effort-position));
+  left: calc(var(--effort-thumb-size) / 2 + (100% - var(--effort-thumb-size)) * var(--effort-position)); /* physical: a slider runs left to right */
   border-radius: 50%;
   transform: translate(-50%, -50%);
 }
@@ -231,7 +231,7 @@
   }
 
   html:not([data-reduce-motion]) .effort-panel-slider:not(:has(.effort-panel-range:active)) .effort-panel-thumb {
-    transition: left 180ms var(--motion-out);
+    transition: left 180ms var(--motion-out); /* physical: a slider runs left to right */
   }
 }
 

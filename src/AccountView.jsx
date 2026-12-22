@@ -44,7 +44,7 @@ export default function AccountView({ web = false, onOpenMachines, onOpenTeams, 
             <UsersThree size={20} aria-hidden="true" />
             <div><h2 id={id + '-teams'}>Teams</h2><p>Join a team or manage members and invitations.</p></div>
           </div>
-          <button type="button" className="pn-btn" onClick={onOpenTeams}>Open Teams <CaretRight size={13} aria-hidden="true" /></button>
+          <button type="button" className="pn-btn" onClick={onOpenTeams}>Open Teams <CaretRight className="rtl-flip" size={13} aria-hidden="true" /></button>
         </section>
 
         {onOpenAppAccounts && (
@@ -53,7 +53,7 @@ export default function AccountView({ web = false, onOpenMachines, onOpenTeams, 
               <UserCircle size={20} aria-hidden="true" />
               <div><h2 id={id + '-apps'}>App accounts</h2><p>Provider sign-ins, managed on the computer that runs each App.</p></div>
             </div>
-            <button type="button" className="pn-btn" onClick={onOpenAppAccounts}>Manage Apps <CaretRight size={13} aria-hidden="true" /></button>
+            <button type="button" className="pn-btn" onClick={onOpenAppAccounts}>Manage Apps <CaretRight className="rtl-flip" size={13} aria-hidden="true" /></button>
           </section>
         )}
 
@@ -95,7 +95,7 @@ export default function AccountView({ web = false, onOpenMachines, onOpenTeams, 
                   )}
                 </div>
                 <button type="button" className="account-machines" onClick={onOpenMachines}>
-                  Open Machines <CaretRight size={13} aria-hidden="true" />
+                  Open Machines <CaretRight className="rtl-flip" size={13} aria-hidden="true" />
                 </button>
               </div>
             )}

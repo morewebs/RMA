@@ -100,17 +100,17 @@ function CodexMethodPicker({ harnessId, onDone, onSelect, accountLabel, machineN
         {choices.includes('browser_oauth') && <button type="button" className="si-method" data-dialog-initial onClick={() => onSelect('browser_oauth')}>
           <Browser size={21} aria-hidden="true" />
           <span><strong>Continue in browser</strong><small>Use a browser on this machine.</small></span>
-          <CaretRight size={14} aria-hidden="true" />
+          <CaretRight className="rtl-flip" size={14} aria-hidden="true" />
         </button>}
         {choices.includes('device_code') && <button type="button" className="si-method" data-dialog-initial={choices[0] === 'device_code' || undefined} onClick={() => onSelect('device_code')}>
           <Key size={21} aria-hidden="true" />
           <span><strong>Use a device code</strong><small>Enter a one-time code in any browser.</small></span>
-          <CaretRight size={14} aria-hidden="true" />
+          <CaretRight className="rtl-flip" size={14} aria-hidden="true" />
         </button>}
         {choices.includes(CHATGPT_PLAN) && <button type="button" className="si-method" data-dialog-initial={choices[0] === CHATGPT_PLAN || undefined} onClick={() => onSelect(CHATGPT_PLAN)}>
           <ModelMark maker="openai" size={21} />
           <span><strong>Continue with ChatGPT</strong><small>Use your ChatGPT plan for eligible Codex requests.</small></span>
-          <CaretRight size={14} aria-hidden="true" />
+          <CaretRight className="rtl-flip" size={14} aria-hidden="true" />
         </button>}
       </section>
       <footer className="si-footer"><div className="si-footer-actions">
@@ -353,6 +353,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canCho
               <label className="si-field">
                 {pasteRedirectPrompt ? 'Redirect URL (optional if automatic callback finishes)' : 'Authorization code'}
                 <input className="si-input" value={answer} onChange={(e) => setAnswer(e.target.value)}
+                  dir="ltr"
                   placeholder={pasteRedirectPrompt ? 'Paste http://127.0.0.1:1455/auth/callback?...' : 'Paste your code here'}
                   spellCheck={false} autoComplete="off" disabled={stopping} />
               </label>

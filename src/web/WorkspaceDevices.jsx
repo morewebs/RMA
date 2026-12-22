@@ -31,7 +31,7 @@ function DeviceRows({ rows, activeMachineId, thisDevice, onOpen }) {
         <span className="wst-device-status" data-state={warning ? 'warning' : device.online ? 'online' : 'offline'}>
           {warning ? <><WarningCircle size={14} aria-hidden="true" /> Key changed</> : device.online ? 'Online' : 'Offline'}
         </span>
-        <CaretRight className="wst-device-arrow" size={15} aria-hidden="true" />
+        <CaretRight className="rtl-flip wst-device-arrow" size={15} aria-hidden="true" />
       </button>
     </li>
   })}</ul>
@@ -75,7 +75,7 @@ export default function WorkspaceDevices({ activeMachineId, onPickMachine, openD
       <div className="wst-section-bar"><div><h3>Other devices</h3><p>Devices signed in to RMA that don't run chats.</p></div></div>
       {(currentBrowser || other.length > 0) && <DeviceRows rows={[...(currentBrowser ? [currentBrowser] : []), ...other]} {...props} />}
       {browsers.length > 0 && <details className="wst-browser-list">
-        <summary><Browser size={19} aria-hidden="true" /> <span>Other browsers</span> <span className="wst-count">{browsers.length}</span><CaretRight className="wst-browser-arrow" size={15} aria-hidden="true" /></summary>
+        <summary><Browser size={19} aria-hidden="true" /> <span>Other browsers</span> <span className="wst-count">{browsers.length}</span><CaretRight className="rtl-flip wst-browser-arrow" size={15} aria-hidden="true" /></summary>
         <DeviceRows rows={browsers} {...props} />
       </details>}
     </section>}

@@ -36,7 +36,7 @@ function Values({ local, rows, change }) {
     {rows.map((row, i) => <div key={i} className="mcp-pair">
       {row.map((value, j) => <label className="dv-host" key={j}>
         {j ? 'Value' : local ? 'Variable name' : 'Header name'}
-        <input value={value} type={j ? 'password' : 'text'}
+        <input dir="ltr" value={value} type={j ? 'password' : 'text'}
           aria-label={`${noun} ${i + 1} ${j ? 'value' : 'name'}`} autoComplete="off" spellCheck={false}
           placeholder={j ? undefined : local ? 'API_KEY' : 'Authorization'}
           onChange={e => change(rows.map((pair, k) => k !== i ? pair : j ? [pair[0], e.target.value] : [e.target.value, pair[1]]))} />
@@ -125,7 +125,8 @@ export default function AddMcpServerModal({ onClose }) {
   const field = (key, label, placeholder, extra = {}) => <label className="dv-host">
     {label}
     <input value={d[key] ?? ''} onChange={e => set(key, e.target.value)} onBlur={() => setTouched(true)}
-      autoComplete="off" spellCheck={false} placeholder={placeholder} {...extra} />
+      autoComplete="off" spellCheck={false} placeholder={placeholder}
+      dir={['command', 'args', 'url'].includes(key) ? 'ltr' : undefined} {...extra} />
   </label>
   const values = local ? 'env' : 'headers'
   const hint = d.scope === 'project'
@@ -134,7 +135,7 @@ export default function AddMcpServerModal({ onClose }) {
   return <div className="dv-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) back() }}>
     <div className="dv-modal mcp-form" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Add an MCP server">
       <div className="dv-modal-head">
-        {phone && <button className="dv-modal-close screen-back" disabled={busy} onClick={back} aria-label="Back"><CaretLeft /></button>}
+        {phone && <button className="dv-modal-close screen-back" disabled={busy} onClick={back} aria-label="Back"><CaretLeft className="rtl-flip" /></button>}
         <h2 className="dv-modal-title">Add an MCP server</h2>
         {!phone && <button className="dv-modal-close" disabled={busy} onClick={onClose} aria-label="Close"><X weight="bold" /></button>}
       </div>

@@ -79,7 +79,7 @@
   font-size: 16px;
   font-weight: 500;
   line-height: 22px;
-  letter-spacing: -0.02em;
+  letter-spacing: var(--tracking-tight);
   overflow-wrap: anywhere;
 }
 
@@ -125,7 +125,7 @@
 .web-boot-links--left {
   justify-content: flex-start;
   margin-top: 14px;
-  margin-left: -8px;
+  margin-inline-start: -8px;
 }
 
 .web-boot-link {
@@ -164,7 +164,7 @@
   border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
   border-radius: var(--radius-panel, 12px);
   background: var(--surface-field, #242424);
-  text-align: left;
+  text-align: start;
 }
 
 .web-boot-panel-brand {
@@ -175,7 +175,7 @@
   color: var(--text-secondary, #c9c9c9);
   font-size: 13px;
   font-weight: 500;
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-snug);
 }
 
 .web-boot-panel-mark {
@@ -191,7 +191,7 @@
   font-size: 16px;
   font-weight: 600;
   line-height: 22px;
-  letter-spacing: -0.015em;
+  letter-spacing: var(--tracking-close);
   overflow-wrap: anywhere;
 }
 

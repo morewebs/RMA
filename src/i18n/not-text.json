@@ -1,0 +1,6 @@
+{
+  "agentFacing": ["src/browser-pick.js", "src/permission-modes.js"],
+  "checked": ["src/i18n", "src/features/notify", "src/features/sounds", "src/LanguageRow.jsx"],
+  "allow": {},
+  "identical": {}
+}

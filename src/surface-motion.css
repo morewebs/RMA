@@ -18,7 +18,8 @@
   content: '';
   position: absolute;
   pointer-events: none;
-  inset: calc(50% - 8px) auto auto 1px;
+  inset-block: calc(50% - 8px) auto;
+  inset-inline: 1px auto;
   width: 3px;
   height: 16px;
   border-radius: 2px;
@@ -31,7 +32,7 @@
   position: absolute;
   pointer-events: none;
   bottom: 0;
-  left: calc(50% - 10px);
+  inset-inline-start: calc(50% - 10px);
   width: 20px;
   height: 2px;
   border-radius: 2px;

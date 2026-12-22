@@ -179,7 +179,7 @@ export function WorkspacePrivacy({ settings, openMcp }) {
     <ReadError message={prefsError} retry={reloadPrefs} />
     <section className="wst-section"><div className="wst-section-bar"><h3>Hosted access</h3></div>
       <div className="wst-list"><div className="wst-row"><div><h4>Cloud MCP</h4><p>See which clients can connect to your machines and what each one can do.</p></div>
-        <button type="button" className="wst-button" onClick={openMcp}>View endpoints <ArrowRight size={14} aria-hidden="true" /></button>
+        <button type="button" className="wst-button" onClick={openMcp}>View endpoints <ArrowRight className="rtl-flip" size={14} aria-hidden="true" /></button>
       </div></div>
     </section>
     {confirm && <Confirm title={confirm.enable ? 'Enable Cloud features?' : 'Turn off Cloud features?'}

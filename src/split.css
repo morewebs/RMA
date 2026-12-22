@@ -5,7 +5,7 @@
 .split-pane { position: absolute; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg-app); }
 .split-area.is-split .split-pane { box-shadow: inset 0 0 0 1px var(--line); }
 .split-area.is-split .split-pane.focused { box-shadow: inset 0 0 0 1px var(--surface-selected); }
-.split-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 4px 0 8px; border-bottom: 1px solid var(--line); background: var(--surface-rail); }
+.split-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 40px; padding-block: 0; padding-inline: 8px 4px; border-bottom: 1px solid var(--line); background: var(--surface-rail); }
 .split-pane.focused .split-bar { box-shadow: inset 0 2px var(--accent); background: var(--surface-raised); }
 .split-label { flex: 1; display: flex; align-items: center; gap: 7px; height: 100%; min-width: 0; user-select: none; touch-action: none; cursor: grab; color: var(--text-2); font-size: 12px; }
 .split-label:active { cursor: grabbing; }
@@ -25,8 +25,8 @@
 .split-divider--row { transform: translateX(-4px); cursor: col-resize; }
 .split-divider--col { transform: translateY(-4px); cursor: row-resize; }
 .split-divider::after { content: ''; position: absolute; background: var(--line); }
-.split-divider--row::after { top: 0; bottom: 0; left: 4px; width: 1px; }
-.split-divider--col::after { left: 0; right: 0; top: 4px; height: 1px; }
+.split-divider--row::after { top: 0; bottom: 0; left: 4px; width: 1px; } /* physical: pane geometry is not mirrored */
+.split-divider--col::after { inset-inline-start: 0; inset-inline-end: 0; top: 4px; height: 1px; }
 .split-divider:hover::after, .split-divider:active::after, .split-divider:focus-visible::after { background: var(--focus-ring); }
 .split-divider:focus-visible { outline: none; }
 .split-drop { position: absolute; z-index: 5; pointer-events: none; display: grid; place-items: center; border: 2px solid #b9a9ec; border-radius: 9px; background: rgba(167, 148, 220, .17); }
@@ -45,7 +45,7 @@
 .split-area.is-split .split-body .cv-composer { padding: 0 14px 14px; }
 .split-area.is-split .split-body .newchat { padding: 0 14px 14px; }
 @container workspace-pane (max-width: 560px) {
-  .split-area.is-split .split-body :is(.cv-composer, .newchat) { padding-right: 10px; padding-left: 10px; padding-bottom: 12px; }
+  .split-area.is-split .split-body :is(.cv-composer, .newchat) { padding-inline-end: 10px; padding-inline-start: 10px; padding-bottom: 12px; }
 }
 @media (hover: none) { .split-actions { opacity: 1; pointer-events: auto; } }
 @container workspace-pane (max-width: 400px) { .split-project { display: none; } }

@@ -468,7 +468,7 @@ export default function IssuesView({
                         aria-label={`Start chat from issue ${issue.key}`}
                         onClick={() => handleStartFromIssue(issue)}
                       >
-                        <PaperPlaneTilt size={16} aria-hidden="true" />
+                        <PaperPlaneTilt className="rtl-flip" size={16} aria-hidden="true" />
                         Start chat
                       </button>
                     </div>
@@ -495,7 +495,7 @@ export default function IssuesView({
                       {expanded ? (
                         <CaretDown size={12} weight="bold" aria-hidden="true" />
                       ) : (
-                        <CaretRight size={12} weight="bold" aria-hidden="true" />
+                        <CaretRight className="rtl-flip" size={12} weight="bold" aria-hidden="true" />
                       )}
                       <span
                         className={`op-state-dot${pr.state === 'open' ? ' is-open' : ' is-closed'}`}

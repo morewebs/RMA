@@ -1075,7 +1075,7 @@ export default function BrowserPhone({ onClose = null, askToShow = null }) {
                   call('browser_back', { tab: current.native })
                 }}
               >
-                <ArrowLeft size={20} />
+                <ArrowLeft className="rtl-flip" size={20} />
               </button>
               <button
                 type="button"
@@ -1087,7 +1087,7 @@ export default function BrowserPhone({ onClose = null, askToShow = null }) {
                   call('browser_forward', { tab: current.native })
                 }}
               >
-                <ArrowRight size={20} />
+                <ArrowRight className="rtl-flip" size={20} />
               </button>
               {onClose && (
                 <button
@@ -1272,7 +1272,7 @@ function Omnibox({ engine, bookmarks, history, current, onGo, onClose, onCopied,
         }}
       >
         <button type="button" className="bp-icon" aria-label="Back" onClick={onClose}>
-          <ArrowLeft size={22} />
+          <ArrowLeft className="rtl-flip" size={22} />
         </button>
         <input
           ref={inputRef}
@@ -1407,7 +1407,7 @@ function GroupPage({ group, tabs, active, thumbs, onPick, onClose, onRename, onN
     <div className="bp-surface bp-group-page" data-color={group.color}>
       <header className="bp-surface-head">
         <button type="button" className="bp-icon" aria-label="Back" onClick={onBack}>
-          <ArrowLeft size={22} />
+          <ArrowLeft className="rtl-flip" size={22} />
         </button>
         <span className="bp-group-dot" />
         <input
@@ -1484,7 +1484,7 @@ function Page({ title, onClose, children, action }) {
     <div className="bp-surface">
       <header className="bp-surface-head">
         <button type="button" className="bp-icon" aria-label="Back" onClick={onClose}>
-          <ArrowLeft size={22} />
+          <ArrowLeft className="rtl-flip" size={22} />
         </button>
         <span className="bp-surface-title">{title}</span>
         {action}

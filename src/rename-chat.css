@@ -51,7 +51,7 @@
 .dv-modal-backdrop[data-rename-sheet] {
   inset: auto;
   top: var(--rn-viewport-top, 0px);
-  left: var(--rn-viewport-left, 0px);
+  left: var(--rn-viewport-left, 0px); /* physical: follows the visual viewport */
   width: var(--rn-viewport-width, 100vw);
   height: var(--rn-viewport-height, 100dvh);
   box-sizing: border-box;

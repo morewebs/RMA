@@ -379,7 +379,7 @@ function DefaultModelSection({ appId, settings, onPatch }) {
               type="text"
               className="dv-as-input pv"
               value={settings?.defaultModel ?? ''}
-              placeholder="e.g. gpt-5 or claude-sonnet-4"
+              dir="ltr" placeholder="e.g. gpt-5 or claude-sonnet-4"
               onChange={(e) => onPatch(['defaultModel'], e.target.value || undefined)}
             />
           </label>
@@ -429,7 +429,7 @@ function DefaultModelSection({ appId, settings, onPatch }) {
               type="text"
               className="dv-as-input pv"
               value={settings?.model ?? ''}
-              placeholder="e.g. openai/gpt-5"
+              dir="ltr" placeholder="e.g. openai/gpt-5"
               onChange={(e) => onPatch(['model'], e.target.value || undefined)}
             />
           </label>
@@ -439,7 +439,7 @@ function DefaultModelSection({ appId, settings, onPatch }) {
               type="text"
               className="dv-as-input pv"
               value={settings?.small_model ?? ''}
-              placeholder="e.g. openai/gpt-4o-mini"
+              dir="ltr" placeholder="e.g. openai/gpt-4o-mini"
               onChange={(e) => onPatch(['small_model'], e.target.value || undefined)}
             />
           </label>
@@ -509,7 +509,7 @@ function DefaultModelSection({ appId, settings, onPatch }) {
             type="text"
             className="dv-as-input pv"
             value={settings?.model ?? ''}
-            placeholder="e.g. gpt-5"
+            dir="ltr" placeholder="e.g. gpt-5"
             onChange={(e) => onPatch(['model'], e.target.value || undefined)}
           />
         </label>
@@ -543,6 +543,7 @@ function DefaultModelSection({ appId, settings, onPatch }) {
             type="url"
             className="dv-as-input pv"
             value={settings?.api_base ?? ''}
+            dir="ltr"
             placeholder="https://api.openai.com/v1"
             onChange={(e) => onPatch(['api_base'], e.target.value || undefined)}
           />
@@ -576,6 +577,7 @@ function DefaultModelSection({ appId, settings, onPatch }) {
             type="url"
             className="dv-as-input pv"
             value={settings?.model_catalog_url ?? ''}
+            dir="ltr"
             placeholder="Optional custom catalog JSON URL"
             onChange={(e) => onPatch(['model_catalog_url'], e.target.value || undefined)}
           />
@@ -798,7 +800,7 @@ function PiBehaviorTab({ settings, onPatch }) {
               type="text"
               className="dv-as-input pv"
               value={settings?.shellPath ?? ''}
-              placeholder="Default system shell"
+              dir="ltr" placeholder="Default system shell"
               onChange={(e) => onPatch(['shellPath'], e.target.value || undefined)}
             />
           </label>
@@ -808,6 +810,7 @@ function PiBehaviorTab({ settings, onPatch }) {
               type="text"
               className="dv-as-input pv"
               value={settings?.shellCommandPrefix ?? ''}
+              dir="ltr"
               placeholder="Optional wrapper command"
               onChange={(e) => onPatch(['shellCommandPrefix'], e.target.value || undefined)}
             />
@@ -1335,6 +1338,7 @@ function AuthAccountsTab({ appId, appName, installed, view, busy, notice, onSign
             className="dv-as-input"
             value={secretInput}
             onChange={(e) => setSecretInput(e.target.value)}
+            dir="ltr"
             placeholder="Paste API key (write-only)"
             autoComplete="off"
             aria-label="API key value"

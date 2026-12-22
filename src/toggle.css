@@ -25,7 +25,7 @@
 .tg-knob {
   position: absolute;
   top: 2px;
-  left: 2px;
+  inset-inline-start: 2px;
   width: 14px;
   height: 14px;
   border-radius: 50%;
@@ -34,7 +34,7 @@
 }
 
 .tg-switch.on .tg-knob {
-  transform: translateX(12px);
+  transform: translateX(calc(12px * var(--dir-sign, 1)));
   background: #0a0c0f;
 }
 
@@ -67,7 +67,7 @@
   content: '';
   position: absolute;
   top: calc(50% - 9px);
-  right: 0;
+  inset-inline-end: 0;
   width: 32px;
   height: 18px;
   border-radius: 999px;
@@ -76,12 +76,12 @@
 
 .tg-switch[data-variant='inline'] .tg-knob {
   top: calc(50% - 7px);
-  left: 14px;
+  inset-inline-start: 14px;
   background: var(--tg-thumb);
 }
 
 .tg-switch[data-variant='inline'].on .tg-knob {
-  transform: translateX(14px);
+  transform: translateX(calc(14px * var(--dir-sign, 1)));
 }
 
 @media (max-width: 639px), (pointer: coarse) {

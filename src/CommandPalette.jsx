@@ -385,7 +385,7 @@ export default function CommandPalette({
       key: `page:${p.kind}`,
       section: 'Actions',
       name: p.name,
-      icon: <ArrowRight size={15} />,
+      icon: <ArrowRight className="rtl-flip" size={15} />,
       run: { page: p.kind },
     }))
     // The chat on screen: the shell writes the address on every navigation,
@@ -688,7 +688,7 @@ export default function CommandPalette({
     const actionKey = id === 'new' ? 'action:new-chat' : `action:view-${id}`
     const action = id && everything.actions.find((entry) => entry.key === actionKey)
     const icon = row.run.setting ? VIEW_ICONS['view-settings']
-      : id === 'new' ? <Plus size={16} /> : VIEW_ICONS[`view-${id}`] ?? <ArrowRight size={16} />
+      : id === 'new' ? <Plus size={16} /> : VIEW_ICONS[`view-${id}`] ?? <ArrowRight className="rtl-flip" size={16} />
     return { ...row, replaces: row.run.record ? undefined : action?.key, actionKey: row.run.record ? undefined : actionKey, keys: row.run.record ? undefined : action?.keys, icon }
   }), [destinations, everything.actions])
 

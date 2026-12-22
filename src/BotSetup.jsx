@@ -78,7 +78,7 @@ export function BotRoster({ target, bots, active, onNavigate, onSelect, onImport
   return createPortal(
     <div className="bot-setup bs-roster">
       <header>
-        <button type="button" onClick={() => go(onBack)}><CaretLeft />Back</button>
+        <button type="button" onClick={() => go(onBack)}><CaretLeft className="rtl-flip" />Back</button>
         <button type="button" aria-label="New bot" title="New bot"
           onClick={() => go(onNew ?? (() => onNavigate('new')))}><Plus /></button>
       </header>
@@ -232,7 +232,7 @@ export default function BotSetup({ appId, appName, onAdvanced, onSave, ...roster
           {error && <p role="alert">{error}</p>}
         </div>
         {ready && <div className="bs-confirm">
-          <button type="button" onClick={() => setPanel('settings')}>{displayName}<CaretRight /></button>
+          <button type="button" onClick={() => setPanel('settings')}>{displayName}<CaretRight className="rtl-flip" /></button>
           <button type="button" className="bs-create" disabled={saving || !!input.trim()} onClick={create}>
             {saving ? 'Creating…' : 'Create bot'}
           </button>
@@ -246,9 +246,9 @@ export default function BotSetup({ appId, appName, onAdvanced, onSave, ...roster
       </main>
       <aside className="bs-settings" aria-label="Bot settings" inert={panel === 'closed'}>
         <header>
-          <button type="button" aria-label="Back to setup" onClick={() => setPanel('closed')}><CaretLeft /></button>
+          <button type="button" aria-label="Back to setup" onClick={() => setPanel('closed')}><CaretLeft className="rtl-flip" /></button>
           Settings
-          <button type="button" aria-label="Hide settings" onClick={() => setPanel('closed')}><CaretDoubleRight /></button>
+          <button type="button" aria-label="Hide settings" onClick={() => setPanel('closed')}><CaretDoubleRight className="rtl-flip" /></button>
         </header>
         <button type="button" className="bs-face" title="Change bot face" aria-label="Change bot face"
           onClick={() => setAvatar(faceAvatar(BOT_FACES[(BOT_FACES.indexOf(botFace('', avatar)) + 1) % BOT_FACES.length].id))}>
@@ -263,7 +263,7 @@ export default function BotSetup({ appId, appName, onAdvanced, onSave, ...roster
           <i aria-hidden="true" />
         </button>
         <button type="button" className="bs-advanced" onClick={() => onAdvanced(draft())}>
-          <span>More options<small>{appName} · Ask for approval</small></span><CaretRight />
+          <span>More options<small>{appName} · Ask for approval</small></span><CaretRight className="rtl-flip" />
         </button>
         <button type="button" className="bs-done" onClick={() => setPanel('closed')}>Done</button>
       </aside>

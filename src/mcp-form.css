@@ -80,7 +80,7 @@
 .mcp-form small { display: block; margin-top: 4px; font: 400 12px/1.45 var(--font-sans); color: var(--text-2); }
 .mcp-form .pn-error { margin: 4px var(--pg-detail-inset); max-height: 18vh; overflow: auto; }
 .mcp-form footer { display: flex; justify-content: end; gap: 8px; border-top: 1px solid var(--line); padding: 14px var(--pg-detail-inset); }
-.mcp-import { margin-right: auto; padding: 0; font: 500 12px var(--font-sans); border: 0; color: var(--text-2); background: transparent; }
+.mcp-import { margin-inline-end: auto; padding: 0; font: 500 12px var(--font-sans); border: 0; color: var(--text-2); background: transparent; }
 .mcp-import:hover { color: var(--text-1); }
 .mcp-form footer .pn-btn.on { background: var(--text-1); color: var(--surface-raised); border-color: transparent; font-weight: 600; }
 .mcp-form footer .pn-btn.on:hover:not(:disabled) { opacity: .88; }

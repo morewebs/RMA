@@ -4,9 +4,9 @@
 
 .cm-menu {
   position: absolute;
-  right: 8px;
+  inset-inline-end: 8px;
   bottom: calc(100% + 8px);
-  left: 8px;
+  inset-inline-start: 8px;
   z-index: 24;
   display: flex;
   flex-direction: column;
@@ -126,7 +126,7 @@
 }
 
 .cm-origin {
-  margin-left: auto;
+  margin-inline-start: auto;
   flex: none;
   color: var(--text-3);
   font-family: var(--font-sans);
@@ -137,7 +137,7 @@
 
 .cm-enter {
   flex: none;
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -145,7 +145,7 @@
 }
 
 .cm-origin + .cm-enter {
-  margin-left: 4px;
+  margin-inline-start: 4px;
 }
 
 .cm-detail {
@@ -218,7 +218,8 @@
   gap: 4px;
   flex: none;
   padding: 2px 6px;
-  margin: -2px -4px -2px 0;
+  margin-block: -2px;
+  margin-inline: 0 -4px;
   border: 0;
   border-radius: var(--radius-compact);
   background: transparent;

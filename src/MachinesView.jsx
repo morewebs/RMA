@@ -64,7 +64,7 @@ function DeviceRow({ device, isSelf, isActiveMachine, privacy, onOpen }) {
             <><span className="machines-dot" aria-hidden="true" /> {device.online ? 'Online' : 'Offline'}</>
           )}
         </span>
-        <CaretRight className="machines-chevron" size={14} aria-hidden="true" />
+        <CaretRight className="rtl-flip machines-chevron" size={14} aria-hidden="true" />
       </button>
     </li>
   )

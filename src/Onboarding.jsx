@@ -241,6 +241,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
                 type="password"
                 name="daemon-key"
                 aria-label="Access key"
+                dir="ltr"
                 placeholder="Key (from ~/.openremote/token)"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
@@ -308,7 +309,7 @@ export default function Onboarding({ onDone, onDismiss = null, startManual = fal
           <>
             {backStep && (
               <button type="button" className="ob-back" onClick={() => setStep(backStep)}>
-                <CaretLeft size={14} weight="bold" />
+                <CaretLeft className="rtl-flip" size={14} weight="bold" />
                 Back
               </button>
             )}

@@ -180,7 +180,7 @@ export default function WorkspaceSettings({ target, gateway, onClose, activeMach
     return <button type="button" key={id} className="wst-nav-button" aria-current={!hasQuery && setting.id === id ? 'page' : undefined}
       onClick={() => show({ section: id }, compact)}>
       <Icon size={18} aria-hidden="true" /><span><strong>{label}</strong>{detail && <small>{detail}</small>}</span>
-      <CaretRight size={14} className="wst-nav-arrow" aria-hidden="true" />
+      <CaretRight size={14} className="rtl-flip wst-nav-arrow" aria-hidden="true" />
     </button>
   }
 
@@ -194,7 +194,7 @@ export default function WorkspaceSettings({ target, gateway, onClose, activeMach
     } else search.current?.focus()
   }}>
     <header className="wst-frame-head">
-      {compact && !directory && <button type="button" className="wst-icon-button" aria-label="Back to settings" onClick={backToDirectory}><ArrowLeft size={19} aria-hidden="true" /></button>}
+      {compact && !directory && <button type="button" className="wst-icon-button" aria-label="Back to settings" onClick={backToDirectory}><ArrowLeft className="rtl-flip" size={19} aria-hidden="true" /></button>}
       <h1>{compact && !directory ? setting.label : 'Settings'}</h1>
       {onClose && <button type="button" className="wst-icon-button wst-close" aria-label="Close settings" onClick={onClose}><X size={18} aria-hidden="true" /></button>}
     </header>
@@ -216,7 +216,7 @@ export default function WorkspaceSettings({ target, gateway, onClose, activeMach
           </section>)}
           <section className="wst-nav-group wst-nav-advanced">
             <button type="button" className="wst-advanced-button" aria-expanded={advancedOpen} onClick={() => setAdvanced(!advancedOpen)}>
-              <CaretRight size={13} aria-hidden="true" /> Advanced
+              <CaretRight className="rtl-flip" size={13} aria-hidden="true" /> Advanced
             </button>
             {advancedOpen && groups[2].sections.map(navButton)}
           </section>
@@ -228,7 +228,7 @@ export default function WorkspaceSettings({ target, gateway, onClose, activeMach
             <header className="wst-heading"><h2 tabIndex={-1}>Search results</h2><p aria-live="polite">{results.length ? 'Choose a setting to open it.' : 'No settings match your search.'}</p></header>
             {results.length > 0 && <div className="wst-list">{results.map(entry => <button type="button" className="wst-result" key={entry.key} onClick={() => show({ section: entry.section, key: entry.key })}>
               <span><strong className="pv">{entry.label}</strong><small className="pv">{entry.detail}</small></span>
-              <span>{available.find(({ id }) => id === entry.section)?.label}</span><CaretRight size={14} aria-hidden="true" />
+              <span>{available.find(({ id }) => id === entry.section)?.label}</span><CaretRight className="rtl-flip" size={14} aria-hidden="true" />
             </button>)}</div>}
           </> : isCloud ? <>
             <header className="wst-heading">

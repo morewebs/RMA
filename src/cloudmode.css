@@ -140,7 +140,7 @@
   margin: 26px 0 0;
   font-size: 22px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-snug);
   color: var(--text-1);
 }
 
@@ -211,7 +211,7 @@
   color: #10131a;
   font-size: 15px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-snug);
   transition:
     transform 0.12s cubic-bezier(0.2, 0, 0, 1),
     background 0.12s cubic-bezier(0.2, 0, 0, 1);

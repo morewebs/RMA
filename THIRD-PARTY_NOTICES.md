@@ -1798,7 +1798,9 @@ rule for which folders a terminal launch may offer. No artwork, sound, name or
 wording is taken.
 
 `src/i18n/` adapts the language resolution, plural fallback, interpolation and
-short date names of Coucou's `windows/src/i18n/i18n.ts`. The behaviour of
+short date names of Coucou's `windows/src/i18n/i18n.ts`, and
+`src/i18n/search-text.js` the search normalisation of its
+`windows/src/hub/search.ts`. The behaviour of
 `src/settings-search.js`, `src/update-schedule.js`, `src/update-card.js`,
 `src/whats-new/`, `src/credits.js`, `src/onboarding-story.js`, `src/demo/`,
 `src/global-key-table.js`, `src/global-keys-record.js`, `src/app-links.js`,

@@ -373,7 +373,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
                       {expanded ? (
                         <CaretDown size={12} weight="bold" aria-hidden="true" />
                       ) : (
-                        <CaretRight size={12} weight="bold" aria-hidden="true" />
+                        <CaretRight className="rtl-flip" size={12} weight="bold" aria-hidden="true" />
                       )}
                       <span className="op-row-copy">
                         <span className="op-row-title pv">{skill.name}</span>

@@ -32,11 +32,11 @@
 .nc-page-head {
   position: absolute;
   top: 14px;
-  left: 40px;
-  right: 40px;
+  inset-inline-start: 40px;
+  inset-inline-end: 40px;
   display: flex;
   align-items: flex-start;
-  padding-right: 96px;
+  padding-inline-end: 96px;
   pointer-events: none;
   z-index: 2;
 }
@@ -59,7 +59,7 @@
   font-size: 1.5rem;
   font-weight: 600;
   line-height: 1.25;
-  letter-spacing: -0.02em;
+  letter-spacing: var(--tracking-tight);
   text-wrap: balance;
 }
 
@@ -231,7 +231,7 @@
   border-radius: 6px;
   color: var(--text-2);
   background: transparent;
-  text-align: left;
+  text-align: start;
 }
 
 .nc-account-trigger:hover,
@@ -268,7 +268,7 @@
 
 .nc-resume {
   margin-top: 28px;
-  margin-left: 16px;
+  margin-inline-start: 16px;
 }
 
 .nc-resume-label {
@@ -290,7 +290,7 @@
   color: var(--text-1);
   font: inherit;
   font-size: 13.5px;
-  text-align: left;
+  text-align: start;
 }
 
 .nc-resume button:hover {
@@ -305,7 +305,7 @@
 }
 
 .nc-resume-meta {
-  margin-left: auto;
+  margin-inline-start: auto;
   flex: none;
   color: var(--text-3);
   font-size: 12px;
@@ -331,7 +331,7 @@
   margin: 8px 0 0;
   color: var(--red, #f87171);
   font-size: 12.5px;
-  text-align: right;
+  text-align: end;
 }
 
 /* ---- the auth strip: an extension of the chatbox, not a card. It hangs
@@ -381,7 +381,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-left: auto;
+  margin-inline-start: auto;
   padding: 4px 6px;
   border: 0;
   border-radius: 6px;
@@ -502,7 +502,7 @@
   /* The page's top row, so no bottom margin: the head owns the spacing now, and
      the right padding keeps the last chip clear of the floating bar. */
   margin: 0;
-  padding-right: 72px;
+  padding-inline-end: 72px;
   min-height: 30px;
 }
 
@@ -514,7 +514,8 @@
   align-items: center;
   gap: 2px;
   height: 30px;
-  padding: 0 5px 0 0;
+  padding-block: 0;
+  padding-inline: 0 5px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.028);
@@ -535,7 +536,8 @@
   gap: 7px;
   max-width: 220px;
   height: 100%;
-  padding: 0 2px 0 11px;
+  padding-block: 0;
+  padding-inline: 11px 2px;
   border: 0;
   border-radius: 999px;
   background: none;
@@ -725,7 +727,7 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   font-size: 24px;
   font-weight: 500;
   line-height: 1.25;
-  letter-spacing: -0.035em;
+  letter-spacing: var(--tracking-tightest);
   color: var(--text-1);
   text-wrap: balance;
 }
@@ -784,7 +786,7 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 .is-phone .nc-below .nc-meta {
   min-height: 44px;
   font-size: 13px;
-  text-align: left;
+  text-align: start;
 }
 
 .is-phone[data-home-state='no-machine'] .nc-below,
@@ -841,7 +843,7 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   padding: 0 8px;
   font-size: 13px;
   color: var(--text-2);
-  text-align: left;
+  text-align: start;
   overflow-wrap: anywhere;
 }
 
@@ -881,7 +883,7 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 }
 
 .is-phone .nc-foot .nc-meta[aria-haspopup='listbox'][data-unset]:not(.nc-meta--picker, :has(> .nc-picker-caret)) {
-  padding-right: 24px;
+  padding-inline-end: 24px;
 }
 
 .is-phone .nc-foot .nc-meta:disabled::after {
@@ -1036,7 +1038,7 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 .is-phone .nc-presets {
   flex-wrap: nowrap;
   width: max-content;
-  padding-right: 0;
+  padding-inline-end: 0;
 }
 
 .is-phone .nc-preset-save {
@@ -1126,16 +1128,16 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   }
 
   .split-area.is-split .nc-page-head {
-    left: 12px;
-    right: 12px;
-    padding-right: 0;
+    inset-inline-start: 12px;
+    inset-inline-end: 12px;
+    padding-inline-end: 0;
   }
 
   .split-area.is-split .nc-presets {
     flex-wrap: nowrap;
     max-width: 100%;
     overflow-x: auto;
-    padding-right: 0;
+    padding-inline-end: 0;
     scrollbar-width: thin;
   }
 
@@ -1214,7 +1216,8 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
   align-items: center;
   gap: 8px;
   min-height: 36px;
-  padding: 6px 10px 6px 12px;
+  padding-block: 6px;
+  padding-inline: 12px 10px;
   border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
   border-radius: 10px;
   background: color-mix(in srgb, var(--accent) 6%, transparent);

@@ -1,3 +1,4 @@
+import { dirSign, inlineArrow } from './i18n/direction.js'
 import ComponentBoundary from './ComponentBoundary.jsx'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Sidebar from './Sidebar.jsx'
@@ -404,7 +405,7 @@ function Shell() {
     target.setPointerCapture(e.pointerId)
     let latest = startWidth
     const move = (ev) => {
-      latest = clampPaneWidth(startWidth + (startX - ev.clientX), window.innerWidth)
+      latest = clampPaneWidth(startWidth + (startX - ev.clientX) * dirSign(), window.innerWidth)
       setBrowserWidth(latest)
     }
     const done = () => {
@@ -2036,9 +2037,10 @@ function Shell() {
                       savePaneWidth(DEFAULT_PANE_WIDTH)
                     }}
                     onKeyDown={(e) => {
-                      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+                      const along = inlineArrow(e.key)
+                      if (!along) return
                       e.preventDefault()
-                      const step = e.key === 'ArrowLeft' ? -24 : 24
+                      const step = along === 'prev' ? -24 : 24
                       const next = clampPaneWidth(browserWidth + step, window.innerWidth)
                       setBrowserWidth(next)
                       savePaneWidth(next)

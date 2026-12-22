@@ -738,7 +738,7 @@ export default function ChangesModal({ chat }) {
                   setSelected(null)
                 }}
               >
-                <ArrowLeft size={12} weight="bold" />
+                <ArrowLeft className="rtl-flip" size={12} weight="bold" />
                 All files
               </button>
               <span className={`chg-op chg-op--${file.op}`}>{OP_WORD[file.op]}</span>
@@ -820,7 +820,7 @@ export default function ChangesModal({ chat }) {
                 Clear
               </button>
               <button type="button" className="chg-btn chg-btn--primary" onClick={sendToAgent}>
-                <PaperPlaneTilt size={12} weight="bold" aria-hidden="true" />
+                <PaperPlaneTilt className="rtl-flip" size={12} weight="bold" aria-hidden="true" />
                 {commentWords(totalComments)} - Send to agent
               </button>
             </div>

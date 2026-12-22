@@ -57,7 +57,7 @@ export default function BotTemplateGallery({
                     <span>{template.summary}</span>
                     {connectors.length > 0 && <small>Works with {connectors.join(', ')}</small>}
                   </span>
-                  <CaretRight size={16} className="bt-template-arrow" aria-hidden="true" />
+                  <CaretRight size={16} className="rtl-flip bt-template-arrow" aria-hidden="true" />
                 </button>
               </li>
             )

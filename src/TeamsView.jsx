@@ -1,3 +1,4 @@
+import { inlineArrow } from './i18n/direction.js'
 import LoadingIndicator from './LoadingIndicator.jsx'
 import MotionFold from './MotionFold.jsx'
 import PickerMenu from './PickerMenu.jsx'
@@ -283,7 +284,8 @@ function Team({ team, teams, onSelect, request, self, reload, harnesses, renderA
     }
   }
   const move = (event, index) => {
-    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+    const along = inlineArrow(event.key)
+    const step = along === 'next' ? 1 : along === 'prev' ? -1 : 0
     const to = event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1 : (index + step + TABS.length) % TABS.length
     if (!step && event.key !== 'Home' && event.key !== 'End') return
     event.preventDefault()

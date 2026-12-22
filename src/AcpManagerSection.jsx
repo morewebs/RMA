@@ -72,7 +72,7 @@ function AcpEditor({ title, onClose, onSubmit, children }) {
     <div className="dv-modal-backdrop dv-hm-stack">
       <div className="dv-modal dv-apps-editor acp-editor" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}>
         <header className="dv-modal-head">
-          <button type="button" className="dv-modal-close screen-back" aria-label="Back" onClick={onClose}><CaretLeft /></button>
+          <button type="button" className="dv-modal-close screen-back" aria-label="Back" onClick={onClose}><CaretLeft className="rtl-flip" /></button>
           <h2 className="dv-modal-title">{title}</h2>
         </header>
         {form}
@@ -407,7 +407,7 @@ export default function AcpManagerSection({
                   setFieldErrors((prev) => ({ ...prev, args: undefined }))
                   setForm({ ...form, argsText: e.target.value })
                 }}
-                placeholder="acp --stdio"
+                dir="ltr" placeholder="acp --stdio"
                 spellCheck={false}
               />
               {fieldErrors.args && <span className="op-field-err">{fieldErrors.args}</span>}

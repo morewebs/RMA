@@ -12,7 +12,7 @@
   border: 0;
   background: transparent;
   color: var(--text-2);
-  text-align: left;
+  text-align: start;
   font-size: 13px;
   cursor: pointer;
 }
@@ -107,26 +107,26 @@
 .file-change-line {
   display: flex;
   min-width: max-content;
-  padding-right: 16px;
-  border-left: 3px solid transparent;
+  padding-inline-end: 16px;
+  border-inline-start: 3px solid transparent;
 }
 
 .file-change-line.is-add {
   background: rgba(74, 180, 100, 0.14);
-  border-left-color: var(--green);
+  border-inline-start-color: var(--green);
 }
 
 .file-change-line.is-del {
   background: rgba(248, 113, 113, 0.12);
-  border-left-color: var(--red);
+  border-inline-start-color: var(--red);
 }
 
 .file-change-number {
   width: 48px;
-  padding-right: 10px;
+  padding-inline-end: 10px;
   flex: none;
   color: var(--text-3);
-  text-align: right;
+  text-align: end;
   user-select: none;
 }
 

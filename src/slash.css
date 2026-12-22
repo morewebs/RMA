@@ -30,7 +30,7 @@
   margin: 0 0 4px;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: var(--tracking-wider);
   text-transform: uppercase;
   opacity: 0.6;
 }
@@ -60,7 +60,7 @@
 
 .sl-help-how {
   font-size: 12px;
-  text-align: right;
+  text-align: end;
   max-width: 220px;
 }
 
@@ -70,7 +70,7 @@
     gap: 2px;
   }
   .sl-help-how {
-    text-align: left;
+    text-align: start;
   }
 }
 

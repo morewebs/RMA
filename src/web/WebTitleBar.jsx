@@ -30,7 +30,7 @@ export default function WebTitleBar({
         </button>
         <div className="web-tb-title">RMA</div>
         {canBack && <button type="button" className="web-tb-toggle" onClick={onBack} aria-label="Back">
-          <ArrowLeft size={21} />
+          <ArrowLeft className="rtl-flip" size={21} />
         </button>}
         <button type="button" className="web-tb-toggle" onClick={onNewChat} aria-label="New chat">
           <Plus size={23} />
@@ -63,7 +63,7 @@ export default function WebTitleBar({
           title="Back"
           aria-label="Back"
         >
-          <ArrowLeft size={16} weight="bold" />
+          <ArrowLeft className="rtl-flip" size={16} weight="bold" />
         </button>
         <button
           type="button"
@@ -73,7 +73,7 @@ export default function WebTitleBar({
           title="Forward"
           aria-label="Forward"
         >
-          <ArrowRight size={16} weight="bold" />
+          <ArrowRight className="rtl-flip" size={16} weight="bold" />
         </button>
       </div>
       <div className="web-tb-title">

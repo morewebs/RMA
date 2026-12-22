@@ -114,7 +114,7 @@ export default function MobileView() {
                         />
                         {device.online ? 'Online' : 'Offline'}
                       </span>
-                      <CaretRight className="mobile-device-chevron" size={13} aria-hidden="true" />
+                      <CaretRight className="rtl-flip mobile-device-chevron" size={13} aria-hidden="true" />
                     </button>
                   </li>
                 ))}

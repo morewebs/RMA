@@ -401,6 +401,7 @@ export default function EndpointManager({ harness, deviceId = null, onChanged = 
           <label className="dv-host">
             Base URL
             <input
+              dir="ltr"
               value={form.baseUrl}
               onChange={(e) => setForm((f) => ({ ...f, baseUrl: e.target.value }))}
               placeholder="http://localhost:4000/v1"
@@ -420,6 +421,7 @@ export default function EndpointManager({ harness, deviceId = null, onChanged = 
           <label className="dv-host">
             Model-list path override (optional)
             <input
+              dir="ltr"
               value={form.modelsPath}
               onChange={(e) => setForm((f) => ({ ...f, modelsPath: e.target.value }))}
               placeholder="v1/models"
@@ -430,6 +432,7 @@ export default function EndpointManager({ harness, deviceId = null, onChanged = 
           <label className="dv-host">
             Default model (optional - the chat's pick when none is named)
             <input
+              dir="ltr"
               value={form.defaultModel}
               onChange={(e) => setForm((f) => ({ ...f, defaultModel: e.target.value }))}
               placeholder="my-model-id"

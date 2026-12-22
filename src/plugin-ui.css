@@ -29,7 +29,7 @@
 /* The plugin's initial on its own button: the mark no built-in carries. */
 .plg-input-badge {
   position: absolute;
-  right: -2px;
+  inset-inline-end: -2px;
   bottom: -2px;
   min-width: 11px;
   height: 11px;
@@ -113,7 +113,7 @@
 }
 
 .sb-plugins-title {
-  padding-left: 8px;
+  padding-inline-start: 8px;
 }
 
 .sb-plugin-row {
@@ -129,7 +129,7 @@
   color: var(--text-2);
   font-size: 13px;
   font-weight: 500;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 

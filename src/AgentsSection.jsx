@@ -115,7 +115,7 @@ export default function AgentsSection() {
           onChoose={onChoose}
           onClose={closePicker}
           opener={picker.opener}
-          align="right"
+          align="end"
           wide={wide}
           renderSubline={renderSubline}
         />

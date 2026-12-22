@@ -17,7 +17,7 @@
   margin: 0;
   font-size: 32px;
   font-weight: 650;
-  letter-spacing: -0.035em;
+  letter-spacing: var(--tracking-tightest);
   line-height: 1.16;
 }
 
@@ -259,7 +259,7 @@ ul.account-device-meta {
 
 @container account (width <= 440px) {
   .account-link { flex-wrap: wrap; }
-  .account-link button { margin-left: 30px; }
+  .account-link button { margin-inline-start: 30px; }
   .account-header {
     margin-bottom: 22px;
   }
@@ -278,7 +278,7 @@ ul.account-device-meta {
 
   .account-cloud-icon { width: 20px; height: 20px; background: transparent; }
   .account-cloud-heading { gap: 10px; margin-bottom: var(--space-2); }
-  .account-cloud .pn-row { padding-left: 30px; }
+  .account-cloud .pn-row { padding-inline-start: 30px; }
   .account-cloud .pn-name { font: 500 var(--type-label) var(--font-sans); }
   .account-link { margin-top: 0; }
   .account-link-copy { align-items: flex-start; }
@@ -301,7 +301,7 @@ ul.account-device-meta {
 
   .account-machines {
     grid-column: 2;
-    margin-left: -12px;
+    margin-inline-start: -12px;
     min-height: 44px;
   }
 }

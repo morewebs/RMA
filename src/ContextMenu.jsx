@@ -1,3 +1,5 @@
+import { direction } from './i18n/index.js'
+import { inlineArrow } from './i18n/direction.js'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CaretRight } from '@phosphor-icons/react'
@@ -22,7 +24,7 @@ import './contextmenu.css'
  * icon actions with inline: true share a row. The rules live in context-menu.js.
  * Pass x/y for a pointer menu or anchor for a button that toggles this menu.
  */
-export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below', anchorAlign = 'right', items, onClose, compact = false, label = null }) {
+export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below', anchorAlign = 'end', items, onClose, compact = false, label = null }) {
   const menuId = useId()
   const ref = useRef(null)
   const subRef = useRef(null)
@@ -105,8 +107,8 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
       const size = el.getBoundingClientRect()
       const trigger = anchor?.getBoundingClientRect()
       const view = { width, height, offsetTop, offsetLeft }
-      const attached = fitTriggerPicker(trigger, size, view, { prefer: anchorSide, align: anchorAlign })
-      const at = attached ?? fitPicker({ left: x ?? 8, top: y ?? 8 }, size, view)
+      const attached = fitTriggerPicker(trigger, size, view, { prefer: anchorSide, align: anchorAlign, dir: direction() })
+      const at = attached ?? fitPicker({ left: x ?? 8, top: y ?? 8 }, size, view, 'below', direction())
       if (attached) el.style.maxHeight = `${attached.maxHeight}px`
       el.style.left = `${at.left}px`
       el.style.top = `${attached?.visualTop ?? at.top}px`
@@ -121,6 +123,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
         vw: width,
         vh: height,
         offsetTop,
+        dir: direction(),
       })
       list.style.left = `${subAt.left}px`
       list.style.top = `${subAt.top}px`
@@ -177,17 +180,18 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
     if (actions.length === 0) return
     const at = actions.findIndex(({ i }) => i === cursor)
     let next = stepCursor(actions, at, e.key)
-    if (items[cursor]?.inline && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    const along = inlineArrow(e.key)
+    if (items[cursor]?.inline && along) {
       const inlineActions = actions.filter(({ item }) => item.inline)
       const inlineAt = inlineActions.findIndex(({ i }) => i === cursor)
-      next = stepCursor(inlineActions, inlineAt, e.key === 'ArrowLeft' ? 'ArrowUp' : 'ArrowDown')
+      next = stepCursor(inlineActions, inlineAt, along === 'prev' ? 'ArrowUp' : 'ArrowDown')
     }
     if (next != null) {
       e.preventDefault()
       if (hasInlineActions) ref.current?.focus({ preventScroll: true })
       setCursor(next)
       if (next !== open) setOpen(null)
-    } else if (e.key === 'ArrowRight' && items[cursor]?.submenu) {
+    } else if (along === 'next' && items[cursor]?.submenu) {
       e.preventDefault()
       openSub(cursor, true)
     } else if (e.key === 'Enter' || e.key === ' ') {
@@ -200,7 +204,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
 
   const onSubKeyDown = (e) => {
     e.stopPropagation()
-    if (e.key === 'Escape' || e.key === 'ArrowLeft') {
+    if (e.key === 'Escape' || inlineArrow(e.key) === 'prev') {
       e.preventDefault()
       setOpen(null)
       ref.current?.focus()
@@ -250,7 +254,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
           {item.hint && !item.inline && <span className="ctx-hint">{item.hint}</span>}
           {item.submenu && (
             <span className="ctx-caret" aria-hidden="true">
-              <CaretRight size={14} weight="bold" />
+              <CaretRight className="rtl-flip" size={14} weight="bold" />
             </span>
           )}
         </span>
@@ -281,7 +285,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
           aria-label={label}
           aria-activedescendant={hasInlineActions && cursor >= 0 ? `${menuId}-${cursor}` : undefined}
           tabIndex={-1}
-          style={{ left: x, top: y }}
+          /* physical: a pointer position */ style={{ left: x, top: y }}
           onKeyDown={onKeyDown}
           onPointerDown={(e) => e.stopPropagation()}
           onContextMenu={(e) => e.preventDefault()}

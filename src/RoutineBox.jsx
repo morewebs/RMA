@@ -1171,7 +1171,7 @@ export default function RoutineBox({
           onClick={() => setChiefOpen((open) => !open)}
         >
           <span className="bs-collapse-title">
-            {chiefOpen ? <CaretDown size={14} aria-hidden="true" /> : <CaretRight size={14} aria-hidden="true" />}
+            {chiefOpen ? <CaretDown size={14} aria-hidden="true" /> : <CaretRight className="rtl-flip" size={14} aria-hidden="true" />}
             <Crown size={15} aria-hidden="true" />
             <span>Chief of Staff</span>
             <span className={`bs-badge ${chief?.enabled ? 'bs-badge--ok' : 'bs-badge--muted'}`}>

@@ -14,10 +14,10 @@
 // the lists below, checked by src/features/settings-registry.js.
 
 import { CATALOG, GROUPS, fuzzyScore } from './shortcuts.js'
+import { N_, t } from './i18n/index.js'
 import { harnessName } from './harness-names.js'
 import { chatTitle, text } from './shape.js'
 import { pluginSlug } from './plugin-runtime.js'
-import { t } from './i18n/index.js'
 import { FEATURE_ENTRIES } from '#feature-manifests'
 import { buildSettingsRegistry, placeGroups, placeSections, row } from './features/settings-registry.js'
 
@@ -80,6 +80,8 @@ const ROWS = [
   row('new-tasks-model', 'new-tasks', 'Model', 'Which model answers in the chat.', ['default', 'catalog']),
   row('new-tasks-effort', 'new-tasks', 'Effort', 'How much reasoning the model does before answering.', ['reasoning', 'tier', 'thinking', 'depth']),
   row('new-tasks-permission', 'new-tasks', 'Permission', 'When the app must ask before taking an action.', ['approval', 'ask', 'mode']),
+  // Someone facing a language they cannot read types their own word for it.
+  row('appearance-language', 'appearance', N_('Language'), N_('The language RMA shows.'), ['locale', 'translation', 'langue', 'idioma', 'Sprache', 'lingua', 'língua', 'язык', 'dil', 'bahasa', '语言', '語言', '言語', '언어', 'भाषा', 'ভাষা', 'ภาษา', 'لغة']),
   row('appearance-density', 'appearance', 'Compact density', 'Pulls the rows and gutters in.', ['spacing', 'layout', 'comfortable']),
   row('appearance-motion', 'appearance', 'Reduce motion', 'Turns off decorative motion and picker transitions.', ['animation', 'accessibility', 'transition']),
   row('appearance-privacy', 'appearance', 'Privacy mode', 'Blurs titles, paths, and the transcript for recordings.', ['blur', 'recording', 'stream', 'hide', 'screen']),

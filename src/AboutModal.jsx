@@ -169,7 +169,7 @@ function AboutScreen({
     <div className="ab-screen" ref={panelRef} tabIndex={-1} role="region" aria-label={title}>
       <header className="ab-toolbar">
         <button type="button" className="ab-back" onClick={back} aria-label="Back">
-          <CaretLeft size={22} />
+          <CaretLeft className="rtl-flip" size={22} />
         </button>
         <h1 className="ab-toolbar-title">{title}</h1>
       </header>
@@ -203,7 +203,7 @@ function AboutScreen({
                 <span className="ab-row-label">Third-party licenses</span>
                 <span className="ab-row-value">Notices bundled with this build</span>
               </span>
-              <CaretRight size={18} />
+              <CaretRight className="rtl-flip" size={18} />
             </button>
             <button type="button" className="ab-row ab-row--link" onClick={onCredits}>
               <span className="ab-row-copy"><span className="ab-row-label">{t('Credits')}</span></span>

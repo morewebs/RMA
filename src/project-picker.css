@@ -21,7 +21,7 @@
 /* Under the name, past the 16px icon and its 8px gap. */
 .project-picker-detail {
   margin-top: 1px;
-  padding-left: 24px;
+  padding-inline-start: 24px;
   color: var(--text-3);
   font-size: 11.5px;
   line-height: 15px;

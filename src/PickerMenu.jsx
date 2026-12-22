@@ -1,10 +1,11 @@
+import { direction } from './i18n/index.js'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, MagnifyingGlass, X, ArrowLeft } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
 import { useBack } from './use-back.js'
 import { fitPicker, fitTriggerPicker, isRealPoint, resolvePickerSpot } from './picker-anchor.js'
-import { filterPickerItems } from './picker-filter.js'
+import { filterPickerItems, matchRange } from './picker-filter.js'
 import { menuEdge } from './surface-motion.js'
 import './pickermenu.css'
 import { useDialog } from './dialog-focus.js'
@@ -29,15 +30,13 @@ function PickerQuery({ inputRef, value, onInput, hint, label }) {
 // The typed text inside a row's name, marked while searching. Names that are
 // not plain text (a mark, a component) are left as they are.
 function markMatch(name, query) {
-  const needle = query.trim()
-  if (!needle || typeof name !== 'string') return name
-  const at = name.toLowerCase().indexOf(needle.toLowerCase())
-  if (at < 0) return name
+  const hit = typeof name === 'string' ? matchRange(name, query) : null
+  if (!hit) return name
   return (
     <>
-      {name.slice(0, at)}
-      <span className="nc-match">{name.slice(at, at + needle.length)}</span>
-      {name.slice(at + needle.length)}
+      {name.slice(0, hit.start)}
+      <span className="nc-match">{name.slice(hit.start, hit.end)}</span>
+      {name.slice(hit.end)}
     </>
   )
 }
@@ -83,7 +82,7 @@ export default function PickerMenu({
   hideSearch,
   leaving,
   place = 'below',
-  align = 'left',
+  align = 'start',
   presentation = 'picker',
   onBack = null,
 }) {
@@ -110,7 +109,7 @@ export default function PickerMenu({
     const opensHere = rect && (!isRealPoint(anchor) || button.getAttribute('aria-expanded') === 'true' ||
       (anchor.left >= rect.left && anchor.left <= rect.right && anchor.top >= rect.top && anchor.top <= rect.bottom))
     openerRef.current = opener ?? (opensHere ? button : null)
-    return resolvePickerSpot(anchor, triggerRef.current?.getBoundingClientRect?.() ?? null)
+    return resolvePickerSpot(anchor, triggerRef.current?.getBoundingClientRect?.() ?? null, direction())
   })
 
   const filtered = filterPickerItems(items, query)
@@ -173,8 +172,8 @@ export default function PickerMenu({
       el.style.maxWidth = `${Math.max(0, viewport.width - 16)}px`
       const size = el.getBoundingClientRect()
       const rect = openerRef.current?.getBoundingClientRect()
-      const anchored = fitTriggerPicker(rect, size, viewport, { prefer: place, align })
-      const position = anchored ?? fitPicker(spot, size, viewport, place)
+      const anchored = fitTriggerPicker(rect, size, viewport, { prefer: place, align, dir: direction() })
+      const position = anchored ?? fitPicker(spot, size, viewport, place, direction())
       if (anchored) {
         el.style.maxHeight = `${Math.min(heightLimit, anchored.maxHeight)}px`
         markScrolling(el)
@@ -306,7 +305,7 @@ export default function PickerMenu({
       onKeyDown={onKeyDown}
     >
       {actions && (phone || onBack) && <div className="ca-add-heading">
-        {onBack ? <button type="button" onClick={onBack} aria-label="Back to Add to chat"><ArrowLeft size={20} /></button> : <span className="ca-add-heading-space" />}
+        {onBack ? <button type="button" onClick={onBack} aria-label="Back to Add to chat"><ArrowLeft className="rtl-flip" size={20} /></button> : <span className="ca-add-heading-space" />}
         <span>{label}</span>
         <button type="button" onClick={onClose} aria-label="Close Add to chat"><X size={20} /></button>
       </div>}
@@ -356,7 +355,12 @@ export default function PickerMenu({
                     {renderIcon?.(item)}
                     {/* an item marked veiled carries the user's own name for a thing
                         (a project, a machine): privacy mode blurs it */}
-                    <span className={item.veiled ? 'nc-item-name pv' : 'nc-item-name'}>{markMatch(item.name, query)}</span>
+                    <span
+                      className={item.veiled ? 'nc-item-name pv' : 'nc-item-name'}
+                      // A name in its own language is read and shaped as that language.
+                      lang={item.lang}
+                      dir={item.lang ? 'auto' : undefined}
+                    >{markMatch(item.name, query)}</span>
                     {/* the catalog's second fact about the row (a model's cost
                         tier): ordered after the marks so it takes the full
                         width under them, see nc-item-detail */}

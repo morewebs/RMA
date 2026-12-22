@@ -44,7 +44,7 @@ export function SettingsCategoryNav({
                 </span>
               )}
             </span>
-            {compact && <CaretRight size={14} className="stg-nav-chevron" aria-hidden="true" />}
+            {compact && <CaretRight size={14} className="rtl-flip stg-nav-chevron" aria-hidden="true" />}
           </button>
         )
       })}
@@ -70,7 +70,7 @@ export function SettingsCategoryHeader({
             onClick={backToDirectory}
             aria-label={`${currentCategory.label}, back to settings categories`}
           >
-            <CaretLeft size={18} aria-hidden="true" />
+            <CaretLeft className="rtl-flip" size={18} aria-hidden="true" />
             {hasSections ? currentCategory.label : 'Settings'}
           </button>
         </header>

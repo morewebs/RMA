@@ -1,3 +1,4 @@
+import { mirrorArrow } from './i18n/direction.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArrowRight, CalendarDots, MagnifyingGlass, Plus, WarningCircle, X } from '@phosphor-icons/react'
 import AutomationForm from './AutomationForm.jsx'
@@ -127,7 +128,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
   const chooseTab = (event, index) => {
     const targets = { ArrowLeft: (index + VIEWS.length - 1) % VIEWS.length,
       ArrowRight: (index + 1) % VIEWS.length, Home: 0, End: VIEWS.length - 1 }
-    const target = targets[event.key]
+    const target = targets[mirrorArrow(event.key)]
     if (!Number.isInteger(target)) return
     event.preventDefault()
     const { id } = VIEWS[target]
@@ -184,7 +185,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
                       <span className="am-caption">Next scheduled run</span>
                       {next ? (
                         <button type="button" className="am-upcoming-name" onClick={() => revealNext(next.rule.id)}>
-                          <span className="pv">{next.rule.name}</span><ArrowRight size={14} aria-hidden="true" />
+                          <span className="pv">{next.rule.name}</span><ArrowRight className="rtl-flip" size={14} aria-hidden="true" />
                         </button>
                       ) : <strong>No scheduled run</strong>}
                       <span className="am-upcoming-time">

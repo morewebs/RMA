@@ -18,7 +18,7 @@
     radial-gradient(46% 38% at 14% 92%, rgba(255, 148, 72, 0.08), transparent 62%),
     var(--door-frame);
   color: var(--door-text);
-  font: 14px/1.5 Inter, system-ui, -apple-system, sans-serif;
+  font: 14px/1.5 var(--font-sans, Inter, system-ui, sans-serif);
 }
 .web-signin.is-embedded {
   background: var(--door-frame);
@@ -65,7 +65,7 @@
   gap: 10px;
   font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.025em;
+  letter-spacing: var(--tracking-display);
   color: var(--door-text);
 }
 .web-signin-brand.is-centered {
@@ -131,7 +131,7 @@
   font-size: 28px;
   line-height: 1.22;
   font-weight: 500;
-  letter-spacing: -0.034em;
+  letter-spacing: var(--tracking-title);
 }
 .web-signin-panel-heading {
   display: flex;
@@ -166,7 +166,7 @@
   box-shadow: 0 28px 80px -30px rgba(0, 0, 0, 0.78);
 }
 .web-signin-door > .web-machine-display { margin-bottom: 22px; }
-.web-signin-door h1 { font-size: 23px; letter-spacing: -0.03em; }
+.web-signin-door h1 { font-size: 23px; letter-spacing: var(--tracking-headline); }
 .web-signin-door > p {
   margin: 10px 0 0;
   color: var(--door-muted);
@@ -251,7 +251,7 @@
   font-size: 15px;
   font-weight: 500;
   line-height: 1.45;
-  letter-spacing: -0.015em;
+  letter-spacing: var(--tracking-close);
   overflow-wrap: anywhere;
 }
 .web-signin-machine-platform {
@@ -270,7 +270,7 @@
 }
 .web-machine-display > svg:first-child { display: block; width: 100%; height: 100%; }
 .web-machine-screen { fill: #181c24; }
-.web-machine-mark { position: absolute; top: 15px; left: 27px; width: 18px; height: 18px; }
+.web-machine-mark { position: absolute; top: 15px; inset-inline-start: 27px; width: 18px; height: 18px; }
 .is-offline .web-machine-display { opacity: 0.65; }
 .is-offline .web-machine-mark { filter: grayscale(1); opacity: 0.55; }
 
@@ -498,7 +498,7 @@
     padding: 18px;
   }
   .web-signin-machine-row > .web-machine-display { grid-row: 1 / span 2; width: 52px; height: 42px; }
-  .web-signin-machine-row .web-machine-mark { top: 11px; left: 20px; width: 12px; height: 12px; }
+  .web-signin-machine-row .web-machine-mark { top: 11px; inset-inline-start: 20px; width: 12px; height: 12px; }
   .web-signin-machine-status { grid-column: 2; }
   .web-signin-open { grid-column: 1 / -1; width: 100%; margin-top: 6px; min-height: 40px; }
   .web-signin-machine-note { padding: 12px 18px; }

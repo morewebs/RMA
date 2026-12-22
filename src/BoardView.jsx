@@ -5,6 +5,7 @@
 // hand. Pending backlog cards hold saved prompts with an optional project and
 // App so a task can wait here until the person clicks Start chat.
 
+import { mirrorArrow } from './i18n/direction.js'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { rowPositions, settleRows } from './surface-motion.js'
 import MotionFold from './MotionFold.jsx'
@@ -589,7 +590,7 @@ export default function BoardView({
                           }}
                           onKeyDown={(e) => {
                             if (e.target.closest('input, textarea')) return
-                            const target = stageMoveFromKey(e.key, card.stage, e)
+                            const target = stageMoveFromKey(mirrorArrow(e.key), card.stage, e)
                             if (!target) return
                             e.preventDefault()
                             moveCard(card, target)
@@ -661,7 +662,7 @@ export default function BoardView({
                                 }
                                 onClick={() => moveCard(card, prevStage)}
                               >
-                                <ArrowLeft size={12} weight="bold" />
+                                <ArrowLeft className="rtl-flip" size={12} weight="bold" />
                               </button>
                               <button
                                 type="button"
@@ -673,7 +674,7 @@ export default function BoardView({
                                 }
                                 onClick={() => moveCard(card, nextStage)}
                               >
-                                <ArrowRight size={12} weight="bold" />
+                                <ArrowRight className="rtl-flip" size={12} weight="bold" />
                               </button>
                               {card.overridden && (
                                 <button

@@ -116,7 +116,7 @@ export default function SidebarShortcutsSetting({ tools, onChange, web = false }
           onChoose={(direction) => moveWithButton(picker.id, shown[pickedIndex + (direction === 'up' ? -1 : 1)], picker.opener)}
           onClose={closePicker}
           opener={picker.opener}
-          align="right"
+          align="end"
           hideSearch
           presentation="actions"
         />

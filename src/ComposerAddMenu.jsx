@@ -68,7 +68,7 @@ export default function ComposerAddMenu({ composerKey, takesImages, disabled, pi
     </button>
     {open && <PickerMenu label={screen === 'root' ? 'Add to chat' : screen === 'pages' ? 'Choose a page' : 'Browser context'} presentation="actions" items={items} groups={[]} hideSearch portal place="above" opener={trigger.current} onClose={close} onBack={screen !== 'root' ? () => setScreen(screen === 'browser' && pages.length > 1 ? 'pages' : 'root') : null} onChoose={choose}
       renderIcon={item => { const Icon = ICONS[item.icon] || PuzzlePiece; return <span className="ca-add-icon">{item.input ? <PluginGlyph name={item.input.icon} size={22} /> : <Icon size={22} weight="regular" />}</span> }}
-      renderTrailing={item => <>{item.state?.state === 'busy' && <span className="ca-action-status">Working</span>}{item.state?.state === 'active' && <span className="ca-action-status">Active</span>}{item.hint && <span className="ca-add-hint">{item.hint === 'submenu' ? <CaretRight size={15} /> : item.hint}</span>}</>}
+      renderTrailing={item => <>{item.state?.state === 'busy' && <span className="ca-action-status">Working</span>}{item.state?.state === 'active' && <span className="ca-action-status">Active</span>}{item.hint && <span className="ca-add-hint">{item.hint === 'submenu' ? <CaretRight className="rtl-flip" size={15} /> : item.hint}</span>}</>}
       footer={<p className="ca-add-footnote">{screen === 'root' ? 'PDF, Word, spreadsheets and text up to 10 MB' : 'Added only to this chat when you send'}</p>}
     />}
   </>

@@ -1,0 +1,4 @@
+{
+  "names": ["RMA", "moreweb", "Claude Code", "Codex", "Grok", "Pi", "OpenCode", "Antigravity", "ACP", "MCP", "GitHub", "GitLab", "Gitea", "Telegram", "WhatsApp", "Slack", "Discord", "Linear", "Stripe", "Vercel", "Resend", "Notion", "Cal.com", "n8n", "Spotify", "Windows", "macOS", "Linux", "Android", "iPhone", "Hey RMA"],
+  "patterns": ["(?<![A-Za-z])(Ctrl|Shift|Alt|Win|Cmd|Enter|Esc|Tab)(\\+[^\\s,.)]+)+"]
+}

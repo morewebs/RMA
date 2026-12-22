@@ -37,7 +37,7 @@
 
 .tf-head h1 {
   margin: 0;
-  letter-spacing: -0.02em;
+  letter-spacing: var(--tracking-tight);
   color: var(--text-1);
   font: 570 28px/1.2 var(--font-sans);
 }
@@ -70,7 +70,7 @@
 }
 
 .tf-push-right {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 /* Notices & Errors */
@@ -548,7 +548,7 @@
   font-size: 13px;
   font-weight: 560;
   color: var(--text-2);
-  letter-spacing: 0.01em;
+  letter-spacing: var(--tracking-loose);
 }
 
 .tf-feed-list {

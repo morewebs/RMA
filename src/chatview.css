@@ -205,8 +205,10 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
-  margin: 3px 0 1px 7px;
-  padding: 0 0 0 14px;
+  margin-block: 3px 1px;
+  margin-inline: 7px 0;
+  padding-block: 0;
+  padding-inline: 14px 0;
   border-inline-start: 1px solid var(--line);
 }
 
@@ -246,7 +248,7 @@
 .cv-reasoning-body {
   margin: 6px 0 0;
   padding: 8px 12px;
-  border-left: 1px solid var(--line);
+  border-inline-start: 1px solid var(--line);
   color: var(--text-3);
   font-size: 12.5px;
   line-height: 1.6;
@@ -284,7 +286,7 @@
   margin-top: 14px;
   color: var(--text-1);
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: var(--tracking-snug);
 }
 
 .cv-agent .md-h1 { font-size: 17px; }
@@ -294,12 +296,12 @@
 
 .cv-agent .md-li {
   display: block;
-  padding-left: 14px;
+  padding-inline-start: 14px;
 }
 
 .cv-agent .md-li::before {
   content: '·';
-  margin-right: 7px;
+  margin-inline-end: 7px;
   color: var(--text-3);
 }
 
@@ -329,7 +331,8 @@
   display: block;
   width: fit-content;
   max-width: 100%;
-  margin: 8px 0 8px 14px;
+  margin-block: 8px;
+  margin-inline: 14px 0;
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -344,7 +347,7 @@
 .cv-agent .md-table th,
 .cv-agent .md-table td {
   padding: 5px 10px;
-  text-align: left;
+  text-align: start;
 }
 
 .cv-agent .md-table th {
@@ -368,7 +371,7 @@
 .cv-agent ul,
 .cv-agent ol {
   margin: 6px 0;
-  padding-left: 20px;
+  padding-inline-start: 20px;
 }
 
 .cv-agent ul {
@@ -382,7 +385,7 @@
 .cv-agent ul > li::before {
   content: '·';
   position: absolute;
-  left: -10px;
+  inset-inline-start: -10px;
   color: var(--text-3);
 }
 
@@ -405,7 +408,7 @@
 }
 
 .cv-agent .md-task {
-  margin-right: 6px;
+  margin-inline-end: 6px;
   color: var(--text-3);
   font-size: 12px;
 }
@@ -418,8 +421,9 @@
 
 .cv-agent .md-quote {
   margin: 6px 0;
-  padding: 2px 0 2px 12px;
-  border-left: 2px solid var(--line);
+  padding-block: 2px;
+  padding-inline: 12px 0;
+  border-inline-start: 2px solid var(--line);
   color: var(--text-3);
   font-size: 13px;
   font-style: italic;
@@ -739,7 +743,7 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
 
 .cv-input-panel.is-pending {
   border-inline-start-color: var(--cv-attention);
-  box-shadow: inset 1px 0 var(--cv-attention);
+  box-shadow: inset calc(1px * var(--dir-sign, 1)) 0 var(--cv-attention);
   background: var(--cv-paper);
 }
 
@@ -784,7 +788,7 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
   color: var(--text-3);
   font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: var(--tracking-wider);
   text-transform: uppercase;
 }
 
@@ -810,7 +814,7 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
   color: var(--text-3);
   font-family: var(--font-sans);
   font-size: 11.5px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -830,14 +834,16 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
 .cv-io-meter::after {
   content: '';
   position: absolute;
-  inset: 0 auto 0 0;
+  inset-block: 0;
+  inset-inline: 0 auto;
   width: var(--fill, 16%);
   border-radius: inherit;
   background: var(--text-3);
 }
 
 .cv-io-open {
-  padding: 0 12px 8px 42px;
+  padding-block: 0 8px;
+  padding-inline: 42px 12px;
 }
 
 .cv-io-open code {
@@ -996,7 +1002,7 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
   display: inline-block;
   width: 4px;
   height: 0.85em;
-  margin-left: 3px;
+  margin-inline-start: 3px;
   border-radius: 1px;
   vertical-align: -0.04em;
   background: var(--green);
@@ -1099,7 +1105,7 @@ html[data-reduce-motion] .cv-caret {
   color: var(--text-3);
   font-size: 11px;
   font-weight: 500;
-  letter-spacing: 0.02em;
+  letter-spacing: var(--tracking-wide);
 }
 
 .cv-queue-resume {
@@ -1120,7 +1126,8 @@ html[data-reduce-motion] .cv-caret {
   align-items: center;
   gap: 8px;
   min-height: 36px;
-  padding: 2px 4px 2px 8px;
+  padding-block: 2px;
+  padding-inline: 8px 4px;
   border-radius: 8px;
   color: var(--text-2);
   font-size: 13px;
@@ -1317,7 +1324,7 @@ html[data-reduce-motion] .cv-dev-chip {
 .ci-close {
   position: absolute;
   top: 8px;
-  right: 8px;
+  inset-inline-end: 8px;
   z-index: 1;
   background: var(--bg-side);
 }
@@ -1622,7 +1629,8 @@ html[data-reduce-motion] .cv-user-action {
 }
 
 .cv-steps {
-  margin: 4px 0 2px 10px;
+  margin-block: 4px 2px;
+  margin-inline: 10px 0;
   padding: 0;
   list-style: none;
   border-inline-start: 1px solid var(--line-control);
@@ -1632,16 +1640,16 @@ html[data-reduce-motion] .cv-user-action {
 .cv-step::before {
   content: '';
   position: absolute;
-  left: -1px;
+  inset-inline-start: -1px;
   top: 0;
   width: 10px;
   height: 19px;
   border-inline-start: 1px solid var(--line-control);
   border-bottom: 1px solid var(--line-control);
-  border-bottom-left-radius: 6px;
+  border-end-start-radius: 6px;
   pointer-events: none;
 }
-.cv-step:last-child { box-shadow: -1px 0 var(--bg-app); }
+.cv-step:last-child { box-shadow: calc(-1px * var(--dir-sign, 1)) 0 var(--bg-app); }
 
 .cv-step-line {
   display: flex;

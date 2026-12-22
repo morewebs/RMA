@@ -38,7 +38,7 @@
 .bt-page-head h1 {
   margin: 0;
   font: 570 28px/1.2 var(--font-sans);
-  letter-spacing: -0.02em;
+  letter-spacing: var(--tracking-tight);
   color: var(--text-1);
 }
 
@@ -326,7 +326,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 4px 4px 4px 0;
+  padding-block: 4px;
+  padding-inline: 0 4px;
 }
 
 .bt-list-main {
@@ -339,7 +340,7 @@
   border: 0;
   background: transparent;
   color: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -483,7 +484,8 @@
   align-items: center;
   gap: 6px;
   align-self: flex-start;
-  padding: 4px 8px 4px 4px;
+  padding-block: 4px;
+  padding-inline: 4px 8px;
   border: 0;
   border-radius: var(--radius-compact);
   background: transparent;
@@ -532,7 +534,7 @@
 .bt-home-title-row h1 {
   margin: 0;
   font: 600 var(--type-title) var(--font-sans);
-  letter-spacing: -0.02em;
+  letter-spacing: var(--tracking-tight);
   color: var(--text-1);
 }
 
@@ -1181,7 +1183,7 @@
   color: var(--text-1);
   font-family: var(--font-mono);
   font-size: 12px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -1300,7 +1302,7 @@
 
 .bt-warn-list {
   margin: 0;
-  padding-left: 16px;
+  padding-inline-start: 16px;
   display: grid;
   gap: 4px;
   font: 400 var(--type-caption) var(--font-sans);
@@ -1375,7 +1377,8 @@ html[data-reduce-motion] .bt-seg-btn {
 .bt-face--editor { --face-size: 68px; }
 .bt-face-mark {
   position: absolute;
-  inset: auto 0 0 auto;
+  inset-block: auto 0;
+  inset-inline: auto 0;
   background: #2c2836;
   color: var(--text-1);
   border-radius: 4px;
@@ -1708,7 +1711,7 @@ html[data-reduce-motion] .bt-seg-btn {
   cursor: pointer;
 }
 .bt-options-toggle:hover { background: var(--surface-hover); }
-.bt-options-toggle small { margin-left: auto; text-align: end; color: var(--text-2); font: 400 12px/1.5 var(--font-sans); }
+.bt-options-toggle small { margin-inline-start: auto; text-align: end; color: var(--text-2); font: 400 12px/1.5 var(--font-sans); }
 .bt-options-toggle svg { flex: none; }
 .bt-options-toggle[aria-expanded="true"] svg { rotate: 180deg; }
 .bt-options-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
@@ -1789,4 +1792,4 @@ html[data-reduce-motion] .bt-seg-btn {
   cursor: pointer;
 }
 .bt-identity-picker:hover, .bt-identity-picker[aria-expanded='true'] { background: var(--surface-control); }
-.bt-identity-picker > svg { position: absolute; right: 0; bottom: 0; width: 21px; height: 21px; padding: 4px; border-radius: 50%; background: #383044; }
+.bt-identity-picker > svg { position: absolute; inset-inline-end: 0; bottom: 0; width: 21px; height: 21px; padding: 4px; border-radius: 50%; background: #383044; }

@@ -301,16 +301,16 @@ export default function SplitArea({ layout, setLayout, renderPane, labelFor, onD
       onClose={() => { setZoom(null); onClosePane?.(node.id) }} onSplit={split} onPopOut={onPopOut} onDropInPane={onDropInPane} onPreview={setPreview} onClearPreview={clearPreview} />)}
     </PaneMotion>
     {!zoomId && geometry.dividers.map(d => <div key={d.id} data-divider-id={d.id} className={`split-divider split-divider--${d.dir}`}
-      style={{ left: `${d.x * 100}%`, top: `${d.y * 100}%`, width: d.dir === 'row' ? 9 : `${d.w * 100}%`, height: d.dir === 'col' ? 9 : `${d.h * 100}%` }}
+      /* physical: pane geometry is not mirrored */ style={{ left: `${d.x * 100}%`, top: `${d.y * 100}%`, width: d.dir === 'row' ? 9 : `${d.w * 100}%`, height: d.dir === 'col' ? 9 : `${d.h * 100}%` }}
       role="separator" tabIndex={0} aria-label="Resize the panes" aria-orientation={d.dir === 'row' ? 'vertical' : 'horizontal'}
       aria-valuenow={Math.round((d.dir === 'row' ? (d.x - d.bounds.x) / d.bounds.w : (d.y - d.bounds.y) / d.bounds.h) * 100)} aria-valuemin={0} aria-valuemax={100}
       title="Drag to resize - double-click to equalize" onPointerDown={e => startResize(e, d)} onDoubleClick={() => setLayout(l => { const candidate = balanceSplit(l, d.splitId); return layoutFits(candidate, room.width, room.height) ? candidate : l })}
       onKeyDown={e => { const keys = d.dir === 'row' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown']; if (!keys.includes(e.key)) return; e.preventDefault(); setLayout(l => resizeWorkspaceDivider(l, d, (e.key === keys[0] ? -1 : 1) * (e.shiftKey ? .1 : .025), room.width, room.height)) }} />)}
     {preview?.rect && <div className="split-drop" style={position(preview.rect)} aria-hidden="true"><span>{preview.label}</span></div>}
-    {preview?.targets && <div className="split-targets" style={{ left: `calc(${(preview.targets.x + preview.targets.w / 2) * 100}% - 65px)`, top: `calc(${(preview.targets.y + preview.targets.h / 2) * 100}% - 57px)` }} aria-hidden="true">
+    {preview?.targets && <div /* physical: pane geometry is not mirrored */ className="split-targets" style={{ left: `calc(${(preview.targets.x + preview.targets.w / 2) * 100}% - 65px)`, top: `calc(${(preview.targets.y + preview.targets.h / 2) * 100}% - 57px)` }} aria-hidden="true">
       {['top', 'left', 'center', 'right', 'bottom'].map(zone => <span key={zone} className={`split-target split-target--${zone}${zone === preview.zone ? ' on' : ''}`}>{({ top: '↑', left: '←', center: 'Swap', right: '→', bottom: '↓' })[zone]}</span>)}
     </div>}
-    {dragging && dragLeaf && <div ref={ghostRef} className="split-drag-ghost" style={{ left: dragging.x, top: dragging.y }}>{labelFor(dragLeaf)}</div>}
+    {dragging && dragLeaf && <div /* physical: pane geometry is not mirrored */ ref={ghostRef} className="split-drag-ghost" style={{ left: dragging.x, top: dragging.y }}>{labelFor(dragLeaf)}</div>}
     {layoutControl && <WorkspaceLayouts layout={layout} width={room.width} height={room.height} anchor={layoutControl} currentChat={currentChat}
       onPreset={preset => { setZoom(null); const candidate = presetLayout(latest.current, preset); if (layoutFits(candidate, room.width, room.height)) setLayout(candidate) }}
       onEqualize={() => setLayout(l => { const candidate = equalizeWorkspace(l); return layoutFits(candidate, room.width, room.height) ? candidate : l })} onSave={onSaveLayout} onRestore={onRestoreLayout} onClose={closePanel} />}

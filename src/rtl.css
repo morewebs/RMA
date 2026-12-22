@@ -1,0 +1,191 @@
+/*
+  What a right-to-left page needs beyond logical properties. The stylesheets
+  use start and end, so most of them mirror on their own; this is the rest.
+  Only windows with <html dir="rtl"> are touched: overlay windows keep their
+  geometry.
+*/
+
+html[dir='rtl'] {
+  --dir-sign: -1;
+}
+
+/* Left to right in every language: code, diffs, paths, commands, keys, ids,
+   time axes, the drop targets of split panes and the title bar, whose window
+   buttons stay where Windows puts them. A rule that sets the monospaced font
+   belongs in this list. */
+html[dir='rtl'] :is(
+  .ltr,
+  pre,
+  code,
+  kbd,
+  samp,
+  .titlebar,
+  .kb-keys,
+  .sb-search-keys,
+  .file-change-panel,
+  .chg-diff,
+  .mx-strip,
+  .mx-band,
+  .effort-panel-slider,
+  .split-targets,
+  .bw-address input,
+  .bp-address,
+  .bs-mono,
+  .bs-count,
+  .bs-code-box,
+  .bs-metric-value,
+  .bs-bar-val,
+  .bs-formula-tag,
+  .enroll-machine-terminal-head strong,
+  .enroll-machine-command textarea,
+  .enroll-machine-link input,
+  .dv-apps-code,
+  .dv-as-textarea,
+  .am-hook,
+  .af-time button,
+  .bd-total,
+  .bd-col-count,
+  .bt-handle,
+  .bt-count,
+  .bt-file-preview,
+  .bt-mono,
+  .bt-time,
+  .bt-mono-input,
+  .bt-md-editor,
+  .bt-schedule .bt-field input.bt-mono-input,
+  .bt-history-id,
+  .bt-face-mark,
+  .bt-delegation-row > span,
+  .bt-guard-pattern,
+  .bt-cedar-preview,
+  .chg-path,
+  .chg-gutter,
+  .chg-cell,
+  .chg-comment-anchor,
+  .chg-range-field input,
+  .cv-work-time,
+  .cv-step-cmd,
+  .cv-step-hint,
+  .teams-emails,
+  .cm-linktext,
+  .cm-label,
+  .cm-hint,
+  .cm-enter,
+  .focus-clock,
+  .focus-length,
+  .snd-percent,
+  .file-change-code,
+  .fb-path,
+  .gp-branch,
+  .gp-diff,
+  .machines-version,
+  .nc-update-ver,
+  .cn-device-name small,
+  .op-tab-count,
+  .op-stat,
+  .op-mono,
+  .op-code-preview,
+  .op-quota-pct,
+  .pair-link-field,
+  .mobile-device-version,
+  .pn-command,
+  .dv-command,
+  .rw-mono,
+  .sc-anchor-loc,
+  .sc-anchor-excerpt,
+  .si-host,
+  .si-input,
+  .si-transcript,
+  .cv-team-branch,
+  .tf-inline-code,
+  .tf-mono
+) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+/* Text the person or an App wrote reads in its own direction. */
+html[dir='rtl'] :is(
+  .pv,
+  input,
+  textarea
+) {
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+
+html[dir='rtl'] .cv-agent :is(p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, .md-li, .md-h, .md-quote, .md-text) {
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+
+/* A field that only ever holds an address, a key or a number. */
+html[dir='rtl'] :is(input[type='url'], input[type='email'], input[type='password'], input[type='number'], input[dir='ltr']) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+/* Icons that mean a direction: back, forward, next and send. `scale` leaves
+   any rotating transform in place. */
+html[dir='rtl'] .rtl-flip {
+  scale: -1 1;
+}
+
+/* The title bar stays as it is, so its arrows do too. */
+html[dir='rtl'] .titlebar .rtl-flip {
+  scale: none;
+}
+
+/* A mirrored caret turns the other way to point down. */
+html[dir='rtl'] :is(
+  .usage-identity[aria-expanded='true'] > svg:last-child,
+  .dv-install-more[open] > summary svg,
+  .cv-work-head[aria-expanded='true'] .cv-work-caret,
+  .wst-advanced-button[aria-expanded='true'] > svg,
+  .wst-browser-list[open] .wst-browser-arrow
+) {
+  rotate: -90deg;
+}
+
+html[dir='rtl'] .bt-advanced:not([open]) summary > svg {
+  rotate: 90deg;
+}
+
+/* A closed fold's caret points toward the end of its line. */
+html[dir='rtl'] :is(
+  .project-caret.closed,
+  .chat-fold-caret.closed
+) {
+  transform: rotate(90deg);
+}
+
+html[dir='rtl'] :is(.cv-box, .nc-box) > textarea,
+html[dir='rtl'] :is(.cv-foot, .nc-foot) > :is(.nc-pickers, .nc-compact-app, .ca-attach),
+html[dir='rtl'] .pair-timer-fill {
+  transform-origin: right center;
+}
+
+html[dir='rtl'] :is(.cv-foot, .nc-foot) > .nc-send-group {
+  transform-origin: left center;
+}
+
+/* The fade under a chat row's actions, and past the last team filter. */
+html[dir='rtl'] .app-frame:not(.is-mobile) .chat-item:is(:hover, :focus-within, [data-menu-open='true']) > .chat-row:not(:has(> .chat-device)) > .chat-titles {
+  mask-image: linear-gradient(to right, transparent calc(2 * var(--sb-action-size) - 3px), #000 calc(2 * var(--sb-action-size) + 13px));
+}
+
+html[dir='rtl'] .teams-filters {
+  mask-image: linear-gradient(to right, transparent, #000 28px);
+}
+
+/* A drawer docked at the end of a mirrored page arrives from the left. */
+@keyframes drawer-side-rtl {
+  from { opacity: .2; translate: -36px 0; clip-path: inset(0 45% 0 0); }
+  to { clip-path: inset(-12px); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[dir='rtl']:not([data-reduce-motion]) :is(.sc-drawer, .bs-art-drawer, .bw-pane, .bt-guard-panel) {
+    animation-name: drawer-side-rtl;
+  }
+}

@@ -111,7 +111,7 @@ export default function CloudNotices({ reviewTarget }) {
           <Shield size={18} weight="duotone" aria-hidden="true" />
           New Cloud {fresh.length === 1 ? 'device' : 'devices'}
           <span className="cn-count">{fresh.length}</span>
-          <CaretRight size={13} aria-hidden="true" />
+          <CaretRight className="rtl-flip" size={13} aria-hidden="true" />
         </button>
       </div>
       <section

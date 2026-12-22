@@ -267,7 +267,7 @@ export default function BrowserBookmarksModal({ marks, onOpen, onUpdate, onRemov
           </button>
         </div>
       </div>
-      {menu && <ContextMenu anchor={menu.anchor} anchorAlign="left" items={menuItems(menu.mark)} onClose={() => setMenu(null)} />}
+      {menu && <ContextMenu anchor={menu.anchor} anchorAlign="start" items={menuItems(menu.mark)} onClose={() => setMenu(null)} />}
     </div>
   )
 }
