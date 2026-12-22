@@ -7,6 +7,8 @@ import { createRecapClient, recapReadout } from './client.js'
 import './recap.css'
 
 const EMPTY = { counts: [], details: [] }
+// Holds a reserved line open at exactly the height of a filled one.
+const BLANK = '\u00a0'
 
 function Readout({ items, slots, className }) {
   return (
@@ -18,7 +20,10 @@ function Readout({ items, slots, className }) {
         </div>
       ))}
       {Array.from({ length: slots - items.length }, (_, n) => (
-        <div className="wr-entry wr-space" key={n} aria-hidden="true" />
+        <div className="wr-entry wr-space" key={n} aria-hidden="true">
+          <dt>{BLANK}</dt>
+          <dd>{BLANK}</dd>
+        </div>
       ))}
     </dl>
   )

@@ -3,6 +3,7 @@ import { useConsole } from '../../state/console.jsx'
 import { errorCopy } from '../../error-copy.js'
 import Toggle from '../../Toggle.jsx'
 import { createRecapClient } from './client.js'
+import './recap.css'
 
 function RecapSettings() {
   const { api } = useConsole()
