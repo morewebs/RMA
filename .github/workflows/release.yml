@@ -34,7 +34,7 @@ name: Release
 #
 # Every published release carries version-free names beside the versioned
 # assets (OpenRemote-Setup-x64.exe, -x64.msi, -x86_64.AppImage,
-# -amd64.deb, -universal.dmg, -universal.apk, -arm64.apk, -armv7.apk).
+# -amd64.deb, -x86_64.rpm, -universal.dmg, -universal.apk, -arm64.apk, -armv7.apk).
 # A channel URL therefore
 # never carries a version, and a version bump never edits a download link.
 # Each one also ships under its RMA- name (RMA-universal.dmg), the public
@@ -586,9 +586,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            npx tauri build --bundles appimage,deb --config '{"bundle":{"createUpdaterArtifacts":true}}'
+            npx tauri build --bundles appimage,deb,rpm --config '{"bundle":{"createUpdaterArtifacts":true}}'
           else
-            npx tauri build --bundles appimage,deb
+            npx tauri build --bundles appimage,deb,rpm
           fi
           if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] && ! compgen -G 'src-tauri/target/release/bundle/appimage/*.AppImage.sig' > /dev/null; then
             echo "::error::the signing key was set but the build made no update signature (src-tauri/target/release/bundle/appimage/*.AppImage.sig)"
@@ -604,6 +604,7 @@ jobs:
           set -euo pipefail
           cp src-tauri/target/release/bundle/appimage/*.AppImage OpenRemote-x86_64.AppImage
           cp src-tauri/target/release/bundle/deb/*.deb OpenRemote-amd64.deb
+          cp src-tauri/target/release/bundle/rpm/*.rpm OpenRemote-x86_64.rpm
           # The AppImage is the Linux update; its signature, when the build
           # had the key, goes to the release root beside it.
           shopt -s nullglob
@@ -638,9 +639,11 @@ jobs:
           path: |
             src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
             OpenRemote-x86_64.AppImage
             OpenRemote-x86_64.AppImage.sig
             OpenRemote-amd64.deb
+            OpenRemote-x86_64.rpm
             openremote-daemon-linux-x86_64
             rma-cli-linux-x86_64
             rma-mcp-linux-x86_64

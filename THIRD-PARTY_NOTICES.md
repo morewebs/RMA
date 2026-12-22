@@ -1792,7 +1792,12 @@ files).
 ## Adapted code
 
 `src/i18n/` adapts the language resolution, plural fallback, interpolation and
-short date names of Coucou's `windows/src/i18n/i18n.ts`, under the MIT license:
+short date names of Coucou's `windows/src/i18n/i18n.ts`. The behaviour of
+`src/settings-search.js`, `src/update-schedule.js`, `src/update-card.js`,
+`src/whats-new/`, `src/credits.js`, `src/onboarding-story.js`, `src/demo/`,
+`src/global-key-table.js`, `src/global-keys-record.js`, `src/app-links.js`,
+`src/plans.js`, `src/review-policy.js`, `scripts/channels/` and `flake.nix`
+follows Coucou's rules for the same features. All under the MIT license:
 
 ```text
 MIT License
