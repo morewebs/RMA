@@ -1,0 +1,12 @@
+{
+  "language": "fr",
+  "strings": {
+    "Allow": "Autoriser",
+    "Hello {name}": "Bonjour {name}",
+    "Open {name}": "Ouvrir {name}",
+    "System": "Système",
+    "{count} chats": { "one": "{count} discussion", "many": "{count} de discussions", "other": "{count} discussions" },
+    "{count} files left": "{count} restants"
+  },
+  "reviewed": []
+}

@@ -3,6 +3,7 @@
 // without a DOM. The reducer-shaped key set is open: a new pref is a
 // field here plus an apply line in restoreBootPrefs.
 
+import { isLanguage } from './i18n/languages.js'
 import { sidebarShortcuts } from './sidebar-tools.js'
 
 const PREFS_KEY = 'openremote-prefs'
@@ -52,6 +53,8 @@ export function loadPrefs() {
     // Moving a chat to another project is asked first until the dialog's
     // "Don't show this again" turns it off; Settings turns it back on.
     ask_move_chat: raw.ask_move_chat !== false,
+    // The interface language; '' follows the system.
+    language: isLanguage(raw.language) ? raw.language : '',
   }
 }
 

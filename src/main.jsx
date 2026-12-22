@@ -15,6 +15,8 @@ import { openLinksOutside } from './platform.js'
 import { startUpdateChecks } from './updates.js'
 import { isPopoutChatWindow } from './chat-windows.js'
 import { findOverlay, overlayKind } from './overlay-entry.js'
+import { bootLanguage } from './i18n/boot.js'
+import { LanguageProvider } from './i18n/react.jsx'
 
 // An overlay window shows one feature component in place of the app. Each is
 // its own chunk, loaded only in the window that names it.
@@ -32,10 +34,15 @@ openLinksOutside(document)
 // pop-out conversation and overlay windows skip duplicate update timers).
 if (!overlay && !isPopoutChatWindow()) startUpdateChecks()
 
-createRoot(document.getElementById('root')).render(
-  <StrictMode>
-    <RootBoundary>
-      {overlay ? <Suspense>{Overlay && <Overlay />}</Suspense> : <App />}
-    </RootBoundary>
-  </StrictMode>,
-)
+// The language is settled first, so no other one flashes by.
+bootLanguage({ windowKind: overlay }).finally(() => {
+  createRoot(document.getElementById('root')).render(
+    <StrictMode>
+      <RootBoundary>
+        <LanguageProvider>
+          {() => (overlay ? <Suspense>{Overlay && <Overlay />}</Suspense> : <App />)}
+        </LanguageProvider>
+      </RootBoundary>
+    </StrictMode>,
+  )
+})

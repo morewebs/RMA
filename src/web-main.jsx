@@ -28,6 +28,8 @@ import SignInSurface from './web/SignInSurface.jsx'
 import PairedEntry from './web/PairedEntry.jsx'
 import { pairingRoute } from './web/paired-link.js'
 import RootBoundary from './RootBoundary.jsx'
+import { bootLanguage } from './i18n/boot.js'
+import { LanguageProvider } from './i18n/react.jsx'
 import { dashboardContext, relayPopupCallback } from './web/dashboard-embed.js'
 import { configureIdentityScope } from './peer/identity.js'
 import { registerServiceWorker } from './web/pwa.js'
@@ -184,6 +186,7 @@ function WebRoot({ embeddedAccount, dashboard }) {
 
 async function boot() {
   if (relayPopupCallback()) return
+  await bootLanguage()
   const root = createRoot(document.getElementById('root'))
   try {
     const dashboard = await dashboardContext()
@@ -196,7 +199,9 @@ async function boot() {
     }
     root.render(
       <RootBoundary>
-        {pairing ? <PairedEntry pairing={pairing} /> : <WebRoot embeddedAccount={embeddedAccount} dashboard={dashboard} />}
+        <LanguageProvider>
+          {() => (pairing ? <PairedEntry pairing={pairing} /> : <WebRoot embeddedAccount={embeddedAccount} dashboard={dashboard} />)}
+        </LanguageProvider>
       </RootBoundary>,
     )
   } catch {
