@@ -84,6 +84,7 @@ pub const SCENARIOS: &[&str] = &[
     "die",
     "tree",
     "mcp-tool",
+    "mcp-gate",
     "slow-start",
     "hold-start",
     "noisy-start",

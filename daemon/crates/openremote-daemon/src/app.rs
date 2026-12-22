@@ -717,6 +717,14 @@ impl App {
         // supervisor don't keep each other alive.
         app.supervisor
             .set_prompt_notes(Arc::new(TabsNotes(Arc::downgrade(&app))));
+        // Plugins that declare turn hooks are asked before a message goes and
+        // told when its turn closes.
+        app.supervisor.set_turn_hooks(Arc::new(
+            crate::plugin_runtime::hooks::DaemonTurnHooks::new(
+                Arc::downgrade(&app.plugin_runtime),
+                Arc::downgrade(&app.supervisor),
+            ),
+        ));
         // A command plugin made again before a chat replaces its folder: the
         // runtime stops the program that ran the old copy.
         let runtime = Arc::downgrade(&app.plugin_runtime);

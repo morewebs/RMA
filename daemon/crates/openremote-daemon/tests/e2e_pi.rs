@@ -481,3 +481,162 @@ async fn a_pi_chat_keeps_its_transcript_out_of_the_workspace() {
         "the workspace gains no folder of OpenRemote's"
     );
 }
+
+/// What the fixture was started with: the extension, the servers and the argv.
+fn started_with(ws: &tempfile::TempDir) -> serde_json::Value {
+    let recorded = std::fs::read_to_string(ws.path().join("fixture-pi-mcp"))
+        .expect("the fixture recorded its start");
+    serde_json::from_str(recorded.lines().next().unwrap_or_default()).expect("one JSON line")
+}
+
+#[tokio::test]
+async fn pi_gets_the_chats_mcp_servers_off_the_command_line() {
+    let (daemon, ws) = pi_daemon(Some("plain")).await;
+    let id = create_pi(&daemon, &ws).await;
+    until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["session.status_changed"],
+    )
+    .await;
+
+    let started = started_with(&ws);
+    let extension = std::path::PathBuf::from(started["extension"].as_str().expect("-e"));
+    assert!(
+        extension.starts_with(daemon.data_dir()) && extension.is_file(),
+        "RMA's own extension, in its data folder: {extension:?}"
+    );
+    let setup: serde_json::Value =
+        serde_json::from_str(started["servers"].as_str().expect("servers")).expect("JSON");
+    let server = setup["servers"]
+        .as_array()
+        .expect("servers")
+        .iter()
+        .find(|s| s["id"] == "openremote")
+        .expect("OpenRemote's own server");
+    assert_eq!(server["args"][0], "mcp-chat");
+    assert!(
+        setup["allowed"]
+            .as_array()
+            .expect("allowed")
+            .contains(&json!("mcp__openremote__read_chat"))
+    );
+    assert!(!started["argv"].to_string().contains("mcp-chat"));
+}
+
+#[tokio::test]
+async fn direct_integration_gives_pi_no_mcp_servers() {
+    let (daemon, ws) = pi_daemon(Some("plain")).await;
+    let set = call(
+        &daemon,
+        "PUT",
+        "/integration-mode",
+        Some(json!({"integration_level": "direct"})),
+    )
+    .await;
+    assert_eq!(set.body["integration_level"], "direct", "raw: {}", set.raw);
+    let id = create_pi(&daemon, &ws).await;
+    until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["session.status_changed"],
+    )
+    .await;
+
+    let started = started_with(&ws);
+    assert!(started["extension"].is_null(), "{started}");
+    assert!(started["servers"].is_null(), "{started}");
+}
+
+#[tokio::test]
+async fn a_pi_worker_is_briefed_with_the_team_commands() {
+    let (daemon, ws) = pi_daemon(Some("plain")).await;
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({"request_id": "pi-lead", "harness": "claude", "workspace": ws.path()})),
+    )
+    .await;
+    assert_eq!(created.status, 201, "raw: {}", created.raw);
+    let lead = created.body["id"].as_str().expect("session id");
+    until_status(&daemon, lead, &["idle"]).await;
+    let spawned = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{lead}/agents/call"),
+        Some(json!({"name": "agents_spawn",
+                    "arguments": {"harness": "pi", "brief": "say hello", "title": "Pi worker"}})),
+    )
+    .await;
+    let text = spawned.body["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    let info: serde_json::Value =
+        serde_json::from_str(text.lines().next().unwrap_or_default()).expect(text);
+    let worker = info["agent"].as_str().expect("agent id");
+    let events = until_count(
+        &daemon,
+        &format!("/sessions/{worker}/events"),
+        "message.added",
+        1,
+    )
+    .await;
+    let brief = events
+        .iter()
+        .find(|(_, p)| kind(p) == "message.added" && p["message"]["role"] == "user")
+        .and_then(|(_, p)| p["message"]["text"].as_str())
+        .expect("the brief");
+    assert!(brief.contains("rma-cli team report"), "{brief}");
+    assert!(brief.contains("rma-cli team spawn"), "{brief}");
+    assert!(!brief.contains("agents_"), "{brief}");
+}
+
+#[tokio::test]
+async fn a_pi_tool_is_allowed_only_in_pis_own_confirm_word() {
+    for (choice, heard) in [("true", "allowed"), ("false", "blocked")] {
+        let (daemon, ws) = pi_daemon(Some("mcp-gate")).await;
+        let id = create_pi(&daemon, &ws).await;
+        call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{id}/prompts"),
+            Some(json!({"request_id": "pi-p1", "text": "click it"})),
+        )
+        .await;
+        let events = until_kinds(
+            &daemon,
+            &format!("/sessions/{id}/events"),
+            &["decision.requested", "session.status_changed"],
+        )
+        .await;
+        let asked: Vec<_> = events
+            .iter()
+            .filter(|(_, p)| kind(p) == "decision.requested")
+            .collect();
+        assert_eq!(asked.len(), 1, "a status is no dialog:\n{}", dump(&events));
+        let decision_id = asked[0].1["decision"]["id"].as_str().expect("decision id");
+        let answer = call(
+            &daemon,
+            "POST",
+            &format!("/decisions/{decision_id}/answer"),
+            Some(json!({"request_id": "pi-a1", "choice": choice})),
+        )
+        .await;
+        assert_eq!(answer.status, 200, "raw: {}", answer.raw);
+        let events = until_count(
+            &daemon,
+            &format!("/sessions/{id}/events"),
+            "turn.completed",
+            1,
+        )
+        .await;
+        assert!(
+            events
+                .iter()
+                .any(|(_, p)| kind(p) == "message.delta" && p["text"] == heard),
+            "{choice} is heard as {heard}:\n{}",
+            dump(&events)
+        );
+    }
+}

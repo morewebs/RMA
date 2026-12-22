@@ -67,6 +67,21 @@ test('what a plugin adds reads a line per kind, and a harness is an App', () => 
   assert.deepEqual(contributionLines({ harnesses: [{ name: 'A' }, { name: 'B' }] }), ['Apps: A, B'])
 })
 
+test('each turn hook is listed as what it lets the plugin do', () => {
+  const [start, end, later] = contributionLines({ hooks: ['turn_start', 'turn_end', 'turn_later'] })
+  assert.match(start, /before the App gets it.*add text.*does not show/)
+  assert.match(end, /what was written and what the agent replied/)
+  // A word this console does not know is still shown.
+  assert.equal(later, 'turn_later')
+})
+
+test('the review lists hooks with the permissions and marks the ones an update adds', () => {
+  const review = source('PluginInstallReview.jsx')
+  assert.match(review, /newHooks=\{staged\.new_hooks \?\? \[\]\}/)
+  assert.match(review, /newPowers\.length > 0 \|\| newHooks\.length > 0/)
+  assert.match(review, /HOOK_LABEL\[hook\][\s\S]*?newHooks\.includes\(hook\) && <span className="pg-new">new<\/span>/)
+})
+
 test('the remove button says when it reaches past this computer', () => {
   assert.match(removeScopeNote({ scope: 'project' }), /repo/)
   assert.match(removeScopeNote({ scope: 'global' }), /every device/)

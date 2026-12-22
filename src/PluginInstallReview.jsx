@@ -1,9 +1,10 @@
 import { useId } from 'react'
 import { CaretDown, Desktop, Devices, FolderSimple, GitBranch, Shield, Warning } from '@phosphor-icons/react'
-import { CLAUDE_PART_LABEL, POWER_LABEL, RUNTIME_LABEL, SCOPE_HINT, SCOPE_LABEL, contributionLines } from './plugins.js'
+import { CLAUDE_PART_LABEL, HOOK_LABEL, POWER_LABEL, RUNTIME_LABEL, SCOPE_HINT, SCOPE_LABEL, contributionLines } from './plugins.js'
 import { duplicatedNames, projectName } from './projects.js'
 
-function InstallPermissions({ manifest, newPowers }) {
+function InstallPermissions({ manifest, newPowers, newHooks }) {
+  const hooks = manifest.contributes?.hooks ?? []
   const AccessIcon = manifest.not_sandboxed ? Warning : Shield
   return (
     <section className="pg-detail-access" data-warning={manifest.not_sandboxed || undefined} aria-label="Permissions">
@@ -13,13 +14,19 @@ function InstallPermissions({ manifest, newPowers }) {
         {manifest.not_sandboxed && (
           <p className="pg-detail-warning">Runs outside the sandbox with your account’s permissions. Install only if you trust this source.</p>
         )}
-        {newPowers.length > 0 && <p>This update requests new permissions, marked below.</p>}
-        {manifest.powers.length > 0 ? (
+        {(newPowers.length > 0 || newHooks.length > 0) && <p>This update requests new permissions, marked below.</p>}
+        {manifest.powers.length > 0 || hooks.length > 0 ? (
           <ul className="pg-powers">
             {manifest.powers.map((power) => (
               <li key={power}>
                 {POWER_LABEL[power] ?? power}
                 {newPowers.includes(power) && <span className="pg-new">new</span>}
+              </li>
+            ))}
+            {hooks.map((hook) => (
+              <li key={hook}>
+                {HOOK_LABEL[hook] ?? hook}
+                {newHooks.includes(hook) && <span className="pg-new">new</span>}
               </li>
             ))}
           </ul>
@@ -138,7 +145,7 @@ export default function PluginInstallReview({ staged, choosingProject, scope, pr
           {staged.replaces ? 'Replaces your installed version ' + staged.replaces + '.' : 'Replaces your installed copy.'}
         </p>
       )}
-      <InstallPermissions manifest={manifest} newPowers={staged.new_powers ?? []} />
+      <InstallPermissions manifest={manifest} newPowers={staged.new_powers ?? []} newHooks={staged.new_hooks ?? []} />
 
       {(manifest.adapted?.length > 0 || manifest.left_out?.length > 0) && (
         <section className="pg-install-notes" aria-label="Compatibility changes">

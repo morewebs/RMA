@@ -255,6 +255,12 @@ sessions.
 | `GET /diagnostics` | Machine | read redacted daemon version, schema, counts, and harness availability | read transcripts, paths, or secrets |
 | `POST /state/backup` | Machine | write a timestamped backup of the daemon store inside the daemon's own data folder | write to a caller-chosen path |
 
+Plugin turn hooks (`plugin_runtime/hooks.rs`) run on the machine that runs the chat, so a chat driven
+from another device reaches that machine's plugins. A peer's message (`POST /sessions`,
+`POST /sessions/{id}/prompts`, the queue and steer rows) is handed to the plugins installed here that
+hook turns, which may add context to it and receive the turn's messages. The driving device's plugins
+are not asked.
+
 A harness a plugin provides is a machine harness like any other: once the
 plugin is installed here, `GET /capabilities` lists it and a peer may start a
 chat on it through `POST /sessions`. Installing a harness plugin is therefore

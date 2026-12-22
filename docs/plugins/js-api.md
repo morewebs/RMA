@@ -51,6 +51,10 @@ This is the same `openremote.json` every plugin runtime reads (see
 [authoring.md](authoring.md)); a JavaScript plugin uses the
 `composer_inputs`, `views` and `settings` parts of it.
 
+A JavaScript plugin cannot receive turn hooks: `contributes.hooks` is for
+process plugins only ([protocol.md](protocol.md#turn-hooks)), and a
+JavaScript plugin that declares it is refused at review.
+
 | Field | Meaning |
 |---|---|
 | `entry` | The page, a path inside the folder: a `.js` (or `.mjs`) file, or an `.html` page. |

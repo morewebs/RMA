@@ -75,6 +75,8 @@ impl SessionDriver {
             | SessionDriver::Opencode(_)
             | SessionDriver::Freehand(_)
             | SessionDriver::Acp(_) => true,
+            // Pi says so itself at start: an older one has no MCP.
+            SessionDriver::Pi(driver) => driver.rides_mcp(),
             // A plugin driver says so in its manifest (`"mcp": true`).
             SessionDriver::Plugin(driver) => driver.rides_mcp(),
             _ => false,
@@ -541,7 +543,8 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
         "pi" => openremote_core::HarnessHonors {
             effort: true,
             fast,
-            mcp: false,
+            // Its MCP support, and the way to add servers for one run.
+            mcp: version.is_some_and(|v| version_at_least(v, (0, 99, 0))),
             plugins: false,
             tools: false,
             attachments: true,
@@ -1464,8 +1467,9 @@ mod tests {
         let grok = honors("grok", None);
         assert!(grok.effort && grok.attachments);
         assert!(!grok.fast && !grok.mcp && !grok.plugins && !grok.tools);
-        let pi = honors("pi", None);
-        assert!(pi.effort && !pi.mcp && !pi.plugins && !pi.tools);
+        let pi = honors("pi", Some("1.4.0"));
+        assert!(pi.effort && pi.mcp && !pi.plugins && !pi.tools);
+        assert!(!honors("pi", Some("0.98.0")).mcp);
         assert!(
             pi.attachments,
             "pi reads pictures on its rpc prompt: {pi:?}"

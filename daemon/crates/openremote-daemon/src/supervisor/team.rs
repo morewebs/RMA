@@ -1232,10 +1232,13 @@ impl Supervisor {
             start.report_failure(self.start_report(&worker_id, &title, &harness, &why));
             return (Some(worker_id), Err(why));
         }
-        let rides_mcp = match self.entry(&worker.id).await {
-            Ok(entry) => entry.driver.lock().await.rides_mcp(),
-            Err(_) => false,
-        };
+        // Pi asks before `agents_act`, and nobody watches a worker: it is
+        // briefed with `rma-cli team`, which its shell runs without asking.
+        let rides_mcp = worker.harness != "pi"
+            && match self.entry(&worker.id).await {
+                Ok(entry) => entry.driver.lock().await.rides_mcp(),
+                Err(_) => false,
+            };
         // A worker the user runs read-only starts and messages no one.
         let acts = !read_only(&worker);
         let words = worker_brief(
@@ -2793,6 +2796,25 @@ impl Supervisor {
             lock_recovering(&self.team.book).closed.insert(*id, turn);
         }
         end
+    }
+
+    /// A worker interrupted before its App had the message: no driver event
+    /// will report it.
+    pub(super) async fn team_held_turn_interrupted(&self, id: &SessionId, turn: u64) {
+        if self.session(id).map_or(true, |s| s.parent.is_none()) {
+            return;
+        }
+        self.report_due(id);
+        lock_recovering(&self.team.book).closed.insert(*id, turn);
+        self.team_turn_ended(
+            id,
+            End::Turn {
+                turn,
+                coarse: TurnOutcome::Interrupted,
+                reason: None,
+            },
+        )
+        .await;
     }
 
     /// A report for this worker is about to be made: `team_turn_ended`

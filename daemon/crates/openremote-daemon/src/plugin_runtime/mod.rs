@@ -21,6 +21,7 @@
 
 pub(crate) mod catalog;
 pub mod global;
+pub mod hooks;
 pub mod install;
 pub mod js;
 pub mod manifest;
@@ -681,8 +682,8 @@ impl PluginRuntime {
                     .await
                     .map_err(failed)?;
                 if let Some(prompt) = text("prompt") {
-                    supervisor
-                        .prompt(&session.id, &prompt)
+                    hooks::ASKING
+                        .scope(id.to_string(), supervisor.prompt(&session.id, &prompt))
                         .await
                         .map_err(failed)?;
                 }
@@ -695,7 +696,10 @@ impl PluginRuntime {
                     .get("text")
                     .and_then(Value::as_str)
                     .ok_or_else(|| RpcError::new(-32602, "send some text"))?;
-                supervisor.queue_add(&id, text).await.map_err(failed)?;
+                hooks::ASKING
+                    .scope(plugin.id(), supervisor.queue_add(&id, text))
+                    .await
+                    .map_err(failed)?;
                 Ok(json!({"queued": true}))
             }
             "chats/stop" => {

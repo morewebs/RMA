@@ -2434,8 +2434,8 @@ where
     // review shows it. A copy that would not pass is refused for the same
     // reason - the last copy stays, and the note says what happened.
     let harness_ids: Vec<String> = HARNESS_IDS.iter().map(|id| id.to_string()).collect();
-    let new_powers = match read_manifest(&fresh, &harness_ids) {
-        Ok(manifest) => manifest.powers,
+    let fresh_manifest = match read_manifest(&fresh, &harness_ids) {
+        Ok(manifest) => manifest,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&fresh);
             return Err(PluginError::Invalid(format!(
@@ -2443,11 +2443,21 @@ where
             )));
         }
     };
-    let added: Vec<&str> = new_powers
+    let mut added: Vec<&str> = fresh_manifest
+        .powers
         .iter()
         .filter(|power| !plugin.powers.contains(power))
         .map(|power| power_word(*power))
         .collect();
+    // A new hook is new reach into chats, even under a power it already has.
+    if fresh_manifest
+        .contributes
+        .hooks
+        .iter()
+        .any(|hook| !plugin.contributes.hooks.contains(hook))
+    {
+        added.push("hearing about your chats' turns");
+    }
     if !added.is_empty() {
         let _ = std::fs::remove_dir_all(&fresh);
         return Err(PluginError::Invalid(format!(
