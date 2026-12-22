@@ -95,10 +95,10 @@ export function liveFacts(timeline, status, { now = Date.now(), error = '' } = {
   const word = canonical(status)
   const steps = []
   let seq = 0
-  const add = (text) => {
+  const add = (text, id = null) => {
     if (!text) return
     seq += 1
-    steps.push({ seq, text })
+    steps.push(id ? { seq, text, id } : { seq, text })
     if (steps.length > STEPS_KEPT) steps.shift()
   }
   let prompted = false
@@ -117,7 +117,7 @@ export function liveFacts(timeline, status, { now = Date.now(), error = '' } = {
       tool = item
       said = ''
       ended = null
-      add(toolStep(item))
+      add(toolStep(item), item.id)
       if (item.state === 'failed') add(t('A step failed'))
     } else if (item.kind === 'message' && item.role === 'agent') {
       said = item.text ?? ''

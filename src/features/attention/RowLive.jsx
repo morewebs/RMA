@@ -5,8 +5,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatDate, t } from '../../i18n/index.js'
 import { FINISH_MOMENT_MS } from './alerts.js'
+import { fileChangeCards } from '../../file-change-card.js'
 import { liveFacts } from './live.js'
 import { createPacer } from './pacer.js'
+import { revealStore } from './reveal.js'
 import './attention.css'
 
 function lineOf(facts, step, status) {
@@ -61,13 +63,26 @@ export default function RowLive({ record, status }) {
     return () => clearTimeout(timer)
   }, [activity])
 
-  const { words, tone } = lineOf(facts, step, status)
+  // The step keeps its number while its words move from "Editing" to "Edited".
+  const current = facts?.steps.find((each) => each.seq === step?.seq) ?? step
+  const { words, tone } = lineOf(facts, current, status)
+  const edited = facts?.activity === 'working' && facts.tool?.id && current?.id === facts.tool.id ? facts.tool : null
+  const counts = useMemo(() => (edited ? fileChangeCards(edited) : []).reduce(
+    (sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }),
+    { added: 0, removed: 0 },
+  ), [edited])
   const shown = useRef(false)
   if (words) shown.current = true
   if (!shown.current) return null
   return (
-    <span className="at-live" data-tone={fresh ? 'green' : tone}>
-      <span className="at-live-words pv" key={words}>{words}</span>
+    <span className="at-live" data-tone={fresh ? 'green' : tone}
+      // The row's own click opens the chat; this says which change to show there.
+      onClick={counts.added || counts.removed ? () => revealStore.set(edited.id) : undefined}>
+      <span className="at-live-words pv" key={words}>
+        {words}
+        {counts.added > 0 && <span className="at-added"> +{counts.added}</span>}
+        {counts.removed > 0 && <span className="at-removed"> -{counts.removed}</span>}
+      </span>
     </span>
   )
 }

@@ -22,6 +22,9 @@
 .at-live[data-tone='red'] { color: var(--red); }
 .at-live[data-tone='green'] { color: var(--green); }
 
+.at-added { color: var(--green); font-family: var(--font-mono); }
+.at-removed { color: var(--red); font-family: var(--font-mono); }
+
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .at-live {
     animation: at-unfold var(--motion-unfold) var(--motion-land);

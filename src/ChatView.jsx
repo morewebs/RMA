@@ -76,6 +76,8 @@ import { toolTitle } from './decision-text.js'
 import { t } from './i18n/index.js'
 import { offeredOptions } from './features/attention/roles.js'
 import { secretTarget } from './features/attention/secret.js'
+import { revealStore } from './features/attention/reveal.js'
+import { useReveal } from './features/attention/use-reveal.js'
 import { addAttachment, removeAttachment, setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
@@ -330,6 +332,7 @@ function useSteadyWords(words, live) {
 function WorkCluster({ items, active, chat }) {
   const { sessions } = useConsole()
   const [open, setOpen] = useState(false)
+  useReveal((wanted) => items.some((item) => item.id === wanted), setOpen, { close: false })
   const id = useId()
   const mounted = useRef(Date.now())
   const tools = items.filter((item) => item.kind === 'tool')
@@ -359,6 +362,7 @@ function WorkCluster({ items, active, chat }) {
 function WorkStepRow({ item, live, chat }) {
   const { sessions } = useConsole()
   const [open, setOpen] = useState(false)
+  useReveal((wanted) => wanted === item.id, setOpen, { close: false })
   const id = useId()
   if (item.kind !== 'tool') {
     const thinking = item.kind === 'reasoning-stream' && live
@@ -405,7 +409,7 @@ function WorkStepRow({ item, live, chat }) {
           {team && <TeamFacts facts={team} />}
           {files.length > 0 && (
             <section className="cv-file-list" aria-label="File changes">
-              {files.map((file, i) => <FileChangeCard key={`${item.id}-${i}`} file={file} result={item.result} />)}
+              {files.map((file, i) => <FileChangeCard key={`${item.id}-${i}`} file={file} result={item.result} stepId={item.id} />)}
             </section>
           )}
           {step.out && !files.length && <StepOut step={step} />}
@@ -1693,6 +1697,15 @@ export default function ChatView({
     }
   }
   useShortcut('steer', steerNow, focused)
+  useShortcut('latest-change', () => {
+    const newest = chat.timeline?.findLast((item) => item.kind === 'tool' && fileChangeCards(item).length)
+    if (!newest) {
+      setSlashNote(t('No changes in this chat yet.'))
+      return
+    }
+    followLatest.current = false
+    revealStore.toggle(newest.id)
+  }, focused)
   // Keep the draft and queue unchanged if a picture can't be recovered
   // or the queued message already started on another device.
   const pullBack = (message) => {

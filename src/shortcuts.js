@@ -57,6 +57,7 @@ export const ACTIONS = [
   { id: 'steer', group: 'chat', label: 'Steer', keys: 'Mod+Enter' },
   { id: 'interrupt', group: 'chat', label: 'Interrupt the turn', keys: 'Esc' },
   { id: 'stop', group: 'chat', label: 'Stop the session', keys: 'Mod+Shift+X' },
+  { id: 'latest-change', group: 'chat', label: 'Open the latest change', keys: 'Mod+Shift+D' },
   { id: 'archive', group: 'chat', label: 'Archive the chat', keys: 'Mod+Shift+A', navigates: true },
   { id: 'pick-model', group: 'pickers', label: 'Model', keys: 'Mod+M' },
   { id: 'pick-effort', group: 'pickers', label: 'Effort', keys: 'Mod+E' },
