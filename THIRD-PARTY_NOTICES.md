@@ -1798,7 +1798,9 @@ adapt Coucou's `windows/src/core/providers.ts` under the same license, and the
 plan window rules in `src/usage-plan.js` its `windows/src/core/plan.ts`. The
 weekly share image (`src/features/recap/share.js`) adapts the layout of
 `windows/src/recap/share.ts`, and the Monday card's timing
-(`recap-controller.js`) `windows/src/recap/recap.ts`:
+(`recap-controller.js`) `windows/src/recap/recap.ts`, and the picker rules in
+`src/ask-picker.js` adapt `windows/src/views/chat.ts` and
+`windows/src/core/{providers,subscriptions}.ts`:
 
 ```text
 MIT License
