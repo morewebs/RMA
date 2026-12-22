@@ -116,12 +116,24 @@ what its name says. On the JavaScript side, guard every call with `hasTauri`
 ## Desktop overlays
 
 Desktop features own their `crate::overlays::Overlay`. Call `Overlay::create`
-from an async command or worker with a unique kind and an `include_str!` HTML
-page. The helper derives the `ovl-<kind>` label and creates the window hidden.
-It loads only the feature's compiled-in document through the overlay protocol
-(including in dev builds). No remote navigation, popups, script, network or
-IPC permissions are available to the page. The console does not mount in it.
-There is no overlay on startup and no generic webview command to open one.
+from an async command or worker with a unique kind. The window is labelled
+`ovl-<kind>`, starts hidden, and loads the console's own page as
+`index.html?window=<kind>`. It cannot navigate away or open windows.
+
+The page shows the default export of
+`src/features/<id>/overlays/<kind>.jsx` in place of the app, on a transparent
+background. `chat` is taken by pop-out conversation windows.
+
+Every overlay may listen for events and nothing else
+(`capabilities/overlay.json`). Grant more to one kind at a time:
+
+- A shell command such as `daemon_info`: add `capabilities/overlay-<kind>.json`
+  with identifier `overlay-<kind>`, webviews `["ovl-<kind>"]` and the three
+  desktop platforms.
+- A feature's own commands: a feature whose id is the kind may set its
+  capability's webviews to `["ovl-<kind>"]` instead of `["main"]`.
+
+`scripts/check-tab-acl.mjs` refuses anything wider.
 
 Call `show` with a monitor (or use the main window's monitor), a logical size,
 anchor and inset. The helper places the window inside the monitor's physical

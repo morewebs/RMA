@@ -235,7 +235,7 @@ fn reveal_in_folder(path: String) -> Result<(), String> {
 }
 
 pub fn run() {
-    let builder = crate::overlays::install(tauri::Builder::default());
+    let builder = tauri::Builder::default();
     // First, so a second launch is answered before anything else starts.
     #[cfg(any(windows, target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {

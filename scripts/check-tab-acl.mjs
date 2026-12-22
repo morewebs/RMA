@@ -9,7 +9,7 @@
 // standalone pop-out chat windows that host no built-in browser tabs).
 // Built-in browser tabs are labeled "tab-<n>" inside the main window, so
 // neither scope can ever match a tab webview. Desktop overlays use their own
-// ovl-* scope and are intentionally denied every IPC permission.
+// ovl-* scope: event listening for all, anything more for one kind by name.
 // The phone app has one window and no tabs, so a window scope there is
 // not a widening and its capability is exempt.
 //
@@ -101,6 +101,7 @@ const phone = new Set(['android', 'iOS'])
 // invariant holds over nothing, every command the console invokes is refused
 // at runtime, and this guard prints ok.
 const console_capability = 'default.json'
+const OVERLAY_BASE = ['core:event:allow-listen', 'core:event:allow-unlisten']
 const popout_capability = 'chat-window.json'
 const ALLOWED_WEBVIEW_SCOPES = new Map([
   ['default', 'main'],
@@ -116,19 +117,29 @@ function judge(cap, where, failures) {
   })) {
     failures.push(`${where}: native global shortcut plugin permissions are not granted; use the validated main-webview commands`)
   }
+  // Overlay windows (ovl-<kind>) run the console's own page, so they are
+  // trusted but narrow: every one may listen for events, and anything more is
+  // granted to a single kind by name.
+  const localDesktop =
+    !('windows' in cap) && !('remote' in cap) && cap.local !== false &&
+    platforms.length === DESKTOP.length && DESKTOP.every((platform) => platforms.includes(platform))
+  const scopedTo = (label) => localDesktop && JSON.stringify(cap.webviews) === JSON.stringify([label])
   if (cap.identifier === 'overlay') {
-    if (
-      'windows' in cap || 'remote' in cap || cap.local === false ||
-      JSON.stringify(cap.webviews) !== '["ovl-*"]' ||
-      platforms.length !== DESKTOP.length || !DESKTOP.every((platform) => platforms.includes(platform))
-    ) {
-      failures.push(`${where}: overlay capability is local desktop webviews only`)
-    }
-    if (!Array.isArray(cap.permissions) || cap.permissions.length) {
-      failures.push(`${where}: overlay capability grants no permissions`)
+    if (!scopedTo('ovl-*')) failures.push(`${where}: overlay capability is local desktop webviews only`)
+    if (!Array.isArray(cap.permissions) || cap.permissions.some((entry) => !OVERLAY_BASE.includes(entry))) {
+      failures.push(`${where}: every overlay may only listen for events`)
     }
     return
   }
+  const overlayKind = /^overlay-(.+)$/.exec(cap.identifier ?? '')?.[1]
+  if (overlayKind !== undefined) {
+    if (!scopedTo(`ovl-${overlayKind}`)) {
+      failures.push(`${where}: an overlay kind's capability holds grants for ovl-${overlayKind} alone, on local desktop webviews`)
+    }
+    return
+  }
+  const featureId = /^feature-(.+)$/.exec(cap.identifier ?? '')?.[1]
+  if (featureId !== undefined && scopedTo(`ovl-${featureId}`)) return
   const phoneOnly = platforms.length > 0 && platforms.every((platform) => phone.has(platform))
   if (phoneOnly) return
 
@@ -328,8 +339,9 @@ function checkFeatures(root, features, caps, granted, failures) {
         failures.push(`${path}: scoped by window (${JSON.stringify(cap.windows)}); a feature capability is scoped with "webviews": ["main"] alone`)
       }
       const webviews = cap.webviews
-      if (!Array.isArray(webviews) || webviews.length !== 1 || webviews[0] !== 'main') {
-        failures.push(`${path}: webviews is ${JSON.stringify(webviews)}, not ["main"]; feature commands are for the console's webview only`)
+      const owners = ['main', `ovl-${feature.id}`]
+      if (!Array.isArray(webviews) || webviews.length !== 1 || !owners.includes(webviews[0])) {
+        failures.push(`${path}: webviews is ${JSON.stringify(webviews)}, not ["main"] or ["ovl-${feature.id}"]; feature commands are for the console or the feature's own overlay`)
       }
       const expected = PLATFORMS.get(feature.platform).platforms
       const platforms = Array.isArray(cap.platforms) ? [...cap.platforms].sort() : cap.platforms
@@ -649,7 +661,41 @@ function selfTest() {
   red(
     'an overlay with daemon credentials turns it red',
     () => overlay({ permissions: ['allow-daemon-info'] }),
-    'overlay capability grants no permissions',
+    'every overlay may only listen for events',
+  )
+  const kindCap = (name, change) => write(join(CAPS, name), JSON.stringify({
+    identifier: name.slice(0, -'.json'.length), webviews: ['ovl-fixture'], platforms: DESKTOP,
+    permissions: ['allow-daemon-info'], ...change,
+  }))
+  reset()
+  kindCap('overlay-fixture.json')
+  const oneKind = checkAt(scratch)
+  expect('one overlay kind may hold its own grants', oneKind.failures.length === 0, oneKind.failures.join('; '))
+  for (const [what, change] of [
+    ['every overlay', { webviews: ['ovl-*'] }],
+    ['the browser tabs', { webviews: ['ovl-fixture', 'tab-*'] }],
+    ['another overlay kind', { webviews: ['ovl-other'] }],
+    ['a phone', { platforms: ['android'] }],
+    ['a remote page', { remote: { urls: ['https://example.test'] } }],
+  ]) {
+    red(
+      `an overlay kind's grants reaching ${what} turn it red`,
+      () => kindCap('overlay-fixture.json', change),
+      'holds grants for ovl-fixture alone',
+    )
+  }
+  reset(true)
+  edit(join(CAPS, 'feature-sample.json'), (cap) => {
+    cap.webviews = ['ovl-sample']
+  })
+  const overlayFeature = checkAt(scratch)
+  expect("a feature may give its commands to its own overlay instead", overlayFeature.failures.length === 0, overlayFeature.failures.join('; '))
+  red(
+    "a feature capability handed to another feature's overlay turns it red",
+    () => edit(join(CAPS, 'feature-sample.json'), (cap) => {
+      cap.webviews = ['ovl-sample-all']
+    }),
+    'not ["main"]',
   )
   red(
     'a phone platform cannot excuse a remote overlay grant',

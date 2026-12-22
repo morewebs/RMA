@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "overlay",
-  "description": "Packaged desktop overlays have no IPC permissions",
+  "description": "Every desktop overlay may listen for events and nothing else; a kind that needs more has its own overlay-<kind> capability",
   "webviews": ["ovl-*"],
   "platforms": ["windows", "linux", "macOS"],
-  "permissions": []
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }

@@ -1,49 +1,22 @@
 //! Desktop overlay windows. Nothing is created until a feature opts in.
-//! The page is compiled into the feature with `include_str!`, not loaded
-//! through the console, the dev server, a file URL or a caller's URL.
+//! Each one shows the console's own page as `index.html?window=<kind>` and
+//! cannot leave it. What it may call is set per kind in capabilities/.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::async_runtime::{self, JoinHandle};
-use tauri::http::{Method, Request, Response, StatusCode};
 use tauri::webview::NewWindowResponse;
 use tauri::{
     AppHandle, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, Wry,
+    WebviewWindowBuilder,
 };
 use tokio::sync::oneshot;
 
 mod rules;
-use rules::{ignore_cursor, overlay_label, page_url, place, Bounds, PAGE, SCHEME};
+use rules::{ignore_cursor, overlay_label, own_page, page_path, place, Bounds};
 pub(crate) use rules::{Align, ClickMode, HitRegion};
-
-#[derive(Default)]
-struct Pages(Mutex<HashMap<String, &'static str>>);
-
-pub(crate) fn install(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
-    builder.manage(Pages::default()).register_uri_scheme_protocol(SCHEME, |ctx, request| {
-        let page = ctx.app_handle().state::<Pages>();
-        let body = serve(&page, ctx.webview_label(), &request);
-        Response::builder()
-            .status(if body.is_some() { StatusCode::OK } else { StatusCode::NOT_FOUND })
-            .header("content-type", "text/html; charset=utf-8")
-            .header("cache-control", "no-store")
-            .header("x-content-type-options", "nosniff")
-            .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-            .body(body.unwrap_or_default().as_bytes())
-            .expect("static overlay response headers")
-    })
-}
-
-fn serve(pages: &Pages, label: &str, request: &Request<Vec<u8>>) -> Option<&'static str> {
-    if request.method() != Method::GET || !page_url(&request.uri().to_string()) {
-        return None;
-    }
-    pages.0.lock().ok()?.get(label).copied()
-}
 
 /// Options for explicit show. A caller can choose any connected monitor, or
 /// default to the main window's monitor (then the primary monitor).
@@ -62,45 +35,38 @@ pub(crate) struct Overlay {
 impl Overlay {
     /// Create a hidden window. Call from an async command or a worker, not a
     /// synchronous IPC command or window event (WebView2 creation can block).
-    pub(crate) fn create(app: &AppHandle, kind: &str, html: &'static str) -> Result<Self, String> {
+    pub(crate) fn create(app: &AppHandle, kind: &str) -> Result<Self, String> {
         let label = overlay_label(kind).ok_or("Invalid overlay kind")?;
-        {
-            use std::collections::hash_map::Entry;
-            let pages = app.state::<Pages>();
-            let mut pages = pages.0.lock().expect("overlay pages lock");
-            match pages.entry(label.clone()) {
-                Entry::Occupied(_) => return Err("This overlay already exists".into()),
-                Entry::Vacant(page) => page.insert(html),
-            };
-        }
-        let builder = WebviewWindowBuilder::new(
-            app,
-            &label,
-            WebviewUrl::CustomProtocol(PAGE.parse().expect("static overlay URL")),
-        )
-        .title("RMA")
-        .visible(false)
-        .focused(false)
-        .focusable(false)
-        .decorations(false)
-        .shadow(false)
-        .resizable(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .devtools(false)
-        .disable_drag_drop_handler()
-        .on_navigation(|url| page_url(url.as_str()))
-        .on_new_window(|_, _| NewWindowResponse::Deny);
+        let dev = app
+            .config()
+            .build
+            .dev_url
+            .clone()
+            .filter(|_| tauri::is_dev());
+        let kind = kind.to_owned();
+        let builder =
+            WebviewWindowBuilder::new(app, &label, WebviewUrl::App(page_path(&kind).into()))
+                .title("RMA")
+                .visible(false)
+                .focused(false)
+                .focusable(false)
+                .decorations(false)
+                .shadow(false)
+                .resizable(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .devtools(false)
+                .disable_drag_drop_handler()
+                .on_navigation(move |url| own_page(url, &kind, dev.as_ref()))
+                .on_new_window(|_, _| NewWindowResponse::Deny);
         // macOS window transparency requires Tauri's private API feature.
         #[cfg(not(target_os = "macos"))]
         let builder = builder.transparent(true);
-        match builder.build() {
-            Ok(window) => Ok(Self { window, poll: None }),
-            Err(error) => {
-                remove_page(app, &label);
-                Err(error.to_string())
-            }
+        let window = builder.build().map_err(|error| error.to_string())?;
+        if let Some(webview) = app.get_webview(&label) {
+            crate::browser::no_engine_menu(&webview);
         }
+        Ok(Self { window, poll: None })
     }
 
     pub(crate) fn show(&mut self, placement: Placement<'_>, mode: ClickMode) -> Result<(), String> {
@@ -168,13 +134,6 @@ impl Drop for Overlay {
     fn drop(&mut self) {
         self.stop_poll();
         let _ = self.window.destroy();
-        remove_page(self.window.app_handle(), self.window.label());
-    }
-}
-
-fn remove_page(app: &AppHandle, label: &str) {
-    if let Some(pages) = app.try_state::<Pages>() {
-        pages.0.lock().expect("overlay pages lock").remove(label);
     }
 }
 
@@ -224,30 +183,5 @@ impl Poll {
             }
         });
         Self { live, task }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn custom_protocol_only_serves_the_named_overlay_its_own_page() {
-        let pages = Pages::default();
-        pages
-            .0
-            .lock()
-            .unwrap()
-            .insert("ovl-fixture".into(), "<p>Fixture overlay</p>");
-        let get = Request::get(PAGE).body(vec![]).unwrap();
-        assert_eq!(
-            serve(&pages, "ovl-fixture", &get),
-            Some("<p>Fixture overlay</p>")
-        );
-        for untrusted in ["main", "chat-win-1", "tab-1", "ovl-other"] {
-            assert_eq!(serve(&pages, untrusted, &get), None);
-        }
-        let post = Request::post(PAGE).body(vec![]).unwrap();
-        assert_eq!(serve(&pages, "ovl-fixture", &post), None);
     }
 }

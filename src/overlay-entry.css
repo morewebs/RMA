@@ -1,0 +1,6 @@
+/* An overlay window is transparent around whatever its component draws. */
+html[data-overlay],
+html[data-overlay] body,
+html[data-overlay] #root {
+  background: transparent;
+}

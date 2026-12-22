@@ -1,3 +1,5 @@
+use tauri::Url;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Bounds {
     pub x: i32,
@@ -88,11 +90,10 @@ pub(crate) fn ignore_cursor(
     }
 }
 
-pub(crate) const SCHEME: &str = "rma-overlay";
-pub(crate) const PAGE: &str = "rma-overlay://localhost/index.html";
-
 pub(crate) fn overlay_label(kind: &str) -> Option<String> {
-    (kind.len() <= 48
+    // `chat` is the pop-out conversation window's page, not an overlay.
+    (kind != "chat"
+        && kind.len() <= 48
         && kind.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         && kind.split('-').all(|part| {
             !part.is_empty()
@@ -103,10 +104,24 @@ pub(crate) fn overlay_label(kind: &str) -> Option<String> {
     .then(|| format!("ovl-{kind}"))
 }
 
-pub(crate) fn page_url(url: &str) -> bool {
-    // WebView2 maps custom protocols to synthetic HTTP origins before the
-    // navigation callback. Neither form goes to the Vite dev server.
-    matches!(url, PAGE | "http://rma-overlay.localhost/index.html")
+/// The console page an overlay shows (src/overlay-entry.js reads the query).
+pub(crate) fn page_path(kind: &str) -> String {
+    format!("index.html?window={kind}")
+}
+
+/// True only for this kind's own page on the packaged app's origin, or on the
+/// dev server when `dev` is given.
+pub(crate) fn own_page(url: &Url, kind: &str, dev: Option<&Url>) -> bool {
+    let packaged = match (url.scheme(), url.host_str()) {
+        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost")) => {
+            url.port().is_none()
+        }
+        _ => false,
+    };
+    (packaged || dev.is_some_and(|dev| url.origin() == dev.origin()))
+        && matches!(url.path(), "/" | "/index.html")
+        && url.query() == Some(&format!("window={kind}"))
+        && url.fragment().is_none()
 }
 
 #[cfg(test)]
