@@ -146,3 +146,8 @@
     animation: ui-settle var(--motion-unfold) var(--motion-out);
   }
 }
+
+.stu-body .pn-list {
+  max-inline-size: none;
+  margin: 0;
+}

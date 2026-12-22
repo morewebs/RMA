@@ -25,9 +25,13 @@ export function pendingDecision(decisions, id = null) {
   return pending.find((d) => d.id === id) ?? pending.sort((a, b) => (a.created_at ?? 0) - (b.created_at ?? 0))[0] ?? null
 }
 
+/** The App's own choices with its yes last, on the right: Deny, Always, Allow. */
+export const choiceOrder = (options) => [...(options ?? [])].reverse()
+
 /** What the card says is being asked, whole: the command, else the input, else the tool. */
 export function requestText(decision) {
-  const input = decision?.harness_request?.input
+  const request = decision?.harness_request
+  const input = request?.input ?? (isCommandRun(request) ? request : undefined)
   if (isCommandRun(input)) return input.command
   if (typeof input === 'string' && input) return input
   if (input && typeof input === 'object') return JSON.stringify(input, null, 2)

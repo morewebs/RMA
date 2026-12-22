@@ -3,7 +3,7 @@ import { errorCopy } from '../../error-copy.js'
 import { harnessLabel } from '../../harness-names.js'
 import { t } from '../../i18n/index.js'
 import { useConsole } from '../../state/console.jsx'
-import { createGuard, pendingDecision, requestText } from './door.js'
+import { choiceOrder, createGuard, pendingDecision, requestText } from './door.js'
 
 // The oldest waiting request, answered through the same route as in its chat.
 export default function StudioDoor({ row, count, onOpenChat }) {
@@ -65,11 +65,11 @@ export default function StudioDoor({ row, count, onOpenChat }) {
       {problem && <div className="stu-card-error" role="status">{errorCopy(problem)}</div>}
       <div className="stu-card-actions">
         <button type="button" className="pn-btn" onClick={() => onOpenChat(chat)}>{t('Open chat')}</button>
-        {!question && decision?.options?.map((option, index) => (
+        {!question && choiceOrder(decision?.options).map((option, index, all) => (
           <button
             key={option.id}
             type="button"
-            className={index === 0 ? 'pn-btn stu-primary' : 'pn-btn'}
+            className={index === all.length - 1 ? 'pn-btn stu-primary' : 'pn-btn'}
             disabled={sent?.id === id}
             onClick={() => answer(option.id)}
           >
