@@ -23,7 +23,7 @@ export const KINDS = Object.freeze([
   kind('question', N_('Questions'), N_('Has a question'), 'question', { request: true, tone: 'attention', listed: true }),
   kind('finished', N_('Finished turns'), N_('Finished'), 'finished', { seenQuiets: true, tone: 'green', listed: true }),
   kind('failed', N_('Failures'), N_('Stopped on an error'), 'failed', { seenQuiets: true, tone: 'red', listed: true }),
-  kind('limited', N_('Rate limits'), N_('Rate limited'), 'limited', { tone: 'attention' }),
+  kind('limited', N_('Rate limits'), N_('Rate limited'), 'limited', { tone: 'attention', listed: true }),
   kind('bot_done', N_('Bot results'), N_('Bot run finished'), 'finished', { seenQuiets: true, tone: 'green' }),
   kind('service', N_('Service events'), N_('Service event'), 'finished'),
   kind('update', N_('Updates'), N_('Update'), 'peek'),

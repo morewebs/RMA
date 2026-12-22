@@ -2,6 +2,7 @@
 // that just arrived, a turn that just ended. Pure; NotifyWatcher feeds it.
 
 import { attentionForSession } from '../../needs-you.js'
+import { limitFrom, liveFacts, recordIsCurrent } from '../attention/live.js'
 import { chatTitle } from '../../shape.js'
 import { canonical } from '../../status-words.js'
 
@@ -31,6 +32,9 @@ export function signalRows({ sessions, chats, archived, devices, thisDevice }) {
       // A worker reports to its lead, and the lead's finish is the news.
       child: Boolean(session.parent?.chat),
       turnEnd: (current ? live.timeline?.at(-1)?.turnEnd : null) ?? null,
+      // Read only for a turn that ended: its last words, or why it stopped.
+      transcript: current ? live.timeline : null,
+      error: session.last_error ?? '',
     }
   })
 }
@@ -38,6 +42,16 @@ export function signalRows({ sessions, chats, archived, devices, thisDevice }) {
 const requestKey = (row) => {
   if (!row.attention) return null
   return row.attention.id ? `request:${row.attention.id}` : `request:${row.id}:${row.attention.since}`
+}
+
+// A failure that is a usage limit is its own news. The card's line is the
+// last thing the App said, or why it stopped, when the transcript is loaded.
+function endedNews(row, ended) {
+  const facts = row.transcript ? liveFacts(row.transcript, row.status, { error: row.error }) : null
+  const failed = ended === 'failed'
+  const limited = facts?.activity === 'limited' || (failed && !facts && Boolean(limitFrom(row.error)))
+  const line = facts ? (failed ? facts.failure : facts.lastLine) : ''
+  return { kind: limited ? 'limited' : ended, ...(line && { line }) }
 }
 
 export function createSignalTracker({ now = () => Date.now() } = {}) {
@@ -84,7 +98,7 @@ export function createSignalTracker({ now = () => Date.now() } = {}) {
         if (row.turnEnd === 'failed') ended = 'failed'
         else if (row.turnEnd !== 'interrupted') ended = 'finished'
       }
-      if (ended) events.push({ kind: ended, key: `${ended}:${row.id}:${row.updatedAt}`, ...about })
+      if (ended) events.push({ ...endedNews(row, ended), key: `${ended}:${row.id}:${row.updatedAt}`, ...about })
     }
     for (const [id, entry] of chats) {
       if (present.has(id)) continue
