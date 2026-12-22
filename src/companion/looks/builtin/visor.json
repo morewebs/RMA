@@ -1,0 +1,20 @@
+{
+ "id": "visor",
+ "name": "Visor",
+ "kind": "face",
+ "lookRange": 0.45,
+ "shapes": [
+  {
+   "type": "rect",
+   "x": "xShift*1.4-R*0.68",
+   "y": "-0.12*R",
+   "w": "1.36*R",
+   "h": "0.42*R",
+   "fill": "rgba(89,131,252,0.45)",
+   "follow": true,
+   "stroke": "#42C6FF",
+   "lineWidth": "R*0.05",
+   "r": "R*0.2"
+  }
+ ]
+}

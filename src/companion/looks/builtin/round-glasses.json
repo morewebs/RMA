@@ -1,0 +1,37 @@
+{
+ "id": "round-glasses",
+ "name": "Round glasses",
+ "kind": "face",
+ "lookRange": 0.55,
+ "shapes": [
+  {
+   "type": "ellipse",
+   "x": "(xShift*1.6-R*0.32)-(2*R*0.24)/2",
+   "y": "(0.1*R)-(2*R*0.24)/2",
+   "w": "2*R*0.24",
+   "h": "2*R*0.24",
+   "stroke": "#FFC324",
+   "lineWidth": "R*0.07",
+   "follow": true
+  },
+  {
+   "type": "ellipse",
+   "x": "(xShift*1.6+R*0.32)-(2*R*0.24)/2",
+   "y": "(0.1*R)-(2*R*0.24)/2",
+   "w": "2*R*0.24",
+   "h": "2*R*0.24",
+   "stroke": "#FFC324",
+   "lineWidth": "R*0.07",
+   "follow": true
+  },
+  {
+   "type": "rect",
+   "x": "xShift*1.6-R*0.08",
+   "y": "0.05*R",
+   "w": "0.16*R",
+   "h": "0.06*R",
+   "fill": "#FFC324",
+   "follow": true
+  }
+ ]
+}

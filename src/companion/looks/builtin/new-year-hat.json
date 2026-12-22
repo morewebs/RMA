@@ -1,0 +1,55 @@
+{
+ "id": "new-year-hat",
+ "name": "New Year hat",
+ "kind": "hat",
+ "shapes": [
+  {
+   "type": "poly",
+   "points": [
+    [
+     "xShift+(-0.5)*R*xs",
+     "-0.86*R"
+    ],
+    [
+     "xShift+(0.5)*R*xs",
+     "-0.86*R"
+    ],
+    [
+     "xShift+(0.08)*R*xs",
+     "-1.98*R"
+    ]
+   ],
+   "fill": "#5983FC"
+  },
+  {
+   "type": "poly",
+   "points": [
+    [
+     "xShift+(-0.33)*R*xs",
+     "-1.24*R"
+    ],
+    [
+     "xShift+(0.34)*R*xs",
+     "-1.24*R"
+    ],
+    [
+     "xShift+(0.24)*R*xs",
+     "-1.48*R"
+    ],
+    [
+     "xShift+(-0.2)*R*xs",
+     "-1.48*R"
+    ]
+   ],
+   "fill": "#FFC324"
+  },
+  {
+   "type": "ellipse",
+   "x": "(xShift+(0.08)*R*xs+physDx*R*0.14)-(2*R*0.14)/2",
+   "y": "(-2.0*R)-(2*R*0.14)/2",
+   "w": "2*R*0.14",
+   "h": "2*R*0.14",
+   "fill": "#C65CE0"
+  }
+ ]
+}

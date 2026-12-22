@@ -1,0 +1,13 @@
+{
+ "id": "example-meridian",
+ "name": "Example meridian",
+ "shapes": [
+  {
+   "type": "meridian",
+   "lon": 0.6,
+   "width": 0.12,
+   "fill": "rgba(255,255,255,0.3)",
+   "layer": "body"
+  }
+ ]
+}

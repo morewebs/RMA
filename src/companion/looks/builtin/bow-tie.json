@@ -1,0 +1,51 @@
+{
+ "id": "bow-tie",
+ "name": "Bow tie",
+ "kind": "face",
+ "shapes": [
+  {
+   "type": "poly",
+   "points": [
+    [
+     "xShift",
+     "0.94*R"
+    ],
+    [
+     "xShift-R*0.46",
+     "0.68*R"
+    ],
+    [
+     "xShift-R*0.46",
+     "1.22*R"
+    ]
+   ],
+   "fill": "#C65CE0"
+  },
+  {
+   "type": "poly",
+   "points": [
+    [
+     "xShift",
+     "0.94*R"
+    ],
+    [
+     "xShift+R*0.46",
+     "0.68*R"
+    ],
+    [
+     "xShift+R*0.46",
+     "1.22*R"
+    ]
+   ],
+   "fill": "#C65CE0"
+  },
+  {
+   "type": "ellipse",
+   "x": "(xShift)-(2*R*0.12)/2",
+   "y": "(0.95*R)-(2*R*0.12)/2",
+   "w": "2*R*0.12",
+   "h": "2*R*0.12",
+   "fill": "#9C3FB4"
+  }
+ ]
+}

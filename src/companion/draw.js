@@ -7,6 +7,7 @@
 
 import { ARC_SPANS, DOT_ANGLES, MARK_COLORS, STROKE_RATIO } from '../brand-mark.js'
 import { clamp, lerp } from './eases.js'
+import { drawLook } from './looks/draw.js'
 import { glowAlpha, mixColor, parseColor, rgba } from './palette.js'
 
 const TAU = Math.PI * 2
@@ -111,13 +112,14 @@ function strokeArc(ctx, from, to, R, morph) {
 
 function drawRing(ctx, engine, R, palette, flat, time) {
   const glow = engine.isMini ? 0 : glowAlpha(engine.state)
+  const halo = !engine.isMini && engine.look?.glow ? parseColor(engine.look.glow) : null
   const waving = engine.wave > 0.01
   ctx.lineCap = 'round'
   ctx.lineWidth = R * STROKE_RATIO
   ARC_SPANS.forEach(([hex, from, to], i) => {
     const color = arcColor(engine, palette, parseColor(hex), flat)
     ctx.strokeStyle = rgba(color)
-    ctx.shadowColor = rgba(color, glow)
+    ctx.shadowColor = rgba(halo ?? color, glow)
     ctx.shadowBlur = glow ? R * 0.35 : 0
     ctx.save()
     // The wave: the first arc lifts off the ring and rocks.
@@ -146,6 +148,17 @@ function drawCore(ctx, engine, R, palette) {
   ctx.closePath()
   ctx.fillStyle = palette.core
   ctx.fill()
+  // A look may recolour the body; the colour comes and goes with it.
+  if (!engine.isMini && engine.look?.body) {
+    const g = ctx.createLinearGradient(core * 0.7, -core * 0.85, -core * 0.8, core * 0.9)
+    g.addColorStop(0, engine.look.body[0])
+    g.addColorStop(1, engine.look.body[1])
+    ctx.save()
+    ctx.globalAlpha = clamp(engine.lookPresence, 0, 1)
+    ctx.fillStyle = g
+    ctx.fill()
+    ctx.restore()
+  }
   ctx.strokeStyle = palette.rim
   ctx.lineWidth = 1
   ctx.stroke()
@@ -436,11 +449,19 @@ export function drawCompanion(ctx, engine, { width, height, overhang = 0, palett
   if (engine.tilt !== 0) ctx.rotate(engine.tilt)
   ctx.scale(engine.sx, engine.sy)
 
+  // Minis never wear a look.
+  const look = engine.isMini ? null : engine.look
+  const head = { R, yaw: engine.yaw, pitch: engine.pitch, physDx: engine.physDx, physDy: engine.physDy }
+  const worn = { presence: engine.lookPresence, morph: engine.morph }
+
+  drawLook(ctx, look, head, worn, 'behind')
   drawCore(ctx, engine, R, palette)
   drawRing(ctx, engine, R, palette, flat, time)
   drawBlush(ctx, engine, R)
+  drawLook(ctx, look, head, worn, 'body')
   drawEyes(ctx, engine, R, palette, time)
   if (engine.morph > 0.05) drawSlot(ctx, engine, R, palette)
+  drawLook(ctx, look, head, worn, 'front')
   ctx.restore()
 
   drawBadge(ctx, engine, R, cx, cy, palette, time)

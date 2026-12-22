@@ -1,0 +1,46 @@
+{
+ "id": "winter-hat",
+ "name": "Winter hat",
+ "kind": "hat",
+ "shapes": [
+  {
+   "type": "poly",
+   "points": [
+    [
+     "xShift+(-0.72)*R*xs",
+     "-0.72*R"
+    ],
+    [
+     "xShift+(-0.3)*R*xs",
+     "-1.55*R"
+    ],
+    [
+     "xShift+R*(0.55+physDx*0.2)*xs",
+     "R*(-1.62+physDy*0.1)"
+    ],
+    [
+     "xShift+(0.72)*R*xs",
+     "-0.72*R"
+    ]
+   ],
+   "fill": "#D9484B"
+  },
+  {
+   "type": "rect",
+   "x": "xShift+(-0.82)*R*xs",
+   "y": "-0.92*R",
+   "w": "1.64*R*xs",
+   "h": "0.3*R",
+   "fill": "#F2F2F2",
+   "r": "R*0.15"
+  },
+  {
+   "type": "ellipse",
+   "x": "(xShift+R*(0.6+physDx*0.24)*xs)-(2*R*0.17)/2",
+   "y": "(R*(-1.55+physDy*0.12))-(2*R*0.17)/2",
+   "w": "2*R*0.17",
+   "h": "2*R*0.17",
+   "fill": "#F2F2F2"
+  }
+ ]
+}

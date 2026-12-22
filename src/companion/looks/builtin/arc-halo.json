@@ -1,0 +1,17 @@
+{
+ "id": "arc-halo",
+ "name": "Arc halo",
+ "kind": "hat",
+ "glow": "#C65CE0",
+ "shapes": [
+  {
+   "type": "band",
+   "x": "xShift+u*R*0.66*xs",
+   "top": "-R*1.56-head(u)*R*0.24+physDy*R*0.1",
+   "bottom": "-R*1.4-head(u)*R*0.2+physDy*R*0.1",
+   "fill": "#C65CE0",
+   "from": -0.92,
+   "to": 0.92
+  }
+ ]
+}

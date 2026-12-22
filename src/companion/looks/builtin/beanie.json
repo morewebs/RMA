@@ -1,0 +1,46 @@
+{
+ "id": "beanie",
+ "name": "Beanie",
+ "kind": "hat",
+ "shapes": [
+  {
+   "type": "dome",
+   "cx": "xShift*0.8",
+   "cy": "-0.66*R",
+   "r": "R*0.8",
+   "base": "-0.66*R",
+   "fill": "#3F8F73"
+  },
+  {
+   "type": "rect",
+   "x": "xShift*0.8-R*0.84",
+   "y": "-0.82*R",
+   "w": "1.68*R",
+   "h": "0.26*R",
+   "fill": "#2F6E59",
+   "r": "R*0.1"
+  },
+  {
+   "type": "repeat",
+   "count": 7,
+   "shapes": [
+    {
+     "type": "rect",
+     "x": "xShift*0.8+R*(-0.72+i*0.23)",
+     "y": "-0.8*R",
+     "w": "0.05*R",
+     "h": "0.22*R",
+     "fill": "#4AD295"
+    }
+   ]
+  },
+  {
+   "type": "ellipse",
+   "x": "(xShift+physDx*R*0.22)-(2*R*0.19)/2",
+   "y": "(R*(-1.52+physDy*0.12))-(2*R*0.19)/2",
+   "w": "2*R*0.19",
+   "h": "2*R*0.19",
+   "fill": "#4AD295"
+  }
+ ]
+}

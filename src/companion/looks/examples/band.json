@@ -1,0 +1,13 @@
+{
+ "id": "example-band",
+ "name": "Example band",
+ "shapes": [
+  {
+   "type": "band",
+   "x": "u*R",
+   "top": "-head(u)*R",
+   "bottom": "-head(u)*R*0.7",
+   "fill": "#42C6FF"
+  }
+ ]
+}

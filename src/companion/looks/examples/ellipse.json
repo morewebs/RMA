@@ -1,0 +1,14 @@
+{
+ "id": "example-ellipse",
+ "name": "Example ellipse",
+ "shapes": [
+  {
+   "type": "ellipse",
+   "x": "(0)-(R)/2",
+   "y": "(-R*1.2)-(R*0.4)/2",
+   "w": "R",
+   "h": "R*0.4",
+   "fill": "#4AD295"
+  }
+ ]
+}

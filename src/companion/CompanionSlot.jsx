@@ -70,7 +70,6 @@ export default function CompanionSlot({ size = 120, state = 'idle', look = null,
         size={size}
         overhang={Math.round(size * 0.35)}
         state={override ?? state}
-        body={look?.body?.[0] ?? null}
         className="cmp-slot-canvas"
       />
     </button>

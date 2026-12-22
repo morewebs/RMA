@@ -1,0 +1,13 @@
+{
+ "id": "example-heart",
+ "name": "Example heart",
+ "shapes": [
+  {
+   "type": "heart",
+   "x": "R*0.7",
+   "y": "-R*0.8",
+   "size": "R*0.4",
+   "fill": "#C65CE0"
+  }
+ ]
+}

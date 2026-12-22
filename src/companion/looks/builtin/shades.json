@@ -1,0 +1,56 @@
+{
+ "id": "shades",
+ "name": "Shades",
+ "kind": "face",
+ "lookRange": 0.5,
+ "shapes": [
+  {
+   "type": "rect",
+   "x": "xShift*1.6-R*0.6",
+   "y": "-0.06*R",
+   "w": "0.52*R",
+   "h": "0.32*R",
+   "fill": "#111216",
+   "follow": true,
+   "r": "R*0.08"
+  },
+  {
+   "type": "rect",
+   "x": "xShift*1.6+R*0.08",
+   "y": "-0.06*R",
+   "w": "0.52*R",
+   "h": "0.32*R",
+   "fill": "#111216",
+   "follow": true,
+   "r": "R*0.08"
+  },
+  {
+   "type": "rect",
+   "x": "xShift*1.6-R*0.82",
+   "y": "-0.04*R",
+   "w": "1.64*R",
+   "h": "0.07*R",
+   "fill": "#111216",
+   "follow": true
+  },
+  {
+   "type": "poly",
+   "points": [
+    [
+     "xShift*1.6-R*0.52",
+     "0.0*R"
+    ],
+    [
+     "xShift*1.6-R*0.4",
+     "0.0*R"
+    ],
+    [
+     "xShift*1.6-R*0.5",
+     "0.14*R"
+    ]
+   ],
+   "fill": "rgba(255,255,255,0.45)",
+   "follow": true
+  }
+ ]
+}

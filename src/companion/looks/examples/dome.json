@@ -1,0 +1,14 @@
+{
+ "id": "example-dome",
+ "name": "Example dome",
+ "shapes": [
+  {
+   "type": "dome",
+   "cx": "0",
+   "cy": "-R*0.9",
+   "r": "R*0.6",
+   "base": "-R*0.8",
+   "fill": "#FFC324"
+  }
+ ]
+}

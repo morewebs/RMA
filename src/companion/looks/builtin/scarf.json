@@ -1,0 +1,37 @@
+{
+ "id": "scarf",
+ "name": "Scarf",
+ "kind": "face",
+ "lookRange": 0.7,
+ "shapes": [
+  {
+   "type": "band",
+   "x": "u*R*1.0",
+   "top": "R*0.56+(1-u*u)*R*0.16",
+   "bottom": "R*0.86+(1-u*u)*R*0.22",
+   "fill": "#5983FC"
+  },
+  {
+   "type": "poly",
+   "points": [
+    [
+     "xShift+R*0.34",
+     "0.9*R"
+    ],
+    [
+     "xShift+R*0.66",
+     "0.84*R"
+    ],
+    [
+     "xShift+R*(0.74+physDx*0.2)",
+     "R*(1.5+physDy*0.1)"
+    ],
+    [
+     "xShift+R*(0.44+physDx*0.2)",
+     "R*(1.56+physDy*0.1)"
+    ]
+   ],
+   "fill": "#4268D6"
+  }
+ ]
+}
