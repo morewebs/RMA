@@ -19,18 +19,18 @@ const cue = (name, group, label, extra) => Object.freeze({ name, group, label, .
 // `listed` cues have a switch in Settings. A feature lists its cues when it
 // starts playing them. `macDefault` cues are off until switched on, except on
 // macOS.
-const chat = (name, label) => cue(name, 'chats', label, { listed: true })
+const chat = (name, label, listed = false) => cue(name, 'chats', label, { listed })
 
 export const CUES = Object.freeze([
-  chat('approval', N_('Approval request')),
-  chat('question', N_('Question')),
-  chat('finished', N_('Finished')),
-  chat('failed', N_('Failed')),
+  chat('approval', N_('Approval request'), true),
+  chat('question', N_('Question'), true),
+  chat('finished', N_('Finished'), true),
+  chat('failed', N_('Failed'), true),
   chat('limited', N_('Rate limited')),
   chat('started', N_('Started')),
   chat('answered', N_('Answer sent')),
   chat('dismissed', N_('Request dismissed')),
-  chat('unmuted', N_('Sound turned on')),
+  chat('unmuted', N_('Sound turned on'), true),
   chat('message', N_('Message')),
 
   cue('peek', 'island', N_('Island appears')),

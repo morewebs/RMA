@@ -1,10 +1,13 @@
 // Which chats are in front of the person. Only one window of the console can
 // have the focus, so one shared record is enough: the focused window writes
-// the chats it shows, and takes them back when it loses the focus.
+// the chats it shows, and takes them back when it loses the focus. A window can
+// close without saying so, so a record counts only while it is kept fresh.
 
 export const LOOKING_KEY = 'openremote-looking'
+export const BEAT_MS = 5000
+export const STALE_MS = 15_000
 
-export function createPresence({ storage, owner, isFocused }) {
+export function createPresence({ storage, owner, isFocused, now = () => Date.now() }) {
   let shown = new Set()
 
   const record = () => {
@@ -18,7 +21,7 @@ export function createPresence({ storage, owner, isFocused }) {
   function publish() {
     if (!isFocused()) return
     try {
-      storage?.setItem(LOOKING_KEY, JSON.stringify({ owner, chats: [...shown] }))
+      storage?.setItem(LOOKING_KEY, JSON.stringify({ owner, chats: [...shown], at: now() }))
     } catch {
       /* without storage each window only knows its own chats */
     }
@@ -42,7 +45,8 @@ export function createPresence({ storage, owner, isFocused }) {
     sees(id) {
       if (isFocused()) return shown.has(id)
       const other = record()
-      return other?.owner !== owner && Array.isArray(other?.chats) && other.chats.includes(id)
+      return other?.owner !== owner && now() - other?.at < STALE_MS
+        && Array.isArray(other?.chats) && other.chats.includes(id)
     },
   }
 }

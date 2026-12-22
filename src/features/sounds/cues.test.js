@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readdirSync } from 'node:fs'
+import { KINDS } from '../notify/kinds.js'
 import {
   CUES, CUE_ALIASES, CUE_EXTENSIONS, EVENT_CUES, MAX_CUE_BYTES, MAX_CUE_NAME,
   cueForEvent, cueNames, resolveCueName, validCueName,
@@ -60,4 +61,10 @@ test('cues are synthesised: the feature ships no recording', () => {
   const audio = /\.(wav|mp3|ogg|oga|m4a|aac|flac|aiff|aif|caf)$/i
   assert.deepEqual(readdirSync(new URL('./', import.meta.url)).filter((f) => audio.test(f)), [])
   assert.deepEqual(readdirSync(new URL('../../../public/', import.meta.url), { recursive: true }).filter((f) => audio.test(f)), [])
+})
+
+test('a cue has a switch in Settings only when something plays it', () => {
+  const played = new Set(KINDS.filter((kind) => kind.listed).map((kind) => kind.cue))
+  played.add(EVENT_CUES.unmuted)
+  assert.deepEqual(CUES.filter((cue) => cue.listed).map((cue) => cue.name).sort(), [...played].sort())
 })

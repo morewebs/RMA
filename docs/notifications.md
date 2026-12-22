@@ -3,7 +3,8 @@
 One path for everything the console tells a person: `notify(kind, payload)`.
 It decides quiet hours, pause and "already looking" once, then fans out to the
 cards in the corner, the sound cue and whichever channels are registered.
-Settings > Notifications holds the switches.
+Settings > Notifications holds the switches, and Settings > Quiet hours the
+hours (not on a phone, which plays no console cues).
 
 ## Sending
 
@@ -35,6 +36,7 @@ switches to Settings.
 | `sound`, `toast` | `false` to leave that out. |
 | `quiet` | Names to skip: `toast`, `sound`, `os`, `island`, `push`. |
 | `quietWhenLooking` | `false` to tell even when the chat is on screen. |
+| `looking` | `true` when the sender already found the person looking, for an answer it had to wait for. |
 | `phase` | `focus` only: `work` or `rest`. |
 | `practice` | Never pushed. |
 
@@ -43,12 +45,16 @@ switches to Settings.
 - **Already looking:** the chat is on screen in the focused window, main or
   pop-out. A finish, failure or Bot result then does nothing. A request still
   sounds, and reaches the island, but gets no card and no system notification.
+  A focused window refreshes its record every 5 s, and a record older than
+  15 s is ignored, so a window that closed cannot keep a chat quiet.
 - **Quiet hours** (off by default, 22:00 to 08:00, half hour steps, may cross
   midnight): only requests sound and reach the island. Cards still arrive, and
   the system notification channel is asked to be silent.
 - **Hold** (pause): no sound and no island. Cards still arrive.
 - **One noise per event:** windows of one browser profile claim a key before
-  playing it.
+  playing it. A window whose audio is still locked claims nothing.
+- **One noise per burst:** the same cue rings once in 400 ms, however many
+  chats ended together.
 
 ## Hooks
 
@@ -68,7 +74,9 @@ looking, focused }`.
 
 `NotifyWatcher` reads the chat list in each main window: a new approval or
 question (`key` is `request:<decision id>`, settled when it leaves), a turn
-that finished, and a failure. Nothing from the first list after connecting,
+that finished, and a failure. A chat's live stream counts only once it has
+caught up with the list, so a transcript replaying old turns says nothing.
+Nothing from the first list after connecting,
 nothing older than ten minutes, no finishes from workers (their lead reports),
 none for a turn the person stopped. Push to phones and the web stays the
 daemon's own and is separate from the `push` channel here.
@@ -76,6 +84,7 @@ daemon's own and is separate from the `push` channel here.
 ## The stack
 
 `src/toasts.js` is the queue (four on screen, twenty waiting, requests first),
-`src/Toasts.jsx` draws it. A plugin's `ui.toast` goes into the same stack, at
+`src/Toasts.jsx` draws it. Switching cards off removes the bus's cards only,
+not a note a feature pushed into the queue itself. A plugin's `ui.toast` goes into the same stack, at
 most three at once, and is not affected by the card switches. The stack is
 drawn by `PluginProvider`, so every console window has it.

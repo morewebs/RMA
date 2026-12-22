@@ -11,6 +11,9 @@ export const CHANNELS = Object.freeze(['os', 'island', 'push'])
 export const CLAIMS_KEY = 'openremote-notify-claims'
 const CLAIMS_KEPT = 100
 const KEYS_KEPT = 1000
+// Many chats ending in one beat ring once: the same cue again this soon adds
+// loudness, not news.
+export const BURST_MS = 400
 
 const PHASES = { work: () => t('Work'), rest: () => t('Rest') }
 
@@ -29,6 +32,7 @@ export function createNotifyBus({
   play,
   storage = null,
   isFocused = () => false,
+  canPlay = () => true,
   now = () => new Date(),
 }) {
   const channels = new Map()
@@ -36,6 +40,7 @@ export function createNotifyBus({
   const holds = new Set()
   const listeners = new Set()
   const told = new Set()
+  const rang = new Map()
 
   const add = (set, value) => {
     set.add(value)
@@ -64,6 +69,16 @@ export function createNotifyBus({
     return true
   }
 
+  // True once per burst. A window whose audio is still locked claims nothing,
+  // so another window that can play still does.
+  function mayRing(name, key) {
+    const at = now().getTime()
+    if (at - (rang.get(name) ?? -Infinity) < BURST_MS) return false
+    if (key != null && canPlay() && !claim(`sound:${key}`)) return false
+    rang.set(name, at)
+    return true
+  }
+
   const isLooking = (kind, payload = {}) =>
     payload.quietWhenLooking !== false && [...looking].some((fn) => safely(() => fn(kind, payload), false))
 
@@ -71,7 +86,10 @@ export function createNotifyBus({
 
   function notify(kindId, payload = {}) {
     const kind = kindById(kindId)
-    if (!kind) return { delivered: false, reason: 'unknown' }
+    if (!kind) {
+      console.warn(`RMA: no such notification kind: ${kindId}`)
+      return { delivered: false, reason: 'unknown' }
+    }
     const key = payload.key ?? null
     if (key != null) {
       if (told.has(key)) return { delivered: false, reason: 'duplicate' }
@@ -81,7 +99,7 @@ export function createNotifyBus({
 
     const prefs = store.read()
     const wanted = prefs.kinds[kind.id]
-    const seen = isLooking(kind.id, payload)
+    const seen = payload.looking === true || isLooking(kind.id, payload)
     const quietHours = isQuietHours()
     const held = [...holds].some((fn) => safely(() => fn(kind.id, payload), false))
     const hushed = quietHours && !kind.request
@@ -98,6 +116,7 @@ export function createNotifyBus({
     // A request whose chat is on screen already has its own card there.
     if (prefs.cards && wanted.toast && !seen && payload.toast !== false && !skipped.includes('toast')) {
       id = toasts.push({
+        source: 'notify',
         kind: kind.id,
         key: key ?? (kind.id === 'recap' ? 'recap' : null),
         title,
@@ -117,7 +136,7 @@ export function createNotifyBus({
     let cue = null
     const name = cueFor(kind.id, payload)
     if (name && wanted.sound && payload.sound !== false && !skipped.includes('sound')
-      && !held && !hushed && (key == null || claim(`sound:${key}`))) {
+      && !held && !hushed && mayRing(name, key)) {
       cue = name
       safely(() => play(name))?.catch?.(() => {})
     }
@@ -139,9 +158,9 @@ export function createNotifyBus({
     for (const adapter of channels.values()) safely(() => adapter.retract?.(key))
   }
 
-  // Switching cards off takes the ones on screen with it. A plugin's own notes
-  // are not the bus's to remove.
-  store.subscribe(() => { if (!store.read().cards) toasts.clear((toast) => toast.kind !== 'plugin') })
+  // Switching cards off takes the ones on screen with it. Notes a plugin or a
+  // feature put in the stack itself are not the bus's to remove.
+  store.subscribe(() => { if (!store.read().cards) toasts.clear((toast) => toast.source === 'notify') })
 
   return {
     notify,

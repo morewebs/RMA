@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createPresence } from './looking.js'
+import { BEAT_MS, STALE_MS, createPresence } from './looking.js'
 
 function world() {
   const map = new Map()
@@ -44,4 +44,20 @@ test('a focused window trusts what it shows over an old record', () => {
   pop.presence.show(['b'])
   main.state.focused = true
   assert.equal(main.presence.sees('b'), false)
+})
+
+test('a record left by a window that closed without saying so goes stale', () => {
+  const map = new Map()
+  const storage = { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) }
+  let at = 0
+  const pop = createPresence({ storage, owner: 'pop', isFocused: () => true, now: () => at })
+  const main = createPresence({ storage, owner: 'main', isFocused: () => false, now: () => at })
+  pop.show(['b'])
+  at = STALE_MS - 1
+  assert.equal(main.sees('b'), true)
+  at = STALE_MS
+  assert.equal(main.sees('b'), false)
+  pop.publish()
+  assert.equal(main.sees('b'), true, 'a heartbeat keeps it')
+  assert.ok(BEAT_MS * 2 < STALE_MS)
 })

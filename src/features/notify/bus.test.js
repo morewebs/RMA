@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createToastStore } from '../../toasts.js'
-import { createNotifyBus } from './bus.js'
+import { BURST_MS, createNotifyBus } from './bus.js'
 import { createNotifyStore } from './prefs.js'
 
 function setup({ hour = 12, focused = false } = {}) {
@@ -164,4 +164,52 @@ test('words: a payload title wins and each kind has its own', () => {
   assert.equal(cards()[1].title, 'CI failed')
   assert.equal(cards()[1].sticky, true)
   assert.equal(cards()[1].tone, 'red')
+})
+
+test('a burst of one cue rings once, and a later one rings again', () => {
+  let at = 0
+  const played = []
+  const bus = createNotifyBus({
+    store: setup().store,
+    toasts: createToastStore({ setTimer: () => 0, clearTimer: () => {} }),
+    play: async (cue) => { played.push(cue); return true },
+    now: () => new Date(2026, 0, 5, 12, 0, 0, at),
+  })
+  for (let chat = 0; chat < 6; chat++) bus.notify('finished', { key: `finished:${chat}` })
+  bus.notify('approval', { key: 'request:1' })
+  assert.deepEqual(played, ['finished', 'approval'])
+  at = BURST_MS
+  bus.notify('finished', { key: 'finished:later' })
+  assert.deepEqual(played, ['finished', 'approval', 'finished'])
+})
+
+test('a window whose audio is still locked leaves the noise to one that can play', () => {
+  const first = setup()
+  const heard = []
+  const build = (canPlay, name) => createNotifyBus({
+    store: first.store,
+    toasts: createToastStore({ setTimer: () => 0, clearTimer: () => {} }),
+    storage: first.storage,
+    canPlay: () => canPlay,
+    play: async () => { if (canPlay) heard.push(name); return canPlay },
+  })
+  build(false, 'locked').notify('finished', { key: 'finished:c:9' })
+  build(true, 'open').notify('finished', { key: 'finished:c:9' })
+  assert.deepEqual(heard, ['open'])
+})
+
+test('a producer that already found the person looking says so', () => {
+  const { bus, played, cards } = setup()
+  assert.equal(bus.notify('finished', { looking: true }).reason, 'looking')
+  bus.notify('approval', { looking: true })
+  assert.deepEqual(played, ['approval'])
+  assert.equal(cards().length, 0)
+})
+
+test('switching cards off leaves a note a feature put in the stack itself', () => {
+  const { bus, store, toasts, cards } = setup()
+  toasts.push({ title: 'The screen could not be captured', tone: 'red' })
+  bus.notify('finished', {})
+  store.setCards(false)
+  assert.deepEqual(cards().map((toast) => toast.title), ['The screen could not be captured'])
 })

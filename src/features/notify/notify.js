@@ -2,7 +2,7 @@
 // notify('service', { title, body }), and docs/notifications.md has the rest.
 
 import { toastStore } from '../../toasts.js'
-import { playCue } from '../sounds/sounds.js'
+import { playCue, soundsPrimed } from '../sounds/sounds.js'
 import { createNotifyBus } from './bus.js'
 import { createPresence } from './looking.js'
 import { createNotifyStore } from './prefs.js'
@@ -28,7 +28,7 @@ export const presence = createPresence({
   isFocused,
 })
 
-const bus = createNotifyBus({ store: notifyStore, toasts: toastStore, play: playCue, storage, isFocused })
+const bus = createNotifyBus({ store: notifyStore, toasts: toastStore, play: playCue, canPlay: soundsPrimed, storage, isFocused })
 bus.registerLooking((_kind, payload) => Boolean(payload.chatId) && presence.sees(payload.chatId))
 
 export const {

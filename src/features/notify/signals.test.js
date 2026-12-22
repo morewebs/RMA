@@ -89,13 +89,13 @@ test('reset makes the next picture the first again', () => {
   assert.deepEqual(t.observe([row({ status: 'idle' })]), [])
 })
 
-test('rows come from the console: live status first, archived, away and worker marked', () => {
+test('rows come from the console: a caught-up live status first, archived, away and worker marked', () => {
   const rows = signalRows({
     sessions: [
       { id: 'a', status: 'idle', title: ' T ', harness: 'codex', updated_at: 5, attention: null },
       { id: 'b', status: 'working', executor: 'other', parent: { chat: 'a' }, updated_at: 5 },
     ],
-    chats: { a: { status: 'running', timeline: [{ turnEnd: 'failed' }] } },
+    chats: { a: { status: 'running', foldedAt: 6, timeline: [{ turnEnd: 'failed' }] } },
     archived: new Set(['b']),
     devices: [{ id: 'other', online: false }],
     thisDevice: 'me',
@@ -103,4 +103,27 @@ test('rows come from the console: live status first, archived, away and worker m
   assert.deepEqual(rows.map((r) => [r.id, r.status, r.offline, r.child, r.archived]), [['a', 'working', false, false, false], ['b', 'working', true, true, true]])
   assert.equal(rows[0].title, 'T')
   assert.equal(rows[0].turnEnd, 'failed')
+})
+
+test('a transcript still replaying old turns is not news', () => {
+  const session = { id: 'a', status: 'idle', harness: 'claude', updated_at: T, attention: null, attention_head: 20 }
+  const rowsAt = (live) => signalRows({ sessions: [session], chats: { a: live }, devices: [] })
+  const old = { status: 'working', foldedSeq: 4, foldedAt: T - 5000, timeline: [{ turnEnd: 'failed' }] }
+  assert.equal(rowsAt(old)[0].status, 'idle')
+  assert.equal(rowsAt(old)[0].turnEnd, null)
+  const t = tracker()
+  t.observe(rowsAt(undefined))
+  t.observe(rowsAt(old))
+  assert.deepEqual(t.observe(rowsAt({ status: 'idle', foldedSeq: 20, foldedAt: T, timeline: [] })), [])
+})
+
+test('a live stream that has caught up answers before the next list', () => {
+  const session = { id: 'a', status: 'working', harness: 'claude', updated_at: T, attention: null, attention_head: 20 }
+  const live = { status: 'idle', foldedSeq: 22, foldedAt: T + 10, timeline: [{ turnEnd: 'interrupted' }] }
+  const [fresh] = signalRows({ sessions: [session], chats: { a: live }, devices: [] })
+  assert.deepEqual([fresh.status, fresh.turnEnd], ['idle', 'interrupted'])
+  // A list from before the daemon sent a head is compared by time instead.
+  const { attention_head: _, ...older } = session
+  assert.equal(signalRows({ sessions: [older], chats: { a: live }, devices: [] })[0].status, 'idle')
+  assert.equal(signalRows({ sessions: [older], chats: { a: { ...live, foldedAt: T - 1 } }, devices: [] })[0].status, 'working')
 })

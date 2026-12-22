@@ -34,6 +34,7 @@ if (soundFolder.available) {
 }
 
 export const playCue = engine.play
+export const soundsPrimed = engine.primed
 export const fadeOutCue = engine.fadeOut
 export const toggleSounds = engine.toggle
 export const setCueResolver = engine.setResolver

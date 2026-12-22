@@ -24,36 +24,15 @@ function Words({ row }) {
   )
 }
 
-function NotifySettings() {
+// A switch shows what storage kept, and says so when it refused.
+function useKept() {
   const prefs = useSyncExternalStore(notifyStore.subscribe, notifyStore.read, notifyStore.read)
   const [notice, setNotice] = useState('')
-  const menus = useAnchoredPicker('notify-quiet')
-  const kept = (saved) => setNotice(saved ? '' : t('This setting could not be saved.'))
+  return { prefs, notice, kept: (saved) => setNotice(saved ? '' : t('This setting could not be saved.')) }
+}
 
-  const time = (row, edge) => (
-    <>
-      <Words row={row} />
-      <button type="button" className="pn-btn ntf-time" aria-label={`${t(row.label)}: ${clock(prefs.quiet[edge])}`} {...menus.trigger(edge)}>
-        {clock(prefs.quiet[edge])}
-        <CaretDown aria-hidden="true" />
-      </button>
-      {menus.isOpen(edge) && (
-        <PickerMenu
-          label={t(row.label)}
-          hideSearch
-          compact
-          items={quietTimes().map((minutes) => ({ id: String(minutes), name: clock(minutes) }))}
-          groups={null}
-          selectedId={String(prefs.quiet[edge])}
-          onChoose={(id) => {
-            kept(notifyStore.setQuiet({ [edge]: Number(id) }))
-            menus.close()
-          }}
-          {...menus.menu}
-        />
-      )}
-    </>
-  )
+function NotifySettings() {
+  const { prefs, notice, kept } = useKept()
 
   const channel = (kind, name, label) => (
     <span className="ntf-choice">
@@ -85,8 +64,44 @@ function NotifySettings() {
           ))}
         </ul>
       </div>
+      <div className="pn-detail ntf-status" role="status">{notice}</div>
+    </div>
+  )
+}
+
+function QuietSettings() {
+  const { prefs, notice, kept } = useKept()
+  const menus = useAnchoredPicker('notify-quiet')
+
+  const time = (row, edge) => (
+    <>
+      <Words row={row} />
+      <button type="button" className="pn-btn ntf-time" aria-label={`${t(row.label)}: ${clock(prefs.quiet[edge])}`} {...menus.trigger(edge)}>
+        {clock(prefs.quiet[edge])}
+        <CaretDown aria-hidden="true" />
+      </button>
+      {menus.isOpen(edge) && (
+        <PickerMenu
+          label={t(row.label)}
+          hideSearch
+          compact
+          items={quietTimes().map((minutes) => ({ id: String(minutes), name: clock(minutes) }))}
+          groups={null}
+          selectedId={String(prefs.quiet[edge])}
+          onChoose={(id) => {
+            kept(notifyStore.setQuiet({ [edge]: Number(id) }))
+            menus.close()
+          }}
+          {...menus.menu}
+        />
+      )}
+    </>
+  )
+
+  return (
+    <div className="ntf">
       <div className="pn-list pn-list--tight">
-        <div className="pn-row" data-stg="notify-quiet">
+        <div className="pn-row" data-stg="notify-quiet-on">
           <Words row={quietRow} />
           <Toggle label={t(quietRow.label)} checked={prefs.quiet.on} onChange={() => kept(notifyStore.setQuiet({ on: !prefs.quiet.on }))} />
         </div>
@@ -98,4 +113,4 @@ function NotifySettings() {
   )
 }
 
-export default { notify: NotifySettings }
+export default { notify: NotifySettings, 'notify-quiet': QuietSettings }

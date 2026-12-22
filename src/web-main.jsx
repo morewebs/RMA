@@ -189,7 +189,8 @@ function WebRoot({ embeddedAccount, dashboard }) {
 
 async function boot() {
   if (relayPopupCallback()) return
-  await bootLanguage()
+  // A language that will not load must not keep the page blank.
+  await bootLanguage().catch(() => {})
   const root = createRoot(document.getElementById('root'))
   try {
     const dashboard = await dashboardContext()

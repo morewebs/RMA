@@ -13,10 +13,15 @@ const KEYS_KEPT = 1000
 export function signalRows({ sessions, chats, archived, devices, thisDevice }) {
   return (sessions ?? []).map((session) => {
     const live = chats?.[session.id]
+    // A transcript that is still replaying passes through old turns: its
+    // status is news only once it has caught up with the list.
+    const current = live && (Number.isSafeInteger(session.attention_head) && Number.isSafeInteger(live.foldedSeq)
+      ? live.foldedSeq >= session.attention_head
+      : (live.foldedAt ?? 0) > (session.updated_at ?? 0))
     const elsewhere = Boolean(session.executor && session.executor !== thisDevice)
     return {
       id: session.id,
-      status: canonical(live?.status ?? session.status),
+      status: canonical((current ? live.status : null) ?? session.status),
       attention: attentionForSession(session, live),
       title: chatTitle({ title: live?.title ?? session.title }),
       harness: session.harness,
@@ -25,7 +30,7 @@ export function signalRows({ sessions, chats, archived, devices, thisDevice }) {
       archived: Boolean(archived?.has(session.id)),
       // A worker reports to its lead, and the lead's finish is the news.
       child: Boolean(session.parent?.chat),
-      turnEnd: live?.timeline?.at(-1)?.turnEnd ?? null,
+      turnEnd: (current ? live.timeline?.at(-1)?.turnEnd : null) ?? null,
     }
   })
 }

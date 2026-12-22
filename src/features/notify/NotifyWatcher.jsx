@@ -5,6 +5,7 @@
 import { useEffect, useRef } from 'react'
 import { harnessName } from '../../harness-names.js'
 import { useConsole } from '../../state/console.jsx'
+import { BEAT_MS } from './looking.js'
 import { notify, presence, setChatOpener, settle } from './notify.js'
 import { createSignalTracker, signalRows } from './signals.js'
 
@@ -17,7 +18,9 @@ export function useLookingPresence(visible) {
     window.addEventListener('blur', presence.release)
     window.addEventListener('pagehide', presence.release)
     document.addEventListener('visibilitychange', read)
+    const beat = setInterval(presence.publish, BEAT_MS)
     return () => {
+      clearInterval(beat)
       window.removeEventListener('focus', presence.publish)
       window.removeEventListener('blur', presence.release)
       window.removeEventListener('pagehide', presence.release)

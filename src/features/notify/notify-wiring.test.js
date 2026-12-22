@@ -32,3 +32,16 @@ test('Settings has a Notifications tab with only the kinds that are sent', () =>
   assert.equal(FEATURE_SETTINGS.owners.get('notify'), 'notify')
   assert.match(read('./Settings.jsx'), /KINDS\.filter\(\(kind\) => kind\.listed\)/)
 })
+
+test('a focused window keeps its record fresh', () => {
+  assert.match(read('./NotifyWatcher.jsx'), /setInterval\(presence\.publish, BEAT_MS\)[\s\S]*clearInterval/)
+})
+
+test('a second plugin host, as a phone nests one, draws no second stack', () => {
+  assert.match(read('../../plugins-host.jsx'), /const outer = useContext\(PluginContext\)[\s\S]*\{!outer && <Toasts \/>\}/)
+})
+
+test('quiet hours are offered only where there is a sound to quiet', () => {
+  const rows = FEATURE_SETTINGS.sections.filter((section) => section.id.startsWith('notify'))
+  assert.deepEqual(rows.map((section) => [section.id, section.phone]), [['notify', true], ['notify-quiet', false]])
+})

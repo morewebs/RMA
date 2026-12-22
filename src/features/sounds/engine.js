@@ -34,6 +34,13 @@ export function createSoundEngine({
   let idle = null
   let pending = 0
   let sleeping = false
+  // Whether this window's audio has ever been let through.
+  let primed = false
+
+  const running = () => {
+    primed ||= ctx.state === 'running'
+    return ctx.state === 'running'
+  }
 
   function context() {
     if (ctx || !createContext) return ctx
@@ -71,7 +78,7 @@ export function createSoundEngine({
     } catch {
       return false
     }
-    return ctx.state === 'running' && now() - asked <= MAX_WAKE_MS
+    return running() && now() - asked <= MAX_WAKE_MS
   }
 
   // The user's file if it is usable, else RMA's own voice.
@@ -168,7 +175,7 @@ export function createSoundEngine({
       return false
     }
     rest()
-    return ctx.state === 'running'
+    return running()
   }
 
   // Unlocks on the first gesture the browser accepts.
@@ -198,5 +205,5 @@ export function createSoundEngine({
     reload()
   }
 
-  return { play, fadeOut, unlock, installUnlock, toggle, reload, setResolver }
+  return { play, fadeOut, unlock, installUnlock, toggle, reload, setResolver, primed: () => primed }
 }

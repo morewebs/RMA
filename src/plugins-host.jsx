@@ -77,6 +77,8 @@ const BACKGROUND = { kind: 'background', view: null }
 export function PluginProvider({ children }) {
   const { api, plugins } = useConsole()
   const keyboard = useKeyboard()
+  // A phone nests a second host for another Machine; the outer one draws the cards.
+  const outer = useContext(PluginContext)
   const [inputStates, setInputStates] = useState({})
   // Plugins whose hidden frame is up: each one whose composer button was
   // clicked once. A plugin costs nothing until then.
@@ -495,7 +497,7 @@ export function PluginProvider({ children }) {
           />
         ))}
       </div>
-      <Toasts />
+      {!outer && <Toasts />}
     </PluginContext.Provider>
   )
 }

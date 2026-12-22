@@ -8,7 +8,7 @@ export const sections = [
 export const rows = [
   row('sounds-on', 'sounds', N_('Sound cues'), N_('Play short sounds. Off silences every cue.'), ['mute', 'audio', 'notification']),
   row('sounds-volume', 'sounds', N_('Cue volume'), N_('How loud a cue plays.'), ['loudness', 'quiet']),
-  row('sounds-cues', 'sounds', N_('Cues'), N_('Hear each cue and switch it on or off.'), ['approval', 'question', 'finished', 'failed', 'rate limit', 'chime']),
+  row('sounds-cues', 'sounds', N_('Cues'), N_('Hear each cue and switch it on or off.'), ['approval', 'question', 'finished', 'failed', 'chime']),
   row('sounds-own', 'sounds', N_('Your own sounds'), N_('Replace a cue with an audio file of your own.'), ['custom', 'folder', 'wav', 'mp3']),
 ]
 

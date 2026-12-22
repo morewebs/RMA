@@ -176,3 +176,11 @@ test('a console with no audio stays silent', async () => {
   assert.equal(await engine.play('approval'), false)
   await engine.unlock()
 })
+
+test('the engine knows whether audio has ever been let through', async () => {
+  const { engine } = setup({ blocked: true })
+  assert.equal(engine.primed(), false)
+  const open = setup()
+  await open.engine.unlock()
+  assert.equal(open.engine.primed(), true)
+})

@@ -35,7 +35,9 @@ switch, as a mute shortcut does, and plays `unmuted` when turning sound on.
 ## Cues
 
 Names and groups are in `cues.js`. Only `listed` cues have a switch in
-Settings: a feature that starts playing a group sets `listed` on its cues.
+Settings, and only cues something plays are listed: `approval`, `question`,
+`finished`, `failed` and `unmuted` today. A feature that starts playing more
+sets `listed` on them.
 `CUE_ALIASES` accepts other words (`work`, `finish`, `error`, `rma_request`).
 
 A new cue is a row in `CUES` and a recipe in `RECIPES`. A player that needs a
