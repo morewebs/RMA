@@ -1,5 +1,7 @@
 # The release channels
 
+Google Play follows both channels: see `play-publishing.md`.
+
 Two channels, two workflows. Stable is `.github/workflows/release.yml`. Nightly
 is built and published by `.github/workflows/ci.yml` on `main`. Their feeds,
 keys and in-app update behaviour are in `docs/releasing-updates.md`.
