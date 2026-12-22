@@ -3,7 +3,9 @@
 
 import { IslandStateMachine } from './fsm.js'
 
-export function createIslandController({ play = () => {}, ...clock } = {}) {
+export function createIslandController({ play = () => {}, hushed = () => false, ...clock } = {}) {
+  // Quiet hours silence the island's own cues; it still moves.
+  const cue = (name) => { if (!hushed()) play(name) }
   const fsm = new IslandStateMachine(clock)
   const listeners = new Set()
   let inside = false
@@ -27,12 +29,12 @@ export function createIslandController({ play = () => {}, ...clock } = {}) {
   }
 
   fsm.onTransition = (from, to) => {
-    if (to === 'open') play('open')
+    if (to === 'open') cue('open')
     if (from === 'open') {
-      play('close')
+      cue('close')
       if (!held) fsm.pinned = false
     }
-    if (from === 'folded' && to === 'compact') play('peek')
+    if (from === 'folded' && to === 'compact') cue('peek')
     // Arriving where the pointer is not counts as the pointer leaving.
     if ((to === 'compact' || to === 'open') && !inside) fsm.pointerLeft()
     emit()
@@ -61,9 +63,14 @@ export function createIslandController({ play = () => {}, ...clock } = {}) {
       if (on) fsm.pointerEntered()
       else fsm.pointerLeft()
     }),
-    /** The shell saw the pointer on the folded window. */
+    /**
+     * The shell saw the pointer on the folded window, so it is on the island:
+     * the next report from elsewhere is a leave, which drops a hover-open.
+     */
     wake: act(() => {
-      if (fsm.state === 'folded') fsm.pointerEntered()
+      if (fsm.state !== 'folded') return
+      inside = true
+      fsm.pointerEntered()
     }),
     /** A pointer press on the shape. */
     press: act(() => {

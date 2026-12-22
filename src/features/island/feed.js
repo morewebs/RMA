@@ -91,7 +91,11 @@ export function createIslandFeed({
     } catch {
       if (run !== epoch) return
       publish({ ...last, connected: false })
-      again = true
+      // Slower than a change, so a daemon that keeps refusing is left in peace.
+      pending ??= setTimeout(() => {
+        pending = null
+        fetch()
+      }, RETRY_MS)
     } finally {
       if (run === epoch) {
         busy = false

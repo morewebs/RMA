@@ -99,3 +99,35 @@ test('subscribers hear every change', () => {
   i.ctl.collapse()
   assert.equal(beats, after)
 })
+
+test('a pointer that only crosses the folded island does not leave it opening on hover', () => {
+  const i = island({ openOnHover: true })
+  i.ctl.wake()
+  // The first report after the window has grown: the pointer has moved on.
+  point(i.ctl, false)
+  i.clock.advance(1000)
+  assert.equal(i.ctl.snapshot().state, 'compact')
+})
+
+test('a pointer resting where it woke the island keeps it on screen', () => {
+  const i = island()
+  i.ctl.wake()
+  i.clock.advance(600_000)
+  assert.equal(i.ctl.snapshot().state, 'compact')
+  point(i.ctl, false)
+  i.clock.advance(180_000)
+  assert.equal(i.ctl.snapshot().state, 'folded')
+})
+
+test('quiet hours silence the island, and only the sound', () => {
+  const clock = fakeClock()
+  const cues = []
+  let quiet = true
+  const ctl = createIslandController({ ...clock, play: (name) => cues.push(name), hushed: () => quiet })
+  ctl.reveal()
+  ctl.press()
+  assert.deepEqual([ctl.snapshot().state, cues], ['open', []])
+  quiet = false
+  ctl.collapse()
+  assert.deepEqual(cues, ['close'])
+})

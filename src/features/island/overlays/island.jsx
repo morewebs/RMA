@@ -14,8 +14,10 @@ import { useLanguage } from '../../../i18n/react.jsx'
 import { hasTauri } from '../../../platform.js'
 import { applyPrivacyMode, applyReduceMotion, loadPrefs } from '../../../settings.js'
 import { motionAllowed } from '../../../workspace-motion.js'
+import { createNotifyStore, isQuietAt } from '../../notify/prefs.js'
 import { playCue, soundStore, soundsAvailable, toggleSounds } from '../../sounds/sounds.js'
 import { createIslandController } from '../controller.js'
+import { refuseDrops } from '../drops.js'
 import { createIslandFeed } from '../feed.js'
 import { COUNTDOWN_WIDTH, PANEL, countdownFraction, insideShape, shapeRect, shouldPushRect, targetSize } from '../geometry.js'
 import { DEFAULT_PREFS, listenIsland, shell } from '../island-ipc.js'
@@ -26,6 +28,10 @@ import '../island.css'
 const SHRINK_MS = 420
 const MAX_ROWS = 3
 const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
+
+// Quiet hours are set in the main window; the stored setting is read as it is.
+const notifyPrefs = createNotifyStore({ storage: typeof localStorage === 'undefined' ? null : localStorage })
+const quietNow = () => isQuietAt(notifyPrefs.read().quiet, new Date())
 
 async function connect() {
   const info = hasTauri ? await shell.daemonInfo() : loadConnection()
@@ -78,7 +84,10 @@ function useFixedZoom() {
 }
 
 function useIsland() {
-  const [island] = useState(() => createIslandController({ play: (name) => { playCue(name)?.catch?.(() => {}) } }))
+  const [island] = useState(() => createIslandController({
+    play: (name) => { playCue(name)?.catch?.(() => {}) },
+    hushed: quietNow,
+  }))
   const view = useSyncExternalStore(island.subscribe, island.snapshot)
   const [prefs, setPrefs] = useState(null)
   const [chats, setChats] = useState({ connected: null, rows: [], waiting: 0, working: 0 })
@@ -189,14 +198,17 @@ function useDrawnState(state, wake, shape) {
 function Countdown({ dueAt, delay }) {
   const line = useRef(null)
   useLayoutEffect(() => {
+    // No line with motion reduced, so no timer and no frames for one.
+    if (dueAt == null || !motionAllowed()) return undefined
     let frame = null
     const draw = () => {
       const left = motionAllowed() ? countdownFraction(performance.now(), dueAt, delay) : null
+      // Switched off mid-countdown: the loop ends with the line at nothing.
       if (line.current) line.current.style.width = `${(left ?? 0) * COUNTDOWN_WIDTH}px`
-      if (dueAt != null && performance.now() < dueAt) frame = requestAnimationFrame(draw)
+      if (performance.now() < dueAt && motionAllowed()) frame = requestAnimationFrame(draw)
     }
     // Asleep until the line is due: an open island waiting burns no frames.
-    const wait = dueAt == null ? 0 : Math.max(0, dueAt - performance.now() - Math.min(10, delay * 0.6) * 1000)
+    const wait = Math.max(0, dueAt - performance.now() - Math.min(10, delay * 0.6) * 1000)
     const timer = setTimeout(draw, wait)
     return () => {
       clearTimeout(timer)
@@ -242,10 +254,10 @@ function Header({ island, pinned }) {
         </button>
       )}
       <button type="button" className="isl-button isl-pin" aria-pressed={pinned} aria-label={t('Keep open')}
-        title={`${pinLabel} (${mac ? 'Cmd' : 'Ctrl'}+P)`} onClick={() => island.setPinned(!pinned)}>
+        title={pinLabel} onClick={() => island.setPinned(!pinned)}>
         {pinned ? <PushPinSlash aria-hidden="true" /> : <PushPin aria-hidden="true" />}
       </button>
-      <button type="button" className="isl-button" aria-label={t('Fold')} title={`${t('Fold')} (Esc)`}
+      <button type="button" className="isl-button" aria-label={t('Fold')} title={t('Fold')}
         onClick={() => island.collapse()}>
         <CaretUp aria-hidden="true" />
       </button>
@@ -286,6 +298,7 @@ export default function Island() {
   useLanguage()
   useMainWindowPrefs()
   useFixedZoom()
+  useEffect(() => refuseDrops(window), [])
   const { island, view, prefs, chats, shape } = useIsland()
   const wake = Boolean(prefs?.hideWhenFolded)
   const drawn = useDrawnState(view.state, wake, shape)

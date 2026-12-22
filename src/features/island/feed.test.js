@@ -10,7 +10,11 @@ function harness({ list = [] } = {}) {
   const clock = fakeClock()
   const state = { list, fetches: 0, streams: 0, closed: 0, tick: null, drop: null, devices: 0 }
   const api = {
-    sessions: async () => { state.fetches += 1; return state.list },
+    sessions: async () => {
+      state.fetches += 1
+      if (state.fail) throw new Error('refused')
+      return state.list
+    },
     cloud: async () => ({ device: { id: 'here' } }),
     cloudDevices: async () => { state.devices += 1; return { devices: [{ id: 'away', online: false }] } },
     workspaceStream: ({ onRevision, onClose }) => {
@@ -128,4 +132,22 @@ test('other Machines are asked about every 30 s only while the island is open', 
 test('summarize keeps a title a person can read', () => {
   const { rows } = summarize([{ id: 'a', status: 'working', attention: null, title: 'Untitled chat', updatedAt: 1 }])
   assert.deepEqual(rows.map((row) => [row.title, row.waiting]), [['Untitled chat', false]])
+})
+
+test('a list that keeps failing is asked for again after 3 s, not every second', async () => {
+  const h = harness()
+  h.state.fail = true
+  h.feed.start()
+  await settle()
+  assert.equal(h.state.fetches, 1)
+  h.clock.advance(2999)
+  await settle()
+  assert.equal(h.state.fetches, 1)
+  h.clock.advance(1)
+  await settle()
+  assert.equal(h.state.fetches, 2)
+  h.state.fail = false
+  h.clock.advance(3000)
+  await settle()
+  assert.equal(h.seen.snapshots.at(-1).connected, true)
 })
