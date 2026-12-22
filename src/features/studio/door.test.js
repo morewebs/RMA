@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { choiceOrder, createGuard, pendingDecision, requestText } from './door.js'
+import { choiceOrder, createGuard, loadedFor, pendingDecision, requestText } from './door.js'
 
 test('the guard stays closed for 600 ms and starts again for a new request', () => {
   let now = 1000
@@ -38,4 +38,11 @@ test('the whole command is shown', () => {
 test('a command beside the tool name is read too, and Allow sits on the right', () => {
   assert.equal(requestText({ harness_request: { command: 'npm test' }, tool_name: 'commandExecution' }), 'npm test')
   assert.deepEqual(choiceOrder([{ id: 'allow' }, { id: 'always' }, { id: 'deny' }]).map((o) => o.id), ['deny', 'always', 'allow'])
+})
+
+test('what was loaded for an earlier request is never shown for the next one', () => {
+  const loaded = { chat: 'c', request: 'a', decision: { id: 'a' }, error: null }
+  assert.equal(loadedFor(loaded, 'c', 'a'), loaded)
+  assert.equal(loadedFor(loaded, 'c', 'b'), null)
+  assert.equal(loadedFor(loaded, 'd', 'a'), null)
 })

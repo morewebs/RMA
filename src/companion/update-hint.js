@@ -18,9 +18,9 @@ export function showsUpdateHint({ state, approvalPending = false, quiet = false,
 }
 
 /** The inputs as the console's updater holds them (updates.js). */
-export function updateInputs(update) {
+export function updateInputs(update, automatic = true) {
   return {
-    allowed: update.enabled !== false,
+    allowed: automatic && update.enabled !== false,
     latest: update.available ? String(update.available.version ?? update.available) : null,
     busy: Boolean(update.checking || update.installing),
     failed: Boolean(update.error),

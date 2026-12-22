@@ -58,6 +58,8 @@
   gap: var(--space-2);
   block-size: 100%;
   box-sizing: border-box;
+  /* Long choices on a narrow window wrap: the card scrolls rather than spill. */
+  overflow: auto;
   padding: var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
@@ -84,7 +86,7 @@
 }
 
 .stu-card-text {
-  flex: 1;
+  flex: 1 0 40px;
   min-block-size: 0;
   overflow: auto;
   white-space: pre-wrap;

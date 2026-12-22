@@ -206,7 +206,7 @@ test('reduced motion lands every tween at once and draws no particles', () => {
   engine.anim('oy', [[-0.3, 140, (t) => t], [0, 380, (t) => t]])
   assert.equal(engine.oy, 0)
   engine.setState('finished')
-  run(1)
+  run(2)
   assert.equal(engine.particles.length, 0)
   assert.equal(engine.roll, 0)
   assert.equal(engine.busy, false)
@@ -221,4 +221,33 @@ test('emotes hold their eyes for their length', () => {
   run(1.9)
   assert.equal(engine.eyeOverride, null)
   assert.equal(engine.tilt < 0.01, true)
+})
+
+test('reduced motion lands the state colour and badge without waiting for a frame', () => {
+  const { engine } = rig()
+  engine.setState('asleep', true)
+  engine.setState('running')
+  engine.setReduced(true)
+  assert.equal(engine.mix, 1)
+  assert.equal(engine.badge?.kind, 'dots')
+  assert.equal(engine.badgeS, 1)
+})
+
+test('reduced motion still asks for the frame that ends an emote', () => {
+  const { engine } = rig()
+  engine.setReduced(true)
+  let woken = 0
+  engine.onWake = () => { woken++ }
+  engine.triggerEmote('wink', 1.8)
+  assert.ok(woken > 0)
+  assert.ok(Math.abs(engine.nextEventIn() - 1.8) < 1e-9)
+})
+
+test('a dance comes back when reduced motion is switched off', () => {
+  const { engine } = rig()
+  engine.setDancing(true)
+  engine.setReduced(true)
+  assert.equal(engine.isDancing, false)
+  engine.setReduced(false)
+  assert.equal(engine.isDancing, true)
 })

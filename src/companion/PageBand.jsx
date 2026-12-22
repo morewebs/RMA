@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { MARK_COLORS } from '../brand-mark.js'
+import { isMobile } from '../platform.js'
 import { ambientLoop } from './ambient-loop.js'
 import {
   BANDS, createVoice, createWalker, glowBreath, placeWalker, POKE_HOP, pokeHit, seedParticles, stepParticle, stepWalker,
@@ -162,5 +163,6 @@ function Band({ id }) {
 /** A tool page's living header. Its height is held from the first paint. */
 export default function PageBand({ id }) {
   const { headers } = useCompanionPrefs()
-  return headers ? <Band id={id} /> : null
+  // A phone has no switch for them, so it has none.
+  return headers && !isMobile ? <Band id={id} /> : null
 }

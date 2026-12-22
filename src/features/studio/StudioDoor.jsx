@@ -3,12 +3,12 @@ import { errorCopy } from '../../error-copy.js'
 import { harnessLabel } from '../../harness-names.js'
 import { t } from '../../i18n/index.js'
 import { useConsole } from '../../state/console.jsx'
-import { choiceOrder, createGuard, pendingDecision, requestText } from './door.js'
+import { choiceOrder, createGuard, loadedFor, pendingDecision, requestText } from './door.js'
 
 // The oldest waiting request, answered through the same route as in its chat.
 export default function StudioDoor({ row, count, onOpenChat }) {
   const { api, answerDecision } = useConsole()
-  const [loaded, setLoaded] = useState({ chat: null, decision: null, error: null })
+  const [loaded, setLoaded] = useState({ chat: null, request: null, decision: null, error: null })
   const [sent, setSent] = useState(null)
   const [guard] = useState(() => createGuard())
   const [, setArmed] = useState(0)
@@ -21,13 +21,14 @@ export default function StudioDoor({ row, count, onOpenChat }) {
     let current = true
     setSent(null)
     api.decisions(chat).then(
-      (list) => { if (current) setLoaded({ chat, decision: pendingDecision(list, request), error: null }) },
-      (error) => { if (current) setLoaded({ chat, decision: null, error }) },
+      (list) => { if (current) setLoaded({ chat, request, decision: pendingDecision(list, request), error: null }) },
+      (error) => { if (current) setLoaded({ chat, request, decision: null, error }) },
     )
     return () => { current = false }
   }, [api, chat, request])
 
-  const decision = loaded.chat === chat ? loaded.decision : null
+  const fresh = loadedFor(loaded, chat, request)
+  const decision = fresh?.decision ?? null
   const id = decision?.id ?? null
 
   useEffect(() => {
@@ -51,7 +52,7 @@ export default function StudioDoor({ row, count, onOpenChat }) {
     }
   }
 
-  const problem = sent?.error ?? (loaded.chat === chat ? loaded.error : null)
+  const problem = sent?.error ?? fresh?.error
 
   return (
     <div className="stu-card" key={chat}>

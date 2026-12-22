@@ -26,6 +26,7 @@ function CompanionSettings() {
   const id = wornId(tried ?? choice)
 
   const choose = (value) => {
+    if (value === choice) return
     const kept = setCompanionPrefs({ look: value })
     setRefused(!kept)
     if (kept) companionEmote('look-chosen')
@@ -37,7 +38,8 @@ function CompanionSettings() {
         <div className="pn-name">{t(looksRow.label)}</div>
         <div className="pn-detail">{t(looksRow.detail)}</div>
         <div className="lk-stage">
-          <CompanionSlot size={120} look={id ? looks.find(id) : null} />
+          {/* Beside the grid a look appears at once: only the island drops one in. */}
+          <CompanionSlot size={120} look={id ? looks.find(id) : null} animateLook={false} />
           <div className="lk-header">{headerText({ hovered: tried, choice, nameOf: lookName })}</div>
         </div>
         <LooksGrid choice={choice} ids={looks.ids()} onTry={setTried} onChoose={choose} />

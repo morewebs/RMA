@@ -90,6 +90,7 @@ export function createPointerLink({
     hovering = false
     disarm()
     engine.tgEs = 1
+    engine.onWake?.()
   }
 
   function dizzy() {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n/index.js'
-import { subscribeUpdates, updateState } from '../updates.js'
+import { autoCheck, subscribeUpdates, updateState } from '../updates.js'
 import CompanionCanvas from './CompanionCanvas.jsx'
 import { CompanionEngine } from './engine.js'
 import { createPointerLink, followPageCursor } from './island-link.js'
@@ -18,7 +18,7 @@ export function useCompanionEngine(options) {
 // The update tint and its arrow, while a newer version waits.
 export function useUpdateHint(engine, state, approvalPending = false) {
   const update = useSyncExternalStore(subscribeUpdates, updateState, updateState)
-  const show = showsUpdateHint({ ...updateInputs(update), state, approvalPending })
+  const show = showsUpdateHint({ ...updateInputs(update, autoCheck()), state, approvalPending })
   useEffect(() => { engine.setUpdateHint(show) }, [engine, show])
   return show
 }
@@ -27,7 +27,7 @@ export function useUpdateHint(engine, state, approvalPending = false) {
  * The companion where a pointer can reach it: eyes that follow, a heart after
  * a rest, pokes until dizzy.
  */
-export default function CompanionSlot({ size = 120, state = 'idle', look = null, label }) {
+export default function CompanionSlot({ size = 120, state = 'idle', look = null, animateLook = true, label }) {
   const engine = useCompanionEngine()
   const button = useRef(null)
   const link = useRef(null)
@@ -36,7 +36,7 @@ export default function CompanionSlot({ size = 120, state = 'idle', look = null,
   const [override, setOverride] = useState(null)
   useUpdateHint(engine, state)
 
-  useEffect(() => { engine.setLook(look, engine.lookTarget !== null || look === null) }, [engine, look])
+  useEffect(() => { engine.setLook(look, animateLook) }, [engine, look, animateLook])
 
   useEffect(() => {
     const made = createPointerLink({

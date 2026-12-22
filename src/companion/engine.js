@@ -45,6 +45,7 @@ export class CompanionEngine {
 
     this.slotH = 0; this.slotHTarget = 0; this.slotHVel = 0; this.isChewing = false
     this.isDancing = false
+    this.wantsDance = false
     this.dancingLevel = 0
 
     this.state = 'idle'
@@ -137,6 +138,7 @@ export class CompanionEngine {
   setReduced(on) {
     if (this.reduced === Boolean(on)) return
     this.reduced = Boolean(on)
+    this.isDancing = this.wantsDance && !this.reduced
     if (!this.reduced) return
     for (const [prop, tw] of [...this.tweens]) {
       this[prop] = tw.keys[tw.keys.length - 1][0]
@@ -148,6 +150,12 @@ export class CompanionEngine {
     this.roll = 0
     this.yaw = 0; this.pitch = 0; this.sx = 1; this.sy = 1; this.oy = 0; this.ox = 0
     this.dancingLevel = 0
+    // A frame may never come: the colour and a badge waiting to swap land now.
+    this.mix = 1
+    this.badgeToken++
+    this.badge = this.stateBadge()
+    this.badgeS = this.badge ? 1 : 0
+    this.badgeKey = this.badge ? `${this.badge.kind}-${this.badge.state}` : 'none'
   }
 
   // ---- state ----
@@ -339,6 +347,7 @@ export class CompanionEngine {
     const now = this.clock()
     this.eyeOverride = EMOTE_EYE[emote]
     this.eyeOverrideUntil = now + duration
+    this.onWake?.()
     const hold = (value, trim) => [value, Math.max(0, (duration - trim) * 1000), Ease.lin]
 
     switch (emote) {
@@ -414,7 +423,8 @@ export class CompanionEngine {
   }
 
   setDancing(on) {
-    const next = Boolean(on) && !this.reduced
+    this.wantsDance = Boolean(on)
+    const next = this.wantsDance && !this.reduced
     if (next === this.isDancing) return
     this.isDancing = next
     this.onWake?.()
@@ -480,10 +490,11 @@ export class CompanionEngine {
 
   /** Seconds until the next thing an idle companion does on its own (a blink, an emote ending). */
   nextEventIn() {
-    if (this.reduced) return null
     const now = this.clock()
-    let at = this.nextBlink
-    if (this.eyeOverride && Number.isFinite(this.eyeOverrideUntil)) at = Math.min(at, this.eyeOverrideUntil)
+    const ends = this.eyeOverride && Number.isFinite(this.eyeOverrideUntil) ? this.eyeOverrideUntil : null
+    // Nothing blinks under reduced motion, but an emote's eyes still have to end.
+    if (this.reduced) return ends == null ? null : Math.max(0, ends - now)
+    const at = ends == null ? this.nextBlink : Math.min(this.nextBlink, ends)
     return Math.max(0, at - now)
   }
 

@@ -19,6 +19,9 @@ export function createGuard(clock = () => Date.now()) {
   }
 }
 
+/** What was loaded, only if it was loaded for this very request. */
+export const loadedFor = (loaded, chat, request) => (loaded.chat === chat && loaded.request === request ? loaded : null)
+
 /** The pending request a chat waits on, from its decisions list. */
 export function pendingDecision(decisions, id = null) {
   const pending = (decisions ?? []).filter((d) => d.state === 'pending')

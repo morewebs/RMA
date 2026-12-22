@@ -5,6 +5,7 @@ import { useCompanionPrefs } from '../../companion/use-prefs.js'
 import { errorCopy } from '../../error-copy.js'
 import { t, tn } from '../../i18n/index.js'
 import { attentionForSession, needsYou } from '../../needs-you.js'
+import { isMobile } from '../../platform.js'
 import { addDays } from '../../recap-summary.js'
 import { useConsole } from '../../state/console.jsx'
 import { createRecapClient } from '../recap/client.js'
@@ -110,6 +111,17 @@ function Studio({ prefs, onOpenChat }) {
 export default function View({ onOpenChat }) {
   const prefs = useCompanionPrefs()
   const [refused, setRefused] = useState(false)
+
+  if (isMobile) {
+    return (
+      <div className="panel stu-panel">
+        <div className="stu-body">
+          <h1 className="stu-title">{t('Studio')}</h1>
+          <p className="stu-intro">{t('The Studio is part of RMA on a computer.')}</p>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="panel stu-panel">

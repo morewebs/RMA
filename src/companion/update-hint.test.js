@@ -30,4 +30,6 @@ test('shown only idle or asleep, with no approval and no quiet', () => {
 test('the updater state reads into those inputs', () => {
   assert.deepEqual(updateInputs({ enabled: true, available: { version: '2.0.0' }, checking: false, error: null }),
     { allowed: true, latest: '2.0.0', busy: false, failed: false })
+  // With automatic looking off, a version found by hand tints nothing.
+  assert.equal(updateInputs({ enabled: true, available: { version: '2.0.0' } }, false).allowed, false)
 })

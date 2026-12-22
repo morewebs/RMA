@@ -20,6 +20,16 @@ function rig(extra = {}) {
   })
   return { time, said, engine, link }
 }
+test('leaving restarts frames so the eyes can shrink back', () => {
+  let woken = 0
+  const { engine, link } = rig()
+  engine.onWake = () => { woken++ }
+  link.hover(0, 0)
+  link.leave()
+  assert.equal(engine.tgEs, 1)
+  assert.ok(woken > 0)
+})
+
 const loves = (said) => said.filter((s) => s === 'emote:love').length
 
 test('hovering wins a heart after 1900 ms, at most once per 6 s', () => {
