@@ -9,7 +9,6 @@ import { createSlotTracker } from './slots.js'
 export const MIN_GAP_MS = 1000
 export const RETRY_MS = 3000
 export const DEVICES_MS = 30_000
-export const USAGE_MS = 300_000
 /** A streaming reply is many events; the card is drawn again at most this often. */
 export const TURN_GAP_MS = 250
 
@@ -60,7 +59,8 @@ export function createIslandFeed({
   let last = { connected: false, chats: [], rows: [], waiting: 0, working: 0 }
   const tracker = createSlotTracker({ now: () => now() })
   let marks = null
-  let usageOn = false
+  let usageEvery = 0
+  let usageAt = -Infinity
   let usageTimer = null
   let watched = null
 
@@ -96,17 +96,22 @@ export function createIslandFeed({
   async function readUsage() {
     if (usageTimer !== null) clearTimeout(usageTimer)
     usageTimer = null
-    if (!usageOn || !api) return
+    if (!usageEvery || !api) return
     const run = epoch
-    try {
-      const res = await api.call('GET', '/app-usage')
-      if (run === epoch && usageOn) onUsage(res?.accounts ?? [])
-    } catch {
-      // Unknown limits show the time.
+    // A reading still fresh enough waits out its time.
+    const wait = usageAt + usageEvery * 1000 - now()
+    if (wait <= 0) {
+      usageAt = now()
+      try {
+        const res = await api.call('GET', '/app-usage')
+        if (run === epoch && usageEvery) onUsage(res?.accounts ?? [])
+      } catch {
+        // Unknown limits show the time.
+      }
     }
-    if (run !== epoch || !usageOn) return
+    if (run !== epoch || !usageEvery) return
     if (usageTimer !== null) clearTimeout(usageTimer)
-    usageTimer = setTimeout(readUsage, USAGE_MS)
+    usageTimer = setTimeout(readUsage, wait > 0 ? wait : usageEvery * 1000)
   }
 
   // The focused chat's own events, only while the open island draws them.
@@ -312,9 +317,9 @@ export function createIslandFeed({
       watchDevices()
     },
     /** Limits are read only while something shows them. */
-    setUsage(on) {
-      if (on === usageOn) return
-      usageOn = on
+    setUsage(seconds) {
+      if (seconds === usageEvery) return
+      usageEvery = seconds
       readUsage()
     },
     watchChat(chatId) {

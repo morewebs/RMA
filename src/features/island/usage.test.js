@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { appUsage, usageCadence, usageWords } from './usage.js'
+import { targetSize } from './geometry.js'
+
+const row = (app, five, week, extra = {}) => ({ app, windows: [{ label: '5-hour limit', left: five }, { label: 'Weekly', left: week }], ...extra })
+
+test('the most used window speaks for the App', () => {
+  assert.deepEqual(appUsage([row('claude', 40, 70)], 'claude', 0), { app: 'claude', left: 40, band: 'amber' })
+  // A window past its reset counts as unused.
+  const reset = { app: 'claude', windows: [{ left: 1, reset: 5 }, { left: 80 }] }
+  assert.equal(appUsage([reset], 'claude', 10).left, 80)
+})
+
+test('the bands change at 50 and 80 percent used', () => {
+  const band = (used) => appUsage([row('claude', 100 - used, 100)], 'claude', 0).band
+  assert.deepEqual([49, 50, 79, 80].map(band), ['green', 'amber', 'amber', 'red'])
+})
+
+test('limits nobody reported are unknown, and a named account is not the default', () => {
+  assert.deepEqual(appUsage([row('codex', 9, 9, { id: 'work' })], 'codex', 0), { app: 'codex', left: null, band: 'unknown' })
+  assert.equal(usageWords(null), 'Not known')
+  assert.equal(usageWords(27), '27% left')
+})
+
+test('limits are read only while something shows them', () => {
+  const prefs = { foldedStyle: 'companion', usageCompact: false, usageOpen: [] }
+  const every = (over, state = 'folded', card = false) => usageCadence({ ...prefs, ...over }, state, card)
+  assert.equal(every({}), 0)
+  assert.equal(every({ foldedStyle: 'usage' }), 300)
+  assert.equal(every({ foldedStyle: 'usage' }, 'compact'), 0)
+  assert.equal(every({ usageCompact: true }, 'compact'), 60)
+  assert.equal(every({ usageCompact: true }, 'folded'), 0)
+  assert.equal(every({ usageOpen: ['codex'] }, 'open'), 60)
+  assert.equal(every({}, 'open', true), 30)
+})
+
+test('the compact island grows by 64 only with both the clock and the gauge', () => {
+  assert.equal(targetSize('compact', { clock: true }).w, 288)
+  assert.equal(targetSize('compact', { gauge: true }).w, 288)
+  assert.equal(targetSize('compact', { clock: true, gauge: true }).w, 352)
+})

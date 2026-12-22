@@ -3,7 +3,7 @@ import { CaretDown } from '@phosphor-icons/react'
 import BotFace from '../../BotFace.jsx'
 import { HarnessMark } from '../../brand-marks.jsx'
 import { errorCopy } from '../../error-copy.js'
-import { t } from '../../i18n/index.js'
+import { N_, t } from '../../i18n/index.js'
 import PickerMenu from '../../PickerMenu.jsx'
 import { useConsole } from '../../state/console.jsx'
 import { useAnchoredPicker } from '../../use-anchored-picker.js'
@@ -19,7 +19,10 @@ import { DEFAULT_PREFS, listDisplays, readPrefs, savePrefs, settingsAvailable } 
 import { rows } from './settings.js'
 import './island-settings.css'
 
-const [onRow, hoverRow, foldAwayRow, autoFoldRow, foldedRow, clockRow, displayRow, clickRow, shortcutRow, mainRow, slotsRow] = rows
+const byKey = Object.fromEntries(rows.map((row) => [row.key, row]))
+const [onRow, hoverRow, foldAwayRow, autoFoldRow, foldedRow, clockRow, displayRow, clickRow, shortcutRow, mainRow,
+  usageOpenRow, usageCompactRow] = rows
+const slotsRow = byKey['island-slots']
 
 // What's playing is stored but not offered: nothing in RMA knows it yet.
 const foldedChoices = () => [
@@ -155,6 +158,55 @@ function SlotSettings({ prefs, disabled, save }) {
   )
 }
 
+// The Apps whose limits the daemon reports; the two that always can, until it answers.
+function useUsageApps() {
+  const { api } = useConsole()
+  const [apps, setApps] = useState(['claude', 'codex'])
+  useEffect(() => {
+    if (!api?.ready) return undefined
+    let gone = false
+    api.call('GET', '/app-usage').then((res) => {
+      const found = (res?.accounts ?? []).map((account) => account.app)
+      if (!gone) setApps((known) => [...new Set([...known, ...found])])
+    }, () => {})
+    return () => { gone = true }
+  }, [api])
+  return apps
+}
+
+function UsageSettings({ prefs, disabled, pending, save }) {
+  const apps = useUsageApps()
+  const items = apps.map((app) => ({ id: app, name: harnessName(app) }))
+  return (
+    <div className="pn-list pn-list--tight">
+      <div className="pn-row isl-usage-row" data-stg="island-usage-open">
+        <Words row={usageOpenRow} />
+        <div className="isl-usage-apps">
+          {items.map((item) => (
+            <span key={item.id}>
+              {item.name}
+              <Toggle label={`${t(usageOpenRow.label)}: ${item.name}`} checked={prefs.usageOpen.includes(item.id)}
+                disabled={disabled} pending={pending}
+                onChange={() => save({
+                  usageOpen: apps.filter((app) => (app === item.id) !== prefs.usageOpen.includes(app)),
+                })} />
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="pn-row" data-stg="island-usage-compact">
+        <Words row={usageCompactRow} />
+        <Toggle label={t(usageCompactRow.label)} checked={prefs.usageCompact} disabled={disabled} pending={pending}
+          onChange={() => save({ usageCompact: !prefs.usageCompact })} />
+      </div>
+      <div className="pn-row" data-stg="island-usage-compact">
+        <Picker row={{ key: 'island-usage-app', label: N_('Gauge and folded line show'), detail: N_('The App the compact gauge and the folded App usage line speak for.') }}
+          items={items} selected={prefs.usageApp} disabled={disabled} onChoose={(usageApp) => save({ usageApp })} />
+      </div>
+    </div>
+  )
+}
+
 function IslandSettings() {
   const [prefs, setPrefs] = useState(null)
   const [error, setError] = useState(null)
@@ -235,6 +287,7 @@ function IslandSettings() {
             disabled={off} onSave={(autoFoldSeconds) => save({ autoFoldSeconds })} />
         </div>
       </div>
+      <UsageSettings prefs={shown} disabled={off} pending={pending} save={save} />
       <SlotSettings prefs={shown} disabled={off} save={save} />
       <div className="pn-detail isl-settings-note" role="status">
         {error ?? (settingsAvailable ? '' : t('The island is available in the desktop app.'))}

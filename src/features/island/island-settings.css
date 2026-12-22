@@ -130,3 +130,16 @@
 }
 
 .isl-palette-default:hover { background: var(--surface-hover); }
+
+.isl-usage-apps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+.isl-usage-apps span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}

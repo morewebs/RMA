@@ -8,6 +8,7 @@ import { CaretUp, GearSix, PushPin, PushPinSlash, SpeakerHigh, SpeakerSlash } fr
 import { DaemonApi, loadConnection } from '../../../api/daemon.js'
 import { loadArchived } from '../../../archive.js'
 import { useEscLayer } from '../../../esc-layer.js'
+import { harnessName } from '../../../harness-names.js'
 import { t, tn } from '../../../i18n/index.js'
 import { useLanguage } from '../../../i18n/react.jsx'
 import { hasTauri } from '../../../platform.js'
@@ -24,12 +25,14 @@ import {
 } from '../geometry.js'
 import { DEFAULT_PREFS, listenIsland, shell } from '../island-ipc.js'
 import { isEngineKey, islandKeyAction } from '../keys.js'
-import { dateTimeText, dominantUsed, foldedStyle, foldedText, foldedWidth } from '../folded.js'
+import { dateTimeText, foldedStyle, foldedText, foldedWidth } from '../folded.js'
 import { decisionItem, requestOf, slotName } from '../model.js'
 import {
   cycleSlot, islandSlots, openingView, otherSlots, pressSlot, requestFocus, restoreFocus,
   slotByNumber, slotIdOf,
 } from '../slots.js'
+import { appUsage, usageCadence } from '../usage.js'
+import { Gauge, UsageCard, UsagePills } from '../views/Usage.jsx'
 import Compact from '../views/Compact.jsx'
 import Folded from '../views/Folded.jsx'
 import Overview, { Empty } from '../views/Overview.jsx'
@@ -59,11 +62,10 @@ function previewPrefs() {
   }
 }
 
-// The main App's own limits; Claude Code's when the main App reports none.
+// The folded line speaks for the App the compact gauge is set to.
 function usageOf(prefs, accounts) {
-  const app = prefs.mainApp.slice('app:'.length)
-  const row = accounts.find((a) => a.app === app && !a.id) ?? accounts.find((a) => a.app === 'claude' && !a.id)
-  return row ? { app: slotName(`app:${row.app}`, []), used: dominantUsed(row.windows) } : null
+  const { left } = appUsage(accounts, prefs.usageApp)
+  return left == null ? null : { app: harnessName(prefs.usageApp), used: 100 - left }
 }
 
 // Reduce motion and Privacy mode follow the main window as they change there.
@@ -190,14 +192,14 @@ function useIsland() {
 // The state the page draws. It lags the machine in one direction: the window
 // grows back to the panel before the island animates out of the fold.
 function useDrawnState(state, flags, shape) {
-  const { wake, foldedWidth: width, view, picker } = flags
+  const { wake, foldedWidth: width, view, picker, clock, gauge } = flags
   const [drawn, setDrawn] = useState({ state, motion: 'close' })
   // The shell first shows the window already folded.
   const last = useRef({ state: 'folded', rect: null, shrunk: true, size: FOLDED })
 
   useEffect(() => {
     let gone = false
-    const rect = shapeRect(state, { wake, foldedWidth: width, view, picker })
+    const rect = shapeRect(state, { wake, foldedWidth: width, view, picker, clock, gauge })
     const order = ['folded', 'compact', 'open']
     const motion = order.indexOf(state) > order.indexOf(last.current.state) ? 'open' : 'close'
     last.current.state = state
@@ -229,7 +231,7 @@ function useDrawnState(state, flags, shape) {
       gone = true
       if (timer !== null) clearTimeout(timer)
     }
-  }, [state, wake, width, view, picker, shape])
+  }, [state, wake, width, view, picker, clock, gauge, shape])
 
   return drawn
 }
@@ -274,11 +276,12 @@ function SoundButton() {
 }
 
 // The request card's own head takes this row's place.
-function Header({ island, pinned, waiting, onShowCard, quick, onQuick }) {
+function Header({ island, pinned, waiting, onShowCard, quick, onQuick, usage }) {
   const pinLabel = pinned ? t('Let it fold') : t('Keep open')
   return (
     <div className="isl-head">
       <span className="isl-title">{t('Overview')}</span>
+      {usage}
       <button type="button" className="isl-button isl-gear" aria-pressed={quick} aria-label={t('Quick settings')}
         title={t('Quick settings')} onClick={onQuick}>
         <GearSix aria-hidden="true" />
@@ -451,11 +454,29 @@ export default function Island() {
   const width = content ? foldedWidth(textWidth(content.text), content.dot ? 12 : content.note ? 16 : 0) : FOLDED.w
   const picker = shownPage === 'request' && Boolean(item && chatQuestion(item)?.fields.some((f) => f.options.length))
 
-  useEffect(() => { feed.current?.setUsage(style === 'usage') }, [style, feed])
+  // The usage card stands in for the left card until the view, the island's
+  // state or the face in front changes.
+  const [usageCard, setUsageCard] = useState(null)
+  const wanted = useRef(null)
+  const cadence = usageCadence({ ...prefs, foldedStyle: style }, view.state, Boolean(usageCard))
+  useEffect(() => { feed.current?.setUsage(cadence) }, [cadence, feed])
   const watching = open && shownPage === 'overview' ? focused?.chat?.id ?? null : null
   useEffect(() => { feed.current?.watchChat(watching) }, [watching, feed])
 
-  const drawn = useDrawnState(view.state, { wake, foldedWidth: width, view: shownPage, picker }, shape)
+  useEffect(() => {
+    // Opened from the gauge: the card is what was asked for.
+    if (open && wanted.current && !request) {
+      setUsageCard(wanted.current)
+      setPage('overview')
+    }
+    wanted.current = null
+    if (!open) setUsageCard(null)
+  }, [open])
+  useEffect(() => { if (shownPage !== 'overview' && shownPage !== 'empty') setUsageCard(null) }, [shownPage])
+
+  const gauge = prefs.usageCompact
+  const sizing = { wake, foldedWidth: width, view: shownPage, picker, clock: Boolean(prefs.compactClock), gauge }
+  const drawn = useDrawnState(view.state, sizing, shape)
 
   const openChat = useCallback((chatId, popout) => {
     if (hasTauri) shell.openChat(chatId, Boolean(popout)).catch((error) => console.error('RMA: the chat could not open', error))
@@ -463,6 +484,7 @@ export default function Island() {
 
   const blip = () => { if (!quietNow()) playCue('blip')?.catch?.(() => {}) }
   const show = (slot) => {
+    setUsageCard(null)
     setFront(slot.id)
     if (slot.chat?.id && slot.chat.badge) feed.current?.seen(slot.chat.id)
     blip()
@@ -523,7 +545,7 @@ export default function Island() {
   useEscLayer(open, () => act.current({ key: 'Escape' }))
 
   const hidden = drawn.state === 'folded' && wake
-  const size = targetSize(drawn.state, { wake, foldedWidth: width, view: shownPage, picker })
+  const size = targetSize(drawn.state, sizing)
   const faces = { prefs, bots: bots ?? [] }
   const asking = shownPage === 'request'
   return (
@@ -535,18 +557,34 @@ export default function Island() {
           <Folded content={content} empty={style === 'empty'} slot={focused} {...faces} />
         )}
         {drawn.state === 'compact' && (
-          <button type="button" className="isl-compact-button" aria-label={t('Open the island')}
-            onClick={(event) => { if (event.detail === 0) island.press() }}>
-            <Compact chats={chats} slot={focused} others={others} {...faces}
-              clock={prefs.compactClock ? dateTimeText(now) : null} />
-          </button>
+          <>
+            <button type="button" className="isl-compact-button" aria-label={t('Open the island')}
+              style={{ inlineSize: size.w - 2 }} onClick={(event) => { if (event.detail === 0) island.press() }}>
+              <Compact chats={chats} slot={focused} others={others} {...faces} gauge={gauge}
+                clock={prefs.compactClock ? dateTimeText(now) : null} />
+            </button>
+            {gauge && (
+              <Gauge usage={appUsage(accounts, prefs.usageApp)} beside={others.length > 0}
+                onPress={() => {
+                  wanted.current = prefs.usageApp
+                  island.press()
+                }} />
+            )}
+          </>
         )}
         {drawn.state === 'open' && (
           <>
             <div className="isl-open" style={{ blockSize: size.h - 1 }}>
               {!asking && (
                 <Header island={island} pinned={view.pinned} waiting={Boolean(request)}
-                  onShowCard={() => setPage('request')} quick={shownPage === 'quick'} onQuick={toggleQuick} />
+                  onShowCard={() => setPage('request')} quick={shownPage === 'quick'} onQuick={toggleQuick}
+                  usage={(
+                    <UsagePills apps={prefs.usageOpen} accounts={accounts} shown={usageCard}
+                      onShow={(app) => {
+                        setUsageCard((current) => (current === app ? null : app))
+                        setPage('overview')
+                      }} />
+                  )} />
               )}
               {asking ? (
                 <Request request={request} item={item} failed={failed} {...faces}
@@ -562,10 +600,14 @@ export default function Island() {
                   readCloud={readCloud} onAutoFold={saveAutoFold} onOpenSettings={openSettings} />
               ) : !chats.connected ? (
                 <div className="isl-empty"><span>{headline(chats)}</span></div>
-              ) : shownPage === 'empty' ? (
+              ) : shownPage === 'empty' && !usageCard ? (
                 <Empty slots={slots} {...faces} text={headline(chats)} onPress={press} />
               ) : (
-                <Overview slot={focused} others={others} {...faces} turn={turn} onPress={press} onOpen={openChat} />
+                <Overview slot={focused} others={others} {...faces} turn={turn} onPress={press} onOpen={openChat}
+                  card={usageCard && (
+                    <UsageCard app={usageCard} accounts={accounts} slot={focused} {...faces}
+                      onClose={() => setUsageCard(null)} />
+                  )} />
               )}
             </div>
             <Countdown dueAt={view.autoFoldDueAt} delay={view.autoFoldSeconds} />

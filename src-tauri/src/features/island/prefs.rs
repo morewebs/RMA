@@ -34,6 +34,11 @@ pub struct Prefs {
     pub main_app: String,
     pub slots: Vec<String>,
     pub slot_colours: BTreeMap<String, String>,
+    /// Apps with a usage pill in the open island.
+    pub usage_open: Vec<String>,
+    pub usage_compact: bool,
+    /// The App the compact gauge and the folded line speak for.
+    pub usage_app: String,
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -50,6 +55,9 @@ pub struct Patch {
     pub main_app: Option<String>,
     pub slots: Option<Vec<String>>,
     pub slot_colours: Option<BTreeMap<String, String>>,
+    pub usage_open: Option<Vec<String>>,
+    pub usage_compact: Option<bool>,
+    pub usage_app: Option<String>,
 }
 
 impl Default for Prefs {
@@ -66,6 +74,9 @@ impl Default for Prefs {
             main_app: "app:claude".into(),
             slots: Vec::new(),
             slot_colours: BTreeMap::new(),
+            usage_open: Vec::new(),
+            usage_compact: false,
+            usage_app: "claude".into(),
         }
     }
 }
@@ -85,6 +96,9 @@ impl Prefs {
             main_app: patch.main_app.unwrap_or(kept.main_app),
             slots: patch.slots.unwrap_or(kept.slots),
             slot_colours: patch.slot_colours.unwrap_or(kept.slot_colours),
+            usage_open: patch.usage_open.unwrap_or(kept.usage_open),
+            usage_compact: patch.usage_compact.unwrap_or(kept.usage_compact),
+            usage_app: patch.usage_app.unwrap_or(kept.usage_app),
         }
         .normalized()
     }
@@ -125,16 +139,15 @@ impl Prefs {
             display: text("display"),
             click_opens: value["clickOpens"].as_bool(),
             main_app: text("mainApp"),
-            slots: value["slots"].as_array().map(|list| {
-                list.iter()
-                    .filter_map(|id| id.as_str().map(str::to_owned))
-                    .collect()
-            }),
+            slots: list(&value["slots"]),
             slot_colours: value["slotColours"].as_object().map(|map| {
                 map.iter()
                     .filter_map(|(id, hex)| Some((id.clone(), hex.as_str()?.to_owned())))
                     .collect()
             }),
+            usage_open: list(&value["usageOpen"]),
+            usage_compact: value["usageCompact"].as_bool(),
+            usage_app: text("usageApp"),
         })
     }
 
@@ -153,6 +166,15 @@ impl Prefs {
         std::fs::write(&aside, serde_json::to_vec_pretty(self)?)?;
         std::fs::rename(&aside, path)
     }
+}
+
+/// The strings of a list, whatever else is in it.
+fn list(value: &Value) -> Option<Vec<String>> {
+    value.as_array().map(|list| {
+        list.iter()
+            .filter_map(|id| id.as_str().map(str::to_owned))
+            .collect()
+    })
 }
 
 #[cfg(test)]
@@ -210,6 +232,9 @@ mod tests {
             main_app: Some("app:codex".into()),
             slots: Some(vec!["app:claude".into()]),
             slot_colours: Some([("app:codex".to_owned(), "#FF8585".to_owned())].into()),
+            usage_open: Some(vec!["codex".into()]),
+            usage_compact: Some(true),
+            usage_app: Some("codex".into()),
             ..Patch::default()
         });
         prefs.save(&path).unwrap();

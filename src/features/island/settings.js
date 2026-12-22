@@ -16,6 +16,8 @@ export const rows = [
   row('island-click', 'island', N_('Clicking a chat opens it'), N_('A click on a face in the open island also opens that chat. Shift and click opens it in its own window.'), ['open', 'pop out']),
   row('island-shortcut', 'island', N_('Shortcut to open the island'), N_('Works from any app and gives the island the keyboard. Off until you set one.'), ['keys', 'desktop wide']),
   row('island-main', 'island', N_('Main App'), N_('Always in the island, and takes none of the four slots.'), ['slot', 'face']),
+  row('island-usage-open', 'island', N_('App usage in the open island'), N_('A small figure in the header for each App you switch on. Press it for its limits.'), ['limits', 'quota', 'left']),
+  row('island-usage-compact', 'island', N_('App usage in the compact island'), N_('A gauge with what one App has left, beside the faces.'), ['limits', 'quota', 'gauge']),
   row('island-slots', 'island', N_('In the island'), N_('Up to four more Apps and Bots. Others show while they are busy.'), ['slots', 'colour', 'bots']),
 ]
 

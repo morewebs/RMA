@@ -687,3 +687,56 @@
 .isl-status-dot.is-red { background: var(--red); }
 
 .isl-end { margin-inline-start: auto; }
+
+.isl-compact.has-gauge { padding-inline-end: 80px; }
+.isl-compact.has-gauge.has-grid { padding-inline-end: 112px; }
+.isl-compact.has-gauge .isl-grid {
+  position: absolute;
+  inset-inline-end: var(--space-4);
+}
+
+.isl-gauge {
+  position: absolute;
+  top: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  block-size: 24px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: none;
+  color: var(--text-secondary);
+  font: 500 var(--type-caption) var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.isl-gauge:hover { background: var(--surface-hover); }
+
+.isl-gauge:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.isl-ring {
+  inline-size: 16px;
+  block-size: 16px;
+  fill: none;
+  stroke-width: 2.5;
+  transform: rotate(-90deg);
+}
+
+.isl-ring circle:first-child { stroke: var(--line-control); }
+.is-green .isl-ring circle + circle { stroke: var(--green); }
+.is-amber .isl-ring circle + circle { stroke: var(--attention); }
+.is-red .isl-ring circle + circle { stroke: var(--red); }
+
+.isl-pill { font-variant-numeric: tabular-nums; }
+.isl-pill.is-amber { color: var(--attention); }
+.isl-pill.is-red { color: var(--red); }
+.isl-pill[aria-pressed='true'] { background: var(--surface-selected); }
+
+.isl-usage-card { overflow-y: auto; font: 400 var(--type-caption) var(--font-sans); }
+.isl-usage-card .usage-details { gap: var(--space-1); }
+.isl-usage-card .isl-note { margin: 0; }

@@ -66,10 +66,10 @@ function Others({ others, prefs, bots, onPress }) {
   )
 }
 
-export default function Overview({ slot, others, prefs, bots, turn, onPress, onOpen }) {
+export default function Overview({ slot, others, prefs, bots, turn, onPress, onOpen, card }) {
   return (
     <div className="isl-overview">
-      {slot && <Card slot={slot} prefs={prefs} bots={bots} turn={turn} onOpen={onOpen} />}
+      {card || (slot && <Card slot={slot} prefs={prefs} bots={bots} turn={turn} onOpen={onOpen} />)}
       {others.length > 0 && <Others others={others} prefs={prefs} bots={bots} onPress={onPress} />}
     </div>
   )
