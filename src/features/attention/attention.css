@@ -25,6 +25,15 @@
 .at-added { color: var(--green); font-family: var(--font-mono); }
 .at-removed { color: var(--red); font-family: var(--font-mono); }
 
+.at-plan {
+  max-height: 40vh;
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  border-radius: var(--radius-control);
+  background: var(--surface-field);
+}
+
 .at-kbd {
   margin-inline-start: var(--space-2);
   padding: 0 4px;

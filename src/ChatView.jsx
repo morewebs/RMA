@@ -79,6 +79,7 @@ import { secretTarget } from './features/attention/secret.js'
 import { revealStore } from './features/attention/reveal.js'
 import { cardKey, takesText } from './features/attention/keys.js'
 import { placeInLine, requestLine } from './features/attention/queue.js'
+import { planOf, planTitle } from './features/attention/plan.js'
 import { useClickGuard } from './features/attention/use-guard.js'
 import './features/attention/attention.css'
 import { useReveal } from './features/attention/use-reveal.js'
@@ -619,6 +620,7 @@ function DecisionCard({ item, onAnswer, chatId, busy, reachable, away, within })
   const team = isTeamTool(item.toolName) ? teamTool(item.toolName, item.input, { ask: true, sessions, chatId }) : null
   const browser = isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input) : null
   if (!item.pending) return null
+  const plan = planOf(item.toolName, item.input)
   const secret = secretTarget(item.toolName, item.input)
   const options = offeredOptions(item.options, { request: item.request, secret, away })
   const place = placeInLine(requestLine({ sessions, chats, archived, devices, thisDevice }), chatId, within)
@@ -647,7 +649,12 @@ function DecisionCard({ item, onAnswer, chatId, busy, reachable, away, within })
       )}
       {team && <TeamFacts facts={team} />}
       {browser && <BrowserFacts facts={browser} />}
-      {item.input && !command && !team && !browser && (
+      {plan && (
+        <div className="at-plan pv" tabIndex={0} role="region" aria-label={planTitle(plan)}>
+          <MarkdownBody text={plan} />
+        </div>
+      )}
+      {item.input && !plan && !command && !team && !browser && (
         <div className="cv-decision-io pv">
           <span className="cv-io-label">In</span>
           <code>{typeof item.input === 'string' ? item.input : JSON.stringify(item.input, null, 2)}</code>
@@ -1912,7 +1919,8 @@ export default function ChatView({
           <span className="cv-tool-name" title={isTeamTool(item.toolName) || isBrowserTool(item.toolName) ? item.toolName : undefined}>
             {isTeamTool(item.toolName)
               ? teamTool(item.toolName, item.input, { ask: true, sessions, chatId: chat.id }).label
-              : isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input).label : toolTitle(item.toolName) ?? 'Decision'}
+              : isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input).label
+              : planOf(item.toolName, item.input) ? t('Plan ready') : toolTitle(item.toolName) ?? 'Decision'}
           </span>
           {!item.pending && <span className="cv-tool-state">{item.state === 'retired' ? 'Unanswered' : `Answered: ${decisionAnswer(item)}`}</span>}
         </div>
