@@ -1,4 +1,4 @@
 {
-  "commands": ["island_prefs", "island_set_prefs"],
+  "commands": ["island_prefs", "island_set_prefs", "island_list_displays", "island_toggle"],
   "platform": "desktop"
 }

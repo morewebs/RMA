@@ -1,6 +1,7 @@
 //! The island: a small always-on-top window at the top of the screen. The shell
 //! owns where it is and when it takes the mouse; the page draws it.
 
+mod displays;
 mod prefs;
 mod rules;
 
@@ -10,7 +11,12 @@ use std::time::{Duration, Instant};
 
 use tauri::{async_runtime, AppHandle, Emitter, EventTarget, Manager, WebviewWindow};
 
-use crate::overlays::{place_window, set_click_through, show_inactive, Bounds, Overlay};
+use crate::overlays::{
+    give_keyboard_back, place_window, set_click_through, show_inactive, take_keyboard, Bounds,
+    Overlay,
+};
+use crate::{browser, chat_windows, tray};
+pub use displays::DisplayChoice;
 pub use prefs::{Patch, Prefs};
 use rules::Shape;
 
@@ -51,6 +57,12 @@ struct Gate {
     screen: Option<Screen>,
     screen_checked: Instant,
     zoom: f64,
+    /// The chosen display, as the preferences have it.
+    display: String,
+    /// The preferences moved the island: place it at the next tick.
+    moved: bool,
+    /// The window that had the keyboard before the island took it.
+    keyboard_from: Option<isize>,
 }
 
 impl Default for Gate {
@@ -65,6 +77,9 @@ impl Default for Gate {
             screen: None,
             screen_checked: Instant::now(),
             zoom: 1.0,
+            display: prefs::PRIMARY.to_owned(),
+            moved: false,
+            keyboard_from: None,
         }
     }
 }
@@ -128,6 +143,14 @@ pub(crate) fn change(app: &AppHandle, patch: Patch) -> Result<Prefs, String> {
         next
     };
     let _ = app.emit_to(EventTarget::webview(LABEL), "island:prefs", &next);
+    {
+        let mut gate = island.gate.lock().expect("island gate lock");
+        if gate.display != next.display {
+            gate.display.clone_from(&next.display);
+            gate.moved = true;
+        }
+    }
+    island.wake.notify_one();
     sync(app)?;
     Ok(next)
 }
@@ -144,7 +167,10 @@ fn sync(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     drop(overlay.take());
-    *island.gate.lock().expect("island gate lock") = Gate::default();
+    *island.gate.lock().expect("island gate lock") = Gate {
+        display: current(app).display,
+        ..Gate::default()
+    };
     let mut created = Overlay::create(app, "island")?;
     let (app, gate) = (app.clone(), island.gate.clone());
     // Nothing is read while the window is still hidden (before `island_hello`).
@@ -155,9 +181,9 @@ fn sync(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// The island lives on the primary display.
-fn screen(app: &AppHandle) -> Option<Screen> {
-    let monitor = app.primary_monitor().ok().flatten()?;
+/// The chosen display's place, work area and scale.
+fn screen(app: &AppHandle, display: &str, cursor: Option<(f64, f64)>) -> Option<Screen> {
+    let monitor = displays::target(app, display, cursor)?;
     let (at, size) = (*monitor.position(), *monitor.size());
     Some(Screen {
         monitor: Bounds {
@@ -177,7 +203,9 @@ fn screen(app: &AppHandle) -> Option<Screen> {
 }
 
 fn place(app: &AppHandle, window: &WebviewWindow, gate: &mut Gate) -> Result<(), String> {
-    let screen = screen(app).ok_or("No display is available for the island")?;
+    let cursor = window.cursor_position().ok().map(|at| (at.x, at.y));
+    let screen =
+        screen(app, &gate.display, cursor).ok_or("No display is available for the island")?;
     let size = if gate.folded {
         gate.folded_size
     } else {
@@ -208,9 +236,19 @@ fn tick(app: &AppHandle, window: &WebviewWindow, gate: &mut Gate) -> Duration {
     if !window.is_visible().unwrap_or(false) {
         return FOLDED_TICK;
     }
-    if gate.screen_checked.elapsed() >= SCREEN_CHECK {
+    if gate.moved || gate.screen_checked.elapsed() >= SCREEN_CHECK {
         gate.screen_checked = Instant::now();
-        if screen(app).is_some_and(|now| Some(now) != gate.screen) {
+        let follows = gate.display == prefs::CURSOR;
+        let may_move = !follows
+            || displays::should_follow(
+                gate.folded,
+                gate.shape.map_or(0.0, |shape| shape.h),
+                left_button_down(),
+            );
+        let cursor = window.cursor_position().ok().map(|at| (at.x, at.y));
+        let now = screen(app, &gate.display, cursor);
+        if may_move && now.is_some() && now != gate.screen {
+            gate.moved = false;
             let _ = place(app, window, gate);
             tell(app, "island:screen-changed", ());
         }
@@ -259,6 +297,17 @@ fn tick(app: &AppHandle, window: &WebviewWindow, gate: &mut Gate) -> Duration {
     }
 }
 
+fn left_button_down() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+        // SAFETY: a plain read of the key's state.
+        unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0 }
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 fn window(app: &AppHandle) -> Result<WebviewWindow, String> {
     app.get_webview_window(LABEL)
         .ok_or_else(|| "The island is not open.".to_owned())
@@ -273,7 +322,8 @@ pub fn island_hello(app: AppHandle) -> Result<Prefs, String> {
         let island = app.state::<Island>();
         let mut gate = island.gate.lock().expect("island gate lock");
         gate.folded = true;
-        gate.folded_size = if prefs.hide_when_folded {
+        gate.display.clone_from(&prefs.display);
+        gate.folded_size = if prefs.shows_nothing() {
             rules::STRIP
         } else {
             rules::FOLDED
@@ -337,4 +387,81 @@ pub fn island_fit_zoom(app: AppHandle, dpr: f64) -> Result<(), String> {
     webview.set_zoom(zoom).map_err(|error| error.to_string())?;
     gate.zoom = zoom;
     Ok(())
+}
+
+/// The keyboard, for typing an answer or for the island's own keys, and back.
+#[tauri::command]
+pub fn island_focus(app: AppHandle, focused: bool) -> Result<(), String> {
+    let window = window(&app)?;
+    let island = app.state::<Island>();
+    if focused {
+        let from = take_keyboard(&window).map_err(|error| error.to_string())?;
+        let mut gate = island.gate.lock().expect("island gate lock");
+        gate.keyboard_from = from.or(gate.keyboard_from);
+    } else {
+        let from = island
+            .gate
+            .lock()
+            .expect("island gate lock")
+            .keyboard_from
+            .take();
+        give_keyboard_back(&window, from).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// Whether a chat is shown in a window of its own, or in the console.
+fn opens_popout(has_window: bool, asked: bool) -> bool {
+    has_window || asked
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FocusChat {
+    chat_id: String,
+}
+
+// Async: a pop-out is a new window, which waits on the UI thread.
+#[tauri::command]
+pub async fn island_open_chat(app: AppHandle, chat_id: String, popout: bool) -> Result<(), String> {
+    if opens_popout(chat_windows::has_window_for(&app, &chat_id), popout) {
+        chat_windows::chat_window_open(app, chat_id, None).await?;
+    } else {
+        tray::show_main(&app);
+        app.emit_to(
+            browser::console(),
+            "chat-window:focus-in-main",
+            FocusChat { chat_id },
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn island_open_settings(app: AppHandle) -> Result<(), String> {
+    tray::show_main(&app);
+    app.emit_to(browser::console(), "island:open-settings", ())
+        .map_err(|error| error.to_string())
+}
+
+/// The open-island shortcut, which the console hears: pass it on.
+pub(crate) fn toggle(app: &AppHandle) {
+    let _ = app.emit_to(EventTarget::webview(LABEL), "island:toggle", ());
+}
+
+pub(crate) fn display_list(app: &AppHandle) -> Vec<DisplayChoice> {
+    displays::list(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::opens_popout;
+
+    #[test]
+    fn a_chat_with_its_own_window_or_a_shift_press_opens_there() {
+        assert!(opens_popout(true, false));
+        assert!(opens_popout(false, true));
+        assert!(!opens_popout(false, false));
+    }
 }

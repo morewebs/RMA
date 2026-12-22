@@ -8,7 +8,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve))
 
 function harness({ list = [] } = {}) {
   const clock = fakeClock()
-  const state = { list, fetches: 0, streams: 0, closed: 0, tick: null, drop: null, devices: 0 }
+  const state = { list, usage: 0, fetches: 0, streams: 0, closed: 0, tick: null, drop: null, devices: 0 }
   const api = {
     sessions: async () => {
       state.fetches += 1
@@ -16,6 +16,10 @@ function harness({ list = [] } = {}) {
       return state.list
     },
     cloud: async () => ({ device: { id: 'here' } }),
+    call: async (_method, path) => {
+      if (path === '/app-usage') { state.usage += 1; return { accounts: [] } }
+      return { bots: [] }
+    },
     cloudDevices: async () => { state.devices += 1; return { devices: [{ id: 'away', online: false }] } },
     workspaceStream: ({ onRevision, onClose }) => {
       state.streams += 1
@@ -150,4 +154,37 @@ test('a list that keeps failing is asked for again after 3 s, not every second',
   h.clock.advance(3000)
   await settle()
   assert.equal(h.seen.snapshots.at(-1).connected, true)
+})
+
+test('a chat carries what the slots need, and a finish is told apart from idle', async () => {
+  const h = harness({ list: [session('a', 'working', { bot_id: 'b1' })] })
+  h.feed.start()
+  await settle()
+  assert.deepEqual(h.seen.snapshots.at(-1).chats.map((c) => [c.id, c.botId, c.status, c.badge]), [['a', 'b1', 'working', null]])
+  h.state.list = [session('a', 'idle', { bot_id: 'b1', updated_at: 2 })]
+  h.clock.advance(1000)
+  h.state.tick(2)
+  await settle()
+  assert.equal(h.seen.snapshots.at(-1).chats[0].badge, 'finished')
+  h.feed.seen('a')
+  assert.equal(h.seen.snapshots.at(-1).chats[0].badge, null)
+})
+
+test('limits are asked for only while they are shown, every 300 s', async () => {
+  const h = harness()
+  h.feed.start()
+  await settle()
+  h.clock.advance(900_000)
+  await settle()
+  assert.equal(h.state.usage, 0)
+  h.feed.setUsage(true)
+  await settle()
+  assert.equal(h.state.usage, 1)
+  h.clock.advance(300_000)
+  await settle()
+  assert.equal(h.state.usage, 2)
+  h.feed.setUsage(false)
+  h.clock.advance(900_000)
+  await settle()
+  assert.equal(h.state.usage, 2)
 })

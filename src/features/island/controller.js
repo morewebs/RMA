@@ -78,6 +78,30 @@ export function createIslandController({ play = () => {}, hushed = () => false, 
       if (fsm.state !== 'open') fsm.click()
     }),
     reveal: act(() => fsm.reveal()),
+    /** A request: open on its card from any state and stay until it is answered. */
+    alert: act(() => {
+      held = true
+      fsm.pinned = true
+      if (fsm.state === 'open') fsm.cancelTimers()
+      else fsm.forceOpen()
+    }),
+    /** The request is gone: unpinned, and the usual countdowns start if the pointer is elsewhere. */
+    endAlert: act(() => {
+      held = false
+      fsm.pinned = false
+      if (!inside) fsm.pointerLeft()
+    }),
+    /** The global shortcut: answers whether the island is now open, to take the keyboard. */
+    toggle: () => {
+      const opening = fsm.state !== 'open'
+      if (opening) fsm.forceOpen()
+      else {
+        fsm.pinned = held
+        fsm.forceCompact()
+      }
+      emit()
+      return opening
+    },
     setPinned: act((on) => {
       fsm.pinned = on
       if (on) fsm.cancelTimers()

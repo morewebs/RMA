@@ -3,7 +3,7 @@
 
 use tauri::AppHandle;
 
-use super::island::{self, Patch, Prefs};
+use super::island::{self, DisplayChoice, Patch, Prefs};
 
 #[tauri::command]
 pub fn island_prefs(app: AppHandle) -> Prefs {
@@ -14,4 +14,14 @@ pub fn island_prefs(app: AppHandle) -> Prefs {
 #[tauri::command]
 pub async fn island_set_prefs(app: AppHandle, patch: Patch) -> Result<Prefs, String> {
     island::change(&app, patch)
+}
+
+#[tauri::command]
+pub fn island_list_displays(app: AppHandle) -> Vec<DisplayChoice> {
+    island::display_list(&app)
+}
+
+#[tauri::command]
+pub fn island_toggle(app: AppHandle) {
+    island::toggle(&app);
 }

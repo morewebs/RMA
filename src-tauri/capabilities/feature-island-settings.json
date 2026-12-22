@@ -2,7 +2,18 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "feature-island-settings",
   "description": "The island's preferences, for the desktop console's webview only",
-  "webviews": ["main"],
-  "platforms": ["windows", "linux", "macOS"],
-  "permissions": ["allow-island-prefs", "allow-island-set-prefs"]
+  "webviews": [
+    "main"
+  ],
+  "platforms": [
+    "windows",
+    "linux",
+    "macOS"
+  ],
+  "permissions": [
+    "allow-island-prefs",
+    "allow-island-set-prefs",
+    "allow-island-list-displays",
+    "allow-island-toggle"
+  ]
 }

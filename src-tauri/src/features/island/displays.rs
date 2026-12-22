@@ -1,0 +1,205 @@
+//! Which display the island lives on: a chosen one, the primary one, or the
+//! one under the pointer.
+
+use tauri::{AppHandle, Monitor};
+
+use super::prefs::{CURSOR, PRIMARY};
+
+/// A display in logical pixels, as a saved choice remembers it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DisplayId {
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl DisplayId {
+    pub(crate) fn key(&self) -> String {
+        format!(
+            "at:{},{}|{}|{}x{}",
+            self.x,
+            self.y,
+            self.name.replace('|', " "),
+            self.w,
+            self.h
+        )
+    }
+
+    fn of(monitor: &Monitor) -> Self {
+        let scale = monitor.scale_factor();
+        let logical = |value: f64| (value / scale).round() as i32;
+        let (at, size) = (monitor.position(), monitor.size());
+        Self {
+            name: monitor.name().cloned().unwrap_or_else(|| "Display".into()),
+            x: logical(f64::from(at.x)),
+            y: logical(f64::from(at.y)),
+            w: logical(f64::from(size.width)),
+            h: logical(f64::from(size.height)),
+        }
+    }
+}
+
+/// Which display a saved choice points at, best match first: same place and
+/// name; same name and size elsewhere (rearranged); the same name alone when
+/// there is one (resolution changed); the same place. `None` means unplugged.
+pub(crate) fn pick_display(pref: &str, displays: &[DisplayId]) -> Option<usize> {
+    let mut parts = pref.strip_prefix("at:")?.split('|');
+    let (x, y) = parts.next()?.split_once(',')?;
+    let (x, y) = (x.trim().parse::<i32>().ok()?, y.trim().parse::<i32>().ok()?);
+    let name = parts.next();
+    let size = parts.next().and_then(|size| {
+        let (w, h) = size.split_once('x')?;
+        Some((w.parse::<i32>().ok()?, h.parse::<i32>().ok()?))
+    });
+    let at = |d: &DisplayId| d.x == x && d.y == y;
+    if let Some(name) = name {
+        if let Some(i) = displays.iter().position(|d| at(d) && d.name == name) {
+            return Some(i);
+        }
+        if let Some((w, h)) = size {
+            let same = |d: &DisplayId| d.name == name && d.w == w && d.h == h;
+            if let Some(i) = displays.iter().position(same) {
+                return Some(i);
+            }
+        }
+        let mut named = displays.iter().enumerate().filter(|(_, d)| d.name == name);
+        if let (Some((i, _)), None) = (named.next(), named.next()) {
+            return Some(i);
+        }
+    }
+    displays.iter().position(at)
+}
+
+/// Whether an island that follows the pointer may move now: never while it is
+/// open, so it does not jump away from a reader, or during a drag.
+pub(crate) fn should_follow(folded: bool, shape_height: f64, dragging: bool) -> bool {
+    !dragging && (folded || shape_height <= super::rules::COMPACT_HEIGHT)
+}
+
+/// The monitor for a choice; anything unplugged falls back to the primary one.
+pub(crate) fn target(app: &AppHandle, pref: &str, cursor: Option<(f64, f64)>) -> Option<Monitor> {
+    let monitors = app.available_monitors().ok()?;
+    if pref == CURSOR {
+        let under = cursor.and_then(|(x, y)| {
+            monitors.iter().position(|m| {
+                let (at, size) = (m.position(), m.size());
+                x >= f64::from(at.x)
+                    && x < f64::from(at.x) + f64::from(size.width)
+                    && y >= f64::from(at.y)
+                    && y < f64::from(at.y) + f64::from(size.height)
+            })
+        });
+        if let Some(i) = under {
+            return monitors.into_iter().nth(i);
+        }
+    }
+    if pref != PRIMARY {
+        let ids: Vec<DisplayId> = monitors.iter().map(DisplayId::of).collect();
+        if let Some(i) = pick_display(pref, &ids) {
+            return monitors.into_iter().nth(i);
+        }
+    }
+    app.primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| monitors.into_iter().next())
+}
+
+#[derive(serde::Serialize)]
+pub struct DisplayChoice {
+    pub key: String,
+    pub label: String,
+    pub primary: bool,
+}
+
+fn label(number: usize, d: &DisplayId) -> String {
+    format!("Display {number} - {} x {} at {}, {}", d.w, d.h, d.x, d.y)
+}
+
+pub(crate) fn list(app: &AppHandle) -> Vec<DisplayChoice> {
+    let primary = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| DisplayId::of(&m));
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(DisplayId::of)
+        .enumerate()
+        .map(|(i, d)| DisplayChoice {
+            key: d.key(),
+            label: label(i + 1, &d),
+            primary: primary.as_ref() == Some(&d),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(name: &str, x: i32, y: i32, w: i32, h: i32) -> DisplayId {
+        DisplayId {
+            name: name.into(),
+            x,
+            y,
+            w,
+            h,
+        }
+    }
+
+    #[test]
+    fn a_display_is_found_again_after_changes() {
+        let dell = d("DELL U2720Q", 1920, 0, 2560, 1440);
+        let lap = d("eDP-1", 0, 0, 1920, 1200);
+        let key = dell.key();
+        assert_eq!(pick_display(&key, &[lap.clone(), dell.clone()]), Some(1));
+        let moved = [
+            d("eDP-1", 2560, 0, 1920, 1200),
+            d("DELL U2720Q", 0, 0, 2560, 1440),
+        ];
+        assert_eq!(pick_display(&key, &moved), Some(1));
+        let rescaled = [lap.clone(), d("DELL U2720Q", 1920, 0, 1920, 1080)];
+        assert_eq!(pick_display(&key, &rescaled), Some(1));
+        assert_eq!(pick_display(&key, &[lap]), None);
+    }
+
+    #[test]
+    fn two_identical_monitors_are_told_apart_by_place() {
+        let a = d("LG 27UL500", 0, 0, 1920, 1080);
+        let b = d("LG 27UL500", 1920, 0, 1920, 1080);
+        assert_eq!(pick_display(&b.key(), &[a.clone(), b.clone()]), Some(1));
+        assert_eq!(pick_display(&a.key(), &[a, b]), Some(0));
+    }
+
+    #[test]
+    fn preferences_saved_with_a_place_alone_still_match() {
+        let lap = d("eDP-1", 0, 0, 1920, 1200);
+        let ext = d("HDMI-1", 1920, 0, 1920, 1080);
+        assert_eq!(
+            pick_display("at:1920,0", &[lap.clone(), ext.clone()]),
+            Some(1)
+        );
+        assert_eq!(pick_display("primary", &[lap, ext]), None);
+        assert_eq!(pick_display("at:nonsense", &[]), None);
+    }
+
+    #[test]
+    fn an_open_or_dragged_over_island_stays_where_it_is() {
+        assert!(should_follow(true, 0.0, false));
+        assert!(should_follow(false, 32.0, false));
+        assert!(!should_follow(false, 160.0, false));
+        assert!(!should_follow(true, 0.0, true));
+    }
+
+    #[test]
+    fn a_display_reads_without_a_long_dash() {
+        assert_eq!(
+            label(2, &d("x", -1920, 0, 1920, 1080)),
+            "Display 2 - 1920 x 1080 at -1920, 0"
+        );
+    }
+}

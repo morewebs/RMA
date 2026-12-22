@@ -292,6 +292,46 @@ fn keep_off_switcher(window: &WebviewWindow) {
     let _ = window;
 }
 
+/// Gives an overlay the keyboard, for a field or its own keys. Answers the
+/// window that had it, to hand it back to.
+pub(crate) fn take_keyboard(window: &WebviewWindow) -> tauri::Result<Option<isize>> {
+    #[cfg(windows)]
+    let from = {
+        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        // SAFETY: a plain read.
+        let front = unsafe { GetForegroundWindow() }.0 as isize;
+        let own = window.hwnd().map(|hwnd| hwnd.0 as isize).ok();
+        (front != 0 && Some(front) != own).then_some(front)
+    };
+    #[cfg(not(windows))]
+    let from = None;
+    window.set_focusable(true)?;
+    keep_off_switcher(window);
+    window.set_focus()?;
+    Ok(from)
+}
+
+/// Makes the overlay unfocusable again and, if it still has the keyboard,
+/// hands it back.
+pub(crate) fn give_keyboard_back(window: &WebviewWindow, to: Option<isize>) -> tauri::Result<()> {
+    #[cfg(windows)]
+    if let (Some(to), Ok(own)) = (to, window.hwnd()) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+        // SAFETY: a plain read, and a request the system checks the handle of.
+        unsafe {
+            if GetForegroundWindow() == own {
+                let _ = SetForegroundWindow(HWND(to as *mut _));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = to;
+    window.set_focusable(false)?;
+    keep_off_switcher(window);
+    Ok(())
+}
+
 /// Shows an overlay without letting it become the active window. The windowing
 /// layer shows a window made hidden with `SW_SHOW`, which activates even a
 /// no-activate tool window and takes the keyboard from whoever had it.

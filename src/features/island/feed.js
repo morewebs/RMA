@@ -2,11 +2,16 @@
 // workspace stream says something changed, at most once a second. The island
 // never mounts the console's state.
 
+import { foldEvents, chatFromSession } from '../../state/reducer.js'
 import { signalRows } from '../notify/signals.js'
+import { createSlotTracker } from './slots.js'
 
 export const MIN_GAP_MS = 1000
 export const RETRY_MS = 3000
 export const DEVICES_MS = 30_000
+export const USAGE_MS = 300_000
+/** A streaming reply is many events; the card is drawn again at most this often. */
+export const TURN_GAP_MS = 250
 
 const waitsOnYou = (row) => Boolean(row.attention)
 const isWorking = (row) => !waitsOnYou(row) && (row.status === 'working' || row.status === 'starting')
@@ -17,6 +22,7 @@ export function summarize(rows) {
   const waiting = here.filter(waitsOnYou).sort((a, b) => (a.attention.since ?? 0) - (b.attention.since ?? 0))
   const working = here.filter(isWorking).sort((a, b) => b.updatedAt - a.updatedAt)
   return {
+    chats: here,
     rows: [...waiting, ...working].map((row) => ({
       id: row.id, title: row.title, harness: row.harness, waiting: waitsOnYou(row),
     })),
@@ -30,6 +36,9 @@ export function createIslandFeed({
   archived = () => new Set(),
   onSnapshot = () => {},
   onWork = () => {},
+  onBots = () => {},
+  onUsage = () => {},
+  onTurn = () => {},
   now = () => Date.now(),
   setTimeout = (fn, ms) => globalThis.setTimeout(fn, ms),
   clearTimeout = (id) => globalThis.clearTimeout(id),
@@ -48,7 +57,11 @@ export function createIslandFeed({
   let devices = null
   let thisDevice = null
   let seen = null
-  let last = { connected: false, rows: [], waiting: 0, working: 0 }
+  let last = { connected: false, chats: [], rows: [], waiting: 0, working: 0 }
+  const tracker = createSlotTracker()
+  let usageOn = false
+  let usageTimer = null
+  let watched = null
 
   const publish = (next) => {
     last = next
@@ -68,8 +81,81 @@ export function createIslandFeed({
     }
   }
 
+  async function readBots() {
+    const run = epoch
+    try {
+      const res = await api?.call('GET', '/bots')
+      const list = Array.isArray(res?.bots) ? res.bots : Array.isArray(res) ? res : []
+      if (run === epoch) onBots(list.map((bot) => bot.config ?? bot))
+    } catch {
+      // A Bot's chat still shows, under its id.
+    }
+  }
+
+  async function readUsage() {
+    if (usageTimer !== null) clearTimeout(usageTimer)
+    usageTimer = null
+    if (!usageOn || !api) return
+    const run = epoch
+    try {
+      const res = await api.call('GET', '/app-usage')
+      if (run === epoch && usageOn) onUsage(res?.accounts ?? [])
+    } catch {
+      // Unknown limits show the time.
+    }
+    if (run !== epoch || !usageOn) return
+    if (usageTimer !== null) clearTimeout(usageTimer)
+    usageTimer = setTimeout(readUsage, USAGE_MS)
+  }
+
+  // The focused chat's own events, only while the open island draws them.
+  function follow(chatId) {
+    const entry = { id: chatId, stop: null, drawn: null, retry: null }
+    watched = entry
+    const session = sessions.find((s) => s.id === chatId)
+    const chat = chatFromSession({ ...(session ?? { id: chatId }), events: [] })
+    let cursor = null
+    const draw = () => {
+      entry.drawn ??= setTimeout(() => {
+        entry.drawn = null
+        if (watched === entry) onTurn({ chatId, chat })
+      }, TURN_GAP_MS)
+    }
+    const read = () => {
+      if (watched !== entry || !api) return
+      entry.stop = api.events(chatId, {
+        after: cursor,
+        onEvent: (event) => {
+          if (watched !== entry) return
+          foldEvents(chat, [event])
+          if (event.seq != null) cursor = event.seq
+          draw()
+        },
+        onClose: (at, error) => {
+          cursor = at ?? cursor
+          if (watched !== entry || error?.status === 404) return
+          entry.retry = setTimeout(read, RETRY_MS)
+        },
+      })
+    }
+    read()
+  }
+
+  function unfollow() {
+    if (!watched) return
+    watched.stop?.()
+    for (const timer of [watched.drawn, watched.retry]) if (timer !== null) clearTimeout(timer)
+    watched = null
+  }
+
   function show() {
     const summary = summarize(signalRows({ sessions, chats: {}, archived: archived(), devices, thisDevice }))
+    const bots = new Map(sessions.map((s) => [s.id, s]))
+    summary.chats = tracker.observe(summary.chats.map((row) => ({
+      ...row,
+      botId: bots.get(row.id)?.bot_id ?? null,
+      executor: bots.get(row.id)?.executor ?? null,
+    })))
     const ids = new Set(summary.rows.map((row) => `${row.id}:${row.waiting}`))
     const fresh = seen && [...ids].some((id) => !seen.has(id))
     seen = ids
@@ -125,6 +211,9 @@ export function createIslandFeed({
 
   function close() {
     epoch += 1
+    unfollow()
+    if (usageTimer !== null) clearTimeout(usageTimer)
+    usageTimer = null
     stop?.()
     stop = null
     api = null
@@ -165,6 +254,8 @@ export function createIslandFeed({
       onClose: () => { if (mine()) lost() },
     })
     request()
+    readBots()
+    readUsage()
   }
 
   function watchDevices() {
@@ -196,9 +287,35 @@ export function createIslandFeed({
       open = on
       if (poll !== null) clearTimeout(poll)
       poll = null
-      if (!on) return
+      if (!on) {
+        unfollow()
+        return
+      }
+      readBots()
       refreshDevices()
       watchDevices()
+    },
+    /** Limits are read only while something shows them. */
+    setUsage(on) {
+      if (on === usageOn) return
+      usageOn = on
+      readUsage()
+    },
+    watchChat(chatId) {
+      if ((watched?.id ?? null) === chatId) return
+      unfollow()
+      if (chatId) follow(chatId)
+    },
+    /** A finished or failed chat was looked at: its badge goes. */
+    seen(chatId) {
+      tracker.seen(chatId)
+      publish({ ...last, chats: last.chats.map((c) => (c.id === chatId ? { ...c, badge: null } : c)) })
+    },
+    decisions: async (chatId) => (await api?.decisions(chatId)) ?? [],
+    answer: async (decisionId, response) => {
+      if (!api) throw new Error('The app is not connected yet.')
+      await api.answer(decisionId, response)
+      request()
     },
   }
 }

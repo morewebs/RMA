@@ -2,12 +2,21 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "feature-island",
   "description": "The island window's own commands, for that window only",
-  "webviews": ["ovl-island"],
-  "platforms": ["windows", "linux", "macOS"],
+  "webviews": [
+    "ovl-island"
+  ],
+  "platforms": [
+    "windows",
+    "linux",
+    "macOS"
+  ],
   "permissions": [
     "allow-island-hello",
     "allow-island-set-folded",
     "allow-island-set-rect",
-    "allow-island-fit-zoom"
+    "allow-island-fit-zoom",
+    "allow-island-focus",
+    "allow-island-open-chat",
+    "allow-island-open-settings"
   ]
 }

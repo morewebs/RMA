@@ -131,3 +131,56 @@ test('quiet hours silence the island, and only the sound', () => {
   ctl.collapse()
   assert.deepEqual(cues, ['close'])
 })
+
+test('a request opens the island from any state, pinned, and the pointer leaving never folds it', () => {
+  const i = island()
+  i.ctl.alert()
+  assert.deepEqual([i.ctl.snapshot().state, i.ctl.snapshot().pinned], ['open', true])
+  point(i.ctl, true)
+  point(i.ctl, false)
+  i.clock.advance(600_000)
+  assert.equal(i.ctl.snapshot().state, 'open')
+})
+
+test('folded for later it stays compact and pinned, and opening shows it again', () => {
+  const i = island()
+  i.ctl.alert()
+  i.ctl.collapse({ requestWaiting: true })
+  i.clock.advance(600_000)
+  assert.deepEqual([i.ctl.snapshot().state, i.ctl.snapshot().pinned], ['compact', true])
+  open(i)
+  assert.deepEqual([i.ctl.snapshot().state, i.ctl.snapshot().pinned], ['open', true])
+})
+
+test('an answered request unpins and starts the countdown only with the pointer outside', () => {
+  const i = island()
+  i.ctl.alert()
+  i.ctl.endAlert()
+  assert.equal(i.ctl.snapshot().pinned, false)
+  i.clock.advance(15_000)
+  assert.equal(i.ctl.snapshot().state, 'compact')
+
+  const inside = island()
+  inside.ctl.alert()
+  point(inside.ctl, true)
+  inside.ctl.endAlert()
+  inside.clock.advance(600_000)
+  assert.equal(inside.ctl.snapshot().state, 'open')
+})
+
+test('a request settled while folded for later lets the compact island fold away', () => {
+  const i = island()
+  i.ctl.alert()
+  i.ctl.collapse({ requestWaiting: true })
+  i.ctl.endAlert()
+  i.clock.advance(180_000)
+  assert.equal(i.ctl.snapshot().state, 'folded')
+})
+
+test('the open-island shortcut opens from anywhere and folds when open', () => {
+  const i = island()
+  assert.equal(i.ctl.toggle(), true)
+  assert.equal(i.ctl.snapshot().state, 'open')
+  assert.equal(i.ctl.toggle(), false)
+  assert.equal(i.ctl.snapshot().state, 'compact')
+})

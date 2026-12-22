@@ -7,6 +7,8 @@ pub(crate) const PANEL: (f64, f64) = (720.0, 320.0);
 /// The folded island that shows something, and the strip that shows nothing.
 pub(crate) const FOLDED: (f64, f64) = (80.0, 24.0);
 pub(crate) const STRIP: (f64, f64) = (240.0, 6.0);
+/// The compact island; anything taller is open.
+pub(crate) const COMPACT_HEIGHT: f64 = 32.0;
 /// Around the shape, what still counts as on it: a click is never swallowed.
 const HIT_MARGIN: f64 = 14.0;
 /// How far around the window the pointer is still worth telling the page about.
