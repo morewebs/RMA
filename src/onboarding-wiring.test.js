@@ -69,11 +69,17 @@ test('the quiet row style exists for the states that are not ready', () => {
   assert.match(css, /\.ob-harness--quiet \.ob-harness-state \{/)
 })
 
-test('the welcome action is outlined so it reads as a button', () => {
+test('the welcome is one column: mark, promise, apps, then one full width action', () => {
   const view = source('Onboarding.jsx')
-  assert.match(view, /className="ob-cta ob-cta--outline"/)
-  const css = source('onboarding.css')
-  assert.match(css, /\.ob-cta--outline \{[^}]*border: 1px solid/)
+  assert.match(view, /<SplashMark className="ob-mark" \/>/)
+  assert.match(view, /<ul className="ob-apps" aria-label=/)
+  assert.match(view, /className="ob-cta ob-cta--primary ob-start"/)
+  assert.match(source('onboarding.css'), /\.ob-start \{/)
+})
+
+test('the first run neither asks for nor shows the person\'s name', () => {
+  assert.doesNotMatch(source('Onboarding.jsx'), /NAME_KEY|call you|setName/)
+  assert.doesNotMatch(source('onboarding-story.js'), /NAME_KEY|user-name|cleanName/)
 })
 
 test('the ready screen can step back to the page before it', () => {

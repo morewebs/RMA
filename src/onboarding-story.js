@@ -6,8 +6,6 @@ import { N_ } from './i18n/index.js'
 export const DONE_KEY = 'openremote-onboarded'
 export const STEP_KEY = 'openremote-onboarding-step'
 export const OFFERED_KEY = 'openremote-onboarding-resume-offered'
-export const NAME_KEY = 'openremote-user-name'
-export const MAX_NAME = 60
 
 // Signs that this computer ran RMA before, for a profile with no record of a
 // finished first run.
@@ -26,8 +24,6 @@ export function decideFirstRun(get) {
   }
   return TRACES.some((key) => get(key) != null) ? { action: 'mark-done' } : { action: 'show' }
 }
-
-export const cleanName = (value) => [...String(value ?? '').replace(/\s+/g, ' ').trim()].slice(0, MAX_NAME).join('')
 
 /** The practice waits while a real request does. */
 export const canShowPractice = ({ waiting }) => !waiting

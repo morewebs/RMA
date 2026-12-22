@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import {
-  DONE_KEY, MAX_NAME, OFFERED_KEY, PRACTICE_ITEM, STEP_KEY,
-  canShowPractice, cleanName, decideFirstRun, practiceReply,
+  DONE_KEY, OFFERED_KEY, PRACTICE_ITEM, STEP_KEY,
+  canShowPractice, decideFirstRun, practiceReply,
 } from './onboarding-story.js'
 
 const decide = (stored) => decideFirstRun((key) => stored[key] ?? null)
@@ -20,12 +20,6 @@ test('one left halfway is offered once more, at the step it stopped on', () => {
   assert.deepEqual(decide({ [STEP_KEY]: 'practice', 'openremote-whats-new-seen': '1' }), { action: 'resume', step: 'practice' })
   assert.deepEqual(decide({ [STEP_KEY]: 'practice', [OFFERED_KEY]: '1' }), { action: 'mark-done' })
   assert.deepEqual(decide({ [STEP_KEY]: 'nonsense' }), { action: 'show' })
-})
-
-test('a name is one trimmed line with a limit', () => {
-  assert.equal(cleanName('  Ada \n Lovelace  '), 'Ada Lovelace')
-  assert.equal([...cleanName('é'.repeat(100))].length, MAX_NAME)
-  assert.equal(cleanName(null), '')
 })
 
 test('the practice request is refused while a real one waits, and answers both ways', () => {

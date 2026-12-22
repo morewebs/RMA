@@ -66,17 +66,6 @@
   color: #000;
 }
 
-/* The welcome's one action is the same quiet CTA shape as every other,
-   but an outline makes it read as the button it is instead of a line of
-   text sitting in the panel. */
-.ob-cta--outline {
-  border: 1px solid rgba(255, 255, 255, 0.14);
-}
-
-.ob-cta--outline:hover {
-  border-color: rgba(255, 255, 255, 0.24);
-}
-
 .ob-code {
   padding: 12px 16px;
   border: 1px solid var(--line);
@@ -254,11 +243,52 @@
   }
 }
 
-.ob-name { display: grid; gap: var(--space-1); margin-block-end: var(--space-2); }
+/* The welcome is one column: what it is, what it runs, then a single form
+   whose field and button share both edges. */
+.ob-mark {
+  display: block;
+  inline-size: 44px;
+  block-size: 44px;
+  margin: 0 auto var(--space-4);
+}
+
+.ob-stage[data-step='welcome'] .ob-title {
+  text-wrap: balance;
+}
+
+.ob-stage[data-step='welcome'] .ob-sub {
+  max-inline-size: 34ch;
+  margin-inline: auto;
+  text-wrap: balance;
+}
+
+.ob-apps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ob-apps > li {
+  display: grid;
+  place-items: center;
+  inline-size: 34px;
+  block-size: 34px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+}
+
+.ob-start {
+  margin-block-start: var(--space-6);
+}
 
 .ob-input {
   inline-size: 100%;
-  min-block-size: 36px;
+  min-block-size: 38px;
   padding: 6px var(--space-3);
   border: 1px solid var(--line-control);
   border-radius: 9px;
