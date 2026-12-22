@@ -1,9 +1,9 @@
-import { readFileSync } from 'node:fs'
 // The checks a form makes before it asks the daemon: each refuses only a shape
 // the console is certain cannot work, so none can block a value the daemon
 // would have taken.
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { checkBaseUrl, checkMcpCommand, checkSource, exposureLine, isLoopbackHost, urlExposure } from './form-checks.js'
 
@@ -65,6 +65,7 @@ test('a base URL is trimmed, and an address with no host is refused', () => {
   assert.match(checkBaseUrl('http://'), /no host|not a URL/)
   assert.match(checkBaseUrl('http:// /v1'), /no host|not a URL/)
 })
+
 test('loopback names and addresses are this computer, look-alikes are not', () => {
   const cases = JSON.parse(readFileSync(new URL('./loopback-cases.json', import.meta.url), 'utf8'))
   for (const host of cases.loopback) assert.equal(isLoopbackHost(host), true, host)

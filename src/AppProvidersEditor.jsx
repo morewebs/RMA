@@ -4,11 +4,11 @@ import AppSelectField from './AppSelectField.jsx'
 import {
   OPENCODE_PACKAGES,
   PI_APIS,
-  PROVIDER_PRESETS,
   REDACTED_SECRET,
   apiKeyStatus,
   getIn,
   presetProviderConfig,
+  providerPresets,
   providersMap,
   setIn,
   setProvidersMap,
@@ -137,7 +137,7 @@ export default function AppProvidersEditor({ appId, settings, modelsConfig, onCh
       </div>
 
       <div className="dv-as-presets" role="group" aria-label={`Quick-add ${noun} presets`}>
-        {PROVIDER_PRESETS.map((preset) => (
+        {providerPresets(appId).map((preset) => (
           <button
             key={preset.id}
             type="button"

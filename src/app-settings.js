@@ -27,7 +27,50 @@ export const PROVIDER_PRESETS = [
   { id: 'openrouter', label: 'OpenRouter' },
   { id: 'openai-compatible', label: 'OpenAI compatible' },
   { id: 'anthropic-compatible', label: 'Anthropic compatible' },
+  { id: 'deepseek', label: 'DeepSeek', apps: ['pi', 'opencode'] },
+  { id: 'qwen', label: 'Qwen', apps: ['pi', 'opencode'] },
+  { id: 'moonshot', label: 'Moonshot', apps: ['pi', 'opencode'] },
 ]
+
+export const providerPresets = (appId) => PROVIDER_PRESETS.filter((preset) => !preset.apps || preset.apps.includes(appId))
+
+// Cloud vendors with an OpenAI-compatible endpoint. Pi and OpenCode take the
+// same three facts in their own shapes.
+const VENDORS = {
+  deepseek: { name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', env: 'DEEPSEEK_API_KEY' },
+  qwen: { name: 'Qwen', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-max', env: 'DASHSCOPE_API_KEY' },
+  moonshot: { name: 'Moonshot', baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-32k', env: 'MOONSHOT_API_KEY' },
+}
+
+// A starting point the person can edit: the smallest window the three share.
+const VENDOR_LIMIT = { context: 32768, output: 4096 }
+
+function vendorPreset(appId, presetId, existingIds) {
+  const vendor = VENDORS[presetId]
+  const id = uniqueId(existingIds, presetId)
+  if (appId === 'pi') {
+    return {
+      id,
+      config: {
+        baseUrl: vendor.baseUrl,
+        api: 'openai-completions',
+        apiKey: vendor.env,
+        models: [{ id: vendor.model, name: vendor.model, reasoning: false, input: ['text'], contextWindow: VENDOR_LIMIT.context, maxTokens: VENDOR_LIMIT.output }],
+      },
+    }
+  }
+  return {
+    id,
+    config: {
+      name: vendor.name,
+      package: '@ai-sdk/openai-compatible',
+      settings: { baseURL: vendor.baseUrl, apiKey: `{env:${vendor.env}}` },
+      models: {
+        [vendor.model]: { name: vendor.model, limit: { ...VENDOR_LIMIT }, capabilities: { reasoning: false, attachment: false, toolcall: true } },
+      },
+    },
+  }
+}
 
 export function cloneJson(value) {
   return value == null ? null : structuredClone(value)
@@ -112,6 +155,9 @@ export function uniqueId(existingIds, base) {
 }
 
 export function presetProviderConfig(appId, presetId, existingIds = new Set()) {
+  if (Object.hasOwn(VENDORS, presetId) && (appId === 'pi' || appId === 'opencode')) {
+    return vendorPreset(appId, presetId, existingIds)
+  }
   if (appId === 'pi') {
     const table = {
       ollama: {
