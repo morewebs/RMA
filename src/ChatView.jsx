@@ -337,7 +337,7 @@ function useSteadyWords(words, live) {
 function WorkCluster({ items, active, chat }) {
   const { sessions } = useConsole()
   const [open, setOpen] = useState(false)
-  useReveal((wanted) => items.some((item) => item.id === wanted), setOpen, { close: false })
+  useReveal((wanted) => items.some((item) => item.id === wanted), setOpen)
   const id = useId()
   const mounted = useRef(Date.now())
   const tools = items.filter((item) => item.kind === 'tool')
@@ -367,7 +367,7 @@ function WorkCluster({ items, active, chat }) {
 function WorkStepRow({ item, live, chat }) {
   const { sessions } = useConsole()
   const [open, setOpen] = useState(false)
-  useReveal((wanted) => wanted === item.id, setOpen, { close: false })
+  useReveal((wanted) => wanted === item.id, setOpen)
   const id = useId()
   if (item.kind !== 'tool') {
     const thinking = item.kind === 'reasoning-stream' && live
@@ -621,7 +621,7 @@ function DecisionCard({ item, onAnswer, chatId, busy, reachable, away, within })
   const browser = isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input) : null
   if (!item.pending) return null
   const plan = planOf(item.toolName, item.input)
-  const secret = secretTarget(item.toolName, item.input)
+  const secret = secretTarget(item.toolName, item.input, item.request)
   const options = offeredOptions(item.options, { request: item.request, secret, away })
   const place = placeInLine(requestLine({ sessions, chats, archived, devices, thisDevice }), chatId, within)
   const card = { kind: 'approval', options, request: item.request }
@@ -638,7 +638,6 @@ function DecisionCard({ item, onAnswer, chatId, busy, reachable, away, within })
   }
   return (
     <div className="cv-decision" data-decision={item.id} onKeyDown={onKeyDown}>
-      {place && <p className="cv-decision-nochoice">{t('Request {position} of {total}', place)}</p>}
       {command && (
         <div className="cv-cmd pv">
           {command.description && (
@@ -691,6 +690,8 @@ function DecisionCard({ item, onAnswer, chatId, busy, reachable, away, within })
               </button>
             )
           })}
+          {/* Last in the row: a request arriving elsewhere moves no button. */}
+          {place && <span className="at-place">{t('Request {position} of {total}', place)}</span>}
         </div>
       )}
     </div>

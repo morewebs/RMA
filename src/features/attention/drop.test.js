@@ -16,3 +16,13 @@ test("dropped files join that chat's composer and open it, sending nothing", () 
 test('a drag with no files does nothing', () => {
   assert.equal(dropIntoChat({ id: 'c' }, [], { take: assert.fail, open: assert.fail }), false)
 })
+
+test("a chat in a split pane takes the files into that pane's composer", () => {
+  const did = []
+  dropIntoChat({ id: 'c' }, [{ name: 'a.txt' }], {
+    key: 'c::p2',
+    take: (key) => { did.push(key) },
+    open: (id) => did.push(id),
+  })
+  assert.deepEqual(did, ['c::p2', 'c'])
+})

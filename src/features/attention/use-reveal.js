@@ -1,15 +1,24 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { revealStore } from './reveal.js'
 
-/** Opens through `setOpen` while `holds(id)` is the asked step, and closes when the ask is withdrawn. */
-export function useReveal(holds, setOpen, { close = true } = {}) {
-  const id = useSyncExternalStore(revealStore.subscribe, revealStore.read, revealStore.read)
-  const wanted = Boolean(id && holds(id))
-  const was = useRef(false)
+const useAsked = () => useSyncExternalStore(revealStore.subscribe, revealStore.read, revealStore.read)
+
+/** A fold around the asked step: opens so the step's card can show. */
+export function useReveal(holds, setOpen) {
+  const asked = useAsked()
   useEffect(() => {
-    if (wanted) setOpen(true)
-    else if (was.current && close) setOpen(false)
-    was.current = wanted
-  }, [wanted]) // eslint-disable-line react-hooks/exhaustive-deps
-  return wanted
+    if (asked?.open && holds(asked.id)) setOpen(true)
+  }, [asked]) // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/** The card itself: does what was asked, once. `onOpened` follows an opening. */
+export function useRevealCard(stepId, open, setOpen, onOpened) {
+  const asked = useAsked()
+  useEffect(() => {
+    if (!asked || !stepId || asked.id !== stepId) return
+    setOpen(asked.open)
+    if (asked.open) onOpened()
+    revealStore.done(asked)
+  }, [asked]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => (open && stepId ? revealStore.shown(stepId) : undefined), [open, stepId])
 }

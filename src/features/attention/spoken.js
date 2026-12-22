@@ -10,7 +10,9 @@ const join = (parts) => parts.filter(Boolean).join(', ')
 
 function stateWords(row) {
   if (row.attention) {
-    return row.attention.kind === 'question' ? t('Waiting for your answer') : t('Waiting for your approval')
+    if (row.attention.kind === 'question') return t('Waiting for your answer')
+    if (row.attention.kind === 'approval') return t('Waiting for your approval')
+    return t('Waiting for you')
   }
   const word = canonical(row.status)
   if (word === 'waiting') return t('Waiting for you')
@@ -22,13 +24,16 @@ function stateWords(row) {
 
 /**
  * The chat's name, its App, its state, then the current line when it says
- * more than the state does. An empty part is left out.
+ * more than the state does, then what else the row shows. An empty part is
+ * left out.
  */
-export function spokenChat(row, line = '') {
+export function spokenChat(row, line = '', extras = []) {
   const state = stateWords(row)
   const head = join([row.title, row.harness ? harnessName(row.harness) : '', lowerFirst(state)])
   const more = String(line ?? '').trim()
-  return more && more.toLowerCase() !== state.toLowerCase() ? `${head}. ${more}` : head
+  const said = more && more.toLowerCase() !== state.toLowerCase() ? `${head}. ${more}` : head
+  const rest = join(extras)
+  return rest ? `${said}. ${rest}` : said
 }
 
 /** `decision` may be null when the transcript is not loaded. */

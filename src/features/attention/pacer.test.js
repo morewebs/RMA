@@ -38,3 +38,14 @@ test('numbers past the cap keep advancing, and stop holds the line', () => {
   at.tick()
   assert.equal(shown.at(-1), 26)
 })
+
+test('a transcript that got shorter is followed from its new end', () => {
+  const at = clock()
+  const shown = []
+  const pacer = createPacer({ show: (step) => shown.push(step.seq), ...at })
+  pacer.push(steps(20, 20))
+  at.tick()
+  pacer.push(steps(1, 3))
+  for (let i = 0; i < 4; i++) at.tick()
+  assert.equal(shown.at(-1), 3)
+})

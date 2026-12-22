@@ -5,10 +5,10 @@
  * `take(key, files, options)` is document-input.js's takeFiles, which holds
  * the limits and reads pictures and documents alike.
  */
-export function dropIntoChat(chat, files, { take, open, images = true, onError = () => {} }) {
+export function dropIntoChat(chat, files, { take, open, key = chat.id, images = true, onError = () => {} }) {
   const list = [...(files ?? [])]
   if (!list.length) return false
-  const taken = take(chat.id, list, { images, onError })
+  const taken = take(key, list, { images, onError })
   open(chat.id)
   taken?.catch?.((error) => onError(error.message ?? String(error)))
   return true

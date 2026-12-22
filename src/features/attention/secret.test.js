@@ -22,3 +22,10 @@ test('a tool that does not read is never matched', () => {
   assert.equal(secretTarget('Read', null), null)
   assert.equal(secretTarget(null, { path: '.env' }), null)
 })
+
+test("OpenCode names what it touches in the request's resources, not in an input", () => {
+  assert.equal(secretTarget('read', null, { resources: ['src/a.js', 'C:/app/.env'] }), '.env')
+  assert.equal(secretTarget('bash', null, { resources: ['cat ~/.netrc'] }), '.netrc')
+  assert.equal(secretTarget('edit', null, { resources: ['.env'] }), null)
+  assert.equal(secretTarget('read', null, { resources: ['src/a.js'] }), null)
+})

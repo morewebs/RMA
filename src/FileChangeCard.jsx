@@ -1,18 +1,17 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { CaretDown, CaretRight } from '@phosphor-icons/react'
-import { useReveal } from './features/attention/use-reveal.js'
+import { useRevealCard } from './features/attention/use-reveal.js'
 import './file-change-card.css'
 
 export default function FileChangeCard({ file, result, stepId = null }) {
   const [open, setOpen] = useState(false)
   const card = useRef(null)
-  const revealed = useReveal((id) => id === stepId, setOpen)
-  useEffect(() => {
-    if (!revealed) return undefined
+  const scroll = useRef(null)
+  useRevealCard(stepId, open, setOpen, () => {
     // After the folds around it have opened.
-    const wait = setTimeout(() => card.current?.scrollIntoView({ block: 'nearest' }), 300)
-    return () => clearTimeout(wait)
-  }, [revealed])
+    scroll.current = setTimeout(() => card.current?.scrollIntoView({ block: 'nearest' }), 300)
+  })
+  useEffect(() => () => clearTimeout(scroll.current), [])
   const id = useId()
   const shown = file.lines.slice(0, 2000)
   return (

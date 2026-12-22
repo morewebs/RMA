@@ -43,6 +43,13 @@
   background: var(--surface-field);
 }
 
+.at-place {
+  margin-inline-start: auto;
+  align-self: center;
+  color: var(--text-muted);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
 .at-kbd {
   margin-inline-start: var(--space-2);
   padding: 0 4px;

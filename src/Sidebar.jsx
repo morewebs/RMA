@@ -51,6 +51,7 @@ import { dropIntoChat } from './features/attention/drop.js'
 import { dragsFiles, takesPictures } from './composer-attachments.js'
 import { takeFiles } from './document-input.js'
 import { toastStore } from './toasts.js'
+import { t, tn } from './i18n/index.js'
 import { duplicatedNames, folderless, followLeads, heldStates, projectFor, projectIndex, projectLine, projectName, projectWorkspace, sections, unreadProjects, waitingProjects } from './projects.js'
 import { activeSessions } from './archive.js'
 import { deviceName, machinePickerItems, sessionsForMode, signedIn } from './cloud.js'
@@ -165,6 +166,8 @@ export default function Sidebar({
   renamedTitles = NO_TITLES,
   onPopOut = null,
   popoutChatIds = NO_POPOUTS,
+  // Which composer a chat opened from the list will use: split panes keep their own.
+  composerKeyFor = null,
   nativeHistory = null,
   nativeSessions = NO_NATIVE_ROWS,
   nativeLinks = null,
@@ -1357,6 +1360,7 @@ export default function Sidebar({
       e.stopPropagation()
       const harness = (capabilities?.harnesses ?? []).find((each) => each.id === row.harness)
       dropIntoChat(row, e.dataTransfer.files, {
+        key: composerKeyFor?.(row.id),
         take: takeFiles,
         open: onSelect,
         images: takesPictures(harness, row.harness),
@@ -1420,8 +1424,19 @@ export default function Sidebar({
         // arrows walk the whole list from wherever focus is, Home and End go
         // to the ends, and Enter is the button's own.
         data-chat-row={row.id}
-        // One sentence for a screen reader: name, App, state, current line.
-        aria-label={spokenChat({ ...row, attention }, spokenLine(factsOf(row.record, row.status)))}
+        // One sentence for a screen reader: name, App, state, current line,
+        // then what else the row shows, since the label stands in for it.
+        aria-label={spokenChat(
+          { ...row, attention },
+          attention ? attention.text : spokenLine(factsOf(row.record, row.status)),
+          [
+            attention?.count > 1 && tn('{count} more request', '{count} more requests', attention.count - 1),
+            row.device,
+            mode === 'local' && row.synced && t('syncs to your devices'),
+            pins.includes(row.id) && t('pinned'),
+            popoutSet.has(row.id) && t('open in a separate window'),
+          ],
+        )}
         tabIndex={rovingRow === row.id ? 0 : -1}
         aria-current={row.id === active ? 'page' : undefined}
         aria-keyshortcuts="Shift+F10"

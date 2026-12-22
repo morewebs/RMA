@@ -74,7 +74,7 @@ export default function RowLive({ record, status }) {
   return (
     <span className="at-live" data-tone={fresh ? 'green' : tone}
       // The row's own click opens the chat; this says which change to show there.
-      onClick={counts.added || counts.removed ? () => revealStore.set(edited.id) : undefined}>
+      onClick={counts.added || counts.removed ? () => revealStore.open(edited.id) : undefined}>
       <span className="at-live-words pv" key={words}>
         {words}
         {counts.added > 0 && <span className="at-added"> +{counts.added}</span>}

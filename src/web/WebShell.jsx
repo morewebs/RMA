@@ -1068,6 +1068,13 @@ function Shell({
     return null
   }
 
+  // The composer a chat will use once the list opens it: the pane that holds
+  // it, else the focused one, as openInFocus picks.
+  const composerKeyFor = (id) => {
+    const leaf = paneForView(layout, view, id)
+      ?? (focused?.view !== null ? focused : leaves(layout.root).find((p) => p.view === null))
+    return scopedComposerKey(id, paneScopeOf(leaf))
+  }
   const paneContent = (leaf) => {
     const primary = leaf.view === null
     const paneView = leaf.view ?? view
@@ -1183,6 +1190,7 @@ function Shell({
         open={sidebarOpen}
         botSlot={view === 'bots' ? setBotSidebar : null}
         active={sidebarActive}
+        composerKeyFor={composerKeyFor}
         mode="cloud"
         web
         paired={paired}

@@ -25,6 +25,11 @@ export function createPacer({
   return {
     /** Take the steps not seen yet. `seq` only grows, past any cap on the list. */
     push(steps) {
+      // A shorter transcript numbers its steps again.
+      if (steps.length && steps.at(-1).seq < seen) {
+        queue = []
+        seen = -Infinity
+      }
       const fresh = steps.filter((step) => step.seq > seen)
       if (!fresh.length) return
       seen = fresh.at(-1).seq

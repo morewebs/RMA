@@ -30,3 +30,20 @@ test('both request cards take keys only from inside, after the click guard', () 
   assert.match(chat, /aria-keyshortcuts=\{hint\}/)
   assert.match(read('QuestionCard.jsx'), /cardKey\(event, numbered, \{ typing: takesText\(event\.target\), armed: guard\.ready\(\) \}\)/)
 })
+
+test('a second request arriving never moves the buttons of the one on screen', () => {
+  const chat = read('ChatView.jsx')
+  const actions = chat.indexOf('aria-label="Approval options"')
+  assert.ok(chat.indexOf("t('Request {position} of {total}', place)") > actions, 'the counter sits after the buttons')
+})
+
+test('the web console sounds the answer just given, as the desktop one does', () => {
+  for (const file of ['state/console.jsx', 'web/console.jsx']) {
+    assert.match(read(file), /playCue\(answerCue\(choice, asked\?\.request\)\)/, file)
+  }
+})
+
+test('both shells tell the list which composer a dropped file belongs to', () => {
+  for (const file of ['App.jsx', 'web/WebShell.jsx']) assert.match(read(file), /composerKeyFor=\{composerKeyFor\}/, file)
+  assert.match(read('Sidebar.jsx'), /key: composerKeyFor\?\.\(row\.id\)/)
+})
