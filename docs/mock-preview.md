@@ -31,7 +31,7 @@ await fetch('/__mock/__preview/reset', {
 location.reload()
 ```
 
-Scenarios: `default`, `empty`, `error`, `cloud`, `questions`, `attention`. In `questions`,
+Scenarios: `default`, `empty`, `error`, `cloud`, `questions`, `attention`, `island`. In `questions`,
 open **Polish the chat composer** to try a radio question, a checkbox
 question, a custom answer, and an existing queued message. They affect sample API data,
 not the real app's behavior. Use `attention` to compare a chat with two
@@ -45,7 +45,9 @@ features need them; frontend-only changes need no fixture updates.
 The island window is at <http://127.0.0.1:5176/?window=island>, on a plain
 backdrop. The page's own mouse stands in for the shell's pointer reports. Set
 its preferences in the console, then reload:
-`localStorage.setItem('openremote-island-preview', '{"hideWhenFolded":true}')`.
+`localStorage.setItem('openremote-island-preview', '{"foldedStyle":"time","slots":["app:codex"]}')`.
+The `island` scenario has two chats at work; `attention` and `questions` bring
+up its request card.
 
 This is for inspecting and iterating on UI. Continue using `npm run dev` with
 a real backend or `npm run tauri:dev` to validate actual app integrations,

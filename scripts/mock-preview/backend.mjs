@@ -111,6 +111,16 @@ export function createMockBackend() {
       }
       addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'assistant', text: 'This is sample conversation data in the actual OpenRemote UI. Open the + menu, change models, or send a message to inspect the interaction.' } })
     }
+    // Two Apps at work, for the island's faces and step line.
+    if (next === 'island') {
+      for (const [chat, command] of [[sessions[1], 'npm test'], [sessions[2], 'npm run build']]) {
+        addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'user', text: 'Carry on' } })
+        status(chat, 'working')
+        addEvent(chat, { type: 'tool.started', name: 'Read', turn: 2, input: { file_path: '/preview/openremote/src/App.jsx' } })
+        addEvent(chat, { type: 'tool.result', name: 'Read', turn: 2, output: 'ok', is_error: false })
+        addEvent(chat, { type: 'tool.started', name: 'Bash', turn: 2, input: { command } })
+      }
+    }
     if (next === 'questions' || next === 'attention') {
       const chat = sessions[0]
       const questions = [
@@ -204,7 +214,7 @@ export function createMockBackend() {
         if (raw) body = JSON.parse(raw)
       }
       if (path === '/__preview/reset' && method === 'POST') {
-        if (!['default', 'empty', 'error', 'cloud', 'questions', 'attention'].includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
+        if (!['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island'].includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
         reset(body.scenario)
         return reply(res, { ok: true, scenario })
       }
