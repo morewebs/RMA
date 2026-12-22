@@ -30,9 +30,12 @@ function loadImage(src) {
 // An App's mark as a picture the canvas can draw, in the image's ink.
 function appMarkSource(id, ink) {
   if (!id) return null
-  let svg = renderToStaticMarkup(<HarnessMark harness={id} size={28} />)
-  if (!svg.startsWith('<svg')) return null
+  // The mark sits in a sizing box; the canvas needs the drawing itself, with a
+  // size of its own. A mark that is not a drawing leaves the words alone.
+  let svg = renderToStaticMarkup(<HarnessMark harness={id} size={28} />).match(/<svg[\s\S]*<\/svg>/)?.[0]
+  if (!svg) return null
   if (!svg.includes('xmlns=')) svg = svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"')
+  if (!/^<svg[^>]*\swidth=/.test(svg)) svg = svg.replace('<svg', '<svg width="56" height="56"')
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.replaceAll('currentColor', ink))}`
 }
 
