@@ -13,6 +13,12 @@ export function insideInset(x, y, rect, inset = INSET_PX) {
   return x >= rect.left + inset && x <= rect.right - inset && y >= rect.top + inset && y <= rect.bottom - inset
 }
 
+/**
+ * Where the credits are drawn: beside the title bar, so that the dialog
+ * takes the app out of reach and leaves the window's own buttons alone.
+ */
+export const modalHost = (doc) => doc.querySelector('.titlebar')?.parentElement ?? doc.body
+
 /** Answers true on the seventh counted click within four seconds of the first. */
 export function createClickCounter() {
   let stamps = []

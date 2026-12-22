@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from '@phosphor-icons/react'
-import { CONTRIBUTORS_PAGE, createClickCounter, creditCards, insideInset } from './credits.js'
+import { CONTRIBUTORS_PAGE, createClickCounter, creditCards, insideInset, modalHost } from './credits.js'
 import { useDialog } from './dialog-focus.js'
 import { t } from './i18n/index.js'
 import { openExternal } from './platform.js'
@@ -42,7 +42,7 @@ export default function CreditsModal({ onClose }) {
         </div>
       </div>
     </div>,
-    document.body,
+    modalHost(document),
   )
 }
 

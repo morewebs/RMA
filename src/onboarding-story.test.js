@@ -49,3 +49,10 @@ test('the app decides from the same rule, and a finished first run lands on New 
   assert.match(app, /decideFirstRun\(/)
   assert.match(app, /goView\('new'\)/)
 })
+
+test('the card\'s first button keeps its fill outside a chat, where the card is borrowed', () => {
+  // --cv-attention is declared on .chatview only; the first run and the sample
+  // chats draw the same card without it.
+  assert.match(read('./chatview.css'), /\.cv-tool-actions button\.primary \{\s*background: var\(--cv-attention, var\(--attention\)\);/)
+  assert.match(read('./onboarding.css'), /^\.ob-input \{/m)
+})

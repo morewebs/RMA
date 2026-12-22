@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { ASK_AGAIN, CHECK_INTERVAL, FIRST_TICK, OLD_SWITCH_KEY, SNOOZE, TICK, createUpdatePrefs, due, headline, shouldAnnounce } from './update-schedule.js'
-import { cardModel, mayOffer } from './update-card.js'
+import { cardModel, installError, mayOffer } from './update-card.js'
 import {
   confirmCopy,
   installCommand,
@@ -391,4 +391,23 @@ test('the badge CSS reuses the palette, and respects reduced motion both ways', 
   assert.match(css, /var\(--accent\)/)
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/)
   assert.match(css, /html\[data-reduce-motion\] \.ib-badge/)
+})
+
+test('only a failed install is called one, not a failed look with an update already known', () => {
+  assert.equal(installError({ error: 'offline', failed: null }), null)
+  assert.equal(installError({ error: 'bad signature', failed: 'install' }), 'bad signature')
+  assert.equal(installError({ error: null, failed: 'install' }), null)
+  const src = read('./updates.js')
+  assert.match(src, /set\(\{ installing: false, error, failed: 'install' \}\)/)
+  assert.match(src, /set\(\{ checking: true, error: null, failed: null \}\)/)
+})
+
+test('a card with nothing left to say takes itself away', () => {
+  // The Settings switch can answer the question while the card is up.
+  assert.match(read('./UpdateCard.jsx'), /if \(!model\) close\(\)/)
+})
+
+test('a newer offer takes the older card with it', () => {
+  // Each offer is told under its own key, so the old one is settled by that key.
+  assert.match(read('./UpdateCard.jsx'), /settle\(`\$\{KEY\}:\$\{raised\.current\}`\)/)
 })

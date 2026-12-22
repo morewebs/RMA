@@ -980,7 +980,7 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
 }
 
 .cv-tool-actions button.primary {
-  background: var(--cv-attention);
+  background: var(--cv-attention, var(--attention));
   color: #1f170d;
   font-weight: 600;
 }

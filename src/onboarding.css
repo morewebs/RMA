@@ -253,6 +253,17 @@
   }
 }
 
-.ob-name { display: grid; gap: var(--space-1); }
+.ob-name { display: grid; gap: var(--space-1); margin-block-end: var(--space-2); }
+
+.ob-input {
+  inline-size: 100%;
+  min-block-size: 36px;
+  padding: 6px var(--space-3);
+  border: 1px solid var(--line-control);
+  border-radius: 9px;
+  background: var(--surface-field);
+  color: var(--text-primary);
+  font: 400 var(--type-ui) var(--font-sans);
+}
 /* Room for the card and for the line that replaces it. */
 .ob-practice { min-block-size: 168px; }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { createClickCounter, creditCards, insideInset } from './credits.js'
+import { createClickCounter, creditCards, insideInset, modalHost } from './credits.js'
 
 const presses = (times) => {
   const counter = createClickCounter()
@@ -53,4 +53,12 @@ test('the credits open from the title bar and from About', () => {
   const css = read('./credits.css')
   assert.match(css, /prefers-reduced-motion: no-preference/)
   assert.match(css, /data-reduce-motion/)
+})
+
+test('the modal sits beside the title bar, so the window buttons stay live', () => {
+  const frame = {}
+  const body = {}
+  assert.equal(modalHost({ querySelector: () => ({ parentElement: frame }), body }), frame)
+  assert.equal(modalHost({ querySelector: () => null, body }), body)
+  assert.match(readFileSync(new URL('./CreditsModal.jsx', import.meta.url), 'utf8'), /modalHost\(document\)/)
 })

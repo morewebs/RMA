@@ -12,6 +12,8 @@ export function mayOffer({ offer, pendingDecision = false, busy = false }) {
   return offer === 'show' || !busy
 }
 
+export const installError = ({ error = null, failed = null }) => (failed === 'install' ? error : null)
+
 export function cardModel({ offer, available = null, installing = false, error = null, runningChats = 0 }) {
   const button = (id, label) => ({ id, label })
   if (error && available) {

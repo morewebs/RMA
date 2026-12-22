@@ -74,3 +74,9 @@ test('nothing in the sample chats reaches the daemon, the network or storage', (
     assert.doesNotMatch(source, /\bfetch\(|localStorage|sessionStorage|\bapi\b|answerDecision|sendPrompt|invoke\(/, file)
   }
 })
+
+test('the story follows its newest line, and a second chat moves nothing', () => {
+  const view = readFileSync(new URL('./SampleChats.jsx', import.meta.url), 'utf8')
+  assert.match(view, /scrollTop = [a-zA-Z.]*\.scrollHeight/)
+  assert.match(readFileSync(new URL('./demo.css', import.meta.url), 'utf8'), /\.dm-chats \{ min-block-size:/)
+})

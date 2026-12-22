@@ -20,7 +20,7 @@ const storage = (() => {
 const prefs = createUpdatePrefs(storage)
 
 let state = {
-  checking: false, enabled: true, available: null, error: null, checkedAt: null, installing: false,
+  checking: false, enabled: true, available: null, error: null, failed: null, checkedAt: null, installing: false,
   consent: prefs.read().consent, offer: null, offerId: 0,
 }
 const listeners = new Set()
@@ -90,7 +90,7 @@ export async function checkForUpdates(options) {
   const manual = options?.manual !== false
   if (!hasTauri || isMobile || state.checking || state.installing) return
   const store = options?.store ?? prefs
-  set({ checking: true, error: null })
+  set({ checking: true, error: null, failed: null })
   store.write({ lastCheck: Date.now() })
   try {
     const found = await shell('update_check')
@@ -138,12 +138,12 @@ export async function installUpdate() {
       return { ok: false, error }
     }
   }
-  set({ installing: true, error: null })
+  set({ installing: true, error: null, failed: null })
   try {
     await shell(command)
     return { ok: true, error: null }
   } catch (error) {
-    set({ installing: false, error })
+    set({ installing: false, error, failed: 'install' })
     return { ok: false, error }
   }
 }

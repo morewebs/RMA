@@ -8,7 +8,7 @@ import { signalRows } from './features/notify/signals.js'
 import { openExternal } from './platform.js'
 import { useConsole } from './state/console.jsx'
 import { stopTargets } from './stop-everything.js'
-import { cardModel, dialogOpen, mayOffer } from './update-card.js'
+import { cardModel, dialogOpen, installError, mayOffer } from './update-card.js'
 import {
   answerUpdates,
   dismissOffer,
@@ -33,19 +33,22 @@ function UpdateCard({ dismiss }) {
     offer: state.offer,
     available: state.available,
     installing: state.installing,
-    error: state.error && state.available ? errorCopy(state.error) : null,
+    error: installError(state) && state.available ? errorCopy(state.error) : null,
     runningChats: stopTargets(sessions ?? [], { thisDevice }).runningHere.length,
   })
   // Only a card that was really on screen counts as asked or announced.
   const offer = state.offer
   useEffect(() => { if (offer) markOfferShown(offer) }, [offer])
-  if (!model) return null
 
   const close = () => {
     dismissOffer()
-    settle(KEY)
     dismiss?.()
   }
+  // The Settings switch can answer the question while the card is up, which
+  // would leave an empty card with no button to close it.
+  const empty = !model
+  useEffect(() => { if (!model) close() }, [empty])
+  if (!model) return null
   const run = (id) => {
     if (id === 'install') return installUpdate()
     if (id === 'page') return openExternal(state.available?.page ?? RELEASE_PAGE).catch(() => {})
@@ -81,8 +84,9 @@ export default function UpdateOffers({ busy = false }) {
     const raise = () => {
       const held = busy || dialogOpen()
       if (!mayOffer({ offer, pendingDecision, busy: held })) return
+      // One update card at a time: the newer offer replaces the older.
+      if (raised.current !== null) settle(`${KEY}:${raised.current}`)
       raised.current = offerId
-      settle(KEY)
       notify('update', {
         key: `${KEY}:${offerId}`,
         sticky: true,

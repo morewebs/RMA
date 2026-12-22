@@ -29,6 +29,11 @@ function Window() {
   useDialog(panelRef, sampleChats.stop)
   const [state, setState] = useState(null)
   const player = useRef(null)
+  // The story box has one height, so it follows its own newest line.
+  const story = useRef(null)
+  useEffect(() => {
+    if (story.current) story.current.scrollTop = story.current.scrollHeight
+  }, [state])
 
   useEffect(() => {
     player.current = playSample({ onState: setState, waiting: () => live.current })
@@ -47,8 +52,8 @@ function Window() {
         <p className="pn-detail dm-banner" role="status">
           {waiting ? t('A real chat needs you. Stop the sample chats to answer it.') : t('Made up data. Nothing is sent or saved, and your real chats are safe.')}
         </p>
-        <div className="dm-body">
-          <ul className="dm-list">
+        <div className="dm-body" ref={story}>
+          <ul className="dm-list dm-chats">
             {state?.sessions.map((chat) => (
               <li key={chat.id} className="dm-row"><span className="pn-name">{chat.title}</span><span className="pn-detail">{harnessName(chat.app)}</span></li>
             ))}
