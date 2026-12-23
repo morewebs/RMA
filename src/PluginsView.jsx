@@ -15,7 +15,7 @@ import InstallPluginModal from './InstallPluginModal.jsx'
 import PluginDiscover from './PluginDiscover.jsx'
 import PluginIcon from './PluginIcon.jsx'
 import { UpdateBadge } from './PluginUpdates.jsx'
-import { blockedUpdateNote, updateOffered } from './plugin-updates.js'
+import { blockedUpdateNote, needsNewerApp, updateOffered } from './plugin-updates.js'
 import PluginMarketplaces from './PluginMarketplaces.jsx'
 import Toggle from './Toggle.jsx'
 import {
@@ -483,7 +483,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                 </div>
               </div>
               {switchError(p.id)}
-              {blockedUpdateNote(entry) && <div className="pg-sub">{blockedUpdateNote(entry)}</div>}
+              {(open || !needsNewerApp(entry)) && blockedUpdateNote(entry) && <div className="pg-sub">{blockedUpdateNote(entry)}</div>}
               {orphaned && (
                 <div className="pg-sub">Its marketplace was removed: it keeps working, with no more updates.</div>
               )}

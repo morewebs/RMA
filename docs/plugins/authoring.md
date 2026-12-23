@@ -444,6 +444,40 @@ Mirror the plugin's `requires` as `metadata.openremote.requires`. A host that
 lacks one of the words lists the entry as not installable, with that reason,
 and does not offer an update to it: the installed copy keeps working.
 
+### Updates
+
+A plugin installed from OpenRemote's own marketplace, for one machine or for
+every device, updates itself. The daemon refreshes that catalog shortly after
+it starts and every few hours, with or without a console open. Plugins from
+other marketplaces, from a folder, a git repository or an archive, and a
+project's copies never update themselves: the user reviews each update.
+
+A new version goes in without a review only when it asks for nothing new over
+what the user approved. It waits for the review if any of these is true:
+
+- it names a power or a turn hook the installed copy lacks, or changes its
+  `runtime`;
+- it adds a Claude Code part, or adds or changes a hook, an MCP or language
+  server, a monitor, the plugin's `settings.json`, or an `allowed-tools`,
+  `tools`, `hooks`, `mcpServers` or `permissionMode` line in the front matter
+  of a Markdown file;
+- it adds, removes or renames an App, or lets its App do more (`mcp`, a new
+  permission word, another default permission);
+- it needs a setting the user has not filled in, or a saved value no longer
+  fits;
+- a secret would go elsewhere: its `sendTo` changes, it stops being a
+  secret, or, where the plugin has a secret, the value another setting has for
+  this user changes or a new setting brings an address;
+- it is made by a command, or this computer requires SHA-256 pins and the
+  entry names none.
+
+The daemon compares what a plugin declares, not what its code does. It waits
+while the plugin is in use (a chat on its App, a call into it, a program that
+has spoken in the last 15 minutes, or a Claude turn under way for a plugin
+with Claude Code parts) and tries again later. A failed update leaves the
+installed copy. The plugin stays on or off as it was, and keeps its settings,
+secrets and captured model catalog.
+
 ## Plugins written for a sibling layout
 
 Some apps use a plugin layout built from Claude Code's: the same skills,

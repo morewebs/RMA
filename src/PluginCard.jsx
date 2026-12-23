@@ -11,7 +11,8 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
   const id = useId()
   const { plugins } = useConsole()
   if (!entry) return null
-  const blocked = blockedUpdateNote(entry)
+  // Waiting for a newer RMA is said in the plugin's details only.
+  const blocked = needsNewerApp(entry) ? null : blockedUpdateNote(entry)
 
   const displayName = pluginTitle(entry.display_name ?? entry.name ?? '')
   const state = entryState(entry)
@@ -52,7 +53,7 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
               )}
               {blocked && (
                 <span className="pg-card-meta-text" id={`${id}-blocked`} title={blocked}>
-                  {needsNewerApp(entry) ? 'Update needs a newer RMA' : 'Update cannot be installed'}
+                  Update cannot be installed
                 </span>
               )}
             </span>

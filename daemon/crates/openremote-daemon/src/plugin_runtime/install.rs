@@ -96,6 +96,19 @@ pub async fn install(
     scope: PluginScope,
     project: Option<ProjectId>,
 ) -> Result<InstalledPlugin, Failure> {
+    let _placing = app.plugin_updates.placing.lock().await;
+    place(app, staged, scope, project, true).await
+}
+
+/// `install` with `placing` already held. `announce`: tell the account of a
+/// Global plugin's new copy.
+pub(super) async fn place(
+    app: &Arc<App>,
+    staged: Staged,
+    scope: PluginScope,
+    project: Option<ProjectId>,
+    announce: bool,
+) -> Result<InstalledPlugin, Failure> {
     let refuse = |staged: Staged, failure: Failure| {
         app.plugins.discard(staged);
         Err(failure)
@@ -248,7 +261,12 @@ pub async fn install(
             project,
             contributes: manifest.contributes.clone(),
             harness,
-            enabled: before.as_ref().is_none_or(|p| p.enabled),
+            // Read now: it may have been switched while the files moved.
+            enabled: store
+                .installed_plugin(&id)
+                .ok()
+                .or(before.as_ref())
+                .is_none_or(|p| p.enabled),
             installed_at: before.as_ref().map_or(now, |p| p.installed_at),
             updated_at: now,
         };
@@ -278,7 +296,7 @@ pub async fn install(
         }
     }
     match scope {
-        PluginScope::Global => super::global::publish(app, &plugin, hash, false).await,
+        PluginScope::Global if announce => super::global::publish(app, &plugin, hash, false).await,
         // Moved from every device to this machine alone: the other devices
         // let their copies go.
         _ if before
@@ -347,6 +365,7 @@ fn forget_in_repo(app: &App, plugin: &InstalledPlugin) {
 /// record and settings go, and with `tell_account` a Global plugin goes
 /// from every device.
 pub async fn remove(app: &Arc<App>, id: &str, tell_account: bool) -> Result<(), Failure> {
+    let _placing = app.plugin_updates.placing.lock().await;
     let plugin = lock_recovering(&app.store)
         .installed_plugin(id)
         .cloned()

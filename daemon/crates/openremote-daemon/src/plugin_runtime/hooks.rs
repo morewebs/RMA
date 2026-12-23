@@ -120,6 +120,7 @@ impl TurnHooks for DaemonTurnHooks {
                 // Its own task: a program still starting when the time is up
                 // carries on, and is ready for the next turn.
                 let task = tokio::spawn(async move {
+                    let _use = runtime.using(&a.plugin.id()).await;
                     let conn = runtime.process(&a.plugin.id()).await?;
                     conn.call("chat/turn_start", params, START_TIME)
                         .await
@@ -178,6 +179,7 @@ impl TurnHooks for DaemonTurnHooks {
             for a in active {
                 let (runtime, params) = (runtime.clone(), params.clone());
                 tokio::spawn(async move {
+                    let _use = runtime.using(&a.plugin.id()).await;
                     let told = match runtime.process(&a.plugin.id()).await {
                         Ok(conn) => conn
                             .call("chat/turn_end", params, END_TIME)

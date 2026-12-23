@@ -95,6 +95,10 @@ pub struct Conn {
     /// Stopped on purpose (turned off, updated, removed): not a crash.
     stopping: AtomicBool,
     started: Instant,
+    /// The last message either way, and how many of the plugin's own
+    /// requests are being answered.
+    spoke: StdMutex<Instant>,
+    asking: AtomicU64,
 }
 
 impl Conn {
@@ -102,7 +106,29 @@ impl Conn {
         self.alive.load(Ordering::SeqCst)
     }
 
+    fn heard(&self) {
+        *self.spoke.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+    }
+
+    /// How long since anything was said either way; zero while a call is
+    /// waiting for an answer.
+    fn idle(&self) -> Duration {
+        let waiting = !self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty();
+        if waiting || self.asking.load(Ordering::SeqCst) > 0 {
+            return Duration::ZERO;
+        }
+        self.spoke
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .elapsed()
+    }
+
     async fn write(&self, frame: &Value) -> Result<(), RpcError> {
+        self.heard();
         let mut line = serde_json::to_string(frame).expect("a frame serializes");
         line.push('\n');
         let mut stdin = self.stdin.lock().await;
@@ -273,6 +299,12 @@ impl ProcessHost {
         state.conn.as_ref().filter(|c| c.is_alive()).cloned()
     }
 
+    /// How long a running program has been at rest; none when it isn't
+    /// running.
+    pub async fn idle_for(&self, id: &str) -> Option<Duration> {
+        Some(self.running(id).await?.idle())
+    }
+
     /// Stop a plugin's program (turned off, updated, removed, or its
     /// settings need a fresh start). Its next need starts it again, with
     /// no pause: this was no crash.
@@ -399,6 +431,8 @@ async fn start(
         alive: AtomicBool::new(true),
         stopping: AtomicBool::new(false),
         started: Instant::now(),
+        spoke: StdMutex::new(Instant::now()),
+        asking: AtomicU64::new(0),
     });
     tokio::spawn(read_stdout(Arc::clone(&conn), stdout, requests, slot));
     tokio::spawn(read_stderr(spec.id.clone(), stderr));
@@ -508,12 +542,14 @@ async fn read_stdout(
         };
         let method = message.get("method").and_then(Value::as_str);
         let params = message.get("params").cloned().unwrap_or(Value::Null);
+        conn.heard();
         match (method, message.get("id").cloned()) {
             // The plugin asks OpenRemote something.
             (Some(method), Some(id)) => {
                 let conn = Arc::clone(&conn);
                 let method = method.to_string();
                 let requests = requests.clone();
+                conn.asking.fetch_add(1, Ordering::SeqCst);
                 tokio::spawn(async move {
                     let answer = match requests {
                         Some(answer) => answer(conn.id.clone(), method, params).await,
@@ -526,6 +562,7 @@ async fn read_stdout(
                         }
                     };
                     let _ = conn.write(&frame).await;
+                    conn.asking.fetch_sub(1, Ordering::SeqCst);
                 });
             }
             (Some(method), None) => notification(&conn, method, &params),

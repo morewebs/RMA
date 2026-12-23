@@ -25,8 +25,10 @@ export function updateOffered(entry) {
   return Boolean(entry?.installed && entry.update && entry.installable)
 }
 
+// Only the updates that need the user: the daemon marks the ones it takes by
+// itself `quiet`.
 export function availableUpdates(catalog) {
-  return (catalog?.entries ?? []).filter(updateOffered).length
+  return (catalog?.entries ?? []).filter((entry) => updateOffered(entry) && !entry.quiet).length
 }
 
 export function updateBadgeLabel(count) {

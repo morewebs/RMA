@@ -53,6 +53,22 @@ test('the count is of installed plugins with an update that can be installed', (
   assert.equal(updateBadgeLabel(3), '3 plugin updates available')
 })
 
+test('an update that goes in by itself is not counted', () => {
+  const quiet = { installed: { enabled: true }, update: true, installable: true, quiet: true }
+  assert.equal(availableUpdates({ entries: [quiet, { ...quiet, quiet: false }] }), 1)
+  // The entry can still be updated by hand from where it is listed.
+  assert.equal(updateOffered(quiet), true)
+})
+
+test('a card says nothing about an update that waits for a newer RMA', () => {
+  assert.match(source('PluginCard.jsx'), /needsNewerApp\(entry\) \? null : blockedUpdateNote\(entry\)/)
+  assert.match(source('PluginsView.jsx'), /\(open \|\| !needsNewerApp\(entry\)\) && blockedUpdateNote\(entry\)/)
+})
+
+test('plugin lists are read again when the daemon changes them by itself', () => {
+  assert.match(source('state/console.jsx'), /capabilities\?\.plugins_rev/)
+})
+
 test('an entry or update that needs a newer RMA says so', () => {
   const blocked = { installed: { enabled: true }, update: true, installable: false, why_not: newer }
   assert.equal(needsNewerApp(blocked), true)

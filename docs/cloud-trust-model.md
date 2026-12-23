@@ -33,6 +33,19 @@ from a peer's client. That is a property of the design, not an oversight to patc
 | Chat | this computer must be a machine, its `/cloud/trust` policy must consent to the calling peer, and the chat must be synced and executing here. A private chat answers 404, the same answer as a chat that does not exist. |
 | Read | the chat must be synced and executing here (`synced_here`, checked in `peer_gate` before the handler runs), the same 404 as the Chat tier otherwise. This computer need not be a machine: any device that shows a synced chat may read its pictures, as any device may copy its events. |
 
+## Plugin updates this computer takes by itself
+
+One thing on this computer installs a plugin with nobody pressing: the daemon's
+own update of a plugin from OpenRemote's marketplace, for this machine or for
+every device (`plugin_runtime/updates.rs`). It runs only the version that
+catalog offers, only when the fetched copy asks for nothing beyond the install
+record the user approved, and no peer route starts it or chooses what it
+fetches. A Global plugin updated this way is told to the account like any other
+install, unless the account already has that version. What a peer can reach is
+unchanged: a record is still only news, and a plugin another device removed is
+not updated here. The rules are under Updates in
+[plugins/authoring.md](plugins/authoring.md).
+
 ## The rows
 
 242 rows: 5 Sync, 202 Machine, 34 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
@@ -44,7 +57,7 @@ sessions.
 |---|---|---|---|
 | `GET /sync/summary` | Sync | list every synced chat on this computer: id, executor device, head, updated_at, plus deletion tombstones | see a private chat at all: the store filters to chats with an executor (`store.rs`, `summaries`) |
 | `GET /sync/sessions/{id}/events` | Sync | read a synced chat's event log verbatim, from an event number (`seq >= from`, `store.rs`): the whole transcript, tool inputs and outputs included | read a private chat (404, `sync.rs`, `range`), read a tombstoned chat (410), or write anything into the log through this route |
-| `GET /sync/plugins` | Sync | list the account's Global plugin records this computer holds: name, marketplace, version, runtime, the powers the installing device approved, the content hash, removed or not (`plugin_runtime/global.rs`) | install anything, here or on the caller: a record is shown to the user on the caller for review |
+| `GET /sync/plugins` | Sync | list the account's Global plugin records this computer holds: name, marketplace, version, runtime, the powers the installing device approved, the content hash, removed or not (`plugin_runtime/global.rs`) | install anything, here or on the caller: a record is shown to the user on the caller for review (a caller whose own copy updates itself from the official marketplace takes the version from there, not from this record) |
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 

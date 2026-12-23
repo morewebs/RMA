@@ -5,7 +5,7 @@
 //! (`wasm`), the user's settings (`settings`), who each plugin is for
 //! (`scope`), placing and removing an approved plugin (`install`), the
 //! account's Global plugins (`global`) and the routes that reach them
-//! (`routes`).
+//! (`routes`), and the official plugins that update themselves (`updates`).
 //!
 //! The trust boundary: nothing runs that the user didn't approve. What a
 //! plugin may do is read from its install record - the powers and
@@ -29,6 +29,7 @@ pub mod process;
 pub mod routes;
 pub mod scope;
 pub mod settings;
+pub mod updates;
 pub mod wasm;
 
 use std::path::{Path, PathBuf};
@@ -78,6 +79,9 @@ pub struct PluginRuntime {
     /// A Global plugin's folder packed for another device's copy, kept for
     /// the slices that follow the first.
     archive: tokio::sync::Mutex<Option<global::Packed>>,
+    /// Each plugin's gate: every call into it holds it shared, and an
+    /// update takes it whole, so neither starts under the other.
+    gates: StdMutex<std::collections::HashMap<String, Arc<tokio::sync::RwLock<()>>>>,
 }
 
 /// At review: a WASM plugin's module compiles, exports what OpenRemote
@@ -162,6 +166,7 @@ impl PluginRuntime {
             wasm,
             settings: settings::SettingsStore::new(data_dir),
             archive: tokio::sync::Mutex::new(None),
+            gates: Default::default(),
         });
         let weak = Arc::downgrade(&runtime);
         runtime
@@ -176,6 +181,26 @@ impl PluginRuntime {
                 })
             }));
         runtime
+    }
+
+    fn gate(&self, id: &str) -> Arc<tokio::sync::RwLock<()>> {
+        Arc::clone(
+            lock_recovering(&self.gates)
+                .entry(id.to_string())
+                .or_default(),
+        )
+    }
+
+    /// Held for the length of one call into a plugin; waits out an update
+    /// that is being put in place.
+    pub async fn using(&self, id: &str) -> tokio::sync::OwnedRwLockReadGuard<()> {
+        self.gate(id).read_owned().await
+    }
+
+    /// The plugin to oneself, for an update: none while a call is running.
+    /// It never queues, so a call that leads to another is not held up.
+    pub fn claim(&self, id: &str) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
+        self.gate(id).try_write_owned().ok()
     }
 
     /// One installed plugin by id.
@@ -416,6 +441,12 @@ impl PluginRuntime {
     /// Run one of a chat's plugin tools. Always answers an MCP tool
     /// result: a refusal is an error the agent reads.
     pub async fn call_tool(&self, chat: &ChatInfo, name: &str, arguments: Value) -> Value {
+        let active = match self.visible_tool(chat, name) {
+            Ok((active, _)) => active,
+            Err(error) => return error_result(&error),
+        };
+        let _use = self.using(&active.plugin.id()).await;
+        // Read again: an update may have gone in while this waited.
         let (active, tool) = match self.visible_tool(chat, name) {
             Ok(found) => found,
             Err(error) => return error_result(&error),
@@ -481,6 +512,7 @@ impl PluginRuntime {
     /// A call from one of a plugin's views (through the console) to its
     /// own program: the view's way to ask the plugin for its data.
     pub async fn request(&self, id: &str, name: &str, params: Value) -> Result<Value, String> {
+        let _use = self.using(id).await;
         let plugin = self
             .plugin(id)
             .ok_or_else(|| format!("{id} is not installed"))?;

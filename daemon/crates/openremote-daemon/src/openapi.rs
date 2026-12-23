@@ -112,6 +112,7 @@ fn core_schemas() -> Value {
                     "items": { "$ref": "#/components/schemas/Harness" }
                 },
                 "commands_rev": { "type": "integer", "minimum": 0 },
+                "plugins_rev": { "type": "integer", "minimum": 0 },
                 "chat_app_switch": { "type": "boolean" },
                 "integration_level": {
                     "type": "string",

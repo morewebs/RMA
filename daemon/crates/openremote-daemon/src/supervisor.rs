@@ -306,6 +306,9 @@ pub struct Supervisor {
     /// menu shows it (composer.rs).
     command_cache: Arc<StdMutex<HashMap<(String, std::path::PathBuf), composer::CachedCommands>>>,
     commands_rev: Arc<std::sync::atomic::AtomicU64>,
+    /// Moves when plugins or their catalogs change by themselves, so an open
+    /// console reads them again.
+    plugins_rev: std::sync::atomic::AtomicU64,
     command_watch: std::sync::OnceLock<Arc<crate::command_watch::CommandWatch>>,
     /// The command names a running chat last listed, per harness and
     /// workspace. They stand in when the harness has no way to list its
@@ -490,6 +493,7 @@ impl Supervisor {
             this_machine,
             command_cache: Arc::new(StdMutex::new(HashMap::new())),
             commands_rev: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            plugins_rev: std::sync::atomic::AtomicU64::new(1),
             command_watch: std::sync::OnceLock::new(),
             listed_commands: StdMutex::new(HashMap::new()),
             controls: std::sync::OnceLock::new(),
@@ -1521,6 +1525,17 @@ impl Supervisor {
             let data_dir = store.dir().to_path_buf();
             crate::plugins::installed_harnesses(&data_dir, &store.installed_plugins())
         })
+    }
+
+    pub fn plugins_rev(&self) -> u64 {
+        self.plugins_rev.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Plugins or catalogs changed with nobody asking.
+    pub fn plugins_changed(&self) {
+        self.plugins_rev
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.bump_workspace_rev();
     }
 
     /// Re-probe after a plugin changed what it provides. Called by the

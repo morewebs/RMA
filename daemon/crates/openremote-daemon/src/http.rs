@@ -826,6 +826,7 @@ async fn capabilities(
         "integration_level": integration_level,
         // The / menu's lists changed when this moves (composer.rs).
         "commands_rev": app.supervisor.commands_rev(),
+        "plugins_rev": app.supervisor.plugins_rev(),
     }))
     .into_response()
 }
@@ -1727,7 +1728,7 @@ where
 }
 
 /// A plugin action's failure: the status it answers with, and its words.
-type PluginFailure = (StatusCode, String);
+pub(crate) type PluginFailure = (StatusCode, String);
 
 fn plugin_failure(err: crate::plugins::PluginError) -> PluginFailure {
     use crate::plugins::PluginError;
@@ -1756,7 +1757,7 @@ fn store_failure(err: openremote_core::store::StoreError) -> PluginFailure {
 /// registry too, and reading it back as "taken by OpenRemote" refused the
 /// plugin its own name - so a harness plugin could be installed once and never
 /// staged again for an update, and Discover showed it as uninstallable.
-fn builtin_ids(app: &App) -> Vec<String> {
+pub(crate) fn builtin_ids(app: &App) -> Vec<String> {
     app.supervisor
         .harnesses()
         .into_iter()
@@ -1797,6 +1798,10 @@ async fn list_plugins(State(app): State<Arc<App>>) -> Response {
             crate::plugin_runtime::global::pending(&store, &app.data_dir),
         )
     };
+    let global_pending: Vec<_> = global_pending
+        .into_iter()
+        .filter(|p| !crate::plugin_runtime::updates::applies_itself(&app, p))
+        .collect();
     let installed: Vec<Value> = installed.iter().map(|p| installed_json(&app, p)).collect();
     Json(json!({
         "builtin": builtin,
@@ -1842,14 +1847,14 @@ struct StageBody {
 /// What a stage request names, resolved: a fetch to stage, or - for a
 /// `command` entry whose exact command the user has not approved yet - the
 /// command to show them first.
-enum Resolved {
+pub(crate) enum Resolved {
     Fetch(Box<crate::plugins::StageRequest>),
     NeedsCommand(Value),
 }
 
 /// A direct source stages as it is; a marketplace entry through its
 /// catalog, as the entry names it.
-fn resolve_stage(
+pub(crate) fn resolve_stage(
     app: &App,
     source: crate::plugins::SourceRequest,
 ) -> Result<Resolved, PluginFailure> {
@@ -1927,6 +1932,34 @@ fn resolve_stage(
     })))
 }
 
+/// A marketplace install this computer's policy refuses: it names no
+/// SHA-256 to check the plugin against.
+pub(crate) fn unpinned(app: &App, request: &crate::plugins::StageRequest) -> bool {
+    if !matches!(
+        request.recorded,
+        openremote_core::PluginSource::Marketplace { .. }
+    ) || !crate::supervisor::lock_recovering(&app.store)
+        .trust_policy()
+        .require_plugin_sha256
+    {
+        return false;
+    }
+    let has_archive_pin = matches!(
+        request.fetch,
+        crate::plugins::Fetch::Archive {
+            sha256: Some(_),
+            ..
+        }
+    );
+    let has_content_pin = request
+        .entry
+        .as_ref()
+        .and_then(|e| e.get("content_sha256"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    !has_archive_pin && !has_content_pin
+}
+
 /// Fetch a plugin and read what it is - nothing is installed until the
 /// user approves what the answer shows (name, runtime, powers).
 async fn stage_plugin(State(app): State<Arc<App>>, Json(body): Json<StageBody>) -> Response {
@@ -1963,35 +1996,11 @@ async fn stage_plugin(State(app): State<Arc<App>>, Json(body): Json<StageBody>) 
                 crate::plugins::Fetch::Command(approved) => Some(approved.clone()),
                 _ => None,
             };
-            if matches!(
-                request.recorded,
-                openremote_core::PluginSource::Marketplace { .. }
-            ) {
-                let require_pin = crate::supervisor::lock_recovering(&app.store)
-                    .trust_policy()
-                    .require_plugin_sha256;
-                if require_pin {
-                    let has_archive_pin = matches!(
-                        request.fetch,
-                        crate::plugins::Fetch::Archive {
-                            sha256: Some(_),
-                            ..
-                        }
-                    );
-                    let has_content_pin = request
-                        .entry
-                        .as_ref()
-                        .and_then(|e| e.get("content_sha256"))
-                        .and_then(Value::as_str)
-                        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
-                    if !has_archive_pin && !has_content_pin {
-                        return Err((
-                            StatusCode::FORBIDDEN,
-                            "this computer requires SHA-256 pinning for marketplace plugins"
-                                .to_string(),
-                        ));
-                    }
-                }
+            if unpinned(&app, &request) {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "this computer requires SHA-256 pinning for marketplace plugins".to_string(),
+                ));
             }
             let marketplace = request.marketplace.clone();
             let staged = app.plugins.stage(request, ids).await;
@@ -2261,6 +2270,52 @@ async fn add_marketplace(
 
 /// Fetch a marketplace's catalog again. A failed fetch keeps the cached
 /// copy serving Discover and says why on the record.
+pub(crate) async fn refresh_record(
+    app: &App,
+    name: &str,
+) -> Result<openremote_core::MarketplaceRecord, PluginFailure> {
+    let (mut record, installed) = {
+        let store = crate::supervisor::lock_recovering(&app.store);
+        let record = store.marketplace(name).cloned().map_err(store_failure)?;
+        let installed: Vec<openremote_core::InstalledPlugin> = store
+            .installed_plugins()
+            .into_iter()
+            .filter(|p| p.marketplace == name)
+            .cloned()
+            .collect();
+        (record, installed)
+    };
+    record.refreshed_at = Some(openremote_core::now_ms());
+    match app.marketplaces.fetch(&record.source).await {
+        Ok(fetched) if fetched.catalog.name != record.name => {
+            record.error = Some(format!(
+                "its catalog now calls itself {}",
+                fetched.catalog.name
+            ));
+        }
+        Ok(fetched) => {
+            let catalog = app
+                .marketplaces
+                .settle(name, fetched)
+                .map_err(plugin_failure)?;
+            record.heads = crate::marketplace::followed_heads(&catalog, &installed).await;
+            record.owner = catalog.owner;
+            record.description = catalog.description;
+            record.plugin_count = catalog.entries.len();
+            record.error = None;
+        }
+        Err(e) => record.error = Some(e.to_string()),
+    }
+    let mut store = crate::supervisor::lock_recovering(&app.store);
+    // Removed while it fetched: stays removed.
+    if store.marketplace(name).is_ok() {
+        store
+            .put_marketplace(record.clone())
+            .map_err(store_failure)?;
+    }
+    Ok(record)
+}
+
 async fn refresh_marketplace(
     State(app): State<Arc<App>>,
     AxumPath(name): AxumPath<String>,
@@ -2269,45 +2324,7 @@ async fn refresh_marketplace(
     let task = {
         let app = Arc::clone(&app);
         async move {
-            let (mut record, installed) = {
-                let store = crate::supervisor::lock_recovering(&app.store);
-                let record = store.marketplace(&name).cloned().map_err(store_failure)?;
-                let installed: Vec<openremote_core::InstalledPlugin> = store
-                    .installed_plugins()
-                    .into_iter()
-                    .filter(|p| p.marketplace == name)
-                    .cloned()
-                    .collect();
-                (record, installed)
-            };
-            record.refreshed_at = Some(openremote_core::now_ms());
-            match app.marketplaces.fetch(&record.source).await {
-                Ok(fetched) if fetched.catalog.name != record.name => {
-                    record.error = Some(format!(
-                        "its catalog now calls itself {}",
-                        fetched.catalog.name
-                    ));
-                }
-                Ok(fetched) => {
-                    let catalog = app
-                        .marketplaces
-                        .settle(&name, fetched)
-                        .map_err(plugin_failure)?;
-                    record.heads = crate::marketplace::followed_heads(&catalog, &installed).await;
-                    record.owner = catalog.owner;
-                    record.description = catalog.description;
-                    record.plugin_count = catalog.entries.len();
-                    record.error = None;
-                }
-                Err(e) => record.error = Some(e.to_string()),
-            }
-            let mut store = crate::supervisor::lock_recovering(&app.store);
-            // Removed while it fetched: stays removed.
-            if store.marketplace(&name).is_ok() {
-                store
-                    .put_marketplace(record.clone())
-                    .map_err(store_failure)?;
-            }
+            let record = refresh_record(&app, &name).await?;
             Ok(serde_json::to_value(&record).unwrap_or(Value::Null))
         }
     };
@@ -2398,6 +2415,7 @@ async fn marketplace_catalog(State(app): State<Arc<App>>) -> Response {
                 &ids,
             ));
         }
+        crate::plugin_runtime::updates::annotate(&reader, &mut entries);
         entries
     })
     .await

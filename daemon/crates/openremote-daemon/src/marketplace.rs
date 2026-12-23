@@ -901,6 +901,9 @@ pub struct EntryView {
     pub claude_parts: Vec<String>,
     pub installed: Option<InstalledView>,
     pub update: bool,
+    /// The update goes in by itself: nothing for the user to do.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 /// What the entry itself says it carries, for an entry whose folder can't
@@ -1100,6 +1103,7 @@ pub fn entry_views(
                 enabled: p.enabled,
             }),
             update,
+            quiet: false,
         });
     }
     views
