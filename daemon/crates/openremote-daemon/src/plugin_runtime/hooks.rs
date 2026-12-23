@@ -313,6 +313,20 @@ impl TurnHooks for DaemonTurnHooks {
             || self.listening(id, manifest::TOOL_END).is_some()
     }
 
+    fn reading_tools(&self, id: &SessionId) -> Vec<String> {
+        let session = self.supervisor.upgrade().and_then(|s| s.session(id).ok());
+        let (Some(runtime), Some(session)) = (self.runtime.upgrade(), session) else {
+            return Vec::new();
+        };
+        let workspace = session.workspace.as_deref().map(std::path::Path::new);
+        runtime
+            .tool_listing(workspace, &session.harness)
+            .iter()
+            .filter(|tool| tool["annotations"]["readOnlyHint"] == true)
+            .filter_map(|tool| words(tool, "name"))
+            .collect()
+    }
+
     fn compacted(&self, id: &SessionId) {
         lock_recovering(&self.told)
             .entry(*id)

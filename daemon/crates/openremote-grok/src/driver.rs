@@ -68,6 +68,11 @@ impl Driver {
         self.opts.tool_hook = hook;
     }
 
+    /// The next print process runs these tools without a question.
+    pub fn set_allowed_tools(&mut self, tools: Vec<String>) {
+        self.opts.allowed_tools = tools;
+    }
+
     /// Whether the chat's MCP servers reach the agent: Grok takes them only
     /// from the agent file RMA writes.
     pub fn rides_mcp(&self) -> bool {

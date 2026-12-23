@@ -21,10 +21,11 @@ export default function (pi) {
   // Pi before 0.99.0 has no MCP: start as usual. Plugins hear of no tool calls
   // either, since one could send the agent to a plugin tool it does not have.
   if (typeof pi.registerMcpServer !== "function") return;
-  if (setup.hook) tellOfToolCalls(pi, setup.hook);
   const allowed = new Set(setup.allowed);
-  // The namespace Pi files a server's tools under.
-  const namespaces = new Set();
+  // The namespace Pi files a server's tools under, and the one it would have
+  // without the prefix below.
+  const namespaces = new Map();
+  if (setup.hook) tellOfToolCalls(pi, setup.hook, namespaces);
   const registered = [];
   for (const server of setup.servers) {
     const id = server.id.replace(/[^A-Za-z0-9_-]/g, "-");
@@ -43,7 +44,8 @@ export default function (pi) {
         ...(own ? { timeout: 670 } : {}),
       });
       registered.push(name);
-      namespaces.add(`mcp__${name.replace(/-/g, "_")}`);
+      const plain = (word) => `mcp__${word.replace(/-/g, "_")}`;
+      namespaces.set(plain(name), plain(id));
     } catch (error) {
       console.error(`RMA could not add the MCP server ${name}: ${error.message}`);
     }
@@ -74,7 +76,7 @@ export default function (pi) {
 }
 
 // Any failure lets the call go on as it was.
-function tellOfToolCalls(pi, hook) {
+function tellOfToolCalls(pi, hook, namespaces) {
   const ask = (input) =>
     new Promise((resolve) => {
       let said = "";
@@ -110,8 +112,15 @@ function tellOfToolCalls(pi, hook) {
       child.stdin.on("error", () => {});
       child.stdin.end(JSON.stringify(input));
     });
+  // Plugins know a server by the name the user gave it, as in every App.
+  const nameOf = (tool) => {
+    for (const [filed, plain] of namespaces) {
+      if (tool.startsWith(`${filed}__`)) return plain + tool.slice(filed.length);
+    }
+    return tool;
+  };
   const call = (event) => ({
-    tool_name: event.toolName,
+    tool_name: nameOf(event.toolName),
     tool_use_id: event.toolCallId,
     tool_input: event.input,
   });

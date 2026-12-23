@@ -37,6 +37,8 @@ pub struct Call {
     pub can_replace: bool,
     /// The subagent that made the call, by the App's own id and its type.
     pub agent: Option<Value>,
+    /// The App's own word for how it asks before a call.
+    pub mode: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -353,6 +355,7 @@ pub fn read(app: &str, raw: &Value) -> Option<Call> {
         is_error: failed || raw.get("is_error") == Some(&json!(true)),
         can_replace,
         agent: agent.map(|(id, kind)| json!({"id": id, "type": kind})),
+        mode: text(raw, &["permission_mode"]).map(String::from),
     })
 }
 
@@ -459,6 +462,7 @@ async fn ask(config: &Config, call: &Call) -> Option<Value> {
         "output": call.output,
         "is_error": call.is_error,
         "can_replace": call.can_replace,
+        "mode": call.mode,
     });
     let url = format!(
         "http://127.0.0.1:{port}/sessions/{}/plugins/tool-hook",

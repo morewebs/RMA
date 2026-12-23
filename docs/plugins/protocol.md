@@ -200,8 +200,11 @@ result:
   project.
 - Every call is approved like any other MCP tool call: the chat's
   permission mode decides whether the user is asked. A tool's
-  `read_only` flag reaches the agent as MCP's `readOnlyHint` and never
-  skips that approval.
+  `read_only` flag reaches the agent as MCP's `readOnlyHint`. It skips that
+  approval only in Pi and Grok. In Grok, which cannot ask, a tool without it
+  runs only in the auto and bypass permission modes: in the others RMA denies
+  the call itself, with a reason the agent reads, and sends no
+  `chat/tool_start`.
 
 ### Turn hooks
 
@@ -307,8 +310,9 @@ chats in an App's own terminal.
   chat runs from [RMA's agent file](authoring.md#hooks).
 - Sent once per conversation, before the message that is the first to go to
   it. A message the user stopped does not count: the next one asks again. Nor
-  is a plugin asked about a message it sends itself. `source` is `startup`, `resume` (the chat had begun before the plugin or
-  this daemon), `clear` or `compact`.
+  is a plugin asked about a message it sends itself. `source` is `startup`,
+  `resume` (the chat had begun before the plugin or this daemon), `clear` or
+  `compact`.
 - Answer `{"context": "..."}` or `{}`. The context goes with that message under
   the limits of `chat/turn_start`. It is asked for again after a compaction, in
   all five Apps. A conversation compacted in the middle of a turn gets it with
@@ -328,10 +332,11 @@ chats in an App's own terminal.
 ```
 
 - `tool.name` is the App's own. `tool.kind` is `shell`, `read`, `search`,
-  `fetch`, `edit`, `mcp` or `other` in every App. In Grok an MCP call is named
-  `mcp__<server>__<tool>`, and `tool.input` is that tool's own input. In
-  OpenCode it is `<server>_<tool>`, called from the agent's `execute` script,
-  which is itself a call of kind `other`.
+  `fetch`, `edit`, `mcp` or `other` in every App. An MCP call is named
+  `mcp__<server>__<tool>`, with every `-` as `_` in Codex and Pi, so compare
+  names with `-` and `_` taken as the same. In Grok `tool.input` is that tool's
+  own input. In OpenCode the name is `<server>_<tool>`, called from the agent's
+  `execute` script, which is itself a call of kind `other`.
 - `tool.input` is what the App sent, with `command`, `path`, `url` and
   `pattern` under those names whatever the App calls them. Each is there only
   when the App's call has one: `apply_patch` names its files inside its text.

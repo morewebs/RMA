@@ -31,7 +31,7 @@ plugin with tool hooks is on: its chats then start from an agent file that names
 RMA's MCP server, unless the user's own default agent
 [cannot be added to](plugins/authoring.md#hooks). A Pi with MCP turned off
 or taken over by another extension gets neither too. Bot briefs and hook
-context do not depend on either. A Pi team worker is briefed with
+context do not depend on either. A Pi or Grok team worker is briefed with
 `rma-cli team` rather than the team tools.
 
 When a chat switches Apps, it keeps its RMA history but starts a fresh native
@@ -199,7 +199,8 @@ team reads, `read_chat`, and `plugin_tool_info`) reach Claude Code through
 `mcp_servers.<server>.tools.<tool>.approval_mode = "approve"`, except
 `agents_report`, which sends a note to the lead and so still asks on Codex.
 On Pi, RMA's extension does the asking: the same list, and any tool its server
-marks read only, runs without a question.
+marks read only, runs without a question. Grok cannot ask, so plugins' tools
+marked read only are in its `--allow` list too.
 
 ## Measured cost per model request
 

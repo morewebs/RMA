@@ -394,6 +394,8 @@ pub trait TurnHooks: Send + Sync {
     fn ended(&self, id: SessionId, turn: u64, outcome: TurnOutcome, continued: Option<String>);
     /// Whether any plugin wants to know of this chat's tool calls.
     fn wants_tools(&self, id: &SessionId) -> bool;
+    /// The tools plugins give this chat's agent and mark read-only.
+    fn reading_tools(&self, id: &SessionId) -> Vec<String>;
     /// What those plugins say of one: `deny`, `output`, `context` or nothing.
     fn tool(
         &self,
@@ -430,7 +432,13 @@ pub struct ToolMoment {
     /// Whether the App takes other words in the output's place.
     #[serde(default)]
     pub can_replace: bool,
+    /// The App's own word for how it asks before a call.
+    #[serde(default)]
+    pub mode: Option<String>,
 }
+
+/// What a Grok agent reads in place of a question nobody can answer there.
+const NOBODY_TO_ASK: &str = "This tool did not run. It needs the user's approval, and this chat's permission mode cannot ask for it. Go on with your other tools.";
 
 /// What tools said before plugins put other words there for the agent, or a
 /// note beside them.
@@ -2891,7 +2899,7 @@ impl Supervisor {
             fast: current.fast,
             mcp_servers: self.mcp_servers_for(&id, &current.harness, current.workspace.as_deref()),
             plugin_dirs: self.plugin_dirs(current.workspace.as_deref()),
-            allowed_tools: self.allowed_tools(&current.harness),
+            allowed_tools: self.allowed_tools(&id, &current.harness),
             state_dir: Some(self.harness_state_dir(&current.harness)),
             codex_home,
             codex_plan_token: plan.as_ref().map(|lease| lease.token.clone()),
@@ -3484,6 +3492,9 @@ impl Supervisor {
         let Some(hooks) = self.turn_hooks.get() else {
             return serde_json::json!({});
         };
+        if self.grok_would_stop(id, &call) {
+            return serde_json::json!({"deny": NOBODY_TO_ASK});
+        }
         let (key, output) = ((*id, call.call.clone()), call.output.clone());
         let reply = hooks.tool(*id, self.current_turn(id), call).await;
         // Codex and Grok report the tool's own words by themselves. Pi and
@@ -4459,7 +4470,7 @@ impl Supervisor {
                     session.workspace.as_deref(),
                 ),
                 plugin_dirs: self.plugin_dirs(session.workspace.as_deref()),
-                allowed_tools: self.allowed_tools(&session.harness),
+                allowed_tools: self.allowed_tools(&session.id, &session.harness),
                 state_dir: Some(self.harness_state_dir(&session.harness)),
                 codex_home,
                 codex_plan_token: plan.map(|lease| lease.token.clone()),
@@ -4515,6 +4526,13 @@ impl Supervisor {
             })
             .flatten()
             .filter(|_| session.next_turn == 0 || session.harness == "grok" || self.has_reply(id));
+        // Each message starts its own Grok, and plugins may have changed.
+        if !busy && session.harness == "grok" {
+            let allowed = self.allowed_tools(id, &session.harness);
+            if let SessionDriver::Grok(grok) = &mut *entry.driver.lock().await {
+                grok.set_allowed_tools(allowed);
+            }
+        }
         if lock_recovering(&entry.process).permission == session.permission_mode
             && !needs_rotation
             && tool_hook.is_none()

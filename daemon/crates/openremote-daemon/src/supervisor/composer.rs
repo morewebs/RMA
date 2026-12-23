@@ -14,7 +14,10 @@ use openremote_core::{Event, EventPayload, MessageRole, Session, SessionId};
 use openremote_harness::CommandCatalog;
 use serde::Serialize;
 
-use super::{Supervisor, SupervisorError, lock_recovering, now_ms, store_error, tells_of_tools};
+use super::{
+    Supervisor, SupervisorError, ToolMoment, ToolPhase, lock_recovering, now_ms, store_error,
+    tells_of_tools,
+};
 
 /// Why a plugin's command or agent is shown but can't be picked.
 const NOT_HERE: &str = "needs a harness that runs plugins";
@@ -229,8 +232,9 @@ impl Supervisor {
 
     /// The tools a chat runs without asking: OpenRemote's read-only browser,
     /// team, mention, and plugin-schema inspection tools, named as its MCP
-    /// server's tools.
-    pub(super) fn allowed_tools(&self, harness: &str) -> Vec<String> {
+    /// server's tools. In Grok, which cannot ask, also the ones plugins mark
+    /// read-only.
+    pub(super) fn allowed_tools(&self, id: &SessionId, harness: &str) -> Vec<String> {
         if self.integration_level().is_direct() {
             return Vec::new();
         }
@@ -243,10 +247,25 @@ impl Supervisor {
                 "mcp__openremote__{}",
                 crate::plugin_runtime::catalog::INFO_TOOL
             ));
+            if let Some(hooks) = self.turn_hooks.get().filter(|_| harness == "grok") {
+                let reading = hooks.reading_tools(id);
+                names.extend(reading.iter().map(|n| format!("mcp__openremote__{n}")));
+            }
             allowed_for(harness, names)
         } else {
             Vec::new()
         }
+    }
+
+    /// Whether Grok would end the turn at this call. In these modes it asks
+    /// before every MCP tool it is not told to allow, and nobody can answer.
+    pub(super) fn grok_would_stop(&self, id: &SessionId, call: &ToolMoment) -> bool {
+        let name = call.tool["name"].as_str().unwrap_or_default();
+        call.phase == ToolPhase::Start
+            && name.starts_with("mcp__openremote__")
+            && matches!(call.mode.as_deref(), Some("default" | "plan"))
+            && self.session(id).is_ok_and(|s| s.harness == "grok")
+            && !self.allowed_tools(id, "grok").iter().any(|n| n == name)
     }
 
     /// What `/` and `@` offer for a chat on `harness` in `workspace`.

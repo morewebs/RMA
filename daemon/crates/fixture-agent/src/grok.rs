@@ -46,6 +46,7 @@ pub fn main_grok(argv: &[String]) {
     let mut resume: Option<String> = None;
     let mut model = String::from("grok-4.7-fixture");
     let mut permission_mode = String::from("default");
+    let mut allowed: Vec<&str> = Vec::new();
     let mut i = 0;
     while i < argv.len() {
         match argv[i].as_str() {
@@ -73,6 +74,12 @@ pub fn main_grok(argv: &[String]) {
             "--model" => {
                 if let Some(m) = argv.get(i + 1) {
                     model = m.clone();
+                    i += 1;
+                }
+            }
+            "--allow" => {
+                if let Some(rule) = argv.get(i + 1) {
+                    allowed.push(rule);
                     i += 1;
                 }
             }
@@ -125,6 +132,8 @@ pub fn main_grok(argv: &[String]) {
     {
         let _ = writeln!(runs, "{permission_mode}");
     }
+    // The latest process's rules, one a line.
+    let _ = std::fs::write("fixture-grok-allowed", allowed.join("\n"));
     if scenario == "hold" {
         // Hold before init to test an old permission echo arriving late.
         crate::wait_for_release();

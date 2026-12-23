@@ -60,10 +60,19 @@ pub(crate) enum DefaultAgent {
 }
 
 /// Grok's order: `[agent]` in its config, `definition` before `name`, then
-/// `GROK_AGENT`, handed in as `env`.
+/// `GROK_AGENT`, handed in as `env`. An organization's files go under or over
+/// the user's: one that names an agent is left to Grok.
 pub(crate) fn default_agent(home: &Path, cwd: &Path, env: Option<&str>) -> DefaultAgent {
-    let config = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
-    let Some((definition, name)) = agent_table(&config) else {
+    let system = Path::new("/etc/grok");
+    let managed = [home, system].into_iter().any(|dir| {
+        ["managed_config.toml", "requirements.toml"]
+            .iter()
+            .any(|file| agent_in(&dir.join(file)) != Some((None, None)))
+    });
+    if managed || on_managed_mac() {
+        return DefaultAgent::Unclear;
+    }
+    let Some((definition, name)) = agent_in(&home.join("config.toml")) else {
         return DefaultAgent::Unclear;
     };
     if let Some(path) = definition {
@@ -107,43 +116,94 @@ fn agent_named(home: &Path, cwd: &Path, name: &str) -> DefaultAgent {
     }
 }
 
-/// `definition` and `name` of the `[agent]` table. None when they are written
-/// in a way this does not read.
+/// Whether device management on a Mac sets anything for Grok.
+fn on_managed_mac() -> bool {
+    let user = std::env::var("USER").unwrap_or_default();
+    let folder = Path::new("/Library/Managed Preferences");
+    [folder.to_path_buf(), folder.join(user)]
+        .iter()
+        .any(|dir| dir.join("ai.x.grok.plist").exists())
+}
+
+/// `agent_table` of a file, which may be missing. None when it cannot be read.
+fn agent_in(file: &Path) -> Option<(Option<String>, Option<String>)> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => agent_table(text.trim_start_matches('\u{feff}')),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some((None, None)),
+        Err(_) => None,
+    }
+}
+
+/// `definition` and `name` of the `[agent]` table. Only the plain form is
+/// read: None for every other way to write one, and for what may be one.
 fn agent_table(config: &str) -> Option<(Option<String>, Option<String>)> {
     let (mut definition, mut name) = (None, None);
-    let mut table = String::new();
+    let mut in_agent = false;
     for line in config.lines().map(str::trim) {
-        if line.starts_with('[') {
-            let head = line.split('#').next().unwrap_or_default();
-            table = head.split_whitespace().collect();
+        if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else {
+        let head: String = line.split('#').next()?.split_whitespace().collect();
+        if head == "[agent]" {
+            // Such a line may also be part of a text of many lines.
+            if config.contains("\"\"\"") || config.contains("'''") {
+                return None;
+            }
+            in_agent = true;
             continue;
-        };
-        let key = key.trim();
-        if table.is_empty() && key.split('.').next().map(str::trim) == Some("agent") {
+        }
+        // The last two can set any key, for some machines.
+        if matches!(
+            first_key(line)?.as_str(),
+            "agent" | "experiments" | "campaigns"
+        ) {
             return None;
         }
-        match key {
-            "definition" if table == "[agent]" => definition = Some(toml_string(value)?),
-            "name" if table == "[agent]" => name = Some(toml_string(value)?),
-            _ => {}
+        if line.starts_with('[') {
+            in_agent = false;
+        } else if in_agent {
+            let (key, value) = line.split_once('=')?;
+            let value = toml_string(value)?;
+            match key.trim() {
+                "definition" => definition = Some(value),
+                "name" => name = Some(value),
+                "system_prompt_label" => {}
+                _ => return None,
+            }
         }
     }
     Some((definition, name))
 }
 
-/// A one-line TOML string. One in double quotes is written as in JSON.
-fn toml_string(value: &str) -> Option<String> {
-    let value = value.trim();
-    match value.strip_prefix('\'') {
-        Some(rest) => rest.split_once('\'').map(|(word, _)| word.to_string()),
-        None => serde_json::Deserializer::from_str(value)
-            .into_iter::<String>()
-            .next()?
-            .ok(),
+/// The first word of a line that sets a key or opens a table, out of its
+/// quotes. None for a quoted one this cannot read.
+fn first_key(line: &str) -> Option<String> {
+    let line = line.trim_start_matches(|c: char| c == '[' || c.is_whitespace());
+    if line.starts_with(['"', '\'']) {
+        return quoted(line).map(|(word, _)| word);
     }
+    let end = line.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-')));
+    Some(line[..end.unwrap_or(line.len())].to_string())
+}
+
+/// A TOML string on one line, with nothing but a comment after it.
+fn toml_string(value: &str) -> Option<String> {
+    let (word, rest) = quoted(value.trim())?;
+    let rest = rest.trim_start();
+    (rest.is_empty() || rest.starts_with('#')).then_some(word)
+}
+
+/// The quoted text that opens `line`, and what follows it. One in double
+/// quotes is written as in JSON.
+fn quoted(line: &str) -> Option<(String, &str)> {
+    if let Some(rest) = line.strip_prefix('\'') {
+        return rest
+            .split_once('\'')
+            .map(|(word, rest)| (word.to_string(), rest));
+    }
+    let mut words = serde_json::Deserializer::from_str(line).into_iter::<String>();
+    let word = words.next()?.ok()?;
+    Some((word, &line[words.byte_offset()..]))
 }
 
 fn grok_home() -> Option<PathBuf> {
@@ -361,6 +421,44 @@ mod tests {
                 DefaultAgent::Unclear,
             ),
             ("agent.name = \"mine\"".into(), None, DefaultAgent::Unclear),
+            // Windows editors put a mark before the first line.
+            ("\u{feff}[agent]\nname = \"mine\"".into(), None, file()),
+            (
+                "[agent]\n\"name\" = \"mine\"".into(),
+                None,
+                DefaultAgent::Unclear,
+            ),
+            (
+                "[\"agent\"]\nname = \"mine\"".into(),
+                None,
+                DefaultAgent::Unclear,
+            ),
+            (
+                "[\"\\u0061gent\"]\nname = \"mine\"".into(),
+                None,
+                DefaultAgent::Unclear,
+            ),
+            (
+                "[agent]\nother = [\n[\"x\"],\n]\nname = \"mine\"".into(),
+                None,
+                DefaultAgent::Unclear,
+            ),
+            (
+                "[x]\ntext = \"\"\"\n[agent]\nname = \"mine\"\n\"\"\"".into(),
+                None,
+                DefaultAgent::Unclear,
+            ),
+            (
+                "[experiments.arms.a.agent]\nname = \"mine\"".into(),
+                None,
+                DefaultAgent::Unclear,
+            ),
+            // Paths of a list are no keys.
+            (
+                "[x]\nargs = [\n\"C:\\\\Users\\\\me\",\n]".into(),
+                None,
+                DefaultAgent::Grok,
+            ),
             (
                 "agent = { name = \"mine\" }".into(),
                 None,
@@ -369,6 +467,26 @@ mod tests {
         ] {
             std::fs::write(home.join("config.toml"), &config).unwrap();
             assert_eq!(default_agent(&home, &cwd, env), want, "{config} {env:?}");
+        }
+    }
+
+    #[test]
+    fn an_agent_in_an_organizations_file_is_left_to_grok() {
+        let dir = tempfile::tempdir().expect("temp folder");
+        let home = dir.path();
+        std::fs::create_dir(home.join("agents")).unwrap();
+        std::fs::write(home.join("agents/mine.md"), "").unwrap();
+        let agent = || default_agent(home, home, None);
+        for file in ["managed_config.toml", "requirements.toml"] {
+            let path = home.join(file);
+            std::fs::write(&path, "[models]\ndefault = \"x\"").unwrap();
+            assert_eq!(agent(), DefaultAgent::Grok, "{file}");
+            std::fs::write(&path, "[agent]\nname = \"mine\"").unwrap();
+            assert_eq!(agent(), DefaultAgent::Unclear, "{file}");
+            // Not text this can read.
+            std::fs::write(&path, b"\xff\xfe[\0").unwrap();
+            assert_eq!(agent(), DefaultAgent::Unclear, "{file}");
+            std::fs::remove_file(&path).unwrap();
         }
     }
 

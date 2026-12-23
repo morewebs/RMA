@@ -52,9 +52,9 @@ async function opencode(hook) {
   };
 }
 
-async function pi(hook) {
+async function pi(hook, servers = []) {
   delete globalThis[Symbol.for('rma.mcp.setup')];
-  process.env.OPENREMOTE_PI_MCP = JSON.stringify({ servers: [], allowed: [], hook });
+  process.env.OPENREMOTE_PI_MCP = JSON.stringify({ servers, allowed: [], hook });
   const on = {};
   const extension = await load('openremote-pi/src/mcp-extension.js');
   extension({
@@ -121,6 +121,15 @@ test('OpenCode says which calls are MCP and which a subagent made', async () => 
   assert.deepEqual([main.mcp, main.agent_id], [false, undefined]);
   const child = await told({ sessionID: 'child', agent: 'general' });
   assert.deepEqual([child.agent_id, child.agent_type], ['child', 'general']);
+});
+
+test('plugins hear of a server in Pi by the name the user gave it', async () => {
+  const app = await pi(echo, [{ id: 'my-server' }, { id: 'openremote' }]);
+  const heard = async (toolName) => JSON.parse((await app.after([], { toolName })).content[0].text).tool_name;
+  assert.equal(await heard('mcp__rma_my_server__rows'), 'mcp__my_server__rows');
+  assert.equal(await heard('mcp__openremote__rma_tool_schema'), 'mcp__openremote__rma_tool_schema');
+  // One the user added in Pi itself.
+  assert.equal(await heard('mcp__rma_other__rows'), 'mcp__rma_other__rows');
 });
 
 test('a call goes on when the program cannot be run', async () => {

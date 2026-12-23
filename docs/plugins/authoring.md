@@ -257,7 +257,8 @@ Tools a chat's agent can call. Process and wasm plugins.
 - `input_schema`: a JSON Schema object (MCP's `inputSchema` spelling
   reads too).
 - `read_only`: the tool only reads. The agent sees it as MCP's
-  read-only hint; it never skips the chat's own approval.
+  read-only hint. In Grok and Pi such a tool runs without a question, so mark
+  only a tool that changes nothing. Elsewhere the chat asks as it always does.
 - `timeout_secs`: 1 to 600; 120 when left out.
 
 At install review, a plugin may declare at most **16 agent tools**, each
@@ -307,9 +308,15 @@ calls there. Grok runs the hooks from an agent file RMA writes for the chat.
 When the user has a default agent of their own in Grok (`[agent]` in its config
 or `GROK_AGENT`), RMA adds the hooks to a copy of it. It leaves the agent alone
 when it cannot tell which file Grok would use (a project has an agent of that
-name too, for one) or when the agent's settings hold more than a name, a
-description, a prompt mode and a model. Tool hooks and plugins' tools are then
-off in that user's Grok chats.
+name too, an organization's `managed_config.toml` or `requirements.toml` names
+one, or the `[agent]` table is not plain `name = "..."` lines) or when the
+agent's settings hold more than a name, a description, a prompt mode and a
+model. Tool hooks and plugins' tools are then off in that user's Grok chats.
+
+A Grok chat cannot ask the user: a call that needs a question ends the turn. So
+a plugin's tool that is not `read_only` runs there only in the auto and bypass
+permission modes. In the others RMA stops the call, even when a rule of the
+user's own in Grok allows it, and tells the agent to go on with its other tools.
 
 No hook can approve a call: one a plugin says nothing about asks the user
 whatever it would have asked. A chat that is already open gets the hooks with

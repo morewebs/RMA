@@ -29,6 +29,10 @@ fn fixture_driver() -> PathBuf {
 }
 
 fn hook_plugin(hooks: Value) -> tempfile::TempDir {
+    plugin(json!({"hooks": hooks}))
+}
+
+fn plugin(contributes: Value) -> tempfile::TempDir {
     let folder = tempfile::tempdir().expect("plugin folder");
     let program = if cfg!(windows) {
         "bin/plugin.exe"
@@ -45,7 +49,7 @@ fn hook_plugin(hooks: Value) -> tempfile::TempDir {
             "version": "0.1.0",
             "runtime": "process",
             "entry": {"command": format!("${{OPENREMOTE_PLUGIN_ROOT}}/{program}"), "args": ["--plugin-rpc"]},
-            "contributes": {"hooks": hooks}
+            "contributes": contributes
         })
         .to_string(),
     )
@@ -83,11 +87,15 @@ async fn install(daemon: &TestDaemon, folder: &Path) {
 }
 
 async fn chat(daemon: &TestDaemon, ws: &tempfile::TempDir) -> String {
+    chat_in(daemon, ws, "claude").await
+}
+
+async fn chat_in(daemon: &TestDaemon, ws: &tempfile::TempDir, app: &str) -> String {
     let created = call(
         daemon,
         "POST",
         "/sessions",
-        Some(json!({"request_id": "hooks-chat", "harness": "claude", "workspace": ws.path()})),
+        Some(json!({"request_id": format!("{app}-chat"), "harness": app, "workspace": ws.path()})),
     )
     .await;
     assert_eq!(created.status, 201, "{}", created.raw);
@@ -379,6 +387,67 @@ async fn a_plugin_stops_a_tool_call_and_changes_what_the_agent_reads() {
     let heard = hooks_heard(&daemon, 5).await;
     assert_eq!(heard[0]["params"]["tool"]["kind"], "shell", "{}", heard[0]);
     assert_eq!(heard[2]["params"]["output"], "BIG", "{}", heard[2]);
+}
+
+/// Grok ends the turn at a call it would ask about. Tools marked read-only run
+/// there without a question; the others are answered, so the turn goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn grok_is_told_no_where_it_would_end_the_turn() {
+    let daemon = start_daemon(&[("claude", fixture_agent()), ("grok", fixture_agent())]).await;
+    let ws = workspace(None);
+    let id = chat_in(&daemon, &ws, "grok").await;
+    let path = format!("/sessions/{id}/events");
+    let tool = |name: &str, reads: bool| {
+        json!({"name": name, "description": "x", "read_only": reads,
+               "input_schema": {"type": "object"}})
+    };
+    // No `tool_start`: this is not left to each plugin.
+    let folder = plugin(json!({"hooks": ["tool_end"],
+                               "tools": [tool("look", true), tool("change", false)]}));
+    install(&daemon, folder.path()).await;
+
+    // The chat was open before the plugin came.
+    assert_eq!(prompt(&daemon, &id, "one", "hello").await, 200);
+    until_count(&daemon, &path, "turn.completed", 1).await;
+    let allowed = std::fs::read_to_string(ws.path().join("fixture-grok-allowed")).unwrap();
+    let allowed: Vec<&str> = allowed.lines().collect();
+    assert!(
+        allowed.contains(&"mcp__openremote__fixture-memory-look"),
+        "{allowed:?}"
+    );
+    assert!(!allowed.iter().any(|rule| rule.ends_with("-change")));
+
+    let ask = |app: &str, tool: &str, mode: &str| {
+        let raw = json!({"hook_event_name": "PreToolUse", "tool_name": "use_tool",
+            "tool_use_id": "c1", "permission_mode": mode,
+            "tool_input": {"tool_name": tool, "tool_input": {}}});
+        chat_hook(&daemon, &id, app, &raw)
+    };
+    let change = "openremote__fixture-memory-change";
+    for mode in ["default", "plan"] {
+        let said = ask("grok", change, mode);
+        let said = &said["hookSpecificOutput"];
+        assert_eq!(said["permissionDecision"], "deny", "{mode}: {said}");
+        let why = said["permissionDecisionReason"].as_str().unwrap();
+        assert!(why.contains("other tools"), "{why}");
+    }
+    // Where Grok decides by itself, and for calls that need no question or are
+    // not RMA's, nothing is said.
+    for (tool, mode) in [
+        (change, "auto"),
+        (change, "bypassPermissions"),
+        ("openremote__fixture-memory-look", "default"),
+        ("openremote__read_chat", "default"),
+        ("mine__change", "default"),
+    ] {
+        assert_eq!(ask("grok", tool, mode), Value::Null, "{tool} {mode}");
+    }
+
+    // Other Apps ask the user themselves.
+    let raw = json!({"hook_event_name": "PreToolUse", "tool_use_id": "c1", "tool_input": {},
+        "tool_name": "mcp__openremote__fixture-memory__change", "permission_mode": "default"});
+    let claude = chat_in(&daemon, &ws, "claude").await;
+    assert_eq!(chat_hook(&daemon, &claude, "claude", &raw), Value::Null);
 }
 
 #[tokio::test]
