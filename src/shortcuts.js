@@ -53,6 +53,7 @@ export const ACTIONS = [
   { id: 'view-metrics', group: 'navigation', label: 'Metrics', keys: null, navigates: true },
   // Native, desktop-wide and unbound until the person sets it in Settings > Island.
   { id: 'island-toggle', group: 'navigation', label: 'Open or close the island', keys: null, scope: 'global' },
+  { id: 'island-new', group: 'navigation', label: 'New chat in the island', keys: null, scope: 'global' },
   // Feature views with a shortcut (src/features/<id>/manifest.js), wired by
   // FeatureShortcuts in src/features/index.jsx.
   ...FEATURES.actions,
@@ -121,6 +122,7 @@ export const ISLAND_ACTIONS = [
   })),
   { id: 'island-settings', group: 'island', label: 'Island: open its settings', keys: 'Mod+,' },
   { id: 'island-pin', group: 'island', label: 'Island: keep it open', keys: 'Mod+P' },
+  { id: 'island-changes', group: 'island', label: 'Island: show or hide the changes', keys: 'Mod+E' },
   { id: 'island-new-chat', group: 'island', label: 'Island: clear the new chat', keys: 'Mod+K' },
 ]
 

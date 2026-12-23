@@ -64,7 +64,7 @@ tauri-plugin-updater = "2"
 # browser keys, history): the same versions wry already links, so nothing
 # new ships.
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 # Ad and tracker blocking, off unless the user turns it on and picks a list:
 # Brave's filter engine (MPL-2.0), with the public suffix list it needs to
 # tell a site's own requests from others'. No list ships with the app.

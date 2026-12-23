@@ -52,6 +52,7 @@ test('the delays are held to their ranges', () => {
 test('the request card is taller with a picker, and the folded width follows its words', () => {
   assert.equal(targetSize('open', { view: 'request' }).h, 160)
   assert.equal(targetSize('open', { view: 'request', picker: true }).h, 200)
+  assert.equal(targetSize('open', { view: 'changes' }).h, 300)
   assert.equal(targetSize('folded', { foldedWidth: 150 }).w, 150)
   assert.equal(targetSize('folded', { wake: true, foldedWidth: 150 }).w, 240)
 })

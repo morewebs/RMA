@@ -32,7 +32,7 @@ export function sequenceAt(since) {
 }
 
 /** The chats a file can be dropped straight into: coding Apps that have one. */
-export const dropTargets = (slots) => slots.filter((slot) => slot.id.startsWith('app:') && slot.chat).slice(0, MAX_TARGETS)
+export const dropTargets = (slots) => slots.filter((slot) => slot.id.startsWith('app:') && slot.chat && !slot.chat.outside).slice(0, MAX_TARGETS)
 
 export function dropTargetAt({ x, y }, rects) {
   const i = rects.findIndex((r) => x >= r.x - SLACK && x <= r.x + r.w + SLACK && y >= r.y - SLACK && y <= r.y + r.h + SLACK)

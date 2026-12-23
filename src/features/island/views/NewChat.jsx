@@ -25,6 +25,9 @@ import { dropError } from '../upload.js'
 
 const LAST = 'openremote-island-folder'
 const CHOOSE = 'choose'
+// The two that have a terminal of their own to run in; Windows alone for now.
+const TERMINAL_APPS = ['claude', 'codex']
+const HAS_TERMINAL = hasTauri && typeof navigator !== 'undefined' && /Win/i.test(navigator.platform)
 
 const attachKey = (file) => `island-new:${file.token}`
 
@@ -142,6 +145,26 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
     }
   }
 
+  // The words go to the App in the person's own terminal; RMA only watches.
+  const runInTerminal = async () => {
+    if (sending.current || busy) return
+    sending.current = true
+    setError(null)
+    try {
+      const workspace = folder ?? await choose()
+      if (!workspace) return
+      onDraft({ sending: true })
+      await shell.runInTerminal(row.id, workspace, draft.text)
+      localStorage.setItem(LAST, workspace)
+      onStarted(row.id)
+    } catch {
+      onSettle({ error: t("Couldn't open a terminal in this folder.") })
+    } finally {
+      sending.current = false
+    }
+  }
+  const terminal = HAS_TERMINAL && TERMINAL_APPS.includes(row?.id) && !file && !draft.chatId
+
   const rows = [
     ...folderItems(folders),
     ...(canPickFolder ? [{ id: CHOOSE, name: t('Choose a folder') }] : []),
@@ -179,6 +202,12 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
             onDraft({ text: event.target.value })
             onTyping()
           }} />
+        {terminal && (
+          <button type="button" className="isl-text-button" disabled={busy} onClick={runInTerminal}
+            title={t('Opens your terminal in this folder with the App and your words.')}>
+            {t('Run in my terminal')}
+          </button>
+        )}
         <button type="submit" className="isl-text-button isl-primary" disabled={busy || !row || !draft.text.trim()}>
           {busy ? t('Starting') : t('Start')}
         </button>

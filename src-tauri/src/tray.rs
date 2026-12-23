@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
@@ -39,6 +39,8 @@ pub struct TrayState {
     prefs: Mutex<TrayPrefs>,
     icon: Mutex<Option<TrayIcon>>,
     unavailable: Mutex<bool>,
+    /// Lines above the menu's own items that say something and do nothing.
+    notes: Mutex<Vec<String>>,
 }
 
 fn prefs_path(app: &AppHandle) -> Option<PathBuf> {
@@ -85,10 +87,67 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
+fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::new(app)?;
+    let notes = app
+        .state::<TrayState>()
+        .notes
+        .lock()
+        .expect("tray lock")
+        .clone();
+    for line in &notes {
+        // A lone ampersand would underline the letter after it.
+        let line = line.replace('&', "&&");
+        menu.append(&MenuItem::new(app, line, false, None::<&str>)?)?;
+    }
+    if !notes.is_empty() {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    menu.append(&MenuItem::with_id(
+        app,
+        "open",
+        "Open RMA",
+        true,
+        None::<&str>,
+    )?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        "quit",
+        "Quit RMA",
+        true,
+        None::<&str>,
+    )?)?;
+    Ok(menu)
+}
+
+/// A few short lines, whatever the caller sends.
+fn trimmed_notes(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .take(8)
+        .map(|line| line.chars().take(80).collect())
+        .collect()
+}
+
+/// Shows these lines in the menu, now and in a tray that is built later.
+pub fn set_notes(app: &AppHandle, lines: Vec<String>) {
+    let lines = trimmed_notes(lines);
+    let state = app.state::<TrayState>();
+    {
+        let mut notes = state.notes.lock().expect("tray lock");
+        if *notes == lines {
+            return;
+        }
+        *notes = lines;
+    }
+    let icon = state.icon.lock().expect("tray lock").clone();
+    if let (Some(icon), Ok(menu)) = (icon, menu(app)) {
+        let _ = icon.set_menu(Some(menu));
+    }
+}
+
 fn build(app: &AppHandle) -> tauri::Result<TrayIcon> {
-    let open = MenuItem::with_id(app, "open", "Open RMA", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit RMA", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let menu = menu(app)?;
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("RMA")
         .menu(&menu)
@@ -181,4 +240,14 @@ pub fn set_tray_prefs(
     }
     apply(&app);
     view(&app)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_notes_are_few_and_short() {
+        let notes = super::trimmed_notes(vec!["x".repeat(200); 20]);
+        assert_eq!(notes.len(), 8);
+        assert!(notes.iter().all(|line| line.len() == 80));
+    }
 }

@@ -9,6 +9,8 @@ mod inbox;
 mod mail;
 mod prefs;
 mod rules;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod terminal;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -181,6 +183,8 @@ fn sync(app: &AppHandle) -> Result<(), String> {
     let mut overlay = island.overlay.lock().expect("island window lock");
     if !current(app).enabled {
         drop(overlay.take());
+        // Nothing is left to keep the figures true.
+        tray::set_notes(app, Vec::new());
         return Ok(());
     }
     if overlay.is_some() && app.get_webview_window(LABEL).is_some() {
@@ -691,6 +695,43 @@ pub async fn island_mail(
         let _ = (file, to, subject, body);
         Err("no-mail-app".to_owned())
     }
+}
+
+/// Starts Claude Code or Codex in the person's own terminal. Answers a code
+/// the page has words for.
+#[tauri::command]
+pub async fn island_run_in_terminal(
+    app: String,
+    folder: PathBuf,
+    prompt: String,
+) -> Result<(), String> {
+    let program = terminal::program(&app).ok_or("unsupported")?;
+    if !terminal::usable(&folder) {
+        return Err("folder".to_owned());
+    }
+    #[cfg(windows)]
+    {
+        async_runtime::spawn_blocking(move || terminal::launch(program, &folder, &prompt))
+            .await
+            .map_err(|_| "failed".to_owned())?
+            .map_err(|_| "failed".to_owned())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (program, prompt);
+        Err("unsupported".to_owned())
+    }
+}
+
+/// What each App has left, as lines in the tray's menu. None clears them.
+#[tauri::command]
+pub fn island_tray_usage(app: AppHandle, lines: Vec<String>) {
+    tray::set_notes(&app, lines);
+}
+
+/// The New chat shortcut, which the console hears: pass it on.
+pub(crate) fn new_chat(app: &AppHandle) {
+    let _ = app.emit_to(EventTarget::webview(LABEL), "island:new-chat", ());
 }
 
 /// The open-island shortcut, which the console hears: pass it on.
