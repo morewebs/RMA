@@ -27,6 +27,7 @@ use tokio::sync::{Mutex as AsyncMutex, mpsc};
 use uuid::Uuid;
 
 use crate::listen::{Wire, parse_listen_line};
+use crate::reader::{EventReader, TurnUsage};
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -48,6 +49,8 @@ pub struct Driver {
     /// v2 publishes a step end and an execution end for one turn. The
     /// first boundary closes the turn; a prompt reopens it.
     turn_open: Arc<AtomicBool>,
+    /// What the open turn has cost, summed by the event reader.
+    usage: Arc<Mutex<TurnUsage>>,
     current_model: Option<String>,
     current_effort: Option<String>,
 }
@@ -99,7 +102,10 @@ impl Driver {
                 json!({"uri": format!("data:{};base64,{}", image.mime, image.data)})
             }).collect());
         }
-        self.turn_open.store(true, Ordering::SeqCst);
+        // A message sent into an open turn adds to that turn.
+        if !self.turn_open.swap(true, Ordering::SeqCst) {
+            self.usage.lock().expect("turn usage").next_turn();
+        }
         self.client.post(&path, body).await.map(|_| ())
     }
 
@@ -115,6 +121,7 @@ impl Driver {
     ) -> Result<openremote_harness::CommandRun, DriverError> {
         use openremote_harness::CommandRun;
         let session = self.session_id.clone();
+        self.usage.lock().expect("turn usage").next_turn();
         match action {
             "compact" => {
                 if self.wire != Wire::V2 {
@@ -251,6 +258,7 @@ impl Driver {
             .get("kind")
             .and_then(Value::as_str)
             .unwrap_or("permission");
+        let session = asking_session(request, &self.session_id);
         match kind {
             "question" => {
                 use openremote_harness::question::{Response, decode, invalid};
@@ -275,7 +283,7 @@ impl Driver {
                 };
                 self.client
                     .post(
-                        &question_reply_path(self.wire, &self.session_id, harness_ref),
+                        &question_reply_path(self.wire, session, harness_ref),
                         json!({"answers": answers}),
                     )
                     .await?;
@@ -284,7 +292,7 @@ impl Driver {
                 let answer = form_answer(request, choice)?;
                 self.client
                     .post(
-                        &form_reply_path(self.wire, &self.session_id, harness_ref),
+                        &form_reply_path(self.wire, session, harness_ref),
                         json!({"answer": answer}),
                     )
                     .await?;
@@ -298,7 +306,7 @@ impl Driver {
                 };
                 self.client
                     .post(
-                        &permission_reply_path(self.wire, &self.session_id, harness_ref),
+                        &permission_reply_path(self.wire, session, harness_ref),
                         body,
                     )
                     .await?;
@@ -316,6 +324,17 @@ impl Driver {
             _ => Ok(None),
         }
     }
+}
+
+/// The session a request came from: a subagent's request is answered on the
+/// subagent's own session. One stored before requests named theirs was the
+/// chat's.
+fn asking_session<'a>(request: &'a Value, own: &'a str) -> &'a str {
+    request
+        .get("sessionID")
+        .and_then(Value::as_str)
+        .filter(|session| !session.is_empty())
+        .unwrap_or(own)
 }
 
 /// Translate OpenRemote's four base canonical permission modes into OpenCode's
@@ -339,7 +358,10 @@ fn canonical_opencode_permission(mode: &str) -> Option<&'static str> {
 /// parses but breaks its schema (`{"edit":"aks"}`) into its rules unchecked,
 /// so a word outside that schema refuses to start rather than run on rules
 /// nobody chose.
-fn permission_config(opts: &SpawnOptions) -> Result<Option<(&str, &str)>, DriverError> {
+///
+/// RMA's own tools that only read run without asking in the modes that would
+/// ask. A config object the user wrote is left as it is.
+fn permission_config(opts: &SpawnOptions) -> Result<Option<(&str, String)>, DriverError> {
     let Some(word) = opts
         .permission_mode
         .as_deref()
@@ -349,7 +371,7 @@ fn permission_config(opts: &SpawnOptions) -> Result<Option<(&str, &str)>, Driver
         return Ok(None);
     };
     if let Some(config) = canonical_opencode_permission(word) {
-        return Ok(Some((word, config)));
+        return Ok(Some((word, allowing_reads(config, opts))));
     }
     if !serde_json::from_str::<Value>(word).is_ok_and(|v| is_permission_config(&v)) {
         return Err(DriverError::Spawn(
@@ -360,7 +382,44 @@ fn permission_config(opts: &SpawnOptions) -> Result<Option<(&str, &str)>, Driver
                 .into(),
         ));
     }
-    Ok(Some((word, word)))
+    Ok(Some((word, word.to_string())))
+}
+
+/// A mode's rules with an allow rule for each tool that needs no question.
+/// They come last, because a later rule overrides an earlier one.
+fn allowing_reads(config: &str, opts: &SpawnOptions) -> String {
+    if !config.contains(r#""ask""#) {
+        return config.to_string();
+    }
+    let mut rules = config.trim_end_matches('}').to_string();
+    for action in opts
+        .allowed_tools
+        .iter()
+        .filter_map(|tool| mcp_action(tool, &opts.mcp_servers))
+    {
+        rules.push_str(&format!(r#",{}:"allow""#, json!(action)));
+    }
+    rules.push('}');
+    rules
+}
+
+/// OpenCode's name for an MCP tool in its permission rules, from the name the
+/// other Apps use (`mcp__<server>__<tool>`): the server and the tool, joined
+/// by one underscore, in the letters a tool's name may have.
+fn mcp_action(tool: &str, servers: &[openremote_harness::McpServer]) -> Option<String> {
+    let plain = |name: &str| -> String {
+        name.chars()
+            .map(|c| match c {
+                'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '-' => c,
+                _ => '_',
+            })
+            .collect()
+    };
+    let named = tool.strip_prefix("mcp__")?;
+    servers.iter().find_map(|server| {
+        let name = named.strip_prefix(server.id.as_str())?.strip_prefix("__")?;
+        (!name.is_empty()).then(|| format!("{}_{}", plain(&server.id), plain(name)))
+    })
 }
 
 /// Whether a chat's permission word is one OpenCode can start on: a
@@ -661,6 +720,7 @@ async fn spawn_serve(
         .await;
 
     let turn_open = Arc::new(AtomicBool::new(true));
+    let usage = Arc::new(Mutex::new(TurnUsage::default()));
     let driver = Driver {
         child: Arc::clone(&child),
         client,
@@ -668,6 +728,7 @@ async fn spawn_serve(
         commands: None,
         wire,
         turn_open: Arc::clone(&turn_open),
+        usage: Arc::clone(&usage),
         current_model: initial_model,
         current_effort: initial_effort,
     };
@@ -677,31 +738,28 @@ async fn spawn_serve(
     let watch_client = crate::http::HttpClient::new(port, &password);
     let watch_child = child;
     let event_tx = tx.clone();
-    let watch_session = session_id.clone();
-    let tool_names = Arc::new(Mutex::new(HashMap::<String, String>::new()));
+    // Kept across redials: what it knows of subagents and of the open turn
+    // outlives one connection.
+    let reader = Arc::new(AsyncMutex::new(EventReader::new(
+        wire,
+        session_id.clone(),
+        crate::http::HttpClient::new(port, &password),
+        turn_open,
+        usage,
+    )));
     let event_path = event_stream_path(wire);
     tokio::spawn(async move {
         let mut backoff = SSE_RETRY_PAUSE;
         let mut attempts = 0;
         loop {
             let attempt_tx = event_tx.clone();
-            let attempt_session = watch_session.clone();
-            let attempt_tools = Arc::clone(&tool_names);
-            let attempt_open = Arc::clone(&turn_open);
+            let attempt_reader = Arc::clone(&reader);
             let connected_since = tokio::time::Instant::now();
             let subscribe = watch_client.sse(&event_path, move |event| {
-                remember_tool(&attempt_tools, &event);
-                let event = with_remembered_tool(&attempt_tools, event);
-                let mapped: Vec<DriverEvent> = map_wire_events(wire, &event, &attempt_session)
-                    .into_iter()
-                    .filter(|ev| {
-                        !matches!(ev, DriverEvent::TurnCompleted { .. })
-                            || attempt_open.swap(false, Ordering::SeqCst)
-                    })
-                    .collect();
+                let reader = Arc::clone(&attempt_reader);
                 let tx = attempt_tx.clone();
                 async move {
-                    for ev in mapped {
+                    for ev in reader.lock().await.read(event).await {
                         if tx.send(ev).await.is_err() {
                             return false;
                         }
@@ -750,7 +808,7 @@ async fn watch_child_alive(child: &Arc<AsyncMutex<Child>>) -> bool {
 /// turn on step events can release a queued prompt while the original is
 /// active, so on `Wire::V2` step events still emit usage telemetry while
 /// leaving the turn boundary to `session.execution.*`.
-fn map_wire_events(wire: Wire, event: &Value, session_id: &str) -> Vec<DriverEvent> {
+pub(crate) fn map_wire_events(wire: Wire, event: &Value, session_id: &str) -> Vec<DriverEvent> {
     let mut events = map_events(event, session_id);
     if wire == Wire::V2
         && matches!(
@@ -773,9 +831,8 @@ fn map_wire_events(wire: Wire, event: &Value, session_id: &str) -> Vec<DriverEve
 /// Step completion and usage/message events can report context usage,
 /// thinking tokens, and USD spend alongside the turn boundary; returning a
 /// list keeps usage events strictly ordered ahead of `TurnCompleted`.
-fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
-    // v2 frames the payload as `data`; v1 and the fixture used `properties`.
-    let Some(properties) = event.get("data").or_else(|| event.get("properties")) else {
+pub(crate) fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
+    let Some(properties) = payload(event) else {
         return Vec::new();
     };
     if event_session(properties) != Some(session_id) {
@@ -996,7 +1053,12 @@ fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
                 }]
             })
             .unwrap_or_default(),
-        "question.v2.replied" | "question.v2.rejected" => properties
+        // Told of every answer, ours too: "always" settles the other requests
+        // it covers, and a refusal those of the same step.
+        "permission.replied"
+        | "permission.v2.replied"
+        | "question.v2.replied"
+        | "question.v2.rejected" => properties
             .get("requestID")
             .and_then(Value::as_str)
             .map(|id| {
@@ -1121,7 +1183,13 @@ fn usage_events(properties: &Value) -> Vec<DriverEvent> {
     events
 }
 
-fn event_session(properties: &Value) -> Option<&str> {
+/// What a bus event carries: v2 frames it as `data`; v1 and the fixture as
+/// `properties`.
+pub(crate) fn payload(event: &Value) -> Option<&Value> {
+    event.get("data").or_else(|| event.get("properties"))
+}
+
+pub(crate) fn event_session(properties: &Value) -> Option<&str> {
     properties
         .get("sessionID")
         .and_then(Value::as_str)
@@ -1177,14 +1245,14 @@ fn tool_text(properties: &Value) -> String {
         .unwrap_or_default()
 }
 
-fn remember_tool(tools: &Mutex<HashMap<String, String>>, event: &Value) {
+pub(crate) fn remember_tool(tools: &Mutex<HashMap<String, String>>, event: &Value) {
     let Some(kind) = event.get("type").and_then(Value::as_str) else {
         return;
     };
     if kind != "session.tool.input.started" && kind != "session.tool.called" {
         return;
     }
-    let Some(properties) = event.get("data").or_else(|| event.get("properties")) else {
+    let Some(properties) = payload(event) else {
         return;
     };
     let id = tool_id(properties);
@@ -1204,7 +1272,10 @@ fn remember_tool(tools: &Mutex<HashMap<String, String>>, event: &Value) {
     }
 }
 
-fn with_remembered_tool(tools: &Mutex<HashMap<String, String>>, mut event: Value) -> Value {
+pub(crate) fn with_remembered_tool(
+    tools: &Mutex<HashMap<String, String>>,
+    mut event: Value,
+) -> Value {
     let Some(kind) = event.get("type").and_then(Value::as_str) else {
         return event;
     };
@@ -1256,7 +1327,7 @@ fn map_form(properties: &Value) -> Option<DriverEvent> {
         .or(title)
         .map(String::from);
     let request = json!({
-        "kind": "form", "title": title, "questions": questions, "form_unsupported": questions.is_empty(),
+        "kind": "form", "sessionID": form["sessionID"], "title": title, "questions": questions, "form_unsupported": questions.is_empty(),
         "openremote_question_v1": true, "openremote_question_v2": true
     });
     Some(DriverEvent::ApprovalRequested {
@@ -1758,6 +1829,94 @@ mod tests {
             );
             assert_eq!(permission_env(&command), Some(Some(rules.to_string())));
         }
+    }
+
+    #[test]
+    fn rmas_reading_tools_run_without_asking_in_the_modes_that_ask() {
+        let config = |word: &str| {
+            let mut opts = opts_with(Some(word));
+            opts.mcp_servers.push(openremote_harness::McpServer {
+                id: "openremote".into(),
+                command: "rma".into(),
+                args: Vec::new(),
+            });
+            opts.allowed_tools = vec![
+                "mcp__openremote__read_chat".into(),
+                "mcp__openremote__agents_report".into(),
+                "mcp__other__rows".into(),
+                "Bash".into(),
+            ];
+            let mut command = Command::new("opencode");
+            let echoed = apply_permission(&mut command, &opts).expect(word);
+            assert_eq!(echoed.as_deref(), Some(word), "the chat keeps its own word");
+            apply_config_content(&mut command, &opts).expect(word);
+            let rules = permission_env(&command).flatten().expect("rules");
+            let document = config_env(&command).flatten().expect("a document");
+            assert!(
+                document.starts_with(&format!(r#"{{"permission":{rules},"#)),
+                "both releases read the same rules: {document}"
+            );
+            rules
+        };
+        let allowed = r#","openremote_read_chat":"allow","openremote_agents_report":"allow"}"#;
+        assert_eq!(
+            config("manual"),
+            format!(r#"{{"*":"ask","read":"allow"{allowed}"#)
+        );
+        for word in ["accept_edits", "plan"] {
+            let rules = config(word);
+            assert!(rules.ends_with(allowed), "after the rule for all: {rules}");
+            let parsed: Value = serde_json::from_str(&rules).expect("valid json");
+            assert!(is_permission_config(&parsed), "{rules}");
+        }
+        assert_eq!(config("bypass_permissions"), r#"{"*":"allow"}"#);
+        // The user's own rules are theirs.
+        assert_eq!(config(r#"{"*":"ask"}"#), r#"{"*":"ask"}"#);
+    }
+
+    #[test]
+    fn an_mcp_tool_is_named_as_opencode_names_it() {
+        let server = |id: &str| openremote_harness::McpServer {
+            id: id.into(),
+            command: "x".into(),
+            args: Vec::new(),
+        };
+        let servers = [server("openremote"), server("my.server-2")];
+        assert_eq!(
+            mcp_action("mcp__my.server-2__get rows", &servers).as_deref(),
+            Some("my_server-2_get_rows")
+        );
+        assert_eq!(mcp_action("mcp__openremote__", &servers), None);
+        assert_eq!(mcp_action("mcp__unknown__rows", &servers), None);
+    }
+
+    #[test]
+    fn a_request_is_answered_on_the_session_that_made_it() {
+        let ask = |kind: &str, data: Value, session: &str| {
+            let asked = map_event(&event(kind, data), session);
+            let Some(DriverEvent::ApprovalRequested { approval }) = asked else {
+                panic!("{kind} asks");
+            };
+            approval.request
+        };
+        let form = json!({"form": {"id": "frm_1", "sessionID": "ses_2", "fields": []}});
+        for request in [
+            ask(
+                "permission.asked",
+                json!({"id": "per_1", "sessionID": "ses_2"}),
+                "ses_2",
+            ),
+            ask(
+                "question.v2.asked",
+                json!({"id": "que_1", "sessionID": "ses_2", "questions": []}),
+                "ses_2",
+            ),
+            ask("form.created", form, "ses_2"),
+        ] {
+            assert_eq!(asking_session(&request, "ses_1"), "ses_2", "{request}");
+        }
+        // One stored by an older RMA does not say.
+        assert_eq!(asking_session(&json!({"kind": "form"}), "ses_1"), "ses_1");
     }
 
     #[test]
