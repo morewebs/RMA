@@ -71,10 +71,13 @@ pub async fn publish(app: &Arc<App>, plugin: &InstalledPlugin, resolved: String,
         None
     } else {
         let dir = crate::plugins::plugin_dir(&app.data_dir, &plugin.marketplace, &plugin.name);
-        let packed = tokio::task::spawn_blocking(move || pack(&dir).map(|bytes| sha256(&bytes)))
-            .await
-            .map_err(|e| std::io::Error::other(e.to_string()))
-            .and_then(|r| r);
+        let approved = resolved.clone();
+        let packed = tokio::task::spawn_blocking(move || {
+            pack_approved(&dir, &approved).map(|bytes| sha256(&bytes))
+        })
+        .await
+        .map_err(|e| std::io::Error::other(e.to_string()))
+        .and_then(|r| r);
         match packed {
             Ok(sha) => Some(sha),
             // A record no device could check a copy against is one no
@@ -977,6 +980,96 @@ mod tests {
             }
             assert_eq!(pack(from.path()).unwrap(), packed);
         }
+    }
+
+    /// The catalog a driver captured is carried into an update, but it is
+    /// this device's own: the record must name the bytes the archive route
+    /// hands another device, or no device could take the update.
+    #[tokio::test]
+    async fn an_update_with_a_captured_catalog_publishes_the_archive_it_serves() {
+        use tower::ServiceExt;
+
+        let data = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let os = std::env::consts::OS;
+        std::fs::create_dir_all(source.path().join("bin")).unwrap();
+        std::fs::write(source.path().join("bin/driver"), "driver").unwrap();
+        std::fs::write(
+            source.path().join("openremote.json"),
+            json!({"api": 1, "name": "freebuff", "runtime": "process", "harness": {
+                "api": 1, "id": "freebuff", "name": "Freebuff",
+                "driver": {os: "bin/driver"}, "models_file": "state/models.json",
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let store = Arc::new(std::sync::Mutex::new(
+            Store::open(data.path().to_path_buf()).unwrap(),
+        ));
+        let supervisor = crate::supervisor::Supervisor::new(
+            Arc::clone(&store),
+            crate::registry::HarnessRegistry::none(),
+        );
+        let app = App::assemble(
+            crate::app::AppOptions {
+                data_dir: data.path().to_path_buf(),
+                token: "test".into(),
+                cloud: openremote_cloud::CloudConfig::from_env(),
+            },
+            store,
+            supervisor,
+        );
+        let installed = data.path().join("plugins/local/freebuff");
+        // Installed, then captured by the driver, then updated.
+        for update in [false, true] {
+            if update {
+                std::fs::create_dir_all(installed.join("state")).unwrap();
+                std::fs::write(installed.join("state/models.json"), "captured here").unwrap();
+                std::fs::write(source.path().join("bin/driver"), "driver 2").unwrap();
+            }
+            let request = crate::plugins::StageRequest {
+                fetch: crate::plugins::Fetch::Folder(source.path().to_path_buf()),
+                marketplace: "local".into(),
+                entry_name: None,
+                entry: None,
+                recorded: PluginSource::Folder {
+                    path: source.path().display().to_string(),
+                },
+            };
+            let (stage, _, _) = app.plugins.stage(request, Vec::new()).await.unwrap();
+            let staged = app.plugins.take_staged(&stage).unwrap();
+            super::super::install::install(&app, staged, PluginScope::Global, None)
+                .await
+                .unwrap();
+        }
+        assert!(installed.join("state/models.json").is_file());
+
+        let record = lock_recovering(&app.store)
+            .global_plugin("freebuff@local")
+            .cloned()
+            .unwrap();
+        let uri = format!(
+            "/sync/plugins/freebuff@local/archive?resolved={}",
+            record.resolved
+        );
+        let response = peer_routes()
+            .with_state(Arc::clone(&app))
+            .oneshot(
+                axum::http::Request::get(uri)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let slice: Value = serde_json::from_slice(&body).unwrap();
+        let served = base64::engine::general_purpose::STANDARD
+            .decode(slice["data"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(record.archive, Some(sha256(&served)));
     }
 
     #[test]

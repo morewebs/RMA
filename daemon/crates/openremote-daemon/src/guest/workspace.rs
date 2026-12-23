@@ -6,7 +6,11 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, header},
 };
-use openremote_core::{ReceiptStatus, SessionId, model::Session, now_ms};
+use openremote_core::{
+    ReceiptStatus, SessionId,
+    model::{Harness, Session},
+    now_ms,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -49,6 +53,35 @@ fn bounded(items: impl IntoIterator<Item = Value>) -> Vec<Value> {
             size < RESPONSE_BYTES - 256
         })
         .collect()
+}
+
+/// The Apps a paired phone is told about, without what stays on the computer.
+fn capability_rows(apps: Vec<Harness>) -> Vec<Value> {
+    let mut icons = Vec::new();
+    let mut rows = bounded(apps.into_iter().map(|mut app| {
+        app.path = None;
+        app.problem = None;
+        app.permission_modes.clear();
+        app.app_accounts_supported = false;
+        app.custom_endpoint_supported = false;
+        app.honors.attachments = false;
+        icons.push(app.icon_data_url.take());
+        serde_json::to_value(app).unwrap_or(Value::Null)
+    }));
+    // A mark is cosmetic: it goes along only where every App listed still
+    // fits, and one too large for what is left shows as the generic mark.
+    let mut size: usize = rows.iter().map(|row| row.to_string().len() + 1).sum();
+    for (row, icon) in rows.iter_mut().zip(icons) {
+        let Some(icon) = icon else { continue };
+        let mut marked = row.clone();
+        marked["icon_data_url"] = json!(icon);
+        let grown = size - row.to_string().len() + marked.to_string().len();
+        if grown < RESPONSE_BYTES - 256 {
+            size = grown;
+            *row = marked;
+        }
+    }
+    rows
 }
 
 fn valid_id(id: &str) -> bool {
@@ -117,18 +150,12 @@ impl GuestHost {
                 );
             }
             ("GET", ["capabilities"]) => {
-                let apps = self.app.supervisor.harnesses().into_iter().map(|mut app| {
-                    app.path = None;
-                    app.problem = None;
-                    app.permission_modes.clear();
-                    app.app_accounts_supported = false;
-                    app.custom_endpoint_supported = false;
-                    app.honors.attachments = false;
-                    serde_json::to_value(app).unwrap_or(Value::Null)
-                });
                 return answer(
                     200,
-                    json!({ "harnesses": bounded(apps), "daemon": env!("CARGO_PKG_VERSION") }),
+                    json!({
+                        "harnesses": capability_rows(self.app.supervisor.harnesses()),
+                        "daemon": env!("CARGO_PKG_VERSION"),
+                    }),
                 );
             }
             ("GET", ["projects"]) => {
@@ -309,5 +336,46 @@ impl GuestHost {
         };
         let body = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
         answer(status.as_u16(), body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(id: &str, icon: Option<usize>) -> Harness {
+        let mut row =
+            json!({"id": id, "name": id, "path": null, "version": null, "available": true});
+        if let Some(size) = icon {
+            row["icon_data_url"] = json!(format!("data:image/png;base64,{}", "A".repeat(size)));
+        }
+        serde_json::from_value(row).unwrap()
+    }
+
+    /// A mark is cosmetic: however large, it never costs the phone an App.
+    #[test]
+    fn a_large_icon_never_drops_an_app_from_the_paired_list() {
+        let rows = capability_rows(vec![
+            app("small", Some(400)),
+            app("large", Some(100 * 1024)),
+            app("after", Some(400)),
+            app("plain", None),
+        ]);
+        let ids: Vec<_> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["small", "large", "after", "plain"]);
+        assert!(rows[0]["icon_data_url"].is_string());
+        assert!(rows[1].get("icon_data_url").is_none());
+        assert!(rows[2]["icon_data_url"].is_string());
+    }
+
+    #[test]
+    fn icons_together_stay_within_the_response() {
+        let apps = (0..8)
+            .map(|n| app(&format!("app{n}"), Some(6 * 1024)))
+            .collect();
+        let rows = capability_rows(apps);
+        assert_eq!(rows.len(), 8);
+        assert!(rows[0]["icon_data_url"].is_string());
+        assert!(json!(rows).to_string().len() < RESPONSE_BYTES - 256);
     }
 }
