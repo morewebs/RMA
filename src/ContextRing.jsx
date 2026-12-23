@@ -1,7 +1,7 @@
 // The context-window donut. The harness's own numbers where it reports
-// its window (codex); where it reports usage only (claude's stream-json
-// carries no window), the ring still renders - the composer's one live
-// element - against a nominal window, and the card says so.
+// its window; where it reports usage only, the ring still renders - the
+// composer's one live element - against a nominal window, and the card
+// says so.
 
 import './contextring.css'
 

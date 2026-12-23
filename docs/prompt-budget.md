@@ -88,6 +88,19 @@ development" and off by default, and a plugin's App may ignore it. A tool
 those Apps could never be told about would be a lost feature, so they are
 listed everything from the start, at the shorter sizes below.
 
+**Pi 1.0.0 and later loads RMA's tools on demand.** RMA's extension
+(`openremote-pi/src/mcp-extension.js`) registers RMA's server as deferred.
+The model is shown `read_chat`, `browser_tabs`, `browser_tab_open`,
+`agents_query`, `agents_act` and `agents_report` (`ENTRY_TOOLS`), whichever
+the chat is offered, and finds the rest with Pi's own tool search, one extra
+step the first time. The user's own servers are deferred whole. The extension
+starts `mcp-chat` with `OPENREMOTE_MCP_ON_DEMAND=1`: a listed tool then costs
+nothing until Pi loads it, so every tool is listed with its full schema,
+plugins' included, and there is no `rma_tool_schema`. What each action of the
+team pair does is said in its `action` argument. A Pi older than 1.0.0, one
+whose version cannot be read, or one with tool search turned off shows every
+tool from the start.
+
 OpenRemote does not set `ENABLE_TOOL_SEARCH`. Claude Code already loads
 tool definitions on demand on Anthropic's own API by default; setting the
 variable would only change chats on a custom endpoint, Bedrock or Vertex,
@@ -152,8 +165,15 @@ at once, plus a tab header and untrusted-content wrapper. Pass its returned
 again without the cursor. The underlying renderer's 60,000-character
 limit still applies, and refs are still the renderer's. `browser_logs` and
 `browser_evaluate` outputs are bounded at 16,000 UTF-8 bytes with an explicit
-truncation notice. Bot briefs (`openremote-bots`) cap `SOUL.md` at 6,000 bytes
-and `MEMORY.md` at 8,000 bytes.
+truncation notice.
+
+**Bot briefs are short.** A brief (`openremote-bots`, `brief.rs`) caps
+`SOUL.md` at 6,000 bytes and `MEMORY.md` at 8,000 bytes. A longer memory keeps
+its opening and its newest end, and says how many bytes are hidden; a Memory
+Upkeep brief carries the whole file. What RMA adds around them stays under
+1,700 bytes. The brief the daemon sends today names no tool and promises
+nothing the daemon does not yet do: an upkeep turn is asked to reply with a
+proposed version, because its reply is not saved.
 
 **The tabs note is change-only.** A chat without the browser in play gets no
 note. A chat with it gets every tab the first time (at most 5, then "and N
@@ -198,6 +218,9 @@ team reads, `read_chat`, and `plugin_tool_info`) reach Claude Code through
 `--allowedTools`, Grok through `--allow` and Codex as
 `mcp_servers.<server>.tools.<tool>.approval_mode = "approve"`, except
 `agents_report`, which sends a note to the lead and so still asks on Codex.
+OpenCode gets an allow rule for each, after the rules of its permission mode
+(`openremote_read_chat`), in Manual, Accept edits and Plan; permissions the
+user wrote are left as they are.
 On Pi, RMA's extension does the asking: the same list, and any tool its server
 marks read only, runs without a question. Grok cannot ask, so plugins' tools
 marked read only are in its `--allow` list too.
@@ -222,6 +245,10 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 | Worker with sibling messaging | - | 603 | 712 | - |
 | Bot session (interactive) | - | - | 1,271 | - |
 | 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
+
+On Pi 1.0.0 and later a plain chat that can start workers is shown 1,341
+tokens (its five entry tools, in full) out of the 2,941 its RMA server lists;
+Pi's own tool search comes on top and is not counted.
 
 These are what the server sends. Claude Code's own default deferral on
 Anthropic's API may keep some of it out of a given request; OpenRemote does
