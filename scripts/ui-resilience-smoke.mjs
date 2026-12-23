@@ -1059,7 +1059,7 @@ try {
       await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 844, deviceScaleFactor: 1, mobile: false })
       await wait("innerWidth === 375")
       await scrollToCard()
-      assert.equal(await evalPage("document.querySelector('.cv-question').scrollWidth <= document.querySelector('.cv-question').clientWidth"), true)
+      await wait("document.querySelector('.cv-question').scrollWidth <= document.querySelector('.cv-question').clientWidth", 'the question fits a phone width once the layout has settled')
       await wait(`document.querySelector('.cv-question-submit').getBoundingClientRect().bottom
         <= document.querySelector('.cv-scroll').getBoundingClientRect().bottom`, 'Next fits above the composer')
       await shot('narrow')
