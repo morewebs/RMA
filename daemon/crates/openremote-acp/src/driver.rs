@@ -17,11 +17,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
+use openremote_core::TurnOutcome;
+use openremote_core::model::{
+    PERMISSION_ACCEPT_EDITS, PERMISSION_AUTO, PERMISSION_BYPASS, PERMISSION_MANUAL,
+    PERMISSION_PLAN, normalize_canonical_permission,
+};
 use openremote_harness::line_reader::MAX_LINE_BYTES;
 use openremote_harness::{
     DriverError, DriverEvent, LineReader, ModelDescriptor, Prompt, Resolution, SessionSettings,
@@ -33,19 +38,63 @@ use tokio::process::{Child, Command};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 
 use crate::config::AcpHarnessConfig;
+use crate::dialect::{Dialect, INVALID_PARAMS_CODE, Profile, Stream, Turn, answer_result, grok};
 use crate::protocol::{
-    AgentCapabilities, ConfigCategory, HOST_CALL_ID_BASE, IncomingFrame, METHOD_NOT_FOUND_CODE,
-    SessionConfig, SessionStreamState, classify_frame, decode_request_id, error_response_frame,
-    format_rpc_error, initialize_params, notification_frame, parse_initialize_result,
-    parse_session_load_result, parse_session_new_result, permission_selected_result,
-    prompt_response_events, request_frame, result_response_frame, session_cancel_params,
-    session_load_params, session_new_params, session_prompt_params, session_set_mode_params,
-    session_set_model_params, validate_permission_choice,
+    AgentCapabilities, ConfigCategory, HOST_CALL_ID_BASE, IncomingFrame, SessionConfig,
+    classify_frame, decode_request_id, notification_frame, parse_initialize_result,
+    parse_session_load_result, parse_session_new_result, request_frame, result_response_frame,
+    session_cancel_params, session_load_params, session_new_params, session_prompt_params,
+    session_set_mode_params, session_set_model_params,
 };
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
-const INVALID_PARAMS_CODE: i64 = -32602;
 const MAX_BUFFERED_REPLY_BYTES: usize = 1024 * 1024;
+
+/// Why a chat did not start, for a caller that has another way to run the App.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StartFailure {
+    /// The program could not be run.
+    Spawn,
+    /// The program ended, or closed its pipes, before the chat was ready.
+    Exited,
+    /// A call got no answer in time.
+    TimedOut,
+    /// The App refused a call.
+    Rpc {
+        method: String,
+        code: i64,
+        data: Value,
+    },
+    /// The App's answer made no sense.
+    Protocol,
+    /// What was asked for is not on offer.
+    Refused,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
+pub struct StartError {
+    pub failure: StartFailure,
+    pub error: DriverError,
+}
+
+impl From<DriverError> for StartError {
+    fn from(error: DriverError) -> Self {
+        let failure = match &error {
+            DriverError::Spawn(_) => StartFailure::Spawn,
+            DriverError::Io(_) | DriverError::Gone => StartFailure::Exited,
+            DriverError::Protocol(_) => StartFailure::Protocol,
+            DriverError::Harness(_) => StartFailure::Refused,
+        };
+        Self { failure, error }
+    }
+}
+
+enum CallError {
+    Rpc(Value),
+    TimedOut,
+    Gone,
+}
 
 /// Short-lived client-to-agent RPC calls in flight (handshake, settings).
 ///
@@ -97,21 +146,20 @@ impl PendingCalls {
         &self,
         id: u64,
         rx: oneshot::Receiver<Value>,
-        method: &str,
         timeout: Duration,
-    ) -> Result<Value, DriverError> {
+    ) -> Result<Value, CallError> {
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(frame)) => {
                 if let Some(error) = frame.get("error") {
-                    Err(DriverError::Harness(format_rpc_error(method, error)))
+                    Err(CallError::Rpc(error.clone()))
                 } else {
                     Ok(frame.get("result").cloned().unwrap_or(Value::Null))
                 }
             }
-            Ok(Err(_)) => Err(DriverError::Gone),
+            Ok(Err(_)) => Err(CallError::Gone),
             Err(_) => {
                 self.abandon(id);
-                Err(DriverError::Protocol(format!("ACP {method} timed out")))
+                Err(CallError::TimedOut)
             }
         }
     }
@@ -125,6 +173,17 @@ impl PendingCalls {
     }
 }
 
+/// What the reader has learned of the App's own doings.
+#[derive(Default)]
+struct Live {
+    /// The App is in a turn that no prompt of ours holds open.
+    turn_open: bool,
+    /// The prompt to send when that turn closes, with its request id.
+    held: Option<(u64, Value)>,
+    /// The App last said it only plans.
+    plan_mode: bool,
+}
+
 struct Shared {
     child: Option<Arc<AsyncMutex<Child>>>,
     /// Serialized line writer shared between `Driver` and `read_stdout` (which
@@ -134,12 +193,68 @@ struct Shared {
     pending: PendingCalls,
     /// Open `session/prompt` request ids whose responses mark turn boundaries.
     in_flight_prompts: StdMutex<HashSet<u64>>,
+    /// Locked before `in_flight_prompts` where both are needed.
+    live: StdMutex<Live>,
+    /// Tools a profile lets run without asking.
+    allowed_tools: StdMutex<Vec<String>>,
     /// Active ACP `sessionId` used to drop notifications for unrelated sessions.
     session_id: StdMutex<Option<String>>,
     label: String,
 }
 
 impl Shared {
+    fn new(
+        label: String,
+        child: Option<Arc<AsyncMutex<Child>>>,
+        stdin: Box<dyn AsyncWrite + Send + Unpin>,
+        opts: &SpawnOptions,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            child,
+            stdin: AsyncMutex::new(stdin),
+            pending: PendingCalls::new(),
+            in_flight_prompts: StdMutex::new(HashSet::new()),
+            live: StdMutex::new(Live::default()),
+            allowed_tools: StdMutex::new(opts.allowed_tools.clone()),
+            session_id: StdMutex::new(None),
+            label,
+        })
+    }
+
+    /// Run `read` on one frame with the turn state held still, then take over
+    /// what it changed. `response` is the call a response frame answers; `read`
+    /// learns whether that was a prompt. Also returns the prompt that waited
+    /// for the App's own turn, once it may go out.
+    fn read_frame<T>(
+        &self,
+        stream: &mut Stream,
+        response: Option<u64>,
+        read: impl FnOnce(&mut Stream, Turn, bool) -> T,
+    ) -> (T, Option<(u64, Value)>) {
+        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let mut prompts = self
+            .in_flight_prompts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let was_prompt = response.is_some_and(|id| prompts.remove(&id));
+        let turn = Turn {
+            prompting: !prompts.is_empty(),
+            held: live.held.is_some(),
+        };
+        let out = read(stream, turn, was_prompt);
+        live.turn_open = stream.turn_open();
+        live.plan_mode = stream.plan_mode();
+        let released = if live.turn_open {
+            None
+        } else {
+            live.held.take()
+        };
+        if let Some((id, _)) = &released {
+            prompts.insert(*id);
+        }
+        (out, released)
+    }
+
     async fn write_frame(&self, value: &Value) -> Result<(), DriverError> {
         let mut line = serde_json::to_string(value)
             .map_err(|e| DriverError::Protocol(format!("failed to serialize ACP frame: {e}")))?;
@@ -159,9 +274,25 @@ pub struct Driver {
     capabilities: AgentCapabilities,
     available_models: Vec<ModelDescriptor>,
     config: SessionConfig,
+    profile: Profile,
+    /// Why the last failed call failed.
+    failure: Option<StartFailure>,
 }
 
 impl Driver {
+    fn new(shared: Arc<Shared>, profile: Profile) -> Self {
+        Self {
+            shared,
+            session_id: String::new(),
+            next_id: HOST_CALL_ID_BASE,
+            capabilities: AgentCapabilities::default(),
+            available_models: Vec::new(),
+            config: SessionConfig::default(),
+            profile,
+            failure: None,
+        }
+    }
+
     /// Spawn the configured ACP CLI, perform `initialize` and `session/new`
     /// (or `session/load` on resume), and emit `DriverEvent::Initialized`.
     pub async fn spawn(
@@ -201,11 +332,43 @@ impl Driver {
     /// wrappers such as Freehand, including WSL2 bridging on Windows).
     pub async fn spawn_command_with(
         label: &str,
-        mut command: Command,
+        command: Command,
         opts: SpawnOptions,
         acp_cwd: Option<PathBuf>,
         cli_applied_settings: bool,
     ) -> Result<(Self, mpsc::Receiver<DriverEvent>), DriverError> {
+        Self::start(
+            label,
+            command,
+            opts,
+            Profile::default(),
+            acp_cwd,
+            cli_applied_settings,
+        )
+        .await
+        .map_err(|start| start.error)
+    }
+
+    /// Spawn an App that speaks more than standard ACP. The driver sets the
+    /// model, effort and permission mode of `opts` over ACP, so the command
+    /// line only needs what ACP has no word for.
+    pub async fn spawn_with_profile(
+        label: &str,
+        command: Command,
+        opts: SpawnOptions,
+        profile: Profile,
+    ) -> Result<(Self, mpsc::Receiver<DriverEvent>), StartError> {
+        Self::start(label, command, opts, profile, None, false).await
+    }
+
+    async fn start(
+        label: &str,
+        mut command: Command,
+        opts: SpawnOptions,
+        profile: Profile,
+        acp_cwd: Option<PathBuf>,
+        cli_applied_settings: bool,
+    ) -> Result<(Self, mpsc::Receiver<DriverEvent>), StartError> {
         validate_spawn_options(label, &opts)?;
         command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         command
@@ -234,33 +397,25 @@ impl Driver {
 
         let (tx, mut rx) = mpsc::channel(256);
         let child_handle = Arc::new(AsyncMutex::new(child));
-        let shared = Arc::new(Shared {
-            child: Some(Arc::clone(&child_handle)),
-            stdin: AsyncMutex::new(Box::new(stdin)),
-            pending: PendingCalls::new(),
-            in_flight_prompts: StdMutex::new(HashSet::new()),
-            session_id: StdMutex::new(None),
-            label: label.to_string(),
-        });
+        let shared = Shared::new(
+            label.to_string(),
+            Some(Arc::clone(&child_handle)),
+            Box::new(stdin),
+            &opts,
+        );
 
         tokio::spawn(read_stdout(
             LineReader::with_cap(BufReader::new(stdout), MAX_LINE_BYTES),
             tx.clone(),
             Arc::clone(&shared),
+            profile.stream(label, &opts),
         ));
         tokio::spawn(read_stderr(
             LineReader::with_cap(BufReader::new(stderr), MAX_LINE_BYTES),
             tx.clone(),
         ));
 
-        let mut driver = Self {
-            shared: Arc::clone(&shared),
-            session_id: String::new(),
-            next_id: HOST_CALL_ID_BASE,
-            capabilities: AgentCapabilities::default(),
-            available_models: Vec::new(),
-            config: SessionConfig::default(),
-        };
+        let mut driver = Self::new(shared, profile);
 
         let boot_result = race_child_death(
             &child_handle,
@@ -269,9 +424,21 @@ impl Driver {
         )
         .await;
         if let Err(err) = boot_result {
+            let exited = matches!(child_handle.lock().await.try_wait(), Ok(Some(_)));
+            let mut start = driver.start_error(err);
+            if exited && start.failure == StartFailure::Protocol {
+                start.failure = StartFailure::Exited;
+            }
             let tail = stderr_tail(&mut rx).await;
             discard_child(&child_handle).await;
-            return Err(splice_tail(err, &tail));
+            // A profile's App gives its reason in the refusal, and its log
+            // would bury it.
+            let said_why =
+                !driver.profile.is_standard() && matches!(start.failure, StartFailure::Rpc { .. });
+            if !said_why {
+                start.error = splice_tail(start.error, &tail);
+            }
+            return Err(start);
         }
 
         Ok((driver, rx))
@@ -290,35 +457,56 @@ impl Driver {
         R: AsyncRead + Send + Unpin + 'static,
         W: AsyncWrite + Send + Unpin + 'static,
     {
-        let label = label.into();
+        Self::connect(
+            label.into(),
+            reader,
+            writer,
+            line_cap,
+            opts,
+            Profile::default(),
+        )
+        .await
+        .map_err(|start| start.error)
+    }
+
+    pub(crate) async fn connect<R, W>(
+        label: String,
+        reader: R,
+        writer: W,
+        line_cap: usize,
+        opts: SpawnOptions,
+        profile: Profile,
+    ) -> Result<(Self, mpsc::Receiver<DriverEvent>), StartError>
+    where
+        R: AsyncRead + Send + Unpin + 'static,
+        W: AsyncWrite + Send + Unpin + 'static,
+    {
         validate_spawn_options(&label, &opts)?;
 
         let (tx, rx) = mpsc::channel(256);
-        let shared = Arc::new(Shared {
-            child: None,
-            stdin: AsyncMutex::new(Box::new(writer)),
-            pending: PendingCalls::new(),
-            in_flight_prompts: StdMutex::new(HashSet::new()),
-            session_id: StdMutex::new(None),
-            label,
-        });
+        let stream = profile.stream(&label, &opts);
+        let shared = Shared::new(label, None, Box::new(writer), &opts);
 
         tokio::spawn(read_stdout(
             LineReader::with_cap(BufReader::new(reader), line_cap),
             tx.clone(),
             Arc::clone(&shared),
+            stream,
         ));
 
-        let mut driver = Self {
-            shared,
-            session_id: String::new(),
-            next_id: HOST_CALL_ID_BASE,
-            capabilities: AgentCapabilities::default(),
-            available_models: Vec::new(),
-            config: SessionConfig::default(),
-        };
-        driver.handshake(&opts, &tx, None, false).await?;
+        let mut driver = Self::new(shared, profile);
+        if let Err(error) = driver.handshake(&opts, &tx, None, false).await {
+            return Err(driver.start_error(error));
+        }
         Ok((driver, rx))
+    }
+
+    fn start_error(&mut self, error: DriverError) -> StartError {
+        let mut start = StartError::from(error);
+        if let Some(failure) = self.failure.take() {
+            start.failure = failure;
+        }
+        start
     }
 
     /// Active ACP session identifier returned by `session/new` or `session/load`.
@@ -336,33 +524,49 @@ impl Driver {
         &self.available_models
     }
 
+    /// Replace the tools a profile lets run without asking
+    /// (`mcp__<server>__<tool>`). A standard ACP App asks for every tool.
+    pub fn set_allowed_tools(&self, tools: Vec<String>) {
+        *self
+            .shared
+            .allowed_tools
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = tools;
+    }
+
     /// Send one user prompt over JSON-RPC (`session/prompt`) without blocking
     /// until turn completion so mid-turn `answer` and `interrupt` calls remain
-    /// responsive.
+    /// responsive. While the App works on a turn it started itself, the prompt
+    /// waits and goes out when that turn closes.
     pub async fn send_prompt(&mut self, prompt: &Prompt) -> Result<(), DriverError> {
         if !self.capabilities.image_prompt {
             let _ = prompt.text_only(&self.shared.label)?;
         }
         let id = self.allocate_id();
-        {
-            let mut active = self
-                .shared
-                .in_flight_prompts
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if !active.is_empty() {
-                return Err(DriverError::Harness(format!(
-                    "{} already has a turn running - wait for it to finish or cancel it first",
-                    self.shared.label
-                )));
-            }
-            active.insert(id);
-        }
         let frame = request_frame(
             id,
             "session/prompt",
             session_prompt_params(&self.session_id, prompt),
         );
+        {
+            let mut live = self.shared.live.lock().unwrap_or_else(|e| e.into_inner());
+            let mut active = self
+                .shared
+                .in_flight_prompts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if !active.is_empty() || live.held.is_some() {
+                return Err(DriverError::Harness(format!(
+                    "{} already has a turn running - wait for it to finish or cancel it first",
+                    self.shared.label
+                )));
+            }
+            if live.turn_open {
+                live.held = Some((id, frame));
+                return Ok(());
+            }
+            active.insert(id);
+        }
         if let Err(err) = self.shared.write_frame(&frame).await {
             self.shared
                 .in_flight_prompts
@@ -492,12 +696,19 @@ impl Driver {
 
     /// Request cancellation of the running turn via `session/cancel`.
     pub async fn interrupt(&mut self) -> Result<(), DriverError> {
+        // A prompt still waiting belongs to the turn being stopped.
+        self.shared
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .held = None;
         let frame = notification_frame("session/cancel", session_cancel_params(&self.session_id));
         self.shared.write_frame(&frame).await
     }
 
     /// Answer an agent `session/request_permission` prompt using one of the
-    /// native `optionId` values the agent offered.
+    /// native `optionId` values the agent offered, or a profile's question
+    /// with the console's reply.
     pub async fn answer(
         &mut self,
         harness_ref: &str,
@@ -505,8 +716,7 @@ impl Driver {
         request: &Value,
     ) -> Result<(), DriverError> {
         let id = decode_request_id(harness_ref)?;
-        validate_permission_choice(choice, request)?;
-        let frame = result_response_frame(id, permission_selected_result(choice));
+        let frame = result_response_frame(id, answer_result(choice, request)?);
         self.shared.write_frame(&frame).await
     }
 
@@ -528,13 +738,12 @@ impl Driver {
         &mut self,
         opts: &SpawnOptions,
         tx: &mpsc::Sender<DriverEvent>,
-        acp_cwd: Option<&std::path::Path>,
+        acp_cwd: Option<&Path>,
         cli_applied_settings: bool,
     ) -> Result<(), DriverError> {
-        let session_cwd = acp_cwd.unwrap_or(&opts.cwd);
-        let init_result = self
-            .call("initialize", initialize_params(env!("CARGO_PKG_VERSION")))
-            .await?;
+        let session_cwd = self.profile.session_cwd(acp_cwd.unwrap_or(&opts.cwd));
+        let init_params = self.profile.initialize_params(env!("CARGO_PKG_VERSION"));
+        let init_result = self.call("initialize", init_params).await?;
         let capabilities = parse_initialize_result(&init_result).map_err(DriverError::Protocol)?;
 
         let mut session = match opts.resume.as_deref() {
@@ -552,21 +761,16 @@ impl Driver {
                     .session_id
                     .lock()
                     .unwrap_or_else(|e| e.into_inner()) = Some(resume_id.to_string());
-                let res = self
-                    .call(
-                        "session/load",
-                        session_load_params(resume_id, session_cwd, &opts.mcp_servers),
-                    )
-                    .await?;
+                let res = self.load_session(resume_id, &session_cwd, opts).await?;
                 parse_session_load_result(resume_id, &res).map_err(DriverError::Protocol)?
             }
             None => {
-                let res = self
-                    .call(
-                        "session/new",
-                        session_new_params(session_cwd, &opts.mcp_servers),
-                    )
-                    .await?;
+                let params = self.profile.session_params(
+                    session_new_params(&session_cwd, &opts.mcp_servers),
+                    opts.permission_mode.as_deref(),
+                );
+                let res = self.call("session/new", params).await?;
+                let res = self.profile.session_result(res);
                 parse_session_new_result(&res).map_err(DriverError::Protocol)?
             }
         };
@@ -583,8 +787,12 @@ impl Driver {
 
         // The mode can change the default model, and the model determines
         // which reasoning levels are available.
+        let standard_mode = opts
+            .permission_mode
+            .as_deref()
+            .filter(|_| self.profile.is_standard());
         let mut mode_applied = false;
-        if let Some(mode) = opts.permission_mode.as_deref() {
+        if let Some(mode) = standard_mode {
             mode_applied = self.set_config(ConfigCategory::Mode, mode).await?;
         }
         if let Some(model) = opts.model.as_deref() {
@@ -599,7 +807,7 @@ impl Driver {
                 session.model = Some(model.to_string());
             }
         }
-        if let Some(mode) = opts.permission_mode.as_deref() {
+        if let Some(mode) = standard_mode {
             if session.permission_mode.as_deref() != Some(mode) {
                 if !mode_applied {
                     self.call(
@@ -618,6 +826,13 @@ impl Driver {
             }
         }
         self.capabilities = capabilities;
+        let mut note = None;
+        if !self.profile.is_standard() {
+            let current = session.permission_mode.take();
+            (session.permission_mode, note) = self
+                .apply_mode(opts.permission_mode.as_deref(), current.as_deref())
+                .await?;
+        }
 
         let _ = tx
             .send(DriverEvent::Initialized {
@@ -634,7 +849,126 @@ impl Driver {
                     .or(session.permission_mode),
             })
             .await;
+        if let Some(text) = note {
+            let _ = tx.send(DriverEvent::Note { text }).await;
+        }
         Ok(())
+    }
+
+    async fn load_session(
+        &mut self,
+        resume_id: &str,
+        cwd: &Path,
+        opts: &SpawnOptions,
+    ) -> Result<Value, DriverError> {
+        let params = |profile: &Profile, cwd: &Path| {
+            profile.session_params(
+                session_load_params(resume_id, cwd, &opts.mcp_servers),
+                opts.permission_mode.as_deref(),
+            )
+        };
+        let first = params(&self.profile, cwd);
+        let result = match self.call("session/load", first).await {
+            Ok(result) => result,
+            Err(error) => {
+                let saved = self.saved_folder(resume_id);
+                let Some(folder) = saved.filter(|folder| folder.as_os_str() != cwd.as_os_str())
+                else {
+                    return Err(error);
+                };
+                self.failure = None;
+                let again = params(&self.profile, &folder);
+                self.call("session/load", again).await?
+            }
+        };
+        Ok(self.profile.session_result(result))
+    }
+
+    /// Where Grok keeps a chat it just said it cannot find.
+    fn saved_folder(&self, resume_id: &str) -> Option<PathBuf> {
+        match (&self.profile.dialect, &self.failure) {
+            (Dialect::Grok { home: Some(home) }, Some(StartFailure::Rpc { data, .. }))
+                if data["code"] == "FS_NOT_FOUND" =>
+            {
+                grok::saved_folder(home, resume_id)
+            }
+            _ => None,
+        }
+    }
+
+    /// Put a profile's App in the permission mode RMA asked for. Returns the
+    /// mode it is in, in RMA's words, and what the user should know about it.
+    async fn apply_mode(
+        &mut self,
+        wanted: Option<&str>,
+        current: Option<&str>,
+    ) -> Result<(Option<String>, Option<String>), DriverError> {
+        let grok = matches!(self.profile.dialect, Dialect::Grok { .. });
+        let planning = if grok {
+            self.shared
+                .live
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .plan_mode
+        } else {
+            current == Some("plan")
+        };
+        let Some(wanted) = wanted else {
+            let mode = if planning {
+                Some(PERMISSION_PLAN)
+            } else {
+                current.and_then(normalize_canonical_permission)
+            };
+            return Ok((mode.map(String::from), None));
+        };
+        let Some(mode) = normalize_canonical_permission(wanted) else {
+            return Err(DriverError::Harness(format!(
+                "{} has no permission mode '{wanted}'",
+                self.shared.label
+            )));
+        };
+        // A resumed chat can still be planning from before.
+        let leave_plan = planning.then_some("default");
+        let native = match mode {
+            PERMISSION_PLAN => Some("plan"),
+            _ if grok => leave_plan,
+            PERMISSION_MANUAL => Some("default"),
+            PERMISSION_ACCEPT_EDITS => Some("accept-edits"),
+            PERMISSION_AUTO => Some("auto"),
+            // Antigravity takes this one on its command line.
+            PERMISSION_BYPASS => leave_plan,
+            _ => None,
+        };
+        let applied = match native {
+            Some(native) => self.set_mode(native).await,
+            None => Ok(()),
+        };
+        let Err(error) = applied else {
+            return Ok((Some(mode.to_string()), None));
+        };
+        let refused = matches!(
+            self.failure,
+            Some(StartFailure::Rpc {
+                code: INVALID_PARAMS_CODE,
+                ..
+            })
+        );
+        if native != Some("auto") || !refused {
+            return Err(error);
+        }
+        // Never looser than asked for: without Auto, the App asks.
+        self.failure = None;
+        self.set_mode("default").await?;
+        let note = format!(
+            "{} can't use Auto on this computer, so it runs in Manual.",
+            self.shared.label
+        );
+        Ok((Some(PERMISSION_MANUAL.to_string()), Some(note)))
+    }
+
+    async fn set_mode(&mut self, mode: &str) -> Result<(), DriverError> {
+        let params = session_set_mode_params(&self.session_id, mode);
+        self.call("session/set_mode", params).await.map(drop)
     }
 
     fn allocate_id(&mut self) -> u64 {
@@ -661,10 +995,27 @@ impl Driver {
             self.shared.pending.abandon(id);
             return Err(err);
         }
-        self.shared
-            .pending
-            .await_response(id, rx, method, timeout)
-            .await
+        let error = match self.shared.pending.await_response(id, rx, timeout).await {
+            Ok(result) => return Ok(result),
+            Err(error) => error,
+        };
+        let (failure, error) = match error {
+            CallError::Rpc(error) => (
+                StartFailure::Rpc {
+                    method: method.to_string(),
+                    code: error["code"].as_i64().unwrap_or(0),
+                    data: error["data"].clone(),
+                },
+                DriverError::Harness(self.profile.rpc_error(&self.shared.label, method, &error)),
+            ),
+            CallError::TimedOut => (
+                StartFailure::TimedOut,
+                DriverError::Protocol(format!("ACP {method} timed out")),
+            ),
+            CallError::Gone => (StartFailure::Exited, DriverError::Gone),
+        };
+        self.failure = Some(failure);
+        Err(error)
     }
 }
 
@@ -708,10 +1059,10 @@ async fn read_stdout<R>(
     mut reader: LineReader<BufReader<R>>,
     tx: mpsc::Sender<DriverEvent>,
     shared: Arc<Shared>,
+    mut stream: Stream,
 ) where
     R: AsyncRead + Unpin,
 {
-    let mut state = SessionStreamState::default();
     let mut reply = String::new();
     loop {
         let line = match reader.next_line().await {
@@ -738,112 +1089,72 @@ async fn read_stdout<R>(
             .unwrap_or_else(|e| e.into_inner())
             .clone();
 
-        match classify_frame(value) {
+        let session = expected_session.as_deref();
+
+        let (mut output, answer, released) = match classify_frame(value) {
             IncomingFrame::Response { id, frame } => {
-                let was_prompt = shared
+                let (events, released) =
+                    shared.read_frame(&mut stream, Some(id), |stream, turn, was_prompt| {
+                        if was_prompt {
+                            return Some(stream.on_prompt_response(&frame, session, turn));
+                        }
+                        stream.on_response(&frame);
+                        None
+                    });
+                let Some(events) = events else {
+                    shared.pending.deliver(id, frame);
+                    continue;
+                };
+                let output: Vec<_> = take_reply(&mut reply).into_iter().chain(events).collect();
+                (output, None, released)
+            }
+            IncomingFrame::Notification { method, params } => {
+                let (events, released) = shared.read_frame(&mut stream, None, |stream, turn, _| {
+                    stream.on_notification(&method, &params, session, turn)
+                });
+                (in_transcript_order(&mut reply, events), None, released)
+            }
+            IncomingFrame::Request { id, method, frame } => {
+                let allowed = shared
+                    .allowed_tools
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let (step, released) = shared.read_frame(&mut stream, None, |stream, turn, _| {
+                    stream.on_request(&id, &method, &frame, session, turn, &allowed)
+                });
+                (step.events, step.reply, released)
+            }
+            IncomingFrame::Ignored => continue,
+        };
+        if released.is_some() {
+            output.extend(take_reply(&mut reply));
+        }
+        for event in output {
+            if tx.send(event).await.is_err() {
+                shared.pending.clear();
+                return;
+            }
+        }
+        if let Some(answer) = answer {
+            let _ = shared.write_frame(&answer).await;
+        }
+        if let Some((id, prompt)) = released {
+            if let Err(error) = shared.write_frame(&prompt).await {
+                shared
                     .in_flight_prompts
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&id);
-                if was_prompt {
-                    state.on_turn_finished();
-                    for event in take_reply(&mut reply)
-                        .into_iter()
-                        .chain(prompt_response_events(&frame))
-                    {
-                        if tx.send(event).await.is_err() {
-                            shared.pending.clear();
-                            return;
-                        }
-                    }
-                } else {
-                    shared.pending.deliver(id, frame);
-                }
+                let _ = tx
+                    .send(DriverEvent::TurnCompleted {
+                        subtype: "error".to_string(),
+                        coarse: TurnOutcome::Failed,
+                        is_error: true,
+                        error_message: Some(format!("The message could not be sent: {error}")),
+                    })
+                    .await;
             }
-            IncomingFrame::Notification { method, params } => {
-                if method == "session/update" {
-                    // session/load can replay old reasoning and tool calls
-                    // as well as text. Keep metadata, not transcript items.
-                    let active = !shared
-                        .in_flight_prompts
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .is_empty();
-                    if !active
-                        && matches!(
-                            params
-                                .pointer("/update/sessionUpdate")
-                                .and_then(Value::as_str),
-                            Some(
-                                "agent_message_chunk"
-                                    | "agent_thought_chunk"
-                                    | "tool_call"
-                                    | "tool_call_update"
-                            )
-                        )
-                    {
-                        continue;
-                    }
-                    let events = state.on_session_update(&params, expected_session.as_deref());
-                    let mut output = Vec::new();
-                    for event in events {
-                        match event {
-                            DriverEvent::TextDelta { ref text } => {
-                                if reply.len() + text.len() > MAX_BUFFERED_REPLY_BYTES {
-                                    output.extend(take_reply(&mut reply));
-                                }
-                                if text.len() > MAX_BUFFERED_REPLY_BYTES {
-                                    output.push(DriverEvent::AssistantText { text: text.clone() });
-                                    continue;
-                                }
-                                reply.push_str(text);
-                            }
-                            // Save the text above the tool card in transcript order.
-                            DriverEvent::ToolStarted { .. } => {
-                                output.extend(take_reply(&mut reply))
-                            }
-                            _ => {}
-                        }
-                        output.push(event);
-                    }
-                    for event in output {
-                        if tx.send(event).await.is_err() {
-                            shared.pending.clear();
-                            return;
-                        }
-                    }
-                }
-            }
-            IncomingFrame::Request { id, method, frame } => {
-                if method == "session/request_permission" {
-                    match state.on_permission_request(&id, &frame, expected_session.as_deref()) {
-                        Some(event) => {
-                            if tx.send(event).await.is_err() {
-                                shared.pending.clear();
-                                return;
-                            }
-                        }
-                        None => {
-                            let reply = error_response_frame(
-                                id,
-                                INVALID_PARAMS_CODE,
-                                "permission request does not match the active ACP session",
-                            );
-                            let _ = shared.write_frame(&reply).await;
-                        }
-                    }
-                } else {
-                    // Reject unadvertised agent-to-client requests so the child
-                    // never stalls waiting for a host capability we set to false.
-                    let reply = error_response_frame(
-                        id,
-                        METHOD_NOT_FOUND_CODE,
-                        &format!("unsupported ACP client method '{method}'"),
-                    );
-                    let _ = shared.write_frame(&reply).await;
-                }
-            }
-            IncomingFrame::Ignored => {}
         }
     }
     shared.pending.clear();
@@ -856,6 +1167,34 @@ async fn read_stdout<R>(
         let _ = tx.send(event).await;
     }
     let _ = tx.send(DriverEvent::StdoutClosed).await;
+}
+
+/// Stream text as it comes, and save it whole above whatever follows it.
+fn in_transcript_order(reply: &mut String, events: Vec<DriverEvent>) -> Vec<DriverEvent> {
+    let mut output = Vec::new();
+    for event in events {
+        match event {
+            DriverEvent::TextDelta { ref text } => {
+                if reply.len() + text.len() > MAX_BUFFERED_REPLY_BYTES {
+                    output.extend(take_reply(reply));
+                }
+                if text.len() > MAX_BUFFERED_REPLY_BYTES {
+                    output.push(DriverEvent::AssistantText { text: text.clone() });
+                    continue;
+                }
+                reply.push_str(text);
+            }
+            // A subagent's call sits on a card that is already there.
+            DriverEvent::ToolStarted {
+                parent_call_id: None,
+                ..
+            }
+            | DriverEvent::TurnCompleted { .. } => output.extend(take_reply(reply)),
+            _ => {}
+        }
+        output.push(event);
+    }
+    output
 }
 
 fn take_reply(reply: &mut String) -> Option<DriverEvent> {
@@ -970,7 +1309,7 @@ async fn discard_child(child: &Arc<AsyncMutex<Child>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openremote_core::TurnOutcome;
+    use crate::protocol::METHOD_NOT_FOUND_CODE;
     use openremote_harness::{Image, McpServer};
     use serde_json::json;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};

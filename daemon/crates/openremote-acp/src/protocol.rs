@@ -14,6 +14,8 @@ use openremote_harness::{
 };
 use serde_json::{Value, json};
 
+use crate::dialect::grok;
+
 /// JSON-RPC wire version mandated by ACP.
 pub const JSONRPC_VERSION: &str = "2.0";
 
@@ -563,7 +565,7 @@ pub fn answer_outcome(choice: &str, request: &Value, tool_name: Option<&str>) ->
             })
         });
     AnswerOutcome {
-        interrupts_turn: false,
+        interrupts_turn: grok::ends_turn(kind, request),
         session_grant: (kind == Some("allow_always"))
             .then(|| tool_name.unwrap_or("tool").to_string()),
     }
@@ -646,7 +648,7 @@ pub fn prompt_response_events(frame: &Value) -> Vec<DriverEvent> {
     events
 }
 
-fn coarse_stop_reason(stop_reason: &str) -> (TurnOutcome, bool) {
+pub(crate) fn coarse_stop_reason(stop_reason: &str) -> (TurnOutcome, bool) {
     match stop_reason {
         "end_turn" => (TurnOutcome::Completed, false),
         "cancelled" => (TurnOutcome::Interrupted, false),
@@ -670,6 +672,11 @@ impl SessionStreamState {
     pub fn on_turn_finished(&mut self) {
         self.tool_names.clear();
         self.started_tools.clear();
+    }
+
+    /// Whether a call is still running.
+    pub(crate) fn knows_tool(&self, tool_use_id: &str) -> bool {
+        self.tool_names.contains_key(tool_use_id)
     }
 
     /// Translate one `session/update` notification's `params` into driver events.

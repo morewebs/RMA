@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::time::Duration;
 
-use openremote_acp::{AcpHarnessConfig, Driver, DriverEvent, Resolution, SpawnOptions};
+use openremote_acp::{
+    AcpHarnessConfig, Driver, DriverEvent, Profile, Resolution, SpawnOptions, StartFailure,
+};
 use openremote_core::TurnOutcome;
 use openremote_harness::Prompt;
 use serde_json::{Value, json};
@@ -32,9 +34,10 @@ fn main() {
     runtime.block_on(async {
         test_real_stdio_session_lifecycle().await;
         test_handshake_crash_surfaces_stderr_promptly().await;
+        test_a_profile_learns_why_the_start_failed().await;
     });
 
-    println!("stdio_process: 2 passed, 0 failed");
+    println!("stdio_process: 3 passed, 0 failed");
 }
 
 fn write_stdout(value: &Value) {
@@ -351,4 +354,24 @@ async fn test_handshake_crash_surfaces_stderr_promptly() {
         msg.contains("missing auth token"),
         "expected stderr tail spliced into error, got: {msg}"
     );
+}
+
+async fn test_a_profile_learns_why_the_start_failed() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let missing = temp.path().join("no-such-app");
+    let exe = std::env::current_exe().expect("current_exe");
+    for (program, expected) in [(exe, StartFailure::Exited), (missing, StartFailure::Spawn)] {
+        let mut command = tokio::process::Command::new(program);
+        command.env(MOCK_ENV_KEY, "crash");
+        let opts = SpawnOptions {
+            cwd: temp.path().to_path_buf(),
+            ..Default::default()
+        };
+        let profile = Profile::antigravity(Vec::new());
+        let start = match Driver::spawn_with_profile("Mock", command, opts, profile).await {
+            Ok(_) => panic!("must fail to start"),
+            Err(start) => start,
+        };
+        assert_eq!(start.failure, expected, "{start}");
+    }
 }
