@@ -520,6 +520,27 @@ async fn an_open_chat_gets_the_hook_with_its_next_message() {
     assert!(hooked());
 }
 
+/// Pi's words come as fragments, never as a whole message.
+#[tokio::test]
+async fn an_open_chat_whose_agent_streams_gets_the_hook_too() {
+    let daemon = start_daemon(&[]).await;
+    let ws = workspace(None);
+    let id = chat_in(&daemon, &ws, "pi").await;
+    let path = format!("/sessions/{id}/events");
+    let hooked = || {
+        let handed = std::fs::read_to_string(ws.path().join("fixture-pi-mcp"));
+        handed.unwrap_or_default().contains("chat-hook")
+    };
+    assert_eq!(prompt(&daemon, &id, "one", "hello").await, 200);
+    until_count(&daemon, &path, "turn.completed", 1).await;
+    assert!(!hooked());
+    let folder = hook_plugin(json!(["tool_end"]));
+    install(&daemon, folder.path()).await;
+    assert_eq!(prompt(&daemon, &id, "two", "again").await, 200);
+    until_count(&daemon, &path, "turn.completed", 2).await;
+    assert!(hooked());
+}
+
 #[tokio::test]
 async fn a_plugin_hears_that_nobody_waits_for_its_tool_any_more() {
     let daemon = start_daemon(&[]).await;

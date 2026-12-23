@@ -978,12 +978,18 @@ impl Supervisor {
         self.with_store(|s| s.events_after(id, None).unwrap_or_default())
     }
 
-    /// Whether the chat's agent has ever said something.
+    /// Whether the chat's agent has ever said something. Some Apps give their
+    /// words only as fragments.
     fn has_reply(&self, id: &SessionId) -> bool {
-        self.turn_events(id).iter().any(|event| {
-            matches!(&event.payload, EventPayload::MessageAdded { message }
-                if message.role == openremote_core::MessageRole::Assistant)
-        })
+        self.turn_events(id)
+            .iter()
+            .any(|event| match &event.payload {
+                EventPayload::MessageAdded { message } => {
+                    message.role == openremote_core::MessageRole::Assistant
+                }
+                EventPayload::MessageDelta { .. } => true,
+                _ => false,
+            })
     }
 
     fn publish_batch(&self, id: &SessionId, events: &[Event]) {
@@ -3571,6 +3577,13 @@ impl Supervisor {
         let Some(hooks) = self.turn_hooks.get() else {
             return HookContext::Send(None);
         };
+        // A chat that could not be started again with the hooks yet has no
+        // plugin's tools either: words about them wait until it is.
+        let without = !lock_recovering(&entry.process).tool_hook
+            && self.session(id).is_ok_and(|s| {
+                let on_plan = s.app_account_id.is_some();
+                self.tool_hook_for(id, &s.harness, on_plan).is_some()
+            });
         let room = {
             let driver = entry.driver.lock().await;
             HookRoom {
@@ -3579,7 +3592,7 @@ impl Supervisor {
                 } else {
                     HOOK_CONTEXT
                 },
-                tools: driver.rides_mcp(),
+                tools: driver.rides_mcp() && !without,
             }
         };
         let turn = self.current_turn(id);

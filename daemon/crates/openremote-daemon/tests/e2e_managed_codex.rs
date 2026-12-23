@@ -297,6 +297,15 @@ async fn two_codex_accounts_keep_distinct_homes_on_start_and_resume() {
         let id = reply["id"].as_str().unwrap().to_owned();
         let row = until_status(&daemon, &id, &["idle"]).await;
         assert_eq!(row["app_account_id"].as_str(), Some(account.as_str()));
+        // Codex saves a conversation with its first message.
+        request(
+            &daemon,
+            "POST",
+            &format!("/sessions/{id}/prompts"),
+            Some(json!({ "request_id": format!("say-{id}"), "text": "hello" })),
+        )
+        .await;
+        until_status(&daemon, &id, &["idle"]).await;
         sessions.push((id, account));
     }
     for (id, account) in sessions.into_iter().rev() {
