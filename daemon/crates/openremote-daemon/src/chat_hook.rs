@@ -128,6 +128,8 @@ fn claude_text(response: &Value) -> (Option<String>, bool) {
         if let Some(whole) = persisted(response) {
             return (Some(whole), true);
         }
+        // Other words in the place of the head would lose the way to the rest.
+        let whole = response.get("persistedOutputPath").is_none();
         let side = |k| text(response, &[k]).unwrap_or_default();
         let (out, err) = (side("stdout"), side("stderr"));
         let joined = [out, err]
@@ -135,7 +137,7 @@ fn claude_text(response: &Value) -> (Option<String>, bool) {
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
-        return (Some(joined), true);
+        return (Some(joined), whole);
     }
     if response.get("type") == Some(&json!("text")) {
         if let Some(s) = response.pointer("/file/content").and_then(Value::as_str) {
@@ -149,6 +151,11 @@ fn claude_text(response: &Value) -> (Option<String>, bool) {
         if let Some(s) = text(response, &["content"]) {
             return (Some(s.to_string()), true);
         }
+    }
+    // Glob, and Grep unless it is asked for more, give a list and no text.
+    if let Some(names) = response.get("filenames").and_then(Value::as_array) {
+        let names: Vec<&str> = names.iter().filter_map(Value::as_str).collect();
+        return (Some(names.join("\n")), false);
     }
     (Some(response.to_string()), false)
 }
@@ -235,6 +242,32 @@ fn plain_text(response: &Value) -> (String, bool) {
     (response.to_string(), false)
 }
 
+/// The text the agent reads in Grok's own results for a read, a list, an MCP
+/// call, an edit and a search.
+fn grok_text(response: &Value) -> Option<String> {
+    let words = [
+        "/FileContent/content",
+        "/Content/content",
+        "/output/OkayOutput",
+        "/EditsApplied/tool_output_for_prompt",
+    ]
+    .iter()
+    .find_map(|at| response.pointer(at)?.as_str());
+    if let Some(words) = words {
+        return Some(words.to_string());
+    }
+    // A search comes as a list of bytes.
+    if response.get("type") != Some(&json!("GrepSearch")) {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> = response["stdout"]
+        .as_array()?
+        .iter()
+        .map(|b| u8::try_from(b.as_u64()?).ok())
+        .collect();
+    Some(String::from_utf8_lossy(&bytes?).into_owned())
+}
+
 /// Whether a file is one an agent looks at instead of reading. Grok gives
 /// the text beside the picture and says nothing of the picture.
 fn is_picture(input: &Value) -> bool {
@@ -264,23 +297,26 @@ pub fn read(app: &str, raw: &Value) -> Option<Call> {
         .cloned()
         .unwrap_or(Value::Null);
     let mut input = native.clone();
-    // Grok calls every MCP tool through one of its own.
-    if app == "grok" && name == "use_tool" {
-        if let Some(inner) = text(&native, &["tool_name", "name"]) {
+    // Grok calls every MCP tool through one of its own, and tells of the
+    // call with that one's input.
+    if app == "grok" {
+        if let Some(inner) = text(&native, &["tool_name"]) {
             name = format!("mcp__{inner}");
-            input = native
-                .get("tool_input")
-                .or_else(|| native.get("arguments"))
-                .cloned()
-                .unwrap_or(Value::Null);
+            input = native.get("tool_input").cloned().unwrap_or(Value::Null);
         }
     }
-    let kind = kind_of(&name);
+    // OpenCode's names do not say it: RMA's own script there does.
+    let kind = if raw.get("mcp") == Some(&json!(true)) {
+        "mcp"
+    } else {
+        kind_of(&name)
+    };
     let input = shared_input(kind, &input);
     let response = raw
         .get("tool_response")
         .or_else(|| raw.get("toolResult"))
         .unwrap_or(&Value::Null);
+    let id = text(raw, &["tool_use_id", "toolUseId"]).unwrap_or_default();
     let (output, can_replace) = match phase {
         Phase::Start => (None, false),
         Phase::End if failed => (
@@ -290,24 +326,33 @@ pub fn read(app: &str, raw: &Value) -> Option<Call> {
         ),
         Phase::End if app == "claude" => claude_text(response),
         Phase::End => {
-            let (words, whole) = plain_text(response);
+            let (words, whole) = match grok_text(response).filter(|_| app == "grok") {
+                Some(words) => (words, true),
+                None => plain_text(response),
+            };
             let shown = app == "grok" && kind == "read" && is_picture(&input);
-            (Some(words), whole && !shown)
+            // Codex would make the agent's own script fail at this call.
+            let scripted = app == "codex" && id.starts_with("exec-");
+            (Some(words), whole && !shown && !scripted)
         }
     };
+    // Grok names a subagent by its type and its own session.
+    let agent = text(raw, &["agent_id"])
+        .map(|id| (id, text(raw, &["agent_type"])))
+        .or_else(|| {
+            let kind = text(raw, &["subagentType"])?;
+            Some((text(raw, &["sessionId"]).unwrap_or_default(), Some(kind)))
+        });
     Some(Call {
         phase,
-        id: text(raw, &["tool_use_id", "toolUseId"])
-            .unwrap_or_default()
-            .to_string(),
+        id: id.to_string(),
         kind,
         input,
         name,
         output,
         is_error: failed || raw.get("is_error") == Some(&json!(true)),
         can_replace,
-        agent: text(raw, &["agent_id"])
-            .map(|id| json!({"id": id, "type": text(raw, &["agent_type"])})),
+        agent: agent.map(|(id, kind)| json!({"id": id, "type": kind})),
     })
 }
 
@@ -343,8 +388,15 @@ pub fn answer(app: &str, raw: &Value, call: &Call, reply: &Value) -> Option<Valu
             Some(said)
         }
         // Codex has no replace field: a block after the call puts its reason
-        // where the output was.
+        // where the output was. It ignores a block with a blank reason.
         "codex" if output.is_some() => {
+            let output = output.map(|s| {
+                if s.trim().is_empty() {
+                    "(no output)"
+                } else {
+                    s
+                }
+            });
             let words: Vec<&str> = output.into_iter().chain(context).collect();
             Some(json!({"decision": "block", "reason": words.join("\n\n")}))
         }
@@ -488,7 +540,7 @@ mod tests {
     fn claudes_results_keep_their_own_shape() {
         let shell = end(
             "Bash",
-            json!({"stdout": "a", "stderr": "b", "interrupted": false, "persistedOutputPath": "p"}),
+            json!({"stdout": "a", "stderr": "b", "interrupted": false}),
         );
         assert_eq!(read("claude", &shell).unwrap().output.unwrap(), "a\nb");
         let new = &swap("claude", &shell)["hookSpecificOutput"]["updatedToolOutput"];
@@ -511,14 +563,178 @@ mod tests {
             "Bash",
             json!({"stdout": "head", "persistedOutputPath": file}),
         );
-        let output = read("claude", &raw).unwrap().output;
+        let seen = || {
+            let call = read("claude", &raw).unwrap();
+            (call.output.unwrap(), call.can_replace)
+        };
+        assert_eq!(seen(), ("head and tail".into(), true));
+        let new = &swap("claude", &raw)["hookSpecificOutput"]["updatedToolOutput"];
+        assert_eq!(*new, json!({"stdout": "NEW", "stderr": ""}));
+        // Too long, or gone: the head is what there is, and it stays.
+        let long = std::fs::File::options().write(true).open(&file).unwrap();
+        long.set_len(PERSISTED_LIMIT + 1).unwrap();
+        drop(long);
+        let too_long = seen();
         let _ = std::fs::remove_file(&file);
-        assert_eq!(output.as_deref(), Some("head and tail"));
-        // Gone or unreadable: the head is what there is.
+        assert_eq!(too_long, ("head".into(), false));
+        assert_eq!(seen(), ("head".into(), false));
+    }
+
+    #[test]
+    fn a_list_of_files_comes_as_one_name_per_line() {
+        for (tool, response) in [
+            (
+                "Glob",
+                json!({"filenames": ["a.txt", "b.txt"], "numFiles": 2, "truncated": false}),
+            ),
+            (
+                "Grep",
+                json!({"mode": "files_with_matches", "filenames": ["a.txt", "b.txt"], "numFiles": 2}),
+            ),
+        ] {
+            let call = read("claude", &end(tool, response)).unwrap();
+            assert_eq!(call.output.as_deref(), Some("a.txt\nb.txt"));
+            assert!(!call.can_replace);
+        }
+        let lines = json!({"mode": "content", "content": "a.txt:1:x", "filenames": []});
+        let call = read("claude", &end("Grep", lines)).unwrap();
+        assert_eq!(call.output.as_deref(), Some("a.txt:1:x"));
+        assert!(call.can_replace);
+    }
+
+    #[test]
+    fn codex_keeps_the_output_of_a_call_its_script_made() {
+        let mut raw = end("Bash", json!("a"));
+        assert!(read("codex", &raw).unwrap().can_replace);
+        raw["tool_use_id"] = json!("exec-1b2c");
+        let call = read("codex", &raw).unwrap();
+        assert_eq!(call.output.as_deref(), Some("a"));
+        let both = json!({"output": "N", "context": "note"});
         assert_eq!(
-            read("claude", &raw).unwrap().output.as_deref(),
-            Some("head")
+            answer("codex", &raw, &call, &both).unwrap(),
+            json!({"hookSpecificOutput":
+                {"hookEventName": "PostToolUse", "additionalContext": "note"}})
         );
+    }
+
+    #[test]
+    fn codex_is_never_given_a_blank_reason() {
+        let raw = end("Bash", json!("a"));
+        let call = read("codex", &raw).unwrap();
+        for (reply, reason) in [
+            (json!({"output": ""}), "(no output)"),
+            (json!({"output": " \n"}), "(no output)"),
+            (
+                json!({"output": "", "context": "note"}),
+                "(no output)\n\nnote",
+            ),
+        ] {
+            let said = answer("codex", &raw, &call, &reply).unwrap();
+            assert_eq!(said["reason"], reason);
+        }
+    }
+
+    /// What Grok 1.0.77 sends after a call.
+    fn grok_end(tool: &str, input: Value, result: Value) -> Value {
+        json!({"hook_event_name": "PostToolUse", "sessionId": "s1", "toolName": tool,
+               "toolUseId": "c1", "toolInput": input, "toolResult": result})
+    }
+
+    #[test]
+    fn groks_results_come_as_the_text_the_agent_reads() {
+        let found = "Found 1 matching lines\na.txt\n2:two";
+        for (tool, result, words) in [
+            (
+                "read_file",
+                json!({"type": "ReadFile", "FileContent": {"content": "1→one\ntwo\n",
+                       "raw_output": "one\ntwo\n", "offset": null, "total_lines": 2}}),
+                "1→one\ntwo\n",
+            ),
+            (
+                "list_dir",
+                json!({"type": "ListDir", "Content": {"content": "- a.txt", "absolute_root_path": "/w"}}),
+                "- a.txt",
+            ),
+            (
+                "grep",
+                json!({"type": "GrepSearch", "stdout": found.as_bytes(), "stderr": [], "exit_code": 0}),
+                found,
+            ),
+            (
+                "search_replace",
+                json!({"type": "SearchReplace", "EditsApplied": {"old_string": "a", "new_string": "b",
+                       "tool_output_for_prompt": "The file has been updated."}}),
+                "The file has been updated.",
+            ),
+        ] {
+            let raw = grok_end(tool, json!({}), result);
+            assert_eq!(read("grok", &raw).unwrap().output.as_deref(), Some(words));
+            assert_eq!(
+                swap("grok", &raw)["hookSpecificOutput"]["updatedToolOutput"],
+                "NEW"
+            );
+        }
+        let raw = grok_end(
+            "read_file",
+            json!({}),
+            json!({"type": "ReadFile", "New": 1}),
+        );
+        assert!(!read("grok", &raw).unwrap().can_replace);
+    }
+
+    #[test]
+    fn an_mcp_call_in_grok_has_its_own_name_and_input() {
+        let input = json!({"tool_name": "openremote__rows", "tool_input": {"n": 2}});
+        let mut raw = grok_end(
+            "openremote__rows",
+            input,
+            json!({"type": "MCP", "tool_name": "rows", "server_name": "openremote",
+                   "output": {"OkayOutput": "row1 row2"}}),
+        );
+        let after = read("grok", &raw).unwrap();
+        assert_eq!(after.output.as_deref(), Some("row1 row2"));
+        assert!(after.can_replace);
+        raw["hook_event_name"] = json!("PreToolUse");
+        for call in [after, read("grok", &raw).unwrap()] {
+            assert_eq!(
+                (call.name.as_str(), call.kind),
+                ("mcp__openremote__rows", "mcp")
+            );
+            assert_eq!(call.input, json!({"n": 2}));
+        }
+    }
+
+    #[test]
+    fn a_subagents_call_says_so() {
+        let mut raw = grok_end("list_dir", json!({}), json!("a"));
+        assert_eq!(read("grok", &raw).unwrap().agent, None);
+        raw["subagentType"] = json!("general-purpose");
+        assert_eq!(
+            read("grok", &raw).unwrap().agent,
+            Some(json!({"id": "s1", "type": "general-purpose"}))
+        );
+        let mut raw = end("Bash", json!("a"));
+        raw["agent_id"] = json!("a1");
+        raw["agent_type"] = json!("Explore");
+        for app in ["claude", "opencode"] {
+            assert_eq!(
+                read(app, &raw).unwrap().agent,
+                Some(json!({"id": "a1", "type": "Explore"}))
+            );
+        }
+    }
+
+    #[test]
+    fn opencodes_script_marks_an_mcp_call_and_a_failed_one() {
+        let mut raw = end("my_probe_rows", json!([{"type": "text", "text": "a"}]));
+        assert_eq!(read("opencode", &raw).unwrap().kind, "other");
+        raw["mcp"] = json!(true);
+        assert_eq!(read("opencode", &raw).unwrap().kind, "mcp");
+        let raw = json!({"hook_event_name": "PostToolUseFailure", "tool_name": "read",
+                         "tool_input": {}, "error": "File not found"});
+        let call = read("opencode", &raw).unwrap();
+        assert_eq!(call.output.as_deref(), Some("File not found"));
+        assert_eq!((call.is_error, call.can_replace), (true, false));
     }
 
     #[test]

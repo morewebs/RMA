@@ -77,6 +77,8 @@ impl SessionDriver {
             | SessionDriver::Acp(_) => true,
             // Pi says so itself at start: an older one has no MCP.
             SessionDriver::Pi(driver) => driver.rides_mcp(),
+            // Grok has them only in chats that run from RMA's agent file.
+            SessionDriver::Grok(driver) => driver.rides_mcp(),
             // A plugin driver says so in its manifest (`"mcp": true`).
             SessionDriver::Plugin(driver) => driver.rides_mcp(),
             _ => false,

@@ -303,9 +303,17 @@ only: a WASM or JavaScript plugin that declares one is refused.
 The last three (the tool hooks) work in Claude Code, Codex, OpenCode, Pi
 (0.99.0 and later) and Grok. Antigravity does not give its hooks a tool's
 output and Codex on a ChatGPT plan takes none, so a plugin hears of no tool
-calls there. No hook can approve a call: one a plugin says nothing about asks
-the user whatever it would have asked. A chat that is already open gets the
-hooks with its next message.
+calls there. Grok runs the hooks from an agent file RMA writes for the chat.
+When the user has a default agent of their own in Grok (`[agent]` in its config
+or `GROK_AGENT`), RMA adds the hooks to a copy of it. It leaves the agent alone
+when it cannot tell which file Grok would use (a project has an agent of that
+name too, for one) or when the agent's settings hold more than a name, a
+description, a prompt mode and a model. Tool hooks and plugins' tools are then
+off in that user's Grok chats.
+
+No hook can approve a call: one a plugin says nothing about asks the user
+whatever it would have asked. A chat that is already open gets the hooks with
+its next message.
 
 None of these are Claude Code hooks, which go in the plugin's `hooks/` folder
 and reach Claude chats only. [protocol.md](protocol.md#turn-hooks) has the

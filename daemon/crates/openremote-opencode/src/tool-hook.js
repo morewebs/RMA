@@ -43,10 +43,35 @@ function ask(input) {
   });
 }
 
-const call = (event) => ({
+/// An MCP tool's namespace is its server's name, in the letters a tool's name
+/// may have. OpenCode's own tools have namespaces too.
+async function isMcp(ctx, event) {
+  const namespace = event.info?.options?.namespace;
+  if (!namespace) return false;
+  try {
+    const { data } = await ctx.mcp.list();
+    return data.some(({ name }) => name.replace(/[^a-zA-Z0-9_-]/g, "_") === namespace);
+  } catch {
+    return false;
+  }
+}
+
+/// A subagent works in a session under the chat's own.
+async function subagent(ctx, event) {
+  try {
+    const session = await ctx.session.get({ sessionID: event.sessionID });
+    return session.parentID ? { agent_id: event.sessionID, agent_type: event.agent } : {};
+  } catch {
+    return {};
+  }
+}
+
+const call = async (ctx, event) => ({
   tool_name: event.tool,
   tool_use_id: event.id,
   tool_input: event.input,
+  mcp: await isMcp(ctx, event),
+  ...(await subagent(ctx, event)),
 });
 
 export default {
@@ -54,15 +79,27 @@ export default {
   async setup(ctx) {
     if (!hook) return;
     await ctx.tool.hook("execute.before", async (event) => {
-      const { deny } = await ask({ hook_event_name: "PreToolUse", ...call(event) });
+      const { deny } = await ask({ hook_event_name: "PreToolUse", ...(await call(ctx, event)) });
       if (deny) throw new Error(deny);
     });
     await ctx.tool.hook("execute.after", async (event) => {
+      // The agent's own script reads this one, and drops what is added to it.
+      if (event.codemode) return;
+      if (event.status === "error") {
+        const message = event.error?.message ?? "";
+        const { context } = await ask({
+          hook_event_name: "PostToolUseFailure",
+          ...(await call(ctx, event)),
+          error: message,
+        });
+        if (context) event.error = { ...event.error, message: `${message}\n${context}` };
+        return;
+      }
       const content = event.result?.content;
       if (!Array.isArray(content)) return;
       const { output, context } = await ask({
         hook_event_name: "PostToolUse",
-        ...call(event),
+        ...(await call(ctx, event)),
         tool_response: content,
       });
       const text = (words) => (typeof words === "string" ? [{ type: "text", text: words }] : []);

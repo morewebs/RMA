@@ -26,9 +26,10 @@ these ways, and each is kept small because it is paid again and again:
 
 Claude Code, Codex, OpenCode, ACP, Pi 0.99.0 and later, and plugin Apps whose
 manifest says `"mcp": true` (and granted `AgentTools`) get the tools and the
-tabs note. Antigravity and older Pi get neither, and nor does Grok unless a plugin with
-tool hooks is on: its chats then start from an agent file that names RMA's MCP
-server. A Pi with MCP turned off
+tabs note. Antigravity and older Pi get neither, and nor does Grok unless a
+plugin with tool hooks is on: its chats then start from an agent file that names
+RMA's MCP server, unless the user's own default agent
+[cannot be added to](plugins/authoring.md#hooks). A Pi with MCP turned off
 or taken over by another extension gets neither too. Bot briefs and hook
 context do not depend on either. A Pi team worker is briefed with
 `rma-cli team` rather than the team tools.
@@ -194,7 +195,7 @@ servers are not compressed by RMA.
 
 **Read-only tools run without asking.** The read-only RMA tools (browser reads,
 team reads, `read_chat`, and `plugin_tool_info`) reach Claude Code through
-`--allowedTools` and Codex as
+`--allowedTools`, Grok through `--allow` and Codex as
 `mcp_servers.<server>.tools.<tool>.approval_mode = "approve"`, except
 `agents_report`, which sends a note to the lead and so still asks on Codex.
 On Pi, RMA's extension does the asking: the same list, and any tool its server

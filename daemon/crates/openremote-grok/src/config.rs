@@ -7,7 +7,7 @@
 //!   `default_reasoning_effort`) - grok's own words for what a fresh chat
 //!   runs. The wire's first-turn `system/init` replaces it with the truth.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use openremote_harness::ModelDescriptor;
 use serde_json::Value;
@@ -38,6 +38,112 @@ fn pretty_name(id: &str, name: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Grok's own folder as its process sees it.
+pub(crate) fn home() -> Option<PathBuf> {
+    match std::env::var_os("GROK_HOME").filter(|dir| !dir.is_empty()) {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => grok_home(),
+    }
+}
+
+/// The agent a chat in `cwd` runs as when no `--agent` names one.
+#[derive(Debug, PartialEq)]
+pub(crate) enum DefaultAgent {
+    /// Grok's own.
+    Grok,
+    /// The user's, from this file.
+    File(PathBuf),
+    /// One this cannot tell for sure.
+    Unclear,
+}
+
+/// Grok's order: `[agent]` in its config, `definition` before `name`, then
+/// `GROK_AGENT`, handed in as `env`.
+pub(crate) fn default_agent(home: &Path, cwd: &Path, env: Option<&str>) -> DefaultAgent {
+    let config = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
+    let Some((definition, name)) = agent_table(&config) else {
+        return DefaultAgent::Unclear;
+    };
+    if let Some(path) = definition {
+        return agent_at(&path);
+    }
+    match name.as_deref().or(env.filter(|word| !word.is_empty())) {
+        None => DefaultAgent::Grok,
+        Some(word) if word.contains(['/', '\\']) => agent_at(word),
+        Some(name) => agent_named(home, cwd, name),
+    }
+}
+
+fn agent_at(path: &str) -> DefaultAgent {
+    let path = PathBuf::from(path);
+    if path.is_absolute() && path.is_file() {
+        DefaultAgent::File(path)
+    } else {
+        DefaultAgent::Unclear
+    }
+}
+
+/// A project's agent goes before the user's, if Grok trusts the folder: a
+/// name both could mean is left to Grok.
+fn agent_named(home: &Path, cwd: &Path, name: &str) -> DefaultAgent {
+    let file = format!("{name}.md");
+    let own = home.join("agents").join(&file);
+    let in_project = cwd.ancestors().any(|dir| {
+        [".grok", ".agents", ".claude", ".cursor"]
+            .iter()
+            .map(|folder| dir.join(folder).join("agents").join(&file))
+            .any(|path| path != own && path.is_file())
+    });
+    if in_project {
+        DefaultAgent::Unclear
+    } else if own.is_file() {
+        DefaultAgent::File(own)
+    } else if name == "grok-build" {
+        DefaultAgent::Grok
+    } else {
+        DefaultAgent::Unclear
+    }
+}
+
+/// `definition` and `name` of the `[agent]` table. None when they are written
+/// in a way this does not read.
+fn agent_table(config: &str) -> Option<(Option<String>, Option<String>)> {
+    let (mut definition, mut name) = (None, None);
+    let mut table = String::new();
+    for line in config.lines().map(str::trim) {
+        if line.starts_with('[') {
+            let head = line.split('#').next().unwrap_or_default();
+            table = head.split_whitespace().collect();
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if table.is_empty() && key.split('.').next().map(str::trim) == Some("agent") {
+            return None;
+        }
+        match key {
+            "definition" if table == "[agent]" => definition = Some(toml_string(value)?),
+            "name" if table == "[agent]" => name = Some(toml_string(value)?),
+            _ => {}
+        }
+    }
+    Some((definition, name))
+}
+
+/// A one-line TOML string. One in double quotes is written as in JSON.
+fn toml_string(value: &str) -> Option<String> {
+    let value = value.trim();
+    match value.strip_prefix('\'') {
+        Some(rest) => rest.split_once('\'').map(|(word, _)| word.to_string()),
+        None => serde_json::Deserializer::from_str(value)
+            .into_iter::<String>()
+            .next()?
+            .ok(),
+    }
 }
 
 fn grok_home() -> Option<PathBuf> {
@@ -206,6 +312,64 @@ mod tests {
         );
         assert_eq!(pretty_name("grok-4.7", "Grok 4.7"), "Grok 4.7");
         assert!(grok47.reasoning_efforts.contains(&"xhigh".to_string()));
+    }
+
+    #[test]
+    fn the_default_agent_is_found_where_grok_looks() {
+        let dir = tempfile::tempdir().expect("temp folder");
+        let (home, cwd) = (dir.path().join("home"), dir.path().join("work/app"));
+        std::fs::create_dir_all(home.join("agents")).unwrap();
+        std::fs::create_dir_all(dir.path().join("work/.claude/agents")).unwrap();
+        let mine = home.join("agents/mine.md");
+        std::fs::write(&mine, "").unwrap();
+        std::fs::write(home.join("agents/both.md"), "").unwrap();
+        std::fs::write(dir.path().join("work/.claude/agents/both.md"), "").unwrap();
+        let path = serde_json::to_string(&mine).unwrap();
+        let file = || DefaultAgent::File(mine.clone());
+        for (config, env, want) in [
+            (String::new(), None, DefaultAgent::Grok),
+            (
+                "[agent]\nname = \"grok-build\"".into(),
+                None,
+                DefaultAgent::Grok,
+            ),
+            ("[agent]\nname = \"mine\" # my own".into(), None, file()),
+            ("[ agent ]\nname = 'mine'".into(), None, file()),
+            (
+                format!("[agent]\nname = \"both\"\ndefinition = {path}"),
+                None,
+                file(),
+            ),
+            (String::new(), Some("mine"), file()),
+            (String::new(), mine.to_str(), file()),
+            // Another table's name is not the agent's.
+            ("[other]\nname = \"mine\"".into(), None, DefaultAgent::Grok),
+            // The project has one of that name too.
+            (
+                "[agent]\nname = \"both\"".into(),
+                None,
+                DefaultAgent::Unclear,
+            ),
+            (
+                "[agent]\nname = \"gone\"".into(),
+                None,
+                DefaultAgent::Unclear,
+            ),
+            (
+                "[agent]\nname = \"\"\"mine\"\"\"".into(),
+                None,
+                DefaultAgent::Unclear,
+            ),
+            ("agent.name = \"mine\"".into(), None, DefaultAgent::Unclear),
+            (
+                "agent = { name = \"mine\" }".into(),
+                None,
+                DefaultAgent::Unclear,
+            ),
+        ] {
+            std::fs::write(home.join("config.toml"), &config).unwrap();
+            assert_eq!(default_agent(&home, &cwd, env), want, "{config} {env:?}");
+        }
     }
 
     #[test]

@@ -19,18 +19,35 @@ const broken = { command: 'no\0such', args: [], timeout: 10 };
 let loads = 0;
 const load = async (file) => (await import(`${new URL(file, CRATES)}?${loads++}`)).default;
 
+/// A hook that notes what it was told.
+const echo = {
+  command: process.execPath,
+  args: [
+    '-e',
+    'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => console.log(JSON.stringify({ context: s })))',
+  ],
+  timeout: 10,
+};
+
 async function opencode(hook) {
   process.env.OPENREMOTE_TOOL_HOOK = JSON.stringify(hook);
   const plugin = await load('openremote-opencode/src/tool-hook.js');
   delete process.env.OPENREMOTE_TOOL_HOOK;
   const on = {};
-  await plugin.setup({ tool: { hook: async (name, run) => (on[name] = run) } });
+  await plugin.setup({
+    tool: { hook: async (name, run) => (on[name] = run) },
+    mcp: { list: async () => ({ data: [{ name: 'my probe', status: { status: 'connected' } }] }) },
+    session: {
+      get: async ({ sessionID }) => ({ id: sessionID, ...(sessionID === 'child' && { parentID: 'main' }) }),
+    },
+  });
+  const base = { tool: 'bash', id: 'c1', input: {}, sessionID: 'main', agent: 'build' };
   return {
-    before: () => on['execute.before']({ tool: 'bash', id: 'c1', input: {} }),
-    async after(content) {
-      const event = { tool: 'bash', id: 'c1', input: {}, result: { content } };
+    before: (more) => on['execute.before']({ ...base, ...more }),
+    async after(content, more) {
+      const event = { ...base, status: 'completed', result: { content }, ...more };
       await on['execute.after'](event);
-      return event.result.content;
+      return event.result?.content ?? event.error;
     },
   };
 }
@@ -70,6 +87,40 @@ test('new words take the place of the output, and a note follows them', async ()
 test("Pi's own scripts read a tool's whole result", async () => {
   const app = await pi(hookThat({ output: 'cut' }));
   assert.equal(await app.after([text('a')], { parentToolCallId: 'p1' }), undefined);
+});
+
+test("OpenCode's own scripts read a tool's whole result", async () => {
+  const app = await opencode(hookThat({ output: 'cut', context: 'note' }));
+  assert.deepEqual(await app.after([text('a')], { codemode: true }), [text('a')]);
+  const error = { _tag: 'Tool.Error', message: 'it broke' };
+  const failed = { codemode: true, status: 'error', result: undefined, error };
+  assert.equal(await app.after([], failed), error);
+});
+
+test('plugins hear of a failed call in OpenCode, and a note ends its error', async () => {
+  const failed = {
+    status: 'error',
+    result: undefined,
+    error: { _tag: 'Tool.Error', message: 'File not found' },
+  };
+  const noted = await (await opencode(hookThat({ output: 'cut', context: 'note' }))).after([], failed);
+  assert.deepEqual(noted, { _tag: 'Tool.Error', message: 'File not found\nnote' });
+  const { message } = await (await opencode(echo)).after([], failed);
+  const told = JSON.parse(message.slice(message.indexOf('\n')));
+  assert.equal(told.hook_event_name, 'PostToolUseFailure');
+  assert.equal(told.error, 'File not found');
+});
+
+test('OpenCode says which calls are MCP and which a subagent made', async () => {
+  const app = await opencode(echo);
+  const told = async (more) => JSON.parse((await app.after([], more))[0].text);
+  const from = (namespace) => ({ info: { options: { namespace } } });
+  assert.equal((await told({ tool: 'my_probe_rows', ...from('my_probe') })).mcp, true);
+  assert.equal((await told({ tool: 'browser_open', ...from('browser') })).mcp, false);
+  const main = await told({});
+  assert.deepEqual([main.mcp, main.agent_id], [false, undefined]);
+  const child = await told({ sessionID: 'child', agent: 'general' });
+  assert.deepEqual([child.agent_id, child.agent_type], ['child', 'general']);
 });
 
 test('a call goes on when the program cannot be run', async () => {
