@@ -150,7 +150,7 @@ async fn an_app_that_reads_its_prompt_from_a_file_is_handed_the_whole_chat() {
     let resume = Some(json!({"request_id": "grok-resume"}));
     let resumed = call(&daemon, "POST", &format!("/sessions/{id}/resume"), resume).await;
     assert_eq!(resumed.status, 200, "{}", resumed.raw);
-    until_status(&daemon, &id, &["idle"]).await;
+    // Grok starts with its first prompt, so there is no idle to wait for.
     prompt(&daemon, &id, "grok-next", "Add a footer").await;
     until_count(&daemon, &events_path, "turn.completed", 2).await;
     let added = call(
