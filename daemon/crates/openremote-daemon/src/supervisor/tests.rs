@@ -926,7 +926,15 @@ async fn a_failed_prompt_write_closes_the_justbumped_turn() {
     // dead-driver window the audit describes.
     tokio::time::sleep(Duration::from_millis(300)).await;
     let result = supervisor.prompt(&id, "retry into a dead harness").await;
-    // Whatever the write did, the turn cannot dangle.
+    // Whatever the write did, the turn cannot dangle. On a busy machine the
+    // stand-in can outlive the pause above, so the write succeeds and its
+    // close settles the turn a moment later: wait for that settle.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline
+        && supervisor.session(&id).expect("session").status != SessionStatus::Failed
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let events = supervisor
         .with_store(|s| s.events_after(&id, None))
         .expect("events");
