@@ -14,7 +14,9 @@ function formatTokens(n) {
   return String(Math.max(0, Math.round(n)))
 }
 
-export default function ContextRing({ used = 0, window = 0, nominal = false }) {
+// `added`: about how many of the used tokens RMA itself put there, or null
+// when the daemon does not say.
+export default function ContextRing({ used = 0, window = 0, nominal = false, added = null }) {
   if (!window) return null
   const circumference = 2 * Math.PI * 8
   const frac = Math.min(1, Math.max(0, used / window))
@@ -59,6 +61,12 @@ export default function ContextRing({ used = 0, window = 0, nominal = false }) {
           <div className="nc-ctx-row">
             <span>Remaining</span>
             <span>{formatTokens(remaining)}</span>
+          </div>
+        )}
+        {added != null && (
+          <div className="nc-ctx-row">
+            <span>Added by RMA</span>
+            <span>~{formatTokens(added)}</span>
           </div>
         )}
       </div>

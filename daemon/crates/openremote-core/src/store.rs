@@ -196,6 +196,13 @@ pub struct Store {
     unsaved_delta_bytes: std::sync::atomic::AtomicUsize,
 }
 
+/// The folder of one chat's own files under the store's: its events, and
+/// whatever else belongs to this device's copy of it. Deleting the chat
+/// removes the folder.
+pub fn session_dir(store: &std::path::Path, id: &SessionId) -> PathBuf {
+    store.join("sessions").join(id.to_string())
+}
+
 impl Store {
     /// Open (or create) the store under `dir`; heals torn logs and
     /// reconciles chats that were running when the daemon died. An
@@ -1754,7 +1761,7 @@ impl Store {
             );
             lines.push('\n');
         }
-        let log_dir = self.dir.join("sessions").join(session_id.to_string());
+        let log_dir = session_dir(&self.dir, session_id);
         fs::create_dir_all(&log_dir)?;
         crate::fsx::write_private(&log_dir.join("events.jsonl"), lines.as_bytes())?;
 
@@ -2261,7 +2268,7 @@ impl Store {
         self.state
             .decisions
             .retain(|_, d| d.session_id != *session_id);
-        match fs::remove_dir_all(self.dir.join("sessions").join(session_id.to_string())) {
+        match fs::remove_dir_all(session_dir(&self.dir, session_id)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }
@@ -2292,7 +2299,7 @@ impl Store {
     }
 
     fn write_log(&self, session_id: &SessionId, lines: &str) -> Result<(), StoreError> {
-        let log_dir = self.dir.join("sessions").join(session_id.to_string());
+        let log_dir = session_dir(&self.dir, session_id);
         fs::create_dir_all(&log_dir)?;
         let mut log = fs::OpenOptions::new()
             .create(true)
@@ -2344,10 +2351,7 @@ impl Store {
     }
 
     fn event_log(&self, session_id: &SessionId) -> PathBuf {
-        self.dir
-            .join("sessions")
-            .join(session_id.to_string())
-            .join("events.jsonl")
+        session_dir(&self.dir, session_id).join("events.jsonl")
     }
 
     fn apply(&mut self, event: &Event) -> Result<(), StoreError> {

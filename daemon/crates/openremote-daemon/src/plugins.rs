@@ -179,6 +179,12 @@ pub struct HarnessManifest {
     /// driver that runs its CLI once per prompt.
     #[serde(default)]
     pub one_prompt_at_a_time: Option<bool>,
+    /// The driver hands a prompt to its CLI on the command line, which the
+    /// system caps, so RMA adds less to each message. Unset is `true` for a
+    /// driver that takes one prompt at a time, the safe answer for one that
+    /// runs its CLI once per prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_on_command_line: Option<bool>,
     /// A message sent while a turn runs lands inside that turn, which the
     /// harness closes with one result.
     #[serde(default)]
@@ -223,6 +229,7 @@ pub struct HarnessTraits {
     pub mcp: bool,
     pub commands: bool,
     pub one_prompt_at_a_time: bool,
+    pub prompt_on_command_line: bool,
     pub steers_mid_turn: bool,
     /// The driver reads the pictures a message carries.
     pub attachments: bool,
@@ -263,6 +270,7 @@ impl Default for HarnessTraits {
             mcp: false,
             commands: false,
             one_prompt_at_a_time: true,
+            prompt_on_command_line: true,
             steers_mid_turn: false,
             attachments: false,
             powers: Vec::new(),
@@ -273,6 +281,8 @@ impl Default for HarnessTraits {
 impl HarnessManifest {
     /// The traits this manifest declares, as the registry reads them.
     pub fn traits(&self) -> HarnessTraits {
+        // A driver that steers takes the second message by definition.
+        let one_at_a_time = self.one_prompt_at_a_time.unwrap_or(!self.steers_mid_turn);
         HarnessTraits {
             permission_modes: self
                 .permission_modes
@@ -283,8 +293,10 @@ impl HarnessManifest {
             fast: self.fast,
             mcp: self.mcp,
             commands: self.commands,
-            // A driver that steers takes the second message by definition.
-            one_prompt_at_a_time: self.one_prompt_at_a_time.unwrap_or(!self.steers_mid_turn),
+            one_prompt_at_a_time: one_at_a_time,
+            // One that takes a second message keeps its CLI running, so its
+            // prompts do not start a process.
+            prompt_on_command_line: self.prompt_on_command_line.unwrap_or(one_at_a_time),
             steers_mid_turn: self.steers_mid_turn,
             attachments: self.attachments,
             // The manifest cannot grant itself a power: the install record
@@ -4474,6 +4486,24 @@ mod tests {
             HarnessTraits::default()
         );
         assert!(HarnessTraits::default().one_prompt_at_a_time);
+    }
+
+    #[test]
+    fn an_app_gets_the_small_message_budget_until_its_manifest_says_otherwise() {
+        let on_argv = |extra: &str| {
+            let dir = traits_manifest(extra);
+            let manifest = read_manifest(dir.path(), &builtins()).expect("reads");
+            let traits = manifest.harness.expect("harness").traits();
+            traits.prompt_on_command_line
+        };
+        assert!(on_argv(""));
+        assert!(on_argv(r#","one_prompt_at_a_time":true"#));
+        assert!(!on_argv(r#","prompt_on_command_line":false"#));
+        // A driver that takes a second message keeps its CLI running.
+        assert!(!on_argv(r#","steers_mid_turn":true"#));
+        assert!(on_argv(
+            r#","one_prompt_at_a_time":false,"prompt_on_command_line":true"#
+        ));
     }
 
     #[test]

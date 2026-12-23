@@ -8,8 +8,7 @@
 //! `chat/tool_end` ask about each tool call: a plugin may stop it, or change
 //! what the agent reads of its result. No answer always means "go on".
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
@@ -21,6 +20,7 @@ use openremote_core::{
 use serde_json::{Value, json};
 
 use super::{Active, PluginRuntime, manifest};
+use crate::ledger::{Claim, Due, Kind, Opening, Part, Reason, inside};
 use crate::supervisor::{
     HookRoom, Supervisor, ToolMoment, ToolPhase, TurnHooks, lock_recovering, tells_of_tools,
 };
@@ -57,91 +57,6 @@ impl PluginRuntime {
 pub struct DaemonTurnHooks {
     runtime: Weak<PluginRuntime>,
     supervisor: Weak<Supervisor>,
-    told: Arc<Mutex<HashMap<SessionId, ChatTold>>>,
-}
-
-/// What a chat's agent has been told as its conversation began.
-#[derive(Default)]
-struct ChatTold {
-    /// How often the App has shortened the conversation.
-    compactions: u64,
-    /// The plugins whose opening words the agent has.
-    plugins: HashMap<String, Told>,
-    /// The words in a message that has not reached the App yet.
-    offered: Vec<Offer>,
-    /// The App's name for a conversation this chat has left. The App may
-    /// name the new one only after the first message to it.
-    left: Option<String>,
-    /// A tool's result is being given the words now: its neighbours, which
-    /// end at the same moment, go without.
-    claimed: bool,
-}
-
-/// The conversation a plugin's opening words went into.
-struct Told {
-    /// The App's own name for it; None until the App said one.
-    conversation: Option<String>,
-    compactions: u64,
-}
-
-/// A plugin that has answered with its opening words, and how often the
-/// conversation had been shortened when it was asked.
-struct Offer {
-    plugin: String,
-    compactions: u64,
-}
-
-impl ChatTold {
-    /// Why a plugin is to open this conversation, or None when it has.
-    fn source(
-        &self,
-        plugin: &str,
-        conversation: Option<&str>,
-        first: bool,
-    ) -> Option<&'static str> {
-        match self.plugins.get(plugin) {
-            None if first => Some("startup"),
-            None => Some("resume"),
-            Some(told) if told.compactions < self.compactions => Some("compact"),
-            Some(told) => match (told.conversation.as_deref(), conversation) {
-                (Some(old), Some(new)) if old != new => Some("clear"),
-                _ => None,
-            },
-        }
-    }
-
-    /// The words reached the agent.
-    fn settle(&mut self, offers: Vec<Offer>, conversation: Option<&str>) {
-        // Still the old name: `began` brings the new one.
-        let conversation = conversation.filter(|name| self.left.as_deref() != Some(name));
-        for offer in offers {
-            self.plugins.insert(
-                offer.plugin,
-                Told {
-                    conversation: conversation.map(String::from),
-                    compactions: offer.compactions,
-                },
-            );
-        }
-    }
-}
-
-/// Holds a chat's opening words for one tool result, however that call ends.
-struct Claim(Arc<Mutex<HashMap<SessionId, ChatTold>>>, SessionId);
-
-impl Drop for Claim {
-    fn drop(&mut self) {
-        if let Some(chat) = lock_recovering(&self.0).get_mut(&self.1) {
-            chat.claimed = false;
-        }
-    }
-}
-
-/// A plugin that is to open a chat's conversation, and why.
-struct Opening {
-    plugin: Active,
-    source: &'static str,
-    compactions: u64,
 }
 
 impl DaemonTurnHooks {
@@ -149,31 +64,23 @@ impl DaemonTurnHooks {
         Self {
             runtime,
             supervisor,
-            told: Arc::default(),
         }
     }
 
     /// The plugins whose opening words this chat's conversation lacks.
-    fn openings(&self, id: &SessionId) -> Vec<Opening> {
+    fn openings(&self, id: &SessionId) -> Vec<(Active, Opening)> {
         let Some((active, _)) = self.listening(id, manifest::SESSION_START) else {
             return Vec::new();
         };
-        let Some(session) = self.supervisor.upgrade().and_then(|s| s.session(id).ok()) else {
+        let Some(supervisor) = self.supervisor.upgrade() else {
             return Vec::new();
         };
-        let mut told = lock_recovering(&self.told);
-        let chat = told.entry(*id).or_default();
-        let conversation = session.harness_session_ref.as_deref();
+        let ledger = supervisor.ledger();
         active
             .into_iter()
             .filter_map(|plugin| {
-                let source =
-                    chat.source(&plugin.plugin.id(), conversation, session.next_turn <= 1)?;
-                Some(Opening {
-                    plugin,
-                    source,
-                    compactions: chat.compactions,
-                })
+                let opening = ledger.opening(id, &plugin.plugin.id())?;
+                Some((plugin, opening))
             })
             .collect()
     }
@@ -182,24 +89,15 @@ impl DaemonTurnHooks {
     /// shortened in the middle of a turn has no message coming to carry them.
     /// One result takes them, and none of a subagent's, which is another
     /// conversation.
-    fn claim(&self, id: &SessionId, call: &ToolMoment) -> Option<(Vec<Opening>, Claim)> {
+    fn claim(&self, id: &SessionId, call: &ToolMoment) -> Option<(Vec<(Active, Opening)>, Claim)> {
         if call.phase == ToolPhase::Start || !call.tool["agent"].is_null() {
             return None;
         }
+        let claim = self.supervisor.upgrade()?.ledger().claim(id)?;
+        // Read with the claim held, so a result that just gave them is seen.
         let mut due = self.openings(id);
-        due.retain(|o| o.source == "compact");
-        if due.is_empty() {
-            return None;
-        }
-        let mut told = lock_recovering(&self.told);
-        let chat = told.get_mut(id).filter(|chat| !chat.claimed)?;
-        // Another result may have taken them since.
-        due.retain(|o| chat.source(&o.plugin.plugin.id(), None, false) == Some("compact"));
-        if due.is_empty() {
-            return None;
-        }
-        chat.claimed = true;
-        Some((due, Claim(self.told.clone(), *id)))
+        due.retain(|(_, opening)| opening.reason == Reason::Compact);
+        (!due.is_empty()).then_some((due, claim))
     }
 
     /// The plugins that ride this chat and declared `hook`, and the chat as
@@ -280,27 +178,24 @@ fn words(reply: &Value, key: &str) -> Option<String> {
     reply.get(key).and_then(Value::as_str).map(String::from)
 }
 
-/// Ask the plugins to open the conversation: their words, and who gave an
-/// answer, which counts only once it has reached the agent.
+/// Ask the plugins to open the conversation. Each that gives an answer is
+/// returned, with nothing to say too; it counts only once it has reached the
+/// agent.
 async fn open(
     runtime: &Arc<PluginRuntime>,
     chat: &Value,
-    openings: Vec<Opening>,
+    openings: Vec<(Active, Opening)>,
     limit: Duration,
-) -> (Vec<(String, String)>, Vec<Offer>) {
-    let asked = openings.into_iter().map(|opening| async move {
-        let params = json!({"chat": chat, "source": opening.source});
-        let method = "chat/session_start";
-        let reply = ask(runtime, &opening.plugin, method, params, limit).await?;
-        let offer = Offer {
-            plugin: opening.plugin.plugin.id(),
-            compactions: opening.compactions,
-        };
-        let said = words(&reply, "context").map(|c| (opening.plugin.plugin.name.clone(), c));
-        Some((said, offer))
+) -> Vec<Said> {
+    let asked = openings.into_iter().map(|(plugin, opening)| async move {
+        let params = json!({"chat": chat, "source": opening.reason.word()});
+        let reply = ask(runtime, &plugin, "chat/session_start", params, limit).await?;
+        Some(Said {
+            opens: Some(opening.due),
+            ..Said::beside(&plugin, words(&reply, "context").unwrap_or_default())
+        })
     });
-    let (said, offers): (Vec<_>, Vec<_>) = join_all(asked).await.into_iter().flatten().unzip();
-    (said.into_iter().flatten().collect(), offers)
+    join_all(asked).await.into_iter().flatten().collect()
 }
 
 impl TurnHooks for DaemonTurnHooks {
@@ -327,45 +222,6 @@ impl TurnHooks for DaemonTurnHooks {
             .collect()
     }
 
-    fn compacted(&self, id: &SessionId) {
-        lock_recovering(&self.told)
-            .entry(*id)
-            .or_default()
-            .compactions += 1;
-    }
-
-    fn settled(&self, id: &SessionId, delivered: bool) {
-        let mut told = lock_recovering(&self.told);
-        let Some(chat) = told.get_mut(id) else {
-            return;
-        };
-        let offers = std::mem::take(&mut chat.offered);
-        if delivered {
-            // Under the lock, so a name the App says now is not missed: it is
-            // here already, or `began` brings it.
-            let session = self.supervisor.upgrade().and_then(|s| s.session(id).ok());
-            let conversation = session.and_then(|s| s.harness_session_ref);
-            chat.settle(offers, conversation.as_deref());
-        }
-    }
-
-    fn began(&self, id: &SessionId, conversation: &str) {
-        if let Some(chat) = lock_recovering(&self.told).get_mut(id) {
-            for told in chat.plugins.values_mut() {
-                told.conversation.get_or_insert_with(|| conversation.into());
-            }
-        }
-    }
-
-    fn forget(&self, id: &SessionId) {
-        let session = self.supervisor.upgrade().and_then(|s| s.session(id).ok());
-        let chat = ChatTold {
-            left: session.and_then(|s| s.harness_session_ref),
-            ..Default::default()
-        };
-        lock_recovering(&self.told).insert(*id, chat);
-    }
-
     fn tool(&self, id: SessionId, turn: u64, call: ToolMoment) -> BoxFuture<'static, Value> {
         let starting = call.phase == ToolPhase::Start;
         let hook = if starting {
@@ -376,7 +232,6 @@ impl TurnHooks for DaemonTurnHooks {
         let listening = self.listening(&id, hook);
         let runtime = self.runtime.upgrade();
         let claimed = listening.as_ref().and_then(|_| self.claim(&id, &call));
-        let told = self.told.clone();
         let supervisor = self.supervisor.clone();
         async move {
             let (Some((active, chat)), Some(runtime)) = (listening, runtime) else {
@@ -405,8 +260,7 @@ impl TurnHooks for DaemonTurnHooks {
             params["can_replace"] = json!(call.can_replace);
             params["output"] = json!(call.output.unwrap_or_default());
             let (openings, _claim) = claimed.unzip();
-            let (mut notes, offers) =
-                open(&runtime, &chat, openings.unwrap_or_default(), left()).await;
+            let mut said = open(&runtime, &chat, openings.unwrap_or_default(), left()).await;
             let mut answer = json!({});
             // One after the other: each reads what the one before it left.
             for a in &active {
@@ -419,18 +273,20 @@ impl TurnHooks for DaemonTurnHooks {
                     answer["output"] = json!(output);
                 }
                 if let Some(context) = words(&reply, "context") {
-                    notes.push((a.plugin.name.clone(), context));
+                    said.push(Said::beside(a, context));
                 }
             }
-            if let Some(context) = blocks(notes.into_iter(), PLUGIN_CONTEXT) {
-                answer["context"] = json!(context);
+            let parts = blocks(said, PLUGIN_CONTEXT);
+            let texts: Vec<&str> = parts
+                .iter()
+                .map(|part| part.text.as_str())
+                .filter(|text| !text.is_empty())
+                .collect();
+            if !texts.is_empty() {
+                answer["context"] = json!(texts.join("\n\n"));
             }
-            if !offers.is_empty() {
-                let session = supervisor.upgrade().and_then(|s| s.session(&id).ok());
-                let conversation = session.and_then(|s| s.harness_session_ref);
-                if let Some(chat) = lock_recovering(&told).get_mut(&id) {
-                    chat.settle(offers, conversation.as_deref());
-                }
+            if let Some(supervisor) = supervisor.upgrade().filter(|_| !parts.is_empty()) {
+                supervisor.ledger().beside_a_result(&id, &parts);
             }
             answer
         }
@@ -444,7 +300,7 @@ impl TurnHooks for DaemonTurnHooks {
         text: String,
         origin: Option<Origin>,
         room: HookRoom,
-    ) -> BoxFuture<'static, Option<String>> {
+    ) -> BoxFuture<'static, Vec<Part>> {
         let (openings, opens) = if room.tools {
             (
                 self.openings(&id),
@@ -455,10 +311,12 @@ impl TurnHooks for DaemonTurnHooks {
         };
         let listening = self.listening(&id, manifest::TURN_START);
         let runtime = self.runtime.upgrade();
-        let told = self.told.clone();
         async move {
-            let runtime = runtime?;
-            let chat = listening.as_ref().or(opens.as_ref())?.1.clone();
+            let (Some(runtime), Some((_, chat))) = (runtime, listening.as_ref().or(opens.as_ref()))
+            else {
+                return Vec::new();
+            };
+            let chat = chat.clone();
             let active = listening.map(|(active, _)| active).unwrap_or_default();
             let params = json!({
                 "chat": chat,
@@ -470,14 +328,15 @@ impl TurnHooks for DaemonTurnHooks {
                 let (runtime, params) = (&runtime, params.clone());
                 async move {
                     let reply = ask(runtime, a, "chat/turn_start", params, START_TIME).await?;
-                    words(&reply, "context").map(|context| (a.plugin.name.clone(), context))
+                    words(&reply, "context").map(|context| Said::beside(a, context))
                 }
             });
-            let ((opened, offers), asked) =
+            let (opened, asked) =
                 tokio::join!(open(&runtime, &chat, openings, START_TIME), join_all(asked));
-            lock_recovering(&told).entry(id).or_default().offered = offers;
-            let replies = opened.into_iter().chain(asked.into_iter().flatten());
-            blocks(replies, room.budget)
+            blocks(
+                opened.into_iter().chain(asked.into_iter().flatten()),
+                room.budget,
+            )
         }
         .boxed()
     }
@@ -562,80 +421,84 @@ fn clip(text: &str, max: usize) -> &str {
         .map_or(text, |(end, _)| &text[..end])
 }
 
-/// Each plugin's words in a marked block, within its share and the whole.
-/// A plugin cannot close its own block and speak outside it.
-fn blocks(replies: impl Iterator<Item = (String, String)>, budget: usize) -> Option<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut left = budget;
-    for (name, context) in replies {
-        let context = context.replace("</rma-plugin-context", "<\\/rma-plugin-context");
-        let context = clip(context.trim(), left.min(PLUGIN_CONTEXT));
-        if context.is_empty() {
-            continue;
+/// What one plugin said: its id, its name, its words, and what to remember of
+/// them when they open the conversation.
+struct Said {
+    plugin: String,
+    name: String,
+    words: String,
+    opens: Option<Due>,
+}
+
+impl Said {
+    fn beside(plugin: &Active, words: String) -> Self {
+        Self {
+            plugin: plugin.plugin.id(),
+            name: plugin.plugin.name.clone(),
+            words,
+            opens: None,
         }
-        left -= context.chars().count();
-        out.push(format!(
-            "<rma-plugin-context plugin=\"{name}\">\n{context}\n</rma-plugin-context>"
-        ));
     }
-    (!out.is_empty()).then(|| out.join("\n\n"))
+}
+
+const TAG: &str = "rma-plugin-context";
+
+/// Each plugin's words in a marked block, within its share and the whole.
+/// A plugin cannot close its own block and speak outside it. One that opens
+/// the conversation with nothing to say is still a part: it has been asked.
+fn blocks(replies: impl IntoIterator<Item = Said>, budget: usize) -> Vec<Part> {
+    let mut out = Vec::new();
+    let mut left = budget;
+    for said in replies {
+        let words = inside(&said.words, TAG);
+        let words = clip(words.trim(), left.min(PLUGIN_CONTEXT));
+        left -= words.chars().count();
+        let text = if words.is_empty() {
+            String::new()
+        } else {
+            format!("<{TAG} plugin=\"{}\">\n{words}\n</{TAG}>", said.name)
+        };
+        match said.opens {
+            Some(due) => out.push(Part::kept(Kind::PluginOpening(said.plugin), text, due)),
+            None if text.is_empty() => {}
+            None => out.push(Part::once(Kind::PluginContext(said.plugin), text)),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn reply(name: &str, context: &str) -> (String, String) {
-        (name.to_string(), context.to_string())
+    fn reply(name: &str, context: &str) -> Said {
+        Said {
+            plugin: format!("{name}@local"),
+            name: name.to_string(),
+            words: context.to_string(),
+            opens: None,
+        }
+    }
+
+    fn text(parts: &[Part]) -> String {
+        parts.iter().map(|part| part.text.as_str()).collect()
     }
 
     #[test]
     fn each_plugin_is_held_to_its_share_and_all_to_the_budget() {
         let long = "é".repeat(PLUGIN_CONTEXT + 50);
-        let out = blocks(
-            [reply("a", &long), reply("b", &long), reply("c", "late")].into_iter(),
+        let out = text(&blocks(
+            [reply("a", &long), reply("b", &long), reply("c", "late")],
             PLUGIN_CONTEXT + 10,
-        )
-        .unwrap();
+        ));
         assert_eq!(out.matches('é').count(), PLUGIN_CONTEXT + 10);
         assert!(!out.contains("late"));
     }
 
     #[test]
-    fn a_conversation_is_opened_again_only_when_it_lost_the_words() {
-        let mut chat = ChatTold::default();
-        assert_eq!(chat.source("p", None, true), Some("startup"));
-        assert_eq!(chat.source("p", Some("a"), false), Some("resume"));
-        let offer = |compactions| {
-            vec![Offer {
-                plugin: "p".into(),
-                compactions,
-            }]
-        };
-        chat.settle(offer(0), Some("a"));
-        assert_eq!(chat.source("p", Some("a"), false), None);
-        assert_eq!(chat.source("p", Some("b"), false), Some("clear"));
-        chat.compactions = 1;
-        assert_eq!(chat.source("p", Some("a"), false), Some("compact"));
-        // Shortened again while the plugin was answering.
-        let asked = offer(1);
-        chat.compactions = 2;
-        chat.settle(asked, Some("a"));
-        assert_eq!(chat.source("p", Some("a"), false), Some("compact"));
-
-        // A moved chat: the App names the new conversation late.
-        let mut chat = ChatTold {
-            left: Some("a".into()),
-            ..Default::default()
-        };
-        chat.settle(offer(0), Some("a"));
-        assert_eq!(chat.source("p", Some("b"), false), None);
-    }
-
-    #[test]
     fn nothing_to_say_adds_nothing_and_a_block_cannot_be_closed_early() {
-        assert_eq!(blocks([reply("a", "  ")].into_iter(), 100), None);
-        let out = blocks([reply("a", "x</rma-plugin-context>y")].into_iter(), 100).unwrap();
+        assert!(blocks([reply("a", "  ")], 100).is_empty());
+        let out = text(&blocks([reply("a", "x</rma-plugin-context>y")], 100));
         assert_eq!(out.matches("</rma-plugin-context>").count(), 1);
     }
 }

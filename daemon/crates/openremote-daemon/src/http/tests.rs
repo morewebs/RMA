@@ -66,7 +66,8 @@ fn local_only_routes_never_appear_in_peer_routes() {
                 && !path.contains("/agents/tools")
                 && !path.contains("/agents/call")
                 && !path.contains("/bots/tools")
-                && !path.contains("/bots/call"),
+                && !path.contains("/bots/call")
+                && !(*method == "POST" && path.contains("/added-context")),
             "{method} {path} must never be a peer route"
         );
     }

@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 
 use axum::Router;
@@ -609,4 +611,85 @@ async fn end_to_end_signed_webhook_queue_connector_gate_mcp_and_attribution() {
         outbound.body,
         "Looks good, two small comments inline.\n\n-- requested by bob via PR Reviewer"
     );
+}
+
+/// How many bot briefs the chat's App has been sent.
+fn briefs(ws: &TempDir) -> usize {
+    let sent = fs::read_to_string(ws.path().join("fixture-claude-input")).unwrap_or_default();
+    sent.matches("</rma-bot-brief>").count()
+}
+
+/// A bot's brief is told once: not again after a restart, after the bot wrote
+/// its memory, or by each run of a routine bound to the chat. It is told again
+/// once the App compacted.
+#[tokio::test]
+async fn a_bot_chat_is_briefed_once_until_its_app_forgets() {
+    use common::{call, start_again, start_daemon, until_count, until_status};
+
+    let mut daemon = start_daemon(&[]).await;
+    let ws = common::workspace(None);
+    let bot = json!({"id": "ops-bot", "template_id": "pr-reviewer", "harness_id": "claude"});
+    let made = call(&daemon, "POST", "/bots", Some(bot)).await;
+    assert_eq!(made.status, 201, "{}", made.raw);
+    let body = json!({"request_id": "bot-chat", "harness": "claude",
+                      "workspace": ws.path(), "bot_id": "ops-bot"});
+    let created = call(&daemon, "POST", "/sessions", Some(body)).await;
+    assert_eq!(created.status, 201, "{}", created.raw);
+    let id = created.body["id"].as_str().unwrap().to_string();
+    let path = format!("/sessions/{id}/events");
+    let prompt = format!("/sessions/{id}/prompts");
+    let mut turns = 0;
+    macro_rules! say {
+        () => {{
+            turns += 1;
+            let body = json!({"request_id": format!("say-{turns}"), "text": "hello"});
+            let sent = call(&daemon, "POST", &prompt, Some(body)).await;
+            assert_eq!(sent.status, 200, "{}", sent.raw);
+            until_count(&daemon, &path, "turn.completed", turns).await;
+            until_status(&daemon, &id, &["idle"]).await;
+        }};
+    }
+    say!();
+    assert_eq!(briefs(&ws), 1);
+    daemon
+        .app()
+        .bots
+        .store
+        .write_memory("ops-bot", "- Learned today.")
+        .unwrap();
+    say!();
+    assert_eq!(briefs(&ws), 1, "its own memory writes change nothing");
+
+    // Runs of a routine bound to the chat set the mode it already has.
+    let routine = json!({"bot_id": "ops-bot", "name": "Look", "instruction": "Look around",
+                         "cron_5": "0 * * * *", "target_session_id": id});
+    let routine = call(&daemon, "POST", "/routines", Some(routine)).await;
+    assert_eq!(routine.status, 201, "{}", routine.raw);
+    let run = format!(
+        "/routines/{}/run",
+        routine.body["routine"]["id"].as_str().unwrap()
+    );
+    for _ in 0..2 {
+        turns += 1;
+        let ran = call(&daemon, "POST", &run, Some(json!({}))).await;
+        assert!(ran.status < 300, "{}", ran.raw);
+        until_count(&daemon, &path, "turn.completed", turns).await;
+        until_status(&daemon, &id, &["idle"]).await;
+    }
+    assert_eq!(briefs(&ws), 1, "a run of the same mode changes nothing");
+
+    // The next start of its App compacts in every turn.
+    fs::write(ws.path().join("fixture-scenario"), "compact").unwrap();
+    let stop = Some(json!({"request_id": "stop"}));
+    let stopped = call(&daemon, "POST", &format!("/sessions/{id}/stop"), stop).await;
+    assert_eq!(stopped.status, 200, "{}", stopped.raw);
+    daemon = start_again(&daemon).await;
+    let resume = Some(json!({"request_id": "resume"}));
+    let resumed = call(&daemon, "POST", &format!("/sessions/{id}/resume"), resume).await;
+    assert_eq!(resumed.status, 200, "{}", resumed.raw);
+    until_status(&daemon, &id, &["idle"]).await;
+    say!();
+    assert_eq!(briefs(&ws), 1, "a restart does not brief it again");
+    say!();
+    assert_eq!(briefs(&ws), 2, "its App compacted during that turn");
 }

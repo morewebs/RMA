@@ -58,7 +58,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-242 rows: 5 Sync, 202 Machine, 34 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
+243 rows: 5 Sync, 202 Machine, 35 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -326,6 +326,7 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `POST /sessions/{id}/wake` | Chat | wake an idle-sleeping synced chat on this machine | wake a private chat (404) |
 | `GET /sessions/{id}/recovery` | Chat | run recovery preflight on a synced chat's native session file | inspect a private chat (404) |
 | `GET /sessions/{id}/history` | Chat | read bounded transcript history and pending decisions for a synced chat running here | read a private chat (404) |
+| `GET /sessions/{id}/added-context` | Chat | read how many characters RMA has added to a synced chat running here, by part and plugin id, and the size of its tool list and results | read any of the text, report a size (the `POST` is local-only), or read a private chat (404) |
 | `PATCH /sessions/{id}/bot` | Chat | move an idle 1:1 synced chat to another active bot, migrating only chat-bound routines and auditing `conversation.bot_changed` | move a private chat (404), a streaming chat (409), a multi-bot group chat (409), or migrate goals/check-ins off the original bot |
 | `POST /sessions/{id}/carry-on` | Chat | resume or continue a synced chat after an approval or app connection finishes | touch a private chat (404) |
 | `POST /sessions/{id}/members` | Chat | add an active non-deleted participant bot to a synced group conversation | touch a private chat (404) or add a deleted bot (409) |

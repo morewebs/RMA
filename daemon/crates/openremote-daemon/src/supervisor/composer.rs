@@ -919,31 +919,12 @@ pub(super) fn condensed(chat: &Session, events: &[Event], tail: Option<usize>) -
 /// A chat's messages in order, each tool call a one-line note, a message
 /// another agent sent saying so. With `tail`, only the last that many
 /// messages. Past `limit` bytes the oldest part is cut - the end of a chat
-/// is the part a reader most likely needs. Empty when there are none. The
-/// read-a-chat tool and a moved chat's carried context both read it.
+/// is the part a reader most likely needs. Empty when there are none.
 pub(super) fn transcript(events: &[Event], tail: Option<usize>, limit: usize) -> String {
-    // Each message starts its own part; a tool note belongs to the part
-    // before it, so a tail keeps the notes that came with its messages.
-    let mut parts: Vec<String> = Vec::new();
-    for event in events {
-        match &event.payload {
-            EventPayload::MessageAdded { message } => {
-                let who = match (message.role, &message.origin) {
-                    (MessageRole::User, Some(origin)) => {
-                        format!("Agent \"{}\" (not the user)", origin.title)
-                    }
-                    (MessageRole::User, None) => "User".to_string(),
-                    (MessageRole::Assistant, _) => "Assistant".to_string(),
-                };
-                parts.push(format!("\n{who}: {}\n", message.text.trim()));
-            }
-            EventPayload::ToolStarted { name, .. } => match parts.last_mut() {
-                Some(last) => last.push_str(&format!("[tool: {name}]\n")),
-                None => parts.push(format!("[tool: {name}]\n")),
-            },
-            _ => {}
-        }
-    }
+    let mut parts: Vec<String> = transcript_parts(events)
+        .iter()
+        .map(TranscriptPart::render)
+        .collect();
     if let Some(tail) = tail.filter(|t| *t > 0) {
         let from = parts.len().saturating_sub(tail);
         parts.drain(..from);
@@ -957,6 +938,62 @@ pub(super) fn transcript(events: &[Event], tail: Option<usize>, limit: usize) ->
         body = format!("[earlier messages cut]\n{}", &body[cut..]);
     }
     body
+}
+
+/// One message of a condensed chat and the tools its agent called after it,
+/// so whoever shortens the chat keeps the two together.
+pub(crate) struct TranscriptPart {
+    /// None for tool calls that came before any message.
+    pub role: Option<MessageRole>,
+    /// Whose words they are.
+    pub label: String,
+    pub text: String,
+    pub tools: Vec<String>,
+}
+
+impl TranscriptPart {
+    fn render(&self) -> String {
+        let mut out = match self.role {
+            Some(_) => format!("\n{}: {}\n", self.label, self.text),
+            None => String::new(),
+        };
+        for tool in &self.tools {
+            out.push_str(&format!("[tool: {tool}]\n"));
+        }
+        out
+    }
+}
+
+/// A chat's messages in order, each with the tool calls that followed it.
+pub(crate) fn transcript_parts(events: &[Event]) -> Vec<TranscriptPart> {
+    let mut parts: Vec<TranscriptPart> = Vec::new();
+    for event in events {
+        match &event.payload {
+            EventPayload::MessageAdded { message } => parts.push(TranscriptPart {
+                role: Some(message.role),
+                label: match (message.role, &message.origin) {
+                    (MessageRole::User, Some(origin)) => {
+                        format!("Agent \"{}\" (not the user)", origin.title)
+                    }
+                    (MessageRole::User, None) => "User".to_string(),
+                    (MessageRole::Assistant, _) => "Assistant".to_string(),
+                },
+                text: message.text.trim().to_string(),
+                tools: Vec::new(),
+            }),
+            EventPayload::ToolStarted { name, .. } => match parts.last_mut() {
+                Some(last) => last.tools.push(name.clone()),
+                None => parts.push(TranscriptPart {
+                    role: None,
+                    label: String::new(),
+                    text: String::new(),
+                    tools: vec![name.clone()],
+                }),
+            },
+            _ => {}
+        }
+    }
+    parts
 }
 
 #[cfg(test)]

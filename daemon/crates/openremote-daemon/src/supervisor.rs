@@ -29,6 +29,7 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast, mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::images::NewImage;
+use crate::ledger::{self, Ledger};
 use crate::registry::{Backend, HarnessRegistry, SessionDriver};
 use crate::slash;
 
@@ -40,6 +41,7 @@ mod guards;
 mod switch_harness;
 mod usage;
 pub use composer::{AgentEntry, CommandEntry, CommandsView, McpServerName};
+pub(crate) use composer::{TranscriptPart, transcript_parts};
 use guards::*;
 pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settings};
 mod team;
@@ -318,10 +320,9 @@ pub struct Supervisor {
     /// binary in its `mcp-chat` mode, told the API's port. Unset, chats
     /// run without it (the e2e suites without a daemon binary).
     controls: std::sync::OnceLock<composer::Controls>,
-    /// A short note for the agent added to each message as the harness
-    /// receives it - never to what is stored or shown (the browser's open
-    /// tabs). Set once by whoever assembles the app.
-    prompt_note: std::sync::OnceLock<Arc<dyn PromptNotes>>,
+    /// What RMA adds to each message as the harness receives it - never to
+    /// what is stored or shown - and what each chat has been told.
+    ledger: Arc<Ledger>,
     turn_hooks: std::sync::OnceLock<Arc<dyn TurnHooks>>,
     /// Tool results plugins put other words in the place of, until the App
     /// reports them.
@@ -350,26 +351,6 @@ pub struct Supervisor {
     blobs: Arc<openremote_core::blobs::Blobs>,
 }
 
-/// Where the note riding a chat's delivered messages comes from (the
-/// browser's open tabs), and what it hears back: a note counts as told only
-/// once the message carrying it reached the harness.
-pub trait PromptNotes: Send + Sync {
-    /// The note for a chat's next message, if there is anything to tell it.
-    fn note(&self, id: &SessionId) -> Option<String>;
-    /// The message carrying the latest note was delivered, or was not.
-    fn settled(&self, id: &SessionId, delivered: bool);
-    /// The chat's conversation starts over (a fresh start, /clear) or the
-    /// chat is gone: it was told nothing.
-    fn forget(&self, id: &SessionId);
-    /// One-time Bot Brief for a bot-bound session (applies to every App, MCP or
-    /// not). Returns None for normal chats or once already delivered.
-    fn bot_brief(&self, _id: &SessionId) -> Option<String> {
-        None
-    }
-    /// Whether the prompt carrying the one-time Bot Brief reached the harness.
-    fn bot_brief_settled(&self, _id: &SessionId, _delivered: bool) {}
-}
-
 /// Whether plugins hear of the tool calls in an App's chats. Codex on a
 /// ChatGPT plan runs without RMA's tools, and without this.
 pub(crate) fn tells_of_tools(harness: &str, on_plan: bool) -> bool {
@@ -380,7 +361,8 @@ pub(crate) fn tells_of_tools(harness: &str, on_plan: bool) -> bool {
 pub trait TurnHooks: Send + Sync {
     /// Whether any plugin wants to be asked before this chat's messages.
     fn wants_start(&self, id: &SessionId) -> bool;
-    /// What those plugins add to the message.
+    /// What those plugins add to the message. It counts as told once the
+    /// message has reached the App.
     fn start(
         &self,
         id: SessionId,
@@ -388,7 +370,7 @@ pub trait TurnHooks: Send + Sync {
         text: String,
         origin: Option<Origin>,
         room: HookRoom,
-    ) -> futures_util::future::BoxFuture<'static, Option<String>>;
+    ) -> futures_util::future::BoxFuture<'static, Vec<ledger::Part>>;
     /// A turn closed. Returns at once; the plugins are told on their own task.
     /// `continued` is what a turn with no message of its own was sent.
     fn ended(&self, id: SessionId, turn: u64, outcome: TurnOutcome, continued: Option<String>);
@@ -403,16 +385,6 @@ pub trait TurnHooks: Send + Sync {
         turn: u64,
         call: ToolMoment,
     ) -> futures_util::future::BoxFuture<'static, serde_json::Value>;
-    /// The App shortened the chat's conversation: what plugins told the agent
-    /// at its start may be gone from it.
-    fn compacted(&self, id: &SessionId);
-    /// Whether the message that carried what `start` gave reached the App.
-    fn settled(&self, id: &SessionId, delivered: bool);
-    /// The App said its own name for the chat's conversation.
-    fn began(&self, id: &SessionId, conversation: &str);
-    /// The chat goes on in a new conversation of the App's: the agent there
-    /// was told nothing.
-    fn forget(&self, id: &SessionId);
 }
 
 /// A tool call as the chat's App reports it, before it runs or after.
@@ -522,11 +494,6 @@ pub enum ToolPhase {
     End,
 }
 
-/// The room hooks' context has in one message, in characters; less for an
-/// App that takes its prompt on the command line.
-const HOOK_CONTEXT: usize = 8_000;
-const HOOK_CONTEXT_ARGV: usize = 4_000;
-
 /// What a message can take from the hooks.
 #[derive(Clone, Copy)]
 pub struct HookRoom {
@@ -537,7 +504,7 @@ pub struct HookRoom {
 }
 
 enum HookContext {
-    Send(Option<String>),
+    Send(Vec<ledger::Part>),
     Dropped,
 }
 
@@ -570,14 +537,6 @@ struct Steered {
 /// the better side of the trade against a dead API.
 pub(crate) fn lock_recovering<T>(m: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// What a harness reads ahead of a message another agent sent: who it is
-/// from, and that it is not the user - a lead or a worker never takes an
-/// agent's words for the user's.
-fn origin_line(origin: &Origin) -> String {
-    let title = origin.title.replace('"', "'").replace(['\n', '\r'], " ");
-    format!("[Message from agent \"{title}\", not from the user]")
 }
 
 /// Configuration options for creating a Bot-bound session (local or synced).
@@ -615,6 +574,7 @@ impl Supervisor {
             crate::receipts::ReceiptPolicy::default(),
         )
         .expect("receipt WAL opens");
+        let ledger = Arc::new(Ledger::new(Arc::clone(&store)));
         let supervisor = Arc::new_cyclic(|this| Self {
             this: this.clone(),
             store,
@@ -643,7 +603,7 @@ impl Supervisor {
             command_watch: std::sync::OnceLock::new(),
             listed_commands: StdMutex::new(HashMap::new()),
             controls: std::sync::OnceLock::new(),
-            prompt_note: std::sync::OnceLock::new(),
+            ledger,
             turn_hooks: Default::default(),
             replaced: Default::default(),
             continued: Default::default(),
@@ -2966,9 +2926,9 @@ impl Supervisor {
         self.prompt_as(id, text, None, &[]).await
     }
 
-    /// Rebind a conversation to another Bot, clearing its cached Bot Brief flag
-    /// so the new Bot's brief is injected on the next turn and broadcasting
-    /// `session.updated` to live listeners.
+    /// Rebind a conversation to another Bot and broadcast `session.updated` to
+    /// live listeners. The next message carries the new Bot's brief, since it
+    /// is not the one the chat was told.
     pub fn set_session_bot(
         &self,
         id: &SessionId,
@@ -2977,7 +2937,6 @@ impl Supervisor {
         let updated = self
             .with_store(|s| s.set_session_bot(id, bot_id))
             .map_err(store_error)?;
-        self.forget_prompt_note(id);
         self.emit_all(
             id,
             vec![EventPayload::SessionUpdated {
@@ -3007,8 +2966,8 @@ impl Supervisor {
     }
 
     /// Update a Bot session's brief execution mode (`interactive`, `look_around`,
-    /// or `memory_upkeep`) and reset the one-time brief cache so the new mode's
-    /// brief lands cleanly on the next turn.
+    /// or `memory_upkeep`). The next message carries the new mode's brief; the
+    /// mode the chat already has changes nothing.
     pub fn set_session_brief_mode(
         &self,
         id: &SessionId,
@@ -3017,7 +2976,6 @@ impl Supervisor {
         let updated = self
             .with_store(|s| s.set_session_brief_mode(id, brief_mode))
             .map_err(store_error)?;
-        self.forget_prompt_note(id);
         self.emit_all(
             id,
             vec![EventPayload::SessionUpdated {
@@ -3410,87 +3368,14 @@ impl Supervisor {
             .unwrap_or_else(|| id.to_string())
     }
 
-    /// The note added to a chat's delivered messages, from here on.
-    pub fn set_prompt_notes(&self, notes: Arc<dyn PromptNotes>) {
-        let _ = self.prompt_note.set(notes);
+    /// What RMA adds to chats' messages, and what each has been told.
+    pub fn ledger(&self) -> &Arc<Ledger> {
+        &self.ledger
     }
 
     /// The plugins told of chats' turns, from here on.
     pub fn set_turn_hooks(&self, hooks: Arc<dyn TurnHooks>) {
         let _ = self.turn_hooks.set(hooks);
-    }
-
-    /// A chat's conversation starts over, or the chat is gone.
-    pub(crate) fn forget_prompt_note(&self, id: &SessionId) {
-        if let Some(notes) = self.prompt_note.get() {
-            notes.forget(id);
-        }
-    }
-
-    /// The chat goes on in a new conversation of its App's.
-    pub(crate) fn conversation_lost(&self, id: &SessionId) {
-        self.forget_prompt_note(id);
-        if let Some(hooks) = self.turn_hooks.get() {
-            hooks.forget(id);
-        }
-    }
-
-    /// Whether the message that carried a note (`noted`) reached the harness.
-    fn note_delivered(&self, id: &SessionId, noted: bool, delivered: bool) {
-        if !noted {
-            return;
-        }
-        if let Some(notes) = self.prompt_note.get() {
-            notes.settled(id, delivered);
-        }
-    }
-
-    /// A message as its harness receives it: the words, then the open-tabs
-    /// note where this harness has OpenRemote's tools, and whether a note
-    /// rode along. The note is never stored or shown, and a message that
-    /// starts with a / command goes without it, so it never becomes that
-    /// command's arguments; `/clear` starts the conversation over.
-    fn with_prompt_note(
-        &self,
-        id: &SessionId,
-        rides_mcp: bool,
-        text: &str,
-        origin: Option<&Origin>,
-    ) -> (String, bool, bool) {
-        // Another agent's message is read behind a line that says so: an
-        // agent must never take it for the user's word.
-        let mut words = match origin {
-            Some(origin) => format!("{}\n{text}", origin_line(origin)),
-            None => text.to_string(),
-        };
-        let mut noted = false;
-        let mut briefed = false;
-        let command = text.trim_start();
-        if command.starts_with('/') {
-            if command.split_whitespace().next() == Some("/clear") {
-                self.forget_prompt_note(id);
-            }
-            return (words, noted, briefed);
-        }
-        if let Some(brief) = self.prompt_note.get().and_then(|notes| notes.bot_brief(id)) {
-            words = if words.is_empty() {
-                brief
-            } else {
-                format!("{brief}\n\n{words}")
-            };
-            briefed = true;
-        }
-        if !rides_mcp || self.controls.get().is_none() {
-            return (words, noted, briefed);
-        }
-        if let Some(note) = self.prompt_note.get().and_then(|notes| notes.note(id)) {
-            if !words.is_empty() {
-                words.push_str("\n\n");
-            }
-            words.push_str(&note);
-            noted = true;
-        }
-        (words, noted, briefed)
     }
 
     /// What plugins say of a tool call the chat's agent is making or has made.
@@ -3575,7 +3460,7 @@ impl Supervisor {
         origin: Option<&Origin>,
     ) -> HookContext {
         let Some(hooks) = self.turn_hooks.get() else {
-            return HookContext::Send(None);
+            return HookContext::Send(Vec::new());
         };
         // A chat that could not be started again with the hooks yet has no
         // plugin's tools either: words about them wait until it is.
@@ -3587,11 +3472,7 @@ impl Supervisor {
         let room = {
             let driver = entry.driver.lock().await;
             HookRoom {
-                budget: if driver.per_prompt_process() {
-                    HOOK_CONTEXT_ARGV
-                } else {
-                    HOOK_CONTEXT
-                },
+                budget: ledger::context_room(driver.prompt_on_argv()),
                 tools: driver.rides_mcp() && !without,
             }
         };
@@ -3629,9 +3510,8 @@ impl Supervisor {
         if entry.cancels.load(AtomicOrdering::SeqCst) != cancels {
             return Ok(());
         }
-        let asked = held.is_some();
         let context = match held {
-            None => None,
+            None => Vec::new(),
             Some(cancelled) => match self.hook_context(id, entry, cancelled, text, origin).await {
                 HookContext::Send(context) => context,
                 // Interrupted or stopped while the hooks ran: nothing is sent.
@@ -3639,30 +3519,25 @@ impl Supervisor {
             },
         };
         let mut driver = entry.driver.lock().await;
-        // The first plain message after a move the harness's conversation
-        // couldn't follow carries the chat so far (carry.rs); the
+        let takes = ledger::Takes {
+            tools: driver.rides_mcp() && self.controls.get().is_some(),
+            argv: driver.prompt_on_argv(),
+        };
+        // What the chat's agent has not been told goes around the words; the
         // transcript keeps the message as the user wrote it.
-        let carried = self.carried_prompt(id, text, driver.per_prompt_process());
-        let said = carried.as_deref().unwrap_or(text);
-        let (mut text, noted, briefed) =
-            self.with_prompt_note(id, driver.rides_mcp(), said, origin);
-        if let Some(context) = context {
-            text = format!("{text}\n\n{context}");
-        }
-        let prompt = openremote_harness::Prompt { text, images };
+        let mut message = self.ledger.compose(id, text, origin, takes, context);
+        let prompt = openremote_harness::Prompt {
+            text: std::mem::take(&mut message.text),
+            images,
+        };
         let sent = driver.send_prompt(&prompt).await;
         drop(driver);
-        self.note_delivered(id, noted, sent.is_ok());
-        if let Some(hooks) = self.turn_hooks.get().filter(|_| asked) {
-            hooks.settled(id, sent.is_ok());
-        }
-        if briefed {
-            if let Some(notes) = self.prompt_note.get() {
-                notes.bot_brief_settled(id, sent.is_ok());
+        if sent.is_ok() {
+            let carried = message.carried;
+            self.ledger.delivered(id, message);
+            if carried {
+                self.settle_carry(id);
             }
-        }
-        if carried.is_some() && sent.is_ok() {
-            self.settle_carry(id);
         }
         if let Err(e) = sent {
             // The turn's existence is already durable: a write that
@@ -4397,7 +4272,7 @@ impl Supervisor {
         let harness_ref = match session.carry_transcript {
             Some(_) => {
                 // A fresh conversation has been told nothing.
-                self.conversation_lost(id);
+                self.ledger.started_over(id);
                 None
             }
             // A chat stopped before its first message has nothing to go
@@ -5483,9 +5358,7 @@ impl Supervisor {
                     };
                     s.note_session(id, Some(session_ref), model, permission_mode)
                 })?;
-                if let Some(hooks) = self.turn_hooks.get() {
-                    hooks.began(id, &conversation);
-                }
+                self.ledger.began(id, &conversation);
                 // A slow-booting harness may deliver init after a prompt
                 // already moved the session to working - init only settles
                 // a session that is still starting.
@@ -5731,9 +5604,7 @@ impl Supervisor {
             DriverEvent::Compacted => {
                 // The harness compacted its own conversation - the
                 // transcript says so where it happened.
-                if let Some(hooks) = self.turn_hooks.get() {
-                    hooks.compacted(id);
-                }
+                self.ledger.compacted(id);
                 self.emit_all(
                     id,
                     vec![EventPayload::NoteAdded {
@@ -6171,7 +6042,7 @@ impl Supervisor {
                     let (rewound_session, removed_events) = self
                         .with_store(|s| s.rewind_session_before_turn(id, turn))
                         .map_err(store_error)?;
-                    self.conversation_lost(id);
+                    self.ledger.started_over(id);
                     forget_live_settings(id);
                     Ok(crate::snapshots::RevertOutcome::Reverted {
                         report,

@@ -616,3 +616,44 @@ async fn a_moved_chat_is_opened_once_in_its_new_conversation() {
         .collect();
     assert_eq!(sources, [json!("startup"), json!("resume")]);
 }
+
+/// A conversation compacted in the middle of a turn has no message coming, so
+/// the next tool result carries the opening words, once, and a restart does
+/// not bring them back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compaction_mid_turn_puts_the_opening_words_beside_the_next_result() {
+    let daemon = start_daemon(&[]).await;
+    let folder = hook_plugin(json!(["session_start", "tool_end"]));
+    install(&daemon, folder.path()).await;
+    let ws = workspace(Some("compact"));
+    let id = chat(&daemon, &ws).await;
+    let path = format!("/sessions/{id}/events");
+    assert_eq!(prompt(&daemon, &id, "one", "hello").await, 200);
+    until_count(&daemon, &path, "turn.completed", 1).await;
+    until_status(&daemon, &id, &["idle"]).await;
+    assert_eq!(received(&ws).matches("opening words").count(), 1);
+
+    let beside = |daemon: &TestDaemon| chat_hook(daemon, &id, "claude", &after("fine"));
+    let first = beside(&daemon)["hookSpecificOutput"]["additionalContext"].clone();
+    let first = first.as_str().unwrap_or_default();
+    assert!(first.contains("opening words, compact"), "{first}");
+    assert_eq!(beside(&daemon), Value::Null);
+
+    let route = format!("/sessions/{id}/added-context");
+    let added = call(&daemon, "GET", &route, None).await;
+    assert_eq!(added.body["messages"], 1, "{}", added.raw);
+    let part = &added.body["conversation"]["parts"][0];
+    assert_eq!(part["part"], "plugin_opening", "{}", added.raw);
+    assert_eq!(part["plugin"], "fixture-memory@local", "{}", added.raw);
+    assert!(!added.raw.contains("opening words"), "{}", added.raw);
+
+    let stop = Some(json!({"request_id": "stop"}));
+    let stopped = call(&daemon, "POST", &format!("/sessions/{id}/stop"), stop).await;
+    assert_eq!(stopped.status, 200, "{}", stopped.raw);
+    let again = start_again(&daemon).await;
+    let resume = Some(json!({"request_id": "resume"}));
+    let resumed = call(&again, "POST", &format!("/sessions/{id}/resume"), resume).await;
+    assert_eq!(resumed.status, 200, "{}", resumed.raw);
+    until_status(&again, &id, &["idle"]).await;
+    assert_eq!(beside(&again), Value::Null);
+}

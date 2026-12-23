@@ -68,12 +68,12 @@ export function HelpModal({ app, own, commands, onClose }) {
 
 const PRIVATE_STATUS_ROWS = new Set(['Folder', 'Runs on', 'Allowed for this chat'])
 
-export function StatusModal({ chat, app, permissionLabel, modelLabel, device, onClose }) {
+export function StatusModal({ chat, app, permissionLabel, modelLabel, device, added = null, onClose }) {
   useBack(true, onClose)
   useEscLayer(true, onClose)
   const panelRef = useRef(null)
   useDialog(panelRef, onClose)
-  const rows = statusRows(chat, { app, permissionLabel, modelLabel, device })
+  const rows = statusRows(chat, { app, permissionLabel, modelLabel, device, added })
   // The composer lets clicks through its outer layer. The dialog must be
   // outside that layer and the pane so its backdrop and controls take clicks.
   return createPortal(
