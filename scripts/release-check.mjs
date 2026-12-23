@@ -10,10 +10,12 @@
 // so the first two are the only points at which a gap can still be fixed.
 //
 // Usage:
-//   node scripts/release-check.mjs <tag> <owner/repo> <names-file> [<latest.json>]
+//   node scripts/release-check.mjs [--without-mac] <tag> <owner/repo> <names-file> [<latest.json>]
 //
 // <names-file> lists the release's asset names, one per line. Exits 1 and
-// prints one line per gap when anything is missing.
+// prints one line per gap when anything is missing. --without-mac is for a
+// release made while GitHub had no Mac: it must then carry no Mac update at
+// all, so that installed Mac apps are offered nothing rather than an old build.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { UPDATE_ASSETS } from './updater-manifest.mjs'
@@ -47,10 +49,20 @@ export function requiredNames(tag) {
 /// One line per gap, each led by the platform it costs; empty when complete.
 /// `names` are the release's asset names, `manifest` its parsed latest.json
 /// (or null when it has none).
-export function releaseProblems({ tag, repo, names, manifest }) {
+export function releaseProblems({ tag, repo, names, manifest, withoutMac = false }) {
   const have = new Set(names)
   const problems = []
-  for (const [platform, entry] of Object.entries(PLATFORMS)) {
+  const platforms = Object.entries(PLATFORMS).filter(([platform]) => !(withoutMac && platform === 'macOS'))
+  if (withoutMac) {
+    const { update } = PLATFORMS.macOS
+    for (const name of [update, `${update}.sig`]) {
+      if (have.has(name)) problems.push(`macOS: ${name} is here, in a release made without a Mac`)
+    }
+    for (const key of UPDATE_ASSETS[update]) {
+      if (manifest?.platforms?.[key]) problems.push(`macOS: latest.json has a ${key} entry, in a release made without a Mac`)
+    }
+  }
+  for (const [platform, entry] of platforms) {
     for (const name of platformNames(entry)) {
       if (!have.has(name)) problems.push(`${platform}: ${name} is missing`)
     }
@@ -65,7 +77,7 @@ export function releaseProblems({ tag, repo, names, manifest }) {
   if (manifest.version !== version) {
     problems.push(`every desktop platform: latest.json is for ${manifest.version}, not ${version}`)
   }
-  for (const [platform, { update }] of Object.entries(PLATFORMS)) {
+  for (const [platform, { update }] of platforms) {
     if (!update) continue
     const url = `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(update)}`
     for (const key of UPDATE_ASSETS[update]) {
@@ -83,19 +95,20 @@ export function releaseProblems({ tag, repo, names, manifest }) {
 }
 
 function main(argv) {
-  const [tag, repo, namesFile, manifestFile] = argv
+  const withoutMac = argv.includes('--without-mac')
+  const [tag, repo, namesFile, manifestFile] = argv.filter((arg) => arg !== '--without-mac')
   if (!tag || !repo || !namesFile) {
-    console.error('usage: node scripts/release-check.mjs <tag> <owner/repo> <names-file> [<latest.json>]')
+    console.error('usage: node scripts/release-check.mjs [--without-mac] <tag> <owner/repo> <names-file> [<latest.json>]')
     process.exit(2)
   }
   const names = readFileSync(namesFile, 'utf8').split(/\r?\n/).map((n) => n.trim()).filter(Boolean)
   const manifest = manifestFile ? JSON.parse(readFileSync(manifestFile, 'utf8')) : null
-  const problems = releaseProblems({ tag, repo, names, manifest })
+  const problems = releaseProblems({ tag, repo, names, manifest, withoutMac })
   if (problems.length > 0) {
     for (const problem of problems) console.error(`release-check: ${tag}: ${problem}`)
     process.exit(1)
   }
-  console.log(`release-check: ${tag} carries every platform (${names.length} files)`)
+  console.log(`release-check: ${tag} carries every platform${withoutMac ? ' but the Mac' : ''} (${names.length} files)`)
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main(process.argv.slice(2))

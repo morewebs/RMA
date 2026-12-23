@@ -5,7 +5,7 @@
 FROM rust:1.85-bookworm AS builder
 
 WORKDIR /src/daemon
-COPY THIRD-PARTY_NOTICES.md /src/THIRD-PARTY_NOTICES.md
+COPY THIRD-PARTY_NOTICES.md package.json /src/
 COPY daemon/Cargo.toml daemon/Cargo.lock ./
 COPY daemon/crates ./crates
 

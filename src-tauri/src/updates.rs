@@ -120,6 +120,19 @@ fn nightly_appimage_install(identifier: &str, is_appimage: bool) -> bool {
     identifier == "space.moreweb.openremote.nightly" && is_appimage
 }
 
+/// A release can go out without a build for one system (the Mac, when GitHub
+/// had none to build on). Its feed then names no file for that system, which
+/// means there is nothing to update to, not that the check failed.
+fn none_for_this_system<T>(
+    error: tauri_plugin_updater::Error,
+) -> Result<Option<T>, tauri_plugin_updater::Error> {
+    use tauri_plugin_updater::Error::{TargetNotFound, TargetsNotFound};
+    match error {
+        TargetNotFound(_) | TargetsNotFound(_) => Ok(None),
+        error => Err(error),
+    }
+}
+
 /// Looks for a newer release. Windows stages its update in the background.
 #[tauri::command]
 pub async fn update_check(app: AppHandle) -> Result<Check, String> {
@@ -136,6 +149,7 @@ pub async fn update_check(app: AppHandle) -> Result<Check, String> {
         .map_err(|e| e.to_string())?
         .check()
         .await
+        .or_else(none_for_this_system)
         .map_err(|e| format!("couldn't check for updates: {e}"))?;
     let Some(update) = update else {
         remember_page(None);

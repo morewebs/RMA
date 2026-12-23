@@ -1,0 +1,236 @@
+name: Mac
+
+# Everything CI and a stable release need a Mac for, on its own because GitHub
+# is often short of Macs: a job that no hosted Mac picks up counts as a failure
+# of the run it is in. ci.yml and release.yml start from the same push or tag,
+# wait for this run with scripts/mac-gate.mjs, and go on without it when no Mac
+# comes. That script cancels this run then, so a cancelled run here means there
+# was no Mac.
+#
+# checks: the console, the ssh plugin, the shell and the daemon, for ci.yml.
+# build:  the universal app, daemon and command-line programs, for a v* tag.
+#
+# Actions are pinned to the same commits as ci.yml and release.yml: bump the
+# pins in all of them together.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  # A manual run of CI or Release starts this one; `build` is for Release.
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Build the Mac app instead of running the checks
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # One runner for all the checks: asking for several Macs at once waits longer.
+  checks:
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && !inputs.build }}
+    runs-on: macos-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            daemon
+            examples/plugins/ssh/program
+            src-tauri
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm run build:web
+      - name: ssh plugin (macos)
+        working-directory: examples/plugins/ssh/program
+        run: |
+          cargo test --locked
+          cargo clippy --all-targets --locked -- -D warnings
+      - name: placeholder sidecar (macos)
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
+          mkdir -p binaries
+          touch "binaries/openremote-daemon-$triple"
+      - name: shell (macos)
+        working-directory: src-tauri
+        run: |
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+      - name: daemon (macos)
+        working-directory: daemon
+        run: |
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo build -p fixture-agent -p fixture-driver --locked
+          cargo test --locked
+
+  build:
+    # One universal .dmg for Apple silicon and Intel. The daemon is built
+    # for both and merged with lipo into the universal sidecar tauri
+    # expects. With the Apple secrets below, the app is signed with the
+    # Developer ID certificate and notarized by Apple, so it opens on any
+    # Mac; without them it is ad-hoc signed and the release notes carry the
+    # first-open steps. With no Mac to click through it, the bundle check is
+    # the proof: the job fails unless the app and its sidecar carry both
+    # architectures and the signature verifies (notarized and stapled, when
+    # signed).
+    #
+    # The Apple secrets, read on a tag only, like the updater key:
+    #   APPLE_CERTIFICATE           base64 of the Developer ID Application .p12
+    #   APPLE_CERTIFICATE_PASSWORD  its export password
+    #   APPLE_SIGNING_IDENTITY      "Developer ID Application: <name> (<team>)"
+    #   APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_KEY_P8
+    #                               an App Store Connect API key (its issuer,
+    #                               its ID, the .p8 file's text) to notarize
+    # Signing without notarizing is refused: Gatekeeper would block the app.
+    if: startsWith(github.ref, 'refs/tags/') || inputs.build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: channel
+        run: |
+          set -euo pipefail
+          echo "TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            daemon
+            src-tauri
+      - run: npm ci
+      - name: the universal daemon sidecar
+        run: |
+          set -euo pipefail
+          ( cd daemon \
+            && cargo build -p openremote-daemon -p openremote-cli --locked --release --target aarch64-apple-darwin \
+            && cargo build -p openremote-daemon -p openremote-cli --locked --release --target x86_64-apple-darwin )
+          mkdir -p src-tauri/binaries
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            cp "daemon/target/$t/release/openremote-daemon" "src-tauri/binaries/openremote-daemon-$t"
+          done
+          lipo -create -output src-tauri/binaries/openremote-daemon-universal-apple-darwin \
+            src-tauri/binaries/openremote-daemon-aarch64-apple-darwin \
+            src-tauri/binaries/openremote-daemon-x86_64-apple-darwin
+          lipo -info src-tauri/binaries/openremote-daemon-universal-apple-darwin
+          cp src-tauri/binaries/openremote-daemon-universal-apple-darwin openremote-daemon-macos-universal
+          lipo -create -output rma-cli-macos-universal \
+            daemon/target/aarch64-apple-darwin/release/rma-cli \
+            daemon/target/x86_64-apple-darwin/release/rma-cli
+          lipo -create -output rma-mcp-macos-universal \
+            daemon/target/aarch64-apple-darwin/release/rma-mcp \
+            daemon/target/x86_64-apple-darwin/release/rma-mcp
+          shasum -a 256 rma-cli-macos-universal rma-mcp-macos-universal openremote-daemon-macos-universal \
+            > SHA256SUMS-cli-macos-universal
+          cat SHA256SUMS-cli-macos-universal
+      # The .app as its own bundle too, not only inside the dmg: the check
+      # below inspects it.
+      - name: tauri build
+        run: |
+          set -euo pipefail
+          sign=()
+          if [ -n "${APPLE_CERTIFICATE:-}" ] && [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            if [ -z "${APPLE_API_ISSUER:-}" ] || [ -z "${APPLE_API_KEY:-}" ] || [ -z "${APPLE_API_KEY_P8:-}" ]; then
+              echo "::error::the Developer ID certificate is set but the App Store Connect key that notarizes is not (APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_KEY_P8)"
+              exit 1
+            fi
+            printf '%s\n' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+            export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+            sign=(--config "$(jq -nc --arg id "$APPLE_SIGNING_IDENTITY" '{bundle:{macOS:{signingIdentity:$id}}}')")
+            echo "MAC_SIGNED=1" >> "$GITHUB_ENV"
+          else
+            # Empty is not unset to every tool: leave nothing for the bundler
+            # to mistake for a certificate.
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_P8
+          fi
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            npx tauri build --target universal-apple-darwin --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":true}}' ${sign[@]+"${sign[@]}"}
+          else
+            npx tauri build --target universal-apple-darwin --bundles app,dmg ${sign[@]+"${sign[@]}"}
+          fi
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] && ! compgen -G 'src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig' > /dev/null; then
+            echo "::error::the signing key was set but the build made no update signature (src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig)"
+            exit 1
+          fi
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'workflow_dispatch' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'workflow_dispatch' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          APPLE_CERTIFICATE: ${{ github.event_name != 'workflow_dispatch' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ github.event_name != 'workflow_dispatch' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ github.event_name != 'workflow_dispatch' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_API_ISSUER: ${{ github.event_name != 'workflow_dispatch' && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_API_KEY: ${{ github.event_name != 'workflow_dispatch' && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_KEY_P8: ${{ github.event_name != 'workflow_dispatch' && secrets.APPLE_API_KEY_P8 || '' }}
+      - name: check the bundle
+        run: |
+          set -euo pipefail
+          BUNDLE=src-tauri/target/universal-apple-darwin/release/bundle
+          ls -la "$BUNDLE" "$BUNDLE"/* || true
+          APP="$(find "$BUNDLE/macos" -maxdepth 1 -name '*.app' | head -n 1)"
+          DMG="$(find "$BUNDLE/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)"
+          test -n "$APP"
+          test -n "$DMG"
+          for bin in "$APP"/Contents/MacOS/*; do
+            info="$(lipo -info "$bin")"
+            echo "$info"
+            grep -q x86_64 <<< "$info"
+            grep -q arm64 <<< "$info"
+          done
+          # -dvv: the Authority lines (who signed) start at verbosity 2.
+          codesign -dvv "$APP" 2>&1 | tee codesign.txt
+          if [ "${MAC_SIGNED:-0}" = 1 ]; then
+            grep -q 'Authority=Developer ID Application' codesign.txt
+            xcrun stapler validate "$APP"
+            spctl --assess --type execute -vv "$APP"
+          else
+            grep -q 'Signature=adhoc' codesign.txt
+          fi
+          codesign --verify --deep --strict "$APP"
+          ls -la "$DMG"
+          cp "$DMG" OpenRemote-universal.dmg
+          # The macOS update is the app archive, signed when the build had the
+          # key: both go to the release root under the version-free name.
+          ARCHIVE="$(find "$BUNDLE/macos" -maxdepth 1 -name '*.app.tar.gz' | head -n 1)"
+          if [ -n "$ARCHIVE" ] && [ -f "$ARCHIVE.sig" ]; then
+            cp "$ARCHIVE" OpenRemote-universal.app.tar.gz
+            cp "$ARCHIVE.sig" OpenRemote-universal.app.tar.gz.sig
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-dmg
+          path: |
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            OpenRemote-universal.dmg
+            OpenRemote-universal.app.tar.gz
+            OpenRemote-universal.app.tar.gz.sig
+            openremote-daemon-macos-universal
+            rma-cli-macos-universal
+            rma-mcp-macos-universal
+            SHA256SUMS-cli-macos-universal

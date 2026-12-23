@@ -2254,9 +2254,9 @@ async fn add_marketplace(
                 source,
                 enabled: true,
                 removable: true,
+                plugin_count: catalog.count(),
                 owner: catalog.owner,
                 description: catalog.description,
-                plugin_count: catalog.entries.len(),
                 added_at: now,
                 refreshed_at: Some(now),
                 error: None,
@@ -2303,9 +2303,9 @@ pub(crate) async fn refresh_record(
                 .settle(name, fetched)
                 .map_err(plugin_failure)?;
             record.heads = crate::marketplace::followed_heads(&catalog, &installed).await;
+            record.plugin_count = catalog.count();
             record.owner = catalog.owner;
             record.description = catalog.description;
-            record.plugin_count = catalog.entries.len();
             record.error = None;
         }
         Err(e) => record.error = Some(e.to_string()),

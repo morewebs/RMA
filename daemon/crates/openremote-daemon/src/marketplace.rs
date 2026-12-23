@@ -324,10 +324,34 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    /// How many plugins it has for this RMA.
+    pub fn count(&self) -> usize {
+        self.entries.iter().filter(|e| !for_a_newer_app(e)).count()
+    }
+
     pub fn entry(&self, name: &str) -> Option<&Value> {
         self.entries
             .iter()
             .find(|e| e["name"].as_str() == Some(name))
+    }
+}
+
+/// Whether the entry names a later RMA than this one.
+fn for_a_newer_app(entry: &Value) -> bool {
+    let min = entry["metadata"]["openremote"].get("min_version");
+    matches!(plugins::newer_app_needed(min), Ok(Some(_)))
+}
+
+/// Add the catalog's `newer_plugins`: entries kept apart because an RMA from
+/// before `min_version` reads `plugins` only, and would show them. One that
+/// this RMA can use takes the place of an entry of the same name.
+fn add_newer(entries: &mut Vec<Value>, newer: &Value) {
+    for entry in newer.as_array().into_iter().flatten() {
+        match entries.iter_mut().find(|e| e["name"] == entry["name"]) {
+            Some(_) if for_a_newer_app(entry) => {}
+            Some(older) => *older = entry.clone(),
+            None => entries.push(entry.clone()),
+        }
     }
 }
 
@@ -359,6 +383,7 @@ pub fn read_catalog(root: &Path) -> Result<Catalog, PluginError> {
         .as_array()
         .cloned()
         .ok_or_else(|| PluginError::Invalid("marketplace.json lists no plugins".into()))?;
+    add_newer(&mut entries, &v["newer_plugins"]);
     let text = |v: &Value| v.as_str().map(String::from);
     if at_top {
         if let Some(base) = text(&v["pluginRoot"]) {
@@ -965,7 +990,8 @@ fn web_link(value: Option<String>) -> Option<String> {
 
 /// The entries of one marketplace's catalog, as Discover shows them: what
 /// each is, whether OpenRemote can install it, what it asks for when that
-/// is knowable before install, and whether an installed copy is behind.
+/// is knowable before install, and whether an installed copy is behind. One
+/// for a later RMA is left out, unless it is installed.
 pub fn entry_views(
     record: &MarketplaceRecord,
     catalog: &Catalog,
@@ -1012,12 +1038,16 @@ pub fn entry_views(
             _ => None,
         };
         // What the catalog says it needs, or else the folder's own manifest.
-        let needs = plugins::requirement_problem(entry["metadata"]["openremote"].get("requires"))
-            .or_else(|| {
-                folder
-                    .as_deref()
-                    .and_then(plugins::folder_requirement_problem)
-            });
+        let own = folder.as_deref().and_then(plugins::folder_manifest);
+        let have = installed.iter().find(|p| p.id() == id);
+        let own_min = own.as_ref().and_then(|m| m.get("min_version"));
+        if have.is_none()
+            && (for_a_newer_app(entry) || matches!(plugins::newer_app_needed(own_min), Ok(Some(_))))
+        {
+            continue;
+        }
+        let needs = plugins::host_problem(entry["metadata"].get("openremote"))
+            .or_else(|| plugins::host_problem(own.as_ref()));
         if needs.is_some() {
             // Its own version is still the one an update is judged by.
             version = folder
@@ -1081,7 +1111,6 @@ pub fn entry_views(
                 Some(PluginRuntime::Process | PluginRuntime::Content)
             );
 
-        let have = installed.iter().find(|p| p.id() == id);
         let update = match (have, &source) {
             (Some(have), Ok(source)) => is_behind(
                 have,
@@ -1561,6 +1590,62 @@ mod tests {
         assert!(!views[2].installable);
         assert!(views[2].why_not.as_deref().unwrap().contains("requires"));
         assert!(views[3].installable, "{:?}", views[3].why_not);
+    }
+
+    #[test]
+    fn a_plugin_for_a_later_rma_is_listed_only_where_it_is_installed() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".claude-plugin")).unwrap();
+        std::fs::create_dir_all(root.path().join("quiet")).unwrap();
+        std::fs::write(
+            root.path().join("quiet/openremote.json"),
+            r#"{"api":1,"name":"quiet","runtime":"content","min_version":"999.0.0"}"#,
+        )
+        .unwrap();
+        let entry = |name: &str, version: &str, min: &str| {
+            json!({"name": name, "version": version, "source": {"source": "github", "repo": "a/b"},
+                   "metadata": {"openremote": {"runtime": "content", "min_version": min}}})
+        };
+        std::fs::write(
+            root.path().join(".claude-plugin/marketplace.json"),
+            json!({"name": "openremote",
+            "plugins": [
+                entry("both", "1.0.0", "0.0.1"),
+                entry("moved", "1.0.0", "0.0.1"),
+                {"name": "quiet", "source": "./quiet"},
+            ],
+            "newer_plugins": [
+                entry("both", "2.0.0", "999.0.0"),
+                entry("moved", "2.0.0", "0.0.2"),
+                entry("fits", "1.0.0", "0.0.1"),
+                entry("later", "2.0.0", "999.0.0"),
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let record = &presets(0)[0];
+        let catalog = read_catalog(root.path()).unwrap();
+        let listed = |installed: &[InstalledPlugin]| -> Vec<(String, Option<String>, bool)> {
+            entry_views(record, &catalog, Some(root.path()), installed, &[])
+                .into_iter()
+                .map(|v| (v.name, v.version, v.installable))
+                .collect()
+        };
+        let row = |name: &str, version: &str, ok| (name.to_string(), Some(version.into()), ok);
+        let here = [
+            row("both", "1.0.0", true),
+            row("moved", "2.0.0", true),
+            row("fits", "1.0.0", true),
+        ];
+        assert_eq!(listed(&[]), here);
+
+        let have: InstalledPlugin = serde_json::from_value(json!({
+            "name": "later", "marketplace": record.name, "version": "1.0.0",
+            "runtime": "content", "powers": [], "source": {"kind": "folder", "path": "x"},
+            "scope": "machine", "enabled": true, "installed_at": 0, "updated_at": 0,
+        }))
+        .unwrap();
+        assert_eq!(listed(&[have]).last(), Some(&row("later", "2.0.0", false)));
     }
 
     #[test]

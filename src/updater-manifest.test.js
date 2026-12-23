@@ -47,8 +47,11 @@ test('a manifest that could point elsewhere is refused', () => {
   assert.throws(() => updaterManifest({ tag: 'v1.2.3', repo: 'a/b', sigs: { 'OpenRemote-Setup-x64.exe': ' ' } }), /empty/)
 })
 
+// The stable builds: the Mac's is in mac.yml, the rest in release.yml.
+const builds = () => read('../.github/workflows/release.yml') + read('../.github/workflows/mac.yml')
+
 test('the platform jobs stage each signature at the release root beside its installer', () => {
-  const wf = read('../.github/workflows/release.yml')
+  const wf = builds()
   for (const name of Object.keys(UPDATE_ASSETS)) {
     // Staged under the version-free name, and carried in the job's artifact,
     // whose root files are the ones publish ships.
@@ -74,18 +77,18 @@ test('the platform jobs stage each signature at the release root beside its inst
 })
 
 test('a build that had the key and made no signature fails its job', () => {
-  const wf = read('../.github/workflows/release.yml')
+  const wf = builds()
   // Each signed build checks its own signature in the same step, while the
   // key is still in its env: a silent skip would ship a release the app
   // cannot update to.
-  const builds = wf.split('      - name: tauri build\n').slice(1).map((b) => b.slice(0, b.indexOf('\n      - ')))
-  assert.equal(builds.length, 3)
+  const steps = wf.split('      - name: tauri build\n').slice(1).map((b) => b.slice(0, b.indexOf('\n      - ')))
+  assert.equal(steps.length, 3)
   const wanted = [
     'src-tauri/target/release/bundle/nsis/*.exe.sig',
     'src-tauri/target/release/bundle/appimage/*.AppImage.sig',
     'src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig',
   ]
-  builds.forEach((step, i) => {
+  steps.forEach((step, i) => {
     assert.ok(step.includes(`compgen -G '${wanted[i]}' > /dev/null`), `build ${i} checks ${wanted[i]}`)
     assert.match(step, /no update signature[^\n]*\n\s+exit 1/, `build ${i} fails without it`)
   })
