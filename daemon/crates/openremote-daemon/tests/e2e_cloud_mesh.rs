@@ -174,9 +174,24 @@ async fn a_desktop_drives_a_machine_through_the_relay_and_nothing_more() {
         "agents/settings",
         "diagnostics",
         "notices",
+        "connections",
+        "model-defaults",
     ] {
         let allowed = call(&a, "GET", &format!("/devices/{id_b}/{path}"), None).await;
         assert_eq!(allowed.status, 200, "{path}: {}", allowed.raw);
+    }
+    // Another device may not add a model server here, or have one looked for.
+    for (path, body) in [
+        ("connections/detect", json!({})),
+        ("connections/checks", json!({"address": "localhost:4000"})),
+        (
+            "connections",
+            json!({"request_id": "far", "check_id": "x", "name": "x"}),
+        ),
+    ] {
+        let path = format!("/devices/{id_b}/{path}");
+        let refused = call(&a, "POST", &path, Some(body)).await;
+        assert_eq!(refused.status, 403, "{path}: {}", refused.raw);
     }
     // Private chat listing and Cloud's own routes stay blocked from peers.
     let denied = call(&a, "GET", &format!("/devices/{id_b}/sessions"), None).await;
