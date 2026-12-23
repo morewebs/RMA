@@ -68,8 +68,11 @@ compacted it. Carried history is not sent again after a compaction. Two things
 do not make a brief due: the bot writing its own memory, and setting the brief
 mode the chat already has, as each run of a routine bound to a chat does.
 
-A part counts as told only once the message carrying it reached the App. The
-record is `ledger.json` in the chat's own folder, so it outlives a restart; it
+A part counts as told only once the message carrying it reached the App, and
+the conversation it was written for is still the chat's. A turn that fails or
+is stopped before its App named a conversation (Grok stopped as it starts)
+told nothing, and the history it carried waits for the next message. Opening
+words that found no room in a message wait for the next one too. The record is `ledger.json` in the chat's own folder, so it outlives a restart; it
 is never synced and is deleted with the chat. One that is missing or cannot be
 read means everything is told again.
 

@@ -44,6 +44,8 @@ pub(super) struct Record {
     left: Option<String>,
     /// How often the App has shortened the conversation.
     pub(super) compactions: u64,
+    /// How often the chat went on in a new conversation.
+    pub(super) starts: u64,
     /// What each part last told, by its key.
     told: BTreeMap<String, Told>,
     pub(super) sizes: Sizes,
@@ -126,7 +128,9 @@ impl Record {
                     *tally.parts.entry(key.clone()).or_default() += chars;
                 }
             }
-            if let Some(due) = &part.due {
+            // One written for a conversation the chat has left since is not in
+            // the new one.
+            if let Some(due) = part.due.as_ref().filter(|due| due.starts == self.starts) {
                 let told = Told {
                     conversation: conversation.map(String::from),
                     compactions: due.compactions,
@@ -166,6 +170,7 @@ impl Record {
 
     /// The chat goes on in a new conversation, which has been told nothing.
     pub(super) fn started_over(&mut self, old: Option<String>) {
+        self.starts += 1;
         self.left = old.or(self.conversation.take());
         self.conversation = None;
         self.told.clear();
@@ -215,9 +220,10 @@ mod tests {
     use super::super::parts::{Due, Kind};
     use super::*;
 
-    fn opening(compactions: u64) -> Vec<Part> {
+    fn opening(compactions: u64, starts: u64) -> Vec<Part> {
         let due = Due {
             compactions,
+            starts,
             mark: Value::Null,
         };
         vec![Part::kept(
@@ -234,25 +240,25 @@ mod tests {
         let mut chat = Record::default();
         assert_eq!(chat.due(KEY, None, true), Some(Reason::Startup));
         assert_eq!(chat.due(KEY, Some("a"), false), Some(Reason::Resume));
-        chat.settle(&opening(0), Some("a"), true);
+        chat.settle(&opening(0, 0), Some("a"), true);
         assert_eq!(chat.due(KEY, Some("a"), false), None);
         assert_eq!(chat.due(KEY, Some("b"), false), Some(Reason::Clear));
         chat.compacted();
         assert_eq!(chat.due(KEY, Some("a"), false), Some(Reason::Compact));
         // Shortened again while the plugin was answering.
         chat.compacted();
-        chat.settle(&opening(1), Some("a"), true);
+        chat.settle(&opening(1, 0), Some("a"), true);
         assert_eq!(chat.due(KEY, Some("a"), false), Some(Reason::Compact));
     }
 
     #[test]
     fn a_new_conversation_the_app_names_late_is_told_once() {
         let mut chat = Record::default();
-        chat.settle(&opening(0), Some("a"), true);
+        chat.settle(&opening(0, 0), Some("a"), true);
         chat.started_over(Some("a".into()));
         assert_eq!(chat.due(KEY, Some("a"), false), Some(Reason::Resume));
         // The store still has the old name when the message lands.
-        chat.settle(&opening(0), Some("a"), true);
+        chat.settle(&opening(0, 1), Some("a"), true);
         assert_eq!(chat.due(KEY, Some("b"), false), None);
         chat.began("b");
         assert_eq!(chat.due(KEY, Some("b"), false), None);
@@ -262,10 +268,10 @@ mod tests {
     #[test]
     fn a_cleared_conversation_says_so_even_when_its_name_stays() {
         let mut chat = Record::default();
-        chat.settle(&opening(0), Some("a"), true);
+        chat.settle(&opening(0, 0), Some("a"), true);
         chat.cleared(Some("a".into()));
         assert_eq!(chat.due(KEY, Some("a"), false), Some(Reason::Clear));
-        chat.settle(&opening(0), Some("a"), true);
+        chat.settle(&opening(0, 1), Some("a"), true);
         chat.began("a");
         assert_eq!(chat.due(KEY, Some("a"), false), None);
     }
@@ -273,7 +279,7 @@ mod tests {
     #[test]
     fn sizes_are_per_part_for_the_message_the_conversation_and_the_chat() {
         let mut chat = Record::default();
-        chat.settle(&opening(0), Some("a"), true);
+        chat.settle(&opening(0, 0), Some("a"), true);
         chat.tool_result(100);
         // Beside a tool result: no message of its own.
         let beside = Part::once(Kind::PluginContext("p".into()), "é".into());

@@ -3533,9 +3533,14 @@ impl Supervisor {
         let sent = driver.send_prompt(&prompt).await;
         drop(driver);
         if sent.is_ok() {
-            let carried = message.carried;
-            self.ledger.delivered(id, message);
-            if carried {
+            // Not while the turn is being closed: the two write the chat's
+            // row, and whether the history it carried is spent, one by one.
+            let _order = match message.carries() {
+                true => Some(entry.order.lock().await),
+                false => None,
+            };
+            let spent = self.ledger.delivered(id, message);
+            if spent {
                 self.settle_carry(id);
             }
         }
@@ -5567,7 +5572,12 @@ impl Supervisor {
                     }
                     next.contains_key(id)
                 };
-                let mut payloads = vec![
+                // Ahead of the status below, which the chat in it still lacks.
+                let mut payloads = Vec::new();
+                if coarse != TurnOutcome::Completed {
+                    payloads.extend(self.conversation_never_began(id));
+                }
+                payloads.extend([
                     EventPayload::TurnCompleted {
                         turn,
                         outcome: subtype,
@@ -5577,7 +5587,7 @@ impl Supervisor {
                         status: SessionStatus::Idle,
                         reason: None,
                     },
-                ];
+                ]);
                 // A failed turn explains itself: the harness's own message
                 // lands in the transcript as a note.
                 if let Some(message) = error_message {

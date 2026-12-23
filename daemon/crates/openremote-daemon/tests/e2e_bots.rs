@@ -693,3 +693,64 @@ async fn a_bot_chat_is_briefed_once_until_its_app_forgets() {
     say!();
     assert_eq!(briefs(&ws), 2, "its App compacted during that turn");
 }
+
+/// Grok runs once per message and names its conversation as it starts. One
+/// stopped before that leaves no conversation, so the next message has to
+/// carry the brief and the earlier chat again.
+#[tokio::test]
+async fn a_message_stopped_before_its_app_named_a_conversation_told_nothing() {
+    use common::{call, start_daemon, until_count, until_status};
+
+    let daemon = start_daemon(&[]).await;
+    let ws = common::workspace(None);
+    let bot = json!({"id": "ops-bot", "template_id": "pr-reviewer", "harness_id": "claude"});
+    let made = call(&daemon, "POST", "/bots", Some(bot)).await;
+    assert_eq!(made.status, 201, "{}", made.raw);
+    let body = json!({"request_id": "bot-chat", "harness": "claude",
+                      "workspace": ws.path(), "bot_id": "ops-bot"});
+    let created = call(&daemon, "POST", "/sessions", Some(body)).await;
+    assert_eq!(created.status, 201, "{}", created.raw);
+    let id = created.body["id"].as_str().unwrap().to_string();
+    let path = format!("/sessions/{id}/events");
+    let post = async |what: &str, body: serde_json::Value| {
+        let route = format!("/sessions/{id}/{what}");
+        let sent = call(&daemon, "POST", &route, Some(body)).await;
+        assert!(sent.status < 300, "{what}: {}", sent.raw);
+        sent
+    };
+    post("prompts", json!({"request_id": "p1", "text": "THE TASK"})).await;
+    until_count(&daemon, &path, "turn.completed", 1).await;
+    until_status(&daemon, &id, &["idle"]).await;
+    post(
+        "app",
+        json!({"request_id": "sw", "expected_harness": "claude", "harness": "grok"}),
+    )
+    .await;
+    post("resume", json!({"request_id": "resume"})).await;
+
+    fs::write(ws.path().join("fixture-scenario"), "hold").unwrap();
+    post("prompts", json!({"request_id": "p2", "text": "too soon"})).await;
+    for _ in 0..500 {
+        if ws.path().join("fixture-grok-runs").exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    post("interrupt", json!({"request_id": "stop"})).await;
+    until_count(&daemon, &path, "turn.completed", 2).await;
+    until_status(&daemon, &id, &["idle"]).await;
+
+    fs::write(ws.path().join("fixture-scenario"), "plain").unwrap();
+    post("prompts", json!({"request_id": "p3", "text": "go on"})).await;
+    let events = until_count(&daemon, &path, "turn.completed", 3).await;
+    let answer = format!("{:?}", events.last_chunk::<8>().expect("a turn"));
+    assert!(answer.contains("</rma-bot-brief>"), "{answer}");
+    assert!(answer.contains("THE TASK"), "{answer}");
+    // It reached a named conversation, so the next one carries neither.
+    until_status(&daemon, &id, &["idle"]).await;
+    post("prompts", json!({"request_id": "p4", "text": "and on"})).await;
+    until_count(&daemon, &path, "turn.completed", 4).await;
+    let route = format!("/sessions/{id}/added-context");
+    let added = call(&daemon, "GET", &route, None).await;
+    assert_eq!(added.body["last"], json!([]), "{}", added.raw);
+}

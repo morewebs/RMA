@@ -55,6 +55,20 @@ impl Supervisor {
         ))
     }
 
+    /// A turn ended badly. Where its App never named a conversation, such as
+    /// Grok stopped as it started, the next message begins one: it is told
+    /// everything, and what that turn carried waits for it again.
+    pub(super) fn conversation_never_began(&self, id: &SessionId) -> Option<EventPayload> {
+        if self.session(id).ok()?.harness_session_ref.is_some() {
+            return None;
+        }
+        let from = self.ledger.never_began(id)?;
+        let session = self
+            .with_store(|s| s.set_carry_transcript(id, Some(from), false))
+            .ok()?;
+        Some(EventPayload::SessionUpdated { session })
+    }
+
     /// The carry is spent: the message that took it reached the harness.
     pub(super) fn settle_carry(&self, id: &SessionId) {
         let Ok(session) = self.with_store(|s| s.set_carry_transcript(id, None, false)) else {

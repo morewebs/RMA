@@ -451,7 +451,12 @@ fn blocks(replies: impl IntoIterator<Item = Said>, budget: usize) -> Vec<Part> {
     let mut left = budget;
     for said in replies {
         let words = inside(&said.words, TAG);
-        let words = clip(words.trim(), left.min(PLUGIN_CONTEXT));
+        let whole = words.trim();
+        let words = clip(whole, left.min(PLUGIN_CONTEXT));
+        if words.is_empty() && !whole.is_empty() {
+            // No room left: opening words are still due with the next message.
+            continue;
+        }
         left -= words.chars().count();
         let text = if words.is_empty() {
             String::new()
@@ -493,6 +498,22 @@ mod tests {
         ));
         assert_eq!(out.matches('é').count(), PLUGIN_CONTEXT + 10);
         assert!(!out.contains("late"));
+    }
+
+    #[test]
+    fn opening_words_there_was_no_room_for_are_still_due() {
+        let (_dir, ledger, id) = crate::ledger::tests::a_chat();
+        let opens = |name: &str, words: &str| Said {
+            opens: ledger.opening(&id, name).map(|opening| opening.due),
+            ..reply(name, words)
+        };
+        let long = "x".repeat(PLUGIN_CONTEXT);
+        let said = [opens("a", &long), opens("b", "crowded out"), opens("c", "")];
+        let parts = blocks(said, PLUGIN_CONTEXT);
+        ledger.beside_a_result(&id, &parts);
+        assert!(ledger.opening(&id, "a@local").is_none());
+        assert!(ledger.opening(&id, "b@local").is_some());
+        assert!(ledger.opening(&id, "c@local").is_none(), "it was asked");
     }
 
     #[test]

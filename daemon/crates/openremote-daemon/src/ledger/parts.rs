@@ -57,6 +57,8 @@ impl Kind {
 pub struct Due {
     /// How often the conversation had been compacted when it was written.
     pub(super) compactions: u64,
+    /// How often it had started over.
+    pub(super) starts: u64,
     /// What it told, as its writer compares it next time.
     pub(super) mark: Value,
 }

@@ -67,9 +67,18 @@ pub struct Takes {
 /// A message as its App receives it, and what to remember once it has.
 pub struct Outgoing {
     pub text: String,
-    /// It took the chat's waiting history with it.
-    pub carried: bool,
+    /// The chat's waiting history it took with it (`carry_transcript`).
+    carried: Option<u64>,
+    /// How often the conversation had started over when it was written.
+    starts: u64,
     parts: Vec<Part>,
+}
+
+impl Outgoing {
+    /// Whether the chat's waiting history goes with it.
+    pub fn carries(&self) -> bool {
+        self.carried.is_some()
+    }
 }
 
 /// A plugin that is to open a chat's conversation, and why.
@@ -78,6 +87,7 @@ pub struct Opening {
     pub due: Due,
 }
 
+#[derive(Default)]
 struct Chat {
     record: Record,
     /// The record is on disk. A chat whose folder is gone since was deleted.
@@ -85,6 +95,9 @@ struct Chat {
     /// A tool's result is being given the opening words now: its neighbours,
     /// which end at the same moment, go without.
     claimed: bool,
+    /// The history (`carry_transcript`) the App has been sent for a
+    /// conversation it has not named yet.
+    unnamed_carry: Option<u64>,
 }
 
 pub struct Ledger {
@@ -129,10 +142,14 @@ impl Ledger {
     }
 
     /// Read or change one chat's record; a change is written before this
-    /// returns.
+    /// returns. A deleted chat has none: what still comes for it is dropped.
     fn with<T>(&self, id: &SessionId, f: impl FnOnce(&mut Chat) -> T) -> T {
         let file = self.file(id);
         let mut chats = lock_recovering(&self.chats);
+        if lock_recovering(&self.store).session(id).is_err() {
+            chats.remove(id);
+            return f(&mut Chat::default());
+        }
         if chats.get(id).is_some_and(|c| c.saved) && !file.exists() {
             chats.remove(id);
         }
@@ -140,7 +157,10 @@ impl Ledger {
         let before = chat.record.clone();
         let out = f(chat);
         if chat.record != before {
-            chat.saved = save(&file, &chat.record);
+            // Under the store's lock, so the chat's folder is not being
+            // deleted meanwhile.
+            let store = lock_recovering(&self.store);
+            chat.saved = store.session(id).is_ok() && save(&file, &chat.record);
         }
         out
     }
@@ -160,6 +180,7 @@ impl Ledger {
         takes: Takes,
         context: Vec<Part>,
     ) -> Outgoing {
+        let starts = self.with(id, |chat| chat.record.starts);
         let command = words.trim_start();
         if origin.is_none() && command.starts_with('/') {
             if command.split_whitespace().next() == Some("/clear") {
@@ -168,7 +189,8 @@ impl Ledger {
             }
             return Outgoing {
                 text: words.to_string(),
-                carried: false,
+                carried: None,
+                starts,
                 parts: Vec::new(),
             };
         }
@@ -176,8 +198,8 @@ impl Ledger {
         parts.extend(self.source(id, Kind::BotBrief));
         let brief = parts.first().map_or(0, |brief: &Part| brief.text.len());
         let history = self.history(id, history::room(takes.argv, brief));
-        let carried = history.is_some();
-        parts.extend(history);
+        let carried = history.as_ref().map(|(from, _)| *from);
+        parts.extend(history.map(|(_, part)| part));
         parts.extend(origin.map(|o| Part::once(Kind::OriginLine, origin_line(o))));
         if takes.tools {
             parts.extend(self.source(id, Kind::BrowserTabs));
@@ -186,14 +208,31 @@ impl Ledger {
         Outgoing {
             text: parts::assemble(words, &parts),
             carried,
+            starts,
             parts,
         }
     }
 
     /// The message reached its App: the agent has been told its parts. One
-    /// that did not is simply dropped, and its parts are still due.
-    pub fn delivered(&self, id: &SessionId, sent: Outgoing) {
+    /// that did not is simply dropped, and its parts are still due. Whether
+    /// the chat's waiting history went with it, and is spent.
+    pub fn delivered(&self, id: &SessionId, sent: Outgoing) -> bool {
         self.settle(id, &sent.parts, true);
+        self.with(id, |chat| {
+            let carried = sent.carried.filter(|_| sent.starts == chat.record.starts);
+            chat.unnamed_carry = carried.or(chat.unnamed_carry);
+            carried.is_some()
+        })
+    }
+
+    /// A turn ended badly and its App never named a conversation: there is
+    /// none for the next message to go on in, so that one is told everything.
+    /// Returns the history (`carry_transcript`) lost with it.
+    pub fn never_began(&self, id: &SessionId) -> Option<u64> {
+        self.with(id, |chat| {
+            chat.record.started_over(None);
+            chat.unnamed_carry.take()
+        })
     }
 
     /// These parts went to the agent beside a tool's result.
@@ -214,32 +253,33 @@ impl Ledger {
         let sources = self.sources.get()?;
         let session = self.session(id)?;
         let key = kind.key();
-        let (told, compactions) = self.with(id, |chat| {
+        let (told, compactions, starts) = self.with(id, |chat| {
             let record = &chat.record;
             let due = record.due(&key, session.harness_session_ref.as_deref(), false);
             let told = record.mark(&key).filter(|_| due.is_none()).cloned();
-            (told, record.compactions)
+            (told, record.compactions, record.starts)
         });
         let fresh = sources.fresh(id, &kind, told.as_ref())?;
         let due = Due {
             compactions,
+            starts,
             mark: fresh.mark,
         };
         Some(Part::kept(kind, fresh.text, due))
     }
 
-    /// The history waiting to be carried, if any (`carry_transcript`).
-    fn history(&self, id: &SessionId, limit: usize) -> Option<Part> {
-        let (session, events) = {
+    /// The history waiting to be carried, if any, and its `carry_transcript`.
+    fn history(&self, id: &SessionId, limit: usize) -> Option<(u64, Part)> {
+        let (before, session, events) = {
             let store = lock_recovering(&self.store);
             let session = store.session(id).ok()?.clone();
             let before = session.carry_transcript?;
             let mut events = store.events_after(id, None).unwrap_or_default();
             events.retain(|event| event.seq < before);
-            (session, events)
+            (before, session, events)
         };
         let text = history::carried(&session, &events, limit);
-        Some(Part::once(Kind::CarriedHistory, text))
+        Some((before, Part::once(Kind::CarriedHistory, text)))
     }
 
     /// Why a plugin is to open this chat's conversation, or None when the
@@ -256,6 +296,7 @@ impl Ledger {
                 reason,
                 due: Due {
                     compactions: chat.record.compactions,
+                    starts: chat.record.starts,
                     mark: Value::Null,
                 },
             })
@@ -276,13 +317,19 @@ impl Ledger {
 
     /// The App named the conversation the chat is in.
     pub fn began(&self, id: &SessionId, conversation: &str) {
-        self.with(id, |chat| chat.record.began(conversation));
+        self.with(id, |chat| {
+            chat.record.began(conversation);
+            chat.unnamed_carry = None;
+        });
     }
 
     /// The chat goes on in a new conversation of its App's.
     pub fn started_over(&self, id: &SessionId) {
         let old = self.session(id).and_then(|s| s.harness_session_ref);
-        self.with(id, |chat| chat.record.started_over(old));
+        self.with(id, |chat| {
+            chat.record.started_over(old);
+            chat.unnamed_carry = None;
+        });
     }
 
     /// The chat is gone.
@@ -324,7 +371,7 @@ fn load(file: &Path) -> Chat {
     Chat {
         record,
         saved: read.is_ok(),
-        claimed: false,
+        ..Chat::default()
     }
 }
 
@@ -355,4 +402,4 @@ fn origin_line(origin: &Origin) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

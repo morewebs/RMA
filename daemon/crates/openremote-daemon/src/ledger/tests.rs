@@ -71,6 +71,12 @@ fn fixture() -> Fixture {
     }
 }
 
+/// A chat with a ledger, for the tests of what feeds it.
+pub(crate) fn a_chat() -> (tempfile::TempDir, Arc<Ledger>, SessionId) {
+    let chat = fixture();
+    (chat.dir, chat.ledger, chat.id)
+}
+
 impl Fixture {
     fn compose(&self, words: &str) -> Outgoing {
         self.ledger.compose(&self.id, words, None, TAKES, vec![])
@@ -187,8 +193,8 @@ fn a_compacted_conversation_gets_the_brief_and_tabs_but_not_the_history() {
     chat.say(MessageRole::User, "the first thing");
     chat.leave_conversation();
     let message = chat.compose("hi");
-    assert!(message.carried && message.text.contains("the first thing"));
-    chat.ledger.delivered(&chat.id, message);
+    assert!(message.carried.is_some() && message.text.contains("the first thing"));
+    assert!(chat.ledger.delivered(&chat.id, message), "it is spent");
     let mut store = chat.store.lock().unwrap();
     store.set_carry_transcript(&chat.id, None, false).unwrap();
     drop(store);
@@ -236,6 +242,74 @@ fn a_deleted_chat_leaves_no_record() {
     chat.ledger.compacted(&chat.id);
     assert!(!folder.exists());
     assert_eq!(chat.ledger.sizes(&chat.id)["messages"], 0);
+}
+
+/// The conversation can start over while a message for the old one is on its
+/// way: what it told is not in the new one.
+#[test]
+fn a_message_that_lands_after_the_conversation_started_over_told_nothing() {
+    let chat = fixture();
+    let late = chat.compose("late");
+    chat.ledger.started_over(&chat.id);
+    chat.ledger.delivered(&chat.id, late);
+    assert_eq!(chat.compose("hi").text, FULL);
+
+    let late = chat.compose("late");
+    chat.compose("/clear");
+    chat.ledger.delivered(&chat.id, late);
+    assert_eq!(chat.compose("hi").text, FULL);
+
+    let due = chat.ledger.opening(&chat.id, "p@local").unwrap().due;
+    let words = Part::kept(Kind::PluginOpening("p@local".into()), "words".into(), due);
+    chat.ledger.started_over(&chat.id);
+    chat.ledger.beside_a_result(&chat.id, &[words]);
+    assert!(chat.ledger.opening(&chat.id, "p@local").is_some());
+}
+
+/// An App that dies as it starts can be gone before the send returns.
+#[test]
+fn history_sent_to_a_conversation_that_never_began_is_not_spent() {
+    let chat = fixture();
+    chat.say(MessageRole::User, "the first thing");
+    chat.leave_conversation();
+    let message = chat.compose("hi");
+    let from = message.carried;
+    assert!(from.is_some());
+    // The App ended first: the history was never marked spent.
+    assert_eq!(chat.ledger.never_began(&chat.id), None);
+    assert!(!chat.ledger.delivered(&chat.id, message));
+    // It ended after: the history has to wait again.
+    let message = chat.compose("hi");
+    assert!(message.text.contains("BRIEF"), "{}", message.text);
+    assert!(chat.ledger.delivered(&chat.id, message));
+    assert_eq!(chat.ledger.never_began(&chat.id), from);
+    assert!(chat.compose("hi").text.contains("BRIEF"));
+    // Named, the conversation holds it.
+    let message = chat.compose("hi");
+    assert!(chat.ledger.delivered(&chat.id, message));
+    chat.ledger.began(&chat.id, "conv-b");
+    assert_eq!(chat.ledger.never_began(&chat.id), None);
+}
+
+/// A deleted chat takes no room, whatever is still on its way to it, and a
+/// folder that could not be removed gets no new record.
+#[test]
+fn a_deleted_chat_is_not_remembered_or_written_again() {
+    let chat = fixture();
+    let late = chat.compose("late");
+    let by = openremote_core::DeviceId::new();
+    let stone = openremote_core::store::Tombstone { at: i64::MAX, by };
+    chat.store
+        .lock()
+        .unwrap()
+        .tombstone(chat.id, stone)
+        .unwrap();
+    chat.ledger.forget(&chat.id);
+    std::fs::create_dir_all(session_dir(chat.dir.path(), &chat.id)).unwrap();
+    chat.ledger.delivered(&chat.id, late);
+    chat.ledger.compacted(&chat.id);
+    assert!(!chat.file().exists());
+    assert!(chat.ledger.chats.lock().unwrap().is_empty());
 }
 
 #[test]
