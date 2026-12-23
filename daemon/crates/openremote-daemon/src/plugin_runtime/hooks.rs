@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use super::{Active, PluginRuntime, manifest};
 use crate::supervisor::{
-    Supervisor, ToolMoment, ToolPhase, TurnHooks, lock_recovering, tells_of_tools,
+    HookRoom, Supervisor, ToolMoment, ToolPhase, TurnHooks, lock_recovering, tells_of_tools,
 };
 
 /// All plugins together have this long before a message goes without them.
@@ -69,6 +69,9 @@ struct ChatTold {
     plugins: HashMap<String, Told>,
     /// The words in a message that has not reached the App yet.
     offered: Vec<Offer>,
+    /// The App's name for a conversation this chat has left. The App may
+    /// name the new one only after the first message to it.
+    left: Option<String>,
     /// A tool's result is being given the words now: its neighbours, which
     /// end at the same moment, go without.
     claimed: bool,
@@ -109,6 +112,8 @@ impl ChatTold {
 
     /// The words reached the agent.
     fn settle(&mut self, offers: Vec<Offer>, conversation: Option<&str>) {
+        // Still the old name: `began` brings the new one.
+        let conversation = conversation.filter(|name| self.left.as_deref() != Some(name));
         for offer in offers {
             self.plugins.insert(
                 offer.plugin,
@@ -339,7 +344,12 @@ impl TurnHooks for DaemonTurnHooks {
     }
 
     fn forget(&self, id: &SessionId) {
-        lock_recovering(&self.told).remove(id);
+        let session = self.supervisor.upgrade().and_then(|s| s.session(id).ok());
+        let chat = ChatTold {
+            left: session.and_then(|s| s.harness_session_ref),
+            ..Default::default()
+        };
+        lock_recovering(&self.told).insert(*id, chat);
     }
 
     fn tool(&self, id: SessionId, turn: u64, call: ToolMoment) -> BoxFuture<'static, Value> {
@@ -419,10 +429,16 @@ impl TurnHooks for DaemonTurnHooks {
         turn: u64,
         text: String,
         origin: Option<Origin>,
-        budget: usize,
+        room: HookRoom,
     ) -> BoxFuture<'static, Option<String>> {
-        let openings = self.openings(&id);
-        let opens = self.listening(&id, manifest::SESSION_START);
+        let (openings, opens) = if room.tools {
+            (
+                self.openings(&id),
+                self.listening(&id, manifest::SESSION_START),
+            )
+        } else {
+            (Vec::new(), None)
+        };
         let listening = self.listening(&id, manifest::TURN_START);
         let runtime = self.runtime.upgrade();
         let told = self.told.clone();
@@ -447,7 +463,7 @@ impl TurnHooks for DaemonTurnHooks {
                 tokio::join!(open(&runtime, &chat, openings, START_TIME), join_all(asked));
             lock_recovering(&told).entry(id).or_default().offered = offers;
             let replies = opened.into_iter().chain(asked.into_iter().flatten());
-            blocks(replies, budget)
+            blocks(replies, room.budget)
         }
         .boxed()
     }
@@ -592,6 +608,14 @@ mod tests {
         chat.compactions = 2;
         chat.settle(asked, Some("a"));
         assert_eq!(chat.source("p", Some("a"), false), Some("compact"));
+
+        // A moved chat: the App names the new conversation late.
+        let mut chat = ChatTold {
+            left: Some("a".into()),
+            ..Default::default()
+        };
+        chat.settle(offer(0), Some("a"));
+        assert_eq!(chat.source("p", Some("b"), false), None);
     }
 
     #[test]

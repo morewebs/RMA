@@ -150,6 +150,8 @@ struct Shared {
 struct ActiveTurn {
     id: Option<String>,
     awaiting_start: bool,
+    /// The turn's compaction was told of as an item.
+    compacted: bool,
 }
 
 pub struct Driver {
@@ -1695,6 +1697,7 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
                 let mut active = shared.active_turn.lock().unwrap();
                 active.id = Some(turn.to_string());
                 active.awaiting_start = false;
+                active.compacted = false;
             }
             None
         }
@@ -1754,7 +1757,12 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
                 .and_then(Value::as_u64);
             Some(DriverEvent::ContextUsed { used, window })
         }
-        "thread/compacted" => Some(DriverEvent::Compacted),
+        // Codex once said this, and now sends an item. A version that does
+        // both means one compaction.
+        "thread/compacted" => {
+            let told = shared.active_turn.lock().unwrap().compacted;
+            (!told).then_some(DriverEvent::Compacted)
+        }
         "item/started" => {
             let item = params.get("item")?;
             match item.get("type").and_then(Value::as_str)? {
@@ -1797,6 +1805,10 @@ fn notification(method: &str, params: &Value, shared: &Shared) -> Option<DriverE
         "item/completed" => {
             let item = params.get("item")?;
             match item.get("type").and_then(Value::as_str)? {
+                "contextCompaction" => {
+                    shared.active_turn.lock().unwrap().compacted = true;
+                    Some(DriverEvent::Compacted)
+                }
                 "agentMessage" => item.get("text").and_then(Value::as_str).map(|text| {
                     DriverEvent::AssistantText {
                         text: text.to_string(),

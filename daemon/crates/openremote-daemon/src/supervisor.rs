@@ -380,14 +380,14 @@ pub(crate) fn tells_of_tools(harness: &str, on_plan: bool) -> bool {
 pub trait TurnHooks: Send + Sync {
     /// Whether any plugin wants to be asked before this chat's messages.
     fn wants_start(&self, id: &SessionId) -> bool;
-    /// What those plugins add to the message, at most `budget` characters.
+    /// What those plugins add to the message.
     fn start(
         &self,
         id: SessionId,
         turn: u64,
         text: String,
         origin: Option<Origin>,
-        budget: usize,
+        room: HookRoom,
     ) -> futures_util::future::BoxFuture<'static, Option<String>>;
     /// A turn closed. Returns at once; the plugins are told on their own task.
     /// `continued` is what a turn with no message of its own was sent.
@@ -518,6 +518,15 @@ pub enum ToolPhase {
 /// App that takes its prompt on the command line.
 const HOOK_CONTEXT: usize = 8_000;
 const HOOK_CONTEXT_ARGV: usize = 4_000;
+
+/// What a message can take from the hooks.
+#[derive(Clone, Copy)]
+pub struct HookRoom {
+    /// The most characters of context.
+    pub budget: usize,
+    /// Whether the agent has plugins' tools, which `session_start` is about.
+    pub tools: bool,
+}
 
 enum HookContext {
     Send(Option<String>),
@@ -959,6 +968,14 @@ impl Supervisor {
     /// A chat's stored events, for the hooks told of its turns.
     pub(crate) fn turn_events(&self, id: &SessionId) -> Vec<Event> {
         self.with_store(|s| s.events_after(id, None).unwrap_or_default())
+    }
+
+    /// Whether the chat's agent has ever said something.
+    fn has_reply(&self, id: &SessionId) -> bool {
+        self.turn_events(id).iter().any(|event| {
+            matches!(&event.payload, EventPayload::MessageAdded { message }
+                if message.role == openremote_core::MessageRole::Assistant)
+        })
     }
 
     fn publish_batch(&self, id: &SessionId, events: &[Event]) {
@@ -3543,16 +3560,22 @@ impl Supervisor {
         let Some(hooks) = self.turn_hooks.get() else {
             return HookContext::Send(None);
         };
-        let budget = if entry.driver.lock().await.per_prompt_process() {
-            HOOK_CONTEXT_ARGV
-        } else {
-            HOOK_CONTEXT
+        let room = {
+            let driver = entry.driver.lock().await;
+            HookRoom {
+                budget: if driver.per_prompt_process() {
+                    HOOK_CONTEXT_ARGV
+                } else {
+                    HOOK_CONTEXT
+                },
+                tools: driver.rides_mcp(),
+            }
         };
         let turn = self.current_turn(id);
         let context = tokio::select! {
             biased;
             _ = cancelled => return HookContext::Dropped,
-            context = hooks.start(*id, turn, text.to_string(), origin.cloned(), budget) => context,
+            context = hooks.start(*id, turn, text.to_string(), origin.cloned(), room) => context,
         };
         // Whoever takes the mark wins: an interrupt that got there first has
         // already closed the turn.
@@ -4355,7 +4378,8 @@ impl Supervisor {
             }
             // A chat stopped before its first message has nothing to go
             // back to and nothing to lose: it starts a fresh conversation.
-            None if session.harness_session_ref.is_none() && session.next_turn == 0 => None,
+            // Codex and Pi name one at once and save it with that message.
+            None if session.next_turn == 0 => None,
             None => Some(session.harness_session_ref.clone().ok_or_else(|| {
                 SupervisorError::Conflict(
                     "the harness never reported a conversation to resume".to_string(),
@@ -4478,7 +4502,10 @@ impl Supervisor {
             && lock_recovering(&entry.process).plan_generation != new_plan_generation;
         // A plugin turned on since this process started wants to know of its
         // tool calls: the chat goes on from here with it, between turns and
-        // only where there is a conversation to go back to.
+        // only where there is a conversation to go back to. An App saves one
+        // with the first message it gets, and a message stopped before that
+        // left a turn all the same: a reply is the proof. Grok starts a
+        // process for each message and needs none.
         let tool_hook = (!busy
             && !lock_recovering(&entry.process).tool_hook
             && (session.harness_session_ref.is_some() || session.next_turn == 0))
@@ -4486,7 +4513,8 @@ impl Supervisor {
                 let on_plan = session.app_account_id.is_some();
                 self.tool_hook_for(id, &session.harness, on_plan)
             })
-            .flatten();
+            .flatten()
+            .filter(|_| session.next_turn == 0 || session.harness == "grok" || self.has_reply(id));
         if lock_recovering(&entry.process).permission == session.permission_mode
             && !needs_rotation
             && tool_hook.is_none()
@@ -4522,8 +4550,11 @@ impl Supervisor {
             lock_recovering(&entry.process).permission = session.permission_mode;
             return Ok(());
         }
-        let (backend, opts) =
-            self.relaunch_options(&session, session.harness_session_ref.clone(), plan.as_ref())?;
+        let conversation = session
+            .harness_session_ref
+            .clone()
+            .filter(|_| session.next_turn > 0);
+        let (backend, opts) = self.relaunch_options(&session, conversation, plan.as_ref())?;
         let tool_hook = opts.tool_hook.is_some();
         let supervisor = self.this.upgrade().expect("live supervisor");
         driver.shutdown().await?;

@@ -344,7 +344,13 @@ impl CodexFixture {
                     "turn/started",
                     json!({"threadId": self.thread(), "turn": {"id": turn.clone()}}),
                 );
-                self.notify("thread/compacted", json!({"threadId": self.thread()}));
+                for method in ["item/started", "item/completed"] {
+                    self.notify(
+                        method,
+                        json!({"threadId": self.thread(), "turnId": turn.clone(),
+                               "item": {"type": "contextCompaction", "id": "compaction-1"}}),
+                    );
+                }
                 self.notify(
                     "turn/completed",
                     json!({"threadId": self.thread(), "turn": {"id": turn, "status": "completed"}}),

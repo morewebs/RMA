@@ -472,3 +472,57 @@ async fn a_plugin_hears_that_nobody_waits_for_its_tool_any_more() {
     assert_eq!(heard[1]["method"], "call/cancelled");
     assert_eq!(heard[1]["params"], heard[0]["params"]);
 }
+
+#[tokio::test]
+async fn a_chat_with_nothing_said_yet_starts_afresh_with_the_hook() {
+    let daemon = start_daemon(&[("codex", fixture_agent())]).await;
+    let ws = workspace(None);
+    let body = json!({"request_id": "codex", "harness": "codex", "workspace": ws.path()});
+    let created = call(&daemon, "POST", "/sessions", Some(body)).await;
+    assert_eq!(created.status, 201, "{}", created.raw);
+    let id = created.body["id"].as_str().unwrap().to_string();
+    until_status(&daemon, &id, &["idle"]).await;
+    let folder = hook_plugin(json!(["tool_end"]));
+    install(&daemon, folder.path()).await;
+    let path = format!("/sessions/{id}/events");
+    let starts = || {
+        let file = ws.path().join("fixture-codex-starts");
+        std::fs::read_to_string(file).unwrap_or_default()
+    };
+    // Codex saves a conversation with its first message: there is none to
+    // resume yet, and from then on there is.
+    assert_eq!(prompt(&daemon, &id, "one", "hello").await, 200);
+    until_count(&daemon, &path, "turn.completed", 1).await;
+    assert_eq!(starts().matches("thread/start").count(), 2, "{}", starts());
+    assert!(!starts().contains("thread/resume"), "{}", starts());
+}
+
+#[tokio::test]
+async fn a_moved_chat_is_opened_once_in_its_new_conversation() {
+    let daemon = start_daemon(&[]).await;
+    let folder = hook_plugin(json!(["session_start"]));
+    install(&daemon, folder.path()).await;
+    let (from, to) = (workspace(None), workspace(None));
+    let id = chat(&daemon, &from).await;
+    let path = format!("/sessions/{id}/events");
+    assert_eq!(prompt(&daemon, &id, "one", "hello").await, 200);
+    until_count(&daemon, &path, "turn.completed", 1).await;
+
+    let body = json!({"request_id": "project", "folders": [to.path()]});
+    let project = call(&daemon, "POST", "/projects", Some(body)).await;
+    let body = json!({"request_id": "move", "project_id": project.body["id"]});
+    let route = format!("/sessions/{id}/workspace");
+    let moved = call(&daemon, "POST", &route, Some(body)).await;
+    assert_eq!(moved.status, 200, "{}", moved.raw);
+    until_status(&daemon, &id, &["idle"]).await;
+    for (turn, request) in [(2, "two"), (3, "three")] {
+        assert_eq!(prompt(&daemon, &id, request, "again").await, 200);
+        until_count(&daemon, &path, "turn.completed", turn).await;
+    }
+    let heard = hooks_heard(&daemon, 2).await;
+    let sources: Vec<_> = heard
+        .iter()
+        .map(|h| h["params"]["source"].clone())
+        .collect();
+    assert_eq!(sources, [json!("startup"), json!("resume")]);
+}
