@@ -7,8 +7,12 @@ license.workspace = true
 description = "Turns one model API format into another, so an App can use a model source that speaks a different one"
 
 [dependencies]
+axum.workspace = true
+futures-util.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["net"] }
 uuid.workspace = true
 
 [lints]
