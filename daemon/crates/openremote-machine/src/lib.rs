@@ -9,7 +9,6 @@
 //! helps it do the work.
 
 mod access;
-mod agents;
 mod args;
 mod catalog;
 mod engine;
