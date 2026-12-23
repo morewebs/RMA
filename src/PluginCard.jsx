@@ -2,12 +2,16 @@
 
 import { useId } from 'react'
 import PluginIcon from './PluginIcon.jsx'
+import { useConsole } from './state/console.jsx'
+import { blockedUpdateNote, needsNewerApp } from './plugin-updates.js'
 import Toggle from './Toggle.jsx'
-import { entryState, notSandboxed, pluginTitle } from './plugins.js'
+import { entryState, installedAppId, notSandboxed, pluginTitle } from './plugins.js'
 
 export function PluginCard({ entry, onInstall, onInspect, enablement, showSource = false }) {
   const id = useId()
+  const { plugins } = useConsole()
   if (!entry) return null
+  const blocked = blockedUpdateNote(entry)
 
   const displayName = pluginTitle(entry.display_name ?? entry.name ?? '')
   const state = entryState(entry)
@@ -19,6 +23,7 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
     entry.description && `${id}-description`,
     source && `${id}-source`,
     isNotSandboxed && `${id}-warning`,
+    blocked && `${id}-blocked`,
   ].filter(Boolean).join(' ') || undefined
 
   return (
@@ -31,18 +36,23 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
         aria-describedby={describedBy}
         onClick={() => onInspect?.(entry)}
       >
-        <PluginIcon name={displayName} id={entry.id} category={entry.category} icon={entry.icon_data_url} size={36} />
+        <PluginIcon name={displayName} id={entry.id} category={entry.category} icon={entry.icon_data_url} harness={installedAppId(plugins, entry.id)} size={36} />
         <span className="pg-card-body">
           <span className="pg-card-name" id={id}>{displayName}</span>
           {entry.description && (
             <span className="pg-card-desc" id={`${id}-description`}>{entry.description}</span>
           )}
-          {(source || isNotSandboxed) && (
+          {(source || isNotSandboxed || blocked) && (
             <span className="pg-card-meta">
               {source && <span className="pg-card-meta-text" id={`${id}-source`}>{source}</span>}
               {isNotSandboxed && (
                 <span className="pg-chip pg-warn" id={`${id}-warning`} title="Runs as you, not sandboxed">
                   Not sandboxed
+                </span>
+              )}
+              {blocked && (
+                <span className="pg-card-meta-text" id={`${id}-blocked`} title={blocked}>
+                  {needsNewerApp(entry) ? 'Update needs a newer RMA' : 'Update cannot be installed'}
                 </span>
               )}
             </span>
@@ -84,7 +94,7 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
         )}
         {state === 'unavailable' && (
           <span className="pg-card-status" title={entry.why_not || undefined}>
-            Can&apos;t install
+            {needsNewerApp(entry) ? 'Needs a newer RMA' : 'Can\u2019t install'}
           </span>
         )}
       </div>

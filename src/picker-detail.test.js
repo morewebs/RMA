@@ -1,4 +1,4 @@
-// A Freebuff model row carries the harness's own two extra facts: the cost
+// A model row can carry two extra facts from its harness: the cost
 // tier as a second line ("3x · Smart & Fast" under "DeepSeek V4.1 Flash 10/17
 // • high") and a hover sentence. The New chat model menu also says how old the
 // captured catalog is and offers to capture it again, and a harness whose

@@ -172,9 +172,9 @@ test('a plugin harness is named by the daemon and rows like a built-in one', () 
   const [row] = harnessRows(
     cap([
       {
-        id: 'freebuff',
-        name: 'Freebuff',
-        plugin: 'freebuff@local',
+        id: 'sample',
+        name: 'Sample',
+        plugin: 'sample@local',
         available: true,
         signed_in: true,
         version: '0.2.35',
@@ -182,7 +182,7 @@ test('a plugin harness is named by the daemon and rows like a built-in one', () 
     ]),
     [],
   )
-  assert.equal(row.name, 'Freebuff')
+  assert.equal(row.name, 'Sample')
   assert.equal(row.statusLabel, 'Ready')
   assert.equal(row.detail, '0.2.35')
 })
@@ -192,12 +192,12 @@ test('the daemon\'s reason a harness is unusable is the row\'s detail', () => {
   // sentence it sent says why: "not installed" alone would leave the person
   // guessing at a missing CLI or an API this build does not speak.
   const [row] = harnessRows(
-    cap([{ id: 'freebuff', name: 'Freebuff', available: false, problem: 'Freebuff CLI not found' }]),
+    cap([{ id: 'sample', name: 'Sample', available: false, problem: 'Sample CLI not found' }]),
     [],
   )
-  assert.equal(row.name, 'Freebuff')
+  assert.equal(row.name, 'Sample')
   assert.equal(row.statusLabel, 'Not installed')
-  assert.equal(row.detail, 'Freebuff CLI not found')
+  assert.equal(row.detail, 'Sample CLI not found')
   assert.equal(row.detailKind, 'note')
   assert.equal(row.action, 'none')
 })

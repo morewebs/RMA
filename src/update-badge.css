@@ -1,0 +1,49 @@
+/* The count of plugin updates on a navigation button. It is laid over the
+   button, so it never moves what is already there. */
+.sb-tool-tile:has(> .pg-update-badge) {
+  position: relative;
+}
+
+.pg-update-badge {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  box-sizing: border-box;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--surface-pressed);
+  color: var(--text-accent);
+  font: 600 10px/15px var(--font-sans);
+  text-align: center;
+  animation: pg-update-badge-in 160ms ease-out;
+}
+
+.sb-tool-tile > .pg-update-badge {
+  top: calc(50% - 7.5px);
+  right: var(--space-2);
+}
+
+.pg-update-badge-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@keyframes pg-update-badge-in {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pg-update-badge {
+    animation: none;
+  }
+}
+
+html[data-reduce-motion] .pg-update-badge {
+  animation: none;
+}

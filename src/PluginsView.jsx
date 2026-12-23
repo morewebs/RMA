@@ -14,6 +14,8 @@ import LoadingIndicator from './LoadingIndicator.jsx'
 import InstallPluginModal from './InstallPluginModal.jsx'
 import PluginDiscover from './PluginDiscover.jsx'
 import PluginIcon from './PluginIcon.jsx'
+import { UpdateBadge } from './PluginUpdates.jsx'
+import { blockedUpdateNote, updateOffered } from './plugin-updates.js'
 import PluginMarketplaces from './PluginMarketplaces.jsx'
 import Toggle from './Toggle.jsx'
 import {
@@ -137,6 +139,7 @@ export default function PluginsView() {
               onClick={() => setTab(t.id)}
             >
               {t.label}
+              {t.id === 'installed' && <UpdateBadge />}
             </button>
           ))}
         </div>
@@ -446,6 +449,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                     id={p.id}
                     category={entry?.category}
                     icon={entry?.icon_data_url}
+                    harness={p.harness?.id}
                     size={36}
                   />
                   <span className="pg-installed-copy">
@@ -464,7 +468,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                   <CaretRight size={14} aria-hidden="true" />
                 </button>
                 <div className="pn-actions">
-                  {entry?.update && (
+                  {updateOffered(entry) && (
                     <button type="button" className="pn-btn pg-update" onClick={() => onUpdate(entry)}>
                       Update{entry.version ? ` to ${entry.version}` : ''}
                     </button>
@@ -479,6 +483,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                 </div>
               </div>
               {switchError(p.id)}
+              {blockedUpdateNote(entry) && <div className="pg-sub">{blockedUpdateNote(entry)}</div>}
               {orphaned && (
                 <div className="pg-sub">Its marketplace was removed: it keeps working, with no more updates.</div>
               )}

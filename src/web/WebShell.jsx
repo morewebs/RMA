@@ -11,6 +11,7 @@ import Sidebar from '../Sidebar.jsx'
 import NewChat from '../NewChat.jsx'
 import ChatView from '../ChatView.jsx'
 import PluginsView from '../PluginsView.jsx'
+import { usePluginUpdateChecks } from '../PluginUpdates.jsx'
 import AutomationsView from '../AutomationsView.jsx'
 import BoardView from '../BoardView.jsx'
 import { boardStartSeed, loadBoardState } from '../board.js'
@@ -207,6 +208,7 @@ function Shell({
     cloud,
   } = useConsole()
 
+  usePluginUpdateChecks()
   const scopedDevice = workspaceMachine(devices, deviceScope)
   const unavailable = devicesAnswered && deviceScope && !scopedDevice?.online
   const activeMachineName =

@@ -13,6 +13,7 @@ import NativeChatTranscript from './NativeChatTranscript.jsx'
 import { useNativeCatalog } from './state/use-native-catalog.js'
 import { isNativeChatId, nativeChatIndex } from './state/native-chats.js'
 import PluginsView from './PluginsView.jsx'
+import { usePluginUpdateChecks } from './PluginUpdates.jsx'
 import AutomationsView from './AutomationsView.jsx'
 import BoardView from './BoardView.jsx'
 import { boardStartSeed } from './board.js'
@@ -211,6 +212,7 @@ function Shell() {
     projects,
     thisDevice,
   } = useConsole()
+  usePluginUpdateChecks()
   const nativeCatalog = useNativeCatalog(isMobile ? null : api)
   const nativeIndex = useMemo(() => nativeChatIndex(nativeCatalog.rows, sessions ?? []), [nativeCatalog.rows, sessions])
   const nativeArchived = nativeIndex.sessions.filter((row) => row.nativeArchived || archived?.has(row.id))

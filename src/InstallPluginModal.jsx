@@ -199,7 +199,7 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
         <div className={manifest ? 'pg-detail-header' : 'dv-modal-head'}>
           {manifest ? (
             <>
-              <PluginIcon name={manifest.name} id={entry?.id} category={entry?.category} icon={entry?.icon_data_url} size={46} />
+              <PluginIcon name={manifest.name} id={entry?.id} category={entry?.category} icon={entry?.icon_data_url} harness={manifest.harness?.id} size={46} />
               <div className="pg-detail-identity">
                 <h2>{title}</h2>
                 {(manifest.version || marketplace) && (

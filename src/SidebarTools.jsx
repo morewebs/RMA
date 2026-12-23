@@ -5,6 +5,7 @@ import {
 import { isMobile } from './platform.js'
 import { DEFAULT_SHORTCUTS, SHORTCUTS, shortcutShown } from './sidebar-tools.js'
 import { FEATURE_ICONS } from './features/index.jsx'
+import { UpdateBadge } from './PluginUpdates.jsx'
 
 const ICONS = {
   bots: Robot,
@@ -40,6 +41,7 @@ export default function SidebarTools({
             onClick={toggle ? onBrowser : () => onSelect(id)}>
             <Icon size={18} aria-hidden="true" />
             {SHORTCUTS[id]}
+            {id === 'skills' && <UpdateBadge />}
           </button>
         )
       })}

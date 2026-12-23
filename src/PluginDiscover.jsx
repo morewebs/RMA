@@ -1,6 +1,6 @@
 // Plugins > Discover: every plugin the marketplaces offer,
 // read from their cached catalogs. Opening it fetches any catalog over a
-// day old - nothing refreshes in the background.
+// day old.
 
 import { useAnchoredPicker } from './use-anchored-picker.js'
 import SearchResetButton from './SearchResetButton.jsx'

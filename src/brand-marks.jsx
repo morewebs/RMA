@@ -14,12 +14,14 @@
 //   opencode   OpenCode's mark - simple-icons' official path
 //   agy        Antigravity's wave - the shape path from its own favicon
 //   kilo       Kilo Code's mark - console/kilo-logo.svg from the CLI release
-//   freebuff   Freebuff's mark - two green geometric polygons
 //   freehand   Microsoft Freehand's mark - src/freehand/web/favicon.svg verbatim
+//
+// Other plugin Apps bring their own mark (harness-icons.js).
 
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { siClaudecode, siOpencode } from 'simple-icons'
 import codexUrl from './assets/codex.png'
+import { useHarnessIcon } from './harness-icons.js'
 
 // simple-icons dropped the OpenAI mark in v12; this is their last
 // published official path (v11.6.0), byte for byte. Shared with the
@@ -34,11 +36,6 @@ export const XAI_POLYGONS = [
   '0 516.92 104.08 516.92 156.08 442.67 104.04 368.34 0 516.92',
   '466.04 0 361.96 0 182.1 256.86 234.15 331.18 466.04 0',
   '380.78 516.92 466.04 516.92 466.04 37.16 380.78 158.92 380.78 516.92',
-]
-
-export const FREEBUFF_POLYGONS = [
-  '77.18 12.74 77.18 32.04 19.3 32.04 19.3 89.93 0 89.93 0 12.74 77.18 12.74',
-  '63.62 37.63 63.62 56.93 44.32 56.93 44.32 89.93 25.03 89.93 25.03 37.63 63.62 37.63',
 ]
 
 // One mark: full-bleed svg that fills the box the parent sizes. The
@@ -136,18 +133,6 @@ export function KiloMark() {
   )
 }
 
-export function FreebuffMark() {
-  return (
-    <Mark viewBox="0 12.74 77.18 77.19" color="#7CFF3F" title="Freebuff">
-      <g fill="var(--mark)">
-        {FREEBUFF_POLYGONS.map((points) => (
-          <polygon key={points} points={points} />
-        ))}
-      </g>
-    </Mark>
-  )
-}
-
 const FREEHAND_GRADIENTS = [
   ['b0', -88, 392, 285, '#FFC42E'],
   ['b1', 256, 195, 273, '#FF8A2A'],
@@ -206,7 +191,6 @@ const MARKS = {
   opencode: { M: OpencodeMark, optical: 1 },
   agy: { M: AntigravityMark, optical: 1.08 },
   kilo: { M: KiloMark, optical: 1 },
-  freebuff: { M: FreebuffMark, optical: 1.0 },
   freehand: { M: FreehandMark, optical: 1.0 },
 }
 
@@ -228,9 +212,19 @@ function MonogramMark({ harness, size }) {
   )
 }
 
-// Renders a harness's brand mark at the given size. An id with no mark here
-// (a plugin's) is a monogram tile; no id at all renders nothing.
+// Renders a harness's mark at the given size: the icon a plugin App brought
+// (never one of the built-in Apps'), else the mark bundled here, else a
+// monogram tile. No id at all renders nothing.
 export function HarnessMark({ harness, size = 14 }) {
+  const own = useHarnessIcon(harness)
+  const [failed, setFailed] = useState(null)
+  if (own && own !== failed) {
+    return (
+      <span className="brand-mark-box" style={{ width: size, height: size }}>
+        <img className="brand-mark" src={own} alt="" draggable={false} onError={() => setFailed(own)} />
+      </span>
+    )
+  }
   // hasOwn, not a plain lookup: a harness id is an arbitrary word, and one
   // like "constructor" would otherwise resolve to Object's own member.
   const mark = Object.hasOwn(MARKS, harness) ? MARKS[harness] : null

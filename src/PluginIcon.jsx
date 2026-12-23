@@ -26,7 +26,7 @@ import {
   Wrench,
 } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { HarnessMark } from './brand-marks.jsx'
+import { useHarnessIcon } from './harness-icons.js'
 import { PLUGIN_LOGO_PATHS } from './plugin-logo-paths.js'
 import { resolvePluginMark } from './plugins.js'
 
@@ -58,7 +58,6 @@ const PLUGIN_MARKS = {
   'desktop-commander': Terminal,
   dictation: Microphone,
   figma: FigmaLogo,
-  freebuff: ({ size }) => <HarnessMark harness="freebuff" size={size} />,
   'frontend-design': Palette,
   github: GithubLogo,
   gitlab: GitlabLogo,
@@ -92,11 +91,13 @@ const CATEGORY_ICONS = {
   utilities: Wrench,
 }
 
-export default function PluginIcon({ name, id, category, icon, size = 36 }) {
+// `harness` is the id of the App an installed plugin provides: its own
+// icon, when it has one, comes before the catalog's.
+export default function PluginIcon({ name, id, category, icon, harness, size = 36 }) {
   const [failedIcon, setFailedIcon] = useState(null)
-  const catalogMark = typeof icon === 'string' && icon.startsWith('data:image/png;base64,') && icon !== failedIcon
-    ? icon
-    : null
+  const appIcon = useHarnessIcon(harness)
+  const listed = typeof icon === 'string' && icon.startsWith('data:image/png;base64,') ? icon : null
+  const catalogMark = [appIcon, listed].find((mark) => mark && mark !== failedIcon) ?? null
   const categoryKey = (category ?? '').trim().toLowerCase()
   const categoryIcon = Object.hasOwn(CATEGORY_ICONS, categoryKey) ? CATEGORY_ICONS[categoryKey] : PuzzlePiece
   const brandMark = catalogMark ?? resolvePluginMark(PLUGIN_MARKS, id, name)

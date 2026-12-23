@@ -161,8 +161,9 @@ export function clashes(installed) {
     .map(([name, ids]) => ({ name, ids }))
 }
 
-// A catalog is fetched again when Discover opens and its copy is over a
-// day old (or was never fetched). Nothing refreshes in the background.
+// A catalog is stale once its copy is over a day old (or was never
+// fetched). Discover fetches stale ones when it opens, and an open console
+// checks those something is installed from (plugin-updates.js).
 export const STALE_MS = 24 * 60 * 60 * 1000
 
 export function isStale(record, now = Date.now()) {
@@ -343,6 +344,11 @@ export function searchEntries(entries, filters = {}) {
       return nameA.localeCompare(nameB)
     })
     .map((item) => item.entry)
+}
+
+// The App an installed plugin provides, by the plugin's id.
+export function installedAppId(plugins, pluginId) {
+  return plugins?.installed?.find((p) => p.id === pluginId)?.harness?.id
 }
 
 // A Discover entry's install, as the daemon takes it. A command entry
