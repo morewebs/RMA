@@ -323,7 +323,8 @@ fn what_one_message_can_carry() {
         external_trigger: None,
     });
     *chat.desk.brief.lock().unwrap() = Some(brief.text);
-    *chat.desk.tabs.lock().unwrap() = None;
+    // Five lines, each with an address of 80 characters and a title of 60.
+    *chat.desk.tabs.lock().unwrap() = Some("t".repeat(1_000));
     chat.say(MessageRole::User, &long);
     for _ in 0..200 {
         chat.say(MessageRole::Assistant, &"an answer ".repeat(60));

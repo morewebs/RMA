@@ -24,7 +24,8 @@ const FIRST: usize = 6_000;
 /// Room for the line that says how many messages are missing.
 const NOTE: usize = 80;
 const TAG: &str = "earlier-chat";
-/// A message with more tool calls than this gets them as counts.
+/// A message with more tool calls than this gets them as counts, and names at
+/// most this many tools.
 const TOOLS_LISTED: usize = 8;
 
 /// The history's room in a message that also carries a brief of `brief` bytes.
@@ -175,11 +176,16 @@ fn render(part: &TranscriptPart, text: &str) -> String {
             None => counts.push((tool, 1)),
         }
     }
-    let counts: Vec<String> = counts
+    let more: usize = counts.iter().skip(TOOLS_LISTED).map(|(_, n)| n).sum();
+    let mut named: Vec<String> = counts
         .iter()
+        .take(TOOLS_LISTED)
         .map(|(name, n)| format!("{name} x{n}"))
         .collect();
-    out.push_str(&format!("[tools: {}]\n", counts.join(", ")));
+    if more > 0 {
+        named.push(format!("{more} more"));
+    }
+    out.push_str(&format!("[tools: {}]\n", named.join(", ")));
     out
 }
 
@@ -255,6 +261,17 @@ mod tests {
         assert_eq!(
             condensed(vec![part], 1_000),
             "\nAssistant: working\n[tools: Bash x300, Read x1]\n"
+        );
+    }
+
+    #[test]
+    fn a_message_with_many_different_tools_names_only_some() {
+        let mut part = said(MessageRole::User, "go");
+        part.tools = (0..200).map(|n| format!("tool_{n}")).collect();
+        let body = condensed(vec![part], 1_000);
+        assert!(
+            body.ends_with("tool_7 x1, 192 more]\n") && !body.contains("tool_8"),
+            "{body}"
         );
     }
 
