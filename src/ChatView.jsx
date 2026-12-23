@@ -2407,9 +2407,9 @@ export default function ChatView({
         {runError && <p className="cv-error-line pv" role="alert">{runError}</p>}
         {slashNote && !error && <p className="cv-error-line cv-note-line">{slashNote}</p>}
         {slashDialog === 'help' && <HelpModal app={harnessText} own={ownCommands({ inChat: true, cloud: cloudReady })} commands={menus.commands} onClose={() => setSlashDialog(null)} />}
-        {slashDialog === 'status' && <StatusModal chat={chat} app={harnessText} added={added}
+        {slashDialog === 'status' && <StatusModal chat={chat} app={harnessText}
           device={where} modelLabel={modelDisplayName(models, chat.model, chat.harness)}
-          permissionLabel={permissionValue ? permissionModeLabel(permissionWords, permissionValue) : null}
+          added={added} permissionLabel={permissionValue ? permissionModeLabel(permissionWords, permissionValue) : null}
           onClose={() => setSlashDialog(null)} />}
         {managingHarnesses && !paired && createPortal(
           <HarnessManagerModal
