@@ -160,13 +160,13 @@ test("a plugin's button carries its plugin's name", () => {
   assert.match(buttons, /className="plg-input"/)
 })
 
-test('Settings > Coding Apps > Plugin settings has its own panel', () => {
+test('Settings > Extensions > Plugins has its own panel', () => {
   const section = SECTIONS.find((s) => s.id === 'plugins')
   assert.ok(section, 'the tab is in settings-search.js')
-  assert.equal(section.label, 'Plugin settings')
-  assert.equal(section.group, 'integrations')
+  assert.equal(section.label, 'Plugins')
+  assert.equal(section.group, 'extensions')
   const view = read('SettingsView.jsx')
-  assert.match(view, /integrations: PuzzlePiece/)
+  assert.match(view, /plugins: PuzzlePiece/)
   assert.match(view, /id="stg-plugins"[\s\S]{0,200}hidden=\{!!query \|\| active !== 'plugins'\}/)
   assert.match(view, /<PluginSettings onBrowse=\{onBrowsePlugins\} \/>/)
   assert.match(view, /plugins: pluginSettingsList/)

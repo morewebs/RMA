@@ -50,7 +50,7 @@
 .wst-layout {
   position: relative;
   display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
+  grid-template-columns: 236px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
 }
@@ -103,17 +103,17 @@
   font: 11px var(--font-mono);
 }
 
-.wst-nav-group { display: grid; gap: 2px; margin-top: 22px; }
-.wst-nav-group h2 { margin: 0 10px 5px; color: var(--text-3); font: 500 var(--type-caption) var(--font-sans); }
+.wst-nav-group { display: grid; gap: 1px; margin-top: 16px; }
+.wst-nav-group h2 { margin: 0 10px 4px; color: var(--text-3); font: 550 11px/1.2 var(--font-sans); letter-spacing: 0.01em; }
 .wst-nav-button, .wst-advanced-button {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   width: 100%;
   min-width: 0;
-  min-height: 36px;
-  padding: 6px 10px;
+  min-height: 31px;
+  padding: 5px 10px;
   border: 0;
   border-radius: var(--radius-compact);
   background: transparent;

@@ -26,7 +26,7 @@ test('one search finds account controls, devices, and existing preferences', () 
     const results = searchSettings(query, index)
     assert.ok(results.slice(0, 4).some(row => row.section === section && row.key === key), query)
   }
-  assert.ok(index.every(({ section }) => section !== 'cloud' && section !== 'browser'))
+  assert.ok(index.every(({ section }) => section !== 'cloud' && section !== 'browser' && section !== 'browser-data'))
 })
 
 test('machines stay first, browser sessions stay separate, and duplicate names remain manageable', () => {

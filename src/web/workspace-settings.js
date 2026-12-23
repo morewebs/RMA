@@ -1,4 +1,4 @@
-import { dynamicEntries, SETTINGS_ENTRIES, visibleSections } from '../settings-search.js'
+import { dynamicEntries, SETTINGS_ENTRIES, visibleSections, visibleSettingGroups } from '../settings-search.js'
 import { text } from '../shape.js'
 
 export const accountSettings = [
@@ -8,14 +8,16 @@ export const accountSettings = [
   { id: 'workspace-integrations', label: 'Cloud MCP', detail: 'Manage hosted endpoints and links to your computers', terms: ['integration', 'endpoint', 'tools', 'claude', 'gemini', 'machine mcp', 'connector', 'link', 'chatgpt'] },
 ]
 
-const workspaceIds = ['appearance', 'new-tasks', 'confirmations', 'archived', 'keyboard']
-
 export function workspaceSettingGroups(mobile = false) {
-  const available = visibleSections(mobile, { web: true }).filter(({ id }) => id !== 'cloud')
+  const preferenceGroups = visibleSettingGroups(mobile, { web: true })
+    .map(group => ({
+      ...group,
+      sections: group.sections.filter(({ id }) => id !== 'cloud'),
+    }))
+    .filter(group => group.sections.length > 0)
   return [
     { id: 'cloud', label: 'Cloud', sections: accountSettings },
-    { id: 'workspace', label: 'Workspace', sections: workspaceIds.flatMap(id => available.filter(section => section.id === id)) },
-    { id: 'advanced', label: 'Advanced', sections: available.filter(section => !workspaceIds.includes(section.id)) },
+    ...preferenceGroups,
   ]
 }
 

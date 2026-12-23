@@ -63,7 +63,7 @@ export const terms = {
 | group `icon` | a Phosphor icon name, as `@phosphor-icons/react` exports it; joins `CATEGORY_ICONS` |
 | section `id` | the folder's name, or starts with `<folder>-`; never one of Settings' own ids, never starting like a row Settings builds from data (`harness`, `mcp`, `archived`, `plugin`, `models`, `endpoint`, `keyboard`) |
 | section `label` | 1 to 32 characters |
-| section `group` | a Settings group (`chats`, `preferences`, `integrations`, `account`, `browser`, `support`) or one a feature adds |
+| section `group` | a Settings group (`preferences`, `chats`, `integrations`, `extensions`, `tools`, `browser`, `account`, `support`) or one a feature adds |
 | section `phone` | `true` to show it on a phone |
 | section `web` | optional, default `true`; `false` keeps it off the web console |
 | section `machine` | optional, default `false`; `true` draws the Machine picker under the tab's header (the web console's `machineControl`), for settings a Machine keeps |
