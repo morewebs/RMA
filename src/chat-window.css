@@ -200,6 +200,8 @@
 }
 
 .cw-body {
+  /* What a chat inside measures itself against, as in a pane. */
+  container: workspace-pane / size;
   position: relative;
   flex: 1;
   min-width: 0;
