@@ -585,6 +585,7 @@ async fn end_to_end_signed_webhook_queue_connector_gate_mcp_and_attribution() {
 
     let ctx = BotMcpContext {
         bot_id: "gh-bot".to_string(),
+        session_id: None,
         mode: BriefMode::Interactive,
         actor: Some(msg.requester_id.clone()),
         connector: Some(ConnectorKind::Github),

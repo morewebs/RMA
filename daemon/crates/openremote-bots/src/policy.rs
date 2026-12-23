@@ -1302,6 +1302,16 @@ impl PolicyStore {
         Ok(true)
     }
 
+    /// One approval, whatever became of it.
+    pub fn approval(&self, approval_id: &str) -> Result<Option<PendingApproval>, PolicyError> {
+        let mut state = self.load()?;
+        let at = state
+            .pending_approvals
+            .iter()
+            .position(|a| a.id == approval_id);
+        Ok(at.map(|at| state.pending_approvals.swap_remove(at)))
+    }
+
     pub fn list_pending_approvals(
         &self,
         bot_id: Option<&str>,

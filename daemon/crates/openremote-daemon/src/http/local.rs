@@ -336,15 +336,7 @@ pub(super) struct BotToolCallBody {
 }
 
 fn is_read_only_bot_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "bot_memory_search"
-            | "bot_schedule_list"
-            | "list_routines"
-            | "artifact_read"
-            | "artifact_list"
-            | "search_tools"
-    )
+    crate::bots::mcp::READING_TOOLS.contains(&name) || name == "search_tools"
 }
 
 fn extract_host_from_url(url: &str) -> Option<String> {
@@ -538,7 +530,7 @@ fn ask_person_first(
     let next = if handoff {
         "The owner does this step themselves, so do not call it again. End your turn and say what you need from them."
     } else {
-        "Nothing has run. End your turn and say what you wait for. RMA does not tell you when it is decided: once the owner says it is allowed, call this tool again with exactly the same arguments."
+        "Nothing has run. End your turn and say what you wait for. The owner's decision comes to this chat as a message. Once it is allowed, call this tool again with exactly the same arguments."
     };
     let payload = json!({
         "status": if handoff { "human_handoff_required" } else { "approval_required" },
@@ -745,11 +737,6 @@ pub(super) async fn call_session_bot_tool(
 
             let mut args = body.arguments;
             if let Some(obj) = args.as_object_mut() {
-                if matches!(body.name.as_str(), "message_bot" | "bot_handoff")
-                    && !obj.contains_key("parent_session_id")
-                {
-                    obj.insert("parent_session_id".to_string(), json!(chat.to_string()));
-                }
                 if body.name == "artifact_create" && !obj.contains_key("session_id") {
                     obj.insert("session_id".to_string(), json!(chat.to_string()));
                 }
@@ -757,6 +744,7 @@ pub(super) async fn call_session_bot_tool(
 
             let mut mcp_ctx = crate::bots::mcp::BotMcpContext::with_mode(&bot_id, mode);
             mcp_ctx.actor = Some(owner_id);
+            mcp_ctx.session_id = Some(chat.to_string());
 
             match crate::bots::mcp::dispatch_tool_async(&app.bots, &mcp_ctx, &body.name, args).await
             {

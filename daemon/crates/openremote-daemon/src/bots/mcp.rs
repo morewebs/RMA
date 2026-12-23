@@ -10,10 +10,12 @@
 //!   does not fight the App's native auto-memory.
 
 use openremote_bots::{
-    ArtifactError, ArtifactKind, AuditEvent, BotError, BotVisibility, BriefConstraints, BriefMode,
-    ConnectorKind, CredentialKind, ExactEditOp, HandoffEnvelope, InitiatorKind, JsonPatchOp,
-    MAX_HANDOFF_HOPS, MemoryMode, RoutineError, check_handoff_hop, normalize_handle, now_ms,
+    ArtifactBundle, ArtifactError, ArtifactKind, AuditEvent, BotError, BotVisibility,
+    BriefConstraints, BriefMode, ConnectorKind, CredentialKind, ExactEditOp, HandoffEnvelope,
+    InitiatorKind, JsonPatchOp, MAX_HANDOFF_HOPS, MemoryMode, RoutineError, check_handoff_hop,
+    normalize_handle, now_ms,
 };
+use openremote_core::SessionId;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -24,6 +26,16 @@ use super::{BotActivityEntry, BotQuestion, BotsState, HandoffDispatchRequest};
 const DEFAULT_SEARCH_LIMIT: usize = 20;
 const MAX_SEARCH_LIMIT: usize = 100;
 const MAX_SUGGESTED_REPLIES: usize = 8;
+/// How much of an artifact one read answers with, in characters.
+const ARTIFACT_READ_CHARS: usize = 32_000;
+/// The bot tools that only read. A chat runs them without asking.
+pub(crate) const READING_TOOLS: [&str; 5] = [
+    "bot_memory_search",
+    "bot_schedule_list",
+    "list_routines",
+    "artifact_read",
+    "artifact_list",
+];
 const NON_ENUMERATING_DELEGATION_MSG: &str =
     "Target bot is unavailable or not granted for delegation";
 
@@ -31,6 +43,8 @@ const NON_ENUMERATING_DELEGATION_MSG: &str =
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BotMcpContext {
     pub bot_id: String,
+    /// The chat the call comes from: answers and results go back there.
+    pub session_id: Option<String>,
     pub mode: BriefMode,
     pub actor: Option<String>,
     pub connector: Option<ConnectorKind>,
@@ -41,6 +55,7 @@ impl BotMcpContext {
     pub fn interactive(bot_id: impl Into<String>) -> Self {
         Self {
             bot_id: bot_id.into(),
+            session_id: None,
             mode: BriefMode::Interactive,
             actor: None,
             connector: None,
@@ -51,6 +66,7 @@ impl BotMcpContext {
     pub fn with_mode(bot_id: impl Into<String>, mode: BriefMode) -> Self {
         Self {
             bot_id: bot_id.into(),
+            session_id: None,
             mode,
             actor: None,
             connector: None,
@@ -201,6 +217,10 @@ struct ArtifactReadArgs {
     artifact_id: String,
     #[serde(default)]
     version: Option<u32>,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default)]
+    history: bool,
 }
 
 #[derive(Deserialize)]
@@ -229,7 +249,7 @@ struct MemorySearchHit {
     text: String,
 }
 
-/// Lists the 6 baseline compact MCP tool schemas allowed under `constraints`.
+/// Lists the 5 baseline compact MCP tool schemas allowed under `constraints`.
 ///
 /// Even though disallowed tools are omitted here, [`dispatch_tool`] enforces
 /// the same constraints directly so callers cannot invoke hidden tools by name.
@@ -306,62 +326,26 @@ pub fn tool_schemas(constraints: BriefConstraints) -> Vec<Value> {
 
     if constraints.allow_external_sends {
         tools.push(json!({
-            "name": "bot_ask_user",
-            "description": "Post a question into the owner's Needs You inbox with optional quick-reply chips.",
+            "name": "ask_person",
+            "description": "Ask the owner a question. Their answer comes to this chat later, as a message: end your turn if you cannot go on without it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "question": {
-                        "type": "string",
-                        "description": "Question for the bot owner."
-                    },
+                    "question": { "type": "string" },
                     "suggested_replies": {
                         "type": "array",
                         "items": { "type": "string" },
                         "maxItems": MAX_SUGGESTED_REPLIES,
-                        "description": "Optional short quick-reply choices."
+                        "description": "Short answers to choose from."
                     }
                 },
                 "required": ["question"],
                 "additionalProperties": false
             }
         }));
-        tools.push(json!({
-            "name": "bot_handoff",
-            "description": "Hand off a work item to another bot handle (capped at 3 hops to prevent infinite loops).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "target_bot_handle": {
-                        "type": "string",
-                        "description": "Handle of the target bot (with or without leading @)."
-                    },
-                    "item_id": {
-                        "type": "string",
-                        "description": "Identifier of the work item, PR, issue, or thread."
-                    },
-                    "note": {
-                        "type": "string",
-                        "description": "Concise context explaining what the target bot should do."
-                    },
-                    "current_hops": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 255,
-                        "description": "Number of hops already completed for this work item (default 0)."
-                    },
-                    "chain": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Existing bot handles in the handoff trail."
-                    }
-                },
-                "required": ["target_bot_handle", "item_id", "note"],
-                "additionalProperties": false
-            }
-        }));
     }
 
+    mark_reading(&mut tools);
     tools
 }
 
@@ -374,42 +358,21 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
 
     let mut tools = tool_schemas(constraints);
 
-    if constraints.allow_external_sends {
+    if constraints.allow_external_sends && gates.has_delegation {
         tools.push(json!({
-            "name": "ask_person",
-            "description": "Escalate a clarifying question to the owner's Needs You inbox and log an escalation audit event.",
+            "name": "message_bot",
+            "description": "Hand a task to another bot you may delegate to. It works in a chat of its own, and its result comes to this chat later, as a message.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "question": { "type": "string", "description": "Concise question requiring human input." },
-                    "suggested_replies": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "maxItems": MAX_SUGGESTED_REPLIES
-                    }
+                    "target_bot_id": { "type": "string", "description": "The bot's id or @handle." },
+                    "message": { "type": "string", "description": "The whole task: the bot knows nothing of this chat." },
+                    "item_id": { "type": "string", "description": "What the task is about, such as a PR or an issue." }
                 },
-                "required": ["question"],
+                "required": ["target_bot_id", "message"],
                 "additionalProperties": false
             }
         }));
-        if gates.has_delegation {
-            tools.push(json!({
-                "name": "message_bot",
-                "description": "Delegate a focused sub-task to a granted peer Bot (enforces delegation list and 3-hop cap).",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "target_bot_id": { "type": "string", "description": "Target peer Bot id or @handle." },
-                        "message": { "type": "string", "description": "Self-contained prompt for the peer Bot." },
-                        "item_id": { "type": "string", "description": "Optional work item identifier." },
-                        "current_hops": { "type": "integer", "minimum": 0, "maximum": 255 },
-                        "chain": { "type": "array", "items": { "type": "string" } }
-                    },
-                    "required": ["target_bot_id", "message"],
-                    "additionalProperties": false
-                }
-            }));
-        }
     }
 
     if gates.enable_memory_v2 && constraints.allow_writes && constraints.memory_included {
@@ -476,12 +439,14 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
     if gates.enable_artifacts {
         tools.push(json!({
             "name": "artifact_read",
-            "description": "Read a typed versioned Artifact by id (and optional version number).",
+            "description": "Read an Artifact, or an earlier version of it. A long one comes in parts: go on at next_offset.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "artifact_id": { "type": "string" },
-                    "version": { "type": "integer", "minimum": 1 }
+                    "version": { "type": "integer", "minimum": 1 },
+                    "offset": { "type": "integer", "minimum": 0 },
+                    "history": { "type": "boolean", "description": "Also list its versions and comments." }
                 },
                 "required": ["artifact_id"],
                 "additionalProperties": false
@@ -570,7 +535,20 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
         }
     }
 
+    mark_reading(&mut tools);
     tools
+}
+
+/// Say of each tool that only reads that it does.
+fn mark_reading(tools: &mut [Value]) {
+    for tool in tools {
+        if tool["name"]
+            .as_str()
+            .is_some_and(|name| READING_TOOLS.contains(&name))
+        {
+            tool["annotations"] = json!({ "readOnlyHint": true });
+        }
+    }
 }
 
 /// Dispatches one self-scoped baseline Bot MCP tool call synchronously against
@@ -680,43 +658,10 @@ pub fn dispatch_tool(
                 "automations": automations,
             }))
         }
-        "bot_ask_user" => {
+        "ask_person" | "bot_ask_user" => {
             require_send(tool_name, ctx.mode, constraints)?;
-            let parsed: AskUserArgs = parse_args(tool_name, args)?;
-            let text = parsed.question.trim();
-            if text.is_empty() {
-                return Err(McpToolError::InvalidArgs {
-                    tool: tool_name.to_string(),
-                    detail: "question cannot be empty".to_string(),
-                });
-            }
-            let replies: Vec<String> = parsed
-                .suggested_replies
-                .into_iter()
-                .map(|r| r.trim().to_string())
-                .filter(|r| !r.is_empty())
-                .take(MAX_SUGGESTED_REPLIES)
-                .collect();
-            let question = BotQuestion {
-                id: format!("q-{}", Uuid::new_v4().simple()),
-                bot_id: ctx.bot_id.clone(),
-                question: text.to_string(),
-                suggested_replies: replies,
-                created_at: now_ms(),
-                status: "open".to_string(),
-                reply: None,
-            };
-            state.record_question(&question)?;
-            log_mcp_activity(
-                state,
-                ctx,
-                "mcp.bot_ask_user",
-                format!("Queued question {} for owner", question.id),
-            )?;
-            Ok(json!({
-                "ok": true,
-                "question": question,
-            }))
+            let owner = config.owner_id.as_deref().or(ctx.actor.as_deref());
+            ask_person(state, ctx, tool_name, owner.unwrap_or("local"), args)
         }
         "bot_handoff" => {
             require_send(tool_name, ctx.mode, constraints)?;
@@ -811,6 +756,10 @@ pub async fn dispatch_tool_async(
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| format!("handoff-{}", Uuid::new_v4().simple()));
 
+            // The chat that calls is the one that hears the result.
+            let parent_session_id = ctx.session_id.clone().or(parsed.parent_session_id);
+            let parent = parent_session_id.as_deref().and_then(SessionId::parse);
+
             // Resolve target across active non-deleted Bots by id or normalized handle.
             let target_norm = raw_target.trim_start_matches('@').to_ascii_lowercase();
             let active_bots = state.store.list_bots()?;
@@ -842,7 +791,7 @@ pub async fn dispatch_tool_async(
                     dry_run: false,
                     actor_id: owner_id.clone(),
                     bot_id: Some(ctx.bot_id.clone()),
-                    session_id: parsed.parent_session_id.clone(),
+                    session_id: parent_session_id.clone(),
                     run_id: None,
                     initiator_kind: InitiatorKind::Handoff,
                     initiator_id: Some(ctx.bot_id.clone()),
@@ -863,13 +812,21 @@ pub async fn dispatch_tool_async(
                 ));
             };
 
+            // How far down a line of handoffs this chat is was written when
+            // it was handed its work. The call may only say it is further.
+            let handed = parent.as_ref().and_then(|chat| state.loops.hops(chat));
+            let (hops, chain) = match handed {
+                Some(handed) if parsed.chain.is_empty() => (handed.hops, handed.chain),
+                Some(handed) => (handed.hops, parsed.chain),
+                None => (0, parsed.chain),
+            };
             let envelope = build_handoff_envelope(
                 &config.handle,
                 &target.handle,
                 &item_id,
                 &message,
-                parsed.current_hops,
-                &parsed.chain,
+                hops.max(parsed.current_hops),
+                &chain,
             )?;
 
             if let Some(bridge) = state.runtime_bridge() {
@@ -881,7 +838,7 @@ pub async fn dispatch_tool_async(
                     hops: envelope.hops,
                     chain: envelope.chain.clone(),
                     actor: ctx.actor.clone().or_else(|| Some(owner_id.clone())),
-                    parent_session_id: parsed.parent_session_id.clone(),
+                    parent_session_id,
                 };
                 let result = bridge
                     .execute_bot_handoff(req)
@@ -925,10 +882,13 @@ pub async fn dispatch_tool_async(
                     "dispatched": true,
                     "target_bot_id": target.id,
                     "session_id": result.session_id,
-                    "reply": result.reply,
                     "status": result.status,
                     "remaining_hops": envelope.remaining_hops(),
-                    "handoff": envelope,
+                    "note": if parent.is_some() {
+                        format!("{}. Its result comes to this chat as a message.", result.reply)
+                    } else {
+                        result.reply
+                    },
                 }))
             } else {
                 log_mcp_activity(
@@ -948,65 +908,6 @@ pub async fn dispatch_tool_async(
                     "handoff": envelope,
                 }))
             }
-        }
-        "ask_person" => {
-            require_send(tool_name, ctx.mode, constraints)?;
-            let parsed: AskUserArgs = parse_args(tool_name, args)?;
-            let text = parsed.question.trim();
-            if text.is_empty() {
-                return Err(McpToolError::InvalidArgs {
-                    tool: tool_name.to_string(),
-                    detail: "question cannot be empty".to_string(),
-                });
-            }
-            let replies: Vec<String> = parsed
-                .suggested_replies
-                .into_iter()
-                .map(|r| r.trim().to_string())
-                .filter(|r| !r.is_empty())
-                .take(MAX_SUGGESTED_REPLIES)
-                .collect();
-            let question = BotQuestion {
-                id: format!("q-{}", Uuid::new_v4().simple()),
-                bot_id: ctx.bot_id.clone(),
-                question: text.to_string(),
-                suggested_replies: replies,
-                created_at: now_ms(),
-                status: "open".to_string(),
-                reply: None,
-            };
-            state.record_question(&question)?;
-            let _ = state.policy.record_audit(&AuditEvent {
-                id: format!("aud-{}", Uuid::new_v4().simple()),
-                timestamp_ms: now_ms(),
-                outcome: "asked".to_string(),
-                dry_run: false,
-                actor_id: owner_id,
-                bot_id: Some(ctx.bot_id.clone()),
-                session_id: None,
-                run_id: None,
-                initiator_kind: if ctx.connector.is_some() {
-                    InitiatorKind::Responsibility
-                } else {
-                    InitiatorKind::Person
-                },
-                initiator_id: Some(ctx.bot_id.clone()),
-                credential_kind: CredentialKind::Session,
-                surface: "governance".to_string(),
-                action: "agent.escalated".to_string(),
-                target_summary: question.question.clone(),
-                matched_rule_id: None,
-            });
-            log_mcp_activity(
-                state,
-                ctx,
-                "mcp.ask_person",
-                format!("Escalated question {} to owner", question.id),
-            )?;
-            Ok(json!({
-                "ok": true,
-                "question": question,
-            }))
         }
         "manage_memory" => {
             require_write(tool_name, ctx.mode, constraints)?;
@@ -1069,23 +970,28 @@ pub async fn dispatch_tool_async(
             }))
         }
         "list_routines" => {
-            let rows: Vec<_> = state
-                .routines
-                .list_merged()?
-                .into_iter()
-                .filter(|r| r.bot_id == ctx.bot_id)
-                .collect();
-            let routines: Vec<_> = state
-                .routines
-                .list_routines()?
-                .into_iter()
-                .filter(|r| r.bot_id == ctx.bot_id)
-                .collect();
-            Ok(json!({
-                "bot_id": ctx.bot_id,
-                "routines": routines,
-                "rows": rows,
-            }))
+            let routines = state.routines.list_routines()?;
+            let mut rows = Vec::new();
+            for row in state.routines.list_merged()? {
+                if row.bot_id != ctx.bot_id {
+                    continue;
+                }
+                let routine = routines.iter().find(|r| r.id == row.id);
+                let mut row = serde_json::to_value(row).map_err(BotError::Json)?;
+                if let Some(r) = routine {
+                    row["cron_5"] = json!(r.cron_5);
+                    row["timezone"] = json!(r.timezone);
+                    row["goal_id"] = json!(r.goal_id);
+                    row["target_session_id"] = json!(r.target_session_id);
+                    row["last_run_status"] = json!(r.last_run_status);
+                }
+                if let Some(fields) = row.as_object_mut() {
+                    fields.remove("bot_id");
+                    fields.retain(|_, value| !value.is_null());
+                }
+                rows.push(row);
+            }
+            Ok(json!({ "routines": rows }))
         }
         "complete_goal" => {
             require_write(tool_name, ctx.mode, constraints)?;
@@ -1140,10 +1046,7 @@ pub async fn dispatch_tool_async(
                     bundle.meta.id
                 ),
             )?;
-            Ok(json!({
-                "ok": true,
-                "artifact": bundle,
-            }))
+            Ok(artifact_changed(&bundle))
         }
         "artifact_read" => {
             let parsed: ArtifactReadArgs = parse_args(tool_name, args)?;
@@ -1151,10 +1054,7 @@ pub async fn dispatch_tool_async(
             if let Some(ver) = parsed.version {
                 bundle.content = state.artifacts.get_version(&parsed.artifact_id, ver)?;
             }
-            Ok(json!({
-                "ok": true,
-                "artifact": bundle,
-            }))
+            Ok(artifact_view(bundle, &parsed)?)
         }
         "artifact_edit" => {
             require_write(tool_name, ctx.mode, constraints)?;
@@ -1174,10 +1074,7 @@ pub async fn dispatch_tool_async(
                     bundle.meta.id, bundle.meta.current_version
                 ),
             )?;
-            Ok(json!({
-                "ok": true,
-                "artifact": bundle,
-            }))
+            Ok(artifact_changed(&bundle))
         }
         "artifact_patch" => {
             require_write(tool_name, ctx.mode, constraints)?;
@@ -1197,10 +1094,7 @@ pub async fn dispatch_tool_async(
                     bundle.meta.id, bundle.meta.current_version
                 ),
             )?;
-            Ok(json!({
-                "ok": true,
-                "artifact": bundle,
-            }))
+            Ok(artifact_changed(&bundle))
         }
         "artifact_list" => {
             let parsed: ArtifactListArgs = if args.is_null() {
@@ -1220,6 +1114,120 @@ pub async fn dispatch_tool_async(
         }
         _ => dispatch_tool(state, ctx, tool_name, args),
     }
+}
+
+fn ask_person(
+    state: &BotsState,
+    ctx: &BotMcpContext,
+    tool_name: &str,
+    owner_id: &str,
+    args: Value,
+) -> Result<Value, McpToolError> {
+    let parsed: AskUserArgs = parse_args(tool_name, args)?;
+    let text = parsed.question.trim();
+    if text.is_empty() {
+        return Err(McpToolError::InvalidArgs {
+            tool: tool_name.to_string(),
+            detail: "question cannot be empty".to_string(),
+        });
+    }
+    let replies: Vec<String> = parsed
+        .suggested_replies
+        .into_iter()
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty())
+        .take(MAX_SUGGESTED_REPLIES)
+        .collect();
+    let question = BotQuestion {
+        id: format!("q-{}", Uuid::new_v4().simple()),
+        bot_id: ctx.bot_id.clone(),
+        question: text.to_string(),
+        session_id: ctx.session_id.clone(),
+        suggested_replies: replies,
+        created_at: now_ms(),
+        status: "open".to_string(),
+        reply: None,
+    };
+    state.record_question(&question)?;
+    let _ = state.policy.record_audit(&AuditEvent {
+        id: format!("aud-{}", Uuid::new_v4().simple()),
+        timestamp_ms: now_ms(),
+        outcome: "asked".to_string(),
+        dry_run: false,
+        actor_id: owner_id.to_string(),
+        bot_id: Some(ctx.bot_id.clone()),
+        session_id: ctx.session_id.clone(),
+        run_id: None,
+        initiator_kind: if ctx.connector.is_some() {
+            InitiatorKind::Responsibility
+        } else {
+            InitiatorKind::Person
+        },
+        initiator_id: Some(ctx.bot_id.clone()),
+        credential_kind: CredentialKind::Session,
+        surface: "governance".to_string(),
+        action: "agent.escalated".to_string(),
+        target_summary: question.question.clone(),
+        matched_rule_id: None,
+    });
+    log_mcp_activity(
+        state,
+        ctx,
+        &format!("mcp.{tool_name}"),
+        format!("Asked the owner question {}", question.id),
+    )?;
+    let note = if ctx.session_id.is_some() {
+        "The owner sees it now. Their answer comes to this chat as a message."
+    } else {
+        "The owner sees it now."
+    };
+    Ok(json!({
+        "ok": true,
+        "question": { "id": question.id, "status": question.status },
+        "note": note,
+    }))
+}
+
+/// What a bot hears of an artifact it changed: which one, and its version
+/// now. It wrote the content itself.
+fn artifact_changed(bundle: &ArtifactBundle) -> Value {
+    json!({
+        "ok": true,
+        "artifact": { "meta": {
+            "id": bundle.meta.id,
+            "kind": bundle.meta.kind,
+            "title": bundle.meta.title,
+            "current_version": bundle.meta.current_version,
+        } },
+    })
+}
+
+/// An artifact as its content, or a part of it when that is long.
+fn artifact_view(bundle: ArtifactBundle, args: &ArtifactReadArgs) -> Result<Value, BotError> {
+    let mut artifact = json!({ "meta": bundle.meta });
+    let whole = serde_json::to_string(&bundle.content)?;
+    let length = whole.chars().count();
+    if args.offset == 0 && length <= ARTIFACT_READ_CHARS {
+        artifact["content"] = bundle.content;
+    } else {
+        let part: String = whole
+            .chars()
+            .skip(args.offset)
+            .take(ARTIFACT_READ_CHARS)
+            .collect();
+        let end = args.offset.saturating_add(ARTIFACT_READ_CHARS);
+        artifact["content_json_part"] = part.into();
+        artifact["length"] = length.into();
+        artifact["next_offset"] = (end < length).then_some(end).into();
+    }
+    if args.history {
+        artifact["versions"] = serde_json::to_value(bundle.versions)?;
+        artifact["comment_threads"] = serde_json::to_value(bundle.comment_threads)?;
+    } else {
+        artifact["version_count"] = bundle.versions.len().into();
+        artifact["comment_thread_count"] = bundle.comment_threads.len().into();
+    }
+    Ok(json!({ "ok": true, "artifact": artifact }))
 }
 
 fn build_handoff_envelope(
@@ -1406,7 +1414,7 @@ mod tests {
             BriefMode::Interactive,
             MemoryMode::Openremote,
         ));
-        assert_eq!(interactive.len(), 6);
+        assert_eq!(interactive.len(), 5);
 
         let native = tool_schemas(BriefConstraints::for_mode(
             BriefMode::Interactive,
@@ -1415,7 +1423,7 @@ mod tests {
         let native_names: Vec<&str> = native.iter().filter_map(|v| v["name"].as_str()).collect();
         assert!(!native_names.contains(&"bot_memory_append"));
         assert!(!native_names.contains(&"bot_memory_update"));
-        assert_eq!(native_names.len(), 4);
+        assert_eq!(native_names.len(), 3);
 
         let look_around = tool_schemas(BriefConstraints::for_mode(
             BriefMode::LookAround,
@@ -1458,6 +1466,15 @@ mod tests {
             "artifact_list",
         ] {
             assert!(names.contains(&expected), "missing staged tool {expected}");
+        }
+        // The old names still work, and are not listed beside the new ones.
+        for old in ["bot_ask_user", "bot_handoff"] {
+            assert!(!names.contains(&old), "{old} is listed twice");
+        }
+        for tool in &staged {
+            let name = tool["name"].as_str().unwrap();
+            let reads = tool["annotations"]["readOnlyHint"] == true;
+            assert_eq!(reads, READING_TOOLS.contains(&name), "{name}");
         }
     }
 
@@ -1674,6 +1691,35 @@ mod tests {
         assert_eq!(handed["session_id"], "sess-sec-bot");
         assert_eq!(bridge.handoffs.lock().unwrap().len(), 1);
 
+        // A chat that was handed its work is as far down the line as it was
+        // told, whatever its model says, and cannot name another chat.
+        let chat = SessionId::new();
+        state
+            .loops
+            .set_hops(crate::bots::loops::Hops {
+                chat,
+                hops: MAX_HANDOFF_HOPS,
+                chain: vec!["other".into(), "reviewer".into()],
+            })
+            .unwrap();
+        let deep = BotMcpContext {
+            session_id: Some(chat.to_string()),
+            ..ctx.clone()
+        };
+        let too_far = dispatch_tool_async(
+            &state,
+            &deep,
+            "bot_handoff",
+            json!({ "target_bot_handle": "sec-scout", "item_id": "pr-5", "note": "Go",
+                    "current_hops": 0, "parent_session_id": SessionId::new() }),
+        )
+        .await;
+        assert!(matches!(
+            too_far,
+            Err(McpToolError::Bot(BotError::HandoffHopLimitExceeded { .. }))
+        ));
+        assert_eq!(bridge.handoffs.lock().unwrap().len(), 1);
+
         // 3. ask_person writes BotQuestion + agent.escalated audit.
         let esc = dispatch_tool_async(
             &state,
@@ -1684,6 +1730,13 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(esc["question"]["status"], "open");
+        // The old name asks the same way, and remembers the chat.
+        dispatch_tool_async(&state, &deep, "bot_ask_user", json!({ "question": "Now?" }))
+            .await
+            .unwrap();
+        let questions = state.list_questions("review-bot").unwrap();
+        assert_eq!(questions.last().unwrap().session_id, deep.session_id);
+        assert_eq!(questions[0].session_id, None);
         let audits = state.policy.query_audit(&AuditQuery::default()).unwrap();
         assert!(audits.iter().any(|e| e.action == "agent.escalated"));
 
@@ -1733,7 +1786,10 @@ mod tests {
         let listed = dispatch_tool_async(&state, &ctx, "list_routines", json!({}))
             .await
             .unwrap();
-        assert_eq!(listed["routines"].as_array().unwrap().len(), 1);
+        let rows = listed["routines"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["id"] == rt_id.as_str()).unwrap();
+        assert_eq!(row["cron_5"], "0 * * * *");
+        assert_eq!(row["goal_id"], goal.id.as_str());
 
         let completed =
             dispatch_tool_async(&state, &ctx, "complete_goal", json!({ "goal_id": goal.id }))
@@ -1758,6 +1814,8 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
+
+        assert!(created["artifact"].get("content").is_none(), "{created}");
 
         let edited = dispatch_tool_async(
             &state,
@@ -1799,10 +1857,39 @@ mod tests {
             read_v1["artifact"]["content"]["markdown"],
             "# v1\nInitial draft."
         );
+        assert_eq!(read_v1["artifact"]["version_count"], 3);
+        assert!(read_v1["artifact"].get("versions").is_none());
+
+        // A long one comes in parts that join to the whole.
+        let long = "word ".repeat(10_000);
+        let content = json!({ "markdown": long });
+        let made = dispatch_tool_async(
+            &state,
+            &ctx,
+            "artifact_create",
+            json!({ "kind": "document", "title": "Long", "content": content }),
+        )
+        .await
+        .unwrap();
+        let long_id = made["artifact"]["meta"]["id"].clone();
+        let (mut whole, mut offset) = (String::new(), json!(0));
+        while !offset.is_null() {
+            let part = dispatch_tool_async(
+                &state,
+                &ctx,
+                "artifact_read",
+                json!({ "artifact_id": long_id, "offset": offset }),
+            )
+            .await
+            .unwrap();
+            whole.push_str(part["artifact"]["content_json_part"].as_str().unwrap());
+            offset = part["artifact"]["next_offset"].clone();
+        }
+        assert_eq!(serde_json::from_str::<Value>(&whole).unwrap(), content);
 
         let listed_arts = dispatch_tool_async(&state, &ctx, "artifact_list", json!({}))
             .await
             .unwrap();
-        assert_eq!(listed_arts["artifacts"].as_array().unwrap().len(), 1);
+        assert_eq!(listed_arts["artifacts"].as_array().unwrap().len(), 2);
     }
 }

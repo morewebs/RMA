@@ -72,6 +72,7 @@ pub const SCENARIOS: &[&str] = &[
     "slow",
     "hold",
     "fail",
+    "upkeep",
     "stream",
     "think",
     "compact",
@@ -660,6 +661,17 @@ impl FixtureAgent {
             "fail" => {
                 self.assistant_text("the fixture is about to fail");
                 self.result("error_during_execution", "fixture failure", "api_error");
+            }
+            // A Memory Upkeep turn that keeps one line: it opens its answer as
+            // the brief told it to.
+            "upkeep" => {
+                let opening = prompt
+                    .find("<memory-md base=")
+                    .and_then(|at| prompt[at..].split_inclusive('>').next())
+                    .unwrap_or("<memory-md>");
+                let text = format!("Here it is.\n{opening}\n- tidied\n</memory-md>");
+                self.assistant_text(&text);
+                self.result("success", &text, "completed");
             }
             "stream" => {
                 for chunk in ["Hel", "lo ", "wor", "ld"] {

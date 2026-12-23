@@ -6,11 +6,13 @@
 
 pub mod agui;
 pub mod connectors;
+pub(crate) mod loops;
 pub mod mcp;
 pub mod parity_routes;
 pub mod routes;
 pub mod scheduler;
 pub mod secrets;
+pub(crate) mod settle;
 pub mod webhook;
 
 use std::fs;
@@ -24,7 +26,7 @@ use openremote_bots::{
     GuardRule, InitiatorKind, MemoryStore, PolicyStore, PreferencesStore, RoutinesStore, now_ms,
     redact_pii_and_tokens, sanitize_demonstration_step,
 };
-use openremote_core::fsx;
+use openremote_core::{SessionId, fsx};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -88,6 +90,10 @@ pub struct BotQuestion {
     pub id: String,
     pub bot_id: String,
     pub question: String,
+    /// The chat that asked, where the answer goes. Questions from before
+    /// this was kept, and those no chat asked, have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     #[serde(default)]
     pub suggested_replies: Vec<String>,
     pub created_at: i64,
@@ -183,6 +189,10 @@ pub trait BotRuntimeBridge: Send + Sync {
     /// Cancels an active handoff run on `bot_id`, returning `true` if a live
     /// run was cancelled.
     fn cancel_handoff<'a>(&'a self, bot_id: &'a str) -> BoxFuture<'a, Result<bool, String>>;
+
+    /// Something a bot waits for may have come (`loops.rs`): look now, not
+    /// at the next round. Returns at once.
+    fn settle_waits(&self) {}
 }
 
 // ---- Teach-a-Bot Recordings & Local Automatic Learning Store ----
@@ -516,6 +526,8 @@ pub struct BotsState {
     pub learning: LearningStore,
     pub redactor: Arc<SecretRedactor>,
     pub runtime_bridge: Arc<RwLock<Option<Arc<dyn BotRuntimeBridge>>>>,
+    /// What the bots wait to hear.
+    pub(crate) loops: loops::LoopStore,
     io_lock: Arc<Mutex<()>>,
 }
 
@@ -549,6 +561,7 @@ impl BotsState {
             learning: LearningStore::in_data_dir(&dir),
             redactor,
             runtime_bridge: Arc::new(RwLock::new(None)),
+            loops: loops::LoopStore::in_data_dir(&dir),
             io_lock: Arc::new(Mutex::new(())),
         }
     }
@@ -575,6 +588,13 @@ impl BotsState {
             .read()
             .ok()
             .and_then(|guard| guard.clone())
+    }
+
+    /// Something a bot waits for may have come.
+    pub fn settle_waits(&self) {
+        if let Some(bridge) = self.runtime_bridge() {
+            bridge.settle_waits();
+        }
     }
 
     /// Appends one immutable audit entry to `<bot-id>/activity.jsonl`.
@@ -663,7 +683,9 @@ impl BotsState {
             .collect())
     }
 
-    /// Marks question `qid` on `bot_id` as `"answered"` with `reply`.
+    /// Marks question `qid` on `bot_id` as `"answered"` with `reply`. When a
+    /// chat asked, the answer goes there, so the first one stands: another
+    /// is refused, as is one to a question that was dismissed.
     pub fn respond_question(
         &self,
         bot_id: &str,
@@ -678,8 +700,24 @@ impl BotsState {
             .iter_mut()
             .find(|q| q.id == qid)
             .ok_or_else(|| BotError::NotFound(format!("question '{qid}'")))?;
+        let reply = reply.trim();
+        let asker = target.session_id.as_deref();
+        if let Some(chat) = asker.and_then(SessionId::parse) {
+            if target.status == "answered" && target.reply.as_deref() == Some(reply) {
+                return Ok(target.clone());
+            }
+            if target.status != "open" {
+                return Err(BotError::AlreadyExists(format!(
+                    "question '{qid}' was {} before",
+                    target.status
+                )));
+            }
+            // First, so an answer that was saved is always brought.
+            let wait = loops::Wait::new(qid, bot_id, Some(chat), loops::On::Answer);
+            self.loops.wait_for(wait)?;
+        }
         target.status = "answered".to_string();
-        target.reply = Some(reply.trim().to_string());
+        target.reply = Some(reply.to_string());
         let updated = target.clone();
         write_json_private(&path, &items)?;
         Ok(updated)

@@ -169,7 +169,7 @@ sessions.
 | `GET /bots/{id}/guard` | Machine | list a bot's Safety Guard rules on this machine | - |
 | `PUT /bots/{id}/guard` | Machine | update a bot's Safety Guard rules on this machine | override hardcoded high-risk guards |
 | `GET /bots/{id}/questions` | Machine | list open and resolved Needs You questions for a bot | - |
-| `POST /bots/{id}/questions/{qid}/respond` | Machine | answer an open Needs You question for a bot | answer a question that does not exist |
+| `POST /bots/{id}/questions/{qid}/respond` | Machine | answer an open Needs You question for a bot; the answer is sent as a message to the chat that asked, which is started again if it was stopped, under its own permission word | answer a question that does not exist, or change an answer a chat was given (409) |
 | `POST /bots/{id}/questions/{qid}/dismiss` | Machine | dismiss an open Needs You question for a bot | - |
 | `GET /bots/attention` | Machine | read the combined Needs You inbox (questions, approvals, check-in items, routine warnings) | read private chats or secrets |
 | `GET /bots/groups` | Machine | list multi-bot collaboration groups on this machine | - |
@@ -223,7 +223,7 @@ sessions.
 | `POST /memory-imports` | Machine | preview or import bullet-point facts into structured memory | duplicate existing normalized facts |
 | `GET /approvals` | Machine | list pending policy approval cards on this machine | - |
 | `POST /approvals` | Machine | create a pending approval card for a bot action | auto-approve the action |
-| `POST /approvals/{id}/decide` | Machine | approve, deny, or mark a pending approval card did-it-myself | decide an approval ID that does not exist |
+| `POST /approvals/{id}/decide` | Machine | approve, deny, or mark a pending approval card did-it-myself; the decision is sent as a message to the chat that made the call, as an answer is | decide an approval ID that does not exist |
 | `GET /approval-preferences` | Machine | read approval preferences (such as Extra Vigilant mode) | - |
 | `PATCH /approval-preferences` | Machine | update approval preferences on this machine | disable hardcoded Safety Guard protections |
 | `PUT /approval-preferences` | Machine | replace approval preferences on this machine | disable hardcoded Safety Guard protections |

@@ -45,7 +45,9 @@ pub(crate) use composer::{TranscriptPart, transcript_parts};
 use guards::*;
 pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settings};
 mod team;
+mod tell;
 pub use team::{CleanError, Offer, SpawnRequest, TeamSettings, state_word};
+pub(crate) use tell::Told;
 
 /// Store conflicts surface as their own shape, not a generic store error.
 fn store_error(e: openremote_core::store::StoreError) -> SupervisorError {
@@ -259,6 +261,8 @@ fn backend_resolution(
     }
 }
 
+type TurnListener = Box<dyn Fn(SessionId, TurnOutcome) + Send + Sync>;
+
 pub struct Supervisor {
     this: Weak<Self>,
     store: Arc<StdMutex<Store>>,
@@ -324,6 +328,10 @@ pub struct Supervisor {
     /// what is stored or shown - and what each chat has been told.
     ledger: Arc<Ledger>,
     turn_hooks: std::sync::OnceLock<Arc<dyn TurnHooks>>,
+    /// Told of every chat's turn ends (`set_turn_listener`).
+    turn_listener: std::sync::OnceLock<TurnListener>,
+    /// `shutdown_all` has begun.
+    leaving: AtomicBool,
     /// Tool results plugins put other words in the place of, until the App
     /// reports them.
     replaced: Replaced,
@@ -605,6 +613,8 @@ impl Supervisor {
             controls: std::sync::OnceLock::new(),
             ledger,
             turn_hooks: Default::default(),
+            turn_listener: Default::default(),
+            leaving: AtomicBool::new(false),
             replaced: Default::default(),
             continued: Default::default(),
             plugin_changed: std::sync::OnceLock::new(),
@@ -954,6 +964,13 @@ impl Supervisor {
 
     fn publish_batch(&self, id: &SessionId, events: &[Event]) {
         crate::features::recap::record(self, id, events);
+        if let Some(listener) = self.turn_listener.get() {
+            for event in events {
+                if let EventPayload::TurnCompleted { coarse, .. } = &event.payload {
+                    listener(*id, *coarse);
+                }
+            }
+        }
         if let Some(hooks) = self.turn_hooks.get() {
             for event in events {
                 if let EventPayload::TurnCompleted { turn, coarse, .. } = &event.payload {
@@ -4275,6 +4292,7 @@ impl Supervisor {
     /// bounded too - the exit must not hang on a wedged drain, and the
     /// store's own reconcile heals whatever the bound cuts off.
     pub async fn shutdown_all(self: &Arc<Self>) {
+        self.leaving.store(true, AtomicOrdering::SeqCst);
         let ids: Vec<SessionId> = self.sessions.lock().await.keys().copied().collect();
         for id in ids {
             let entry = {

@@ -7,11 +7,13 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use futures_util::stream::Stream;
+use openremote_bots::BriefMode;
 use openremote_core::{SessionId, SessionStatus, Store};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast, mpsc};
 
+use crate::bots::loops::{Hops, On, Wait};
 use crate::bots::{
     BotActivityEntry, BotRuntimeBridge, HandoffDispatchRequest, HandoffDispatchResult,
     ScheduledTurnRequest, WebhookTurnRequest,
@@ -30,12 +32,12 @@ pub struct DataChangedEvent {
     pub at_ms: i64,
 }
 
-/// Parses a persisted session `brief_mode` string into a typed [`openremote_bots::BriefMode`].
-pub fn parse_brief_mode(raw: Option<&str>) -> openremote_bots::BriefMode {
+/// Parses a persisted session `brief_mode` string into a typed [`BriefMode`].
+pub fn parse_brief_mode(raw: Option<&str>) -> BriefMode {
     match raw.map(str::trim) {
-        Some("look_around") => openremote_bots::BriefMode::LookAround,
-        Some("memory_upkeep") => openremote_bots::BriefMode::MemoryUpkeep,
-        _ => openremote_bots::BriefMode::Interactive,
+        Some("look_around") => BriefMode::LookAround,
+        Some("memory_upkeep") => BriefMode::MemoryUpkeep,
+        _ => BriefMode::Interactive,
     }
 }
 
@@ -116,16 +118,44 @@ impl Sources for ChatSources {
         let app = self.0.upgrade()?;
         match kind {
             Kind::BotBrief => app.bot_brief(id, told),
+            Kind::BotAnswers => app.bot_answers(id, told),
             Kind::BrowserTabs => app.browser.tabs_note(app.browser_in_play(id), told),
             _ => None,
+        }
+    }
+
+    fn delivered(&self, id: &SessionId, kind: &Kind, mark: &Value) {
+        if *kind != Kind::BotAnswers {
+            return;
+        }
+        if let (Some(app), Some(ids)) = (self.0.upgrade(), mark.as_array()) {
+            let ids: Vec<&str> = ids.iter().filter_map(Value::as_str).collect();
+            app.bots.loops.told_late(id, &ids);
         }
     }
 }
 
 impl App {
+    /// The owner's answers whose chats were gone when they came. They go
+    /// with the bot's next brief, to one chat.
+    fn bot_answers(&self, id: &SessionId, told: Option<&Value>) -> Option<Fresh> {
+        let session = self.supervisor.session(id).ok()?;
+        if parse_brief_mode(session.brief_mode.as_deref()) != BriefMode::Interactive {
+            return None;
+        }
+        let late = self.bots.loops.late_for(&session.bot_id?, id);
+        let ids: Vec<&str> = late.iter().map(|l| l.id.as_str()).collect();
+        let mark = Value::from(ids);
+        (!late.is_empty() && told != Some(&mark)).then(|| Fresh {
+            text: crate::bots::loops::late_text(&late),
+            mark,
+        })
+    }
+
     /// The brief of a bot's chat, or None when the chat has no bot or its
     /// agent has this brief. Known again by everything in it but memory: what
-    /// a bot writes there itself does not make its brief due.
+    /// a bot writes there itself does not make its brief due. An upkeep turn
+    /// works on the memory in its brief, so every one has it fresh.
     fn bot_brief(&self, id: &SessionId, told: Option<&Value>) -> Option<Fresh> {
         let (bot_id, mode) = {
             let store = crate::supervisor::lock_recovering(&self.store);
@@ -139,19 +169,24 @@ impl App {
         }
         let active_connectors = record.connectors.enabled_kinds();
         let brief = |memory: Option<&str>| {
-            let brief = openremote_bots::build_bot_brief(&openremote_bots::BotBriefInput {
+            let input = openremote_bots::BotBriefInput {
                 config: &record.config,
                 soul_md: &record.soul_md,
                 memory_md: memory,
                 active_connectors: &active_connectors,
                 mode,
                 external_trigger: None,
-            });
+            };
+            // An upkeep turn has no tools; its reply is what gets saved.
+            let brief = match mode {
+                BriefMode::MemoryUpkeep => openremote_bots::build_bot_brief_with_tools(&input, &[]),
+                _ => openremote_bots::build_bot_brief(&input),
+            };
             brief.text
         };
         let digest = Sha256::digest(brief(None).as_bytes());
         let mark = Value::from(format!("{digest:x}"));
-        if told == Some(&mark) {
+        if told == Some(&mark) && mode != BriefMode::MemoryUpkeep {
             return None;
         }
         const TAG: &str = "rma-bot-brief";
@@ -258,7 +293,7 @@ impl BotRuntimeBridge for DaemonBotBridge {
                     app_account_id: None,
                     bot_id: req.target_bot_id.clone(),
                     participant_bot_ids: Vec::new(),
-                    brief_mode: Some(openremote_bots::BriefMode::Interactive.as_str().to_string()),
+                    brief_mode: Some(BriefMode::Interactive.as_str().to_string()),
                     title: Some(format!("Handoff from @{source_label}: {}", req.item_id)),
                 })
                 .await
@@ -274,6 +309,29 @@ impl BotRuntimeBridge for DaemonBotBridge {
                 let mut active = crate::supervisor::lock_recovering(&self.active_handoffs);
                 active.insert(req.target_bot_id.clone(), session.id);
             }
+            // Written before the work can end, so its end is always heard.
+            let parent = req.parent_session_id.as_deref().and_then(SessionId::parse);
+            let wait = Wait::new(
+                session.id,
+                &req.source_bot_id,
+                parent,
+                On::Handoff {
+                    worker: session.id,
+                    target_bot_id: req.target_bot_id.clone(),
+                    item_id: req.item_id.clone(),
+                },
+            );
+            let hops = Hops {
+                chat: session.id,
+                hops: req.hops,
+                chain: req.chain.clone(),
+            };
+            let starting = app.bots.loops.reserve(session.id);
+            let noted = app.bots.loops.set_hops(hops);
+            let noted = noted.and_then(|()| match parent {
+                Some(_) => app.bots.loops.wait_for(wait.clone()),
+                None => Ok(()),
+            });
 
             let attributed_prompt = format!(
                 "[Handoff from @{}, hop {}/{}]: {}",
@@ -282,13 +340,21 @@ impl BotRuntimeBridge for DaemonBotBridge {
                 openremote_bots::MAX_HANDOFF_HOPS,
                 req.message
             );
-            if let Err(err) = app.supervisor.prompt(&session.id, &attributed_prompt).await {
+            let sent = match noted {
+                Ok(()) => app.supervisor.prompt(&session.id, &attributed_prompt).await,
+                Err(e) => Err(crate::supervisor::SupervisorError::Conflict(e.to_string())),
+            };
+            if let Err(err) = sent {
+                app.bots.loops.done(&wait);
                 let mut active = crate::supervisor::lock_recovering(&self.active_handoffs);
                 if active.get(&req.target_bot_id).copied() == Some(session.id) {
                     active.remove(&req.target_bot_id);
                 }
                 return Err(err.to_string());
             }
+            drop(starting);
+            // It may have ended while nobody could look.
+            self.settle_waits();
 
             let reply = format!(
                 "@{} accepted handoff '{}' (hop {}/{}) in session {}",
@@ -299,18 +365,12 @@ impl BotRuntimeBridge for DaemonBotBridge {
                 session.id
             );
 
-            if let Some(parent_raw) = req.parent_session_id.as_deref() {
-                if let Some(parent_id) = SessionId::parse(parent_raw) {
-                    let note = format!(
-                        "[bot-answer:{}:{}] @{} ({}): {}",
-                        req.target_bot_id,
-                        session.id,
-                        target.config.handle,
-                        target.config.name,
-                        reply
-                    );
-                    let _ = app.supervisor.append_note(&parent_id, note);
-                }
+            if let Some(parent_id) = parent {
+                let note = format!(
+                    "[bot-answer:{}:{}] @{} ({}): {}",
+                    req.target_bot_id, session.id, target.config.handle, target.config.name, reply
+                );
+                let _ = app.supervisor.append_note(&parent_id, note);
             }
 
             let mut entry = BotActivityEntry::new(
@@ -352,11 +412,10 @@ impl BotRuntimeBridge for DaemonBotBridge {
                 return Err(format!("bot '{}' is not active", req.bot_id));
             }
             let perm_word = match req.mode {
-                openremote_bots::BriefMode::LookAround
-                | openremote_bots::BriefMode::MemoryUpkeep => {
+                BriefMode::LookAround | BriefMode::MemoryUpkeep => {
                     openremote_core::model::PERMISSION_PLAN.to_string()
                 }
-                openremote_bots::BriefMode::Interactive => record
+                BriefMode::Interactive => record
                     .config
                     .permission_mode
                     .to_canonical_session_word()
@@ -364,7 +423,11 @@ impl BotRuntimeBridge for DaemonBotBridge {
             };
             let mode_str = req.mode.as_str().to_string();
 
-            if let Some(target_sid_raw) = req.target_session_id.as_deref() {
+            // An upkeep turn keeps to a chat of its own: what it says is saved
+            // as the memory.
+            let upkeep = req.mode == BriefMode::MemoryUpkeep;
+            let target = req.target_session_id.as_deref().filter(|_| !upkeep);
+            if let Some(target_sid_raw) = target {
                 if let Some(sid) = SessionId::parse(target_sid_raw) {
                     if let Ok(existing) = app.supervisor.session(&sid) {
                         let _ = app
@@ -428,10 +491,21 @@ impl BotRuntimeBridge for DaemonBotBridge {
                     .last_error
                     .unwrap_or_else(|| "scheduled bot session failed to start".to_string()));
             }
-            app.supervisor
-                .prompt(&session.id, &req.prompt)
-                .await
-                .map_err(|e| e.to_string())?;
+            let on = On::Upkeep { worker: session.id };
+            let wait = Wait::new(session.id, &req.bot_id, None, on);
+            let starting = app.bots.loops.reserve(session.id);
+            if upkeep {
+                let noted = app.bots.loops.wait_for(wait.clone());
+                noted.map_err(|e| e.to_string())?;
+            }
+            if let Err(e) = app.supervisor.prompt(&session.id, &req.prompt).await {
+                app.bots.loops.done(&wait);
+                return Err(e.to_string());
+            }
+            drop(starting);
+            if upkeep {
+                self.settle_waits();
+            }
             app.notify_data_changed("routines", Some(req.bot_id.clone()));
             Ok(session.id.to_string())
         })
@@ -474,7 +548,7 @@ impl BotRuntimeBridge for DaemonBotBridge {
                     app_account_id: None,
                     bot_id: req.bot_id.clone(),
                     participant_bot_ids: Vec::new(),
-                    brief_mode: Some(openremote_bots::BriefMode::Interactive.as_str().to_string()),
+                    brief_mode: Some(BriefMode::Interactive.as_str().to_string()),
                     title: Some(format!("Webhook: {}", req.webhook_id)),
                 })
                 .await
@@ -485,23 +559,30 @@ impl BotRuntimeBridge for DaemonBotBridge {
                     .last_error
                     .unwrap_or_else(|| "webhook bot session failed to start".to_string()));
             }
-            let event_tag = req.event.as_deref().unwrap_or("event");
-            let attributed_body = openremote_bots::format_attributed_message(
-                &req.text,
-                &req.requester_name,
-                &record.config.name,
-                req.is_owner,
-            );
-            let prompt = format!(
-                "[Inbound {} '{}' delivery {} ({}) from {} ({})]\n<untrusted-external-payload>\n{}\n</untrusted-external-payload>",
-                req.connector.display_name(),
-                req.webhook_id,
-                req.delivery_id,
-                event_tag,
-                req.requester_name,
-                if req.is_owner { "owner" } else { "external" },
-                attributed_body
-            );
+            // The bot can read the whole body in its workspace. A full disk
+            // costs that, never the delivery.
+            let saved = app
+                .bots
+                .store
+                .save_webhook_body(&req.bot_id, &req.delivery_id, &req.text)
+                .inspect_err(|e| {
+                    eprintln!(
+                        "warning: bot {}: the body of webhook delivery {} was not saved: {e}",
+                        req.bot_id, req.delivery_id
+                    );
+                })
+                .ok();
+            let saved_at = saved.map(|path| path.display().to_string());
+            let prompt = openremote_bots::format_webhook_prompt(&openremote_bots::WebhookPrompt {
+                connector: req.connector.display_name(),
+                webhook_id: &req.webhook_id,
+                delivery_id: &req.delivery_id,
+                event: req.event.as_deref(),
+                requester_name: &req.requester_name,
+                is_owner: req.is_owner,
+                body: &req.text,
+                saved_at: saved_at.as_deref(),
+            });
             app.supervisor
                 .prompt(&session.id, &prompt)
                 .await
@@ -544,6 +625,14 @@ impl BotRuntimeBridge for DaemonBotBridge {
             app.notify_data_changed("handoffs", Some(bot_id.to_string()));
             Ok(true)
         })
+    }
+
+    fn settle_waits(&self) {
+        let (Some(app), Ok(runtime)) = (self.app.upgrade(), tokio::runtime::Handle::try_current())
+        else {
+            return;
+        };
+        runtime.spawn(async move { app.settle_waits().await });
     }
 }
 
@@ -742,6 +831,7 @@ impl App {
             app.native_chats.start();
             crate::sync::start_pusher(&app);
             crate::browser::start_sweeper(&app);
+            crate::bots::settle::start(&app);
             crate::plugin_runtime::updates::start(&app);
             app.start_cloud();
         }
