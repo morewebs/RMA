@@ -44,7 +44,8 @@ export function semanticActionTone(kind) {
 /**
  * Returns the exact plain-English decision buttons for an approval card.
  * High-risk website password/2FA handoff prompts offer only the 2-button
- * human handoff choices; all other semantic approvals offer the 4 scoped choices.
+ * human handoff choices. An approval that can only be given once leaves out the
+ * two lasting ones. All others offer the 4 scoped choices.
  */
 export function approvalOptionsFor(approval) {
   if (approval?.handoff_only === true) {
@@ -53,10 +54,13 @@ export function approvalOptionsFor(approval) {
       { id: 'deny', label: "Don't do it", tone: 'danger' },
     ]
   }
-  return [
-    { id: 'allow_once', label: 'Allow once', tone: 'primary' },
+  const lasting = approval?.once_only === true ? [] : [
     { id: 'allow_conversation', label: 'Allow for this chat', tone: 'default' },
     { id: 'always_allow', label: 'Always allow', tone: 'default' },
+  ]
+  return [
+    { id: 'allow_once', label: 'Allow once', tone: 'primary' },
+    ...lasting,
     { id: 'deny', label: 'Deny', tone: 'danger' },
   ]
 }
@@ -112,6 +116,10 @@ export function approvalDecisionStatusCopy(status) {
       return 'Always allowed'
     case 'did_it_myself':
       return 'Completed by you'
+    case 'used':
+      return 'Allowed and done'
+    case 'withdrawn':
+      return 'No longer needed'
     case 'denied':
     case 'deny':
       return 'Denied'

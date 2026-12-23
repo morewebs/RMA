@@ -279,6 +279,9 @@ test('ApprovalCard offers 4 scoped decisions normally and 2 human-handoff option
     ],
   )
 
+  const once = approvalOptionsFor({ id: 'ap-3', action_kind: 'payment', once_only: true })
+  assert.deepEqual(once.map((o) => o.id), ['allow_once', 'deny'])
+
   // Never dumps raw JSON verbatim.
   const summarized = formatApprovalTarget({
     action_kind: 'send_external',

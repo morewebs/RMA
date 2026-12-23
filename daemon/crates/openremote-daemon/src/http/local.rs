@@ -491,6 +491,71 @@ fn record_tool_audit(
     });
 }
 
+/// The answer to a call a person decides first: the approval that waits for
+/// them, and what the agent does meanwhile. A call repeated while it waits is
+/// answered the same, and the person is not told of it again.
+fn ask_person_first(
+    app: &App,
+    ctx: &openremote_bots::PolicyEvalContext,
+    tool: &str,
+    approval: Option<openremote_bots::PendingApproval>,
+    reason: &str,
+    newly_asked: bool,
+) -> Response {
+    let Some(approval) = approval else {
+        return Json(json!({
+            "content": [{"type": "text", "text": "The approval request could not be made, so this call did not run."}],
+            "isError": true
+        }))
+        .into_response();
+    };
+    let handoff = approval.handoff_only;
+    if newly_asked {
+        let (kind, answer, audited, said) = if handoff {
+            (
+                "policy.handoff",
+                "handoff",
+                format!("Human handoff {} required: {reason}", approval.id),
+                format!(
+                    "Human handoff {} required for {tool}: {reason}",
+                    approval.id
+                ),
+            )
+        } else {
+            (
+                "policy.asked",
+                "ask",
+                format!("Waiting on approval {}: {reason}", approval.id),
+                format!("Approval {} required for {tool}: {reason}", approval.id),
+            )
+        };
+        record_tool_audit(app, "asked", false, ctx, "governance", audited, None);
+        let mut entry = crate::bots::BotActivityEntry::new(&ctx.bot_id, kind, said);
+        entry.approval_decision = Some(answer.into());
+        let _ = app.bots.record_activity(&entry);
+        app.notify_data_changed("approvals", Some(ctx.bot_id.clone()));
+    }
+    let next = if handoff {
+        "The owner does this step themselves, so do not call it again. End your turn and say what you need from them."
+    } else {
+        "Nothing has run. End your turn and say what you wait for. RMA does not tell you when it is decided: once the owner says it is allowed, call this tool again with exactly the same arguments."
+    };
+    let payload = json!({
+        "status": if handoff { "human_handoff_required" } else { "approval_required" },
+        "approval_id": approval.id,
+        "handoff_only": handoff,
+        "action_kind": approval.action_kind,
+        "reason": reason,
+        "message": format!("'{tool}' waits for the owner: {reason}. {next}"),
+    });
+    Json(json!({
+        "content": [{"type": "text", "text": payload.to_string()}],
+        "approval": approval,
+        "isError": false
+    }))
+    .into_response()
+}
+
 pub(super) async fn call_session_bot_tool(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
@@ -528,7 +593,35 @@ pub(super) async fn call_session_bot_tool(
     let policy_ctx =
         build_bot_tool_policy_context(&chat, &bot_id, &owner_id, mode, &body.name, &body.arguments);
     let rules = app.bots.read_guard_rules(&bot_id).unwrap_or_default();
-    let eval = match app.bots.policy.evaluate_what_if(&policy_ctx, &rules) {
+    // What this kind of turn never runs is refused before the policy is asked:
+    // an approval must not be asked for, or spent, on a call that cannot run.
+    let constraints = openremote_bots::BriefConstraints::for_mode(mode, cfg.memory_mode);
+    if !constraints.allow_tools || (constraints.read_only && !is_read_only_bot_tool(&body.name)) {
+        let why = if constraints.allow_tools {
+            format!("'{}' is refused: this turn only reads", body.name)
+        } else {
+            "tools are disabled in memory_upkeep mode".to_string()
+        };
+        record_tool_audit(
+            &app,
+            "refused",
+            false,
+            &policy_ctx,
+            "app",
+            why.clone(),
+            None,
+        );
+        return Json(json!({
+            "content": [{"type": "text", "text": why}],
+            "isError": true
+        }))
+        .into_response();
+    }
+    let decided = match app
+        .bots
+        .policy
+        .authorize_call(&policy_ctx, &body.arguments, &rules)
+    {
         Ok(res) => res,
         Err(err) => {
             record_tool_audit(
@@ -548,7 +641,8 @@ pub(super) async fn call_session_bot_tool(
         }
     };
 
-    match eval.final_verdict {
+    let approval = decided.approval;
+    match decided.verdict {
         openremote_bots::PolicyVerdict::Deny {
             reason,
             matched_rule_id,
@@ -575,138 +669,27 @@ pub(super) async fn call_session_bot_tool(
             }))
             .into_response()
         }
-        openremote_bots::PolicyVerdict::Ask {
-            reason,
-            action_kind,
-        } => {
-            let approval = match app.bots.policy.create_pending_approval(
-                chat.to_string(),
-                bot_id.clone(),
-                body.name.clone(),
-                reason.clone(),
-                action_kind,
-                false,
-            ) {
-                Ok(a) => a,
-                Err(err) => {
-                    return Json(json!({
-                        "content": [{"type": "text", "text": format!("Failed to create approval request: {err}")}],
-                        "isError": true
-                    }))
-                    .into_response();
-                }
-            };
-            record_tool_audit(
-                &app,
-                "asked",
-                false,
-                &policy_ctx,
-                "governance",
-                format!("Waiting on approval {}: {reason}", approval.id),
-                None,
-            );
-            let mut entry = crate::bots::BotActivityEntry::new(
-                &bot_id,
-                "policy.asked",
-                format!(
-                    "Approval {} required for {}: {reason}",
-                    approval.id, body.name
-                ),
-            );
-            entry.approval_decision = Some("ask".into());
-            let _ = app.bots.record_activity(&entry);
-            app.notify_data_changed("approvals", Some(bot_id.clone()));
-            let payload = json!({
-                "status": "approval_required",
-                "approval_id": approval.id,
-                "handoff_only": false,
-                "action_kind": approval.action_kind,
-                "reason": reason,
-                "message": format!(
-                    "Approval {} is waiting before '{}' can execute: {}",
-                    approval.id, body.name, reason
-                ),
-            });
-            Json(json!({
-                "content": [{"type": "text", "text": payload.to_string()}],
-                "approval": approval,
-                "isError": false
-            }))
-            .into_response()
-        }
-        openremote_bots::PolicyVerdict::Handoff {
-            reason,
-            action_kind,
-        } => {
-            let approval = match app.bots.policy.create_pending_approval(
-                chat.to_string(),
-                bot_id.clone(),
-                body.name.clone(),
-                reason.clone(),
-                Some(action_kind),
-                true,
-            ) {
-                Ok(a) => a,
-                Err(err) => {
-                    return Json(json!({
-                        "content": [{"type": "text", "text": format!("Failed to create human handoff request: {err}")}],
-                        "isError": true
-                    }))
-                    .into_response();
-                }
-            };
-            record_tool_audit(
-                &app,
-                "asked",
-                false,
-                &policy_ctx,
-                "governance",
-                format!("Human handoff {} required: {reason}", approval.id),
-                None,
-            );
-            let mut entry = crate::bots::BotActivityEntry::new(
-                &bot_id,
-                "policy.handoff",
-                format!(
-                    "Human handoff {} required for {}: {reason}",
-                    approval.id, body.name
-                ),
-            );
-            entry.approval_decision = Some("handoff".into());
-            let _ = app.bots.record_activity(&entry);
-            app.notify_data_changed("approvals", Some(bot_id.clone()));
-            let payload = json!({
-                "status": "human_handoff_required",
-                "approval_id": approval.id,
-                "handoff_only": true,
-                "action_kind": approval.action_kind,
-                "reason": reason,
-                "message": format!(
-                    "Human handoff {} is required for '{}': {}",
-                    approval.id, body.name, reason
-                ),
-            });
-            Json(json!({
-                "content": [{"type": "text", "text": payload.to_string()}],
-                "approval": approval,
-                "isError": false
-            }))
-            .into_response()
-        }
+        openremote_bots::PolicyVerdict::Ask { reason, .. } => ask_person_first(
+            &app,
+            &policy_ctx,
+            &body.name,
+            approval,
+            &reason,
+            decided.newly_asked,
+        ),
+        openremote_bots::PolicyVerdict::Handoff { reason, .. } => ask_person_first(
+            &app,
+            &policy_ctx,
+            &body.name,
+            approval,
+            &reason,
+            decided.newly_asked,
+        ),
         openremote_bots::PolicyVerdict::Allow {
             dry_run_forbid_rule,
             ..
         } => {
             if body.name == "search_tools" {
-                let constraints =
-                    openremote_bots::BriefConstraints::for_mode(mode, cfg.memory_mode);
-                if !constraints.allow_tools {
-                    return Json(json!({
-                        "content": [{"type": "text", "text": "tools are disabled in memory_upkeep mode"}],
-                        "isError": true
-                    }))
-                    .into_response();
-                }
                 let query = body
                     .arguments
                     .get("query")
@@ -1126,6 +1109,60 @@ mod bot_mcp_policy_tests {
                 .len(),
             1
         );
+
+        // The same call again waits on the same approval. Once it is allowed
+        // it goes through one time, and any other call still asks.
+        let call = |entry: &str| {
+            let console = console.clone();
+            let body = json!({"name": "bot_memory_append", "arguments": {"entry": entry}});
+            async move {
+                let resp = console
+                    .oneshot(
+                        Request::builder()
+                            .method(Method::POST)
+                            .uri(format!("/sessions/{interactive_sid}/bots/call"))
+                            .header(header::AUTHORIZATION, auth)
+                            .header(header::CONTENT_TYPE, "application/json")
+                            .body(Body::from(body.to_string()))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let bytes = to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
+                serde_json::from_slice::<Value>(&bytes).unwrap()
+            }
+        };
+        let asked = |app: &App| {
+            app.bots
+                .policy
+                .query_audit(&openremote_bots::AuditQuery::default())
+                .unwrap()
+                .iter()
+                .filter(|a| a.outcome == "asked")
+                .count()
+        };
+        let asked_once = asked(&app);
+        let approval_id = ask_json["approval"]["id"].as_str().unwrap();
+        let again = call("- needs approval").await;
+        assert_eq!(again["approval"]["id"], approval_id, "{again}");
+        assert_eq!(asked(&app), asked_once, "the owner is told once");
+        app.bots
+            .policy
+            .decide_approval(
+                approval_id,
+                openremote_bots::ApprovalDecisionKind::AllowOnce,
+            )
+            .unwrap();
+        let other = call("- something else").await;
+        assert!(other["approval"]["id"].is_string(), "{other}");
+        let ran = call("- needs approval").await;
+        assert!(ran.get("approval").is_none(), "{ran}");
+        assert_ne!(ran["isError"], true, "{ran}");
+        let memory = app.bots.store.load_bot("ops-bot").unwrap().memory_md;
+        assert_eq!(memory.matches("- needs approval").count(), 1, "{memory}");
+        let spent = call("- needs approval").await;
+        assert!(spent["approval"]["id"].is_string(), "{spent}");
+        assert_ne!(spent["approval"]["id"], approval_id);
 
         // 6. `search_tools` (read-only) still succeeds under ExtraVigilant.
         let search_resp = console

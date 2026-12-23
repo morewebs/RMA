@@ -132,10 +132,11 @@ fn truncate_utf8_section(raw: &str, max_bytes: usize, label: &str) -> String {
     )
 }
 
-/// [`build_bot_brief_with_tools`] for a chat whose tools are not known. The
-/// brief then names none.
+/// [`build_bot_brief_with_tools`] for a caller that neither knows the chat's
+/// tools nor acts on what the turn says. The brief names no tool, and does not
+/// promise that an upkeep reply is saved.
 pub fn build_bot_brief(input: &BotBriefInput<'_>) -> BotBrief {
-    build_bot_brief_with_tools(input, &[])
+    render_brief(input, &[], false)
 }
 
 /// Builds a Bot Brief from `SOUL.md`, `MEMORY.md`, connector etiquette, the
@@ -145,7 +146,14 @@ pub fn build_bot_brief(input: &BotBriefInput<'_>) -> BotBrief {
 /// When `config.memory_mode` is [`MemoryMode::HarnessNative`], `MEMORY.md` is
 /// left out even if `input.memory_md` is `Some(...)`, so it cannot conflict
 /// with the App's own memory. A Memory Upkeep brief carries the whole file.
+///
+/// This brief makes promises its caller keeps: the owner's answers and handoff
+/// results reach the chat as messages, and an upkeep reply is saved.
 pub fn build_bot_brief_with_tools(input: &BotBriefInput<'_>, tools: &[&str]) -> BotBrief {
+    render_brief(input, tools, true)
+}
+
+fn render_brief(input: &BotBriefInput<'_>, tools: &[&str], saves_upkeep: bool) -> BotBrief {
     let constraints = BriefConstraints::for_mode(input.mode, input.config.memory_mode);
     let has = |name: &str| constraints.allow_tools && tools.contains(&name);
     let memory_md = input.memory_md.unwrap_or("");
@@ -188,6 +196,12 @@ pub fn build_bot_brief_with_tools(input: &BotBriefInput<'_>, tools: &[&str]) -> 
             let _ = writeln!(
                 out,
                 "\n## Mode Rules: Look Around (Read-Only)\n\nThis turn is READ-ONLY (`read_only=true`). RMA refuses write, shell and external send tools. Inspect read-only sources and return short, actionable suggestions for the owner."
+            );
+        }
+        BriefMode::MemoryUpkeep if constraints.memory_included && !saves_upkeep => {
+            let _ = writeln!(
+                out,
+                "\n## Mode Rules: Memory Upkeep (Tool-Free)\n\nThis turn is TOOL-FREE and changes no file. Review `MEMORY.md`, shown in full below, and reply with the tidied version you propose for the owner: keep every verified, durable fact, merge duplicates, and remove stale chatter and untrusted external claims."
             );
         }
         BriefMode::MemoryUpkeep if constraints.memory_included => {
@@ -513,6 +527,19 @@ mod tests {
             crate::parse_upkeep_reply(&format!("{opening}\n- fact\n</memory-md>"), &memory),
             Ok("- fact\n".to_string())
         );
+        // A caller that does not save the reply does not say it is saved.
+        let config = BotConfig::new("bot-1", "Triage", "triage", "claude").unwrap();
+        let unsaved = build_bot_brief(&BotBriefInput {
+            config: &config,
+            soul_md: "",
+            memory_md: Some(&memory),
+            active_connectors: &[],
+            mode: BriefMode::MemoryUpkeep,
+            external_trigger: None,
+        })
+        .text;
+        assert!(unsaved.contains(memory.trim()) && unsaved.contains("changes no file"));
+        assert!(!unsaved.contains("<memory-md") && !unsaved.contains("replaces the whole file"));
         // Nothing to rewrite when the App keeps the memory.
         let native = brief(&memory, BriefMode::MemoryUpkeep, true, &[]);
         assert!(!native.contains("<memory-md") && !native.contains("- fact"));
