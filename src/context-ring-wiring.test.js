@@ -11,6 +11,8 @@ test('no limit is guessed for an App that reported none', () => {
   const view = read('./ChatView.jsx')
   assert.match(view, /<ContextRing used=\{chat\.context\?\.used \?\? null\} window=\{chat\.context\?\.window \?\? null\} added=\{addedTokens\(added\)\} \/>/)
   assert.doesNotMatch(view, /200_000/)
+  assert.match(view, /chat\.context\?\.window > 0 && \(/, 'a count without a limit stays off the row')
+  assert.match(view, /label: 'Context used'/)
   const ring = read('./ContextRing.jsx')
   assert.match(ring, /const frac = known && limit \?/)
   assert.match(ring, /known && !limit \? <span className="nc-ring-count">/)

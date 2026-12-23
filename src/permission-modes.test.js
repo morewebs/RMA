@@ -168,7 +168,7 @@ test('all permission pickers translate backend modes through permissionModeItems
 })
 
 test('composer pickers say their value without a caret, and permission carries its icon instead of a prefix', () => {
-  for (const file of ['NewChat.jsx', 'ChatView.jsx']) {
+  for (const file of ['NewChat.jsx']) {
     const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
     for (const kind of ['model', 'effort', 'permission']) {
       const idx = src.indexOf(`data-picker="${kind}"`)

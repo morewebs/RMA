@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { COMPACT_CHAT_VIEW_WIDTH, COMPACT_COMPOSER_VIEW_WIDTH, composerIsCompact, growsTall } from './compact-composer.js'
+import { COMPACT_COMPOSER_VIEW_WIDTH, composerIsCompact, growsTall } from './compact-composer.js'
 
 test('a view too narrow for the full row of pickers gets the compact composer', () => {
   // A 700 px window with the sidebar open leaves a 436 px view: the App
@@ -23,13 +23,11 @@ test('a view not measured yet does not count as narrow', () => {
   assert.equal(composerIsCompact(0, false), false)
 })
 
-test('New chat and the chat view measure their own width for the composer', () => {
-  for (const file of ['./NewChat.jsx', './ChatView.jsx']) {
-    const source = readFileSync(new URL(file, import.meta.url), 'utf8')
-    assert.match(source, /useCompactComposer\((\w+)[,)]/, `${file} passes its view to useCompactComposer`)
-    const ref = source.match(/useCompactComposer\((\w+)[,)]/)[1]
-    assert.match(source, new RegExp(`ref=\\{${ref}\\}`), `${file} attaches ${ref} to its view`)
-  }
+test('New chat measures its own width for the composer', () => {
+  const source = readFileSync(new URL('./NewChat.jsx', import.meta.url), 'utf8')
+  const ref = source.match(/useCompactComposer\((\w+)[,)]/)?.[1]
+  assert.ok(ref, 'it passes its view to useCompactComposer')
+  assert.match(source, new RegExp(`ref=\\{${ref}\\}`), `it attaches ${ref} to its view`)
 })
 
 test('the compact toolbar follows the class the view sets, in a split or not', () => {
@@ -40,9 +38,13 @@ test('the compact toolbar follows the class the view sets, in a split or not', (
   assert.doesNotMatch(css, /\.split-area\.is-split \.nc-foot\)\.is-compact-composer/)
 })
 
-test('a chat folds its pickers sooner, because the message shares their row', () => {
-  assert.equal(composerIsCompact(COMPACT_CHAT_VIEW_WIDTH - 1, false, COMPACT_CHAT_VIEW_WIDTH), true)
-  assert.equal(composerIsCompact(COMPACT_CHAT_VIEW_WIDTH, false, COMPACT_CHAT_VIEW_WIDTH), false)
+test('a chat keeps one button for what runs at every width', () => {
+  const view = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
+  assert.match(view, /`cv-foot is-compact-composer\$\{/)
+  assert.doesNotMatch(view, /data-picker="(harness|model|effort|permission|endpoint)"/)
+  for (const kind of ['harness', 'model', 'effort', 'permission', 'endpoint']) {
+    assert.match(view, new RegExp(`picker\\?\\.kind === '${kind}'`), `${kind} still opens`)
+  }
 })
 
 test('a message takes its own row once it wraps, and keeps it until it is cleared', () => {

@@ -31,11 +31,11 @@ test('the chip and the status dialog agree on the word', () => {
   assert.match(view, /<StatusModal chat=\{chat\}/)
   assert.match(read('SlashDialogs.jsx'), /const rows = statusRows\(chat, /)
   assert.match(read('slash-actions.js'), /rows\.push\(\['Effort', chat\.effort\]\)/)
-  assert.match(view, /<EffortLabel text=\{effortLabel\(chat\.effort\)\} \/>/)
+  assert.match(view, /label: 'Effort', hint: \[chat\.effort \? effortLabel\(chat\.effort\)/)
 })
 
-test('both composers show App, model, then effort without a via separator', () => {
-  for (const [file, appHook] of [['NewChat.jsx', '{harnessPicker}'], ['ChatView.jsx', 'data-picker="harness"']]) {
+test('New chat shows App, model, then effort without a via separator', () => {
+  for (const [file, appHook] of [['NewChat.jsx', '{harnessPicker}']]) {
     const row = read(file).split('<div className="nc-pickers">')[1]
     assert.ok(row, file)
     const positions = [appHook, 'data-picker="model"', 'data-picker="effort"']

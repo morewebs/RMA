@@ -582,10 +582,9 @@
 }
 
 .cv-foot > textarea { margin-left: 4px; }
-.cv-foot > .nc-pickers { flex: 0 1 auto; }
 .cv-foot > .nc-send-group { flex: none; }
 .cv-foot:is(.is-tall, .is-stacked) > textarea { order: -1; flex: 0 0 100%; }
-.cv-foot.is-tall > :is(.nc-pickers, .nc-compact-run) { margin-left: auto; }
+.cv-foot.is-tall > .nc-compact-run { margin-left: auto; }
 .cv-foot.is-stacked > textarea { min-height: 48px; }
 
 /* Counter-scaling a moving frame keeps each control on its own edge. */
@@ -595,10 +594,6 @@
 }
 :is(.cv-foot, .nc-foot) > .nc-send-group { transform-origin: right center; }
 
-.cv-foot .nc-pickers {
-  min-width: 0;
-}
-
 .cv-foot :is(.nc-meta:not(.ca-attach), .nc-compact-options) {
   border-radius: var(--radius-compact);
   cursor: pointer;
@@ -606,8 +601,10 @@
 
 /* Every control on the row is as tall as the next and spaced by its own
    padding, so the gaps between the words are equal. */
-.cv-foot .nc-meta:not(.ca-attach) { height: 28px; box-sizing: border-box; padding: 0 8px; }
-.cv-foot > .nc-pickers { gap: 0; }
+.cv-foot:not(.is-stacked) :is(.ca-attach, .nc-send, .plg-input) { box-sizing: border-box; min-width: 28px; height: 28px; }
+.cv-foot:not(.is-stacked) :is(.ca-attach, .nc-send) { width: 28px; }
+.cv-foot:not(.is-stacked) .plg-input { justify-content: center; padding: 0 6px; }
+.cv-foot:not(.is-stacked) :is(.ca-attach, .nc-send, .plg-input) > svg { width: 16px; height: 16px; }
 .cv-foot > .nc-send-group { gap: 2px; }
 .cv-foot .cv-send-actions { margin-left: 4px; }
 

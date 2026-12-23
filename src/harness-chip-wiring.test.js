@@ -12,13 +12,11 @@ const read = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8
 
 test('App selection opens a working picker and management is an explicit action', () => {
   const view = read('ChatView.jsx')
-  assert.match(view, /onClick=\{togglePicker\('harness'\)\}/)
-  assert.match(view, /aria-expanded=\{picker\?\.kind === 'harness'\}/)
   assert.match(view, /kind === 'harness' && <PickerMenu label="App"/)
   assert.match(view, /switchChatApp\(chat\.id, chat\.harness, id\)/)
   assert.doesNotMatch(view, /onChooseApp/)
-  assert.match(view, /compactControls && <ComposerOptions className="nc-compact-run"[\s\S]*?\{ label: 'App', hint: harnessText, onSelect: togglePicker\('harness'\) \}/,
-    'compact chats reach the App picker from the button that names what will run')
+  assert.match(view, /<ComposerOptions className="nc-compact-run"[\s\S]*?\{ label: 'App', hint: harnessText, onSelect: togglePicker\('harness'\) \}/,
+    'chats reach the App picker from the button that names what will run')
   assert.match(read('NewChat.jsx'), /\{compact && <ComposerOptions className="nc-compact-run"[\s\S]*?\{ label: 'App', hint: appName, onSelect: togglePicker\('harness'\) \}/, 'compact New chat has the same button')
   assert.match(view, /setManagingHarnesses\(true\)[^\n]*>Manage apps…<\/button>/)
   assert.match(view, /\{managingHarnesses && !paired && createPortal\(/)

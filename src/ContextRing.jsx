@@ -4,7 +4,7 @@
 
 import './contextring.css'
 
-function formatTokens(n) {
+export function formatTokens(n) {
   if (n >= 1_000_000) {
     const m = n / 1_000_000
     return Number.isInteger(m) ? `${m}M` : `${m.toFixed(1)}M`
