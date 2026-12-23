@@ -1,6 +1,8 @@
 //! Which display the island lives on: a chosen one, the primary one, or the
 //! one under the pointer.
 
+use std::collections::BTreeMap;
+
 use tauri::{AppHandle, Monitor};
 
 use super::prefs::{CURSOR, PRIMARY};
@@ -116,17 +118,102 @@ pub struct DisplayChoice {
     pub chosen: bool,
 }
 
-fn label(number: usize, d: &DisplayId) -> String {
-    format!("Display {number} - {} x {} at {}, {}", d.w, d.h, d.x, d.y)
+/// The monitor's own name, or its number where it has none to give.
+fn label(number: usize, d: &DisplayId, names: &BTreeMap<String, String>) -> String {
+    let name = names
+        .get(&d.name)
+        .cloned()
+        .unwrap_or_else(|| format!("Display {number}"));
+    format!("{name} - {} x {} at {}, {}", d.w, d.h, d.x, d.y)
 }
 
-fn choices(ids: &[DisplayId], primary: Option<&DisplayId>, pref: &str) -> Vec<DisplayChoice> {
+/// What Windows calls each monitor (`DELL U2720Q`), by the name of the screen
+/// it shows (`\\.\DISPLAY1`), which is what a saved choice remembers.
+#[cfg(windows)]
+fn monitor_names() -> BTreeMap<String, String> {
+    use windows::Win32::Devices::Display::{
+        DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
+        DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+        DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
+    };
+    let text = |wide: &[u16]| {
+        let end = wide.iter().position(|c| *c == 0).unwrap_or(wide.len());
+        String::from_utf16_lossy(&wide[..end]).trim().to_owned()
+    };
+    let (mut paths, mut modes) = (0, 0);
+    // SAFETY: both counts are live for the call.
+    if unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes) }
+        .is_err()
+    {
+        return BTreeMap::new();
+    }
+    let mut path = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
+    let mut mode = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
+    // SAFETY: each buffer holds as many entries as the count beside it says.
+    let read = unsafe {
+        QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut paths,
+            path.as_mut_ptr(),
+            &mut modes,
+            mode.as_mut_ptr(),
+            None,
+        )
+    };
+    if read.is_err() {
+        return BTreeMap::new();
+    }
+    path.iter()
+        .take(paths as usize)
+        .filter_map(|path| {
+            let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                    size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                    adapterId: path.sourceInfo.adapterId,
+                    id: path.sourceInfo.id,
+                },
+                ..Default::default()
+            };
+            let mut target = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+                    size: size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
+                    adapterId: path.targetInfo.adapterId,
+                    id: path.targetInfo.id,
+                },
+                ..Default::default()
+            };
+            // SAFETY: each header is the start of a struct of the size it states.
+            let named = unsafe {
+                DisplayConfigGetDeviceInfo(&mut source.header) == 0
+                    && DisplayConfigGetDeviceInfo(&mut target.header) == 0
+            };
+            let name = text(&target.monitorFriendlyDeviceName);
+            (named && !name.is_empty()).then(|| (text(&source.viewGdiDeviceName), name))
+        })
+        .collect()
+}
+
+/// Elsewhere the system already names a monitor by its model or its port.
+#[cfg(not(windows))]
+fn monitor_names() -> BTreeMap<String, String> {
+    BTreeMap::new()
+}
+
+fn choices(
+    ids: &[DisplayId],
+    primary: Option<&DisplayId>,
+    pref: &str,
+    names: &BTreeMap<String, String>,
+) -> Vec<DisplayChoice> {
     let chosen = pick_display(pref, ids);
     ids.iter()
         .enumerate()
         .map(|(i, d)| DisplayChoice {
             key: d.key(),
-            label: label(i + 1, d),
+            label: label(i + 1, d, names),
             primary: primary == Some(d),
             chosen: chosen == Some(i),
         })
@@ -145,7 +232,7 @@ pub(crate) fn list(app: &AppHandle, pref: &str) -> Vec<DisplayChoice> {
         .iter()
         .map(DisplayId::of)
         .collect();
-    choices(&ids, primary.as_ref(), pref)
+    choices(&ids, primary.as_ref(), pref, &monitor_names())
 }
 
 #[cfg(test)]
@@ -213,14 +300,19 @@ mod tests {
         let ext = d("HDMI-1", 1920, 0, 1920, 1080);
         // Saved before the displays were rearranged.
         let saved = d("HDMI-1", -1920, 0, 1920, 1080).key();
-        let list = choices(&[lap.clone(), ext.clone()], Some(&lap), &saved);
+        let list = choices(
+            &[lap.clone(), ext.clone()],
+            Some(&lap),
+            &saved,
+            &BTreeMap::new(),
+        );
         assert_eq!(
             list.iter()
                 .map(|c| (c.primary, c.chosen))
                 .collect::<Vec<_>>(),
             [(true, false), (false, true)]
         );
-        assert!(choices(&[lap, ext], None, "primary")
+        assert!(choices(&[lap, ext], None, "primary", &BTreeMap::new())
             .iter()
             .all(|c| !c.chosen));
     }
@@ -228,8 +320,21 @@ mod tests {
     #[test]
     fn a_display_reads_without_a_long_dash() {
         assert_eq!(
-            label(2, &d("x", -1920, 0, 1920, 1080)),
+            label(2, &d("x", -1920, 0, 1920, 1080), &BTreeMap::new()),
             "Display 2 - 1920 x 1080 at -1920, 0"
+        );
+    }
+
+    #[test]
+    fn a_monitor_goes_by_its_own_name_where_it_has_one() {
+        let names = [("one".to_owned(), "DELL U2720Q".to_owned())].into();
+        assert_eq!(
+            label(1, &d("one", 0, 0, 2560, 1440), &names),
+            "DELL U2720Q - 2560 x 1440 at 0, 0"
+        );
+        assert_eq!(
+            label(2, &d("two", 0, 0, 800, 600), &names),
+            "Display 2 - 800 x 600 at 0, 0"
         );
     }
 }

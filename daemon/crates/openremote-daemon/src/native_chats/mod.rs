@@ -73,6 +73,9 @@ pub(crate) struct CatalogRow {
     entry: Entry,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rma_session_id: Option<openremote_core::SessionId>,
+    /// This log is a chat RMA itself runs here, so it is on the list already.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    managed: bool,
 }
 
 #[derive(Serialize)]
@@ -394,6 +397,7 @@ impl NativeChats {
             .map(|entry| CatalogRow {
                 entry,
                 rma_session_id: None,
+                managed: false,
             })
             .collect::<Vec<_>>();
         let next = start.saturating_add(rows.len());
@@ -439,10 +443,20 @@ impl NativeChats {
     }
 
     pub fn link_managed(&self, page: &mut CatalogPage, store: &openremote_core::Store) {
-        let matches = store
+        let sessions = store
             .sessions()
             .into_iter()
             .filter(|s| store.executes_here(s))
+            .collect::<Vec<_>>();
+        let own = sessions
+            .iter()
+            .filter_map(|s| Some((s.harness.as_str(), s.harness_session_ref.as_deref()?)))
+            .collect::<BTreeSet<_>>();
+        for row in &mut page.rows {
+            row.managed = own.contains(&(row.entry.app.key(), row.entry.native_id.as_str()));
+        }
+        let matches = sessions
+            .iter()
             .filter_map(|s| {
                 Some((
                     (

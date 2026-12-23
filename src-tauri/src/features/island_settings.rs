@@ -25,3 +25,8 @@ pub fn island_list_displays(app: AppHandle) -> Vec<DisplayChoice> {
 pub fn island_toggle(app: AppHandle) {
     island::toggle(&app);
 }
+
+#[tauri::command]
+pub fn island_new_chat(app: AppHandle) {
+    island::new_chat(&app);
+}

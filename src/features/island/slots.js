@@ -61,7 +61,7 @@ export function createSlotTracker({ now = () => Date.now() } = {}) {
         } else if (before && chat.status === 'failed' && before.status !== 'failed') {
           badge = 'failed'
           doneAt = null
-        } else if (before?.busy && chat.status === 'idle') {
+        } else if (before?.busy && chat.status === 'idle' && !chat.cutOff) {
           badge = 'finished'
           doneAt = now()
         }

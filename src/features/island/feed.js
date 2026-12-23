@@ -4,6 +4,7 @@
 
 import { foldEvents, chatFromSession } from '../../state/reducer.js'
 import { signalRows } from '../notify/signals.js'
+import { OUTSIDE_LIMIT, isOutside, outsideKey, outsideRows } from './outside.js'
 import { createSlotTracker } from './slots.js'
 
 export const MIN_GAP_MS = 1000
@@ -63,6 +64,11 @@ export function createIslandFeed({
   let usageAt = -Infinity
   let usageTimer = null
   let watched = null
+  let outside = []
+  let outsideStop = null
+  let outsideTimer = null
+  let outsideAt = -Infinity
+  let outsideBusy = false
 
   const publish = (next) => {
     last = next
@@ -114,8 +120,81 @@ export function createIslandFeed({
     usageTimer = setTimeout(readUsage, wait > 0 ? wait : usageEvery * 1000)
   }
 
+  // Chats in other Apps, from the logs the person let RMA show. A daemon
+  // without them, or a refusal, leaves the island with its own.
+  function listenOutside() {
+    if (!api?.nativeChatStream) return
+    const run = epoch
+    outsideStop = api.nativeChatStream({
+      onRevision: () => { if (run === epoch) requestOutside() },
+      onClose: (error) => {
+        if (run !== epoch) return
+        outsideStop = null
+        if (error?.status === 404 || error?.status === 405) return
+        if (outsideTimer !== null) clearTimeout(outsideTimer)
+        outsideTimer = setTimeout(() => {
+          outsideTimer = null
+          listenOutside()
+        }, RETRY_MS)
+      },
+    })
+  }
+
+  function requestOutside() {
+    if (outsideBusy || outsideTimer !== null) return
+    outsideTimer = setTimeout(readOutside, Math.max(0, outsideAt + MIN_GAP_MS - now()))
+  }
+
+  async function readOutside() {
+    outsideTimer = null
+    if (!api) return
+    const run = epoch
+    outsideBusy = true
+    outsideAt = now()
+    try {
+      const page = await api.nativeChats({ limit: OUTSIDE_LIMIT })
+      if (run !== epoch) return
+      outside = page?.rows ?? []
+      // Until the island's own chats are read there is nothing to add them to.
+      if (last.connected) show()
+      watched?.reread?.()
+    } catch {
+      // The next change asks again.
+    } finally {
+      if (run === epoch) outsideBusy = false
+    }
+  }
+
+  // Such a chat is a log, read again when the log grows.
+  function followOutside(chatId) {
+    const entry = { id: chatId, stop: null, drawn: null, retry: null, reread: null }
+    watched = entry
+    let reading = false
+    let more = false
+    entry.reread = async () => {
+      if (reading) {
+        more = true
+        return
+      }
+      reading = true
+      try {
+        const page = await api?.nativeChatHistory(outsideKey(chatId))
+        if (watched === entry && page) onTurn({ chatId, items: page.items ?? [] })
+      } catch {
+        // The card keeps what it had.
+      }
+      reading = false
+      if (more && watched === entry) {
+        more = false
+        entry.reread()
+      }
+    }
+    entry.reread()
+  }
+
   // The focused chat's own events, only while the open island draws them.
   function follow(chatId) {
+    if (isOutside({ id: chatId })) return followOutside(chatId)
     const entry = { id: chatId, stop: null, drawn: null, retry: null }
     watched = entry
     const session = sessions.find((s) => s.id === chatId)
@@ -155,7 +234,10 @@ export function createIslandFeed({
   }
 
   function show() {
-    const summary = summarize(signalRows({ sessions, chats: {}, archived: archived(), devices, thisDevice }))
+    const summary = summarize([
+      ...signalRows({ sessions, chats: {}, archived: archived(), devices, thisDevice }),
+      ...outsideRows(outside, now()),
+    ])
     const bots = new Map(sessions.map((s) => [s.id, s]))
     summary.chats = tracker.observe(summary.chats.map((row) => ({
       ...row,
@@ -237,6 +319,11 @@ export function createIslandFeed({
     marks = null
     stop?.()
     stop = null
+    outsideStop?.()
+    outsideStop = null
+    if (outsideTimer !== null) clearTimeout(outsideTimer)
+    outsideTimer = null
+    outsideBusy = false
     api = null
     busy = false
     again = false
@@ -275,6 +362,7 @@ export function createIslandFeed({
       onClose: () => { if (mine()) lost() },
     })
     request()
+    listenOutside()
     readBots()
     readUsage()
   }

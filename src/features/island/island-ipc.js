@@ -11,7 +11,7 @@ export const DEFAULT_PREFS = Object.freeze({
   enabled: false, openOnHover: false, foldAwayMinutes: 3, autoFoldSeconds: 15,
   foldedStyle: 'companion', compactClock: false, display: 'primary', clickOpens: false,
   mainApp: 'app:claude', slots: [], slotColours: {},
-  usageOpen: [], usageCompact: false, usageApp: 'claude', position: 'top',
+  usageOpen: [], usageCompact: false, usageApp: 'claude', usageTray: false, position: 'top',
 })
 
 async function invoke(command, args) {
@@ -23,6 +23,8 @@ export const readPrefs = () => invoke('island_prefs')
 export const listDisplays = () => invoke('island_list_displays')
 /** The open-island shortcut, heard by the console: the island opens or folds. */
 export const toggleIsland = () => invoke('island_toggle')
+/** The New chat shortcut: the island opens on that card. */
+export const openNewChat = () => invoke('island_new_chat')
 export const savePrefs = (patch) => invoke('island_set_prefs', { patch })
 
 export const shell = {
@@ -39,6 +41,8 @@ export const shell = {
   takeFile: (path) => invoke('island_take_file', { path }),
   readFile: (token) => invoke('island_read_file', { token }),
   fileToChat: (chatId, token) => invoke('island_file_to_chat', { chatId, token }),
+  runInTerminal: (app, folder, prompt) => invoke('island_run_in_terminal', { app, folder, prompt }),
+  trayUsage: (lines) => invoke('island_tray_usage', { lines }),
   mail: (token, { to, subject, body }) => invoke('island_mail', { token, to, subject, body }),
 }
 

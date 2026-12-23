@@ -23,6 +23,8 @@
     "allow-island-take-file",
     "allow-island-read-file",
     "allow-island-file-to-chat",
-    "allow-island-mail"
+    "allow-island-mail",
+    "allow-island-run-in-terminal",
+    "allow-island-tray-usage"
   ]
 }

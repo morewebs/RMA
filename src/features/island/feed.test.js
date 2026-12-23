@@ -28,15 +28,16 @@ function harness({ list = [] } = {}) {
       return () => { state.closed += 1 }
     },
   }
-  const seen = { snapshots: [], work: 0 }
+  const seen = { snapshots: [], work: 0, turns: [] }
   const feed = createIslandFeed({
     ...clock,
     connect: async () => api,
     archived: () => new Set(['gone']),
     onSnapshot: (snapshot) => seen.snapshots.push(snapshot),
     onWork: () => { seen.work += 1 },
+    onTurn: (turn) => seen.turns.push(turn),
   })
-  return { feed, clock, state, seen }
+  return { feed, clock, state, seen, api }
 }
 
 test('ten revisions in 300 ms make one fetch and one trailing fetch', async () => {
@@ -224,4 +225,74 @@ test('the finished mark goes by itself, with no news from the daemon', async () 
   await settle()
   assert.equal(h.seen.snapshots.at(-1).chats[0].badge, null)
   assert.equal(h.state.fetches, fetches)
+})
+
+function withOutside(rows) {
+  const h = harness({ list: [session('a', 'idle')] })
+  const log = { rows, lists: 0, reads: [], change: null, closed: 0 }
+  h.outside = log
+  Object.assign(h.api, {
+    nativeChatStream: ({ onRevision }) => {
+      log.change = onRevision
+      onRevision(0)
+      return () => { log.closed += 1 }
+    },
+    nativeChats: async () => { log.lists += 1; return { rows: log.rows } },
+    nativeChatHistory: async (id) => { log.reads.push(id); return { items: [{ role: 'assistant', text: 'Hello' }] } },
+  })
+  return h
+}
+const outsideId = '0123456789abcdef0123456789abcdef'
+const terminal = (extra) => ({ id: outsideId, app: 'claude', title: 'In a terminal', updated_at: 0, ...extra })
+const run = async (h, ms) => {
+  h.clock.advance(ms)
+  await settle()
+  await settle()
+}
+
+test('a chat in a terminal shows beside the others, wakes the island and is marked when it finishes', async () => {
+  const h = withOutside([terminal({ running: false })])
+  h.feed.start()
+  await settle()
+  await run(h, 1000)
+  assert.equal(h.seen.work, 0)
+  h.outside.rows = [terminal({ running: true })]
+  h.outside.change(1)
+  await run(h, 1000)
+  assert.equal(h.seen.work, 1)
+  assert.deepEqual(h.seen.snapshots.at(-1).rows.map((row) => row.id), [`native-${outsideId}`])
+  h.outside.rows = [terminal({ running: false })]
+  h.outside.change(2)
+  await run(h, 1000)
+  assert.equal(h.seen.snapshots.at(-1).chats.find((c) => c.outside).badge, 'finished')
+  h.feed.stop()
+  assert.equal(h.outside.closed, 1)
+})
+
+test('a burst of lines in a log is read at most once a second', async () => {
+  const h = withOutside([terminal({ running: true })])
+  h.feed.start()
+  await settle()
+  await run(h, 1000)
+  const before = h.outside.lists
+  for (let i = 0; i < 10; i += 1) {
+    h.outside.change(i)
+    await run(h, 30)
+  }
+  await run(h, 1000)
+  assert.ok(h.outside.lists - before <= 2, String(h.outside.lists - before))
+})
+
+test('the chat in front is read from its log, and again when it grows', async () => {
+  const h = withOutside([terminal({ running: true })])
+  h.feed.start()
+  await settle()
+  await run(h, 1000)
+  h.feed.watchChat(`native-${outsideId}`)
+  await settle()
+  assert.deepEqual(h.outside.reads, [outsideId])
+  assert.equal(h.seen.turns.at(-1).items[0].text, 'Hello')
+  h.outside.change(5)
+  await run(h, 1000)
+  assert.equal(h.outside.reads.length, 2)
 })

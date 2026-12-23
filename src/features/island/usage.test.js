@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { appUsage, usageCadence, usageWords } from './usage.js'
+import { appUsage, trayLines, usageCadence, usageWords } from './usage.js'
 import { targetSize } from './geometry.js'
 
 const row = (app, five, week, extra = {}) => ({ app, windows: [{ label: '5-hour limit', left: five }, { label: 'Weekly', left: week }], ...extra })
@@ -33,6 +33,20 @@ test('limits are read only while something shows them', () => {
   assert.equal(every({ usageCompact: true }, 'folded'), 0)
   assert.equal(every({ usageOpen: ['codex'] }, 'open'), 60)
   assert.equal(every({}, 'open', true), 30)
+})
+
+test('the tray is kept true every five minutes, without slowing what is on screen', () => {
+  const prefs = { foldedStyle: 'companion', usageCompact: true, usageOpen: [], usageTray: true }
+  assert.equal(usageCadence(prefs, 'folded'), 300)
+  assert.equal(usageCadence(prefs, 'compact'), 60)
+  assert.equal(usageCadence({ ...prefs, position: 'top-left' }, 'compact'), 300)
+})
+
+test('the tray has a line for each App that says what it has left', () => {
+  const windows = [{ label: '5-hour limit', left: 62 }, { label: 'Weekly limit', left: 80 }]
+  assert.deepEqual(trayLines({ accounts: [
+    { app: 'claude', windows }, { app: 'codex', windows: [] }, { app: 'codex', id: 'work', windows },
+  ] }), ['Claude Code: 5-hour limit 62% left, Weekly limit 80% left'])
 })
 
 test('the compact island grows by 64 only with both the clock and the gauge', () => {
