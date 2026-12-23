@@ -2,6 +2,7 @@ import { useAnchoredPicker } from './use-anchored-picker.js'
 import './settings-list.css'
 import SearchResetButton from './SearchResetButton.jsx'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import { selectCatalogModel } from './harness-carry.js'
 import {
   CaretLeft,
@@ -28,11 +29,10 @@ import { subscribeUpdates, updateState } from './updates.js'
 import McpServersSection from './McpServersSection.jsx'
 import PluginSettings from './PluginSettings.jsx'
 import { usePlugins } from './plugins-host.jsx'
-import { EndpointManagerModal } from './EndpointManager.jsx'
 import AgentsSection from './AgentsSection.jsx'
 import IntegrationModeSection from './IntegrationModeSection.jsx'
 import DeleteChatModal from './DeleteChatModal.jsx'
-import { AppsManager } from './HarnessManagerModal.jsx'
+import HarnessManagerModal, { AppsManager } from './HarnessManagerModal.jsx'
 
 import PickerMenu from './PickerMenu.jsx'
 import AppearanceSetting from './AppearanceSetting.jsx'
@@ -163,6 +163,7 @@ export default function SettingsView({
     setChatArchived,
     deleteChat,
     machineId = null,
+    connectionsState,
   } = useConsole()
   const [deleting, setDeleting] = useState(null)
   // A profile that refuses storage leaves the archived flag where it was; the toggles
@@ -171,15 +172,8 @@ export default function SettingsView({
   const archivedRows = nativeArchived.length
     ? [...archivedSessions(sessions, archived), ...nativeArchived].sort((a, b) => b.updated_at - a.updated_at)
     : archivedSessions(sessions, archived)
-  // What each endpoint table holds, handed up by EndpointManager so the search
-  // can index an endpoint by the name its person gave it. The table owns the
-  // only read of that route; this is a mirror, never a second fetch.
-  const [endpointLists, setEndpointLists] = useState({})
-  const reportEndpoints = useCallback(
-    (harnessId, list) =>
-      setEndpointLists((current) => (current[harnessId] === list ? current : { ...current, [harnessId]: list })),
-    [],
-  )
+  // The search finds a model source by the name its person gave it.
+  const modelSources = connectionsState?.(machineId).connections ?? null
   const [confirmSignOut, setConfirmSignOut] = useState(false)
   const inCloud = signedIn(cloud)
   const harnessList = capabilities?.harnesses ?? []
@@ -188,7 +182,7 @@ export default function SettingsView({
   const [models, setModels] = useState([])
   const menus = useAnchoredPicker('settings')
   const pickerOpen = menus.anyOpen
-  const [managingEndpoints, setManagingEndpoints] = useState(false)
+  const [managingModels, setManagingModels] = useState(false)
   const [about, setAbout] = useState(false)
   const [selectedAppTarget, setSelectedAppTarget] = useState(null)
 
@@ -743,11 +737,11 @@ export default function SettingsView({
         mcpServers,
         archived: archivedRows,
         chats,
-        endpoints: endpointLists,
+        connections: modelSources,
         plugins: pluginSettingsList,
       }),
     ],
-    [harnessList, mcpServers, archivedRows, chats, endpointLists, pluginSettingsList],
+    [harnessList, mcpServers, archivedRows, chats, modelSources, pluginSettingsList],
   )
 
   // A row that is not on screen (no model catalog, no tray, browser dev)
@@ -755,6 +749,7 @@ export default function SettingsView({
   const absent = useMemo(() => {
     const keys = new Set()
     if (!models.length) keys.add('new-tasks-model')
+    if (web || isMobile) keys.add('models-connect')
     if (!effortTiers.length) keys.add('new-tasks-effort')
     if (!permissionWords.length) keys.add('new-tasks-permission')
     if (autoStart == null) keys.add('startup-launch')
@@ -1112,17 +1107,15 @@ export default function SettingsView({
                             Manage providers &amp; models…
                           </button>
                         ) :
-                        defaultHarness?.custom_endpoint_supported ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              menus.close()
-                              setManagingEndpoints(true)
-                            }}
-                          >
-                            Manage endpoints…
-                          </button>
-                        ) : null
+                        <button
+                          type="button"
+                          onClick={() => {
+                            menus.close()
+                            setManagingModels(true)
+                          }}
+                        >
+                          Manage models…
+                        </button>
                       }
                     />
                   )}
@@ -1623,6 +1616,7 @@ export default function SettingsView({
               initialHarnessId={selectedAppTarget?.id ?? null}
               selectionNonce={selectedAppTarget?.nonce ?? 0}
               web={web}
+              onOpenModels={() => setManagingModels(true)}
             />
           )}
           {!web && !isMobile && nativeHistory?.sources.length > 0 && (
@@ -1691,8 +1685,8 @@ export default function SettingsView({
 
         <SettingsModelsSection
           hidden={!!query || active !== 'models'}
-          harnessList={harnessList}
-          reportEndpoints={reportEndpoints}
+          web={web}
+          machineId={machineId}
           headerSlot={machineControl}
         />
 
@@ -2435,13 +2429,15 @@ export default function SettingsView({
           api={api}
         />
       )}
-      {managingEndpoints && defaultHarness && (
-        <EndpointManagerModal
-          harness={defaultHarness.id}
-          deviceId={web ? machineId : null}
-          where={web ? 'the selected machine' : 'this computer'}
-          onClose={() => setManagingEndpoints(false)}
-        />
+      {managingModels && createPortal(
+        <HarnessManagerModal
+          initialTab="models"
+          initialDeviceId={web || isMobile ? machineId : null}
+          web={web}
+          stacked
+          onClose={() => setManagingModels(false)}
+        />,
+        document.body,
       )}
     </div>
   )

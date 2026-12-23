@@ -2,7 +2,7 @@
 // It holds no React, so the rules that matter (a failure is never an empty
 // list, a late answer never replaces a newer one) are tested directly.
 
-import { consoleError } from '../error-copy.js'
+import { consoleError, errorCopy } from '../error-copy.js'
 
 export const NEEDS_NEWER_RMA = 'needs_newer_rma'
 
@@ -29,6 +29,11 @@ export function connectionsFailure(err) {
   const error = consoleError('Update RMA on this machine to use Models')
   error.code = NEEDS_NEWER_RMA
   return error
+}
+
+/// The failure in words. An old RMA is a plain instruction, not an error to quote.
+export function connectionsProblem(err) {
+  return err?.code === NEEDS_NEWER_RMA ? 'Update RMA on this machine to use Models.' : errorCopy(err)
 }
 
 export function createConnectionsCache(publish = () => {}) {

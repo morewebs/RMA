@@ -86,36 +86,27 @@ export function checkOutcome(answer, { name = null, model = null } = {}) {
   }
 }
 
+// What was pasted, without the quotes and spaces around it.
+const typedAddress = (value) => String(value ?? '').trim().replace(/^["'`<\s]+|["'`>\s]+$/g, '')
+
+/** The server part of whatever was typed: no scheme, path or slashes. */
+const typedHost = (value) => typedAddress(value).replace(/^https?:[\\/]*/i, '').split(/[\\/?#]/)[0]
+
 /**
- * What certainly cannot be an address, or null. A missing scheme is fine: the
- * daemon works out http or https, and /v1 or not.
+ * The two things RMA cannot put right itself, or null. Everything else goes to
+ * the machine as typed: it cleans slashes, a missing scheme, /v1 and a full
+ * request path, and tries the likely forms.
  */
 export function addressProblem(value) {
-  const text = String(value ?? '').trim()
-  if (!text) return null
-  if (/\s/.test(text)) return 'An address has no spaces.'
-  const scheme = text.match(/^([a-z][a-z0-9+.-]*):\/\//i)?.[1]?.toLowerCase()
+  const scheme = typedAddress(value).match(/^([a-z][a-z0-9+.-]*):\/\//i)?.[1]?.toLowerCase()
   if (scheme && scheme !== 'http' && scheme !== 'https') return 'Use an http or https address.'
-  try {
-    const url = new URL(scheme ? text : `http://${text}`)
-    if (!url.hostname) return 'Add the server name, for example localhost:4000.'
-    if (url.username || url.password) return 'Put the key in the Key field, not in the address.'
-  } catch {
-    return 'That does not look like an address. Try localhost:4000.'
-  }
+  if (typedHost(value).includes('@')) return 'Put the key in the Key field, not in the address.'
   return null
 }
 
 /** A first name for a new server: what the daemon read, or where it is. */
 export function suggestedName(draft, address) {
-  const named = String(draft?.name ?? '').trim()
-  if (named) return named
-  const text = String(address ?? '').trim()
-  try {
-    return new URL(/^https?:\/\//i.test(text) ? text : `http://${text}`).host || 'My server'
-  } catch {
-    return 'My server'
-  }
+  return String(draft?.name ?? '').trim() || typedHost(address).toLowerCase() || 'My server'
 }
 
 /** Follow one check until it is done. `onBeat` sees every answer, the last too. */

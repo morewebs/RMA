@@ -5,7 +5,7 @@
 // and `terms` carry the words a person might search for instead (theme,
 // shortcut, port). A new row in SettingsView belongs here too, or the
 // search cannot find it. Rows whose list is daemon data (harnesses, MCP
-// servers, archived chats, model endpoints) are not written down here at
+// servers, archived chats, model connections) are not written down here at
 // all: `dynamicEntries` builds them from the same arrays the view draws, so
 // a seventh harness or a new archived chat is searchable without an edit.
 //
@@ -41,7 +41,7 @@ const OWN_SECTIONS = [
   { id: 'keyboard', label: 'Keyboard shortcuts', group: 'preferences', phone: true },
   { id: 'harnesses', label: 'Apps', group: 'integrations', phone: true },
   { id: 'integration-mode', label: 'Integration mode', group: 'integrations', phone: true },
-  { id: 'models', label: 'Model endpoints', group: 'integrations', phone: true },
+  { id: 'models', label: 'Models', group: 'integrations', phone: true },
   { id: 'agents', label: 'Agent delegation', group: 'integrations', phone: true },
   { id: 'mcp-servers', label: 'MCP servers', group: 'integrations', phone: true },
   { id: 'plugins', label: 'Plugin settings', group: 'integrations', phone: true },
@@ -64,7 +64,7 @@ const BLURBS = {
   agents: "What a chat's agent may do with other chats: workers, how many, on which apps.",
   'mcp-servers': 'Tools a chat can call.',
   plugins: "Each installed plugin's own settings. A secret stays with this computer.",
-  models: 'Custom model endpoints on this computer, which a chat can run through.',
+  models: 'A ChatGPT plan or your own server, connected once for every App.',
   browser: 'How the built-in browser searches, what it keeps on this computer, and where to clear it.',
   archived: 'Chats hidden on this computer.',
   confirmations: 'Manage project folders and choose whether to confirm chat moves.',
@@ -108,7 +108,8 @@ const ROWS = [
 
   row('integration-mode-selector', 'integration-mode', 'RMA integration mode', 'Switch between Direct, Standard, and Ultra integration levels.', ['integration', 'mode', 'direct', 'standard', 'ultra', 'pure', 'power', 'minimal', 'plugins']),
   row('mcp-add', 'mcp-servers', 'Add an MCP server', 'Run a local command or connect over HTTP or SSE.', ['tool', 'add', 'command', 'server', 'stdio', 'headers', 'environment variables']),
-  row('models-endpoint-add', 'models', 'Add a model endpoint', 'A base URL on this machine or network that lists models.', ['endpoint', 'gateway', 'custom', 'model', 'base url', 'relay', 'self-hosted']),
+  row('models-manage', 'models', 'Open Models', 'Sources, the Apps each works in, keys, and voice models.', ['endpoint', 'model endpoint', 'api key', 'manage models', 'speech to text', 'text to speech', 'voice']),
+  row('models-connect', 'models', 'Connect models', 'ChatGPT, or a server on this computer or network.', ['endpoint', 'gateway', 'custom', 'model', 'base url', 'relay', 'self-hosted', 'ollama', 'lm studio', 'chatgpt', 'openai compatible']),
 
   row('install-version', 'this-install', 'RMA version', 'The build you are running.', ['about', 'build', 'release', 'update']),
   row('install-updates', 'this-install', 'Updates', 'Looks for a newer signed release, and installs it when you say so.', ['update', 'updates', 'upgrade', 'new version', 'release', 'check']),
@@ -169,7 +170,7 @@ const SECTION_TERMS = {
   confirmations: ['confirmations', 'move chat'],
   agents: ['agents', 'workers', 'subagents'],
   harnesses: ['coding apps', 'harness'],
-  models: ['models', 'custom models', 'custom endpoint'],
+  models: ['model endpoints', 'custom models', 'custom endpoint'],
   plugins: ['plugins', 'extension', 'api key', 'secret'],
 }
 
@@ -217,11 +218,8 @@ export const SETTINGS_ENTRIES = [...SECTION_ROWS, ...ROWS, ...FEATURE_SETTINGS.r
  * - one row per archived chat, plus the section's own Restore and Delete
  *   actions while there is anything to act on (a query for "delete" should
  *   reach the control that deletes, not a fuzzy word in a detail line);
- * - for every harness that can run custom endpoints: its endpoint block, one
- *   row per endpoint that harness actually holds (by the person's name for it
- *   and by its base URL's host), and the row that says where its API key is
- *   set. `endpoints` is the list EndpointManager hands up, either one array or
- *   a map of harness id to array.
+ * - one row per model connection, by the person's name for it and by its
+ *   address or account. `connections` is the machine's list.
  * - one row per installed plugin that declares settings (Settings > Plugins >
  *   its name), and one per setting it declares. `plugins` is the list the
  *   view draws: `{ id, name, settings: [{ key, label, help, type }] }`.
@@ -231,7 +229,7 @@ export function dynamicEntries({
   mcpServers = null,
   archived = null,
   chats = {},
-  endpoints = null,
+  connections = null,
   plugins = null,
 } = {}) {
   const harnessList = Array.isArray(harnesses) ? harnesses : []
@@ -307,46 +305,16 @@ export function dynamicEntries({
     }
   }
 
-  for (const h of harnessList) {
-    if (!h.custom_endpoint_supported) continue
-    const name = harnessName(h.id)
-    entries.push(
-      {
-        key: `models-${h.id}`,
-        section: 'models',
-        label: `Model endpoints for ${name}`,
-        detail: 'Model endpoints this app can run through.',
-        terms: ['endpoint', 'gateway', 'custom', 'model', 'relay', h.id],
-      },
-    )
-    // One row per endpoint the table holds, by the name the person gave it and
-    // by the host it points at: "my gateway" and "gateway.internal" are both
-    // how they think of it, and neither is a harness or a section name.
-    for (const entry of endpointRowsFor(h.id, endpoints)) {
-      entries.push({
-        key: `endpoint-${h.id}-${entry.id}`,
-        section: 'models',
-        label: text(entry.name) || 'Model endpoint',
-        detail: [text(entry.base_url), entry.enabled === false ? 'Off' : null].filter(Boolean).join(' · '),
-        terms: [
-          'endpoint',
-          'model endpoint',
-          'model server',
-          'gateway',
-          name,
-          h.id,
-          hostOf(entry.base_url),
-          text(entry.default_model),
-        ].filter(Boolean),
-      })
-    }
+  // "my gateway" and "gateway.internal" are both how a person thinks of it.
+  for (const entry of Array.isArray(connections) ? connections : []) {
+    if (entry?.id == null) continue
+    const where = entry.kind === 'chatgpt' ? text(entry.account_label) : hostOf(entry.base_url)
     entries.push({
-      key: `models-key-${h.id}`,
+      key: `connection-${entry.id}`,
       section: 'models',
-      // The key is typed on the endpoint's Edit row, which this lands near.
-      label: `Endpoint API key (${name})`,
-      detail: 'Set on the endpoint\'s Edit row. The daemon stores it; the console never shows it again.',
-      terms: ['api key', 'key', 'token', 'secret', 'auth', 'endpoint', h.id],
+      label: text(entry.name) || 'Model source',
+      detail: [where, entry.enabled === false ? 'Off' : null].filter(Boolean).join(' · '),
+      terms: ['endpoint', 'model source', 'model server', 'gateway', where].filter(Boolean),
     })
   }
 
@@ -362,12 +330,6 @@ export function hostOf(baseUrl) {
   } catch {
     return url.replace(/^[a-z]+:\/\//i, '').split('/')[0]
   }
-}
-
-/** One harness's endpoints, however the table's list reached the view. */
-function endpointRowsFor(harnessId, endpoints) {
-  const list = Array.isArray(endpoints) ? endpoints : endpoints?.[harnessId]
-  return (Array.isArray(list) ? list : []).filter((entry) => entry && entry.id != null)
 }
 
 // Which searchable text matched, and how far down the row it sits: the

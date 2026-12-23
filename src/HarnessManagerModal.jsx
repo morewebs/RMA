@@ -14,6 +14,9 @@ import { ManagerUsage, UsagePlan, useAppUsage } from './UsageDetails.jsx'
 import { accountUsage } from './app-usage.js'
 import AppSettingsPanel from './AppSettingsPanel.jsx'
 import AcpManagerSection from './AcpManagerSection.jsx'
+import ModelsManager from './models/ModelsManager.jsx'
+import ManagerTabs from './models/ManagerTabs.jsx'
+import { CONNECTABLE_APPS } from './models/connections.js'
 import './devices.css'
 import './apps-manager.css'
 import { useBack } from './use-back.js'
@@ -24,6 +27,11 @@ export default function HarnessManagerModal({
   onClose,
   initialDeviceId = null,
   initialHarnessId = null,
+  // The tab it opens on, and whether Models goes straight to connecting.
+  // `onConnected(connection)` hears about a source saved there.
+  initialTab = 'apps',
+  initialConnect = false,
+  onConnected = null,
   stacked = false,
   web = false,
 }) {
@@ -52,6 +60,9 @@ export default function HarnessManagerModal({
         embedded={false}
         initialDeviceId={initialDeviceId}
         initialHarnessId={initialHarnessId}
+        initialTab={initialTab}
+        initialConnect={initialConnect}
+        onConnected={onConnected}
         web={web}
         onClose={closeOrWait}
         onBusyChange={setModalBusy}
@@ -68,6 +79,10 @@ export function AppsManager({
   initialDeviceId = null,
   initialHarnessId = null,
   selectionNonce = 0,
+  initialTab = 'apps',
+  initialConnect = false,
+  onConnected = null,
+  onOpenModels = null,
   web = false,
   onClose = null,
   onBusyChange = null,
@@ -102,6 +117,10 @@ export function AppsManager({
       setDeviceId(null)
     }
   }, [embedded, initialDeviceId, remoteOnly, thisDevice])
+  // Settings > Apps has no tabs: its Models link opens the window on that tab.
+  const [tab, setTab] = useState(embedded ? 'apps' : initialTab)
+  const showModels = !embedded && tab === 'models'
+  const openModels = embedded ? onOpenModels : () => setTab('models')
   const [picker, setPicker] = useState(null)
   const dismissPicker = useCallback(() => setPicker(null), [])
   useEffect(() => {
@@ -379,6 +398,7 @@ export function AppsManager({
           deviceId={deviceId}
           apiFor={apiFor}
           accountRevision={accountRevision}
+          onOpenModels={openModels}
         />}
       </div>
     </div>
@@ -389,7 +409,7 @@ export function AppsManager({
       <div
         className={`dv-modal dv-apps${embedded ? ' dv-apps--embedded' : listLayout ? ' dv-apps--window' : ''}`}
         ref={refNode}
-        aria-label="Apps"
+        aria-label={showModels ? 'Models' : 'Apps'}
         {...rootProps}
       >
         {screen && (
@@ -397,11 +417,11 @@ export function AppsManager({
             <button type="button" className="dv-modal-close screen-back" disabled={!canClose} onClick={onClose} aria-label="Back">
               <CaretLeft />
             </button>
-            <h2 className="dv-modal-title">Apps</h2>
+            <ManagerTabs tab={tab} onTab={setTab} />
           </header>
         )}
         <div className="dv-modal-head dv-apps-head">
-          {!embedded && !screen && <h2 className="dv-modal-title">Apps</h2>}
+          {!embedded && !screen && <ManagerTabs tab={tab} onTab={setTab} />}
           <div className="dv-apps-machine">
             {targets.length > 1 || !target ? (
               <button
@@ -440,7 +460,7 @@ export function AppsManager({
               />
             )}
           </div>
-          {online && checkAppUpdates && (
+          {online && checkAppUpdates && !showModels && (
             <div className="dv-apps-head-check">
               <button
                 type="button"
@@ -461,15 +481,15 @@ export function AppsManager({
               disabled={!canClose}
               onClick={onClose}
               title={canClose ? 'Close' : 'An install or update is still running'}
-              aria-label="Close Apps"
+              aria-label={showModels ? 'Close Models' : 'Close Apps'}
             >
               <X size={14} weight="bold" />
             </button>
           )}
         </div>
 
-        {updateCheckNote?.error && <p className="dv-apps-check-note" role="alert">{updateCheckNote.error}</p>}
-        {!target || !online || current?.error ? (
+        {!showModels && updateCheckNote?.error && <p className="dv-apps-check-note" role="alert">{updateCheckNote.error}</p>}
+        {!target || !online || (current?.error && !showModels) ? (
           <div className="dv-apps-message">
             <p role={current?.error ? 'alert' : 'status'}>
               {pending ? 'Finding your machines…' : current?.error ?? (target ? 'This machine is offline.' : 'This machine is unavailable.')}
@@ -480,6 +500,18 @@ export function AppsManager({
                 else refreshCloud?.().catch(() => {})
               }}>Retry</button>
             )}
+          </div>
+        ) : showModels ? (
+          <div className="mdl-panel" role="tabpanel" aria-label="Models">
+            <ModelsManager
+              key={deviceId ?? 'here'}
+              deviceId={deviceId}
+              machineName={target.name}
+              harnesses={current?.view?.harnesses ?? null}
+              web={web}
+              connectAtOnce={initialConnect}
+              onConnected={onConnected}
+            />
           </div>
         ) : !current ? (
           <p className="dv-apps-message" role="status">Loading Apps…</p>
@@ -553,7 +585,7 @@ function AppStatus({ row, installing, updating }) {
   return <p className="dv-apps-status" role="status">{status}</p>
 }
 
-function AppDetails({ row, listLayout, installBlocked, installError, updating, updateError, onInstall, onSignIn, onSaved, deviceId, apiFor, accountRevision }) {
+function AppDetails({ row, listLayout, installBlocked, installError, updating, updateError, onInstall, onSignIn, onSaved, deviceId, apiFor, accountRevision, onOpenModels }) {
   const managesAccounts = row.action === 'accounts'
   const showUsage = ['codex', 'claude', 'grok'].includes(row.id) && (managesAccounts || (row.ready && !row.usingApiKey))
   const usage = useAppUsage(apiFor, deviceId, { enabled: showUsage, revision: accountRevision })
@@ -618,6 +650,12 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
           </div>
           <ManagerUsage usage={usage} app={row.id} />
         </section>
+      )}
+      {row.installed && onOpenModels && CONNECTABLE_APPS.has(row.id) && (
+        <button type="button" className="mdl-app-link" onClick={onOpenModels}>
+          <span><strong>Models</strong><small>Use a ChatGPT plan or your own server in {row.name}</small></span>
+          <CaretRight size={14} aria-hidden="true" />
+        </button>
       )}
       {!managesAccounts && row.nativeSettings && (
         <AppSettingsPanel

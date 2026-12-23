@@ -1,4 +1,4 @@
-// The in-flight guards the endpoint and MCP removals gained, and the rule
+// The in-flight guard the MCP removal gained, and the rule
 // trash's label. Each of these is a source-text rule because the panes need a
 // renderer this suite does not have; the behaviour they pin is one press at a
 // time, and a second press saying what it is doing.
@@ -11,7 +11,6 @@ import { signOutNote } from './cloud.js'
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
 for (const [file, row] of [
-  ['EndpointManager.jsx', 'entry'],
   ['McpServersSection.jsx', 'p'],
 ]) {
   test(`${file}: one removal at a time, and the button says so`, () => {
@@ -32,7 +31,7 @@ for (const [file, row] of [
 }
 
 test('the armed labels carry what goes with the record', () => {
-  assert.match(source('EndpointManager.jsx'), /Remove it and its key/)
+  assert.match(source('models/ConnectionEditor.jsx'), /Its key is deleted from this machine/)
   assert.match(source('McpServersSection.jsx'), /Remove it and its launch command/)
 })
 
@@ -125,7 +124,7 @@ test('Escape keeps: an armed row is disarmed by the key, in every pane that uses
   assert.match(hook, /event\.stopPropagation\(\)/, 'and it does not also reach a dialog underneath')
   assert.match(hook, /setArmed\(\(\) => clearRow\(\)\)/, 'the arm goes, nothing is removed')
   assert.match(hook, /removeEventListener\('keydown', keyed\.current\.onKeyDown\)/, 'and the listener is detached with the control')
-  for (const pane of ['PluginsView.jsx', 'AutomationRule.jsx', 'EndpointManager.jsx', 'McpServersSection.jsx']) {
+  for (const pane of ['PluginsView.jsx', 'AutomationRule.jsx', 'McpServersSection.jsx']) {
     const file = source(pane)
     assert.match(file, /useArmedRow\(/, `${pane} uses the shared hook`)
     assert.match(file, /ref=\{armWatch\.buttonRef\}|buttonRef=\{armWatch\.buttonRef\}/, `${pane} puts the hook on its armed control`)

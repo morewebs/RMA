@@ -105,29 +105,7 @@ test('the installed Remove button is disabled while its own removal runs', () =>
   assert.match(view, /disabled=\{removing != null\}/)
 })
 
-test('an endpoint removal is a two-step confirm, and every other press disarms it', () => {
-  const pane = source('EndpointManager.jsx')
-  assert.match(pane, /import \{ armRow, clearRow, rowIsArmed \} from '\.\/row-confirm\.js'/)
-  assert.match(pane, /setArmed\(\(curr\) => armRow\(curr, entry\.id\)\)/)
-  assert.match(pane, /rowIsArmed\(armed, entry\.id\)/)
-  // The daemon call exists once, in the armed branch, so the first press
-  // cannot reach it. The window is wide enough for the arm watch's own two
-  // attributes, which sit between the class and the press on purpose.
-  assert.equal((pane.match(/remove\(entry\.id\)/g) ?? []).length, 1)
-  assert.match(pane, /className="pn-btn pn-btn--danger"[\s\S]{0,220}remove\(entry\.id\)/)
-  // Editing, testing, enabling and defaulting all disarm the row.
-  assert.equal((pane.match(/setArmed\(clearRow\(\)\)/g) ?? []).length, 7)
-  // The arm also ends when the row stops being the thing the user is looking
-  // at: the armed button watches its own visibility and its focus, and the
-  // shared hook ends the arm on either (use-armed-row.js, pinned below). An
-  // arm that survives a scroll is a first press nobody remembers making.
-  assert.match(pane, /import \{ useArmedRow \} from '\.\/use-armed-row\.js'/)
-  assert.match(pane, /const armWatch = useArmedRow\(armed, setArmed\)/)
-  assert.match(pane, /ref=\{armWatch\.buttonRef\}/)
-  assert.match(pane, /onBlur=\{armWatch\.onBlur\}/)
-})
-
-test('an MCP server removal is a two-step confirm too', () => {
+test('an MCP server removal is a two-step confirm', () => {
   const pane = source('McpServersSection.jsx')
   assert.match(pane, /import \{ armRow, clearRow, rowIsArmed \} from '\.\/row-confirm\.js'/)
   assert.match(pane, /setArmed\(\(curr\) => armRow\(curr, p\.id\)\)/)
@@ -167,7 +145,7 @@ test('an armed row ends when it leaves the viewport or loses focus', () => {
   // second copy of the condition.
   assert.doesNotMatch(hook, /setArmed\(clearRow\(\)\)/)
   // Every armed destructive row in the console watches its arm.
-  for (const pane of ['EndpointManager.jsx', 'McpServersSection.jsx', 'PluginsView.jsx', 'AutomationRule.jsx']) {
+  for (const pane of ['McpServersSection.jsx', 'PluginsView.jsx', 'AutomationRule.jsx']) {
     assert.match(source(pane), /useArmedRow\(/, `${pane} must watch its armed row`)
   }
 })

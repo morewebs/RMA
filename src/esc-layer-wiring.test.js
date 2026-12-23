@@ -37,7 +37,6 @@ const KNOWN = [
   'ChangesModal.jsx',
   'CommandPalette.jsx',
   'DeleteChatModal.jsx',
-  'EndpointManager.jsx',
   'FolderPickerModal.jsx',
   'HarnessManagerModal.jsx',
   'InstallPluginModal.jsx',
@@ -48,6 +47,8 @@ const KNOWN = [
   'ShortcutSheet.jsx',
   'SignInModal.jsx',
   'ViewPopup.jsx',
+  'models/ConnectModels.jsx',
+  'models/ConnectionEditor.jsx',
 ]
 
 test('every dialog in the console is in the family', () => {

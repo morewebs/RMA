@@ -66,10 +66,6 @@
   margin-block: 0;
 }
 
-.stg-panel .ep-unconfigured {
-  margin-block: 0;
-}
-
-.stg-panel .ep-new-action {
+.stg-panel .stg-models-actions {
   margin-block-start: var(--space-3);
 }

@@ -57,3 +57,30 @@ export function useConnections({ clientFor, keyFor }) {
     clearConnections,
   }), [here, connectionsState, connectionsFor, refreshConnections, applyConnection, clearConnections])
 }
+
+/// The same calls and values, with a null id meaning `targetId`: what a view
+/// scoped to another machine reads (MobileMachineScope.jsx).
+export function useScopedConnections(parent, targetId) {
+  const {
+    connectionsState: stateOf,
+    connectionsFor: read,
+    refreshConnections: refresh,
+    applyConnection: apply,
+  } = parent
+  // The calls keep their identity while the lists change, as the provider's do.
+  const calls = useMemo(() => ({
+    connectionsFor: (deviceId = null) => read(deviceId ?? targetId),
+    refreshConnections: (deviceId = null) => refresh(deviceId ?? targetId),
+    applyConnection: (deviceId, connection) => apply(deviceId ?? targetId, connection),
+  }), [read, refresh, apply, targetId])
+  return useMemo(() => {
+    const here = stateOf(targetId)
+    return {
+      ...calls,
+      connections: here.connections ?? NONE,
+      connectionsError: here.error,
+      chatgptSharing: here.chatgptSharing,
+      connectionsState: (deviceId = null) => stateOf(deviceId ?? targetId),
+    }
+  }, [calls, stateOf, targetId])
+}

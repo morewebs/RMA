@@ -56,19 +56,29 @@ test('a finished check with no result is not a pass', () => {
   assert.equal(outcome.save, null)
 })
 
-test('an address needs no scheme, and a credential in it is refused', () => {
-  for (const good of ['', 'localhost:4000', 'http://box/v1', 'https://api.example.com', '192.168.1.9:8080']) {
+test('any form of an address is let through, because the machine cleans it', () => {
+  for (const good of [
+    '', 'localhost:4000', 'http://box/v1', 'https://api.example.com', '192.168.1.9:8080', '[::1]:4000',
+    ' "http://localhost:4000/" ', 'http://localhost:4000//v1//', 'http://localhost:4000/v1/v1',
+    'http:/localhost:4000/v1', 'HTTP://LOCALHOST:4000/V1/', 'http://localhost:4000/v1/chat/completions',
+    'http://localhost:4000/v1/messages/', 'http://localhost:4000/v1/models?x=1#y', 'https://host/api/paas/v4',
+    'https://host/v1/models?owner=a@b',
+  ]) {
     assert.equal(addressProblem(good), null, good)
   }
-  assert.match(addressProblem('my server'), /spaces/)
+})
+
+test('a credential in the address or another protocol is refused', () => {
   assert.match(addressProblem('ftp://box'), /http/)
   assert.match(addressProblem('https://me:secret@box'), /Key field/)
+  assert.match(addressProblem('me:secret@box:4000/v1'), /Key field/)
 })
 
 test('a new server is named by itself, or by where it is', () => {
   assert.equal(suggestedName(draft, 'localhost:4000'), 'LiteLLM')
   assert.equal(suggestedName({}, 'http://localhost:4000/v1'), 'localhost:4000')
-  assert.equal(suggestedName({}, '::'), 'My server')
+  assert.equal(suggestedName({}, ' "http:/LOCALHOST:4000//v1" '), 'localhost:4000')
+  assert.equal(suggestedName({}, ''), 'My server')
 })
 
 test('following a check rides out a dropped poll and stops on a refusal', async () => {

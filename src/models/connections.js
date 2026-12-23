@@ -12,6 +12,9 @@ export const CHATGPT = 'chatgpt'
 // The order Apps are listed in everywhere here, so a row never moves when its
 // state changes. An App this build has no place for goes last, by name.
 const APP_ORDER = ['claude', 'codex', 'opencode', 'kilo', 'pi', 'freehand', 'grok', 'agy']
+/** The Apps that can take a connection, so their pages can point to Models. */
+export const CONNECTABLE_APPS = new Set(['claude', 'codex', 'opencode', 'kilo', 'pi', 'freehand'])
+
 const place = (id) => {
   const at = APP_ORDER.indexOf(id)
   return at < 0 ? APP_ORDER.length : at

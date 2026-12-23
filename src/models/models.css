@@ -1,0 +1,804 @@
+/* The Models tab and its connect dialog. It borrows the Apps window's tokens
+   (apps-manager.css) and adds only what a list of sources needs. */
+
+.mdl-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- the two tabs, in the title's place ---- */
+
+.mdl-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin-left: -10px;
+}
+
+.mdl-tab {
+  position: relative;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-3);
+  font: 650 var(--type-section) var(--font-sans);
+  cursor: pointer;
+}
+
+.mdl-tab:hover {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+.mdl-tab[aria-selected='true'] {
+  color: var(--text-1);
+}
+
+.mdl-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  right: 10px;
+  bottom: 2px;
+  left: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--text-1);
+}
+
+/* ---- the page ---- */
+
+.mdl-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.mdl-page {
+  display: grid;
+  gap: 32px;
+  max-width: 760px;
+  margin-inline: auto;
+  padding: 26px var(--apps-inset, 24px) 32px;
+}
+
+.mdl-page h3,
+.mdl-found h3 {
+  margin: 0;
+  color: var(--text-1);
+  font: 650 var(--type-section) var(--font-sans);
+}
+
+.mdl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.mdl-head p,
+.mdl-quiet {
+  margin: 3px 0 0;
+  color: var(--text-3);
+  font: 400 var(--type-ui) var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.mdl-head .dv-act {
+  flex: none;
+}
+
+.mdl-loading {
+  height: 60px;
+  border-radius: var(--radius-panel);
+  background: var(--surface-control);
+}
+
+.mdl-empty {
+  padding: 26px 20px;
+  border: 1px dashed var(--line-control);
+  border-radius: var(--radius-panel);
+  color: var(--text-1);
+  font: 600 var(--type-label) var(--font-sans);
+  text-align: center;
+}
+
+.mdl-empty p {
+  margin: 4px 0 0;
+  color: var(--text-3);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+/* ---- one connection ---- */
+
+.mdl-list {
+  margin: 0;
+  padding: 0;
+  border-block: 1px solid var(--line);
+  list-style: none;
+}
+
+.mdl-row + .mdl-row {
+  border-top: 1px solid var(--line);
+}
+
+.mdl-row-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 60px;
+}
+
+.mdl-row-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mdl-row-toggle:hover {
+  background: var(--surface-hover);
+}
+
+.mdl-caret {
+  color: var(--text-3);
+}
+
+.mdl-row[data-expanded] .mdl-caret {
+  rotate: 90deg;
+}
+
+.mdl-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  color: var(--text-2);
+}
+
+.mdl-row-name,
+.mdl-app-name {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.mdl-row-name {
+  font: 550 var(--type-label) var(--font-sans);
+}
+
+.mdl-row-name > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mdl-row-name small,
+.mdl-app-name small {
+  color: var(--text-3);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.mdl-row-summary {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.mdl-row-summary[data-tone='quiet'] { color: var(--text-3); }
+.mdl-row-summary[data-tone='warn'] { color: var(--attention); }
+
+.mdl-row-body {
+  display: grid;
+  gap: 20px;
+  padding: 6px 8px 22px 44px;
+}
+
+.mdl-block h4,
+.mdl-block h5 {
+  margin: 0;
+  color: var(--text-2);
+  font: 600 var(--type-ui) var(--font-sans);
+}
+
+.mdl-block h5 {
+  margin-top: 10px;
+  color: var(--text-3);
+  font: 500 var(--type-caption) var(--font-sans);
+}
+
+.mdl-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+}
+
+.mdl-block ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mdl-apps > li,
+.mdl-models li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding-block: 5px;
+}
+
+.mdl-models li {
+  min-height: 42px;
+}
+
+.mdl-app-name {
+  color: var(--text-1);
+  font: 500 var(--type-ui) var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.mdl-app-name small[data-tone='warn'],
+.mdl-results small[data-tone='warn'] {
+  color: var(--attention);
+}
+
+.mdl-model-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+}
+
+/* A server may list hundreds: they scroll here instead of burying the page. */
+.mdl-models[data-long] {
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--apps-scroll, var(--dot-idle)) transparent;
+}
+
+.mdl-models:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mdl-search {
+  width: min(220px, 60%);
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-1);
+  color-scheme: inherit;
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.mdl-type {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: transparent;
+  color: var(--text-3);
+  font: 400 var(--type-caption) var(--font-sans);
+  cursor: pointer;
+}
+
+.mdl-type:hover,
+.mdl-type[aria-expanded='true'] {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+.mdl-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--text-2);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.mdl-row-body > .mdl-notice {
+  margin-top: 0;
+}
+
+.mdl-notice[data-tone='warn'] {
+  border-color: color-mix(in srgb, var(--attention) 40%, transparent);
+}
+
+.mdl-notice p {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.mdl-notice strong {
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.mdl-notice .dv-act {
+  flex: none;
+}
+
+.mdl-line-error {
+  margin: 0;
+  color: var(--red);
+  font: 400 var(--type-ui) var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.mdl-link,
+.mdl-disclosure a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-accent);
+  white-space: nowrap;
+}
+
+.mdl-disclosure {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin-top: 10px;
+  color: var(--text-2);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.mdl-disclosure p {
+  margin: 0;
+}
+
+/* ---- defaults ---- */
+
+.mdl-default-list {
+  margin-top: 6px;
+}
+
+.mdl-default {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
+  align-items: center;
+  gap: 16px;
+  min-height: 48px;
+}
+
+.mdl-default-name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  color: var(--text-1);
+  font: 500 var(--type-ui) var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.mdl-default-value {
+  width: 100%;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.mdl-default-value > span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mdl-default-value small {
+  color: var(--text-3);
+  font: inherit;
+  font-weight: 400;
+}
+
+.mdl-default-value > svg:first-child:not(:last-child) {
+  color: var(--attention);
+}
+
+/* ---- the line on an App's own page ---- */
+
+.mdl-app-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  margin-top: 14px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mdl-app-link:hover {
+  background: var(--surface-hover);
+}
+
+.mdl-app-link > span {
+  display: grid;
+  min-width: 0;
+}
+
+.mdl-app-link strong {
+  color: var(--text-1);
+  font: 550 var(--type-ui) var(--font-sans);
+}
+
+.mdl-app-link small {
+  color: var(--text-3);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+/* ---- connecting ---- */
+
+/* One height for every step, so the dialog never recenters under the eye. */
+.dv-modal.mdl-connect {
+  display: flex;
+  flex-direction: column;
+  width: 480px;
+  height: min(600px, 100%);
+  max-height: 100%;
+  padding: 0;
+  overflow: hidden;
+}
+
+.mdl-connect > .dv-modal-head {
+  flex: none;
+  gap: 8px;
+  padding: 18px 20px 10px;
+}
+
+.mdl-connect .dv-modal-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  outline: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mdl-connect-form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.mdl-connect-body {
+  flex: 1;
+  min-height: 0;
+  padding: 2px 20px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dot-idle) transparent;
+}
+
+.mdl-connect-body .dv-host > input,
+.mdl-connect-body .dv-select {
+  min-width: 0;
+  height: 36px;
+}
+
+.mdl-connect :is(button, summary, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Its line is always there: a problem replaces the hint in place. */
+.mdl-field-note {
+  min-height: 18px;
+  margin: 5px 0 0;
+  color: var(--text-3);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.mdl-field-note[data-tone='error'] {
+  color: var(--red);
+}
+
+.mdl-options {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.mdl-option {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 62px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mdl-option:hover:not(:disabled) {
+  border-color: var(--line-control);
+  background: var(--surface-hover);
+}
+
+.mdl-option:disabled {
+  cursor: default;
+}
+
+.mdl-option:disabled :is(strong, .brand-mark-box, svg) {
+  opacity: 0.5;
+}
+
+.mdl-option > span:not(.brand-mark-box) {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mdl-option strong {
+  color: var(--text-1);
+  font: 600 var(--type-label) var(--font-sans);
+}
+
+.mdl-option small {
+  color: var(--text-3);
+  font: 400 var(--type-ui) var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.mdl-found {
+  margin-top: 24px;
+}
+
+.mdl-text-button {
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: transparent;
+  color: var(--text-accent);
+  font: 500 var(--type-ui) var(--font-sans);
+  cursor: pointer;
+}
+
+.mdl-text-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.mdl-steps {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mdl-steps > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  color: var(--text-1);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.mdl-steps > li:is([data-state='pending'], [data-state='skipped']) {
+  color: var(--text-3);
+}
+
+.mdl-steps small {
+  margin-left: auto;
+  color: var(--text-3);
+  font: inherit;
+}
+
+.mdl-step-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--surface-control);
+  color: var(--text-2);
+}
+
+[data-state='ok'] > .mdl-step-mark { color: var(--green); }
+[data-state='failed'] > .mdl-step-mark { color: var(--red); }
+
+.mdl-outcome {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.mdl-outcome strong {
+  color: var(--text-1);
+  font: 600 var(--type-label) var(--font-sans);
+}
+
+.mdl-outcome p {
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.mdl-outcome > .dv-host {
+  margin-top: 0;
+}
+
+.mdl-results {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mdl-results > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  color: var(--text-1);
+}
+
+.mdl-results small {
+  margin-left: auto;
+  color: var(--text-3);
+  font: inherit;
+  text-align: right;
+}
+
+.mdl-connect-foot {
+  flex: none;
+  padding: 10px 20px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.mdl-connect-foot > .mdl-quiet {
+  min-height: 18px;
+  margin: 0 0 10px;
+}
+
+.mdl-connect-foot > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.mdl-foot-back {
+  margin-right: auto;
+}
+
+/* ---- phone ---- */
+
+@media (max-width: 639px) {
+  .mdl-page {
+    gap: 26px;
+    padding: 18px 14px 28px;
+  }
+
+  .mdl-row-toggle {
+    gap: 9px;
+    padding-inline: 2px;
+  }
+
+  .mdl-row-body {
+    padding-inline: 4px;
+  }
+
+  .mdl-notice {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .mdl-notice .dv-act {
+    justify-content: center;
+  }
+
+  .mdl-default {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+    padding-block: 7px;
+  }
+
+  .mdl-tab,
+  .mdl-type,
+  .mdl-text-button,
+  .mdl-default-value.dv-select,
+  .mdl-page .dv-act,
+  .mdl-connect .dv-act,
+  .mdl-connect-body .dv-host > input,
+  .mdl-connect-body .dv-select {
+    min-height: var(--control-touch);
+  }
+
+  .mdl-search,
+  .mdl-connect-body .dv-host > input {
+    font-size: 16px;
+  }
+
+  .mdl-search {
+    height: var(--control-touch);
+  }
+}
+
+@media (max-width: 420px) {
+  .mdl-row-summary {
+    max-width: 38%;
+    text-align: right;
+  }
+
+  .mdl-head {
+    flex-wrap: wrap;
+  }
+}
+
+.mdl-connect[data-phone-screen] > .dv-modal-head,
+.mdl-connect[data-phone-screen] :is(.mdl-connect-body, .mdl-connect-foot) {
+  padding-inline: var(--space-4);
+}
+
+.dv-apps[data-phone-screen] .mdl-tabs {
+  margin-left: 0;
+}
+
+.dv-apps[data-phone-screen] .mdl-tab {
+  min-height: var(--control-touch);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .mdl-caret {
+    transition: rotate var(--motion-feedback) var(--motion-out);
+  }
+
+  /* What arrives late fades in where its room already was. */
+  html:not([data-reduce-motion]) :is(.mdl-outcome > *, .mdl-found .mdl-options) {
+    --motion-from: 0;
+    animation: ui-settle var(--motion-view) var(--motion-out);
+  }
+}

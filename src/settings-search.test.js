@@ -122,7 +122,7 @@ test('both layouts share the same destinations without exposing empty categories
   const web = visibleSettingGroups(false, { web: true })
   assert.deepEqual(web.map(({ id }) => id), ['chats', 'preferences', 'integrations', 'account', 'support'])
   assert.equal(searchSettings('Coding Apps')[0].section, 'harnesses')
-  assert.equal(settingLocation('models'), 'Coding Apps / Model endpoints')
+  assert.equal(settingLocation('models'), 'Coding Apps / Models')
   assert.equal(settingLocation('cloud'), 'Cloud account')
   assert.equal(settingLocation('browser'), 'Browser')
 })
@@ -195,13 +195,9 @@ test('the words a person types find the control, in the right order', () => {
   // The keyboard bar's one button.
   assert.equal(searchSettings('reset', index)[0].key, 'keyboard-reset')
   assert.equal(searchSettings('reset every shortcut', index)[0].key, 'keyboard-reset')
-  // The endpoint key control, and only for a harness that has endpoints.
-  assert.equal(searchSettings('api key', index)[0].key, 'models-key-claude')
-  assert.equal(
-    searchSettings('api key', withData({ harnesses: [] })).some((e) => e.section === 'models'),
-    false,
-    'no endpoint key row without a harness that has endpoints',
-  )
+  // A key belongs to a source, and Models is where one is replaced.
+  assert.ok(searchSettings('api key', index).some((e) => e.key === 'models-manage'))
+  assert.equal(searchSettings('ollama', index)[0].key, 'models-connect')
 })
 
 test('every query that should find nothing still finds nothing', () => {
@@ -228,46 +224,33 @@ test('no row is indexed twice, with or without data', () => {
     assert.ok(sections.has(entry.section), `${entry.key} points at ${entry.section}`)
   }
 })
-// ---- endpoints by the name their person gave them ----
+// ---- model sources by the name their person gave them ----
 
-const ENDPOINTS = {
-  claude: [
-    { id: 'e1', name: 'My gateway', base_url: 'https://gateway.internal:8080/v1', enabled: true },
-    { id: 'e2', name: 'Home relay', base_url: 'http://192.168.1.9:4000', enabled: false },
-  ],
-}
+const CONNECTIONS = [
+  { id: 'e1', kind: 'server', name: 'My gateway', base_url: 'https://gateway.internal:8080/v1', enabled: true },
+  { id: 'e2', kind: 'server', name: 'Home box', base_url: '192.168.1.9:4000', enabled: false },
+  { id: 'c1', kind: 'chatgpt', name: 'ChatGPT', account_label: 'you@example.com', enabled: true },
+]
 
-test('a named endpoint is findable by its name and by its host', () => {
-  const index = withData({ endpoints: ENDPOINTS })
-  assert.equal(searchSettings('my gateway', index)[0].key, 'endpoint-claude-e1')
-  assert.equal(searchSettings('gateway.internal', index)[0].key, 'endpoint-claude-e1', 'by its host')
-  assert.equal(searchSettings('192.168.1.9', index)[0].key, 'endpoint-claude-e2', 'a bare address too')
-  // The key row is still the one a key query lands on.
-  assert.equal(searchSettings('api key', index)[0].key, 'models-key-claude')
-  // And the endpoint row is not the key row.
-  assert.notEqual(searchSettings('my gateway', index)[0].key, 'models-key-claude')
+test('a model source is findable by its name, its host and its account', () => {
+  const index = withData({ connections: CONNECTIONS })
+  assert.equal(searchSettings('my gateway', index)[0].key, 'connection-e1')
+  assert.equal(searchSettings('gateway.internal', index)[0].key, 'connection-e1', 'by its host')
+  assert.equal(searchSettings('192.168.1.9', index)[0].key, 'connection-e2', 'a bare address too')
+  assert.equal(searchSettings('you@example.com', index)[0].key, 'connection-c1')
+  assert.match(index.find((e) => e.key === 'connection-e2').detail, /Off/)
 })
 
-test('a renamed endpoint is findable by the new name and not the old', () => {
-  const renamed = {
-    claude: [{ id: 'e1', name: 'Work gateway', base_url: 'https://gateway.internal:8080/v1', enabled: true }],
-  }
-  const index = withData({ endpoints: renamed })
-  assert.equal(searchSettings('work gateway', index)[0].key, 'endpoint-claude-e1')
-  assert.equal(
-    searchSettings('my gateway', index).some((e) => e.key === 'endpoint-claude-e1'),
-    false,
-    'the old name is gone with the rename',
-  )
+test('a renamed source is findable by the new name and not the old', () => {
+  const index = withData({ connections: [{ ...CONNECTIONS[0], name: 'Work gateway' }] })
+  assert.equal(searchSettings('work gateway', index)[0].key, 'connection-e1')
+  assert.equal(searchSettings('my gateway', index).some((e) => e.key === 'connection-e1'), false)
 })
 
-test('with no endpoints only the block and the key row are indexed', () => {
-  for (const endpoints of [undefined, {}, { claude: [] }]) {
-    const index = withData({ endpoints })
-    const modelRows = index.filter((e) => e.section === 'models')
-    assert.ok(modelRows.some((e) => e.key === 'models-claude'), 'the block stays')
-    assert.ok(modelRows.some((e) => e.key === 'models-key-claude'), 'the key row stays')
-    assert.equal(modelRows.filter((e) => e.key.startsWith('endpoint-')).length, 0, 'and nothing else')
+test('with no sources only the section and its two actions are indexed', () => {
+  for (const connections of [undefined, null, []]) {
+    const rows = withData({ connections }).filter((e) => e.section === 'models')
+    assert.deepEqual(rows.map((e) => e.key).sort(), ['models', 'models-connect', 'models-manage'])
   }
 })
 

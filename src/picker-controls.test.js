@@ -33,7 +33,7 @@ test('the controls that used to be native selects open PickerMenu', () => {
   // Named one by one: the rule above would pass just as well if a control
   // were dropped rather than rebuilt, and this is the list a reader is
   // looking for.
-  for (const file of ['AutomationForm.jsx', 'EndpointManager.jsx', 'PluginDiscover.jsx']) {
+  for (const file of ['AutomationForm.jsx', 'PluginDiscover.jsx']) {
     const text = source(file)
     assert.match(text, /import PickerMenu from '\.\/PickerMenu\.jsx'/, `${file} imports the engine`)
     if (file !== 'PluginDiscover.jsx') assert.match(text, /aria-haspopup="listbox"/)
@@ -44,6 +44,6 @@ test('the controls that used to be native selects open PickerMenu', () => {
   assert.match(source('AutomationForm.jsx'), /openPicker\('minute'\)/)
   assert.match(source('PluginDiscover.jsx'), /menus.trigger\('category'\)/)
   assert.match(source('PluginDiscover.jsx'), /menus.trigger\('market'\)/)
-  assert.match(source('EndpointManager.jsx'), /openPicker\('authKind'\)/)
+  assert.match(source('models/ConnectModels.jsx'), /menus.trigger\('auth'\)/)
   assert.match(source('use-anchored-picker.js'), /'aria-haspopup': 'listbox'/)
 })

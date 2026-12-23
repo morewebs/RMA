@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { NEEDS_NEWER_RMA, createConnectionsCache, readConnections } from './connections-cache.js'
+import { NEEDS_NEWER_RMA, connectionsProblem, createConnectionsCache, readConnections } from './connections-cache.js'
 
 const answer = (...ids) => ({
   connections: ids.map((id) => ({ id, name: id })),
@@ -75,7 +75,7 @@ test('an older RMA is named instead of answered with a bare 404', async () => {
   const missing = Object.assign(new Error('HTTP 404'), { status: 404 })
   await assert.rejects(cache.get('m', async () => { throw missing }), (err) => {
     assert.equal(err.code, NEEDS_NEWER_RMA)
-    assert.match(err.message, /Update RMA/)
+    assert.equal(connectionsProblem(err), 'Update RMA on this machine to use Models.')
     return true
   })
 })

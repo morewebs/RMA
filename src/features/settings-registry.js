@@ -19,7 +19,7 @@ export const ROW_FIELDS = ['key', 'section', 'label', 'detail', 'terms']
 // The key shapes settings-search.js builds from daemon data (`harness-<id>`,
 // `mcp-<id>`, `plugin-<slug>` and so on). A feature's section may not start
 // with one: a server or a plugin named like its row would answer twice.
-export const DYNAMIC_KEY_PREFIXES = ['harness', 'mcp', 'archived', 'plugin', 'models', 'endpoint', 'keyboard']
+export const DYNAMIC_KEY_PREFIXES = ['harness', 'mcp', 'archived', 'plugin', 'models', 'connection', 'keyboard']
 
 // The group a feature's new groups are placed before, so About RMA stays last.
 export const LAST_GROUP = 'support'

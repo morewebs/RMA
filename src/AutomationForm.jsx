@@ -23,7 +23,7 @@ import './automations.css'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import { pickable } from './harness-manager.js'
-import { EndpointManagerModal } from './EndpointManager.jsx'
+import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { errorCopy } from './error-copy.js'
 import LoadingIndicator from './LoadingIndicator.jsx'
 
@@ -124,7 +124,7 @@ export default function AutomationForm({ rule, onClose }) {
   const [picker, setPicker] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
-  const [managingEndpoints, setManagingEndpoints] = useState(false)
+  const [managingModels, setManagingModels] = useState(false)
 
   const [models, setModels] = useState([])
   const [modelsPending, setModelsPending] = useState(Boolean(harness))
@@ -207,7 +207,7 @@ export default function AutomationForm({ rule, onClose }) {
   }
 
   // Esc closes the form, unless a picker is open over it - that layer answers
-  // its own Esc - or a dialog is: "Manage endpoints" holds a layer of its own,
+  // its own Esc - or a dialog is: "Manage models" holds a layer of its own,
   // so the half-written rule is never closed by the key that closed it. Every
   // dialog shares the plumbing in dialog-focus.js: focus in, Tab kept inside,
   // the app inert behind, focus back on the opener.
@@ -601,9 +601,8 @@ export default function AutomationForm({ rule, onClose }) {
                             type="button"
                             onClick={() => {
                               setPicker(null)
-                              // open the endpoint manager for this harness on the
-                              // same machine the rule will run on
-                              setManagingEndpoints(true)
+                              // the Models tab of the machine the rule will run on
+                              setManagingModels(true)
                             }}
                           >
                             Manage models…
@@ -800,12 +799,12 @@ export default function AutomationForm({ rule, onClose }) {
           </details>
         </div>
 
-        {managingEndpoints && currentHarness && (
-          <EndpointManagerModal
-            harness={currentHarness.id}
-            deviceId={currentMachine?.machine.id ?? null}
-            where={currentMachine?.machine.name ?? 'this computer'}
-            onClose={() => setManagingEndpoints(false)}
+        {managingModels && currentHarness && (
+          <HarnessManagerModal
+            initialTab="models"
+            initialDeviceId={currentMachine?.machine.this_machine ? null : currentMachine?.machine.id ?? null}
+            stacked
+            onClose={() => setManagingModels(false)}
           />
         )}
         <footer className="af-foot">

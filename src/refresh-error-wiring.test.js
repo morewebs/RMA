@@ -26,20 +26,15 @@ test('a discover refresh that throws becomes a card with a Try again', () => {
   assert.match(pane, />\s*Try again\s*</)
 })
 
-test('a failed endpoint read is the error state, not the empty state, with a retry', () => {
-  const pane = source('EndpointManager.jsx')
-  assert.match(pane, /const \[loadError, setLoadError\] = useState\(null\)/)
-  assert.match(pane, /setLoadError\(errorCopy\(err\)\)/)
-  // A fresh read clears the old sentence before it asks.
-  assert.match(pane, /setPending\(true\)\s*\n\s*setLoadError\(null\)/)
-  // The skeleton is only for a read still running: a failure comes after it.
-  assert.match(pane, /\{pending \? \([\s\S]{0,240}\) : loadError \? \(/)
-  assert.match(pane, /The endpoint list could not be read/)
-  assert.match(pane, /\{loadError\}/)
-  assert.match(pane, /onClick=\{load\}[\s\S]{0,120}Try again/)
-  // The empty state cannot appear while the error does: it lives in the branch
-  // after the error row.
-  const emptyAt = pane.indexOf('No endpoints configured')
-  const errorAt = pane.indexOf('The endpoint list could not be read')
-  assert.ok(errorAt > 0 && emptyAt > errorAt, 'the empty line comes after the error branch')
+test('a failed read of the model sources is the error state, not the empty state', () => {
+  const pane = source('models/ModelsManager.jsx')
+  // The failure comes before the empty line, and each has its own branch.
+  const errorAt = pane.indexOf('These models could not be loaded.')
+  const emptyAt = pane.indexOf('No models connected')
+  assert.ok(errorAt > 0 && emptyAt > errorAt)
+  assert.match(pane, /: !connections \? \(/)
+  assert.match(pane, /connectionsProblem\(loadError\)/)
+  assert.match(pane, /onClick=\{reload\}[^>]*>Try again</)
+  // A list that failed to refresh stays, and says that it may be old.
+  assert.match(pane, /This list may be out of date\./)
 })

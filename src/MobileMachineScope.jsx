@@ -13,6 +13,7 @@ import PluginSettings from './PluginSettings.jsx'
 import { machinePickerItems, resolveScopeMachine } from './cloud.js'
 import { rememberCatalog } from './plugin-updates.js'
 import { errorCopy } from './error-copy.js'
+import { useScopedConnections } from './models/use-connections.js'
 import './mobile-machine-scope.css'
 
 const NO_PLUGINS = { builtin: [], installed: [], found: [], global_pending: [] }
@@ -414,6 +415,7 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
     (endpointId, deviceId = null) => parentEndpointModelsFor(endpointId, deviceId ?? targetId),
     [parentEndpointModelsFor, targetId],
   )
+  const scopedConnections = useScopedConnections(parent, targetId)
   const createMachine = useCallback(
     async (name, platform) => {
       const machine = await remoteApi.createMachine({ name, platform })
@@ -546,6 +548,7 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
       endpointsFor,
       refreshEndpoints,
       endpointModelsFor,
+      ...scopedConnections,
     }),
     [
       parent,
@@ -603,6 +606,7 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
       endpointsFor,
       refreshEndpoints,
       endpointModelsFor,
+      scopedConnections,
     ],
   )
 
