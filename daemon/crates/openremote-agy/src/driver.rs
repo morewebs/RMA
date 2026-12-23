@@ -44,7 +44,7 @@ pub struct Driver {
 }
 
 enum Mode {
-    Print(PrintDriver),
+    Print(Box<PrintDriver>),
     Acp(Box<AcpChat>),
 }
 
@@ -57,7 +57,7 @@ impl Driver {
     /// A chat in print mode. No process runs until the first prompt.
     pub fn spawn(resolution: &Resolution, opts: SpawnOptions) -> Result<Started, DriverError> {
         let (driver, rx) = PrintDriver::spawn(resolution, opts)?;
-        let mode = Mode::Print(driver);
+        let mode = Mode::Print(Box::new(driver));
         Ok((Self { mode }, rx))
     }
 
@@ -88,7 +88,7 @@ impl Driver {
         };
         let (driver, rx) = PrintDriver::spawn(resolution, opts)?;
         driver.note(format!("{LABEL} started without RMA's tools: {why}."));
-        let mode = Mode::Print(driver);
+        let mode = Mode::Print(Box::new(driver));
         Ok((Self { mode }, rx))
     }
 
