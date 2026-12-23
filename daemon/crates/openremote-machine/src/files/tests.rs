@@ -429,6 +429,57 @@ async fn encoding_and_line_ends_survive_changes() {
     assert_eq!(desk.bytes("old.txt"), b"caf\xE9\r\n1\r\n\xFC\r\n");
 }
 
+#[tokio::test]
+async fn json_has_to_come_as_text() {
+    let desk = Desk::new();
+    for content in [json!({ "name": "x", "exports": {} }), json!([1, 2])] {
+        let why = desk
+            .bad(
+                "Write",
+                json!({ "file_path": "package.json", "content": content }),
+            )
+            .await;
+        assert!(why.contains("exact text as a string"), "{why}");
+        assert!(!desk.at("package.json").exists());
+    }
+    let text = "{ \"b\": 1, \"a\": 2 }";
+    desk.good(
+        "Write",
+        json!({ "file_path": "package.json", "content": text }),
+    )
+    .await;
+    assert_eq!(desk.bytes("package.json"), text.as_bytes());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn changes_and_undo_keep_a_files_own_permissions() {
+    let desk = Desk::new();
+    let path = desk.put("secrets.env", "key=1\n");
+    let icacls = |args: &[&str]| {
+        let output = Command::new("icacls")
+            .arg(&path)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    icacls(&["/inheritance:r", "/grant:r", "*S-1-1-0:F"]);
+    let own = icacls(&[]);
+    assert!(!own.contains("(I)"), "{own}");
+    desk.good(
+        "Edit",
+        json!({ "file_path": "secrets.env", "old_string": "1", "new_string": "2" }),
+    )
+    .await;
+    assert_eq!(icacls(&[]), own);
+    let undone = desk.tools.undo(&path, Some(b"key=1\n"), b"key=2\n").await;
+    undone.unwrap();
+    assert_eq!(desk.bytes("secrets.env"), b"key=1\n");
+    assert_eq!(icacls(&[]), own);
+}
+
 // Edit
 
 #[tokio::test]
@@ -713,6 +764,61 @@ async fn grep_respects_gitignore_even_when_the_glob_fits() {
 }
 
 #[tokio::test]
+async fn grep_skips_a_folder_that_a_glob_leaves_out() {
+    let desk = Desk::new();
+    desk.put("vendor/a/b.js", "needle");
+    desk.put("src/vendor/c.js", "needle");
+    desk.put("dist/d.js", "needle");
+    desk.put("src/e.js", "needle");
+    desk.put("src/f.txt", "needle");
+    let ask = |glob: &str, path: &str| {
+        let args =
+            json!({ "pattern": "needle", "glob": glob, "path": path, "output_mode": "count" });
+        let desk = &desk;
+        async move { desk.good("Grep", args).await.replace('\\', "/") }
+    };
+    let found = ask("!vendor", ".").await;
+    assert!(
+        !found.contains("vendor") && found.contains("dist/d.js") && found.contains("src/f.txt"),
+        "{found}"
+    );
+    let found = ask("*.js,!vendor,!dist/", ".").await;
+    assert!(
+        found.contains("in 1 files") && found.contains("src/e.js:1"),
+        "{found}"
+    );
+    // The folder that was asked for is searched, whatever its name.
+    let found = ask("!vendor", "vendor").await;
+    assert!(found.contains("a/b.js:1"), "{found}");
+}
+
+#[tokio::test]
+async fn grep_spans_lines_whatever_ends_them() {
+    let desk = Desk::new();
+    desk.put("dos.js", "x\r\nfoo() {\r\n  bar();\r\n}\r\n");
+    let utf16 = "\u{feff}foo() {\r\n  bar();\r\n}\r\n".encode_utf16();
+    let utf16: Vec<u8> = utf16.flat_map(u16::to_le_bytes).collect();
+    desk.put("wide.js", utf16);
+    let ask = |pattern: &str, path: &str| {
+        let args = json!({ "pattern": pattern, "path": path, "multiline": true, "output_mode": "content" });
+        let desk = &desk;
+        async move { desk.good("Grep", args).await }
+    };
+    for pattern in [
+        r"foo\(\) \{\n  bar",
+        r"foo\(\) \{\r\n  bar",
+        r"foo\(\) \{\r?\n  bar",
+        r"\{$\s+bar",
+        r"foo.*bar",
+    ] {
+        let dos = ask(pattern, "dos.js").await;
+        assert_eq!(dos, "2:foo() {\n3:  bar();\n", "{pattern}");
+        let wide = ask(pattern, "wide.js").await;
+        assert_eq!(wide, "1:foo() {\n2:  bar();\n", "{pattern}");
+    }
+}
+
+#[tokio::test]
 async fn grep_stays_within_its_budget() {
     let desk = Desk::new();
     desk.put(
@@ -918,6 +1024,29 @@ async fn open_project_tells_the_whole_story() {
         "{again}"
     );
     assert!(again.contains("Part of: "), "{again}");
+}
+
+#[tokio::test]
+async fn imports_stay_inside_the_project_by_name() {
+    let desk = Desk::new();
+    let whole = show(&real(desk.dir.path()).join("proj").join("whole.md"));
+    desk.put("proj/whole.md", "Whole words.");
+    desk.put("proj/docs/near.md", "Near words.");
+    desk.put("outside.md", "Outside words.");
+    // The addresses are set aside for examples, so nothing answers there. That
+    // they are not asked shows in the time: a server that is missing keeps
+    // Windows waiting longer than rules may take.
+    desk.put(
+        "proj/CLAUDE.md",
+        format!(
+            "Top words. @\\\\192.0.2.1\\s\\x @//192.0.2.2/s/x @\\\\?\\UNC\\192.0.2.3\\s\\x @docs/../../outside.md @docs/../docs/near.md @{whole}"
+        ),
+    );
+    let rules = desk.tools.rules_for("a", &desk.at("proj")).await.unwrap();
+    for part in ["Top words.", "Near words.", "Whole words."] {
+        assert!(rules.contains(part), "{part} is not in:\n{rules}");
+    }
+    assert!(!rules.contains("Outside words."), "{rules}");
 }
 
 #[tokio::test]

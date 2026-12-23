@@ -40,6 +40,14 @@ impl Outcome {
         }
     }
 
+    /// A call that was cancelled.
+    pub fn stopped(text: impl Into<String>) -> Self {
+        Self {
+            stopped: true,
+            ..Self::fail(text)
+        }
+    }
+
     pub fn push_text(&mut self, text: impl Into<String>) {
         self.content
             .push(json!({ "type": "text", "text": text.into() }));

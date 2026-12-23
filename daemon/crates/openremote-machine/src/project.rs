@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::files::{Fence, Stop, Walk, hash, key, real};
-use crate::paths::{home_dir, show};
+use crate::paths::{home_dir, normalize, show};
 
 const MOST_RULES: usize = 24_000;
 const MOST_ENTRIES: usize = 120;
@@ -120,9 +120,16 @@ pub(crate) fn rules(
                 continue;
             };
             for import in imports(&text) {
-                let path = real(&holder.join(&import));
                 // Only the project's own files: a repository must not be able
-                // to pull others into the conversation.
+                // to pull others into the conversation. The name is checked
+                // before the disk is, because only looking at a network path
+                // already signs in to its server.
+                let path = normalize(&holder.join(&import));
+                if !key_inside(&path, root) {
+                    continue;
+                }
+                // And again for where links lead.
+                let path = real(&path);
                 if key_inside(&path, root) && is_text(&path) {
                     add(path, Some((*name).to_string()), &mut found);
                 }

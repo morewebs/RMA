@@ -1,12 +1,15 @@
 //! Real paths, folders that stay closed, and safe writes.
 
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6, ToSocketAddrs};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use super::native::{identity, same_access};
 use crate::paths::show;
 
 /// Set when nobody waits for the answer any more.
@@ -61,11 +64,80 @@ pub(crate) fn key(real: &Path) -> PathBuf {
     }
 }
 
+/// The server in a network path.
+fn server(real: &Path) -> Option<String> {
+    match real.components().next()? {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _) => {
+                Some(server.to_string_lossy().to_lowercase())
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether a real path can still be another name for a folder: a network
+/// share on Windows, a mount elsewhere.
+fn has_other_names(real: &Path) -> bool {
+    cfg!(unix) || server(real).is_some()
+}
+
+/// Whether a server's name or address is this computer's own.
+fn is_this_computer(server: &str) -> bool {
+    // A web share may carry a port, as in `server@SSL@443`.
+    let server = server.split('@').next().unwrap_or(server);
+    let server = server.trim_end_matches('.').to_ascii_lowercase();
+    // Linux on this computer has files of its own.
+    if server.is_empty() || matches!(server.as_str(), "wsl$" | "wsl.localhost") {
+        return false;
+    }
+    if server == "localhost" || server.ends_with(".localhost") {
+        return true;
+    }
+    if let Some(literal) = server.strip_suffix(".ipv6-literal.net") {
+        // `fe80--1s4` stands for `fe80::1%4`.
+        let (address, scope) = literal.split_once('s').unwrap_or((literal, "0"));
+        let address = address.replace('-', ":").parse::<Ipv6Addr>();
+        return address.is_ok_and(|address| {
+            is_own(SocketAddrV6::new(address, 0, 0, scope.parse().unwrap_or(0)).into())
+        });
+    }
+    (server.as_str(), 0)
+        .to_socket_addrs()
+        .is_ok_and(|mut found| found.any(is_own))
+}
+
+fn is_own(address: SocketAddr) -> bool {
+    let ip = address.ip().to_canonical();
+    if ip.is_loopback() || ip.is_unspecified() {
+        return true;
+    }
+    // The system lets a socket take only an address of this computer. Nothing
+    // listens on it.
+    let socket = match address.ip() {
+        IpAddr::V4(_) => tokio::net::TcpSocket::new_v4(),
+        IpAddr::V6(_) => tokio::net::TcpSocket::new_v6(),
+    };
+    socket.is_ok_and(|socket| socket.bind(address).is_ok())
+}
+
 /// Folders the tools do not open.
 #[derive(Clone)]
 pub(crate) struct Fence {
     private: Vec<PathBuf>,
     allowed: PathBuf,
+    /// The same folders, known whatever name leads to them.
+    private_ids: Vec<(u64, u64)>,
+    allowed_id: Option<(u64, u64)>,
+    known: Arc<Known>,
+}
+
+/// What was looked up already. A fence lasts one call, so it stays true.
+#[derive(Default)]
+struct Known {
+    folders: Mutex<HashMap<PathBuf, bool>>,
+    servers: Mutex<HashMap<String, bool>>,
 }
 
 impl Fence {
@@ -74,18 +146,73 @@ impl Fence {
         Self {
             private: private.iter().map(|dir| key(&real(dir))).collect(),
             allowed: key(&real(allowed)),
+            private_ids: private.iter().filter_map(|dir| identity(dir)).collect(),
+            allowed_id: identity(allowed),
+            known: Arc::default(),
         }
     }
 
     pub fn hides(&self, real: &Path) -> bool {
         let key = key(real);
-        self.private.iter().any(|dir| key.starts_with(dir)) && !key.starts_with(&self.allowed)
+        if self.private.is_empty() || key.starts_with(&self.allowed) {
+            return false;
+        }
+        self.private.iter().any(|dir| key.starts_with(dir))
+            || self.is_own_share(real)
+            || has_other_names(real) && self.is_same_folder(real)
+    }
+
+    /// A share of this computer can hold a private folder under any name, and
+    /// not every server tells which folder it really is.
+    fn is_own_share(&self, real: &Path) -> bool {
+        let Some(server) = server(real) else {
+            return false;
+        };
+        let servers = || {
+            let servers = &self.known.servers;
+            servers.lock().unwrap_or_else(PoisonError::into_inner)
+        };
+        let known = servers().get(&server).copied();
+        known.unwrap_or_else(|| {
+            let own = is_this_computer(&server);
+            servers().insert(server, own);
+            own
+        })
+    }
+
+    /// Whether a private folder is on the way to `real` under another name.
+    fn is_same_folder(&self, real: &Path) -> bool {
+        let folders = || {
+            let folders = &self.known.folders;
+            folders.lock().unwrap_or_else(PoisonError::into_inner)
+        };
+        let mut hidden = false;
+        let mut looked = Vec::new();
+        for dir in real.ancestors() {
+            let known = folders().get(dir).copied();
+            if let Some(known) = known {
+                hidden = known;
+                break;
+            }
+            looked.push(dir.to_path_buf());
+            let Some(id) = identity(dir) else {
+                continue;
+            };
+            hidden = self.private_ids.contains(&id);
+            if hidden || self.allowed_id == Some(id) {
+                break;
+            }
+        }
+        folders().extend(looked.into_iter().map(|dir| (dir, hidden)));
+        hidden
     }
 
     /// Whether a walk from `root` could meet a private folder at all.
     pub fn matters_below(&self, root: &Path) -> bool {
-        let root = key(root);
-        self.private.iter().any(|dir| dir.starts_with(&root))
+        let below = key(root);
+        self.private
+            .iter()
+            .any(|dir| has_other_names(root) || dir.starts_with(&below))
     }
 
     /// The real path, or why the tools do not open it.
@@ -93,6 +220,12 @@ impl Fence {
         #[cfg(windows)]
         refuse_odd_names(path)?;
         let real = real(path);
+        if !self.private.is_empty() && self.is_own_share(&real) {
+            return Err(format!(
+                "{} goes to this computer through the network. Give the path on its own drive instead, such as C:\\Users.",
+                show(path)
+            ));
+        }
         if self.hides(&real) {
             return Err(format!(
                 "{} is in a folder that holds this computer's sign-in keys. File tools do not open it.",
@@ -107,7 +240,7 @@ impl Fence {
 #[cfg(windows)]
 fn refuse_odd_names(path: &Path) -> Result<(), String> {
     for part in path.components() {
-        let std::path::Component::Normal(name) = part else {
+        let Component::Normal(name) = part else {
             continue;
         };
         let name = name.to_string_lossy();
@@ -161,7 +294,8 @@ fn busy(error: &io::Error) -> bool {
 }
 
 /// Puts `bytes` in the file at a real path, all or nothing where the system
-/// allows it. Mode, attributes and owner stay as they were.
+/// allows it. Permissions and attributes stay as they were, and on Unix the
+/// owner.
 pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_with(path, bytes, |from, to| fs::rename(from, to))
 }
@@ -208,8 +342,12 @@ fn write_with(
 /// Fills the temp file. False when it cannot stand in for the original.
 fn fill(temp: &Path, path: &Path, exists: bool, bytes: &[u8]) -> io::Result<bool> {
     let mut file = if exists {
+        // Before the text is in it, so nobody else can read it there.
+        if !same_access(path, temp)? {
+            return Ok(false);
+        }
         // Copying first brings mode, attributes and extended data along.
-        fs::copy(path, temp)?;
+        patiently(|| fs::copy(path, temp))?;
         if !same_owner(path, temp)? {
             return Ok(false);
         }
@@ -327,6 +465,119 @@ mod tests {
         assert!(refused.is_err());
         assert_eq!(fs::read(&file).unwrap(), b"old");
         assert_eq!(names(dir.path()), ["a.txt"]);
+    }
+
+    #[test]
+    fn a_private_folder_is_known_under_another_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let private = dir.path().join("private");
+        let logs = private.join("logs");
+        fs::create_dir_all(&logs).unwrap();
+        fs::create_dir(dir.path().join("open")).unwrap();
+        fs::write(private.join("token"), "x").unwrap();
+        let mut fence = Fence::new(std::slice::from_ref(&private), &logs);
+        // As if these paths came through a mount: the names do not match.
+        fence.private = vec![PathBuf::from("elsewhere")];
+        fence.allowed = PathBuf::from("elsewhere/logs");
+        for _ in 0..2 {
+            assert!(fence.is_same_folder(&private));
+            assert!(fence.is_same_folder(&private.join("token")));
+            assert!(fence.is_same_folder(&private.join("not/there/yet")));
+            assert!(!fence.is_same_folder(&logs.join("1.log")));
+            assert!(!fence.is_same_folder(&dir.path().join("open/a.txt")));
+        }
+    }
+
+    #[test]
+    fn this_computer_is_known_by_every_name() {
+        for name in [
+            "localhost",
+            "LOCALHOST.",
+            "localhost@80",
+            "127.0.0.1",
+            "127.1.2.3",
+            "0--1.ipv6-literal.net",
+        ] {
+            assert!(is_this_computer(name), "{name}");
+        }
+        // The last two are addresses set aside for examples.
+        for name in [
+            "",
+            "wsl$",
+            "wsl.localhost",
+            "192.0.2.7",
+            "2001-db8--7.ipv6-literal.net",
+        ] {
+            assert!(!is_this_computer(name), "{name}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_share_of_this_computer_is_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let private = dir.path().join("private");
+        fs::create_dir(&private).unwrap();
+        fs::write(private.join("token"), "x").unwrap();
+        let fence = Fence::new(std::slice::from_ref(&private), &private.join("logs"));
+        let local = show(&real(&private.join("token")));
+        let share = local.replacen(':', "$", 1);
+        // Closed whether or not this account may open the share.
+        for server in ["localhost", "127.0.0.1", "LocalHost."] {
+            for start in [r"\\", r"\\?\UNC\"] {
+                let path = PathBuf::from(format!(r"{start}{server}\{share}"));
+                assert!(fence.hides(&path), "{}", path.display());
+                assert!(fence.matters_below(&path));
+                let why = fence.open(&path).unwrap_err();
+                assert!(why.contains("through the network"), "{why}");
+            }
+        }
+        // Where the share opens, the folder itself is known too.
+        let path = PathBuf::from(format!(r"\\localhost\{share}"));
+        if identity(&path).is_some() {
+            assert!(fence.is_same_folder(&path));
+        }
+        // With nothing to protect, shares stay open.
+        assert!(!Fence::new(&[], Path::new("none")).hides(&path));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_keeps_its_own_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("secrets.env");
+        fs::write(&file, "old").unwrap();
+        let icacls = |args: &[&str]| {
+            let output = std::process::Command::new("icacls")
+                .arg(&file)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+        // Everyone, by number, as the name differs between languages.
+        icacls(&["/inheritance:r", "/grant:r", "*S-1-1-0:F"]);
+        let before = icacls(&[]);
+        assert!(!before.contains("(I)"), "{before}");
+
+        // The permissions are there before any text is.
+        let temp = Temp(dir.path().join("temp"));
+        assert!(same_access(&file, &temp.0).unwrap());
+        assert_eq!(fs::read(&temp.0).unwrap(), b"");
+        drop(temp);
+
+        // Through the rename, not by writing over the file itself.
+        let renamed = AtomicBool::new(false);
+        write_with(&file, b"new", |from, to| {
+            renamed.store(true, Ordering::Relaxed);
+            fs::rename(from, to)
+        })
+        .unwrap();
+        assert!(renamed.into_inner());
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+        assert_eq!(icacls(&[]), before);
+        assert_eq!(names(dir.path()), ["secrets.env"]);
     }
 
     #[cfg(windows)]

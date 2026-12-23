@@ -82,6 +82,10 @@ pub enum OAuthError {
     /// The server refused: the code, verifier or refresh token is no good.
     #[error("{0}")]
     Refused(String),
+    /// Any other answer without tokens, such as a server that is down for a
+    /// moment. It says nothing about the sign-in, so asking again may work.
+    #[error("{0}")]
+    Failed(String),
 }
 
 fn tokens_from(response: crate::https::Response) -> Result<Tokens, OAuthError> {
@@ -92,11 +96,15 @@ fn tokens_from(response: crate::https::Response) -> Result<Tokens, OAuthError> {
             .or(body["error"].as_str())
             .unwrap_or("sign-in was refused")
             .to_string();
-        return Err(OAuthError::Refused(why));
+        return Err(if body["error"] == "invalid_grant" {
+            OAuthError::Refused(why)
+        } else {
+            OAuthError::Failed(why)
+        });
     }
     let access_token = body["access_token"]
         .as_str()
-        .ok_or_else(|| OAuthError::Refused("no access token in the answer".into()))?
+        .ok_or_else(|| OAuthError::Failed("no access token in the answer".into()))?
         .to_string();
     Ok(Tokens {
         access_token,
@@ -161,6 +169,36 @@ pub async fn revoke(http: &Http, issuer: &str, client_id: &str, token: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only `invalid_grant` ends a sign-in. A server that is down, or an
+    /// answer from something in between, does not.
+    #[test]
+    fn only_a_refused_grant_is_a_refusal() {
+        let answer = |status, body: &str| {
+            tokens_from(crate::https::Response {
+                status,
+                headers: http::HeaderMap::new(),
+                body: body.as_bytes().to_vec(),
+            })
+        };
+        let refused = answer(
+            400,
+            r#"{"error":"invalid_grant","error_description":"Refresh token was revoked"}"#,
+        );
+        assert!(
+            matches!(&refused, Err(OAuthError::Refused(why)) if why == "Refresh token was revoked"),
+            "{refused:?}"
+        );
+        for (status, body) in [
+            (503, r#"{"error":"temporarily_unavailable"}"#),
+            (429, r#"{"error":"rate_limited"}"#),
+            (502, "<html>Bad gateway</html>"),
+            (200, "{}"),
+        ] {
+            let failed = answer(status, body);
+            assert!(matches!(failed, Err(OAuthError::Failed(_))), "{failed:?}");
+        }
+    }
 
     #[test]
     fn s256_matches_the_rfc_7636_example() {

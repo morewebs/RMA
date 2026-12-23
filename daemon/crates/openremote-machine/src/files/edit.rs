@@ -97,10 +97,19 @@ fn apply_one(text: &str, change: &Change) -> Result<String, String> {
         |old: &str| -> Vec<usize> { file.text.match_indices(old).map(|(at, _)| at).collect() };
     let mut hits = find(&old);
     if hits.is_empty() {
-        if let Some((bare_old, bare_new)) = without_numbers(&old, &new) {
-            hits = find(&bare_old);
+        if let Some((number, bare_old, bare_new)) = without_numbers(&old, &new) {
+            // The number has to fit, or it is not one that Read gave: rows of
+            // data can begin with a number and a tab as well. It names one
+            // place, so it cannot stand for every one.
+            if !change.all {
+                hits.extend(
+                    line_start(&file.text, number)
+                        .filter(|at| file.text[*at..].starts_with(&bare_old)),
+                );
+            }
+            old = bare_old;
             if !hits.is_empty() {
-                (old, new) = (bare_old, bare_new);
+                new = bare_new;
             }
         }
     }
@@ -128,10 +137,19 @@ fn apply_one(text: &str, change: &Change) -> Result<String, String> {
     Ok(out)
 }
 
-/// The same change without line numbers copied from Read. Only when every old
-/// line has one and they count up, so real text is not taken for numbers.
-fn without_numbers(old: &str, new: &str) -> Option<(String, String)> {
-    let old = strip_numbers(old)?;
+/// Where a line begins, counted from 1.
+fn line_start(text: &str, number: usize) -> Option<usize> {
+    match number.checked_sub(2) {
+        None => (number == 1).then_some(0),
+        Some(before) => text.match_indices('\n').nth(before).map(|(at, _)| at + 1),
+    }
+}
+
+/// The same change without line numbers copied from Read, and the first of
+/// them. Only when every old line has one and they count up, so real text is
+/// not taken for numbers.
+fn without_numbers(old: &str, new: &str) -> Option<(usize, String, String)> {
+    let (number, old) = strip_numbers(old)?;
     // New text may be written with or without them, but not half and half.
     let rows = |text: &str| {
         text.lines()
@@ -146,21 +164,22 @@ fn without_numbers(old: &str, new: &str) -> Option<(String, String)> {
             .collect(),
         _ => return None,
     };
-    Some((old, new))
+    Some((number, old, new))
 }
 
-fn strip_numbers(text: &str) -> Option<String> {
+fn strip_numbers(text: &str) -> Option<(usize, String)> {
     let mut out = String::with_capacity(text.len());
+    let first = split_number(text)?.0;
     let mut before = None;
     for line in text.split_inclusive('\n') {
         let (number, rest) = split_number(line)?;
-        if before.is_some_and(|before| number != before + 1) {
+        if before.is_some_and(|before: usize| before.checked_add(1) != Some(number)) {
             return None;
         }
         before = Some(number);
         out.push_str(rest);
     }
-    (!out.trim().is_empty()).then_some(out)
+    (!out.trim().is_empty()).then_some((first, out))
 }
 
 fn split_number(line: &str) -> Option<(usize, &str)> {
@@ -211,7 +230,9 @@ fn not_found(text: &str, old: &str, new: &str) -> String {
         out.push_str(" Nothing in it looks similar. Read the file again to see what it says now.");
         return out;
     };
-    out.push_str(if only_spaces {
+    // Text that is there, but not at the line number that came with it, does
+    // not differ at all.
+    out.push_str(if only_spaces && !text.contains(old) {
         " These lines differ from it only in spaces, tabs or blank ends:\n"
     } else {
         " The closest lines are:\n"
@@ -326,6 +347,55 @@ mod tests {
         );
         // Numbers that do not count up are the file's own business.
         assert!(one(text, "1\tfn a() {\n9\t    1\n", "x").is_err());
+    }
+
+    #[test]
+    fn a_line_number_has_to_fit_the_line() {
+        // Row 42 is gone. The number is data, and row 41 is not what was meant.
+        let rows = "41\tactive\n43\tidle\n";
+        let error = one(rows, "42\tactive", "42\tclosed").unwrap_err();
+        assert!(error.contains("     1\t41\tactive"), "{error}");
+        let all = |old: &str| Change {
+            old: old.into(),
+            new: "x".into(),
+            all: true,
+        };
+        assert!(apply(rows, &[all("42\tactive")]).is_err());
+        assert!(apply("a\nb\n", &[all("1\ta")]).is_err());
+
+        // The number picks the right one of several.
+        assert_eq!(
+            one("go()\nx\ngo()\n", "3\tgo()", "stop()").unwrap(),
+            "go()\nx\nstop()\n"
+        );
+        assert_eq!(one("a\r\nb\r\n", "2\tb", "2\tc").unwrap(), "a\r\nc\r\n");
+        // Not at the start of the line, past the end, and no line at all.
+        for old in [
+            "1\to()",
+            "9\tgo()",
+            "0\tgo()",
+            "18446744073709551615\tgo()\n0\tx",
+        ] {
+            assert!(one("go()\nx\n", old, "y").is_err(), "{old}");
+        }
+        let moved = one("new\ngo()\n", "1\tgo()", "stop()").unwrap_err();
+        assert!(
+            moved.contains("closest lines") && moved.contains("     2\tgo()"),
+            "{moved}"
+        );
+    }
+
+    #[test]
+    fn many_replacements_in_a_large_file_are_quick() {
+        // Work that grows with matches times size would take minutes here.
+        let text = "a,b,c,d,e,f,g,h,i,j\r\n".repeat(100_000);
+        let all = Change {
+            old: "c".into(),
+            new: "C".into(),
+            all: true,
+        };
+        let done = apply(&text, &[all]).unwrap();
+        assert_eq!(done, text.replace('c', "C"));
     }
 
     #[test]

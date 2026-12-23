@@ -2,6 +2,7 @@
 //! terminal control codes, progress bars at their last state, and cut to a
 //! budget that keeps the start and the end.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
 use std::time::Instant;
@@ -17,7 +18,7 @@ const LONG_LINE: usize = 64 * 1024;
 
 /// Turns the raw bytes of a command into clean text, whatever way the bytes
 /// were split over reads.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Cleaner {
     pending: Vec<u8>,
     /// The last line was UTF-16.
@@ -89,8 +90,13 @@ impl Cleaner {
         out
     }
 
-    pub fn has_pending(&self) -> bool {
-        !self.pending.is_empty()
+    /// What `flush` would pass on now. Empty while there is only the start of
+    /// something, such as a carriage return whose newline may still come.
+    fn peek(&self) -> String {
+        if self.pending.is_empty() {
+            return String::new();
+        }
+        self.clone().flush(false)
     }
 
     /// Adds a line's last state. A redraw of a line that was already passed
@@ -266,9 +272,9 @@ fn clean(text: &str) -> String {
     out
 }
 
-/// Output nobody has been given yet: all of it while it fits the budget, else
-/// its start and its end.
-#[derive(Default)]
+/// A stretch of output: all of it while it fits the budget, else its start
+/// and its end.
+#[derive(Clone, Default)]
 struct Fresh {
     head: String,
     head_chars: usize,
@@ -369,14 +375,17 @@ fn grouped(number: usize) -> String {
     out
 }
 
-/// Takes a command's bytes: all clean text goes to its log, and what nobody
-/// has seen is kept for the next result.
+/// Takes a command's bytes: all clean text goes to its log, and each reader
+/// is given what it has not had yet.
 pub(crate) struct Sink {
     log: Option<File>,
     log_name: String,
     logged: u64,
     cleaner: Cleaner,
-    fresh: Fresh,
+    /// Everything so far, for whoever has read nothing yet.
+    whole: Fresh,
+    /// What came since each reader last took its output.
+    fresh: HashMap<String, Fresh>,
     last: Instant,
 }
 
@@ -394,7 +403,8 @@ impl Sink {
             log_name,
             logged: 0,
             cleaner: Cleaner::default(),
-            fresh: Fresh::default(),
+            whole: Fresh::default(),
+            fresh: HashMap::new(),
             last: Instant::now(),
         }
     }
@@ -411,9 +421,10 @@ impl Sink {
         self.add(&text);
     }
 
-    /// Whether there is output nobody has been given.
-    pub fn has_new(&self) -> bool {
-        !self.fresh.is_empty() || self.cleaner.has_pending()
+    /// Whether there is output this reader has not been given.
+    pub fn has_new(&self, reader: &str) -> bool {
+        let fresh = self.fresh.get(reader).unwrap_or(&self.whole);
+        !fresh.is_empty() || !self.cleaner.peek().is_empty()
     }
 
     /// When the command last printed something.
@@ -421,21 +432,33 @@ impl Sink {
         self.last
     }
 
-    /// The output since the last time, within the budget.
-    pub fn take(&mut self) -> Taken {
+    /// The output since this reader's last time, within the budget. The first
+    /// time that is all of it.
+    pub fn take(&mut self, reader: &str) -> Taken {
         self.flush(false);
-        let (text, cut) = std::mem::take(&mut self.fresh).render(&self.log_name);
+        let last = self.fresh.insert(reader.to_owned(), Fresh::default());
+        let (text, cut) = last.as_ref().unwrap_or(&self.whole).render(&self.log_name);
         Taken {
             text: text.trim_end().to_owned(),
             cut,
         }
     }
 
+    /// All output so far, within the budget. No reader misses anything by it.
+    pub fn whole(&self) -> String {
+        let mut whole = self.whole.clone();
+        whole.push(&self.cleaner.peek());
+        whole.render(&self.log_name).0.trim_end().to_owned()
+    }
+
     fn add(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
-        self.fresh.push(text);
+        self.whole.push(text);
+        for fresh in self.fresh.values_mut() {
+            fresh.push(text);
+        }
         let Some(log) = &mut self.log else { return };
         let room = LOG_LIMIT.saturating_sub(self.logged);
         let fits = usize::try_from(room).map_or(true, |room| text.len() <= room);
@@ -548,7 +571,7 @@ mod tests {
             for chunk in full.as_bytes().chunks(8_191) {
                 sink.feed(chunk);
             }
-            let taken = sink.take();
+            let taken = sink.take("a");
             assert!(taken.cut);
             assert!(taken.text.chars().count() < BUDGET + 200);
             assert!(taken.text.starts_with("line 000000\n"));
@@ -577,10 +600,40 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut sink = sink(&dir);
         sink.feed(b"one\ntw");
-        assert_eq!(sink.take().text, "one\ntw");
-        assert!(!sink.has_new());
+        assert_eq!(sink.take("a").text, "one\ntw");
+        assert!(!sink.has_new("a"));
         sink.feed(b"o\nthree\n");
-        assert_eq!(sink.take().text, "o\nthree");
+        assert_eq!(sink.take("a").text, "o\nthree");
+    }
+
+    #[test]
+    fn readers_do_not_take_output_from_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut sink = sink(&dir);
+        sink.feed(b"one\n10%");
+        assert_eq!(sink.whole(), "one\n10%");
+        sink.feed(b"\r20%\ntwo\n");
+        // Looking at it did not break the progress line in two.
+        assert_eq!(sink.take("a").text, "one\n20%\ntwo");
+        assert!(sink.has_new("b") && !sink.has_new("a"));
+        assert_eq!(sink.take("b").text, "one\n20%\ntwo");
+        sink.feed(b"three\n");
+        assert_eq!(sink.take("b").text, "three");
+        assert_eq!(sink.take("a").text, "three");
+        assert_eq!(sink.whole(), "one\n20%\ntwo\nthree");
+    }
+
+    #[test]
+    fn the_start_of_something_is_not_news() {
+        let dir = tempfile::tempdir().unwrap();
+        let begun: [&[u8]; 3] = [b"10%\r", b"10%\x1b[3", b"10%\xe6\x97"];
+        for bytes in begun {
+            let mut sink = sink(&dir);
+            sink.feed(bytes);
+            assert!(sink.has_new("a"));
+            assert_eq!(sink.take("a").text, "10%");
+            assert!(!sink.has_new("a"), "{bytes:?}");
+        }
     }
 
     #[test]
@@ -592,7 +645,7 @@ mod tests {
             sink.feed(chunk.as_bytes());
         }
         sink.feed(b"the end\n");
-        assert!(sink.take().text.ends_with("the end"));
+        assert!(sink.take("a").text.ends_with("the end"));
         let size = std::fs::metadata(dir.path().join("a.log")).unwrap().len();
         assert!(
             (LOG_LIMIT - 1_048_576..=LOG_LIMIT + 100).contains(&size),

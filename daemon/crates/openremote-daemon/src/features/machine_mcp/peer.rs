@@ -1,6 +1,7 @@
 //! What the hosted gateway asks of this computer: which tools there are, one
 //! tool call, and to stop one.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use axum::body::Bytes;
@@ -9,12 +10,13 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Extension, Json, Router};
-use openremote_machine::Call;
+use openremote_machine::{Call, Computer};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::{MachineMcp, Refusal, computer, computer_name, off};
+use super::activity::sha256_hex;
+use super::{MachineMcp, Refusal, computer_name, off, projects};
 use crate::app::App;
 use crate::host::PeerOrigin;
 
@@ -85,13 +87,17 @@ async fn describe(
 ) -> Result<Json<Value>, Refusal> {
     from_gateway(&app, origin.as_ref())?;
     let body: DescribeBody = parsed(&body)?;
-    let admitted = MachineMcp::admit(&app, &body.endpoint_id)?;
-    let computer = computer(&app).await;
-    let described = app
-        .machine_mcp
-        .engine()
-        .describe(&computer, admitted.access)
-        .await;
+    let access = MachineMcp::allowed(&app, &body.endpoint_id)?;
+    let feature = &app.machine_mcp;
+    let (start_in, projects) = tokio::join!(feature.start_in(), projects(&app));
+    let computer = Computer {
+        name: computer_name(&app),
+        // A folder that does not answer is still where work starts once it
+        // does.
+        start_in: start_in.unwrap_or_else(|chosen| chosen),
+        projects,
+    };
+    let described = feature.engine().describe(&computer, access).await;
     Ok(Json(json!({
         "computer": computer.name,
         "platform": app.cloud.config().platform,
@@ -103,7 +109,8 @@ async fn describe(
 #[derive(Deserialize)]
 struct Agent {
     id: String,
-    /// Missing from a gateway that does not send it yet.
+    /// The app, as [`client_key`] names it. Missing from a gateway that does
+    /// not send it yet.
     client: Option<String>,
     #[serde(default)]
     name: String,
@@ -133,14 +140,24 @@ async fn call(
             "a call names itself and its agent",
         ));
     }
-    let admitted = MachineMcp::admit(&app, &body.endpoint_id)?;
-    let computer = computer(&app).await;
     let feature = &app.machine_mcp;
-    // The access level may have been lowered since, while the computer was
-    // looked at. It is read again as the call starts.
-    let access = match feature.live(&app) {
-        Some((endpoint, access)) if endpoint.id == body.endpoint_id => access.min(admitted.access),
-        _ => return Err(off()),
+    let admission = feature.engine().admit();
+    MachineMcp::allowed(&app, &body.endpoint_id)?;
+    let start_in = match feature.start_in().await {
+        Ok(folder) => folder,
+        Err(chosen) => {
+            let result = no_start_folder(&chosen);
+            return Ok(answered(&body.call_id, &result));
+        }
+    };
+    // Asked last, because the answer may have changed while the folder was
+    // looked for.
+    let access = MachineMcp::allowed(&app, &body.endpoint_id)?;
+    let computer = Computer {
+        name: computer_name(&app),
+        start_in,
+        // Only a description names them.
+        projects: Vec::new(),
     };
     let command = body.arguments["command"]
         .as_str()
@@ -152,6 +169,9 @@ async fn call(
         "" => "Agent".to_string(),
         name => name.to_string(),
     };
+    // A gateway that does not name the app gives its name at least.
+    let app_key = body.agent.client.as_deref().unwrap_or(&agent_name);
+    MachineMcp::meet(&app, app_key);
     let result = feature
         .engine()
         .call(
@@ -164,12 +184,28 @@ async fn call(
                 agent_name,
                 tool: body.tool,
                 arguments: body.arguments,
+                admission: Some(admission),
             },
         )
         .await;
     feature.activity().forget_command(&body.call_id);
-    drop(admitted);
-    Ok(Json(json!({"call_id": body.call_id, "result": result})).into_response())
+    Ok(answered(&body.call_id, &result))
+}
+
+fn answered(call_id: &str, result: &Value) -> Response {
+    Json(json!({"call_id": call_id, "result": result})).into_response()
+}
+
+/// The tool result of a call that did not start for want of a folder to
+/// start in.
+fn no_start_folder(folder: &Path) -> Value {
+    let text = format!(
+        "Nothing was done, because the folder work starts in does not answer: {}. It may be on a \
+         drive that is not connected right now. Ask the user to connect it, or to choose another \
+         start folder in the settings of this connection, then try again.",
+        folder.display()
+    );
+    json!({"content": [{"type": "text", "text": text}], "isError": true})
 }
 
 #[derive(Deserialize)]
@@ -186,13 +222,23 @@ async fn cancel(
 ) -> Result<Json<Value>, Refusal> {
     from_gateway(&app, origin.as_ref())?;
     let body: CancelBody = parsed(&body)?;
-    let _admitted = MachineMcp::admit(&app, &body.endpoint_id)?;
+    MachineMcp::allowed(&app, &body.endpoint_id)?;
     let cancelled = app
         .machine_mcp
         .engine()
         .cancel(&body.agent.id, &body.call_id)
         .await;
     Ok(Json(json!({ "cancelled": cancelled })))
+}
+
+/// How the gateway names an app in its calls: a hash of the client id that
+/// [`super::link`] lists and disconnects it by, the same in all of the app's
+/// conversations. The gateway's `agent_id` without a session.
+pub(super) fn client_key(client_id: &str) -> String {
+    let mut named = b"machine-mcp-agent\0".to_vec();
+    named.extend_from_slice(client_id.as_bytes());
+    named.push(0);
+    sha256_hex(&named)[..32].to_string()
 }
 
 /// What the console calls this computer, for a link's name: one line, at
@@ -206,5 +252,16 @@ pub(super) fn link_name(app: &App) -> String {
     match name.trim() {
         "" => "This computer".to_string(),
         name => name.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The gateway computes the same, so this value is part of the contract.
+    #[test]
+    fn an_app_has_the_name_the_gateway_gives_it() {
+        assert_eq!(client_key("mcp_dcr_1"), "d1d29be5c00cc474419bab36e4e1f522");
     }
 }

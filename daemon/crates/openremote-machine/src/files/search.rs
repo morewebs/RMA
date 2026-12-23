@@ -30,6 +30,8 @@ const MOST_FOUND: usize = 50_000;
 const MOST_CHARS: usize = 30_000;
 const LINES: usize = 250;
 const LINE_CHARS: usize = 500;
+/// The most of one file that a search holds in memory.
+const MOST_HELD: usize = 64 * 1024 * 1024;
 
 /// A walk that ends when nobody waits, when time is up, or when it is done.
 pub(crate) struct Walk {
@@ -39,6 +41,8 @@ pub(crate) struct Walk {
     fence: Fence,
     stop: Stop,
     until: Instant,
+    /// Globs whose excluded folders are not entered.
+    globs: Option<Override>,
 }
 
 impl Walk {
@@ -49,6 +53,7 @@ impl Walk {
             fence: fence.clone(),
             stop: stop.clone(),
             until,
+            globs: None,
         }
     }
 
@@ -72,12 +77,22 @@ impl Walk {
             .fence
             .matters_below(&self.root)
             .then(|| self.fence.clone());
+        let globs = self.globs.clone();
         walk.filter_entry(move |entry| {
-            entry.depth() == 0
-                || entry.file_name() != ".git"
-                    && !fence
+            if entry.depth() == 0 {
+                return true;
+            }
+            if entry.file_name() == ".git" {
+                return false;
+            }
+            // What is private or left out is a folder, with all that is in it.
+            !entry.file_type().is_some_and(|kind| kind.is_dir())
+                || !fence
+                    .as_ref()
+                    .is_some_and(|fence| fence.hides(entry.path()))
+                    && !globs
                         .as_ref()
-                        .is_some_and(|fence| fence.hides(entry.path()))
+                        .is_some_and(|globs| globs.matched(entry.path(), true).is_ignore())
         });
         walk
     }
@@ -423,6 +438,11 @@ impl Grep {
         let asked_multiline = args.flag(&["multiline", "-U"])?.unwrap_or(false);
         // A pattern that spells out a line break can only mean this.
         let multiline = asked_multiline || pattern.contains('\n') || pattern.contains(r"\n");
+        let pattern = if multiline {
+            plain_breaks(&pattern)
+        } else {
+            pattern
+        };
         let matcher = RegexMatcherBuilder::new()
             .case_insensitive(args.flag(&["-i", "i", "ignore_case", "case_insensitive"])?.unwrap_or(false))
             .multi_line(true)
@@ -484,7 +504,7 @@ impl Grep {
             .binary_detection(BinaryDetection::quit(0))
             .line_number(true)
             .multi_line(self.multiline)
-            .heap_limit(Some(64 * 1024 * 1024));
+            .heap_limit(Some(MOST_HELD));
         if !self.multiline {
             build.line_terminator(LineTerminator::crlf());
         }
@@ -496,17 +516,18 @@ impl Grep {
 
     /// Searches, leaving what it has in `found` as it goes.
     pub fn run(&self, fence: &Fence, stop: &Stop, found: &Mutex<GrepFound>) -> Result<(), String> {
-        let walk = Walk::new(&self.path, fence, stop, Instant::now() + TIME);
+        let mut walk = Walk::new(&self.path, fence, stop, Instant::now() + TIME);
         if walk.root.is_file() {
             self.search(&walk, &walk.root, found);
             held(found).whole = !walk.over();
             return Ok(());
         }
-        let overrides = self.overrides(&walk.root)?;
+        walk.globs = self.overrides(&walk.root)?;
         // Every line past the limit is only counted, so a flood can end early.
         let most = self.limit.min(MOST_FOUND);
         let whole = walk.files(false, |path| {
-            let wanted = overrides
+            let wanted = walk
+                .globs
                 .as_ref()
                 .is_none_or(|globs| !globs.matched(path, false).is_ignore())
                 && self
@@ -539,9 +560,13 @@ impl Grep {
             binary: false,
         };
         // An error part way, such as the time limit, keeps what was found.
-        let _ = self
-            .searcher()
-            .search_reader(&self.matcher, Watched { file, walk }, &mut sink);
+        let mut searcher = self.searcher();
+        let file = Watched { file, walk };
+        let _ = if self.multiline {
+            whole_text(file).and_then(|text| searcher.search_slice(&self.matcher, &text, &mut sink))
+        } else {
+            searcher.search_reader(&self.matcher, file, &mut sink)
+        };
         let mut found = held(found);
         found.searched += 1;
         if sink.binary {
@@ -782,6 +807,52 @@ impl Read for Watched<'_> {
     }
 }
 
+/// A file for a pattern that spans lines, with plain line ends as Read shows
+/// them.
+fn whole_text(file: Watched) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    file.take(MOST_HELD as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > MOST_HELD {
+        return Err(io::ErrorKind::OutOfMemory.into());
+    }
+    if let Some((encoding, _)) = encoding_rs::Encoding::for_bom(&bytes) {
+        if encoding != encoding_rs::UTF_8 {
+            let (text, _) = encoding.decode_with_bom_removal(&bytes);
+            return Ok(text.replace("\r\n", "\n").into_bytes());
+        }
+    }
+    let mut at = 0;
+    for from in 0..bytes.len() {
+        if bytes[from] != b'\r' || bytes.get(from + 1) != Some(&b'\n') {
+            bytes[at] = bytes[from];
+            at += 1;
+        }
+    }
+    bytes.truncate(at);
+    Ok(bytes)
+}
+
+/// A pattern in which a CR right before an LF is left out, as it is in the
+/// text it is used on.
+fn plain_breaks(pattern: &str) -> String {
+    let mut parts = Vec::new();
+    let mut rest = pattern;
+    while let Some(first) = rest.chars().next() {
+        // A backslash belongs to what follows it.
+        let more = match first {
+            '\\' => rest[1..].chars().next().map_or(0, char::len_utf8),
+            _ => 0,
+        };
+        let (part, after) = rest.split_at(first.len_utf8() + more);
+        if matches!(part, "\n" | r"\n") && matches!(parts.last(), Some(&("\r" | r"\r"))) {
+            parts.pop();
+        }
+        parts.push(part);
+        rest = after;
+    }
+    parts.concat()
+}
+
 #[cfg(windows)]
 fn kept_online(meta: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
@@ -832,3 +903,23 @@ fn split_globs(text: &str) -> Vec<String> {
 }
 
 pub(super) type Shared<T> = Arc<Mutex<T>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_break_in_a_pattern_has_one_spelling() {
+        for (given, wanted) in [
+            (r"a\r\nb", r"a\nb"),
+            ("a\r\nb", "a\nb"),
+            (r"a\r?\nb", r"a\r?\nb"),
+            (r"[^\r\n]é\n", r"[^\n]é\n"),
+            // A backslash and an r, not a CR.
+            (r"\\r\n", r"\\r\n"),
+            (r"end\", r"end\"),
+        ] {
+            assert_eq!(plain_breaks(given), wanted);
+        }
+    }
+}

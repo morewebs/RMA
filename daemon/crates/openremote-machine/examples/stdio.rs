@@ -3,6 +3,7 @@
 //!
 //! `stdio --start-in DIR --access read|edit|full --log FILE`
 //!
+//! `--shell powershell` runs commands there even if there is a Git Bash.
 //! `--log` gets one JSON line for each call.
 
 use std::collections::HashMap;
@@ -21,6 +22,7 @@ const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 struct Options {
     start_in: PathBuf,
     access: Access,
+    power_shell: bool,
     log: Option<PathBuf>,
 }
 
@@ -28,6 +30,7 @@ fn options() -> Result<Options, String> {
     let mut options = Options {
         start_in: std::env::current_dir().map_err(|error| error.to_string())?,
         access: Access::Full,
+        power_shell: false,
         log: None,
     };
     let mut args = std::env::args().skip(1);
@@ -42,6 +45,7 @@ fn options() -> Result<Options, String> {
                 options.access = serde_json::from_value(json!(value))
                     .map_err(|_| "--access is read, edit or full".to_owned())?;
             }
+            "--shell" if cfg!(windows) && value == "powershell" => options.power_shell = true,
             "--log" => options.log = Some(value.into()),
             _ => return Err(format!("unknown flag {flag}")),
         }
@@ -88,6 +92,12 @@ async fn main() {
         private_dirs: Vec::new(),
         observer: Arc::new(NoObserver),
     });
+    #[cfg(windows)]
+    let engine = if options.power_shell {
+        engine.with_power_shell()
+    } else {
+        engine
+    };
     let (out, mut queue) = mpsc::unbounded_channel::<Value>();
     let writer = tokio::spawn(async move {
         let mut stdout = tokio::io::stdout();
@@ -234,6 +244,7 @@ impl Server {
             agent_name,
             tool: tool.into(),
             arguments: arguments.clone(),
+            admission: None,
         };
         let result = self.engine.call(&self.computer, self.access, call).await;
         lock(&self.running).remove(&id.to_string());

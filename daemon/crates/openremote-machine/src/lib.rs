@@ -21,5 +21,7 @@ mod result;
 mod shell;
 
 pub use access::Access;
-pub use engine::{Call, Computer, Description, Engine, EngineOptions, TaskView, UndoError};
+pub use engine::{
+    Admission, Call, Computer, Description, Engine, EngineOptions, TaskView, UndoError,
+};
 pub use observe::{CallEnd, CallStart, FileChange, NoObserver, Observer};

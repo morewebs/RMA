@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 use openremote_cloud::CloudError;
 use openremote_cloud::oauth::OAuthError;
 use openremote_cloud::registry::RegistryError;
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::settings::Endpoint;
@@ -18,6 +19,8 @@ use crate::app::App;
 const LOOK_TIME: Duration = Duration::from_secs(3);
 /// How long an answer of the gateway's is good for.
 const LOOK_AGAIN: Duration = Duration::from_secs(10);
+/// How many apps are remembered as already listed.
+const MET_MOST: usize = 1_000;
 /// How long pausing the link may take, after the switch is already off.
 const PAUSE_TIME: Duration = Duration::from_secs(20);
 
@@ -31,7 +34,24 @@ pub(super) struct Hosted {
     /// `on`, `paused` or `gone`, when known.
     pub state: Option<&'static str>,
     pub agents: Vec<Value>,
-    pub agents_error: Option<String>,
+    pub agents_error: Option<Problem>,
+}
+
+/// Why the gateway's side of the page is missing or old. The page picks its
+/// advice by the code: waiting does not help somebody who has to sign in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Problem {
+    code: String,
+    message: String,
+}
+
+impl From<Refusal> for Problem {
+    fn from(refusal: Refusal) -> Self {
+        Self {
+            code: refusal.code,
+            message: refusal.message,
+        }
+    }
 }
 
 fn unreachable() -> Refusal {
@@ -86,8 +106,14 @@ fn refused(app: &App, e: CloudError) -> Refusal {
         CloudError::SignedOut
         | CloudError::OAuth(OAuthError::Refused(_))
         | CloudError::Registry(RegistryError::Unauthorized) => sign_in(),
-        CloudError::OAuth(OAuthError::Http(_)) | CloudError::Registry(RegistryError::Http(_)) => {
-            unreachable()
+        CloudError::OAuth(OAuthError::Http(_) | OAuthError::Failed(_))
+        | CloudError::Registry(RegistryError::Http(_)) => unreachable(),
+        // A refusal with no code of its own is not this gateway's: the
+        // request was not understood at all.
+        CloudError::Registry(RegistryError::Refused { status, code, .. })
+            if matches!(status, 404 | 405 | 422) && code == "refused" =>
+        {
+            too_old()
         }
         CloudError::Registry(RegistryError::Refused {
             status,
@@ -169,13 +195,6 @@ async fn provision(app: &Arc<App>, allow_cloud_features: bool) -> Result<Endpoin
     }
     let row = match made {
         Ok(body) => body["endpoint"].clone(),
-        // A refusal with no code of its own is not this gateway's: the
-        // request was not understood at all.
-        Err(RegistryError::Refused { status, code, .. })
-            if matches!(status, 404 | 405 | 422) && code == "refused" =>
-        {
-            return Err(too_old());
-        }
         Err(e) => return Err(fail(e)),
     };
     let id = row["id"].as_str().unwrap_or_default().to_string();
@@ -213,6 +232,8 @@ impl MachineMcp {
     fn switch_on(&self, endpoint: Endpoint, turned_off_at: u64) -> Result<(), Refusal> {
         let mut switch = self.switch();
         switch.settings.endpoint = Some(endpoint);
+        // A new link has a list of its own.
+        self.met().clear();
         let still_wanted = switch.turned_off == turned_off_at;
         switch.settings.enabled = still_wanted;
         if let Err(e) = switch.settings.save(&self.ctx) {
@@ -253,7 +274,7 @@ impl MachineMcp {
             switch.settings.save(&feature.ctx)
         };
         feature.changed();
-        feature.stop_work(&feature.calls).await;
+        feature.stop_work().await;
         let shared = Arc::clone(app);
         tokio::spawn(async move {
             let _ = tokio::time::timeout(PAUSE_TIME, pause(&shared)).await;
@@ -287,7 +308,7 @@ impl MachineMcp {
                 .save(&feature.ctx)
                 .map_err(|e| not_saved(&e))?;
         }
-        feature.stop_work(&feature.calls).await;
+        feature.stop_work().await;
         let result = match provision(app, false).await {
             Ok(endpoint) => feature.switch_on(endpoint, asked_at),
             Err(e) => Err(e),
@@ -297,6 +318,7 @@ impl MachineMcp {
         result
     }
 
+    /// Ends one app's sign-in, then the commands it started here.
     pub(super) async fn disconnect(app: &Arc<App>, client_id: &str) -> Result<(), Refusal> {
         let feature = &app.machine_mcp;
         let endpoint = feature.settings().endpoint.ok_or_else(off)?;
@@ -310,14 +332,39 @@ impl MachineMcp {
             .disconnect_mcp_client(&token, &endpoint.id, client_id)
             .await
             .map_err(|e| refused(app, CloudError::Registry(e)))?;
+        let client = peer::client_key(client_id);
+        feature.met().remove(&client);
+        feature.stop_client(&client).await;
         feature.look_again().await;
         feature.changed();
         Ok(())
     }
 
     /// Forgets how fresh the gateway's last answer is.
-    async fn look_again(&self) {
+    pub(super) async fn look_again(&self) {
         self.hosted.lock().await.looked = None;
+    }
+
+    /// An app is about to work here. The first time, the page asks the
+    /// gateway for its list again, which has the app in it by now.
+    pub(super) fn meet(app: &Arc<App>, client: &str) {
+        {
+            let mut met = app.machine_mcp.met();
+            if met.contains(client) {
+                return;
+            }
+            // Only a memory of what the page has asked for already.
+            if met.len() >= MET_MOST {
+                met.clear();
+            }
+            met.insert(client.to_string());
+        }
+        // Not the call's to wait for: the list may be on its way right now.
+        let app = Arc::clone(app);
+        tokio::spawn(async move {
+            app.machine_mcp.look_again().await;
+            app.machine_mcp.changed();
+        });
     }
 
     /// The gateway's side of the page. Waits for it a moment at most, and
@@ -345,8 +392,8 @@ impl MachineMcp {
             Ok(Ok(seen)) => {
                 *hosted = Hosted { about, ..seen };
             }
-            Ok(Err(e)) => hosted.agents_error = Some(e.message),
-            Err(_) => hosted.agents_error = Some(unreachable().message),
+            Ok(Err(e)) => hosted.agents_error = Some(e.into()),
+            Err(_) => hosted.agents_error = Some(unreachable().into()),
         }
         hosted.looked = Some(Instant::now());
         hosted.clone()
@@ -420,7 +467,7 @@ async fn look(app: &Arc<App>, link: Option<&str>) -> Result<Hosted, Refusal> {
             let rows = body["clients"].as_array().cloned().unwrap_or_default();
             (rows.iter().map(agent_row).collect(), None)
         }
-        Some(Err(e)) => (Vec::new(), Some(fail(e).message)),
+        Some(Err(e)) => (Vec::new(), Some(fail(e).into())),
     };
     Ok(Hosted {
         privacy_mode: listed["privacy_mode"].as_str().map(str::to_string),

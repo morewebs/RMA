@@ -153,7 +153,9 @@ fn shell_hint(shell: &ShellProgram) -> &'static str {
         }
         Kind::Pwsh => "",
         Kind::WindowsPowerShell => {
-            "\n- This PowerShell has no && or ||. Use ; or if ($?) { ... } instead."
+            "\n- This PowerShell has no && or ||. Use ; or if ($?) { ... } instead.\
+             \n- Error output is already part of the result, so leave out 2>&1: here it turns \
+             the messages of programs into PowerShell errors."
         }
     }
 }

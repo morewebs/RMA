@@ -345,7 +345,7 @@ can touch a private chat or point a chat at a folder this machine has not regist
 |---|---|---|---|
 | `POST /machine-mcp/describe` | Machine MCP | read this computer's name, system, shell, home, start folder and project folders, and the tools the owner's access level allows | learn anything while the switch is off (403 `machine_mcp_off`), or through another link (403 `wrong_endpoint`) |
 | `POST /machine-mcp/call` | Machine MCP | run one tool. At `read`: read any file this user account can, outside RMA's data folder. At `edit`: also create and overwrite them. At `full`, the default: also run any shell command, in the foreground or left running | raise the access level, switch anything on, or use a tool above the level. At `read` and `edit`, reach RMA's data folder. At `full` nothing here holds a command back, see below |
-| `POST /machine-mcp/cancel` | Machine MCP | stop a call that is running, with the command it runs, when the same agent made it | stop another agent's call |
+| `POST /machine-mcp/cancel` | Machine MCP | stop a call that is running, with the command it runs, or keep one that has not arrived yet from starting, when the same agent made it | stop another agent's call |
 
 This tier is a shell for whoever holds the account's sign-in for that link. Read it that way:
 
@@ -366,7 +366,9 @@ This tier is a shell for whoever holds the account's sign-in for that link. Read
 What the owner keeps: the switch, the level, stopping commands, a new link, the list of what was done
 and its undo are console routes (`/machine-mcp` and the rest under it), which no peer reaches, the
 gateway included. Turning it off is local first: the switch is written, then every running call and
-command is ended, then the gateway is told. It holds with no connection. The list is a record for the
+command is ended, then the gateway is told. It holds with no connection. Leaving the account ends them
+as well: signing out, being removed from it, or signing in to another one. Disconnecting one app at the
+gateway from here ends the commands that app started. The list is a record for the
 owner, not evidence: a command can reach the folder it is kept in. Only edits made with the file tools
 can be undone; what a command changed is listed by its command alone.
 

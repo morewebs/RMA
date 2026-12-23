@@ -42,6 +42,10 @@ impl Observer for Recorder {
         let line = format!("task ended {exit_code:?} stopped={stopped}");
         self.events.lock().unwrap().push(line);
     }
+
+    fn tasks_changed(&self) {
+        self.events.lock().unwrap().push("tasks changed".into());
+    }
 }
 
 impl Recorder {
@@ -104,11 +108,18 @@ impl Setup {
             agent_name: agent.into(),
             tool: tool.into(),
             arguments,
+            admission: None,
         }
     }
 
     pub async fn call(&self, tool: &str, arguments: Value) -> Value {
         let call = self.request("a", tool, arguments);
+        self.engine.call(&self.computer, Access::Full, call).await
+    }
+
+    /// A call from another app.
+    pub async fn call_as(&self, agent: &str, tool: &str, arguments: Value) -> Value {
+        let call = self.request(agent, tool, arguments);
         self.engine.call(&self.computer, Access::Full, call).await
     }
 

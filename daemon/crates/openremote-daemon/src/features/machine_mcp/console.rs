@@ -189,7 +189,7 @@ pub(super) async fn change_settings(
     if lowered {
         // Agents may no longer run commands, and that goes for the ones
         // already running.
-        feature.stop_work(&feature.full_calls).await;
+        feature.stop_work().await;
     }
     feature.changed();
     Ok(page(&app, ACTIVITY_SHOWN).await)
@@ -224,7 +224,7 @@ pub(super) async fn stop_task(
 }
 
 pub(super) async fn stop_all(Desktop(app): Desktop) -> Json<Value> {
-    app.machine_mcp.engine().stop_all().await;
+    app.machine_mcp.stop_work().await;
     app.machine_mcp.changed();
     Json(json!({"stopped": true}))
 }
@@ -233,7 +233,7 @@ pub(super) async fn activity(
     Desktop(app): Desktop,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, Refusal> {
-    let whole = app.machine_mcp.activity().details(&id).await;
+    let whole = app.machine_mcp.details(&id).await;
     whole.map(Json).ok_or_else(not_found)
 }
 
