@@ -20,7 +20,9 @@ use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, mpsc};
 
+use crate::context::{ContextMeter, Reading};
 use crate::frames::{self, Frame};
+use crate::grant;
 use openremote_harness::events::{ApprovalRequest, DecisionSpec};
 
 pub struct Driver {
@@ -209,6 +211,8 @@ impl Driver {
     /// selected option's label and is answered in the SDK's own wire
     /// (allow plus `updatedInput.answers`), never with the approval pair -
     /// a "Postgres" choice must not collapse into a deny.
+    /// The chat-wide choice allows the call and grants its suggested rules
+    /// for the session (see [`grant`]).
     pub async fn answer(
         &mut self,
         harness_ref: &str,
@@ -253,14 +257,8 @@ impl Driver {
             ))
             .await
         } else {
-            let allow = choice == "allow";
-            self.write_line(frames::can_use_tool_response(
-                harness_ref,
-                allow,
-                &original_input,
-                "Denied from RMA",
-            ))
-            .await
+            self.write_line(approval_response(harness_ref, choice, request))
+                .await
         }
     }
 
@@ -278,6 +276,29 @@ impl Driver {
         self.stdin.flush().await?;
         Ok(())
     }
+}
+
+/// The answer to an approval: allow or deny, plus the session's new rules
+/// when the chat-wide choice was picked.
+fn approval_response(harness_ref: &str, choice: &str, request: &Value) -> String {
+    let input = request.get("input").cloned().unwrap_or(Value::Null);
+    let Some(permissions) = grant::updated_permissions(choice, request) else {
+        let allow = choice == "allow" || choice == grant::CHOICE;
+        return frames::can_use_tool_response(harness_ref, allow, &input, "Denied from RMA");
+    };
+    json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": harness_ref,
+            "response": {
+                "behavior": "allow",
+                "updatedInput": if input.is_null() { json!({}) } else { input },
+                "updatedPermissions": permissions
+            }
+        }
+    })
+    .to_string()
 }
 
 /// Coarse turn outcome from the claude result frame.
@@ -423,18 +444,19 @@ fn decision_spec(request: &Value) -> DecisionSpec {
             .and_then(|i| i.get("command"))
             .and_then(|c| c.as_str())
             .map(String::from);
+        let mut choices = vec![("allow", "Allow"), ("deny", "Deny")];
+        if grant::offered(request) {
+            choices.insert(1, (grant::CHOICE, grant::LABEL));
+        }
         DecisionSpec {
             kind: DecisionKind::Approval,
-            options: vec![
-                DecisionOption {
-                    id: "allow".into(),
-                    label: "Allow".into(),
-                },
-                DecisionOption {
-                    id: "deny".into(),
-                    label: "Deny".into(),
-                },
-            ],
+            options: choices
+                .into_iter()
+                .map(|(id, label)| DecisionOption {
+                    id: id.into(),
+                    label: label.into(),
+                })
+                .collect(),
             tool_name: Some(tool_name.to_string()),
             summary,
             interrupts_turn: Vec::new(),
@@ -1042,8 +1064,8 @@ fn answered_a_command(commands: &AtomicU64) -> bool {
     false
 }
 
-async fn read_stdout(
-    mut reader: openremote_harness::LineReader<BufReader<tokio::process::ChildStdout>>,
+async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
+    mut reader: openremote_harness::LineReader<R>,
     tx: mpsc::Sender<DriverEvent>,
     written: Arc<AtomicU64>,
     commands: Arc<AtomicU64>,
@@ -1051,6 +1073,7 @@ async fn read_stdout(
     // The last assistant frame was the CLI's own answer to a command.
     let mut command_answer = false;
     let mut costs = CostMeter::default();
+    let mut context = ContextMeter::default();
     let mut gate = TurnGate::new(written);
     // The end of a run that another run should follow, kept back until
     // that run's own result replaces it.
@@ -1103,6 +1126,7 @@ async fn read_stdout(
                 permission_mode,
                 slash_commands,
             } => {
+                context.started(model.as_deref());
                 let permission_mode = permission_mode.map(|mode| {
                     openremote_core::model::normalize_canonical_permission(&mode)
                         .map(str::to_string)
@@ -1129,8 +1153,14 @@ async fn read_stdout(
                 content,
                 parent_tool_use_id,
                 local_command,
-                ..
+                model,
+                usage,
             } => {
+                // A subagent's calls fill a conversation of their own, and
+                // the CLI's answer to a command is no model call.
+                if parent_tool_use_id.is_none() && local_command.is_none() {
+                    context.answered(model.as_deref(), usage.as_ref());
+                }
                 command_answer = local_command
                     .as_deref()
                     .is_some_and(|command| SETTINGS_COMMANDS.contains(&command));
@@ -1189,13 +1219,17 @@ async fn read_stdout(
             }
             Frame::TextDelta { text } => Some(DriverEvent::TextDelta { text }),
             Frame::ThinkingDelta { text } => Some(DriverEvent::ReasoningDelta { text }),
-            Frame::CompactBoundary => Some(DriverEvent::Compacted),
+            Frame::CompactBoundary => {
+                context.compacted();
+                Some(DriverEvent::Compacted)
+            }
             Frame::Result {
                 subtype,
                 terminal_reason,
                 is_error,
                 usage,
                 cost_usd,
+                model_usage,
             } => {
                 // The result of a settings command the daemon wrote: its
                 // confirmation is in the transcript, and no turn ran, so
@@ -1203,12 +1237,13 @@ async fn read_stdout(
                 if std::mem::take(&mut command_answer) && answered_a_command(&commands) {
                     continue;
                 }
-                // The turn's own usage is the conversation's context: the
-                // SDK's input fields together (its own semantics - the
-                // context the model saw). No window rides this wire.
-                if let Some(used) = frames::context_used(usage.as_ref()) {
+                // The conversation's size is what the last model call saw;
+                // this frame's usage adds up every call of the turn.
+                if let Some(Reading { used, window }) =
+                    context.turn_ended(usage.as_ref(), model_usage.as_ref())
+                {
                     if tx
-                        .send(DriverEvent::ContextUsed { used, window: None })
+                        .send(DriverEvent::ContextUsed { used, window })
                         .await
                         .is_err()
                     {
@@ -1507,6 +1542,123 @@ mod tests {
         assert_eq!(CostMeter::default().turn(0.0), Some(0.0));
     }
 
+    /// A real turn of four model calls (Claude Code 2.1.346), with its ids
+    /// and paths replaced. Its result adds the four calls up to 162,002
+    /// tokens; the last call saw 40,691.
+    const FOUR_CALLS: &str = include_str!("fixtures/turn-of-four-calls.jsonl");
+
+    /// Everything the reader reports for these stdout lines.
+    async fn events_of(stdout: &str) -> Vec<DriverEvent> {
+        let (tx, mut rx) = mpsc::channel(256);
+        read_stdout(
+            openremote_harness::LineReader::new(stdout.as_bytes()),
+            tx,
+            Arc::default(),
+            Arc::default(),
+        )
+        .await;
+        let mut events = Vec::new();
+        while let Some(event) = rx.recv().await {
+            events.push(event);
+        }
+        events
+    }
+
+    /// The context readings among them.
+    async fn context_of(stdout: &str) -> Vec<(u64, Option<u64>)> {
+        events_of(stdout)
+            .await
+            .into_iter()
+            .filter_map(|event| match event {
+                DriverEvent::ContextUsed { used, window } => Some((used, window)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The captured turn with extra lines put in just before its result.
+    fn four_calls_then(extra: &[Value]) -> String {
+        let (calls, result) = FOUR_CALLS
+            .trim_end()
+            .rsplit_once('\n')
+            .expect("the turn has a result");
+        let extra: String = extra.iter().map(|line| format!("{line}\n")).collect();
+        format!("{calls}\n{extra}{result}\n")
+    }
+
+    #[tokio::test]
+    async fn context_is_what_the_last_model_call_saw_not_the_sum_of_the_turn() {
+        assert_eq!(context_of(FOUR_CALLS).await, [(40_691, Some(1_000_000))]);
+        // The reading still comes before the end of the turn it belongs to.
+        let events = events_of(FOUR_CALLS).await;
+        let at = |wanted: fn(&DriverEvent) -> bool| events.iter().position(wanted);
+        assert!(
+            at(|e| matches!(e, DriverEvent::ContextUsed { .. }))
+                < at(|e| matches!(e, DriverEvent::TurnCompleted { .. }))
+        );
+    }
+
+    #[tokio::test]
+    async fn frames_that_are_not_the_chats_own_calls_leave_the_context_alone() {
+        let turn = four_calls_then(&[
+            // A subagent has a conversation of its own.
+            json!({"type": "assistant", "parent_tool_use_id": "toolu_task", "message": {
+                "role": "assistant", "model": "claude-haiku-5-5", "content": [],
+                "usage": {"input_tokens": 9, "cache_read_input_tokens": 900_000}}}),
+            // The CLI's own answers name no real call.
+            json!({"type": "assistant", "parent_tool_use_id": null,
+                "local_command_run": {"command": "context"}, "message": {
+                "role": "assistant", "model": "<synthetic>", "content": [],
+                "usage": {"input_tokens": 7}}}),
+            json!({"type": "assistant", "parent_tool_use_id": null, "message": {
+                "role": "assistant", "model": "<synthetic>", "content": [],
+                "usage": {"input_tokens": 0, "output_tokens": 0}}}),
+            // One message comes as several frames, and not all carry usage.
+            json!({"type": "assistant", "parent_tool_use_id": null, "message": {
+                "role": "assistant", "model": "claude-haiku-5-5", "content": []}}),
+        ]);
+        assert_eq!(context_of(&turn).await, [(40_691, Some(1_000_000))]);
+    }
+
+    #[tokio::test]
+    async fn a_turn_whose_calls_named_no_usage_falls_back_to_its_result() {
+        let turn = [
+            json!({"type": "assistant", "parent_tool_use_id": null, "message": {
+                "role": "assistant", "model": "claude-haiku-5-5", "content": []}}),
+            json!({"type": "result", "subtype": "success",
+                "usage": {"input_tokens": 10, "cache_read_input_tokens": 2}}),
+        ]
+        .map(|line| line.to_string())
+        .join("\n");
+        assert_eq!(context_of(&turn).await, [(12, None)]);
+        // And one turn's reading is never carried into the next.
+        let both = format!("{FOUR_CALLS}{turn}\n");
+        assert_eq!(
+            context_of(&both).await,
+            [(40_691, Some(1_000_000)), (12, None)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_compaction_makes_the_readings_before_it_stale() {
+        let boundary = json!({"type": "system", "subtype": "compact_boundary",
+            "compact_metadata": {"trigger": "auto", "pre_tokens": 40_691}});
+        // Nothing has been read since: the old figure is wrong now, and the
+        // result's sum was never right.
+        assert!(
+            context_of(&four_calls_then(std::slice::from_ref(&boundary)))
+                .await
+                .is_empty()
+        );
+        let after = json!({"type": "assistant", "parent_tool_use_id": null, "message": {
+            "role": "assistant", "model": "claude-haiku-5-5", "content": [],
+            "usage": {"input_tokens": 2, "cache_read_input_tokens": 9_000}}});
+        assert_eq!(
+            context_of(&four_calls_then(&[boundary, after])).await,
+            [(9_002, Some(1_000_000))]
+        );
+    }
+
     #[test]
     fn canonical_permission_modes_translate_to_claude_cli_flags() {
         for (canonical, expected_flag) in [
@@ -1650,6 +1802,50 @@ mod tests {
         assert_eq!(updated["other"], true);
     }
 
+    /// What Claude Code 2.1.346 really asks for `mkdir sub`: its suggested
+    /// rule comes with a folder and a permission mode nobody here chose.
+    fn asks_with_suggestions() -> Value {
+        json!({
+            "subtype": "can_use_tool",
+            "tool_name": "Bash",
+            "input": {"command": "mkdir sub"},
+            "permission_suggestions": [
+                {"type": "addRules", "behavior": "allow", "destination": "localSettings",
+                 "rules": [{"toolName": "Bash", "ruleContent": "mkdir sub *"}]},
+                {"type": "addDirectories", "directories": ["/work"], "destination": "session"},
+                {"type": "setMode", "mode": "acceptEdits", "destination": "session"}
+            ]
+        })
+    }
+
+    #[test]
+    fn an_approval_is_answered_once_or_for_the_chat() {
+        let asked = asks_with_suggestions();
+        let body = |choice: &str, request: &Value| {
+            let line: Value = serde_json::from_str(&approval_response("r1", choice, request))
+                .expect("the answer is JSON");
+            assert_eq!(line["type"], "control_response");
+            assert_eq!(line["response"]["subtype"], "success");
+            assert_eq!(line["response"]["request_id"], "r1");
+            line["response"]["response"].clone()
+        };
+        let once = json!({"behavior": "allow", "updatedInput": {"command": "mkdir sub"}});
+        assert_eq!(body("allow", &asked), once);
+        let mut for_the_chat = once.clone();
+        for_the_chat["updatedPermissions"] = json!([{
+            "type": "addRules",
+            "rules": [{"toolName": "Bash", "ruleContent": "mkdir sub *"}],
+            "behavior": "allow",
+            "destination": "session"
+        }]);
+        assert_eq!(body("always", &asked), for_the_chat);
+        // With no rule to grant, it allows this one call.
+        let plain = json!({"tool_name": "Bash", "input": {"command": "mkdir sub"}});
+        assert_eq!(body("always", &plain), once);
+        assert_eq!(body("deny", &asked)["behavior"], "deny");
+        assert_eq!(body("anything else", &asked)["behavior"], "deny");
+    }
+
     #[test]
     fn approval_specs_use_claudes_own_words() {
         let spec = decision_spec(&json!({
@@ -1666,6 +1862,20 @@ mod tests {
             ["allow", "deny"]
         );
         assert_eq!(spec.summary.as_deref(), Some("cargo test"));
+
+        // With rules to grant, the chat-wide choice sits between the two.
+        let spec = decision_spec(&asks_with_suggestions());
+        assert_eq!(
+            spec.options
+                .iter()
+                .map(|o| (o.id.as_str(), o.label.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("allow", "Allow"),
+                ("always", "Allow for this chat"),
+                ("deny", "Deny")
+            ]
+        );
 
         let spec = decision_spec(&json!({
             "subtype": "can_use_tool",

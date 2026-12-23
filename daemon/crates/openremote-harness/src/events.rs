@@ -117,9 +117,10 @@ pub enum DriverEvent {
         error_message: Option<String>,
     },
     /// The harness reported the conversation's context size - its own
-    /// numbers (claude's result usage, codex `thread/tokenUsage/updated`).
-    /// `window` is only set where the harness reports it (codex's
-    /// `modelContextWindow`; claude's stream-json has no window field).
+    /// numbers for its latest model call (claude's assistant `usage`, codex
+    /// `thread/tokenUsage/updated`), never a sum over several.
+    /// `window` is only set where the harness reports it (claude's
+    /// `modelUsage[].contextWindow`, codex's `modelContextWindow`).
     ContextUsed {
         used: u64,
         window: Option<u64>,

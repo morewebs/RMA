@@ -712,6 +712,7 @@ async fn read_prompt(
                 is_error,
                 usage,
                 cost_usd,
+                ..
             } => {
                 saw_result = true;
                 // The turn's usage is the conversation's context: the SDK's
