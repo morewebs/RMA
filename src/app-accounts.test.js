@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DaemonApi } from './api/daemon.js'
-import { CHATGPT_PLAN, accountChoice, accountScope, codexSignInChoices, relayAppAccountSignIn } from './app-accounts.js'
+import { CHATGPT_PLAN, accountChoice, accountScope, arrangeAccounts, codexSignInChoices, moveAccount, relayAppAccountSignIn } from './app-accounts.js'
 
 test('ChatGPT plan sign-in requires local desktop capability and a new or existing plan account', () => {
   const legacy = ['browser_oauth', 'device_code']
@@ -19,6 +19,23 @@ test('ChatGPT plan sign-in requires local desktop capability and a new or existi
 })
 import { relayAppSignIn } from './app-signin.js'
 import { chatFromSession } from './state/reducer.js'
+
+test('an account moves to the gap it is dropped in, and only there', () => {
+  const ids = ['a', 'b', 'c']
+  assert.deepEqual(moveAccount(ids, 'a', 3), ['b', 'c', 'a'])
+  assert.deepEqual(moveAccount(ids, 'c', 0), ['c', 'a', 'b'])
+  assert.deepEqual(moveAccount(ids, 'a', 2), ['b', 'a', 'c'])
+  // The gaps on either side of an account are where it already is.
+  assert.deepEqual(moveAccount(ids, 'b', 1), ids)
+  assert.deepEqual(moveAccount(ids, 'b', 2), ids)
+  assert.deepEqual(moveAccount(ids, 'gone', 0), ids)
+})
+
+test('a chosen order keeps accounts it does not know, after the ones it does', () => {
+  const accounts = [{ id: 'a' }, { id: 'new' }, { id: 'b' }]
+  assert.equal(arrangeAccounts(accounts, null), accounts)
+  assert.deepEqual(arrangeAccounts(accounts, ['b', 'gone', 'a']).map(({ id }) => id), ['b', 'a', 'new'])
+})
 
 test('named accounts require the guarded create route on the selected machine', async () => {
   const requests = []
@@ -48,6 +65,8 @@ test('account mutations and sign-in runs stay scoped to the device, App and acco
   await api.startAppAccountSignIn('codex', 'work')
   await api.appAccountSignInView('codex', 'work', 'first')
   await api.stopAppAccountSignIn('codex', 'work', 'first')
+  await api.reorderAppAccounts('codex', ['work', 'personal'])
+  await api.removeAppAccount('codex', 'work')
   assert.deepEqual(requests.map(({ path, method }) => [path, method]), [
     [base, 'GET'],
     [base, 'POST'],
@@ -55,9 +74,12 @@ test('account mutations and sign-in runs stay scoped to the device, App and acco
     [`${base}/work/signin`, 'POST'],
     [`${base}/work/signin/first`, 'GET'],
     [`${base}/work/signin/first/stop`, 'POST'],
+    [`${base}/order`, 'POST'],
+    [`${base}/work/remove`, 'POST'],
   ])
   assert.equal(requests[1].body.label, 'Work')
   assert.equal(requests[2].body.disconnect, true)
+  assert.deepEqual(requests[6].body.accounts, ['work', 'personal'])
 })
 
 test('Codex sign-in sends the chosen method, while older flows omit the field', async () => {

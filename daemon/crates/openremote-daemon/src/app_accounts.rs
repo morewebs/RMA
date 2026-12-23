@@ -36,9 +36,49 @@ struct AccountRecord {
     label: String,
     provider_identity: Option<String>,
     connected: bool,
+    /// Where the person put this account. New accounts have none and go last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    position: Option<usize>,
+    /// Deleted accounts keep their record and home: the chats they ran stay
+    /// listed and readable, and can say which account they need.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    deleted: bool,
 }
 
 type Registry = BTreeMap<Uuid, AccountRecord>;
+
+/// The registration and refresh token to revoke at the provider.
+pub(crate) type PlanGrant = (crate::siwc::Registration, String);
+
+fn live(registry: &Registry, id: Uuid) -> Result<&AccountRecord, String> {
+    let row = registry.get(&id).ok_or("App account does not exist.")?;
+    if row.deleted {
+        return Err(deleted_account(&row.label));
+    }
+    Ok(row)
+}
+
+fn live_mut(registry: &mut Registry, id: Uuid) -> Result<&mut AccountRecord, String> {
+    let row = registry.get_mut(&id).ok_or("App account does not exist.")?;
+    if row.deleted {
+        return Err(deleted_account(&row.label));
+    }
+    Ok(row)
+}
+
+fn deleted_account(label: &str) -> String {
+    format!("The Codex account ‘{label}’ was deleted.")
+}
+
+/// Accounts as the person arranged them, then new ones by name.
+fn arranged(registry: &Registry) -> Vec<Uuid> {
+    let mut rows = registry
+        .iter()
+        .filter(|(_, row)| !row.deleted)
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|(_, row)| (row.position.unwrap_or(usize::MAX), row.label.to_lowercase()));
+    rows.into_iter().map(|(id, _)| *id).collect()
+}
 
 pub struct AppAccounts {
     root: PathBuf,
@@ -52,18 +92,100 @@ impl AppAccounts {
             lock: Mutex::new(()),
         };
         accounts.cleanup_stale_sign_ins(SystemTime::now());
+        accounts.cleanup_deleted();
         accounts
     }
 
     pub fn list(&self) -> Result<Vec<AppAccountView>, String> {
         let _lock = self.lock()?;
-        let mut views = self
-            .load()?
-            .iter()
-            .map(|(id, row)| self.view(*id, row))
-            .collect::<Vec<_>>();
-        views.sort_by_key(|row| row.label.to_lowercase());
-        Ok(views)
+        Ok(self.views(&self.load()?))
+    }
+
+    fn views(&self, registry: &Registry) -> Vec<AppAccountView> {
+        arranged(registry)
+            .into_iter()
+            .map(|id| self.view(id, &registry[&id]))
+            .collect()
+    }
+
+    /// Puts the named accounts in this order. An account the caller did not
+    /// name keeps its place, so a console that cannot see every account, or
+    /// that missed a new one, never moves what it does not know about.
+    pub fn reorder(&self, ids: &[String]) -> Result<Vec<AppAccountView>, String> {
+        let _lock = self.lock()?;
+        let mut registry = self.load()?;
+        let mut order = arranged(&registry);
+        let mut named = Vec::new();
+        for id in ids {
+            let id = account_id(id)?;
+            if order.contains(&id) && !named.contains(&id) {
+                named.push(id);
+            }
+        }
+        let mut next = named.clone().into_iter();
+        for slot in &mut order {
+            if named.contains(slot) {
+                *slot = next.next().expect("one slot for each named account");
+            }
+        }
+        for (position, id) in order.iter().enumerate() {
+            live_mut(&mut registry, *id)?.position = Some(position);
+        }
+        self.save(&registry)?;
+        Ok(self.views(&registry))
+    }
+
+    /// Takes the account off the list at once. `erase_sign_in` follows when
+    /// the chats running on it have stopped.
+    pub fn delete(&self, id: &str) -> Result<AppAccountView, String> {
+        let _lock = self.lock()?;
+        let id = account_id(id)?;
+        let mut registry = self.load()?;
+        let row = live_mut(&mut registry, id)?;
+        row.deleted = true;
+        row.connected = false;
+        row.position = None;
+        let view = AppAccountView {
+            id: id.to_string(),
+            label: row.label.clone(),
+            status: "deleted",
+            auth_kind: self.plan_exists(id).then_some("chatgpt_plan"),
+            warning: None,
+        };
+        self.save(&registry)?;
+        Ok(view)
+    }
+
+    /// Erases a deleted account's credentials, never its transcripts. Answers
+    /// the ChatGPT plan grant still to be revoked, if it had one.
+    pub(crate) async fn erase_sign_in(&self, id: &str) -> Result<Option<PlanGrant>, String> {
+        let id = account_id(id)?;
+        let grant = self.erase_plan(id).await?;
+        self.erase_auth(id)?;
+        Ok(grant)
+    }
+
+    fn erase_auth(&self, id: Uuid) -> Result<(), String> {
+        match fs::remove_file(self.home(id).join(AUTH_FILE)) {
+            Err(err) if err.kind() != ErrorKind::NotFound => {
+                Err("The account's local credentials could not be cleared.".into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    // A delete that was cut short, or a provider process that wrote its
+    // credentials back while stopping, must not leave a sign-in behind.
+    fn cleanup_deleted(&self) {
+        for (id, _) in self
+            .load()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(_, row)| row.deleted)
+        {
+            let _ = self.erase_auth(id);
+            let _ = self.erase_plan_file(id);
+        }
     }
 
     pub fn create(&self, label: &str) -> Result<AppAccountView, String> {
@@ -74,6 +196,8 @@ impl AppAccounts {
             label: valid_label(label)?,
             provider_identity: None,
             connected: false,
+            position: None,
+            deleted: false,
         };
         let view = self.view(id, &row);
         registry.insert(id, row);
@@ -90,7 +214,7 @@ impl AppAccounts {
         let _lock = self.lock()?;
         let id = account_id(id)?;
         let mut registry = self.load()?;
-        let row = registry.get_mut(&id).ok_or("App account does not exist.")?;
+        let row = live_mut(&mut registry, id)?;
         if disconnect && self.plan_exists(id) {
             return Err("Disconnect this account on the machine hosting Codex.".into());
         }
@@ -103,16 +227,9 @@ impl AppAccounts {
         let view = self.view(id, row);
         self.save(&registry)?;
         if disconnect {
-            match fs::remove_file(self.home(id).join(AUTH_FILE)) {
-                Ok(()) => {}
-                Err(err) if err.kind() == ErrorKind::NotFound => {}
-                Err(_) => {
-                    return Err(
-                        "The account was disconnected, but its local credentials could not be cleared."
-                            .to_string(),
-                    );
-                }
-            }
+            self.erase_auth(id).map_err(
+                |_| "The account was disconnected, but its local credentials could not be cleared.",
+            )?;
         }
         Ok(view)
     }
@@ -121,7 +238,9 @@ impl AppAccounts {
         let _lock = self.lock()?;
         let id = account_id(id)?;
         let registry = self.load()?;
-        let row = registry.get(&id).ok_or("App account does not exist.")?;
+        let row = live(&registry, id).map_err(|gone| {
+            format!("{gone} Its chats stay readable. Start a new chat to continue.")
+        })?;
         if !self.is_ready(id, row) {
             return Err(format!(
                 "Reconnect the Codex account ‘{}’ to continue.",
@@ -135,9 +254,7 @@ impl AppAccounts {
         let _lock = self.lock()?;
         let id = account_id(id)?;
         let run = Uuid::parse_str(run_id).map_err(|_| "Invalid sign-in ID.")?;
-        if !self.load()?.contains_key(&id) {
-            return Err("App account does not exist.".to_string());
-        }
+        live(&self.load()?, id)?;
         if self.plan_exists(id) {
             return Err("Reconnect this account with Continue with ChatGPT.".into());
         }
@@ -159,7 +276,7 @@ impl AppAccounts {
             return Err("This sign-in belongs to a different App account.".to_string());
         }
         let mut registry = self.load()?;
-        let row = registry.get_mut(&id).ok_or("App account does not exist.")?;
+        let row = live_mut(&mut registry, id)?;
         // Validate the same snapshot that will replace the live credentials.
         let bytes = read_auth(stage).ok_or("Codex didn't save sign-in credentials.")?;
         let identity = openremote_codex::managed_identity_from_auth(&bytes)
@@ -296,6 +413,7 @@ impl AppAccounts {
     }
 
     // Enumerate steady homes without checking or opening provider credentials.
+    // Deleted accounts stay in: deleting one never takes its chats away.
     pub(crate) fn history_homes(&self) -> Vec<(PathBuf, String, String)> {
         self.load()
             .unwrap_or_default()
@@ -420,6 +538,69 @@ mod tests {
                 .iter()
                 .any(|row| row.id == named.id && row.label == renamed)
         );
+    }
+
+    fn labels(accounts: &AppAccounts) -> Vec<String> {
+        let rows = accounts.list().unwrap();
+        rows.into_iter().map(|row| row.label).collect()
+    }
+
+    #[test]
+    fn accounts_keep_the_order_a_person_gives_them_and_new_ones_go_last() {
+        let data = tempfile::tempdir().unwrap();
+        let accounts = AppAccounts::open(data.path());
+        let [a, b, c] = ["Alpha", "Beta", "Gamma"].map(|name| accounts.create(name).unwrap().id);
+        assert_eq!(labels(&accounts), ["Alpha", "Beta", "Gamma"]);
+        accounts
+            .reorder(&[c.clone(), a.clone(), b.clone()])
+            .unwrap();
+        accounts.create("Aardvark").unwrap();
+        let accounts = AppAccounts::open(data.path());
+        assert_eq!(labels(&accounts), ["Gamma", "Alpha", "Beta", "Aardvark"]);
+
+        // A caller that knows only some accounts moves only those, and a
+        // repeated or unknown ID changes nothing.
+        let unknown = uuid::Uuid::new_v4().to_string();
+        accounts
+            .reorder(&[b.clone(), unknown, c.clone(), b.clone()])
+            .unwrap();
+        assert_eq!(labels(&accounts), ["Beta", "Alpha", "Gamma", "Aardvark"]);
+        assert!(accounts.reorder(&["../elsewhere".into()]).is_err());
+
+        accounts.delete(&a).unwrap();
+        accounts.reorder(&[a, c, b]).unwrap();
+        assert_eq!(labels(&accounts), ["Gamma", "Beta", "Aardvark"]);
+    }
+
+    #[tokio::test]
+    async fn deleting_an_account_erases_its_sign_in_and_keeps_its_chats() {
+        let data = tempfile::tempdir().unwrap();
+        let accounts = AppAccounts::open(data.path());
+        let account = accounts.create("Work").unwrap();
+        let signed_in = stage(&accounts, &account.id, "user-1", "workspace-1");
+        accounts.complete_sign_in(&account.id, &signed_in).unwrap();
+        let home = accounts.resolve(&account.id).unwrap();
+        let chat = home.join("fixture-session.jsonl");
+        std::fs::write(&chat, "previous chat").unwrap();
+        let late = stage(&accounts, &account.id, "user-1", "workspace-1");
+
+        assert_eq!(accounts.delete(&account.id).unwrap().status, "deleted");
+        assert!(accounts.erase_sign_in(&account.id).await.unwrap().is_none());
+        assert!(!home.join("auth.json").exists());
+        assert_eq!(std::fs::read_to_string(&chat).unwrap(), "previous chat");
+        assert!(accounts.list().unwrap().is_empty());
+        assert!(accounts.resolve(&account.id).unwrap_err().contains("Work"));
+        assert!(accounts.complete_sign_in(&account.id, &late).is_err());
+        assert!(accounts.update(&account.id, Some("Back"), false).is_err());
+        assert!(accounts.delete(&account.id).is_err());
+
+        // A provider process that was still stopping can write its sign-in
+        // back. The next start clears it and still lists the chats' home.
+        std::fs::copy(late.join("auth.json"), home.join("auth.json")).unwrap();
+        let accounts = AppAccounts::open(data.path());
+        assert!(!home.join("auth.json").exists());
+        assert_eq!(accounts.history_homes()[0].0, home);
+        assert!(chat.exists());
     }
 
     #[test]

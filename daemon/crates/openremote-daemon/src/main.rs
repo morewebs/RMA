@@ -84,6 +84,14 @@ fn enroll_code(args: &[String]) -> Result<&str, String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // An App's login ran this in place of a browser (signin.rs).
+    if let Some(file) = std::env::var_os(openremote_daemon::signin::PAGE_FILE_ENV) {
+        return if openremote_daemon::signin::catch_page(file.as_ref(), &args) {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

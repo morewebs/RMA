@@ -2,16 +2,14 @@
 // computer isn't signed in. The subject is the hero - the cloud with
 // machines checking in around it, in the app's own status palette, drawn
 // in once - then the words and one action. Signing in happens in the
-// system browser; the daemon opens it and the poll notices when it's done.
+// system browser, opened or copied from here; the poll notices when it's done.
 
-import { useState } from 'react'
 import { House } from '@phosphor-icons/react'
-import CloudSignInLink, { SIGN_IN_LINK_GUIDANCE } from './CloudSignInLink.jsx'
-import { useConsole } from './state/console.jsx'
-import { cloudAlert, daemonReason } from './cloud.js'
+import CloudSignInLink from './CloudSignInLink.jsx'
+import { useCloudSignIn } from './use-cloud-sign-in.js'
+import { daemonReason } from './cloud.js'
 import { isMobile } from './platform.js'
 import './cloudmode.css'
-import { errorCopy } from './error-copy.js'
 
 // One machine checking in: a small card with its status dot - green for
 // online, hollow for not-yet. The same vocabulary the machine cards use.
@@ -85,40 +83,13 @@ function phoneWords(cloud) {
 }
 
 export default function CloudMode({ onBackToLocal }) {
-  const { cloud, connection, signInCloud, cancelCloudSignIn } = useConsole()
-  const [link, setLink] = useState(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(null)
-  const signingIn = cloud?.state === 'signing_in'
+  const signIn = useCloudSignIn()
+  const { cloud, signingIn, busy } = signIn
   const { title, body: stateBody } = words(cloud)
-  const fallbackLink = signingIn && link
-  const body = fallbackLink ? SIGN_IN_LINK_GUIDANCE : stateBody
+  const body = signIn.guidance ?? stateBody
   // A failed click answers with the daemon's own sentence, which is often
   // the body already: the alert drops it rather than saying it twice.
-  const alert = cloudAlert({ clickError: error, cloud, body, signingIn })
-
-  const start = async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      const started = await signInCloud()
-      // No browser could be opened from here: hand over the link instead.
-      setLink(started?.opened ? null : started?.authorize_url ?? null)
-    } catch (err) {
-      setError(errorCopy(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const cancel = async () => {
-    setLink(null)
-    try {
-      await cancelCloudSignIn()
-    } catch {
-      /* the poll settles it */
-    }
-  }
+  const alert = signIn.alertFor(body)
 
   return (
     <div className="cloudmode">
@@ -156,15 +127,18 @@ export default function CloudMode({ onBackToLocal }) {
           </p>
         )}
 
-        {fallbackLink && <CloudSignInLink key={link} link={link} />}
+        {signIn.link && <CloudSignInLink link={signIn.link} />}
 
         <div className="cm-actions">
           {signingIn ? (
             <>
-              <button type="button" className="cm-back primary" onClick={start} disabled={busy}>
-                Open the page again
+              <button type="button" className="cm-back primary" onClick={signIn.open} disabled={busy}>
+                Open browser
               </button>
-              <button type="button" className="cm-back" onClick={cancel}>
+              <button type="button" className="cm-back" onClick={signIn.copy} disabled={busy}>
+                {signIn.copied ? 'Link copied' : 'Copy link'}
+              </button>
+              <button type="button" className="cm-back" onClick={signIn.cancel}>
                 Cancel
               </button>
             </>
@@ -174,10 +148,10 @@ export default function CloudMode({ onBackToLocal }) {
                 <button
                   type="button"
                   className="cm-back primary"
-                  onClick={start}
-                  disabled={busy || connection.state !== 'connected'}
+                  onClick={signIn.start}
+                  disabled={busy || !signIn.ready}
                 >
-                  {cloud?.state === 'revoked' || cloud?.state === 'relink' ? 'Sign in again' : 'Sign in'}
+                  {signIn.again ? 'Sign in again' : 'Sign in'}
                 </button>
               </div>
               {onBackToLocal && (

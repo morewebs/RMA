@@ -237,6 +237,12 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/harnesses/{id}/accounts", Tier::Machine),
     ("POST", "/harnesses/{id}/accounts", Tier::Machine),
     ("PATCH", "/harnesses/{id}/accounts/{account}", Tier::Machine),
+    ("POST", "/harnesses/{id}/accounts/order", Tier::Machine),
+    (
+        "POST",
+        "/harnesses/{id}/accounts/{account}/remove",
+        Tier::Machine,
+    ),
     (
         "POST",
         "/harnesses/{id}/accounts/{account}/signin",
@@ -634,6 +640,11 @@ fn api_routes() -> Router<Arc<App>> {
         .route(
             "/harnesses/{id}/accounts/{account}",
             axum::routing::patch(update_app_account),
+        )
+        .route("/harnesses/{id}/accounts/order", post(reorder_app_accounts))
+        .route(
+            "/harnesses/{id}/accounts/{account}/remove",
+            post(remove_app_account),
         )
         .route(
             "/harnesses/{id}/accounts/{account}/models",
@@ -1203,7 +1214,13 @@ async fn sign_in_view(
         .sign_in_view(&id)
         .filter(|v| v.visible_to(peer.is_none()))
     {
-        Some(view) => Json(view).into_response(),
+        Some(mut view) => {
+            // This page returns to a server on this machine only.
+            if peer.is_some() {
+                view.page = None;
+            }
+            Json(view).into_response()
+        }
         None => error(StatusCode::NOT_FOUND, "no sign-in has been started"),
     }
 }
@@ -1375,7 +1392,8 @@ async fn list_app_accounts(
             if peer.is_some() {
                 accounts.retain(|account| account.auth_kind.is_none());
             }
-            Json(json!({ "accounts": accounts })).into_response()
+            // What this machine can do with them: a console may be newer.
+            Json(json!({ "accounts": accounts, "actions": ["delete", "reorder"] })).into_response()
         }
         Err(err) => supervisor_error(err),
     }
@@ -1432,6 +1450,50 @@ async fn update_app_account(
     })
 }
 
+#[derive(Deserialize)]
+struct ReorderAppAccountsBody {
+    request_id: String,
+    /// Account IDs, first to last. One that is left out keeps its place.
+    accounts: Vec<String>,
+}
+
+async fn reorder_app_accounts(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
+    Json(body): Json<ReorderAppAccountsBody>,
+) -> Response {
+    app_account_mutation(&app, body.request_id, || {
+        let mut accounts = app.supervisor.reorder_app_accounts(&id, &body.accounts)?;
+        if peer.is_some() {
+            accounts.retain(|account| account.auth_kind.is_none());
+        }
+        Ok(accounts)
+    })
+}
+
+#[derive(Deserialize)]
+struct RemoveAppAccountBody {
+    request_id: String,
+}
+
+/// Deletes an App account and its sign-in. Its chats stay readable.
+async fn remove_app_account(
+    State(app): State<Arc<App>>,
+    AxumPath((id, account)): AxumPath<(String, String)>,
+    peer: Option<Extension<PeerRequest>>,
+    Json(body): Json<RemoveAppAccountBody>,
+) -> Response {
+    if peer.is_some() && app.supervisor.is_plan_account(&account) {
+        return error(StatusCode::NOT_FOUND, "App account does not exist.");
+    }
+    if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
+        return receipt_response(&receipt);
+    }
+    let result = app.supervisor.delete_app_account(&id, &account).await;
+    app_account_mutation(&app, body.request_id, || result)
+}
+
 async fn app_account_models(
     State(app): State<Arc<App>>,
     AxumPath((id, account)): AxumPath<(String, String)>,
@@ -1446,10 +1508,10 @@ async fn app_account_models(
     }
 }
 
-fn app_account_mutation(
+fn app_account_mutation<T: serde::Serialize>(
     app: &App,
     request_id: String,
-    perform: impl FnOnce() -> Result<crate::app_accounts::AppAccountView, SupervisorError>,
+    perform: impl FnOnce() -> Result<T, SupervisorError>,
 ) -> Response {
     let _guard = crate::supervisor::lock_recovering(&app.supervisor.account_mutations);
     if let Some(receipt) = app.supervisor.receipt(&request_id) {

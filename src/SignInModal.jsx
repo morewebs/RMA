@@ -12,10 +12,14 @@ import { ModelMark } from './model-marks.jsx'
 import { CHATGPT_PLAN, codexSignInChoices, createNamedAppAccount, relayAppAccountSignIn } from './app-accounts.js'
 import { AccountEditor, ChatGPTUsageLink } from './AppAccounts.jsx'
 import { openAppSignInPage } from './app-signin.js'
-import { hasTauri, isMobile } from './platform.js'
+import { hasTauri, isMobile, webLink } from './platform.js'
+import { loadPrefs } from './settings.js'
 import './signin.css'
 
 const PLAN_WELCOME_KEY = 'openremote.chatgpt-plan-welcome'
+// Grok opens its page itself and has no way to be asked not to. A second tab
+// from RMA would be one too many.
+const OPENS_ITS_OWN_PAGE = new Set(['grok'])
 
 export default function SignInModal(props) {
   return <SignInFlow key={JSON.stringify([props.harnessId, props.deviceId, props.accountId])} {...props} />
@@ -91,7 +95,7 @@ function CodexMethodPicker({ harnessId, onDone, onSelect, accountLabel, machineN
   return <div className="si-backdrop" onMouseDown={(e) => {
     if (e.target === e.currentTarget) onDone()
   }}>
-    <div className={`si-modal si-modal--codex${choices.length > 2 ? ' si-modal--three-methods' : ''}`} ref={panelRef} tabIndex={-1} role="dialog"
+    <div className="si-modal si-modal--codex" ref={panelRef} tabIndex={-1} role="dialog"
       aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId}>
       <SignInHeader harnessId={harnessId} title="Sign in to Codex" titleId={titleId}
         description="Choose how to sign in with your ChatGPT account." descriptionId={descriptionId}
@@ -128,6 +132,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canCho
   const panelRef = useRef(null)
   const relayRef = useRef(null)
   const autoOpened = useRef(false)
+  const [opensPages] = useState(() => loadPrefs().open_sign_in_pages)
   const openRequest = useRef(0)
   const transcriptRef = useRef(null)
   const [view, setView] = useState(null)
@@ -187,15 +192,18 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canCho
   const ended = !!(settled || error || unavailable)
   const typedMethod = harnessId === 'codex' && (method ?? view?.method)
   const read = typedMethod ? readCodexSignIn(view?.lines, typedMethod) : readSignInWords(view?.lines)
-  const address = ended || stopping || ((typedMethod === 'browser_oauth' || plan) && !browserHere) ? null : read.address
-  const autoAddress = address && read.autoAddress
+  // The page the App meant to open here. It returns by itself, with no code to paste.
+  const localPage = browserHere ? webLink(view?.page) : null
+  const address = ended || stopping || ((typedMethod === 'browser_oauth' || plan) && !browserHere) ? null : localPage ?? read.address
+  const opensItself = OPENS_ITS_OWN_PAGE.has(harnessId) && browserHere && !localPage
+  const autoAddress = opensPages && !opensItself && address && (localPage ?? read.autoAddress)
   const deviceCode = address ? (typedMethod ? read.deviceCode : appDeviceCode(read.words, !!accountId)) : null
   const where = machineName ?? devices?.find((device) => device.id === deviceId)?.name
   const expired = !settled?.ok && /timed out|expir/i.test(settled?.text ?? '')
   const stopped = settled?.text === 'stopped' || settled?.text === 'Sign-in cancelled.'
-  const pasteRedirectPrompt = !typedMethod && !ended && !accountId && !deviceCode && !!view &&
+  const pasteRedirectPrompt = !localPage && !typedMethod && !ended && !accountId && !deviceCode && !!view &&
     read.words.some((line) => /\bpaste\b.*\b(?:redirect\s*url|url)\b/i.test(line))
-  const needsAnswer = !typedMethod && !ended && !accountId && !deviceCode && !!view &&
+  const needsAnswer = !localPage && !typedMethod && !ended && !accountId && !deviceCode && !!view &&
     (read.words.some((line) => /\b(?:paste|enter)\b.*\bcode\b/i.test(line)) || pasteRedirectPrompt || (harnessId === 'claude' && !!address))
 
   const openAddress = async (target) => {
@@ -224,6 +232,8 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canCho
     } catch { /* Show the original value for manual copying. */ }
     if (copyRequest.current[kind] === request) {
       setCopy((current) => ({ ...current, [kind]: { value, ok } }))
+      // The line under the address speaks for the latest press.
+      if (kind === 'link') setBrowser(null)
     }
   }
 
@@ -285,12 +295,16 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canCho
   else if (address && needsAnswer) description = 'Sign in in your browser, then paste the authorization code here.'
   else if (address) description = 'Finish signing in in your browser, then return here.'
   const browserStatus = browser?.address === address ? browser?.status : null
-  const browserMessage = browserStatus === 'opened' ? 'Opened in your browser'
-    : browserStatus === 'opening' ? 'Opening your browser…'
-      : browserStatus === 'blocked' ? (plan ? 'Couldn’t open the browser. Try again.' : 'Couldn’t open the browser. Try again or copy the link.')
-        : plan ? 'Review and approve this account in your browser.'
-          : typedMethod === 'browser_oauth' ? 'Open this page if the browser didn’t open.' : 'Open the page or copy the link.'
   const linkCopy = copy.link?.value === address ? copy.link : null
+  // These pages come back to a server on this computer, so another device can't finish them.
+  const returnsHere = !!localPage || plan || typedMethod === 'browser_oauth'
+  const browserMessage = browserStatus === 'opened' ? 'Opened in your browser.'
+    : browserStatus === 'opening' ? 'Opening your browser…'
+      : browserStatus === 'blocked' ? 'Couldn’t open the browser. Try again or copy the link.'
+        : linkCopy?.ok ? 'Link copied. Paste it into the browser you want to use.'
+          : opensItself ? `${name} opens this page itself. You can open it again or copy the link.`
+            : returnsHere ? 'Open it here, or copy the link into another browser on this computer.'
+              : 'Open it here, or copy the link into any browser.'
   const codeCopied = copy.code?.value === deviceCode && copy.code?.ok
 
   return (
@@ -303,7 +317,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canCho
 
         <div className={typedMethod ? 'si-content' : 'si-content--legacy'}>
           {typedMethod && !address && !ended && !stopping && <p className="si-hint" role="status">
-            {plan ? 'Preparing the ChatGPT sign-in page…' : typedMethod === 'browser_oauth' ? 'Waiting for Codex to start browser sign-in…' : 'Waiting for a device code…'}
+            {plan ? 'Preparing the ChatGPT sign-in page…' : typedMethod === 'browser_oauth' ? 'Getting the sign-in link…' : 'Waiting for a device code…'}
           </p>}
           {firstPlanSignIn && settled?.ok && <>
             <p className="si-hint">In this preview, chats stay on this computer. Coding tools and plugins are unavailable.</p>
@@ -318,14 +332,14 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, browserHere, canCho
                   <div className="si-browser-status" role="status">{browserMessage}</div>
                 </div>
               </div>
-              <div className={plan ? 'si-actions si-actions--single' : 'si-actions'}>
+              <div className="si-actions">
                 <button type="button" className="si-button si-button--primary" onClick={() => openAddress(address)}>
-                  <ArrowSquareOut size={17} aria-hidden="true" /> {plan ? 'Open ChatGPT' : 'Open page'}
+                  <ArrowSquareOut size={17} aria-hidden="true" /> Open browser
                 </button>
-                {!plan && <button type="button" className="si-button" onClick={() => copyValue('link', address)}>
+                <button type="button" className="si-button" onClick={() => copyValue('link', address)}>
                   {linkCopy?.ok ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
                   {linkCopy?.ok ? 'Link copied' : 'Copy link'}
-                </button>}
+                </button>
               </div>
               {linkCopy?.ok === false && (
                 <label className="si-field">

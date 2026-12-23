@@ -1,6 +1,6 @@
 //! Harness sign-in on this machine - each App's own login command or
-//! OAuth PKCE flow, relayed. The CLI (or native OAuth flow) opens the browser
-//! or provides an authorization URL and waits for callback completion or pasted
+//! OAuth PKCE flow, relayed. RMA asks for the authorization URL without a
+//! browser opening, so the person chooses where it opens. The login waits for callback completion or pasted
 //! code/redirect URL; the daemon streams sanitized lines to the console and
 //! feeds the human's answers through. When sign-in finishes, the supervisor
 //! re-asks each App's own status.
@@ -9,10 +9,11 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
-use openremote_core::fsx::write_private;
+use openremote_core::fsx::{create_private_dir, write_private};
 use openremote_harness::Resolution;
 use sha2::{Digest as _, Sha256};
 
@@ -71,7 +72,9 @@ impl CodexSignInMethod {
     fn args(self) -> &'static [&'static str] {
         match self {
             Self::DeviceCode => &["login", "--device-auth"],
-            Self::BrowserOauth => &["login"],
+            // `codex login` always opens a browser. The server only answers
+            // with the page.
+            Self::BrowserOauth => &["app-server", "--listen", "stdio://"],
             Self::ChatgptPlan => &[],
         }
     }
@@ -97,6 +100,13 @@ pub struct SignInView {
     /// The harness's own words so far, ANSI escapes stripped.
     #[serde(default)]
     pub lines: Vec<String>,
+    /// The page the App asked this machine to open, caught instead of opened.
+    /// It returns to a server on this machine, so no code has to be pasted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+    /// Until then, a printed link waits for the better page to arrive.
+    #[serde(skip)]
+    page_due: Option<Instant>,
     /// Set when the run settled: `(ok, the CLI's own closing words)`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<SignInDone>,
@@ -142,6 +152,14 @@ pub struct SignInRun {
     /// its wait still takes effect.
     stop: tokio::sync::Notify,
     device_fallback: tokio::sync::Notify,
+    codex_finished: Finished,
+}
+
+/// The answer Codex's server gives when its sign-in ends.
+#[derive(Default)]
+struct Finished {
+    signed_in: AtomicBool,
+    settled: tokio::sync::Notify,
 }
 
 impl SignInRun {
@@ -156,11 +174,27 @@ impl SignInRun {
             stdin: tokio::sync::mpsc::channel(1).0,
             stop: tokio::sync::Notify::new(),
             device_fallback: tokio::sync::Notify::new(),
+            codex_finished: Finished::default(),
         })
     }
 
     pub fn view(&self) -> SignInView {
-        self.state.lock().expect("signin state lock").clone()
+        let mut view = self.state.lock().expect("signin state lock").clone();
+        // Showing the printed link first would swap it under the person's hand.
+        let page_may_come =
+            view.page.is_none() && view.page_due.is_some_and(|due| Instant::now() < due);
+        if view.running && page_may_come {
+            if let Some(link) = view.lines.iter().position(|line| line.contains("https://")) {
+                view.lines.truncate(link);
+            }
+        }
+        view
+    }
+
+    /// Resolves with whether Codex signed in, once its server says so or ends.
+    pub async fn codex_finished(&self) -> bool {
+        self.codex_finished.settled.notified().await;
+        self.codex_finished.signed_in.load(Ordering::SeqCst)
     }
 
     pub fn feed(&self, line: &str) -> Result<(), String> {
@@ -318,6 +352,13 @@ pub fn spawn_codex_login(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    let server = method == CodexSignInMethod::BrowserOauth;
+    if server {
+        // It talks over stdin, and its log is nobody's to read.
+        command
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+    }
     if let Some(home) = home {
         openremote_codex::configure_managed_account(&mut command, home);
     }
@@ -327,7 +368,7 @@ pub fn spawn_codex_login(
         .spawn()
         .map_err(|_| "Codex could not start its sign-in command.".to_string())?;
     let stdout = child.stdout.take().expect("stdout piped");
-    let stderr = child.stderr.take().expect("stderr piped");
+    let stderr = child.stderr.take();
     let run = std::sync::Arc::new(SignInRun {
         state: std::sync::Mutex::new(SignInView {
             running: true,
@@ -338,7 +379,20 @@ pub fn spawn_codex_login(
         stdin: tokio::sync::mpsc::channel(1).0,
         stop: tokio::sync::Notify::new(),
         device_fallback: tokio::sync::Notify::new(),
+        codex_finished: Finished::default(),
     });
+    if server {
+        let stdin = child.stdin.take().expect("stdin piped");
+        let relay = run.clone();
+        tokio::spawn(async move {
+            let signed_in = codex_server_sign_in(&relay, stdin, stdout).await;
+            let finished = &relay.codex_finished;
+            finished.signed_in.store(signed_in, Ordering::SeqCst);
+            finished.settled.notify_one();
+        });
+        return Ok((run, child));
+    }
+    let stderr = stderr.expect("stderr piped");
     // Native CLI builds can print the challenge to stdout and the browser
     // URL to stderr. Drain both while retaining only method-specific prompts.
     let pipes: Vec<Box<dyn tokio::io::AsyncRead + Send + Unpin>> =
@@ -363,8 +417,7 @@ pub fn spawn_codex_login(
                         }
                         device.line(&line)
                     }
-                    CodexSignInMethod::BrowserOauth => codex_browser_prompt(&line),
-                    CodexSignInMethod::ChatgptPlan => None,
+                    CodexSignInMethod::BrowserOauth | CodexSignInMethod::ChatgptPlan => None,
                 };
                 if let Some(prompt) = prompt {
                     let mut state = reader.state.lock().expect("signin state lock");
@@ -382,6 +435,128 @@ pub fn spawn_codex_login(
         });
     }
     Ok((run, child))
+}
+
+/// Asks Codex's server for its sign-in page and waits for the outcome. The
+/// server holds the callback, so its stdin stays open until then.
+async fn codex_server_sign_in(
+    run: &SignInRun,
+    mut stdin: tokio::process::ChildStdin,
+    stdout: tokio::process::ChildStdout,
+) -> bool {
+    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
+    const START: u64 = 2;
+    let frames = [
+        serde_json::json!({"id": 1, "method": "initialize", "params": {
+            "clientInfo": {"name": "openremote", "version": env!("CARGO_PKG_VERSION")},
+            "capabilities": {"experimentalApi": true}
+        }}),
+        serde_json::json!({"method": "initialized", "params": {}}),
+        serde_json::json!({"id": START, "method": "account/login/start", "params": {"type": "chatgpt"}}),
+    ];
+    for frame in frames {
+        if stdin
+            .write_all(format!("{frame}\n").as_bytes())
+            .await
+            .is_err()
+        {
+            return false;
+        }
+    }
+    if stdin.flush().await.is_err() {
+        return false;
+    }
+    let mut lines = tokio::io::BufReader::new(stdout.take(4 * 1024 * 1024)).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let Ok(frame) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        if frame["method"] == "account/login/completed" {
+            return frame["params"]["success"] == true;
+        }
+        if frame["id"] == START {
+            let Some(page) = frame["result"]["authUrl"]
+                .as_str()
+                .and_then(codex_browser_prompt)
+            else {
+                return false;
+            };
+            let mut state = run.state.lock().expect("signin state lock");
+            if state.running {
+                state.lines = vec![page];
+            }
+        }
+    }
+    false
+}
+
+/// Names the file a caught sign-in page is written to. A login started with
+/// it has this program as its `BROWSER`.
+pub const PAGE_FILE_ENV: &str = "OPENREMOTE_SIGN_IN_PAGE";
+
+/// How long a printed link waits for the page the App is about to open.
+const PAGE_WAIT: Duration = Duration::from_millis(1500);
+
+/// This program, run in a browser's place: keeps the page and opens nothing.
+pub fn catch_page(file: &Path, args: &[String]) -> bool {
+    let Some(page) = args.iter().find_map(|arg| sign_in_page(arg)) else {
+        return false;
+    };
+    // Renamed into place, so the reader never sees half an address.
+    let partial = file.with_extension("partial");
+    write_private(&partial, page.as_bytes()).is_ok() && std::fs::rename(&partial, file).is_ok()
+}
+
+fn sign_in_page(text: &str) -> Option<String> {
+    let url = reqwest::Url::parse(text.trim().trim_matches('"')).ok()?;
+    (url.scheme() == "https" && url.username().is_empty() && url.password().is_none())
+        .then(|| url.into())
+}
+
+/// A private folder for one login's caught page, removed with it.
+struct PageCatcher {
+    dir: PathBuf,
+}
+
+impl PageCatcher {
+    /// Points the login's browser at this program. Without a folder or a
+    /// path to itself the login still runs, and prints its link.
+    fn install(command: &mut tokio::process::Command) -> Option<Self> {
+        let program = std::env::current_exe().ok()?;
+        let dir = std::env::temp_dir().join(format!("rma-sign-in-{}", uuid::Uuid::new_v4()));
+        create_private_dir(&dir).ok()?;
+        let catcher = Self { dir };
+        command
+            .env("BROWSER", program)
+            .env(PAGE_FILE_ENV, catcher.file());
+        Some(catcher)
+    }
+
+    fn file(&self) -> PathBuf {
+        self.dir.join("page")
+    }
+
+    async fn watch(self, run: std::sync::Arc<SignInRun>) {
+        loop {
+            let page = std::fs::read_to_string(self.file())
+                .ok()
+                .and_then(|text| sign_in_page(&text));
+            {
+                let mut state = run.state.lock().expect("signin state lock");
+                if page.is_some() || !state.running {
+                    state.page = page;
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+impl Drop for PageCatcher {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 /// Spawn the harness's own login command with piped stdio. The returned
@@ -409,7 +584,14 @@ pub async fn spawn_login(
 
     let mut command = tokio::process::Command::new(&program);
     command.args(&full);
-    spawn_piped_command(command)
+    let catcher = PageCatcher::install(&mut command);
+    // Only Claude Code prints a second link, one that needs a pasted code.
+    let page_wait = (catcher.is_some() && harness_id == "claude").then_some(PAGE_WAIT);
+    let (run, child) = spawn_piped_command(command, page_wait)?;
+    if let Some(catcher) = catcher {
+        tokio::spawn(catcher.watch(run.clone()));
+    }
+    Ok((run, child))
 }
 
 /// Spawn Freehand's `login --no-browser` command (native or WSL2).
@@ -417,11 +599,12 @@ pub fn spawn_freehand_login(
     target: &crate::freehand::FreehandTarget,
 ) -> Result<(std::sync::Arc<SignInRun>, tokio::process::Child), String> {
     let command = crate::freehand::login_command(target)?;
-    spawn_piped_command(command)
+    spawn_piped_command(command, None)
 }
 
 fn spawn_piped_command(
     mut command: tokio::process::Command,
+    page_wait: Option<Duration>,
 ) -> Result<(std::sync::Arc<SignInRun>, tokio::process::Child), String> {
     command
         .stdin(std::process::Stdio::piped())
@@ -444,6 +627,7 @@ fn spawn_piped_command(
         stdin: stdin_tx,
         stop: tokio::sync::Notify::new(),
         device_fallback: tokio::sync::Notify::new(),
+        codex_finished: Finished::default(),
     });
 
     // The CLI's own words, line by line, from both pipes. ANSI escapes
@@ -465,6 +649,9 @@ fn spawn_piped_command(
                 // The transcript is bounded - a login that chatters
                 // cannot grow the daemon's memory.
                 if state.lines.len() < 200 {
+                    if state.page_due.is_none() && clean.contains("https://") {
+                        state.page_due = page_wait.map(|wait| Instant::now() + wait);
+                    }
                     state.lines.push(clean);
                 }
             }
@@ -593,6 +780,7 @@ where
         stdin: stdin_tx,
         stop: tokio::sync::Notify::new(),
         device_fallback: tokio::sync::Notify::new(),
+        codex_finished: Finished::default(),
     });
 
     let (cb_tx, mut cb_rx) = tokio::sync::mpsc::channel::<Result<PiOAuthCallback, String>>(2);
@@ -1123,6 +1311,48 @@ mod managed_tests {
         ] {
             assert_eq!(codex_browser_prompt(&invalid), None, "{invalid}");
         }
+    }
+
+    #[test]
+    fn a_page_an_app_opens_is_kept_instead_of_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("page");
+        let page =
+            "https://claude.example.test/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1&state=a";
+        for refused in [
+            "file:///etc/passwd",
+            "http://example.test/",
+            "https://me@example.test/",
+            "--help",
+        ] {
+            assert!(!catch_page(&file, &[refused.into()]), "{refused}");
+        }
+        assert!(!file.exists());
+        // Some shells hand the address over with its quotes.
+        assert!(catch_page(&file, &[format!("\"{page}\"")]));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), page);
+    }
+
+    #[test]
+    fn a_printed_link_waits_for_the_page_that_needs_no_code() {
+        let run = SignInRun::chatgpt_plan("https://example.test/manual".into());
+        let set = |change: &dyn Fn(&mut SignInView)| change(&mut run.state.lock().unwrap());
+        set(&|view| {
+            view.lines.insert(0, "Opening browser to sign in".into());
+            view.page_due = Some(Instant::now() + Duration::from_secs(60));
+        });
+        assert_eq!(run.view().lines, ["Opening browser to sign in"]);
+        set(&|view| view.page = Some("https://example.test/local".into()));
+        assert_eq!(run.view().lines.len(), 2);
+        set(&|view| {
+            view.page = None;
+            view.page_due = Some(Instant::now());
+        });
+        assert_eq!(
+            run.view().lines.len(),
+            2,
+            "the printed link is the fallback"
+        );
     }
 
     #[test]

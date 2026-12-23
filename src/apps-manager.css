@@ -333,6 +333,64 @@
   color: var(--text-2);
 }
 
+.dv-apps-account-row {
+  position: relative;
+}
+
+/* The grip takes the icon's own place, so pointing at a row moves nothing. */
+.dv-apps-account-icon > * {
+  grid-area: 1 / 1;
+  transition: opacity 120ms ease;
+}
+
+.dv-apps-account-grip {
+  opacity: 0;
+}
+
+.dv-apps-account-row[data-movable] .dv-apps-account-icon {
+  cursor: grab;
+}
+
+@media (hover: hover) {
+  .dv-apps-account-row[data-movable]:hover .dv-apps-account-icon > :first-child {
+    opacity: 0;
+  }
+
+  .dv-apps-account-row[data-movable]:hover .dv-apps-account-grip {
+    opacity: 1;
+  }
+}
+
+.dv-apps-account-row[data-dragging] {
+  opacity: 0.45;
+}
+
+/* Where the dragged account will land. */
+.dv-apps-account-row[data-drop]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: -1.5px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.dv-apps-account-row[data-drop="after"]::after {
+  top: auto;
+  bottom: -1.5px;
+}
+
+.dv-apps-account-moved {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .dv-apps-account-name {
   display: grid;
   flex: 1;

@@ -62,20 +62,42 @@ pub fn login_fixture(argv: &[String]) {
         println!(" FIXT-URE8");
         std::io::stdout().flush().unwrap();
     } else {
-        eprintln!("Starting local login server on http://localhost:1455.");
-        eprintln!(
-            "https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=fixture"
-        );
-        eprintln!("diagnostic-that-must-not-be-relayed");
+        // The real one opens a browser, which is not RMA's to do.
+        panic!("browser sign-in must go through the app-server");
     }
+    assert!(wait_for_auth(&auth), "fixture auth was not written");
+}
+
+fn wait_for_auth(auth: &std::path::Path) -> bool {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while std::time::Instant::now() < deadline {
         if auth.is_file() {
-            return;
+            return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
-    panic!("fixture auth was not written");
+    false
+}
+
+/// The app-server's browser sign-in: it answers with the page and keeps
+/// serving, then says how the sign-in ended.
+fn serve_browser_login() {
+    let auth = std::path::PathBuf::from(std::env::var_os("CODEX_HOME").expect("Codex home"))
+        .join("auth.json");
+    std::thread::spawn(move || {
+        let success = wait_for_auth(&auth);
+        write_frame(&json!({
+            "method": "account/login/completed",
+            "params": {"loginId": "fixture-login", "success": success, "error": null}
+        }));
+    });
+}
+
+fn write_frame(value: &Value) {
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, value).ok();
+    stdout.write_all(b"\n").ok();
+    stdout.flush().ok();
 }
 
 fn managed_home() -> std::path::PathBuf {
@@ -186,6 +208,18 @@ impl CodexFixture {
                 }),
             ),
             ("initialized", _) => {}
+            ("account/login/start", Some(id)) => {
+                assert_eq!(params["type"], "chatgpt");
+                self.respond(
+                    id,
+                    json!({
+                        "type": "chatgpt",
+                        "loginId": "fixture-login",
+                        "authUrl": "https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=fixture"
+                    }),
+                );
+                serve_browser_login();
+            }
             ("thread/start", Some(id)) => {
                 if self.scenario == "slow-start" {
                     std::thread::sleep(std::time::Duration::from_millis(1500));
