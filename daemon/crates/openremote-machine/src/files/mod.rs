@@ -153,7 +153,7 @@ impl FileTools {
             Err(why) => Outcome::fail(why),
             Ok(mut done) => {
                 if let Some(folder) = done.folder {
-                    if let Some(rules) = self.rules_for(&ctx.agent_id, &folder).await {
+                    if let Some(rules) = self.rules_for(&ctx.client_id, &folder).await {
                         done.outcome.push_text(rules);
                     }
                 }
@@ -242,7 +242,7 @@ impl FileTools {
         let stop = Stop::default();
         let _guard = StopOnDrop(stop.clone());
         let about = project::overview(&folder, &fence, &stop).await;
-        let (tools, agent) = (self.clone(), ctx.agent_id.clone());
+        let (tools, agent) = (self.clone(), ctx.client_id.clone());
         let rules = within(&path, move |_| {
             let root = project::root_of(&folder).unwrap_or_else(|| folder.clone());
             let rules = project::rules(&root, &folder, &fence, |key| {
@@ -274,7 +274,7 @@ impl FileTools {
             offset: number(&["offset", "start_line"])?,
             limit: number(&["limit"])?.filter(|limit| *limit > 0),
         };
-        let (tools, agent, named) = (self.clone(), ctx.agent_id.clone(), path.clone());
+        let (tools, agent, named) = (self.clone(), ctx.client_id.clone(), path.clone());
         let page = within(&path, move |stop| {
             let fence = tools.fence();
             let place = fence.open(&named)?;
@@ -404,7 +404,7 @@ impl FileTools {
                     show(&path)
                 )
             })?;
-        let (tools, agent, named) = (self.clone(), ctx.agent_id.clone(), path.clone());
+        let (tools, agent, named) = (self.clone(), ctx.client_id.clone(), path.clone());
         let work = blocking(TIME, move |stop| {
             // Held until the bytes are down, even when the call is dropped.
             let _lock = lock;

@@ -8,6 +8,7 @@ use crate::FileChange;
 #[derive(Clone, Debug)]
 pub(crate) struct CallCtx {
     pub agent_id: String,
+    pub client_id: String,
     /// Relative paths and commands begin here.
     pub start_in: PathBuf,
 }

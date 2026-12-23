@@ -230,6 +230,7 @@ impl Server {
         let call = Call {
             call_id,
             agent_id: AGENT.into(),
+            client_id: AGENT.into(),
             agent_name,
             tool: tool.into(),
             arguments: arguments.clone(),

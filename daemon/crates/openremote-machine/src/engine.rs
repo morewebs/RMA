@@ -55,7 +55,11 @@ pub struct Description {
 pub struct Call {
     /// Unique per call; a repeat joins the first.
     pub call_id: String,
+    /// One conversation of an app, as far as the app tells them apart.
     pub agent_id: String,
+    /// The app, the same in all its conversations. Some apps open a new
+    /// conversation for every call, so what must last is kept under this.
+    pub client_id: String,
     pub agent_name: String,
     pub tool: String,
     pub arguments: Value,
@@ -353,6 +357,7 @@ impl Engine {
 
         let ctx = CallCtx {
             agent_id: call.agent_id.clone(),
+            client_id: call.client_id.clone(),
             start_in: computer.start_in.clone(),
         };
         let is_file_tool = needs < Access::Full;
@@ -403,7 +408,7 @@ impl Engine {
                     entered(&command.unwrap_or_default(), &cwd).unwrap_or(cwd)
                 });
                 if let Some(folder) = folder.filter(|_| !outcome.stopped) {
-                    if let Some(rules) = files.rules_for(&ctx.agent_id, &folder).await {
+                    if let Some(rules) = files.rules_for(&ctx.client_id, &folder).await {
                         outcome.push_text(rules);
                     }
                 }

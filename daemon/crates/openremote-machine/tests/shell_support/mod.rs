@@ -100,6 +100,7 @@ impl Setup {
         Call {
             call_id: format!("call-{}", self.calls.fetch_add(1, Ordering::Relaxed)),
             agent_id: agent.into(),
+            client_id: agent.into(),
             agent_name: agent.into(),
             tool: tool.into(),
             arguments,

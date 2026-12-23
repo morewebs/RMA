@@ -44,6 +44,7 @@ impl Desk {
     async fn call(&self, agent: &str, tool: &str, args: Value) -> Outcome {
         let ctx = CallCtx {
             agent_id: agent.into(),
+            client_id: agent.into(),
             start_in: self.dir.path().to_path_buf(),
         };
         self.tools.run(&ctx, tool, &args).await
@@ -382,10 +383,7 @@ async fn contents_decide_whether_a_file_changed() {
         .set_modified(time)
         .unwrap();
     let stale = desk
-        .bad(
-            "Edit",
-            json!({ "file_path": "a.txt", "old_string": "sAmE", "new_string": "x" }),
-        )
+        .bad("Write", json!({ "file_path": "a.txt", "content": "x\n" }))
         .await;
     assert!(stale.contains("has changed"), "{stale}");
 }

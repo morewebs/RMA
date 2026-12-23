@@ -103,6 +103,8 @@ async fn describe(
 #[derive(Deserialize)]
 struct Agent {
     id: String,
+    /// Missing from a gateway that does not send it yet.
+    client: Option<String>,
     #[serde(default)]
     name: String,
 }
@@ -157,6 +159,7 @@ async fn call(
             access,
             Call {
                 call_id: body.call_id.clone(),
+                client_id: body.agent.client.unwrap_or_else(|| body.agent.id.clone()),
                 agent_id: body.agent.id,
                 agent_name,
                 tool: body.tool,
