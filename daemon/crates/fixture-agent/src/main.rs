@@ -60,6 +60,7 @@ pub const SCENARIOS: &[&str] = &[
     "approve",
     "approve-rule",
     "subagent",
+    "subagent-form",
     "deny",
     "question",
     "question-form",

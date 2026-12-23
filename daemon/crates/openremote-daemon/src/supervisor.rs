@@ -3992,7 +3992,7 @@ impl Supervisor {
             lock_recovering(&self.steer_next).insert(*id, pending);
         }
         drop(order);
-        self.refuse_subagent_requests(id).await;
+        self.refuse_subagent_requests(id, false).await;
         Ok(())
     }
 
@@ -4314,20 +4314,63 @@ impl Supervisor {
         }
     }
 
-    /// Say no to what the chat's subagents still ask, so none of them waits
-    /// for an answer the user no longer means to give.
-    async fn refuse_subagent_requests(&self, id: &SessionId) {
+    /// Say no to what the chat's subagents still ask, or only to their
+    /// questions, so none of them waits for an answer the user no longer means
+    /// to give. A request that cannot be turned down (its App has no word for
+    /// it, or no longer knows it) is closed here all the same: nothing else
+    /// would end it, and the chat would go on waiting.
+    async fn refuse_subagent_requests(&self, id: &SessionId, questions_only: bool) {
         for decision in self.decisions(id) {
-            if !decision.from_subagent() || decision.state != DecisionState::Pending {
+            if !decision.from_subagent()
+                || decision.state != DecisionState::Pending
+                || (questions_only && decision.kind != openremote_core::DecisionKind::Question)
+            {
                 continue;
             }
-            let Some(no) = guards::refusal(&decision) else {
-                continue;
+            let refused = match guards::refusal(&decision) {
+                Some(no) => self.answer_decision(&decision.id, no).await.map(|_| ()),
+                None => Err(SupervisorError::Conflict("it takes no refusal".into())),
             };
-            if let Err(err) = self.answer_decision(&decision.id, no).await {
-                eprintln!("session {id}: could not turn a subagent's request down: {err}");
+            let Err(err) = refused else { continue };
+            eprintln!("session {id}: could not turn a subagent's request down: {err}");
+            let order = self.order_of(id).await;
+            let _guard = match &order {
+                Some(o) => Some(o.lock().await),
+                None => None,
+            };
+            if let Some(harness_ref) = &decision.harness_ref {
+                if let Err(err) = self.close_request(id, harness_ref) {
+                    eprintln!("session {id}: could not close a subagent's request: {err}");
+                }
             }
         }
+    }
+
+    /// Close a request nobody can answer any more. The last one a chat waited
+    /// on lets it go on. The caller holds the chat's order lock.
+    fn close_request(&self, id: &SessionId, harness_ref: &str) -> Result<(), SupervisorError> {
+        let decisions = self.decisions(id);
+        let Some(closed) = decisions.iter().rev().find(|decision| {
+            decision.state == DecisionState::Pending
+                && decision.harness_ref.as_deref() == Some(harness_ref)
+        }) else {
+            return Ok(());
+        };
+        let mut events = vec![EventPayload::DecisionRetired {
+            decision_id: closed.id,
+        }];
+        if closed.blocks_turn()
+            && !decisions
+                .iter()
+                .any(|other| other.id != closed.id && other.blocks_turn())
+            && self.session(id)?.status == SessionStatus::Waiting
+        {
+            events.push(EventPayload::SessionStatusChanged {
+                status: self.settled_status(id),
+                reason: None,
+            });
+        }
+        self.emit_all(id, events).map(|_| ())
     }
 
     /// Lazy eviction's gate: only a spawn whose io
@@ -5125,6 +5168,11 @@ impl Supervisor {
             self.resume(id).await?;
         }
         let entry = self.entry(id).await?;
+        // A subagent's question holds up only the subagent, so dismissing it
+        // is no reason to cut the chat's own turn short.
+        if dismiss_questions {
+            self.refuse_subagent_requests(id, true).await;
+        }
         let order = entry.order.lock().await;
         if entry.stopping.load(AtomicOrdering::SeqCst) {
             return Err(SupervisorError::Conflict("The chat is stopping.".into()));
@@ -5143,12 +5191,15 @@ impl Supervisor {
             let decisions = self.decisions(id);
             let question = decisions.iter().any(|d| {
                 d.state == DecisionState::Pending
+                    && !d.from_subagent()
                     && d.kind == openremote_core::DecisionKind::Question
             });
             if question
-                && decisions
-                    .iter()
-                    .any(|d| d.blocks_turn() && d.kind != openremote_core::DecisionKind::Question)
+                && decisions.iter().any(|d| {
+                    d.blocks_turn()
+                        && !d.from_subagent()
+                        && d.kind != openremote_core::DecisionKind::Question
+                })
             {
                 return Err(SupervisorError::Conflict(
                     "Respond to the pending approval before sending now.".into(),
@@ -5724,27 +5775,7 @@ impl Supervisor {
                 self.emit_all(id, events)?;
             }
             DriverEvent::DecisionClosed { harness_ref } => {
-                let decisions = self.decisions(id);
-                if let Some(closed) = decisions.iter().rev().find(|decision| {
-                    decision.state == DecisionState::Pending
-                        && decision.harness_ref.as_deref() == Some(&harness_ref)
-                }) {
-                    let mut events = vec![EventPayload::DecisionRetired {
-                        decision_id: closed.id,
-                    }];
-                    if closed.blocks_turn()
-                        && !decisions
-                            .iter()
-                            .any(|other| other.id != closed.id && other.blocks_turn())
-                        && self.session(id)?.status == SessionStatus::Waiting
-                    {
-                        events.push(EventPayload::SessionStatusChanged {
-                            status: self.settled_status(id),
-                            reason: None,
-                        });
-                    }
-                    self.emit_all(id, events)?;
-                }
+                self.close_request(id, &harness_ref)?;
             }
             DriverEvent::TurnCompleted {
                 subtype,

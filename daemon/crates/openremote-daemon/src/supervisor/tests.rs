@@ -1617,3 +1617,36 @@ async fn a_replaced_process_leaves_nothing_waiting_and_nothing_granted() {
         DecisionState::Retired
     );
 }
+
+/// Stop turns a subagent's request down. One its App has no no for, or no
+/// longer knows, is closed all the same, so the chat does not wait for good.
+#[tokio::test]
+async fn a_request_that_cannot_be_turned_down_does_not_leave_the_chat_waiting() {
+    for no in [None, Some("deny")] {
+        let (supervisor, id, decision) = chat_with_a_subagents_request().await;
+        if let Some(no) = no {
+            // The App can be told, but this one is not there to hear it.
+            supervisor.with_store(|s| {
+                let mut asked = s.decision(&decision).expect("decision").clone();
+                asked.options = vec![openremote_core::DecisionOption {
+                    id: no.into(),
+                    label: no.into(),
+                }];
+                s.append(id, EventPayload::DecisionRequested { decision: asked })
+                    .expect("stored");
+            });
+        }
+        supervisor.pump_one(&id, turn_ends()).await.expect("ended");
+        supervisor.refuse_subagent_requests(&id, false).await;
+        assert_eq!(
+            supervisor.decision(&decision).expect("decision").state,
+            DecisionState::Retired,
+            "{no:?}"
+        );
+        assert_eq!(
+            supervisor.session(&id).expect("session").status,
+            SessionStatus::Idle,
+            "{no:?}"
+        );
+    }
+}

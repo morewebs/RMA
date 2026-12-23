@@ -7,7 +7,7 @@
 //! Scenarios: `plain` completes a turn; `ask` requests a permission
 //! (`permission.v2.asked`) and reflects the reply (once/always → run,
 //! reject → denied); `subagent` ends its turn while a session it started
-//! still waits for a permission; `question` asks a structured question; `drop`
+//! still waits for a permission, and `subagent-form` for a form; `question` asks a structured question; `drop`
 //! closes every event connection cleanly from mid-turn onward;
 //! `reconnect-once` finishes the turn on the next connection.
 
@@ -164,6 +164,7 @@ impl Server {
                 ("POST", p) if p.starts_with("/session/") && p.ends_with("/interrupt") => {
                     let session = session_of(p);
                     respond_json(&mut stream, 200, json!({}))?;
+                    crate::record("fixture-opencode-replies", p);
                     if self.is_v2() {
                         self.broadcast(json!({
                             "id": evt(), "type": "session.execution.interrupted",
@@ -289,6 +290,24 @@ impl Server {
                     }));
                 }
             }
+            "subagent-form" if text.starts_with("hand it on") => {
+                let child = "ses_child_1";
+                self.broadcast(json!({
+                    "id": evt(), "type": "session.created",
+                    "properties": {"info": {"id": child, "parentID": session}}
+                }));
+                self.broadcast(json!({
+                    "id": evt(), "type": "form.created",
+                    "data": {"form": {"id": "form_child", "sessionID": child, "title": "Pick", "fields": [
+                        {"key": "db", "type": "string", "title": "Which?", "required": true,
+                            "options": [{"value": "a", "label": "A"}]}
+                    ]}}
+                }));
+                // Its own turn is over, or goes on until the next message.
+                if text == "hand it on" {
+                    self.finish(session, text, true);
+                }
+            }
             "ask" => {
                 self.broadcast(json!({
                     "id": evt(), "type": "permission.v2.asked",
@@ -358,7 +377,7 @@ impl Server {
                 }
                 self.finish(session, &answer, true);
             }
-            "question-form" => self.finish(session, text, true),
+            "question-form" | "subagent-form" => self.finish(session, text, true),
             // A provider failure: step.failed ends the turn on its own -
             // no step.ended follows (the real CLI's shape, observed live).
             "fail" => {

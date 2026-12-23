@@ -259,6 +259,19 @@ impl Driver {
             .and_then(Value::as_str)
             .unwrap_or("permission");
         let session = asking_session(request, &self.session_id);
+        // No route skips a question or a form, and a stopped session drops
+        // its own. So a subagent whose question is turned down is stopped.
+        // The chat's own turn is ended with `interrupt`.
+        if session != self.session_id
+            && matches!(kind, "question" | "form")
+            && matches!(
+                openremote_harness::question::decode(choice)?,
+                Some(openremote_harness::question::Response::Skip { .. })
+            )
+        {
+            let path = session_interrupt_path(self.wire, session);
+            return self.client.post(&path, json!({})).await.map(|_| ());
+        }
         match kind {
             "question" => {
                 use openremote_harness::question::{Response, decode, invalid};
@@ -1974,6 +1987,24 @@ mod tests {
                 permission_reply_path(Wire::V2, "ses_1", "per_1"),
             ]
         );
+    }
+
+    /// OpenCode has no way to skip one question. A subagent that asked is
+    /// stopped instead, and the chat's own session is left alone.
+    #[tokio::test]
+    async fn a_skipped_question_stops_the_subagent_that_asked() {
+        let (mut driver, paths) = driver_on_a_stand_in().await;
+        let skip =
+            openremote_harness::question::encode(&openremote_core::model::QuestionReply::Skip)
+                .unwrap();
+        for kind in ["form", "question"] {
+            let asked = json!({"kind": kind, "sessionID": "ses_2", "questions": []});
+            driver.answer("frm_1", &skip, &asked).await.unwrap();
+            let own = json!({"kind": kind, "sessionID": "ses_1", "questions": []});
+            assert!(driver.answer("frm_1", &skip, &own).await.is_err());
+        }
+        let stopped = session_interrupt_path(Wire::V2, "ses_2");
+        assert_eq!(*paths.lock().unwrap(), [stopped.clone(), stopped]);
     }
 
     #[tokio::test]

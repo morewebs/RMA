@@ -1665,12 +1665,8 @@ impl Supervisor {
             self.any_report_due(&team)
                 || team.iter().any(|id| {
                     tree.get(id).is_some_and(|s| {
-                        matches!(
-                            s.status,
-                            SessionStatus::Working
-                                | SessionStatus::Starting
-                                | SessionStatus::Waiting
-                        )
+                        s.status == SessionStatus::Starting
+                            || self.turn_running(id).unwrap_or(false)
                     })
                 })
         };
@@ -1963,10 +1959,7 @@ impl Supervisor {
             report: false,
             note: false,
         };
-        let busy = matches!(
-            target.status,
-            SessionStatus::Working | SessionStatus::Waiting
-        );
+        let busy = self.turn_running(&target.id).unwrap_or(false);
         // With no turn running and the queue held, a steer is the message
         // that runs now, past what the queue holds.
         let sent = if steer && (busy || held) {
@@ -2775,11 +2768,8 @@ impl Supervisor {
                     .or_else(|| (*coarse == TurnOutcome::Failed).then(|| subtype.clone())),
             }),
             DriverEvent::StdoutClosed
-                if !stopping
-                    && matches!(
-                        session.status,
-                        SessionStatus::Working | SessionStatus::Waiting
-                    ) =>
+                // One left waiting after its turn has been reported.
+                if !stopping && self.turn_running(id).unwrap_or(false) =>
             {
                 Some(End::Died {
                     turn,
@@ -5374,6 +5364,38 @@ Do the thing."
             lock_recovering(&supervisor.team.book)
                 .reports_due
                 .is_empty()
+        );
+    }
+
+    /// A worker whose turn is over can still wait for the user, for one of
+    /// its App's own subagents. Its turn was reported, so there is nothing for
+    /// the lead to wait for, and its process ending is no second report.
+    #[tokio::test]
+    async fn a_worker_left_waiting_after_its_turn_is_done_for_its_lead() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "idle", None);
+        let worker = a_chat(&supervisor, "Worker", "idle", Some(lead));
+        let turn = supervisor
+            .with_store(|s| s.bump_turn(&worker))
+            .expect("a turn");
+        let ended = EventPayload::TurnCompleted {
+            turn,
+            outcome: "success".into(),
+            coarse: TurnOutcome::Completed,
+        };
+        supervisor
+            .emit_all(&worker, vec![EventPayload::TurnStarted { turn }, ended])
+            .expect("a turn that ended");
+        set_status(&supervisor, &worker, SessionStatus::Waiting);
+        let said = supervisor
+            .team_wait(&lead, Some(1), Some(&worker.to_string()), None, true)
+            .await
+            .expect("an answer");
+        assert!(said.contains("has a turn running"), "{said}");
+        assert!(
+            supervisor
+                .team_ending(&worker, &DriverEvent::StdoutClosed, false)
+                .is_none()
         );
     }
 

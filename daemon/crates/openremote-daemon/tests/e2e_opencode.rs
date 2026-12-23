@@ -857,3 +857,50 @@ async fn an_opencode_subagents_permission_outlives_the_turn() {
         "{replies}"
     );
 }
+
+/// "Send now and dismiss the question" with a subagent's question: the
+/// subagent is stopped, the message goes in, and the chat's own turn, when one
+/// runs, is not cut short for it.
+#[tokio::test]
+async fn sending_now_dismisses_an_opencode_subagents_form() {
+    for (first, turns) in [("hand it on", 2), ("hand it on and go on", 1)] {
+        let (daemon, ws) = opencode_daemon(Some("subagent-form")).await;
+        let id = create_opencode(&daemon, &ws).await;
+        until_status(&daemon, &id, &["idle"]).await;
+        call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{id}/prompts"),
+            Some(json!({"request_id": "ocf-1", "text": first})),
+        )
+        .await;
+        let path = format!("/sessions/{id}/events");
+        until_count(&daemon, &path, "decision.requested", 1).await;
+        until_count(&daemon, &path, "turn.completed", turns - 1).await;
+        until_status(&daemon, &id, &["waiting"]).await;
+        let sent = call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{id}/steer"),
+            Some(json!({"request_id": "ocf-2", "text": "never mind", "dismiss_questions": true})),
+        )
+        .await;
+        assert_eq!(sent.status, 200, "raw: {}", sent.raw);
+        let events = until_count(&daemon, &path, "turn.completed", turns).await;
+        let of = |wanted: &str| events.iter().filter(|(_, p)| kind(p) == wanted).count();
+        assert_eq!(of("turn.started"), turns, "{first}: {}", dump(&events));
+        assert!(
+            events.iter().all(|(_, p)| p["coarse"] != "interrupted"),
+            "{first}: {}",
+            dump(&events)
+        );
+        until_status(&daemon, &id, &["idle"]).await;
+        let replies = std::fs::read_to_string(ws.path().join("fixture-opencode-replies")).unwrap();
+        assert!(
+            replies.contains("/session/ses_child_1/interrupt"),
+            "{replies}"
+        );
+        let decisions = call(&daemon, "GET", &format!("/sessions/{id}/decisions"), None).await;
+        assert_ne!(decisions.body[0]["state"], "pending", "{}", decisions.raw);
+    }
+}
