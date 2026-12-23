@@ -8,12 +8,12 @@ function fake(answer = {}) {
 }
 
 test('requests follow the daemon contract, with ids kept inside their segment', async () => {
-  const { calls, client } = fake()
+  const { calls, client } = fake({ id: 'a 1', undo: 'undone' })
   await client.turnOn(true)
   await client.change({ start_in: null })
   await client.disconnect('c/1')
   await client.stop('../x')
-  await client.undo('a 1')
+  assert.equal((await client.undo('a 1')).undo, 'undone', 'the entry comes back as it is now')
   assert.deepEqual(calls, [
     ['POST', '/machine-mcp/turn-on', { allow_cloud_features: true }],
     ['PUT', '/machine-mcp/settings', { start_in: null }],

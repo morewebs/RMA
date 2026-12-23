@@ -8,7 +8,8 @@
 
 .mm-section { margin-block-start: var(--space-6); }
 /* The empty message line above already makes most of the gap. */
-.mm-switch-note + .mm-section, .mm-section:has(> .mm-note:last-child) + .mm-section { margin-block-start: var(--space-2); }
+.mm-switch-note + .mm-section, .mm-section:has(> .mm-note:last-child) + .mm-section,
+.mm-gentle + .mm-section, .mm-gentle > .mm-fold > .mm-section { margin-block-start: var(--space-2); }
 .mm-section > .pn-list { margin-block-start: var(--space-1); }
 .mm-section .stg-list-heading { margin: 0; }
 
@@ -49,7 +50,8 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-2) var(--space-4);
-  margin-block-start: var(--space-2);
+  /* All of its room is its own, so what is below ends up where it started. */
+  margin-block: var(--space-2) var(--space-4);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-panel);
   background: var(--surface-field);
@@ -158,7 +160,8 @@
 
 .mm-list { margin: var(--space-1) 0 0; padding: 0; list-style: none; outline: none; }
 .mm-item + .mm-item, .mm-entry + .mm-entry { border-block-start: 1px solid var(--line); }
-.mm-item, .mm-entry, .mm-notice { display: grid; grid-template-rows: 1fr; }
+.mm-item, .mm-entry, .mm-gentle { display: grid; grid-template-rows: 1fr; }
+.mm-gentle[data-closing] { grid-template-rows: 0fr; opacity: 0; overflow: hidden; }
 .mm-fold { min-block-size: 0; min-inline-size: 0; }
 /* As tall as a row, so the first row takes the empty line's place. */
 .mm-empty {
@@ -258,6 +261,8 @@
   scrollbar-width: thin;
 }
 .mm-output { padding: var(--space-2) var(--space-3); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* As tall from the start as it will ever be, because it fills while it is read. */
+.mm-output[data-live] { block-size: 200px; }
 .mm-diff-lines { inline-size: max-content; min-inline-size: 100%; padding-block: var(--space-1); }
 .mm-line { display: grid; grid-template-columns: 4ch 4ch 2ch minmax(0, 1fr); column-gap: 6px; padding-inline: var(--space-2); }
 .mm-line code { font: inherit; white-space: pre; tab-size: 4; }
@@ -301,7 +306,8 @@
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduce-motion]) .mm-caret { transition: rotate var(--motion-view) var(--motion-out); }
   html:not([data-reduce-motion]) .mm-unfold { transition: grid-template-rows var(--motion-unfold) var(--motion-land), visibility var(--motion-unfold); }
-  html:not([data-reduce-motion]) :is(.mm-item, .mm-entry, .mm-notice)[data-fresh] { animation: mm-row-in var(--motion-unfold) var(--motion-land); }
+  html:not([data-reduce-motion]) :is(.mm-item, .mm-entry, .mm-gentle)[data-fresh] { animation: mm-row-in var(--motion-unfold) var(--motion-land); }
+  html:not([data-reduce-motion]) .mm-gentle { transition: grid-template-rows var(--motion-unfold) var(--motion-land), opacity var(--motion-unfold) var(--motion-land); }
   html:not([data-reduce-motion]) .mm-new { animation: ui-settle var(--motion-view) var(--motion-out); }
 }
 

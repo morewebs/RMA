@@ -121,6 +121,14 @@ export function foldTasks(shown, tasks, now, reading = false) {
   return [...kept, ...fresh]
 }
 
+/** The list with one entry read again. What already ended or was undone stays so. */
+export function mergeEntry(shown, entry) {
+  return shown.map((old) => {
+    const older = (old.undo === 'undone' && entry.undo !== 'undone') || (old.status !== 'running' && entry.status === 'running')
+    return old.id !== entry.id || older ? old : entry
+  })
+}
+
 /**
  * New activity goes on top, unless the person is reading the list: then the
  * rows they see are updated in place and the new ones wait to be asked for.
@@ -164,11 +172,29 @@ export function taskStatus(task, now) {
   return task.exitCode == null ? 'Ended' : task.exitCode === 0 ? 'Finished' : `Ended with exit code ${task.exitCode}`
 }
 
+/** A button's text with what it acts on, for its accessible name. */
+export const buttonName = (label, subject) => (subject ? `${label} ${subject}` : undefined)
+
+// How long a refusal counts by itself. The service asks moreweb again every
+// ten seconds, and what it says after that is newer.
+const REFUSAL_COUNTS = 15_000
+
+/** Whether moreweb no longer accepts this computer's account sign-in, though it is still connected. */
+export function signInEnded(state, refusedAt, now) {
+  return state?.agentsError === 'signed_out' || (refusedAt != null && now - refusedAt < REFUSAL_COUNTS)
+}
+
+/** Why the page is off after a new link was asked for, or null while it is still on. */
+export function newLinkProblem(error, state) {
+  if (!state || state.enabled) return null
+  return state.link ? problem(error) : 'The old link was removed, but a new one could not be made. Turn this on again to make one.'
+}
+
 /**
  * What stands between assistants and this computer, or null. `need` is the
  * one thing that fixes it: 'sign-in', 'allow', 'link' or nothing to press.
  */
-export function connectionNotice(state, account) {
+export function connectionNotice(state, account, { signInEnded = false, signingIn = false } = {}) {
   const known = typeof account?.state === 'string' ? account : state.cloud
   if (known.state && !signedIn(known)) {
     const ended = known.state === 'revoked' || known.state === 'relink'
@@ -184,6 +210,16 @@ export function connectionNotice(state, account) {
   }
   if (!state.cloud.canManage) {
     return { need: null, text: 'This computer joined your account with a code, so it cannot set up its own link. To use Machine MCP here, sign in with your account instead.' }
+  }
+  if (signInEnded) {
+    return {
+      need: 'sign-in',
+      again: true,
+      text: signingIn ? 'Finish signing in to your moreweb account in your browser.'
+        : state.enabled
+          ? 'Your moreweb sign-in on this computer ended. Assistants that are already connected keep working, but you have to sign in again to change the link or disconnect one.'
+          : 'Your moreweb sign-in on this computer ended. Sign in again to turn this on.',
+    }
   }
   if (!state.enabled) return null
   if (state.cloud.privacyMode === 'e2ee') {
@@ -206,12 +242,13 @@ export function connectionNotice(state, account) {
 const REASONS = {
   gateway_too_old: 'Machine MCP is not available from moreweb yet. Try again later.',
   cloud_unreachable: 'moreweb could not be reached. Check your internet connection and try again.',
+  unreachable: 'moreweb could not be reached. Check your internet connection and try again.',
   cloud_offline: 'moreweb could not be reached. Check your internet connection and try again.',
   signed_out: 'Sign in to your moreweb account first.',
   sign_in_expired: 'Your moreweb sign-in on this computer ended. Sign in again.',
   changed_since: 'This file changed after the assistant edited it, so it was left alone. Undoing now would lose the newer changes.',
   not_found: 'This entry is no longer kept.',
-  cannot_undo: 'The earlier version of this file is no longer kept, so this cannot be undone.',
+  cannot_undo: 'The earlier version of this file was not kept, so this cannot be undone here.',
   already_undone: 'This change was already undone.',
   undo_failed: 'The file could not be put back. Check that it is not open in another program, then try again.',
   account_sign_in_required: 'This computer joined your account with a code, so it cannot set up its own link. Sign in with your account instead.',
@@ -228,6 +265,8 @@ export const agentsProblem = (code) => code === 'gateway_too_old'
     : 'Connected assistants could not be loaded from moreweb. RMA keeps trying.'
 
 export function problem(error) {
+  // The service says why when it knows more than that the file is gone.
+  if (error?.code === 'cannot_undo' && error.body?.not_undoable && error.message) return error.message
   if (REASONS[error?.code]) return REASONS[error.code]
   if (error?.status === 404 && /^HTTP 404$|not found/i.test(error.message ?? '')) {
     return 'The RMA service on this computer does not have this yet. Quit RMA, open it again, and retry.'

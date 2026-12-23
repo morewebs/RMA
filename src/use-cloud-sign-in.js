@@ -4,7 +4,7 @@
 
 import { useState } from 'react'
 import { useConsole } from './state/console.jsx'
-import { cloudAlert } from './cloud.js'
+import { cloudAlert, signingInFrom } from './cloud.js'
 import { errorCopy } from './error-copy.js'
 
 export function useCloudSignIn() {
@@ -12,7 +12,8 @@ export function useCloudSignIn() {
   const [link, setLink] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
-  const signingIn = cloud?.state === 'signing_in'
+  const [since, setSince] = useState(null)
+  const signingIn = signingInFrom(cloud, since)
 
   const start = async () => {
     setBusy(true)
@@ -20,6 +21,7 @@ export function useCloudSignIn() {
     try {
       const started = await signInCloud()
       // No browser could be opened from here: hand over the link instead.
+      setSince(started?.sign_in_revision ?? null)
       setLink(started?.opened ? null : started?.authorize_url ?? null)
     } catch (err) {
       setError(errorCopy(err))
@@ -30,6 +32,7 @@ export function useCloudSignIn() {
 
   const cancel = async () => {
     setLink(null)
+    setSince(null)
     try {
       await cancelCloudSignIn()
     } catch {
