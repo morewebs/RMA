@@ -255,6 +255,9 @@ const browser = spawn(browserBin, [
   // Linux headless Chromium may have no pointer. Start with a mouse (hover=2, fine pointer=4);
   // the sidebar check explicitly switches to touch to cover the other layout.
   '--blink-settings=availableHoverTypes=2,primaryHoverType=2,availablePointerTypes=4,primaryPointerType=4',
+  // Every page here comes from one address, and a page kept for Back holds its open
+  // streams. Six of those use up the browser's connections and the next page never loads.
+  '--disable-features=BackForwardCache',
   '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
   `--user-data-dir=${profile}`, 'about:blank',
 ], { stdio: 'ignore' })
