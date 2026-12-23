@@ -123,6 +123,9 @@
   align-items: stretch;
 }
 
+.cw-team { display: flex; align-items: center; min-width: 0; }
+.cw-team:empty { display: none; }
+
 .cw-tools {
   display: flex;
   align-items: center;
@@ -197,6 +200,8 @@
 }
 
 .cw-body {
+  /* What a chat inside measures itself against, as in a pane. */
+  container: workspace-pane / size;
   position: relative;
   flex: 1;
   min-width: 0;

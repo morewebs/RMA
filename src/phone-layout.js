@@ -32,7 +32,7 @@ function watchComposerWidth(onChange) {
  * Whether the composer folds its pickers: in a narrow window, or when the
  * view holding it (`viewRef`) is narrower than the full row of pickers.
  */
-export function useCompactComposer(viewRef) {
+export function useCompactComposer(viewRef, limit) {
   const narrowWindow = useSyncExternalStore(watchComposerWidth, () => window.matchMedia(COMPACT_COMPOSER_QUERY).matches, () => false)
   // A boolean, so only crossing the line re-renders: the width itself
   // changes on every frame of a pane resize.
@@ -40,11 +40,11 @@ export function useCompactComposer(viewRef) {
   useLayoutEffect(() => {
     const view = viewRef?.current
     if (!view || typeof ResizeObserver === 'undefined') return undefined
-    const measure = () => setNarrowView(composerIsCompact(view.getBoundingClientRect().width, false))
+    const measure = () => setNarrowView(composerIsCompact(view.getBoundingClientRect().width, false, limit))
     measure()
     const watch = new ResizeObserver(measure)
     watch.observe(view)
     return () => watch.disconnect()
-  }, [viewRef])
+  }, [viewRef, limit])
   return narrowWindow || narrowView
 }

@@ -62,6 +62,7 @@ import { claimInserter, advanceComposerDraft } from './composer-insert.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { useComposerDraft } from './useComposerDraft.js'
 import ComposerOptions from './ComposerOptions.jsx'
+import PermissionIcon from './PermissionIcon.jsx'
 import { recoverDraft } from './composer-recovery.js'
 import { chatMade, tellDaemon } from './browser-share.js'
 import { useCompactComposer, usePhoneLayout } from './phone-layout.js'
@@ -1580,8 +1581,9 @@ export default function NewChat({
         >
           <span className="nc-mobile-field-label">{permissionTitle}</span>
           <span className="nc-picker-value">
+            {!phone && <PermissionIcon mode={chosenPermission ?? defaultPermission} />}
             <span className="nc-control-label">{chosenPermissionLabel}</span>
-            <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
+            {phone && <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />}
           </span>
         </button>
       )}
@@ -1616,10 +1618,11 @@ export default function NewChat({
   )
 
   const appName = currentHarness?.name ?? (mobileStatus?.kind === 'loading' ? 'Loading Apps…' : 'No App selected')
+  const runModel = (model ? shownModelName : defaultLabel) ?? null
   const appTrigger = (
     <button
       type="button"
-      className={compact ? 'nc-compact-app' : 'nc-meta'}
+      className="nc-meta"
       data-unset={!currentHarness || undefined}
       onClick={togglePicker('harness')}
       aria-haspopup="listbox"
@@ -1629,12 +1632,12 @@ export default function NewChat({
       disabled={phone && !available.length}
       title={hintHarness('App')}
     >
-      {!compact && <span className="nc-mobile-field-label">App</span>}
+      <span className="nc-mobile-field-label">App</span>
       <span className="nc-provider" key={currentHarness?.id ?? 'none'}>
         <HarnessMark harness={currentHarness?.id} size={16} />
         <span className="nc-provider-name">{appName}</span>
       </span>
-      <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
+      {phone && <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />}
     </button>
   )
   const harnessPicker = (
@@ -1835,7 +1838,6 @@ export default function NewChat({
         )}
         <div className={`nc-foot${compact ? ' is-compact-composer' : ''}`}>
           {attachInput.button}
-          {compact && appTrigger}
           <div className="nc-pickers">
             {harnessPicker}
             {modelsPending ? (
@@ -1855,8 +1857,8 @@ export default function NewChat({
                   >
                     <span className="nc-mobile-field-label">Model</span>
                     <span className="nc-picker-value">
-                      <span className="nc-control-label">{model ? shownModelName : 'Model'}</span>
-                      <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
+                      <span className="nc-control-label">{model ? shownModelName : defaultLabel ?? 'Default model'}</span>
+                      {phone && <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />}
                     </span>
                   </button>
                 ) : (
@@ -1933,7 +1935,7 @@ export default function NewChat({
                       <Lightning size={12} weight="fill" className="nc-effort-chip-fast" aria-hidden="true" />
                     )}
                     <EffortLabel text={phone && optionsOpen && !chosenEffort ? 'App default' : effortLabel(chosenEffort)} />
-                    <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
+                    {phone && <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />}
                   </span>
                 </button>
                 {(picker?.kind === 'effort' || effortLeaving) && (
@@ -2035,12 +2037,19 @@ export default function NewChat({
             </button>
           )}
           {phone && optionsOpen && <div className="nc-mobile-presets">{presetsRow}</div>}
-          {compact && <ComposerOptions items={[
-            { label: `Model: ${model ? shownModelName : defaultLabel ?? 'App default'}`, disabled: modelItems.length === 0, onSelect: openModelPicker },
-            ...(effortTiers.length ? [{ label: `Effort: ${chosenEffort ? effortLabel(chosenEffort) : 'App default'}`, onSelect: toggleEffort }] : []),
-            ...(permissionItems.length ? [{ label: `${permissionTitle}: ${chosenPermissionLabel}`, onSelect: openPermissionPicker }] : []),
-            ...(currentHarness?.custom_endpoint_supported && endpoints.length ? [{ label: 'Model provider', onSelect: openPicker('endpoint') }] : []),
-          ]} />}
+          {compact && <ComposerOptions className="nc-compact-run"
+            label={`Chat options: ${[appName, runModel].filter(Boolean).join(', ')}`} title="App, model and permission"
+            items={[
+              { label: 'App', hint: appName, onSelect: togglePicker('harness') },
+              { label: 'Model', hint: runModel ?? 'App default', disabled: modelItems.length === 0, onSelect: openModelPicker },
+              ...(effortTiers.length ? [{ label: 'Effort', hint: chosenEffort ? effortLabel(chosenEffort) : 'App default', onSelect: toggleEffort }] : []),
+              ...(permissionItems.length ? [{ label: permissionTitle, hint: chosenPermissionLabel, onSelect: openPermissionPicker }] : []),
+              ...(currentHarness?.custom_endpoint_supported && endpoints.length ? [{ label: 'Model provider', onSelect: openPicker('endpoint') }] : []),
+            ]}>
+            <HarnessMark harness={currentHarness?.id} size={16} />
+            <span className="nc-control-label">{runModel ?? appName}</span>
+            <CaretDown className="nc-picker-caret" size={12} aria-hidden="true" />
+          </ComposerOptions>}
           <div className="nc-send-group">
             {/* The buttons plugins add to the composer (dictation's
                 microphone, say), beside the send button; a project's plugin

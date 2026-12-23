@@ -468,7 +468,12 @@ fn spawn_daemon(app: tauri::AppHandle) {
             let sidecar = match system_env() {
                 Some(vars) => sidecar.env_clear().envs(vars),
                 None => sidecar,
-            };
+            }
+            // Its own version number is not the app's: plugins ask for the app's.
+            .env(
+                "OPENREMOTE_APP_VERSION",
+                app.package_info().version.to_string(),
+            );
             let (mut rx, child) = match sidecar.spawn() {
                 Ok(spawned) => spawned,
                 Err(err) => {

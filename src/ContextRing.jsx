@@ -1,7 +1,6 @@
-// The context-window donut. The harness's own numbers where it reports
-// its window (codex); where it reports usage only (claude's stream-json
-// carries no window), the ring still renders - the composer's one live
-// element - against a nominal window, and the card says so.
+// How full the conversation is, in the App's own numbers. The ring fills only
+// against a limit the App reported. Without one there is no fraction to draw,
+// so the count stands alone, and before the first report the ring is empty.
 
 import './contextring.css'
 
@@ -14,53 +13,59 @@ function formatTokens(n) {
   return String(Math.max(0, Math.round(n)))
 }
 
-export default function ContextRing({ used = 0, window = 0, nominal = false }) {
-  if (!window) return null
-  const circumference = 2 * Math.PI * 8
-  const frac = Math.min(1, Math.max(0, used / window))
-  const offset = circumference * (1 - frac)
-  const pct = Math.round(frac * 100)
-  const remaining = Math.max(0, window - used)
+function Row({ name, value }) {
   return (
-    <div className="nc-ring-wrap">
-      <svg className="nc-ring" viewBox="0 0 20 20" width="20" height="20">
-        <circle className="nc-ring-track" cx="10" cy="10" r="8" />
-        <circle
-          className="nc-ring-fill"
-          cx="10"
-          cy="10"
-          r="8"
-          strokeDasharray={circumference}
-          strokeDashoffset={offset}
-        />
-      </svg>
+    <div className="nc-ctx-row">
+      <span>{name}</span>
+      <span>{value}</span>
+    </div>
+  )
+}
+
+export default function ContextRing({ used = null, window = null }) {
+  const known = Number.isFinite(used)
+  const limit = window > 0 ? window : null
+  const frac = known && limit ? Math.min(1, Math.max(0, used / limit)) : 0
+  const pct = Math.round(frac * 100)
+  const circumference = 2 * Math.PI * 6
+  const level = frac >= 0.95 ? 'full' : frac >= 0.8 ? 'high' : undefined
+  const label = !known ? 'Context: not reported yet'
+    : limit ? `Context: ${formatTokens(used)} of ${formatTokens(limit)} tokens, ${pct}%`
+      : `Context: ${formatTokens(used)} tokens`
+  return (
+    <div className="nc-ring-wrap" role="img" aria-label={label} data-level={level}>
+      {known && !limit ? <span className="nc-ring-count">{formatTokens(used)}</span> : <>
+        <svg className="nc-ring" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <circle className="nc-ring-track" cx="8" cy="8" r="6" />
+          {frac > 0 && (
+            <circle
+              className="nc-ring-fill"
+              cx="8"
+              cy="8"
+              r="6"
+              strokeDasharray={circumference}
+              strokeDashoffset={circumference * (1 - frac)}
+            />
+          )}
+        </svg>
+        {/* The number is what tells a meter from a spinner. */}
+        {known && <span className="nc-ring-count">{pct}%</span>}
+      </>}
       <div className="nc-ctx-card">
         <div className="nc-ctx-title">Context</div>
-        <div className="nc-ctx-num">
-          {formatTokens(used)}{' '}
-          <span>
-            / {nominal ? '~' : ''}
-            {formatTokens(window)} tokens{nominal ? ' (estimate)' : ''}
-          </span>
-        </div>
-        <div className="nc-ctx-bar">
-          <span style={{ width: `${pct}%` }} />
-        </div>
-        <div className="nc-ctx-row">
-          <span>Used</span>
-          <span>{pct}%</span>
-        </div>
-        {nominal ? (
-          <div className="nc-ctx-row">
-            <span>Limit</span>
-            <span>not reported yet</span>
+        {known ? (
+          <div className="nc-ctx-num">
+            {formatTokens(used)} <span>{limit ? `/ ${formatTokens(limit)} ` : ''}tokens</span>
           </div>
-        ) : (
-          <div className="nc-ctx-row">
-            <span>Remaining</span>
-            <span>{formatTokens(remaining)}</span>
+        ) : <Row name="Used" value="not reported yet" />}
+        {known && limit && <>
+          <div className="nc-ctx-bar">
+            <span style={{ width: `${pct}%` }} />
           </div>
-        )}
+          <Row name="Used" value={`${pct}%`} />
+          <Row name="Remaining" value={formatTokens(Math.max(0, limit - used))} />
+        </>}
+        {known && !limit && <Row name="Limit" value="not reported" />}
       </div>
     </div>
   )

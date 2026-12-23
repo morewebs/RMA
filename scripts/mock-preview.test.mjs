@@ -35,7 +35,7 @@ test('mock backend satisfies the real console boot and model clients', async t =
 
 test('chat mutations and SSE work without an agent, with state reset between scenarios', async t => {
   const { api, origin } = await fixture(t)
-  const chat = await api.createSession({ harness: 'claude', workspace: '/preview/openremote' })
+  const chat = await api.createSession({ harness: 'claude', workspace: '/preview/rma' })
   const events = []
   const stop = api.events(chat.id, { onEvent: event => events.push(event) })
   t.after(stop)

@@ -539,15 +539,17 @@
   position: relative;
   max-width: var(--cv-measure);
   margin: 0 auto;
-  padding: 12px 10px 8px;
+  padding: 6px;
 }
 
 .cv-box textarea {
   display: block;
-  width: 100%;
-  min-height: 38px;
+  box-sizing: border-box;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 32px;
   max-height: min(180px, 26dvh);
-  padding: 1px 4px;
+  padding: 5px 4px;
   border: 0;
   outline: none;
   background: none;
@@ -559,40 +561,58 @@
 }
 
 .cv-box textarea::placeholder {
+  overflow: hidden;
   color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .cv-box textarea:disabled {
   color: var(--text-3);
 }
 
+/* One row: add, the message, the pickers, send. A message longer than its
+   share of the row moves to a row of its own above. The controls stay at the
+   same edges either way, so nothing moves from under the pointer. */
 .cv-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 6px;
+  gap: 4px 2px;
 }
 
+.cv-foot > textarea { margin-left: 4px; }
+.cv-foot > .nc-pickers { flex: 0 1 auto; }
+.cv-foot > .nc-send-group { flex: none; }
+.cv-foot:is(.is-tall, .is-stacked) > textarea { order: -1; flex: 0 0 100%; }
+.cv-foot.is-tall > :is(.nc-pickers, .nc-compact-run) { margin-left: auto; }
+.cv-foot.is-stacked > textarea { min-height: 48px; }
+
 /* Counter-scaling a moving frame keeps each control on its own edge. */
-:is(.cv-box, .nc-box) > textarea,
-:is(.cv-foot, .nc-foot) > :is(.nc-pickers, .nc-compact-app, .ca-attach) {
+:is(.cv-box textarea, .nc-box > textarea),
+:is(.cv-foot, .nc-foot) > :is(.nc-pickers, .nc-compact-run, .ca-attach) {
   transform-origin: left center;
 }
 :is(.cv-foot, .nc-foot) > .nc-send-group { transform-origin: right center; }
 
 .cv-foot .nc-pickers {
-  flex: 1;
   min-width: 0;
 }
 
-.cv-foot :is(.nc-meta:not(.ca-attach), .nc-compact-options, .nc-compact-app) {
+.cv-foot :is(.nc-meta:not(.ca-attach), .nc-compact-options) {
   border-radius: var(--radius-compact);
   cursor: pointer;
 }
 
+/* Every control on the row is as tall as the next and spaced by its own
+   padding, so the gaps between the words are equal. */
+.cv-foot .nc-meta:not(.ca-attach) { height: 28px; box-sizing: border-box; padding: 0 8px; }
+.cv-foot > .nc-pickers { gap: 0; }
+.cv-foot > .nc-send-group { gap: 2px; }
+.cv-foot .cv-send-actions { margin-left: 4px; }
+
 .cv-foot button:disabled { cursor: default; }
-.cv-foot .nc-meta { color: var(--text-2); }
+:is(.cv-foot, .nc-foot) .nc-meta { color: var(--text-2); }
 
 .chatview :is(.cv-foot button, .cv-trace-toggle, .cv-input-panel button, .cv-file-list button):focus-visible {
   outline: 2px solid var(--accent);
@@ -621,8 +641,7 @@
   margin-top: 6px;
 }
 
-.is-mobile .cv-foot :is(.nc-compact-app, .nc-compact-options) { min-height: 44px; }
-.is-mobile .cv-foot .nc-compact-options { width: 44px; border-radius: 50%; }
+.is-mobile .cv-foot .nc-compact-run { min-height: 44px; font-size: 13px; }
 .is-mobile .cv-foot .nc-send { border-radius: 50%; }
 
 .cv-send-actions {
@@ -688,7 +707,6 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
 
   .split-area.is-split .cv-box {
     min-width: 0;
-    padding: 9px 8px 4px;
   }
 }
 

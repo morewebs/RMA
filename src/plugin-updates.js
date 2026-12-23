@@ -44,8 +44,10 @@ export function needsNewerApp(entry) {
 // The daemon's reasons name a plugin's feature words, which mean nothing to
 // the person reading them.
 function plainReason(why) {
+  const version = /^it needs a newer RMA: version (\S+) or later\b/.exec(why)?.[1]
+  if (version) return `it needs RMA ${version} or later`
   if (/^it needs a newer RMA\b/.test(why)) return 'it needs a newer version of RMA'
-  if (why.startsWith("its 'requires'")) return 'its listing has a mistake'
+  if (/^its '(requires|min_version)'/.test(why)) return 'its listing has a mistake'
   return why
 }
 

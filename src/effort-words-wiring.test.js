@@ -19,7 +19,7 @@ test('the effort chip prints the App tier, not a name OpenRemote made up', () =>
   assert.doesNotMatch(view, /toUpperCase\(\)/)
   assert.equal(effortLabel('xhigh'), 'xhigh')
   assert.equal(effortLabel('50 tokens'), '50 tokens')
-  assert.equal(effortLabel(null), 'Effort')
+  assert.equal(effortLabel(null), 'Default effort')
   assert.match(view, /from '\.\/EffortPicker\.jsx'/)
   // The tiers offered are the catalog's own strings, untouched: the slider
   // shows what the App accepts rather than a parallel set of labels.

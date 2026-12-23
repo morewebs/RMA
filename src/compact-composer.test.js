@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { COMPACT_COMPOSER_VIEW_WIDTH, composerIsCompact } from './compact-composer.js'
+import { COMPACT_CHAT_VIEW_WIDTH, COMPACT_COMPOSER_VIEW_WIDTH, composerIsCompact, growsTall } from './compact-composer.js'
 
 test('a view too narrow for the full row of pickers gets the compact composer', () => {
   // A 700 px window with the sidebar open leaves a 436 px view: the App
@@ -26,8 +26,8 @@ test('a view not measured yet does not count as narrow', () => {
 test('New chat and the chat view measure their own width for the composer', () => {
   for (const file of ['./NewChat.jsx', './ChatView.jsx']) {
     const source = readFileSync(new URL(file, import.meta.url), 'utf8')
-    assert.match(source, /useCompactComposer\((\w+)\)/, `${file} passes its view to useCompactComposer`)
-    const ref = source.match(/useCompactComposer\((\w+)\)/)[1]
+    assert.match(source, /useCompactComposer\((\w+)[,)]/, `${file} passes its view to useCompactComposer`)
+    const ref = source.match(/useCompactComposer\((\w+)[,)]/)[1]
     assert.match(source, new RegExp(`ref=\\{${ref}\\}`), `${file} attaches ${ref} to its view`)
   }
 })
@@ -38,4 +38,17 @@ test('the compact toolbar follows the class the view sets, in a split or not', (
   // still fold behind Chat options once the view marks the toolbar compact.
   assert.match(css, /:is\(\.cv-foot, \.nc-foot\)\.is-compact-composer > \.nc-pickers \{ display: none; \}/)
   assert.doesNotMatch(css, /\.split-area\.is-split \.nc-foot\)\.is-compact-composer/)
+})
+
+test('a chat folds its pickers sooner, because the message shares their row', () => {
+  assert.equal(composerIsCompact(COMPACT_CHAT_VIEW_WIDTH - 1, false, COMPACT_CHAT_VIEW_WIDTH), true)
+  assert.equal(composerIsCompact(COMPACT_CHAT_VIEW_WIDTH, false, COMPACT_CHAT_VIEW_WIDTH), false)
+})
+
+test('a message takes its own row once it wraps, and keeps it until it is cleared', () => {
+  assert.equal(growsTall({ text: 'hi', tall: false, height: 21, line: 21 }), false)
+  assert.equal(growsTall({ text: 'a long one', tall: false, height: 42, line: 21 }), true)
+  // The wider row fits it on one line; going back would wrap it again.
+  assert.equal(growsTall({ text: 'a long one', tall: true, height: 21, line: 21 }), true)
+  assert.equal(growsTall({ text: '', tall: true, height: 21, line: 21 }), false)
 })
