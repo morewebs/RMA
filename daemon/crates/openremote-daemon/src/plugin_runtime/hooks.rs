@@ -215,7 +215,11 @@ impl TurnHooks for DaemonTurnHooks {
         };
         let workspace = session.workspace.as_deref().map(std::path::Path::new);
         runtime
-            .tool_listing(workspace, &session.harness)
+            .tool_listing(
+                workspace,
+                &session.harness,
+                runtime.loads_tools_on_demand(&session),
+            )
             .iter()
             .filter(|tool| tool["annotations"]["readOnlyHint"] == true)
             .filter_map(|tool| words(tool, "name"))

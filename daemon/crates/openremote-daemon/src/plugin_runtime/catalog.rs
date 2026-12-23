@@ -18,13 +18,14 @@ const DETAIL_BYTES: usize = 6 * 1024;
 /// in a request.
 const MAX_COMPACT_TOOLS: usize = 64;
 
-/// How many plugin tools an App is listed. Claude Code takes any number, and
-/// loads the definitions of many only when needed, so it gets every tool under
-/// its own name.
-fn room(harness: &str) -> usize {
-    match harness {
-        "claude" => usize::MAX,
-        _ => MAX_COMPACT_TOOLS,
+/// How many plugin tools a chat's App is listed. One that loads a definition
+/// only when it is needed (`PluginRuntime::loads_tools_on_demand`) sends none
+/// of them with a request, so it gets every tool under its own name.
+fn room(on_demand: bool) -> usize {
+    if on_demand {
+        usize::MAX
+    } else {
+        MAX_COMPACT_TOOLS
     }
 }
 
@@ -69,8 +70,8 @@ fn is_rich(tools: &[Value]) -> bool {
 }
 
 /// The tools of `tools` a compact listing for this App has no place for.
-pub(super) fn left_out<'a>(tools: &'a [Value], harness: &str) -> &'a [Value] {
-    let room = room(harness);
+pub(super) fn left_out(tools: &[Value], on_demand: bool) -> &[Value] {
+    let room = room(on_demand);
     if tools.len() <= room || is_rich(tools) {
         return &[];
     }
@@ -104,12 +105,12 @@ pub(super) fn names(tools: &[Value]) -> Value {
     tool_result(json!(out))
 }
 
-pub(crate) fn listing(tools: Vec<Value>, harness: &str) -> Vec<Value> {
+pub(crate) fn listing(tools: Vec<Value>, on_demand: bool) -> Vec<Value> {
     if is_rich(&tools) {
         return tools;
     }
     let total = tools.len();
-    let shown = total.min(room(harness));
+    let shown = total.min(room(on_demand));
     if total > shown {
         eprintln!(
             "plugins: listing first {shown} of {total} plugin tools in compact mode to protect prompt budget"
@@ -208,8 +209,8 @@ mod tests {
             "inputSchema": {"type": "object", "description": "\\".repeat(3_100)},
             "annotations": {"readOnlyHint": true}
         });
-        assert_eq!(listing(vec![one.clone()], "codex"), vec![one.clone()]);
-        let many = listing(vec![one.clone(), one], "codex");
+        assert_eq!(listing(vec![one.clone()], false), vec![one.clone()]);
+        let many = listing(vec![one.clone(), one], false);
         assert_eq!(many[2]["name"], INFO_TOOL);
         assert!(many[0]["inputSchema"].get("description").is_none());
         assert_eq!(many[0]["annotations"]["readOnlyHint"], true);
@@ -227,22 +228,22 @@ mod tests {
                 })
             })
             .collect();
-        let missing = left_out(&tools, "codex");
+        let missing = left_out(&tools, false);
         assert_eq!(missing.len(), 26);
         let named = names(missing).to_string();
         assert!(named.contains("p6__t64") && named.contains("p8__t89"));
         // A way around the App's own approval of the tool is never offered.
         assert!(!named.contains("rma-cli") && !named.contains("plugins/call"));
         assert!(named.contains("turning off plugins"), "{named}");
-        assert!(left_out(&tools[..64], "codex").is_empty());
-        let listed = listing(tools.clone(), "codex");
+        assert!(left_out(&tools[..64], false).is_empty());
+        let listed = listing(tools.clone(), false);
         assert_eq!(listed.len(), MAX_COMPACT_TOOLS + 1);
         let info = listed.last().unwrap();
         assert_eq!(info["name"], INFO_TOOL);
         // The agent is told what its list leaves out, and only then.
         let about = info["description"].as_str().unwrap();
         assert!(about.contains("26 more plugin tools"), "{about}");
-        let all_listed = listing(tools[..64].to_vec(), "codex");
+        let all_listed = listing(tools[..64].to_vec(), false);
         let info = all_listed.last().unwrap();
         assert!(
             !info["description"]
@@ -254,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_is_listed_every_plugin_tool_under_its_own_name() {
+    fn an_app_that_loads_tools_on_demand_is_listed_every_one_under_its_own_name() {
         let tools: Vec<Value> = (0..90)
             .map(|i| {
                 json!({
@@ -265,8 +266,8 @@ mod tests {
                 })
             })
             .collect();
-        assert!(left_out(&tools, "claude").is_empty());
-        let listed = listing(tools.clone(), "claude");
+        assert!(left_out(&tools, true).is_empty());
+        let listed = listing(tools.clone(), true);
         assert_eq!(listed.len(), 91);
         for (tool, stub) in tools.iter().zip(&listed) {
             assert_eq!(tool["name"], stub["name"]);

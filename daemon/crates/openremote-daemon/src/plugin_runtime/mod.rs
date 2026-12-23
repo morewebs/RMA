@@ -38,8 +38,8 @@ use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::Duration;
 
 use openremote_core::{
-    InstalledPlugin, PluginPower, PluginRuntime as Runtime, PluginScope, ProjectId, SessionId,
-    Store, ToolContribution,
+    InstalledPlugin, PluginPower, PluginRuntime as Runtime, PluginScope, ProjectId, Session,
+    SessionId, Store, ToolContribution,
 };
 use serde_json::{Map, Value, json};
 
@@ -61,6 +61,8 @@ pub struct ChatInfo {
     /// worktree's, say) can start it like the asking one.
     pub harness: String,
     pub model: Option<String>,
+    /// Whether its App loads a tool's definition only when it needs it.
+    pub tools_on_demand: bool,
 }
 
 /// An installed plugin at work, and its folder.
@@ -391,9 +393,33 @@ impl PluginRuntime {
     }
 
     /// The same tools as an App that sends every listed tool with every
-    /// request is shown them: in short once they are many.
-    pub fn tool_listing(&self, workspace: Option<&Path>, harness: &str) -> Vec<Value> {
-        catalog::listing(self.full_tool_listing(workspace, harness), harness)
+    /// request is shown them: in short once they are many, and only the first
+    /// of very many unless the App loads them `on_demand`.
+    pub fn tool_listing(
+        &self,
+        workspace: Option<&Path>,
+        harness: &str,
+        on_demand: bool,
+    ) -> Vec<Value> {
+        catalog::listing(self.full_tool_listing(workspace, harness), on_demand)
+    }
+
+    /// Whether a chat's App loads tool definitions only when it needs them.
+    /// Claude Code does on Anthropic's own API; through another endpoint it
+    /// sends every one with every request, as the other Apps do.
+    pub fn loads_tools_on_demand(&self, session: &Session) -> bool {
+        if session.harness != "claude" {
+            return false;
+        }
+        // The endpoint a start of this chat gets, the machine's default
+        // included. One that cannot be read is not known to be Anthropic's.
+        let endpoint = lock_recovering(&self.store)
+            .resolve_model_endpoint(&session.harness, session.endpoint_id.as_deref());
+        endpoint.is_ok_and(|endpoint| {
+            openremote_claude::config::loads_tools_on_demand(
+                endpoint.as_ref().map(|e| e.base_url.as_str()),
+            )
+        })
     }
 
     /// Both metadata and execution use the same enabled, scoped tool.
@@ -426,7 +452,7 @@ impl PluginRuntime {
 
     pub fn describe_tool(&self, chat: &ChatInfo, arguments: &Value) -> Value {
         let all = self.full_tool_listing(chat.workspace.as_deref(), &chat.harness);
-        let left_out = catalog::left_out(&all, &chat.harness);
+        let left_out = catalog::left_out(&all, chat.tools_on_demand);
         let named = arguments.get("name").and_then(Value::as_str);
         let Some(name) = named.filter(|name| !name.trim().is_empty()) else {
             if left_out.is_empty() {
@@ -794,7 +820,9 @@ pub fn error_result(text: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openremote_core::{PluginContributions, PluginSource, ToolContribution};
+    use openremote_core::{
+        EndpointAuthKind, ModelEndpoint, PluginContributions, PluginSource, ToolContribution,
+    };
 
     /// A data dir whose store holds one installed process plugin, its folder
     /// with `openremote.json` and a program file.
@@ -905,17 +933,59 @@ mod tests {
             PluginScope::Machine,
             program(),
         );
-        let listed = runtime.tool_listing(None, "claude");
+        let listed = runtime.tool_listing(None, "claude", true);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0]["name"], "tools__t");
-        let grok = runtime.tool_listing(None, "grok");
+        let grok = runtime.tool_listing(None, "grok", false);
         assert_eq!(grok[0]["name"], "tools-t");
         let (_data, runtime, _) = installed(
             vec![PluginPower::RunPrograms],
             PluginScope::Machine,
             program(),
         );
-        assert!(runtime.tool_listing(None, "claude").is_empty());
+        assert!(runtime.tool_listing(None, "claude", true).is_empty());
+    }
+
+    #[test]
+    fn a_claude_chat_on_another_endpoint_loads_no_tools_on_demand() {
+        let (_data, runtime, _) = installed(
+            vec![PluginPower::RunPrograms],
+            PluginScope::Machine,
+            program(),
+        );
+        let endpoint = |id: &str, is_default: bool| ModelEndpoint {
+            id: id.into(),
+            harness: "claude".into(),
+            name: id.into(),
+            base_url: "https://models.example.com".into(),
+            models_path: None,
+            default_model: None,
+            auth_kind: EndpointAuthKind::None,
+            key: None,
+            enabled: true,
+            is_default,
+            created_at: 1,
+            updated_at: 1,
+        };
+        let chat = |harness: &str, endpoint_id: Option<&str>| -> Session {
+            serde_json::from_value(json!({
+                "id": SessionId::new(), "harness": harness, "status": "idle",
+                "endpoint_id": endpoint_id, "created_at": 1, "updated_at": 1,
+            }))
+            .unwrap()
+        };
+        lock_recovering(&runtime.store)
+            .put_model_endpoint(endpoint("mine", false))
+            .unwrap();
+        assert!(!runtime.loads_tools_on_demand(&chat("codex", None)));
+        assert!(!runtime.loads_tools_on_demand(&chat("claude", Some("mine"))));
+        // One that is gone is not known to be Anthropic's.
+        assert!(!runtime.loads_tools_on_demand(&chat("claude", Some("gone"))));
+        // A chat that names none runs on the machine's default.
+        lock_recovering(&runtime.store)
+            .put_model_endpoint(endpoint("default", true))
+            .unwrap();
+        assert!(!runtime.loads_tools_on_demand(&chat("claude", None)));
     }
 
     fn placing<'a>(

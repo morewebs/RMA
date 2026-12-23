@@ -324,9 +324,13 @@ the caps keeps working; the daemon notes on stderr that it is over.
 **Plugin-heavy chats get compact definitions.** If a chat's approved plugin
 definitions together exceed 8 KiB of serialized JSON, RMA lists up to 64
 original tools by name with a 48-byte description prefix and a generic argument
-object. Claude Code is listed the tools past the 64th too, with the name and the
-description prefix alone. Other Apps are not, since some models take at most 128
-tools in a request: there the description of `plugin_tool_info` says how many
+object. A chat whose Claude Code loads tool definitions on demand is listed the
+tools past the 64th too, with the name and the description prefix alone. That is
+its default on Anthropic's own API; `ENABLE_TOOL_SEARCH` decides where the user
+set it (`openremote-claude/src/config.rs`, `loads_tools_on_demand`). Other Apps,
+and Claude Code on a custom endpoint, Bedrock, Vertex or Foundry, send every
+listed tool with every request and some models take at most 128 of them, so they
+stop at 64: there the description of `plugin_tool_info` says how many
 are missing, and called without a name it lists those and says that turning off
 plugins makes room. It names no other way to run them: a call through a shell
 would pass by the rules the user set for the tool. `plugin_tool_info` reads the

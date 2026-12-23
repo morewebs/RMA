@@ -1294,7 +1294,7 @@ mod tests {
             })
             .collect();
         let compact_plugins_32 = cost(
-            crate::plugin_runtime::catalog::listing(fixture_plugins, "codex"),
+            crate::plugin_runtime::catalog::listing(fixture_plugins, false),
             None,
         );
         let mut bot_all = staged(all.clone(), Gates::default());
