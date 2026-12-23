@@ -117,7 +117,8 @@ A plugin that depends on something an older RMA lacks names it:
 
 | Word | What the host has |
 |---|---|
-| `turn_hooks` | Turn hooks (`contributes.hooks`). |
+| `turn_hooks` | Turn hooks (`contributes.hooks`): `turn_start` and `turn_end`. |
+| `tool_hooks` | Tool hooks as well: `session_start`, `tool_start` and `tool_end`. |
 | `harness_icon` | A harness plugin's own mark (`harness.icon`). |
 
 A host that does not know a word refuses the plugin at review, saying it needs

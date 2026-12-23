@@ -569,7 +569,7 @@ struct OpenRemoteManifest {
 }
 
 /// The feature words this host knows, as a plugin's `requires` names them.
-const HOST_FEATURES: &[&str] = &["turn_hooks", "harness_icon"];
+const HOST_FEATURES: &[&str] = &["turn_hooks", "tool_hooks", "harness_icon"];
 
 /// Why a `requires` value (openremote.json's, or a catalog entry's
 /// `metadata.openremote.requires`) keeps a plugin off this host. None when
@@ -3915,7 +3915,7 @@ mod tests {
         for requires in [
             r#"[]"#,
             r#"["turn_hooks"]"#,
-            r#"["turn_hooks","harness_icon"]"#,
+            r#"["turn_hooks","tool_hooks","harness_icon"]"#,
         ] {
             read_manifest(requiring(requires).path(), &builtins()).expect(requires);
         }
