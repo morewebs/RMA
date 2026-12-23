@@ -269,9 +269,12 @@ impl Task {
                 }
                 let left = if new { left } else { Duration::MAX };
                 if let Ok(Err(_)) = tokio::time::timeout(left, reads.changed()).await {
-                    // Nothing more will be printed. What is there can go, and
-                    // else there is only the end to wait for.
+                    // Nothing more will be printed, mostly because the command
+                    // is just ending. Leave time to learn how it ended before
+                    // passing on what is there. Else only the end is left to
+                    // wait for.
                     if lock(&self.sink).has_new(reader) {
+                        tokio::time::sleep(quiet).await;
                         return;
                     }
                     std::future::pending::<()>().await;
