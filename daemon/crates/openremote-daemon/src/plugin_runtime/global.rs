@@ -469,6 +469,17 @@ fn encode(raw: &str) -> String {
 /// (sorted, no owners or times), so slices built on different requests fit
 /// together.
 pub fn pack(dir: &Path) -> std::io::Result<Vec<u8>> {
+    pack_without(dir, None)
+}
+
+/// A folder's approved files as one archive: what a driver captured beside
+/// them on this device stays here.
+pub(crate) fn pack_approved(dir: &Path, approved: &str) -> std::io::Result<Vec<u8>> {
+    let captured = super::scope::approved_copy(dir, approved).flatten();
+    pack_without(dir, captured.as_deref())
+}
+
+fn pack_without(dir: &Path, left_out: Option<&str>) -> std::io::Result<Vec<u8>> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         let mut entries: Vec<_> = std::fs::read_dir(dir)?.flatten().collect();
         entries.sort_by_key(|e| e.file_name());
@@ -493,6 +504,9 @@ pub fn pack(dir: &Path) -> std::io::Result<Vec<u8>> {
     for file in files {
         let relative = file.strip_prefix(dir).unwrap_or(&file);
         let name = relative.to_string_lossy().replace('\\', "/");
+        if left_out == Some(name.as_str()) {
+            continue;
+        }
         let bytes = std::fs::read(&file)?;
         // Every header is written the same on every system: no time, no
         // owner, and a mode from the manifest rather than the file system
@@ -640,7 +654,8 @@ impl super::PluginRuntime {
             }
         }
         let dir = dir.to_path_buf();
-        let bytes = tokio::task::spawn_blocking(move || pack(&dir))
+        let approved = resolved.to_string();
+        let bytes = tokio::task::spawn_blocking(move || pack_approved(&dir, &approved))
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;

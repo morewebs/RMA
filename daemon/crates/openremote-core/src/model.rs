@@ -143,6 +143,10 @@ pub struct Harness {
     /// plugin's harness says where it came from. `None` for the built-in six.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<String>,
+    /// A plugin harness's own mark, as an image data URL. `None` shows the
+    /// console's mark for the id, or the generic one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_data_url: Option<String>,
     /// Why this harness cannot be used, when it cannot: its driver or CLI is
     /// missing, or its plugin speaks a version this OpenRemote does not.
     /// `None` on a usable harness.

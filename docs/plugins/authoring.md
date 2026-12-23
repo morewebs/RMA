@@ -94,6 +94,7 @@ installs and runs those too (its runtime is shown as "Claude plugin").
 | `api` | yes | `1`. |
 | `name` | yes, here or in `.claude-plugin/plugin.json` | Lowercase letters, digits and dashes, up to 64. Not a built-in harness's id. |
 | `version` | no | Shown at install; updates compare it. |
+| `requires` | no | Feature words the host must have (below). |
 | `description` | no | One line, shown at install. |
 | `runtime` | yes | `process`, `wasm`, `js` or `content` (below). |
 | `entry` | when it contributes something that runs | What it runs (below). |
@@ -105,6 +106,25 @@ Everything is checked when the plugin is staged for install. A mistake is
 refused with a message that names it, and a `contributes` kind this
 OpenRemote doesn't know is refused rather than ignored, so the user always
 sees everything a plugin adds before approving it.
+
+### requires
+
+A plugin that depends on something an older RMA lacks names it:
+
+```json
+"requires": ["turn_hooks"]
+```
+
+| Word | What the host has |
+|---|---|
+| `turn_hooks` | Turn hooks (`contributes.hooks`). |
+| `harness_icon` | A harness plugin's own mark (`harness.icon`). |
+
+A host that does not know a word refuses the plugin at review, saying it needs
+a newer RMA and naming the word. So does a value that is not a list of words.
+Leave the field out when there is nothing to require. An icon is cosmetic, so
+a plugin does not require `harness_icon` just to have one. An RMA from before
+`requires` existed ignores the field.
 
 ### Runtimes
 
@@ -419,6 +439,10 @@ Discover can show it before anyone installs:
 
 The install still reads and checks the plugin itself, and the review
 shows what the plugin says, not what the catalog says.
+
+Mirror the plugin's `requires` as `metadata.openremote.requires`. A host that
+lacks one of the words lists the entry as not installable, with that reason,
+and does not offer an update to it: the installed copy keeps working.
 
 ## Plugins written for a sibling layout
 

@@ -17,6 +17,8 @@ my-harness/
   openremote.json
   bin/windows-x64/my-harness-driver.exe
   bin/linux-x64/my-harness-driver
+  bin/macos/my-harness-driver
+  mark.svg
   README.md
 ```
 
@@ -36,11 +38,12 @@ my-harness/
     "name": "My Harness",
     "driver": {
       "windows": "bin/windows-x64/my-harness-driver.exe",
-      "macos": "bin/macos-arm64/my-harness-driver",
+      "macos": "bin/macos/my-harness-driver",
       "linux": "bin/linux-x64/my-harness-driver",
       "default": "bin/my-harness-driver"
     },
     "args": [],
+    "icon": "mark.svg",
     "models": null,
     "default_model": null,
     "models_file": "models.json",
@@ -68,6 +71,13 @@ my-harness/
   the machine and must not be one of `claude`, `codex`, `grok`, `pi`,
   `opencode`, `agy`.
 - `name` is shown verbatim in the console.
+- `icon` is optional: the harness's mark, a relative path inside the plugin
+  folder to an `.svg` or `.png` of at most 128 KiB (a PNG at most 1024 x 1024
+  pixels; no part of the path starting with a dot). The daemon hands it to the
+  console as a data URL on the harness row (`icon_data_url`), and the console
+  shows it as an image, never as inline markup, so a script in an SVG does not
+  run. A missing or unusable file shows the generic mark and changes nothing
+  else. A plugin does not need `requires` to have an icon.
 - `driver` is a path inside the plugin folder, chosen by
   `std::env::consts::OS` (`windows`, `macos`, `linux`), with `default` as the
   fallback. `win32` and `darwin` are accepted as aliases. An absolute path or
@@ -88,7 +98,11 @@ my-harness/
   reading, and `captured_at` is what the console's capture age shows. A file
   that is missing, malformed, empty or outside the plugin folder is not an
   error; the manifest's `models` list stands in. The Freebuff plugin is the
-  example: its driver's `--catalog` mode writes `models.json`.
+  example: its driver's `--catalog` mode writes `models.json`. An update
+  replaces the plugin's folder, so the daemon copies this one file over from
+  the old copy (a plain file up to 4 MiB, reached through no link) unless the
+  new version ships its own. It is left out when a Global plugin's copy is
+  compared with, or sent to, another device.
 - `settings` is optional. The only word it takes is `"live"`, which says the
   driver can change the model on a running chat, between turns. The daemon then
   passes a model change straight to the driver and refuses it while a turn is

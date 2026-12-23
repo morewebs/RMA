@@ -654,6 +654,7 @@ fn harness_from(id: &str, name: &str, resolution: &Resolution, version: Option<&
         update_available: false,
         updating: false,
         update_command: None,
+        icon_data_url: None,
     }
 }
 
@@ -871,6 +872,7 @@ impl HarnessRegistry {
                     update_available: false,
                     updating: false,
                     update_command: None,
+                    icon_data_url: spec.icon.clone(),
                 },
                 backend: available
                     .then(|| Backend::Plugin(Box::new(PluginBackend { spec: spec.clone() }))),
@@ -948,6 +950,7 @@ impl HarnessRegistry {
                     update_available: false,
                     updating: false,
                     update_command: None,
+                    icon_data_url: None,
                 },
                 backend: available.then(|| {
                     Backend::Acp(Box::new(AcpBackend {
@@ -1521,6 +1524,7 @@ mod tests {
             settings_live: false,
             traits: crate::plugins::HarnessTraits::default(),
             enabled: true,
+            icon: None,
             problem: None,
         };
         let row = plugin_honors(&spec);

@@ -12,7 +12,7 @@
 //! under every relative source, archive downloads pinned by sha256 - is
 //! read too.
 
-mod icon;
+pub(crate) mod icon;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -983,6 +983,20 @@ pub fn entry_views(
             }
             _ => None,
         };
+        // What the catalog says it needs, or else the folder's own manifest.
+        let needs = plugins::requirement_problem(entry["metadata"]["openremote"].get("requires"))
+            .or_else(|| {
+                folder
+                    .as_deref()
+                    .and_then(plugins::folder_requirement_problem)
+            });
+        if needs.is_some() {
+            // Its own version is still the one an update is judged by.
+            version = folder
+                .as_deref()
+                .and_then(plugins::folder_version)
+                .or(version);
+        }
         let read = folder
             .as_deref()
             .and_then(|dir| plugins::read_manifest(dir, builtin_ids).ok());
@@ -1030,6 +1044,7 @@ pub fn entry_views(
                 powers = Some(vec![PluginPower::RunPrograms]);
             }
         }
+        why_not = needs.or(why_not);
         let not_sandboxed = powers
             .as_ref()
             .is_some_and(|p| p.contains(&PluginPower::RunPrograms))
@@ -1428,6 +1443,66 @@ mod tests {
                 .get("icon_data_url")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn discover_lists_an_entry_that_needs_a_newer_rma_as_not_installable() {
+        let root = tempfile::tempdir().unwrap();
+        // One folder says it in its own manifest only, the catalog silent.
+        std::fs::create_dir_all(root.path().join("quiet")).unwrap();
+        std::fs::write(
+            root.path().join("quiet/openremote.json"),
+            r#"{"api":1,"name":"quiet","version":"2.0.0","runtime":"content","requires":["time_travel"]}"#,
+        )
+        .unwrap();
+        let record = &presets(0)[0];
+        let catalog = Catalog {
+            name: record.name.clone(),
+            owner: None,
+            description: None,
+            plugin_root: None,
+            entries: vec![
+                json!({"name": "new", "source": {"source": "github", "repo": "a/b"}, "version": "2.0.0",
+                       "metadata": {"openremote": {"runtime": "content", "requires": ["time_travel"]}}}),
+                json!({"name": "quiet", "source": "./quiet"}),
+                json!({"name": "bad", "source": {"source": "github", "repo": "a/b"},
+                       "metadata": {"openremote": {"requires": "turn_hooks"}}}),
+                json!({"name": "fine", "source": {"source": "github", "repo": "a/b"},
+                       "metadata": {"openremote": {"requires": ["turn_hooks", "harness_icon"]}}}),
+            ],
+        };
+        let have = |name: &str| InstalledPlugin {
+            name: name.into(),
+            marketplace: record.name.clone(),
+            resolved: None,
+            command: None,
+            version: Some("1.0.0".into()),
+            description: None,
+            runtime: PluginRuntime::Content,
+            powers: Vec::new(),
+            source: openremote_core::PluginSource::Folder { path: "x".into() },
+            scope: openremote_core::PluginScope::Machine,
+            project: None,
+            contributes: Default::default(),
+            harness: None,
+            enabled: true,
+            installed_at: 0,
+            updated_at: 0,
+        };
+        let installed = [have("new"), have("quiet")];
+        let views = entry_views(record, &catalog, Some(root.path()), &installed, &[]);
+        for view in &views[..2] {
+            assert!(!view.installable, "{}", view.name);
+            let why = view.why_not.as_deref().unwrap();
+            assert!(why.contains("newer RMA"), "{why}");
+            assert!(why.contains("'time_travel'"), "{why}");
+            // There is an update; it just can't be installed here.
+            assert!(view.update, "{}", view.name);
+            assert!(view.installed.is_some());
+        }
+        assert!(!views[2].installable);
+        assert!(views[2].why_not.as_deref().unwrap().contains("requires"));
+        assert!(views[3].installable, "{:?}", views[3].why_not);
     }
 
     #[test]

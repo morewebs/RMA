@@ -261,10 +261,22 @@ pub fn approved(store: &Store, plugin: &InstalledPlugin) -> bool {
 
 /// Whether a folder's files are exactly the approved ones.
 pub fn unchanged(dir: &Path, approved: Option<&str>) -> bool {
-    match (approved, cached_hash(dir)) {
-        (Some(approved), Some(hash)) => approved == hash,
-        _ => false,
+    approved.is_some_and(|approved| approved_copy(dir, approved).is_some())
+}
+
+/// How `dir` holds the approved files: whole (`Some(None)`), or with the
+/// catalog its harness's driver captured beside them (`Some(Some(file))`),
+/// which was never part of what was approved. None: another copy.
+pub(crate) fn approved_copy(dir: &Path, approved: &str) -> Option<Option<String>> {
+    if cached_hash(dir).as_deref() == Some(approved) {
+        return Some(None);
     }
+    let captured = crate::plugins::captured_file(dir)?;
+    if is_link(dir) {
+        return None;
+    }
+    let hash = crate::plugins::content_hash_without(dir, Some(&captured)).ok()?;
+    (hash == approved).then_some(Some(captured))
 }
 
 /// A cheap look at a folder: every file's path, size and change time, as one
