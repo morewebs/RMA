@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CaretRight } from '@phosphor-icons/react'
 import { parseDiff } from './diff.js'
 import Row from './Row.jsx'
@@ -26,22 +26,39 @@ function Diff({ rows }) {
   )
 }
 
-function Detail({ entry, detail, error, busy, onRetry, onUndo, undoNote }) {
+/** What a running command prints. The newest line stays in view unless somebody scrolled up. */
+function LiveOutput({ text }) {
+  const box = useRef(null)
+  const following = useRef(true)
+  useLayoutEffect(() => {
+    if (following.current) box.current.scrollTop = box.current.scrollHeight
+  }, [text])
+  const onScroll = () => {
+    const { scrollTop, scrollHeight, clientHeight } = box.current
+    following.current = scrollHeight - scrollTop - clientHeight < 24
+  }
+  return <pre className="mm-output pv" data-live="" ref={box} onScroll={onScroll} tabIndex={0} aria-label="Output">{text || 'No output yet.'}</pre>
+}
+
+function Detail({ entry, detail, live, error, busy, onRetry, onUndo, undoNote }) {
   const rows = useMemo(() => parseDiff(detail?.diff), [detail?.diff])
   if (!detail) {
     return <div className="mm-detail"><p className="mm-note" data-bad="" role="alert">{error}</p><div><button type="button" className="pn-btn" onClick={onRetry}>Try again</button></div></div>
   }
   // The row may have cut these short.
   const whole = detail.command || entry.path || entry.summary
-  const nothing = !rows.length && !detail.output
+  const nothing = !live && !rows.length && !detail.output
+  const cut = detail.cut ? 'This was too long to show in full.' : null
   return (
     <div className="mm-detail">
       {whole && whole !== entry.summary && <p className="mm-full pv">{whole}</p>}
       {rows.length > 0 && <Diff rows={rows} />}
-      {detail.output && <pre className="mm-output pv" tabIndex={0} aria-label="Output">{detail.output}</pre>}
-      {detail.cut && <p className="pn-detail">This was too long to show in full.</p>}
-      {nothing && <p className="pn-detail">{entry.status === 'running' ? 'No output yet.' : 'There is nothing more to show for this one.'}</p>}
-      {error && <p className="mm-note" data-bad="" role="status">{error}</p>}
+      {live ? <LiveOutput text={detail.output || (entry.status === 'running' ? '' : 'It printed nothing.')} />
+        : detail.output && <pre className="mm-output pv" tabIndex={0} aria-label="Output">{detail.output}</pre>}
+      {/* Always there for a live one, which is read again and again. */}
+      {live ? <p className="mm-note" data-bad={error ? '' : undefined} role="status">{error ?? cut}</p>
+        : cut && <p className="pn-detail">{cut}</p>}
+      {nothing && <p className="pn-detail">There is nothing more to show for this one.</p>}
       {entry.undo !== 'none' && (
         <div className="mm-undo">
           <button type="button" className="pn-btn" disabled={entry.undo === 'undone'} aria-disabled={busy || undefined} onClick={onUndo}>
@@ -59,11 +76,13 @@ function Detail({ entry, detail, error, busy, onRetry, onUndo, undoNote }) {
 }
 
 function Entry({ entry, now, live }) {
-  const { client, act, busy, note, setOpen } = live
+  const { client, act, busy, note, setOpen, updateEntry } = live
   const [open, toggle] = useState(false)
   const [loading, setLoading] = useState(false)
   const [detail, setDetail] = useState(null)
   const [error, setError] = useState(null)
+  // One that was running when it was opened keeps the same box when it ends.
+  const [wasRunning, setWasRunning] = useState(false)
   const request = useRef(null)
   const view = entryView(entry)
   const undoAt = `undo-${entry.id}`
@@ -77,6 +96,7 @@ function Entry({ entry, now, live }) {
       if (controller.signal.aborted) return
       setDetail(next)
       setError(null)
+      updateEntry(next)
     } catch (problemFound) {
       if (!controller.signal.aborted) setError(problem(problemFound))
     }
@@ -102,9 +122,17 @@ function Entry({ entry, now, live }) {
     if (open) { toggle(false); return }
     if (loading) return
     setLoading(true)
+    setWasRunning(entry.status === 'running')
     await load()
     setLoading(false)
     toggle(true)
+  }
+
+  const undo = async () => {
+    // A read that began before the undo would put the old answer back.
+    request.current?.abort()
+    const failure = await act(undoAt, undoAt, async (on) => updateEntry(await on.undo(entry.id)))
+    if (failure) void load()
   }
 
   return (
@@ -128,9 +156,9 @@ function Entry({ entry, now, live }) {
         <div>
           {(detail || error) && (
             <Detail
-              entry={entry} detail={detail} error={error} busy={busy != null} onRetry={load}
+              entry={entry} detail={detail} live={wasRunning} error={error} busy={busy != null} onRetry={load}
               undoNote={note?.at === undoAt ? note : null}
-              onUndo={() => act(undoAt, undoAt, (on) => on.undo(entry.id))}
+              onUndo={undo}
             />
           )}
         </div>

@@ -11,6 +11,16 @@ export function signedIn(cloud) {
   return SIGNED_IN.has(cloud?.state)
 }
 
+/**
+ * Whether a sign-in is under way. One started while still connected leaves
+ * `state` alone, so it is known by `since`, the daemon's count of finished
+ * sign-ins when it began. It is over when that count moves or it failed.
+ */
+export function signingInFrom(cloud, since = null) {
+  if (cloud?.state === 'signing_in') return true
+  return since != null && signedIn(cloud) && cloud.sign_in_revision === since && !cloud.error
+}
+
 export function signOutNote(device, ios = false) {
   if (device === 'browser') return 'Signing out disconnects this browser from your Cloud. Your chats stay on your computers.'
   const where = device === 'phone' ? 'this phone' : 'this computer'

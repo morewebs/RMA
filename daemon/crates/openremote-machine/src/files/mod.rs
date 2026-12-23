@@ -2,6 +2,7 @@
 
 mod disk;
 mod edit;
+mod native;
 mod near;
 mod picture;
 mod read;
@@ -356,13 +357,14 @@ impl FileTools {
     async fn write(&self, ctx: &CallCtx, args: &Value) -> Result<Done, String> {
         let given = Args::new(args);
         let path = resolve(&given.need_text(FILE)?, &ctx.start_in)?;
-        let content = match given.raw(CONTENT) {
-            // A JSON file is sometimes sent as the object itself.
-            Some((_, value @ (Value::Object(_) | Value::Array(_)))) => {
-                format!("{value:#}\n")
-            }
-            _ => given.need_text(CONTENT)?,
-        };
+        // A JSON file is sometimes sent as the object itself. Its order and
+        // layout are lost by then, and both can matter.
+        if let Some((name, Value::Object(_) | Value::Array(_))) = given.raw(CONTENT) {
+            return Err(format!(
+                "`{name}` must be the file's exact text as a string, not a JSON object or list. Nothing was written."
+            ));
+        }
+        let content = given.need_text(CONTENT)?;
         self.change(ctx, path, Kind::Write, move |before| match before {
             None => Ok(content),
             // The file keeps the line ends it has.

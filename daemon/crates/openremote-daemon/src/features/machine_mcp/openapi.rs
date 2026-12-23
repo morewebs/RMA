@@ -109,7 +109,7 @@ pub(super) fn part() -> OpenApiPart {
             "/machine-mcp/agents/disconnect": { "post": with_body(
                 operation(
                     "disconnectMachineMcpAgent",
-                    "End one agent's sign-in to the link.",
+                    "End one agent's sign-in to the link, and stop the commands it started.",
                     json!({
                         "200": answer("Disconnected", object(&["disconnected"], json!({ "disconnected": { "type": "boolean" } }))),
                         "403": refusal("There is no link")
@@ -127,12 +127,12 @@ pub(super) fn part() -> OpenApiPart {
             ) },
             "/machine-mcp/stop-all": { "post": operation(
                 "stopAllMachineMcpWork",
-                "Stop every running command and call. Machine MCP stays on.",
+                "Stop every running command and call, and what finished commands left running. Machine MCP stays on.",
                 json!({ "200": answer("Stopped", reference("MachineMcpStopped")) }),
             ) },
             "/machine-mcp/activity/{id}": { "parameters": id("Activity entry id"), "get": operation(
                 "getMachineMcpActivity",
-                "One entry with its command, output and diff.",
+                "One entry with its command, output and diff. The output of a command that still runs is what it has printed so far.",
                 json!({
                     "200": answer("The entry", reference("MachineMcpActivityDetail")),
                     "404": refusal("No longer listed")
@@ -245,10 +245,11 @@ fn schemas() -> Value {
             "last_seen_at": { "type": ["integer", "null"], "description": "Unix milliseconds" }
         })),
         "MachineMcpTask": object(
-            &["id", "agent_id", "agent_name", "command", "cwd", "started_at_ms", "running"],
+            &["id", "agent_id", "client_id", "agent_name", "command", "cwd", "started_at_ms", "running"],
             json!({
                 "id": { "type": "string" },
                 "agent_id": { "type": "string" },
+                "client_id": { "type": "string", "description": "The app, the same in all its conversations" },
                 "agent_name": { "type": "string" },
                 "command": { "type": "string" },
                 "cwd": { "type": "string" },
@@ -277,7 +278,10 @@ fn schemas() -> Value {
                     "state": { "type": "string", "enum": ["on", "paused", "gone"], "description": "What the gateway last said of the link" }
                 })),
                 "agents": { "type": "array", "items": reference("MachineMcpAgent") },
-                "agents_error": { "type": "string" },
+                "agents_error": object(&["code", "message"], json!({
+                    "code": { "type": "string", "description": "signed_out: the account's sign-in here has ended and only signing in again helps. Others include gateway_too_old and cloud_unreachable" },
+                    "message": { "type": "string" }
+                })),
                 "tasks": { "type": "array", "items": reference("MachineMcpTask") },
                 "activity": { "type": "array", "items": reference("MachineMcpActivity") }
             }),

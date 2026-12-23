@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  connectionNotice, duration, entryView, epochMs, foldActivity, foldTasks, problem, readState, taskStatus,
+  agentsProblem, buttonName, connectionNotice, duration, entryView, epochMs, foldActivity, foldTasks, mergeEntry,
+  newLinkProblem, problem, readState, signInEnded, taskStatus,
 } from './view.js'
 
 const NOW = Date.UTC(2026, 11, 23, 12)
@@ -71,6 +72,19 @@ test('a row that fell off the end of the list stays while it is read', () => {
   assert.deepEqual([ids(folded.shown), folded.waiting], [['b', 'a'], 1])
 })
 
+test('an entry read by itself updates its row, and never puts an older answer back', () => {
+  const shown = [entry('b', 20, { status: 'running', undo: 'none' }), entry('a', 10, { undo: 'available' })]
+  const undone = mergeEntry(shown, entry('a', 10, { undo: 'undone' }))
+  assert.deepEqual(undone.map(({ undo }) => undo), ['none', 'undone'])
+  assert.equal(mergeEntry(undone, entry('a', 10, { undo: 'available' }))[1].undo, 'undone')
+  const ended = mergeEntry(shown, entry('b', 20, { status: 'failed', undo: 'none' }))
+  assert.equal(ended[0].status, 'failed')
+  assert.equal(mergeEntry(ended, entry('b', 20, { status: 'running', undo: 'none' }))[0].status, 'failed')
+  assert.deepEqual(mergeEntry(shown, entry('z', 5, { undo: 'none' })), shown, 'one that is not shown is not added')
+  // The row stays right once the list no longer reaches it.
+  assert.equal(foldActivity(undone, [entry('c', 30)], true).shown[1].undo, 'undone')
+})
+
 test('a command that ran and failed is told apart from one that worked', () => {
   const view = (extra) => entryView({ tool: 'Bash', status: 'done', exitCode: null, added: null, removed: null, undo: 'none', ...extra })
   assert.deepEqual([view({ exitCode: 0 }).status, view({ exitCode: 0 }).tone], ['Done', 'quiet'])
@@ -110,9 +124,50 @@ test('the page names the one thing that keeps assistants out', () => {
   assert.match(need({ enabled: false, ...cloud({ can_manage: false }) }, null).text, /with a code/)
 })
 
+test('an account sign-in that ended asks for a new one while the computer is still connected', () => {
+  const agents_error = { code: 'signed_out', message: 'Sign in first.' }
+  const ended = state({ agents_error })
+  assert.equal(signInEnded(ended, null, NOW), true)
+  assert.match(agentsProblem(ended.agentsError), /Sign in again/)
+  const notice = connectionNotice(ended, { state: 'online' }, { signInEnded: true })
+  assert.deepEqual([notice.need, notice.again], ['sign-in', true])
+  assert.match(connectionNotice(ended, { state: 'online' }, { signInEnded: true, signingIn: true }).text, /in your browser/)
+  assert.match(connectionNotice(state({ enabled: false, agents_error }), null, { signInEnded: true }).text, /turn this on/)
+  const joined = state({ cloud: { ...online, can_manage: false } })
+  assert.match(connectionNotice(joined, null, { signInEnded: true }).text, /with a code/, 'signing in again would not help')
+})
+
+test('a refused action counts as an ended sign-in until the service has asked again', () => {
+  assert.equal(signInEnded(state(), NOW, NOW + 3000), true)
+  assert.equal(signInEnded(state(), NOW, NOW + 60_000), false)
+  assert.equal(signInEnded(state(), null, NOW), false)
+  for (const code of ['unreachable', 'cloud_unreachable', 'gateway_too_old']) {
+    assert.equal(signInEnded(state({ agents_error: { code, message: 'x' } }), null, NOW), false)
+  }
+  assert.match(agentsProblem('gateway_too_old'), /not available/)
+  assert.match(agentsProblem('unreachable'), /keeps trying/)
+})
+
+test('a new link that could not be made says why the page is off', () => {
+  const failure = Object.assign(new Error('x'), { status: 409, code: 'turned_off' })
+  assert.equal(newLinkProblem(failure, state()), null, 'the old link is still there')
+  assert.equal(newLinkProblem(failure, null), null)
+  assert.match(newLinkProblem(failure, state({ enabled: false, endpoint: null })), /old link was removed.*Turn this on again/)
+  assert.match(newLinkProblem(failure, state({ enabled: false })), /turned off while/)
+})
+
+test('a button says what it acts on, starting with the words it shows', () => {
+  assert.equal(buttonName('Disconnect', 'Claude'), 'Disconnect Claude')
+  assert.equal(buttonName('Disconnect it:', 'Claude'), 'Disconnect it: Claude')
+  assert.equal(buttonName('New link'), undefined)
+})
+
 test('a refusal says what to do, in this page’s words', () => {
   const refused = (code, message = 'x') => Object.assign(new Error(message), { status: 409, code })
   assert.match(problem(refused('changed_since')), /changed after/)
+  assert.match(problem(refused('cannot_undo')), /not kept/)
+  const why = Object.assign(refused('cannot_undo', 'The file was too large to keep.'), { body: { not_undoable: 'too_large' } })
+  assert.equal(problem(why), 'The file was too large to keep.')
   assert.match(problem(refused('gateway_too_old')), /not available from moreweb yet/)
   assert.match(problem(Object.assign(new Error('HTTP 404'), { status: 404 })), /open it again/)
   assert.match(problem(refused('something_new', 'The disk is full')), /The disk is full/)

@@ -88,16 +88,38 @@ impl Gateway {
     }
 
     async fn call(&self, endpoint: &str, id: &str, tool: &str, arguments: Value) -> (u16, Value) {
+        let agent = json!({"id": "agent-1", "name": "Claude"});
+        self.call_as(agent, endpoint, id, tool, arguments).await
+    }
+
+    async fn call_as(
+        &self,
+        agent: Value,
+        endpoint: &str,
+        id: &str,
+        tool: &str,
+        arguments: Value,
+    ) -> (u16, Value) {
         self.post(
             "/machine-mcp/call",
             json!({
-                "endpoint_id": endpoint, "call_id": id,
-                "agent": {"id": "agent-1", "name": "Claude"},
+                "endpoint_id": endpoint, "call_id": id, "agent": agent,
                 "tool": tool, "arguments": arguments,
             }),
         )
         .await
     }
+}
+
+/// One conversation of an app, as the gateway names both.
+fn agent(client_id: &str, session: &str) -> Value {
+    let key: String =
+        openremote_cloud::sha256(format!("machine-mcp-agent\0{client_id}\0").as_bytes())
+            .iter()
+            .take(16)
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+    json!({"id": format!("{key}-{session}"), "client": key, "name": client_id})
 }
 
 fn text(answer: &Value) -> &str {
@@ -365,6 +387,21 @@ async fn a_command_ends_with_its_call_and_with_the_switch() {
         (page["activity"][0]["status"] == "running" && page["tasks"][0]["running"] == true)
             .then_some(())
     };
+
+    // A cancel can overtake its call.
+    let early = json!({"endpoint_id": endpoint, "call_id": "c0", "agent": {"id": "agent-1"}});
+    gateway.post("/machine-mcp/cancel", early).await;
+    let made = work.path().join("early.txt");
+    let (_, stopped) = gateway
+        .call(
+            &endpoint,
+            "c0",
+            "Write",
+            json!({"file_path": made.to_str().unwrap(), "content": "x"}),
+        )
+        .await;
+    assert_eq!(stopped["result"]["isError"], true, "{stopped}");
+    assert!(!made.exists(), "a cancelled call ran");
 
     let cancelled = start("c1");
     until("the first command runs", one_runs).await;
@@ -723,4 +760,219 @@ async fn it_is_off_for_another_account_and_not_there_on_a_phone() {
             "{method} {path}"
         );
     }
+}
+
+/// A command that runs until it is stopped, in the background.
+async fn long_command(gateway: &Gateway, endpoint: &str, agent: Value, id: &str, shell: &str) {
+    let arguments = json!({"command": "sleep 300", "run_in_background": true});
+    let (status, started) = gateway.call_as(agent, endpoint, id, shell, arguments).await;
+    assert_eq!(status, 200, "{started}");
+    assert_ne!(started["result"]["isError"], true, "{started}");
+}
+
+/// The page once nothing runs any more.
+async fn idle(daemon: &TestDaemon) -> Value {
+    until("every command is gone", || async {
+        let page = page(daemon).await;
+        (page["tasks"] == json!([])).then_some(page)
+    })
+    .await
+}
+
+#[tokio::test]
+async fn leaving_the_account_stops_what_agents_run() {
+    for removed in [false, true] {
+        let cloud = FakeCloud::start().await;
+        let (desk, id, gateway, endpoint) = switched_on(&cloud).await;
+        let shell = shell(&gateway.describe(&endpoint).await.1);
+        long_command(&gateway, &endpoint, agent("app", "1"), "c1", &shell).await;
+        assert_eq!(page(&desk).await["tasks"][0]["running"], true);
+
+        if removed {
+            cloud.remove_device(&id);
+        } else {
+            let out = call(&desk, "POST", "/cloud/signout", None).await;
+            assert_eq!(out.status, 200, "{}", out.raw);
+        }
+        let after = idle(&desk).await;
+        assert_eq!(after["enabled"], false);
+        assert_eq!(after["activity"][0]["status"], "stopped");
+    }
+}
+
+#[tokio::test]
+async fn disconnecting_an_app_stops_its_commands_and_no_others() {
+    let cloud = FakeCloud::start().await;
+    let (desk, _, gateway, endpoint) = switched_on(&cloud).await;
+    let shell = shell(&gateway.describe(&endpoint).await.1);
+    cloud.add_mcp_client(&endpoint, "claude", "Claude");
+    cloud.add_mcp_client(&endpoint, "cursor", "Cursor");
+    for (client, session, id) in [
+        ("claude", "1", "c1"),
+        ("claude", "2", "c2"),
+        ("cursor", "1", "c3"),
+    ] {
+        long_command(&gateway, &endpoint, agent(client, session), id, &shell).await;
+    }
+    assert_eq!(page(&desk).await["tasks"].as_array().unwrap().len(), 3);
+
+    let gone = call(
+        &desk,
+        "POST",
+        "/machine-mcp/agents/disconnect",
+        Some(json!({"client_id": "claude"})),
+    )
+    .await;
+    assert_eq!(gone.status, 200, "{}", gone.raw);
+    let left = page(&desk).await["tasks"].clone();
+    assert_eq!(left.as_array().unwrap().len(), 1, "{left}");
+    assert_eq!(left[0]["agent_name"], "cursor");
+    call(&desk, "POST", "/machine-mcp/stop-all", None).await;
+    idle(&desk).await;
+}
+
+#[tokio::test]
+async fn an_app_is_listed_soon_after_its_first_call() {
+    let cloud = FakeCloud::start().await;
+    let (desk, _, gateway, endpoint) = switched_on(&cloud).await;
+    // The page asks the gateway again after ten seconds anyway. A slow
+    // computer can take that long by itself, so it gets more than one go.
+    for round in 0..4 {
+        let looked = std::time::Instant::now();
+        page(&desk).await;
+        let client = format!("app-{round}");
+        cloud.add_mcp_client(&endpoint, &client, &client);
+        gateway
+            .call_as(
+                agent(&client, "1"),
+                &endpoint,
+                &client,
+                "Glob",
+                json!({"pattern": "no-such-file", "path": desk.data_dir().parent()}),
+            )
+            .await;
+        until("the app is listed", || async {
+            let agents = page(&desk).await["agents"].clone();
+            let mut listed = agents.as_array()?.iter();
+            listed.any(|a| a["client_id"] == client).then_some(())
+        })
+        .await;
+        if looked.elapsed() < Duration::from_secs(8) {
+            return;
+        }
+    }
+    panic!("an app is listed only when the page asks again by itself");
+}
+
+#[tokio::test]
+async fn a_long_commands_entry_has_all_it_printed() {
+    let cloud = FakeCloud::start().await;
+    let (desk, _, gateway, endpoint) = switched_on(&cloud).await;
+    let shell = shell(&gateway.describe(&endpoint).await.1);
+    let work = tempfile::tempdir().unwrap();
+    // It goes on when the test says so.
+    let command = if shell == "Bash" {
+        "echo first; until [ -f go ]; do sleep 0.2; done; echo last"
+    } else {
+        "echo first; while (-not (Test-Path go)) { Start-Sleep -Milliseconds 200 }; echo last"
+    };
+    let (_, started) = gateway
+        .call(
+            &endpoint,
+            "c1",
+            &shell,
+            json!({"command": command, "cwd": work.path().to_str().unwrap(), "run_in_background": true}),
+        )
+        .await;
+    assert_ne!(started["result"]["isError"], true, "{started}");
+    let id = page(&desk).await["activity"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let entry = || async {
+        let path = format!("/machine-mcp/activity/{id}");
+        call(&desk, "GET", &path, None).await.body
+    };
+    let prints = |entry: &Value, word: &str| entry["output"].as_str().unwrap().contains(word);
+    let running = until("its first line shows", || async {
+        let now = entry().await;
+        prints(&now, "first").then_some(now)
+    })
+    .await;
+    assert_eq!(running["status"], "running");
+    assert!(!prints(&running, "last"), "{running}");
+
+    std::fs::write(work.path().join("go"), "").unwrap();
+    let ended = until("it ends", || async {
+        let now = entry().await;
+        (now["status"] == "done").then_some(now)
+    })
+    .await;
+    assert!(prints(&ended, "first") && prints(&ended, "last"), "{ended}");
+    assert!(!prints(&ended, "TaskOutput"), "not the call's own answer");
+}
+
+#[tokio::test]
+async fn what_a_finished_command_left_running_is_listed_and_can_be_stopped() {
+    let cloud = FakeCloud::start().await;
+    let (desk, _, gateway, endpoint) = switched_on(&cloud).await;
+    let shell = shell(&gateway.describe(&endpoint).await.1);
+    if shell != "Bash" {
+        return;
+    }
+    let (_, ran) = gateway
+        .call(&endpoint, "c1", &shell, json!({"command": "sleep 300 &"}))
+        .await;
+    assert_ne!(ran["result"]["isError"], true, "{ran}");
+    let now = page(&desk).await;
+    assert_eq!(now["activity"][0]["status"], "done");
+    assert_eq!(now["tasks"][0]["running"], true, "{now}");
+    let id = now["tasks"][0]["id"].as_str().unwrap();
+    let stop = format!("/machine-mcp/tasks/{id}/stop");
+    let stopped = call(&desk, "POST", &stop, None).await;
+    assert_eq!(stopped.status, 200, "{}", stopped.raw);
+    idle(&desk).await;
+    assert_eq!(call(&desk, "POST", &stop, None).await.status, 404);
+}
+
+#[tokio::test]
+async fn the_page_tells_an_ended_sign_in_from_a_server_that_is_down() {
+    let cloud = FakeCloud::start().await;
+    cloud.set_short_tokens(true);
+    let (desk, _, _gateway, endpoint) = switched_on(&cloud).await;
+    cloud.add_mcp_client(&endpoint, "claude", "Claude");
+    // A change here makes the page ask again, whether or not it works.
+    assert_eq!(turn_on(&desk, false).await.status, 200);
+    let well = page(&desk).await;
+    assert!(well.get("agents_error").is_none(), "{well}");
+
+    cloud.set_auth_down(true);
+    let failed = turn_on(&desk, false).await;
+    assert_eq!(
+        (failed.status, &failed.body["code"]),
+        (502, &json!("cloud_unreachable"))
+    );
+    let down = page(&desk).await;
+    assert_eq!(down["agents_error"]["code"], "cloud_unreachable");
+    assert_eq!(down["agents"][0]["name"], "Claude", "what was known stays");
+
+    cloud.set_auth_down(false);
+    cloud.end_sign_ins();
+    let refused = turn_on(&desk, false).await;
+    assert_eq!(
+        (refused.status, &refused.body["code"]),
+        (401, &json!("signed_out"))
+    );
+    let ended = page(&desk).await;
+    assert_eq!(ended["agents_error"]["code"], "signed_out");
+    assert!(ended["agents_error"]["message"].is_string());
+    assert_eq!(ended["enabled"], true, "agents still get through");
+
+    sign_in(&desk).await;
+    until("the page has the list again", || async {
+        let page = page(&desk).await;
+        page.get("agents_error").is_none().then_some(())
+    })
+    .await;
+    assert_eq!(page(&desk).await["enabled"], true);
 }

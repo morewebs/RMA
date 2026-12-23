@@ -20,6 +20,9 @@ use crate::output::{Sink, Taken};
 const DRAIN: Duration = Duration::from_secs(2);
 /// Output that has been quiet this long after the end is complete.
 const DRAIN_QUIET: Duration = Duration::from_millis(200);
+/// Helpers of a program can end a moment after it. What still runs after
+/// this long was left running.
+const SETTLE: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Why {
@@ -40,6 +43,7 @@ pub(super) struct Ended {
 pub(super) struct Task {
     pub id: String,
     pub agent_id: String,
+    pub client_id: String,
     pub agent_name: String,
     pub command: String,
     pub cwd: PathBuf,
@@ -50,6 +54,8 @@ pub(super) struct Task {
     reads: Mutex<watch::Receiver<u64>>,
     stop: watch::Sender<bool>,
     end: watch::Sender<Option<Ended>>,
+    /// True once the command and everything it left running are gone.
+    over: watch::Sender<bool>,
     /// The result, between the end of the processes and `finish`.
     result: Mutex<Option<Ended>>,
     tree: AsyncMutex<Option<Tree>>,
@@ -67,6 +73,7 @@ impl Task {
     pub fn new(
         id: String,
         agent_id: String,
+        client_id: String,
         agent_name: String,
         command: String,
         cwd: PathBuf,
@@ -79,6 +86,7 @@ impl Task {
         Self {
             id,
             agent_id,
+            client_id,
             agent_name,
             command,
             cwd,
@@ -88,6 +96,7 @@ impl Task {
             reads: Mutex::new(watch::channel(0).1),
             stop: watch::channel(false).0,
             end: watch::channel(None).0,
+            over: watch::channel(false).0,
             result: Mutex::default(),
             tree: AsyncMutex::default(),
             handed_over: AtomicBool::new(false),
@@ -136,7 +145,7 @@ impl Task {
             tree.end(Some(&mut child)).await;
         }
         let open = !self.drain(&tree).await;
-        let left = tree.alive();
+        let left = tree.alive() && (open || !tree.gone_within(None, SETTLE).await);
         *self.tree.lock().await = left.then_some(tree);
         *lock(&self.result) = Some(Ended {
             why,
@@ -165,10 +174,13 @@ impl Task {
         }
     }
 
-    /// Makes the end known.
-    pub fn finish(&self) {
+    /// Makes the end known. `left` when something it started still runs.
+    pub fn finish(&self, left: bool) {
         let ended = lock(&self.result).take();
         self.end.send_replace(ended);
+        if !left {
+            self.over.send_replace(true);
+        }
     }
 
     /// Ends a task that never started.
@@ -179,11 +191,29 @@ impl Task {
             open: false,
             at: Instant::now(),
         });
-        self.finish();
+        self.finish(false);
     }
 
     pub fn stop(&self) {
         self.stop.send_replace(true);
+    }
+
+    /// Ends the command and everything it started or left running. True when
+    /// there was something to end and all of it is gone.
+    pub async fn end_all(&self) -> bool {
+        if !self.active() {
+            return false;
+        }
+        self.stop();
+        self.ended().await;
+        // The command may have ended by itself just before and left something.
+        match self.tree.lock().await.as_ref() {
+            Some(tree) if tree.alive() => {
+                tree.end(None).await;
+                !tree.alive()
+            }
+            _ => true,
+        }
     }
 
     pub async fn ended(&self) -> Ended {
@@ -205,42 +235,67 @@ impl Task {
         self.end.borrow().is_none()
     }
 
+    /// Whether the command or something it left behind still runs.
+    pub fn active(&self) -> bool {
+        self.running() || self.has_strays()
+    }
+
     pub fn ended_for(&self) -> Option<Duration> {
         self.end.borrow().as_ref().map(|ended| ended.at.elapsed())
     }
 
-    /// Returns when the task has ended, or has printed something new and then
-    /// nothing more for `quiet`.
-    pub async fn news(&self, quiet: Duration) {
+    /// Returns when the task ends, or has printed something this reader has not
+    /// had and then nothing more for `quiet`. When the command itself is done
+    /// already, the end is that of what it left running.
+    pub async fn news(&self, reader: &str, quiet: Duration) {
+        let running = self.running();
+        let mut over = self.over.subscribe();
+        let ended = async {
+            if running {
+                self.ended().await;
+            } else {
+                // The sender is part of self, so this cannot fail.
+                let _ = over.wait_for(|over| *over).await;
+            }
+        };
         let mut reads = lock(&self.reads).clone();
         let printed = async {
             loop {
                 reads.mark_unchanged();
                 let (new, last) = {
                     let sink = lock(&self.sink);
-                    (sink.has_new(), sink.last_output())
+                    (sink.has_new(reader), sink.last_output())
                 };
                 let left = quiet.saturating_sub(last.elapsed());
                 if new && left.is_zero() {
                     return;
                 }
                 let left = if new { left } else { Duration::MAX };
-                // Without a reader there is only the end to wait for.
                 if let Ok(Err(_)) = tokio::time::timeout(left, reads.changed()).await {
+                    // Nothing more will be printed. What is there can go, and
+                    // else there is only the end to wait for.
+                    if lock(&self.sink).has_new(reader) {
+                        return;
+                    }
                     std::future::pending::<()>().await;
                 }
             }
         };
         tokio::select! {
             biased;
-            _ = self.ended() => {}
+            () = ended => {}
             () = printed => {}
         }
     }
 
-    /// Output nobody has been given yet.
-    pub fn take(&self) -> Taken {
-        lock(&self.sink).take()
+    /// Output this reader has not been given yet.
+    pub fn take(&self, reader: &str) -> Taken {
+        lock(&self.sink).take(reader)
+    }
+
+    /// All output, or its start and end. Readers still get theirs.
+    pub fn whole_output(&self) -> String {
+        lock(&self.sink).whole()
     }
 
     /// The agent has been told the id.
@@ -250,6 +305,11 @@ impl Task {
 
     pub fn handed_over(&self) -> bool {
         self.handed_over.load(Ordering::Acquire)
+    }
+
+    /// Whether this app may be told of the task when it asks for a list.
+    pub fn is_listed_for(&self, client: &str) -> bool {
+        self.handed_over() && self.client_id == client
     }
 
     pub fn set_announced(&self) {
@@ -274,16 +334,10 @@ impl Task {
         }
     }
 
-    pub async fn end_strays(&self) {
-        if let Some(tree) = self.tree.lock().await.as_ref() {
-            tree.end(None).await;
-        }
-    }
-
-    pub fn drop_tree(&self) {
-        if let Ok(mut tree) = self.tree.try_lock() {
-            *tree = None;
-        }
+    /// What the command left running is gone too.
+    pub async fn finish_strays(&self) {
+        *self.tree.lock().await = None;
+        self.over.send_replace(true);
     }
 
     pub fn view(&self) -> TaskView {
@@ -291,11 +345,12 @@ impl Task {
         TaskView {
             id: self.id.clone(),
             agent_id: self.agent_id.clone(),
+            client_id: self.client_id.clone(),
             agent_name: self.agent_name.clone(),
             command: self.command.clone(),
             cwd: self.cwd.clone(),
             started_at_ms: self.started_at_ms,
-            running: ended.is_none(),
+            running: self.active(),
             exit_code: ended.and_then(|ended| ended.exit_code),
         }
     }

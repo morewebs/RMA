@@ -41,10 +41,10 @@ pub(super) fn missing(path: &Path, fence: &Fence, stop: &Stop) -> String {
         .flatten()
         .flatten()
         .take(5_000)
-        .filter(|entry| !fence.hides(&place.join(entry.file_name())))
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .map(|name| (likeness(&name, &broke), name))
         .filter(|(score, _)| *score >= 0.55)
+        .filter(|(_, name)| !fence.hides(&place.join(name)))
         .collect();
     names.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     found.extend(

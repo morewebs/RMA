@@ -57,10 +57,19 @@ const TEST_OUTPUT = `> calendar@2.4.0 test
 ℹ duration_ms 84.1
 `
 
-export const MACHINE_MCP_STATES = ['off', 'e2ee', 'on', 'empty', 'offline', 'agents_error', 'gateway_too_old', 'expired', 'paused', 'gone']
+export const MACHINE_MCP_STATES = ['off', 'e2ee', 'on', 'empty', 'offline', 'agents_error', 'gateway_too_old', 'expired', 'signed_out', 'paused', 'gone']
+
+// How long somebody takes to sign in again in the preview.
+const SIGN_IN = 4000
+
+const account = (signIns) => ({
+  state: 'online', error: null, sign_in_revision: signIns,
+  device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' },
+  account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' },
+})
 
 export function createMachineMcpMock() {
-  let state, mode
+  let state, mode, signingInSince, signIns
 
   const link = () => {
     const slug = `mcp_${randomUUID().replaceAll('-', '').slice(0, 24)}`
@@ -69,11 +78,14 @@ export function createMachineMcpMock() {
 
   function reset(next = 'off') {
     mode = next
+    signingInSince = null
+    signIns = 0
     const now = Date.now()
     const claude = { id: 'agent-claude', name: 'Claude' }
     const chatgpt = { id: 'agent-chatgpt', name: 'ChatGPT' }
-    const on = !['off', 'e2ee', 'gateway_too_old'].includes(next)
-    const full = on && next !== 'empty'
+    // Signed out, with a server an assistant started still running.
+    const on = !['off', 'e2ee', 'gateway_too_old', 'signed_out'].includes(next)
+    const full = (on && next !== 'empty') || next === 'signed_out'
     state = {
       enabled: on, access: 'full', start_in: null,
       privacy: next === 'e2ee' ? 'e2ee' : 'cloud_features',
@@ -84,6 +96,8 @@ export function createMachineMcpMock() {
       ] : [],
       tasks: full ? [
         { id: 'task-dev', agent_id: claude.id, agent_name: 'Claude', command: 'npm run dev -- --port 4100', cwd: PROJECT, started_at_ms: now - 4 * MINUTE, running: true, exit_code: null },
+        // Its command finished and left it running.
+        { id: 'task-left', agent_id: claude.id, agent_name: 'Claude', command: 'python -m http.server 8080 &', cwd: PROJECT, started_at_ms: now - 9 * MINUTE, running: true, exit_code: null },
       ] : [],
       activity: full ? [
         { id: 'a9', at: now - 40_000, agent: claude, tool: 'Read', summary: 'src/parse-date.js', path: `${PROJECT}\\src\\parse-date.js`, status: 'done', duration_ms: 12, undo: 'none' },
@@ -101,22 +115,32 @@ export function createMachineMcpMock() {
   }
 
   const row = ({ diff: _diff, output: _output, touched: _touched, ...entry }) => entry
+  // What the dev server has printed by now: a line every two seconds.
+  const live = (entry) => {
+    const lines = Math.floor((Date.now() - entry.at - 4 * MINUTE) / 2000)
+    return entry.output + Array.from({ length: Math.max(0, lines) }, (_, i) => `GET /day/${i + 1} 200\n`).join('')
+  }
+  const agentsError = () => ({
+    offline: { code: 'cloud_unreachable', message: 'moreweb could not be reached' },
+    agents_error: { code: 'unreachable', message: 'moreweb could not be reached' },
+    expired: { code: 'signed_out', message: 'the account sign-in ended' },
+  })[mode]
   const view = (limit) => ({
     enabled: state.enabled, access: state.access, start_in: state.start_in, default_start_in: HOME,
     computer: 'Preview desktop', shell: 'Git Bash',
     cloud: {
-      state: mode === 'offline' ? 'offline' : mode === 'expired' ? 'revoked' : 'online',
-      can_manage: mode !== 'expired', ...(mode === 'offline' ? {} : { privacy_mode: state.privacy }),
+      state: mode === 'offline' ? 'offline' : mode === 'signed_out' ? 'signed_out' : 'online',
+      can_manage: mode !== 'signed_out', ...(mode === 'offline' ? {} : { privacy_mode: state.privacy }),
     },
     ...(state.endpoint ? { endpoint: { ...state.endpoint, ...(['paused', 'gone'].includes(mode) ? { state: mode } : {}) } } : {}),
-    agents: ['offline', 'agents_error'].includes(mode) ? [] : state.agents,
-    ...(['offline', 'agents_error'].includes(mode) ? { agents_error: 'cloud_unreachable' } : {}),
+    agents: agentsError() ? [] : state.agents,
+    ...(agentsError() ? { agents_error: agentsError() } : {}),
     tasks: state.tasks.filter(({ running }) => running), activity: state.activity.slice(0, limit).map(row),
   })
   const stop = (task) => {
     task.running = false
     for (const entry of state.activity) {
-      if (entry.task_id === task.id) Object.assign(entry, { status: 'stopped', duration_ms: Date.now() - entry.at })
+      if (entry.task_id === task.id && entry.status === 'running') Object.assign(entry, { status: 'stopped', output: live(entry), duration_ms: Date.now() - entry.at })
     }
   }
 
@@ -124,8 +148,25 @@ export function createMachineMcpMock() {
   function handle(method, path, query, body) {
     const refuse = (status, code, error) => ({ status, body: { error, code } })
     const now = () => ({ status: 200, body: view(200) })
-    const reach = () => mode === 'offline' ? refuse(502, 'cloud_unreachable', 'moreweb could not be reached') : null
+    const reach = () => mode === 'offline' ? refuse(502, 'cloud_unreachable', 'moreweb could not be reached')
+      : mode === 'expired' ? refuse(401, 'signed_out', 'the account sign-in ended') : null
     const at = `${method} ${path}`
+    if (signingInSince && Date.now() - signingInSince > SIGN_IN) {
+      signingInSince = null
+      signIns += 1
+      mode = 'on'
+    }
+    if (mode === 'expired' || signIns) {
+      if (at === 'POST /cloud/signin') {
+        signingInSince = Date.now()
+        return { status: 200, body: { authorize_url: 'https://moreweb.space/sign-in', opened: true, sign_in_revision: signIns } }
+      }
+      if (at === 'POST /cloud/signin/cancel') {
+        signingInSince = null
+        return { status: 200, body: account(signIns) }
+      }
+      if (at === 'GET /cloud') return { status: 200, body: account(signIns) }
+    }
     if (at === 'GET /machine-mcp') {
       return { status: 200, body: view(Math.min(200, Math.max(1, Number(query.get('activity_limit')) || 50))) }
     }
@@ -153,15 +194,22 @@ export function createMachineMcpMock() {
       return now()
     }
     if (at === 'POST /machine-mcp/new-link') {
+      // Without a sign-in the old link stays. After that it is gone, even
+      // when no new one can be made.
+      if (mode === 'expired') return reach()
+      state.tasks.forEach(stop)
+      Object.assign(state, { endpoint: null, enabled: false, agents: [] })
       const refused = reach()
       if (refused) return refused
-      state.endpoint = link()
-      state.agents = []
+      if (state.privacy === 'e2ee') return refuse(409, 'cloud_features_required', 'this account allows end-to-end encrypted connections only')
+      Object.assign(state, { endpoint: link(), enabled: true })
       return now()
     }
     if (at === 'POST /machine-mcp/agents/disconnect') {
       const refused = reach()
       if (refused) return refused
+      const gone = state.agents.find(({ client_id }) => client_id === body.client_id)
+      state.tasks.filter(({ agent_name }) => agent_name === gone?.name).forEach(stop)
       state.agents = state.agents.filter(({ client_id }) => client_id !== body.client_id)
       return now()
     }
@@ -186,7 +234,14 @@ export function createMachineMcpMock() {
         found.undo = 'undone'
       }
       const { touched: _touched, ...detail } = found
+      if (found.status === 'running') detail.output = live(found)
       return { status: 200, body: detail }
+    }
+    // Preview only: the state changes under an open page.
+    if (at === 'POST /__preview/machine-mcp/state') {
+      if ('mode' in body) mode = body.mode
+      if ('privacy' in body) state.privacy = body.privacy
+      return now()
     }
     // Preview only: one more thing an assistant did, or one more command.
     if (at === 'POST /__preview/machine-mcp/act') {

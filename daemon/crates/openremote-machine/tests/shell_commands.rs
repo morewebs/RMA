@@ -118,7 +118,8 @@ async fn a_server_left_behind_does_not_hold_up_the_call() {
     );
     assert!(!failed(&result));
     let message = text(&result);
-    assert!(message.starts_with("started\n\n[Something this command started is still running."));
+    assert!(message.starts_with("started\n\n[Something this command started is still running"));
+    let id = task_id(&result);
     let (_, log) = message.split_once("goes to ").unwrap();
     let log = std::path::PathBuf::from(log.trim_end_matches(']'));
     until("late output", || s.path("late.txt").exists()).await;
@@ -126,7 +127,112 @@ async fn a_server_left_behind_does_not_hold_up_the_call() {
         std::fs::read_to_string(&log).unwrap() == "started\nlate\n"
     })
     .await;
+
+    // The owner sees it, and the agent can read and end it.
+    let tasks = s.engine.tasks();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!((&tasks[0].id, tasks[0].running), (&id, true));
+    let later = s
+        .call("TaskOutput", json!({ "task_id": id, "wait": 45 }))
+        .await;
+    assert!(text(&later).contains("Something it started is still running"));
+    assert!(text(&later).ends_with("\n\nlate"), "{}", text(&later));
+    let stopped = s.call("TaskStop", json!({ "task_id": id })).await;
+    assert!(
+        text(&stopped).contains("What it left running was stopped now"),
+        "{}",
+        text(&stopped)
+    );
+    assert!(s.engine.tasks().iter().all(|task| !task.running));
+    let changes = || {
+        let lines = s.seen.lines();
+        lines.iter().filter(|line| *line == "tasks changed").count()
+    };
+    until("both changes to be told", || changes() == 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_background_command_left_behind_is_still_its_task() {
+    let s = patient();
+    let command = format!("({}) > /dev/null 2>&1 &", beat("left"));
+    let result = s
+        .call(
+            "Bash",
+            json!({ "command": command, "run_in_background": true }),
+        )
+        .await;
+    beating(&s.path("left")).await;
+    let id = s.engine.tasks()[0].id.clone();
+    assert!(text(&result).contains(&id));
+    until("the end of the command itself", || {
+        s.engine.tasks()[0].exit_code == Some(0)
+    })
+    .await;
+    assert!(s.engine.tasks()[0].running);
+    let state = s
+        .call("TaskOutput", json!({ "task_id": id, "wait": 0 }))
+        .await;
+    assert!(
+        text(&state).contains("exit code 0. Something it started is still running"),
+        "{}",
+        text(&state)
+    );
+    assert!(s.engine.stop_task(&id).await);
+    assert!(still(&s.path("left")).await);
+    assert!(!s.engine.stop_task(&id).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_do_not_get_into_each_others_tasks() {
+    let s = setup(Duration::from_secs(3));
+    let id = task_id(
+        &s.bash("echo first; echo secret-word > /dev/null; sleep 300")
+            .await,
+    );
+    s.bash("true").await;
+
+    // A wrong id does not lead one agent to the tasks of another.
+    let lost = s
+        .call_as("b", "TaskOutput", json!({ "task_id": "nope" }))
+        .await;
+    assert!(failed(&lost));
+    assert!(!text(&lost).contains(&id) && !text(&lost).contains("secret-word"));
+
+    // Who has the id can read it, and takes nothing from the others.
+    let slow = "echo one; sleep 300";
+    let id = task_id(
+        &s.call(
+            "Bash",
+            json!({ "command": format!("sleep 2; {slow}"), "run_in_background": true }),
+        )
+        .await,
+    );
+    let ask = |agent: &'static str, wait: u64| {
+        s.call_as(agent, "TaskOutput", json!({ "task_id": id, "wait": wait }))
+    };
+    assert!(text(&ask("b", 45).await).ends_with("\n\none"));
+    assert_eq!(s.engine.task_output(&id).as_deref(), Some("one"));
+    assert!(text(&ask("a", 45).await).ends_with("\n\none"));
+    assert!(text(&ask("a", 0).await).ends_with("(no new output)"));
+    assert_eq!(s.engine.task_output("nope"), None);
     s.engine.stop_all().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_a_call_waits_for_is_nobody_elses() {
+    let s = patient();
+    let call = s.bash("touch begun; until [ -f go ]; do sleep 0.1; done; echo mine");
+    let other = async {
+        until("the command", || s.path("begun").exists()).await;
+        let id = s.engine.tasks()[0].id.clone();
+        for tool in ["TaskOutput", "TaskStop"] {
+            let result = s.call_as("b", tool, json!({ "task_id": id })).await;
+            assert!(failed(&result), "{}", text(&result));
+        }
+        std::fs::write(s.path("go"), "").unwrap();
+    };
+    let (result, ()) = tokio::join!(call, other);
+    assert_eq!(text(&result), "mine");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -278,6 +384,11 @@ async fn at_most_sixteen_commands_run_at_once() {
     assert!(failed(&refused));
     assert!(text(&refused).contains("16 commands are already running"));
     assert!(ids.iter().all(|id| text(&refused).contains(id.as_str())));
+    let other = s
+        .call_as("b", "Bash", json!({ "command": "echo hi" }))
+        .await;
+    assert!(text(&other).contains("None of them is yours"));
+    assert!(ids.iter().all(|id| !text(&other).contains(id.as_str())));
     s.call("TaskStop", json!({ "task_id": ids[0] })).await;
     assert_eq!(text(&s.bash("echo hi").await), "hi");
     s.engine.stop_all().await;
@@ -343,6 +454,38 @@ mod windows {
         assert!(text(&thrown).contains("C:\\no\\such\\thing"));
         assert_eq!(text(&exit), "Exit code 9\n(no output)");
         assert!(failed(&syntax));
+
+        // PowerShell holds a table back for a moment before it prints it.
+        let table = "[pscustomobject]@{ a = 'cell'; b = 2 }";
+        let (last, left, native, wrong) = tokio::join!(
+            run(table),
+            run(&format!("{table}; if (1) {{ exit 6 }}; 'not here'")),
+            run(&format!("{table}; cmd /c exit 5")),
+            run("exit 0; if ("),
+        );
+        assert!(!failed(&last) && text(&last).contains("cell"), "{last}");
+        assert!(text(&left).starts_with("Exit code 6\n"), "{left}");
+        assert!(text(&left).contains("cell") && !text(&left).contains("not here"));
+        assert!(text(&native).starts_with("Exit code 5\n"), "{native}");
+        assert!(text(&native).contains("cell"));
+        assert!(failed(&wrong));
+
+        // Error lines of a program that worked are no failure, but a failure
+        // after it is one.
+        let noisy = "cmd /c 'echo out & echo note 1>&2 & exit 0' 2>&1";
+        let (worked, later, code, returned) = tokio::join!(
+            run(noisy),
+            run(&format!("{noisy}; Get-Item C:\\no\\such\\thing")),
+            run("cmd /c 'echo note 1>&2 & exit 3' 2>&1"),
+            run("'kept'; return"),
+        );
+        assert!(!failed(&worked), "{worked}");
+        assert!(text(&worked).contains("out") && text(&worked).contains("note"));
+        assert!(text(&later).starts_with("Exit code 1\n"), "{later}");
+        assert!(text(&code).starts_with("Exit code 3\n"), "{code}");
+        assert_eq!(text(&returned), "kept");
+        // An error that does not end the script leaves the rest running.
+        assert!(text(&run("nosuchcommand; 'after'").await).ends_with("after"));
         let missing = s.bash("echo hi").await;
         assert!(failed(&missing) && text(&missing).contains("PowerShell"));
     }

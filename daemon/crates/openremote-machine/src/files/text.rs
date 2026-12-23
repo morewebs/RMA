@@ -159,6 +159,8 @@ pub(super) struct Lf {
     pub text: String,
     /// Where in `text` the LFs that followed a CR are.
     cr: Vec<usize>,
+    /// Counted once: a change to many places asks for each of them.
+    mostly_crlf: bool,
 }
 
 impl Lf {
@@ -172,7 +174,13 @@ impl Lf {
             from = at + 1;
         }
         text.push_str(&original[from..]);
-        Self { text, cr }
+        let lines = text.bytes().filter(|b| *b == b'\n').count();
+        let mostly_crlf = cr.len() * 2 > lines;
+        Self {
+            text,
+            cr,
+            mostly_crlf,
+        }
     }
 
     /// Where in the original text an offset into `text` is. An offset at a
@@ -185,14 +193,13 @@ impl Lf {
     pub fn line_end(&self, range: Range<usize>) -> &'static str {
         let crlf = match self.text[range.clone()].find('\n') {
             Some(at) => self.cr.binary_search(&(range.start + at)).is_ok(),
-            None => self.mostly_crlf(),
+            None => self.mostly_crlf,
         };
         if crlf { "\r\n" } else { "\n" }
     }
 
     pub fn mostly_crlf(&self) -> bool {
-        let lines = self.text.bytes().filter(|b| *b == b'\n').count();
-        self.cr.len() * 2 > lines
+        self.mostly_crlf
     }
 }
 

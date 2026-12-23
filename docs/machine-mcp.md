@@ -48,8 +48,8 @@ The start folder is where assistants begin. It is a starting point, not a fence:
 
 The Machine MCP page shows, while it is open:
 
-- **Connected assistants.** Disconnect one, and it has to sign in again to come back.
-- **Running commands.** Stop one, or all of them.
+- **Connected assistants.** Disconnect one, and the commands it started stop. It has to sign in again to come back.
+- **Running commands.** Stop one, or all of them. A server that a finished command left running is listed too.
 - **Recent activity.** What each assistant did and when, with the output of commands and the changes to files. It is kept on this computer, for the newest 1,000 actions.
 
 Open an edit and choose **Undo this change** to put the file back. The limits:
@@ -62,7 +62,7 @@ Use git for work you care about.
 
 ## Turn it off
 
-Turn off the switch. Assistants lose access at once, and the commands they were running are stopped. The link is kept, so turning it on again works with the assistants you already set up.
+Turn off the switch. Assistants lose access at once, and the commands they were running are stopped. The link is kept, so turning it on again works with the assistants you already set up. Signing out of your moreweb account on the computer, or removing the computer from the account, stops them too.
 
 **New link** makes a new address and stops the old one at once. Every assistant then needs the new link.
 

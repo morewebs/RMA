@@ -70,10 +70,9 @@ struct Inner {
 
 #[derive(Default)]
 struct Table {
-    /// Running commands, and those handed to an agent within the last hour.
+    /// Commands that still run something, and those handed to an agent within
+    /// the last hour.
     tasks: HashMap<String, Arc<Task>>,
-    /// Finished commands that left processes behind.
-    strays: Vec<Arc<Task>>,
     cleaned: Option<Instant>,
 }
 
@@ -135,7 +134,7 @@ impl Shell {
         ctx: &CallCtx,
         agent_name: &str,
         args: &Value,
-        cancel: watch::Receiver<bool>,
+        mut cancel: watch::Receiver<bool>,
     ) -> Ran {
         let request = match self.request(ctx, args) {
             Ok(request) => request,
@@ -147,7 +146,17 @@ impl Shell {
             }
         };
         let cwd = request.cwd.clone();
-        let outcome = match self.start(ctx, agent_name, &request).await {
+        let vars = tokio::select! {
+            biased;
+            () = cancelled(&mut cancel) => {
+                return Ran {
+                    outcome: Outcome::stopped("Stopped before it started."),
+                    cwd: Some(cwd),
+                };
+            }
+            vars = env::for_command() => vars,
+        };
+        let outcome = match self.start(ctx, agent_name, &request, vars) {
             Ok(task) => self.follow(&task, &request, cancel).await,
             Err(text) => Outcome::fail(text),
         };
@@ -184,14 +193,14 @@ impl Shell {
         })
     }
 
-    async fn start(
+    fn start(
         &self,
         ctx: &CallCtx,
         agent_name: &str,
         request: &Request,
+        vars: env::Vars,
     ) -> Result<Arc<Task>, String> {
         let failed = |error: std::io::Error| format!("The command could not be started: {error}");
-        let vars = env::for_command().await;
         let program = self.program();
         let dir = &self.inner.dir;
         std::fs::create_dir_all(dir).map_err(failed)?;
@@ -202,11 +211,7 @@ impl Shell {
             let mut table = lock(&self.inner.table);
             let running: Vec<&Arc<Task>> = table.tasks.values().filter(|t| t.running()).collect();
             if running.len() >= MAX_RUNNING {
-                return Err(format!(
-                    "{MAX_RUNNING} commands are already running, which is the most at one time. \
-                     Wait for one with TaskOutput or end one with TaskStop, then try again.\n{}",
-                    list(&running)
-                ));
+                return Err(too_many(&running, &ctx.client_id));
             }
             let id = loop {
                 let id = format!("b{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
@@ -219,6 +224,7 @@ impl Shell {
             let task = Arc::new(Task::new(
                 id.clone(),
                 ctx.agent_id.clone(),
+                ctx.client_id.clone(),
                 agent_name.to_owned(),
                 request.command.clone(),
                 request.cwd.clone(),
@@ -257,8 +263,11 @@ impl Shell {
                 shell.mind_stray(watched.clone());
             }
             // Last, so that whoever waits for the end finds all of it done.
-            watched.finish();
+            watched.finish(left);
             shell.report(&watched);
+            if left {
+                shell.inner.observer.tasks_changed();
+            }
         });
         Ok(task)
     }
@@ -290,11 +299,12 @@ impl Shell {
             Some(ended) => {
                 // It was asked for as a task, so it stays one.
                 task.hand_over();
-                let output = or_none(task.take().text);
+                let output = or_none(task.take(&task.client_id).text);
                 let mut outcome = Outcome::text(format!(
-                    "Task {} has already ended: {}.\n{output}",
+                    "Task {} has already ended: {}.{}\n{output}",
                     task.id,
-                    describe_end(&ended)
+                    describe_end(&ended),
+                    left_note(task)
                 ));
                 outcome.exit_code = ended.exit_code;
                 outcome.failed = ended.exit_code != Some(0);
@@ -302,7 +312,7 @@ impl Shell {
             }
             None => {
                 task.hand_over();
-                let output = task.take().text;
+                let output = task.take(&task.client_id).text;
                 let (id, log) = (&task.id, show(&task.log));
                 let state = if request.background {
                     format!("Running in the background as task {id}.")
@@ -323,10 +333,16 @@ impl Shell {
         }
     }
 
-    /// The result of a command that ended within its call. It leaves no task.
+    /// The result of a command that ended within its call. It leaves no task,
+    /// unless something it started still runs.
     fn finished(&self, task: &Arc<Task>, request: &Request, ended: &Ended) -> Outcome {
-        let taken = task.take();
-        lock(&self.inner.table).tasks.remove(&task.id);
+        let taken = task.take(&task.client_id);
+        let left = task.has_strays();
+        if left {
+            task.hand_over();
+        } else {
+            lock(&self.inner.table).tasks.remove(&task.id);
+        }
         let log = show(&task.log);
         let mut text = match (ended.why, ended.exit_code) {
             (Why::Exited, Some(0)) => String::new(),
@@ -339,11 +355,18 @@ impl Shell {
             (Why::Stopped, _) => "Stopped before it finished.\n".into(),
         };
         text.push_str(&or_none(taken.text));
-        if ended.open {
-            text.push_str(&format!(
-                "\n\n[Something this command started is still running. Its later output goes to \
-                 {log}]"
-            ));
+        if left || ended.open {
+            text.push_str("\n\n[Something this command started is still running");
+            if left {
+                text.push_str(&format!(
+                    " as a task. Use TaskStop with task_id \"{}\" to end it",
+                    task.id
+                ));
+            }
+            if ended.open {
+                text.push_str(&format!(". Its later output goes to {log}"));
+            }
+            text.push(']');
         } else if !taken.cut {
             let _ = std::fs::remove_file(&task.log);
         }
@@ -355,30 +378,33 @@ impl Shell {
     }
 
     /// TaskOutput.
-    pub async fn output(&self, args: &Value, mut cancel: watch::Receiver<bool>) -> Outcome {
+    pub async fn output(
+        &self,
+        ctx: &CallCtx,
+        args: &Value,
+        mut cancel: watch::Receiver<bool>,
+    ) -> Outcome {
         let args = Args::new(args);
         let wait = match wait_time(&args) {
             Ok(wait) => wait,
             Err(text) => return Outcome::fail(text),
         };
-        let task = match self.need_task(&args) {
+        let task = match self.need_task(ctx, &args) {
             Ok(task) => task,
             Err(text) => return Outcome::fail(text),
         };
         tokio::select! {
             biased;
             () = cancelled(&mut cancel) => {
-                let mut outcome = Outcome::fail("Stopped waiting. The task was not stopped.");
-                outcome.stopped = true;
-                return outcome;
+                return Outcome::stopped("Stopped waiting. The task was not stopped.");
             }
-            _ = tokio::time::timeout(wait, task.news(QUIET)) => {}
+            _ = tokio::time::timeout(wait, task.news(&ctx.client_id, QUIET)) => {}
         }
         let ended = task.end_state();
-        let output = task.take().text;
+        let output = task.take(&ctx.client_id).text;
         let state = match &ended {
-            Some(ended) => format!("has ended: {}", describe_end(ended)),
-            None => "is still running".into(),
+            Some(ended) => format!("has ended: {}.{}", describe_end(ended), left_note(&task)),
+            None => "is still running.".into(),
         };
         let output = if output.is_empty() {
             "(no new output)".into()
@@ -386,7 +412,7 @@ impl Shell {
             output
         };
         let mut outcome = Outcome::text(format!(
-            "Task {} {state}. Full output: {}\n\n{output}",
+            "Task {} {state} Full output: {}\n\n{output}",
             task.id,
             show(&task.log)
         ));
@@ -395,26 +421,35 @@ impl Shell {
     }
 
     /// TaskStop.
-    pub async fn stop(&self, args: &Value) -> Outcome {
-        let task = match self.need_task(&Args::new(args)) {
+    pub async fn stop(&self, ctx: &CallCtx, args: &Value) -> Outcome {
+        let task = match self.need_task(ctx, &Args::new(args)) {
             Ok(task) => task,
             Err(text) => return Outcome::fail(text),
         };
         let log = show(&task.log);
-        if let Some(ended) = task.end_state() {
-            return Outcome::text(format!(
-                "Task {} had already ended: {}. Full output: {log}",
-                task.id,
-                describe_end(&ended)
+        let (was_running, had_left) = (task.running(), task.has_strays());
+        let gone = task.end_all().await;
+        let end = describe_end(&task.ended().await);
+        let state = if was_running {
+            format!("has ended: {end}.")
+        } else if had_left {
+            format!("had already ended: {end}. What it left running was stopped now.")
+        } else {
+            format!("had already ended: {end}.")
+        };
+        if (was_running || had_left) && !gone && task.has_strays() {
+            return Outcome::fail(format!(
+                "Task {} was told to stop, but some of its processes are still running. Full \
+                 output: {log}",
+                task.id
             ));
         }
-        task.stop();
-        let ended = task.ended().await;
-        Outcome::text(format!(
-            "Task {} has ended: {}. Full output: {log}",
-            task.id,
-            describe_end(&ended)
-        ))
+        Outcome::text(format!("Task {} {state} Full output: {log}", task.id))
+    }
+
+    /// What a task has printed, without taking it from the agent.
+    pub fn whole_output(&self, id: &str) -> Option<String> {
+        self.task(id).map(|task| task.whole_output())
     }
 
     pub fn tasks(&self) -> Vec<TaskView> {
@@ -428,39 +463,21 @@ impl Shell {
         tasks
     }
 
-    /// Stops one task and returns when its processes are gone. False when it
-    /// was not running.
+    /// Stops one task with everything it started, and returns when that is
+    /// gone. False when nothing was running, or something would not end.
     pub async fn stop_task(&self, id: &str) -> bool {
-        let Some(task) = self.task(id).filter(|task| task.running()) else {
-            return false;
-        };
-        task.stop();
-        task.ended().await.why == Why::Stopped
+        match self.task(id) {
+            Some(task) => task.end_all().await,
+            None => false,
+        }
     }
 
     /// Stops every command and everything commands left behind.
     pub async fn stop_all(&self) {
-        let (running, strays) = {
-            let table = lock(&self.inner.table);
-            let running: Vec<_> = table
-                .tasks
-                .values()
-                .filter(|t| t.running())
-                .cloned()
-                .collect();
-            (running, table.strays.clone())
-        };
-        for task in &running {
-            task.stop();
-        }
+        let tasks: Vec<_> = lock(&self.inner.table).tasks.values().cloned().collect();
         let mut ending = tokio::task::JoinSet::new();
-        for task in strays {
-            ending.spawn(async move { task.end_strays().await });
-        }
-        for task in running {
-            ending.spawn(async move {
-                task.ended().await;
-            });
+        for task in tasks {
+            ending.spawn(async move { task.end_all().await });
         }
         while ending.join_next().await.is_some() {}
     }
@@ -488,39 +505,44 @@ impl Shell {
         lock(&self.inner.table).tasks.get(id).cloned()
     }
 
-    fn need_task(&self, args: &Args) -> Result<Arc<Task>, String> {
+    /// The task an agent names. Whoever was given the id may use it: an app
+    /// can open a new conversation at any time and pass the id on. Commands
+    /// that a call still waits for have no id yet.
+    fn need_task(&self, ctx: &CallCtx, args: &Args) -> Result<Arc<Task>, String> {
         let id = args.need_text(TASK_ID)?;
         let id = id.trim();
-        self.task(id).ok_or_else(|| {
+        let task = self.task(id).filter(|task| task.handed_over());
+        task.ok_or_else(|| {
             let table = lock(&self.inner.table);
-            let tasks: Vec<&Arc<Task>> = table.tasks.values().filter(|t| t.handed_over()).collect();
-            if tasks.is_empty() {
-                format!("There is no task \"{id}\", and no other task either.")
+            let own: Vec<&Arc<Task>> = table
+                .tasks
+                .values()
+                .filter(|task| task.is_listed_for(&ctx.client_id))
+                .collect();
+            if own.is_empty() {
+                format!("There is no task \"{id}\", and you have no others.")
             } else {
-                format!("There is no task \"{id}\". These exist:\n{}", list(&tasks))
+                format!("There is no task \"{id}\". Yours are:\n{}", list(&own))
             }
         })
     }
 
     /// Holds on to processes a finished command left behind until they end.
     fn mind_stray(&self, task: Arc<Task>) {
-        lock(&self.inner.table).strays.push(task.clone());
         let shell = self.clone();
         tokio::spawn(async move {
             while task.has_strays() {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
-            task.drop_tree();
-            lock(&shell.inner.table)
-                .strays
-                .retain(|other| !Arc::ptr_eq(other, &task));
+            task.finish_strays().await;
+            shell.inner.observer.tasks_changed();
         });
     }
 
     fn expire(&self) {
-        lock(&self.inner.table)
-            .tasks
-            .retain(|_, task| task.ended_for().is_none_or(|age| age < KEEP_TASK));
+        lock(&self.inner.table).tasks.retain(|_, task| {
+            task.ended_for().is_none_or(|age| age < KEEP_TASK) || task.has_strays()
+        });
     }
 
     /// Removes old logs, now and then.
@@ -531,8 +553,7 @@ impl Shell {
                 return;
             }
             table.cleaned = Some(Instant::now());
-            let strays = table.strays.iter().map(|task| task.id.clone());
-            table.tasks.keys().cloned().chain(strays).collect()
+            table.tasks.keys().cloned().collect()
         };
         let dir = self.inner.dir.clone();
         tokio::task::spawn_blocking(move || remove_old(&dir, &live, KEEP_LOG));
@@ -606,6 +627,42 @@ fn describe_end(ended: &Ended) -> String {
     }
 }
 
+/// Follows the end of a command that left something running.
+fn left_note(task: &Task) -> &'static str {
+    if task.has_strays() {
+        " Something it started is still running; TaskStop ends it."
+    } else {
+        ""
+    }
+}
+
+/// Why no more commands can start now. Only the caller's own are named, so
+/// that it does not end the work of another agent.
+fn too_many(running: &[&Arc<Task>], client: &str) -> String {
+    let own: Vec<&Arc<Task>> = running
+        .iter()
+        .copied()
+        .filter(|task| task.is_listed_for(client))
+        .collect();
+    let others = running.len() - own.len();
+    let most =
+        format!("{MAX_RUNNING} commands are already running, which is the most at one time.");
+    if own.is_empty() {
+        return format!("{most} None of them is yours to stop. Try again in a moment.");
+    }
+    let mut text = format!(
+        "{most} Wait for one of yours with TaskOutput or end one with TaskStop, then try \
+         again.\n{}",
+        list(&own)
+    );
+    if others > 0 {
+        text.push_str(&format!(
+            "\nThe other {others} belong to calls that are not done yet or to other agents."
+        ));
+    }
+    text
+}
+
 fn seconds(limit: Duration) -> String {
     format!("{} seconds", limit.as_secs_f64())
 }
@@ -616,7 +673,7 @@ fn list(tasks: &[&Arc<Task>]) -> String {
     let lines: Vec<String> = tasks
         .iter()
         .map(|task| {
-            let state = if task.running() { "running" } else { "ended" };
+            let state = if task.active() { "running" } else { "ended" };
             format!("{} ({state}): {}", task.id, one_line(&task.command, 100))
         })
         .collect();

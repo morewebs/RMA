@@ -115,6 +115,36 @@ mod platform {
     /// given to `-c`: any length, and no quoting rules between here and there.
     const RUN_BASH: &str = r#"__c=$(<"$1"); shift; eval "unset __c; $__c""#;
 
+    /// Runs the script at `{file}`, whose last line keeps `$?` in `$__end`.
+    ///
+    /// - `Out-Default` is named so that its pipeline ends before the exit:
+    ///   PowerShell holds a table back for a moment to measure its columns,
+    ///   and an exit throws away what it holds.
+    /// - For the same reason a script with its own `exit` runs as a file,
+    ///   where that ends the script only. Some computers do not allow script
+    ///   files at all, so everything else runs as text.
+    /// - Without a `try` around it, because that would change what an error in
+    ///   the script does.
+    /// - Windows PowerShell calls a program failed when it wrote an error line
+    ///   into `2>&1`. The program's own exit code knows better, unless
+    ///   something else failed after it.
+    const RUN_POWER_SHELL: &str = "\
+        try { $OutputEncoding = [Console]::OutputEncoding = \
+        New-Object System.Text.UTF8Encoding $false } catch { }; \
+        $ProgressPreference = 'SilentlyContinue'; \
+        $global:LASTEXITCODE = $null; $__end = $null; $__run = $null; \
+        $__run = [scriptblock]::Create([IO.File]::ReadAllText('{file}')); \
+        if ($null -eq $__run) { exit 1 }; \
+        if (\"$__run\" -match '\\bexit\\b' -and \
+        'Restricted', 'AllSigned' -notcontains (Get-ExecutionPolicy)) { $__run = '{file}' }; \
+        . $__run | Out-Default; \
+        if ($null -eq $__end) { exit $LASTEXITCODE }; \
+        if ($__end) { exit 0 }; \
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }; \
+        if ($LASTEXITCODE -eq 0 -and $Error.Count -and \
+        $Error[0].FullyQualifiedErrorId -like 'NativeCommandError*') { exit 0 }; \
+        exit 1";
+
     impl ShellProgram {
         pub fn find() -> Self {
             git_bash(&search_path(), &usual_folders()).map_or_else(Self::power_shell, |path| Self {
@@ -150,26 +180,13 @@ mod platform {
                 shell.arg("-c").arg(RUN_BASH).arg("bash").arg(script);
                 return Ok(shell);
             }
-            // The last lines pass on the exit code of the last command.
-            std::fs::write(
-                script,
-                format!(
-                    "{command}\n$__ok = $?\n\
-                     if ($__ok) {{ exit 0 }}\n\
-                     if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}\n\
-                     exit 1\n"
-                ),
-            )?;
+            // Windows PowerShell reads a file as UTF-8 only with a mark.
+            std::fs::write(script, format!("\u{feff}{command}\n$__end = $?\n"))?;
             let file = script.to_string_lossy().replace('\'', "''");
             shell
                 .args(["-NoLogo", "-NoProfile", "-NonInteractive"])
                 .args(["-ExecutionPolicy", "Bypass", "-Command"])
-                .arg(format!(
-                    "try {{ $OutputEncoding = [Console]::OutputEncoding = \
-                     New-Object System.Text.UTF8Encoding $false }} catch {{ }}; \
-                     $ProgressPreference = 'SilentlyContinue'; \
-                     . ([scriptblock]::Create([IO.File]::ReadAllText('{file}')))"
-                ));
+                .arg(RUN_POWER_SHELL.replace("{file}", &file));
             Ok(shell)
         }
 

@@ -9,6 +9,9 @@ pub trait Observer: Send + Sync + 'static {
     fn ended(&self, end: &CallEnd);
     /// A command that outlived its call has finished or was stopped.
     fn task_ended(&self, task_id: &str, exit_code: Option<i32>, stopped: bool);
+    /// Processes a finished command left running have appeared or ended.
+    /// Called without any lock held.
+    fn tasks_changed(&self) {}
 }
 
 #[derive(Clone, Debug)]

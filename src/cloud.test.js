@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { chatAccess, cloudAnswered, kindLabel, machinePickerItems, sessionsForMode, signedIn } from './cloud.js'
+import { chatAccess, cloudAnswered, kindLabel, machinePickerItems, sessionsForMode, signedIn, signingInFrom } from './cloud.js'
 
 const me = 'dev-me'
 const devices = [
@@ -181,4 +181,15 @@ test('a device names its kind: a browser is a web console, never a desktop', () 
   assert.equal(kindLabel({ kind: 'machine', platform: 'linux' }), 'Machine')
   assert.equal(kindLabel({ kind: 'desktop', platform: 'windows' }), 'Desktop')
   assert.equal(kindLabel({ kind: 'desktop', platform: 'android' }), 'Phone')
+})
+
+test('signing in again while connected is under way until it is counted or fails', () => {
+  const online = { state: 'online', sign_in_revision: 2, error: null }
+  assert.equal(signingInFrom({ state: 'signing_in' }), true)
+  assert.equal(signingInFrom(online), false)
+  assert.equal(signingInFrom(online, 2), true)
+  assert.equal(signingInFrom({ ...online, sign_in_revision: 3 }, 2), false)
+  assert.equal(signingInFrom({ ...online, error: 'The sign-in was refused' }, 2), false)
+  assert.equal(signingInFrom({ ...online, state: 'signed_out' }, 2), false)
+  assert.equal(signingInFrom(null, 2), false)
 })

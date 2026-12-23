@@ -11,7 +11,7 @@ const QUIET: [(&str, &str); 4] = [
     ("GIT_EDITOR", "true"),
 ];
 
-type Vars = BTreeMap<OsString, OsString>;
+pub(super) type Vars = BTreeMap<OsString, OsString>;
 
 /// The whole environment for one command.
 pub(super) async fn for_command() -> Vars {
@@ -42,6 +42,98 @@ fn same_name(have: &OsStr, name: &str) -> bool {
 fn is_private(name: &OsStr) -> bool {
     let name = name.to_string_lossy().to_ascii_uppercase();
     name.starts_with("OPENREMOTE_") || name.starts_with("RMA_")
+}
+
+/// The login environment, read by a task of its own. A command waits for it
+/// only a while, and a reading that is slow or fails does not count for ever.
+#[cfg(any(unix, test))]
+mod login {
+    use std::future::Future;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use tokio::sync::watch;
+
+    use super::Vars;
+    use crate::shell::lock;
+
+    #[derive(Clone)]
+    pub enum Reading {
+        /// Commands wait for it until then.
+        Busy(Instant),
+        Done(Arc<Vars>),
+        Failed(Instant),
+    }
+
+    pub struct Login {
+        reading: Mutex<Option<watch::Receiver<Reading>>>,
+        /// How long commands wait for the first reading.
+        wait: Duration,
+        /// How long after a failure it is tried again.
+        again: Duration,
+    }
+
+    impl Login {
+        pub const fn new(wait: Duration, again: Duration) -> Self {
+            Self {
+                reading: Mutex::new(None),
+                wait,
+                again,
+            }
+        }
+
+        /// The environment, or `None` when it is not there in time.
+        pub async fn vars<F>(&self, read: impl FnOnce() -> F) -> Option<Arc<Vars>>
+        where
+            F: Future<Output = Option<Vars>> + Send + 'static,
+        {
+            let mut reading = self.current(read);
+            let state = reading.borrow().clone();
+            let until = match state {
+                Reading::Done(vars) => return Some(vars),
+                Reading::Failed(_) => return None,
+                Reading::Busy(until) => until,
+            };
+            let left = until.saturating_duration_since(Instant::now());
+            let done = reading.wait_for(|state| !matches!(state, Reading::Busy(_)));
+            match tokio::time::timeout(left, done).await.ok()?.ok().as_deref() {
+                Some(Reading::Done(vars)) => Some(vars.clone()),
+                _ => None,
+            }
+        }
+
+        /// The reading that counts now. Starts `read` when there is none.
+        pub fn current<F>(&self, read: impl FnOnce() -> F) -> watch::Receiver<Reading>
+        where
+            F: Future<Output = Option<Vars>> + Send + 'static,
+        {
+            let mut current = lock(&self.reading);
+            let mut wait = self.wait;
+            if let Some(reading) = &*current {
+                let state = reading.borrow().clone();
+                match state {
+                    Reading::Done(_) => return reading.clone(),
+                    Reading::Failed(at) if at.elapsed() < self.again => return reading.clone(),
+                    // This one is only for later commands. It would be the
+                    // same wait again for a profile that never answers.
+                    Reading::Failed(_) => wait = Duration::ZERO,
+                    Reading::Busy(_) if reading.has_changed().is_ok() => return reading.clone(),
+                    // Its runtime ended before it did.
+                    Reading::Busy(_) => {}
+                }
+            }
+            let (send, reading) = watch::channel(Reading::Busy(Instant::now() + wait));
+            let read = read();
+            tokio::spawn(async move {
+                send.send_replace(match read.await {
+                    Some(vars) => Reading::Done(Arc::new(vars)),
+                    None => Reading::Failed(Instant::now()),
+                });
+            });
+            *current = Some(reading.clone());
+            reading
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -113,17 +205,21 @@ mod platform {
     use std::time::Duration;
 
     use tokio::process::Command;
-    use tokio::sync::OnceCell;
 
     use super::Vars;
+    use super::login::Login;
     use crate::shell::tree;
 
     /// How long the user's shell may take to start.
-    const LIMIT: Duration = Duration::from_secs(4);
+    const LIMIT: Duration = Duration::from_secs(30);
+    /// How long commands wait for that.
+    const WAIT: Duration = Duration::from_secs(4);
+    /// When to try again after it failed.
+    const AGAIN: Duration = Duration::from_secs(60);
     const MARK: &str = "__environment_starts_here__";
     const END: &str = "__environment_ends_here__";
 
-    static LOGIN: OnceCell<Option<Vars>> = OnceCell::const_new();
+    static LOGIN: Login = Login::new(WAIT, AGAIN);
 
     /// The shell the user logs in with.
     pub fn login_shell() -> PathBuf {
@@ -142,17 +238,15 @@ mod platform {
 
     /// Reads the login environment ahead of the first command.
     pub fn prepare() {
-        if !LOGIN.initialized() {
-            tokio::spawn(LOGIN.get_or_init(read));
-        }
+        drop(LOGIN.current(read));
     }
 
     pub async fn add_user(vars: &mut Vars) {
-        if let Some(login) = LOGIN.get_or_init(read).await {
-            vars.extend(login.clone());
+        if let Some(login) = LOGIN.vars(read).await {
+            vars.extend((*login).clone());
             return;
         }
-        // The profile did not answer: at least find the usual tools.
+        // The profile has not answered yet: at least find the usual tools.
         let path = vars.get(&OsString::from("PATH")).cloned();
         let mut dirs: Vec<PathBuf> = path.iter().flat_map(std::env::split_paths).collect();
         let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -176,7 +270,8 @@ mod platform {
         let mut command = Command::new(login_shell());
         command
             .args(["-l", "-i", "-c"])
-            .arg(format!("printf {MARK}; env -0; printf {END}; exit"));
+            .arg(format!("printf {MARK}; env -0; printf {END}; exit"))
+            .kill_on_drop(true);
         let (mut child, tree, mut output) = tree::spawn(command).ok()?;
         let reading = tokio::task::spawn_blocking(move || {
             let mut bytes = Vec::new();
@@ -248,6 +343,51 @@ mod tests {
         assert_eq!(get("EDITOR"), Some("vim"));
         assert_eq!(get("PAGER"), Some("cat"));
         assert_eq!(get("GIT_TERMINAL_PROMPT"), Some("0"));
+    }
+
+    fn some(path: &str) -> Option<Vars> {
+        Some([("PATH".into(), path.into())].into_iter().collect())
+    }
+
+    #[tokio::test]
+    async fn a_slow_profile_is_used_once_it_has_answered() {
+        use std::time::Duration;
+        let login = login::Login::new(Duration::from_millis(50), Duration::from_secs(600));
+        let (answer, slow) = tokio::sync::oneshot::channel::<()>();
+        let read = || async move {
+            slow.await.unwrap();
+            some("/slow")
+        };
+        assert!(login.vars(read).await.is_none(), "did not wait for ever");
+        // Later commands neither wait nor start another one.
+        assert!(login.vars(|| async { some("/second") }).await.is_none());
+        answer.send(()).unwrap();
+        let vars = loop {
+            if let Some(vars) = login.vars(|| async { some("/second") }).await {
+                break vars;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        assert_eq!(Some(&*vars), some("/slow").as_ref());
+    }
+
+    #[tokio::test]
+    async fn a_profile_that_failed_is_asked_again_later() {
+        use std::time::Duration;
+        let wait = Duration::from_secs(60);
+        let patient = login::Login::new(wait, Duration::from_secs(600));
+        assert!(patient.vars(|| async { None }).await.is_none());
+        assert!(patient.vars(|| async { some("/x") }).await.is_none());
+
+        let eager = login::Login::new(wait, Duration::ZERO);
+        assert!(eager.vars(|| async { None }).await.is_none());
+        loop {
+            if let Some(vars) = eager.vars(|| async { some("/x") }).await {
+                assert_eq!(Some(&*vars), some("/x").as_ref());
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 
     #[cfg(windows)]

@@ -7,17 +7,17 @@
 //! owner turns it on here ([`console`]), and only the gateway's own device is
 //! ever let through ([`peer::refusal`]).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
 
 use axum::Router;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use openremote_machine::{Access, Computer, Engine, EngineOptions};
-use serde_json::json;
+use openremote_machine::{Access, Engine, EngineOptions};
+use serde_json::{Value, json};
 
 use super::{FeatureContext, Mounted, Registration};
 use crate::app::App;
@@ -35,6 +35,11 @@ use settings::{Endpoint, Settings};
 pub(crate) const ID: &str = "machine-mcp";
 /// What `data_changed` calls a change of the switch, a command or the list.
 const CHANGED: &str = "machine_mcp";
+/// How long the start folder may take to answer: enough for most disks to wake
+/// up, and with a tool's own 50 seconds still less than the gateway waits.
+const START_IN_TIME: Duration = Duration::from_secs(8);
+/// How long project folders may take before agents are not told of them.
+const PROJECTS_TIME: Duration = Duration::from_secs(3);
 
 pub(super) const REGISTRATION: Registration = Registration {
     id: ID,
@@ -87,6 +92,8 @@ struct Switch {
     /// Moves every time the owner turns it off, so a turn-on still waiting
     /// for the gateway finds out that it lost.
     turned_off: u64,
+    /// The daemon is going away.
+    leaving: bool,
 }
 
 /// The feature's state, held on [`App`].
@@ -97,30 +104,12 @@ pub(crate) struct MachineMcp {
     /// Held while the hosted link changes.
     changing: tokio::sync::Mutex<()>,
     undoing: tokio::sync::Mutex<()>,
-    engine: OnceLock<Engine>,
+    engine: Arc<OnceLock<Engine>>,
     activity: OnceLock<Arc<Activity>>,
     hosted: tokio::sync::Mutex<link::Hosted>,
-    calls: AtomicUsize,
-    /// Those of `calls` that may run commands.
-    full_calls: AtomicUsize,
-    leaving: AtomicBool,
-}
-
-/// One admitted call. Counted before the switch is read, so whoever turns
-/// the switch off can wait for every call that still saw it on.
-pub(crate) struct Admitted {
-    app: Arc<App>,
-    access: Access,
-}
-
-impl Drop for Admitted {
-    fn drop(&mut self) {
-        let feature = &self.app.machine_mcp;
-        feature.calls.fetch_sub(1, Ordering::SeqCst);
-        if self.access == Access::Full {
-            feature.full_calls.fetch_sub(1, Ordering::SeqCst);
-        }
-    }
+    /// Apps that have worked here on this link, by what the gateway calls
+    /// them.
+    met: Mutex<HashSet<String>>,
 }
 
 fn off() -> Refusal {
@@ -140,20 +129,23 @@ impl MachineMcp {
             switch: Mutex::new(Switch {
                 settings,
                 turned_off: 0,
+                leaving: false,
             }),
             changing: tokio::sync::Mutex::new(()),
             undoing: tokio::sync::Mutex::new(()),
-            engine: OnceLock::new(),
+            engine: Arc::default(),
             activity: OnceLock::new(),
             hosted: tokio::sync::Mutex::default(),
-            calls: AtomicUsize::new(0),
-            full_calls: AtomicUsize::new(0),
-            leaving: AtomicBool::new(false),
+            met: Mutex::default(),
         }
     }
 
     fn switch(&self) -> MutexGuard<'_, Switch> {
         self.switch.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn met(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.met.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn settings(&self) -> Settings {
@@ -186,7 +178,11 @@ impl MachineMcp {
                     .create_private_dir("logs")
                     .unwrap_or_else(|_| self.ctx.dir().join("logs")),
                 private_dirs: vec![self.data_dir.clone()],
-                observer: Arc::new(Watcher(Arc::clone(self.activity()))),
+                observer: Arc::new(Watcher {
+                    activity: Arc::clone(self.activity()),
+                    engine: Arc::downgrade(&self.engine),
+                    ctx: self.ctx.clone(),
+                }),
             })
         })
     }
@@ -204,18 +200,12 @@ impl MachineMcp {
         })
     }
 
-    /// Lets one call in, if the switch is on and it came through this
-    /// computer's own link.
-    fn admit(app: &Arc<App>, endpoint_id: &str) -> Result<Admitted, Refusal> {
+    /// What agents may do through this link now, or why they may not. A call
+    /// takes its [`Engine::admit`] before it asks, so whoever changes the
+    /// answer and then stops all work stops that call too.
+    fn allowed(app: &App, endpoint_id: &str) -> Result<Access, Refusal> {
         let feature = &app.machine_mcp;
-        // Counted as one that may run commands until the level is known.
-        feature.calls.fetch_add(1, Ordering::SeqCst);
-        feature.full_calls.fetch_add(1, Ordering::SeqCst);
-        let mut admitted = Admitted {
-            app: Arc::clone(app),
-            access: Access::Full,
-        };
-        if feature.leaving.load(Ordering::SeqCst) {
+        if feature.switch().leaving {
             return Err(Refusal::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "shutting_down",
@@ -230,48 +220,103 @@ impl MachineMcp {
                 "This link does not belong to this computer",
             ));
         }
-        if access != Access::Full {
-            admitted.access = access;
-            feature.full_calls.fetch_sub(1, Ordering::SeqCst);
-        }
-        Ok(admitted)
+        Ok(access)
     }
 
-    /// Stops all work, and again until no call that `counted` still counts
-    /// can start more. Bounded: a call never lasts much longer than this.
-    async fn stop_work(&self, counted: &AtomicUsize) {
-        for _ in 0..1_200 {
-            if let Some(engine) = self.engine.get() {
-                engine.stop_all().await;
-            }
-            if counted.load(Ordering::SeqCst) == 0 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+    /// Stops every command and call, those let in but not started included.
+    /// Returns when they are gone. No engine means nothing was ever let in.
+    async fn stop_work(&self) {
+        if let Some(engine) = self.engine.get() {
+            engine.stop_all().await;
         }
+    }
+
+    /// Stops the commands one app started, in whichever conversation.
+    async fn stop_client(&self, client: &str) {
+        let Some(engine) = self.engine.get() else {
+            return;
+        };
+        let stopping = engine
+            .tasks()
+            .into_iter()
+            .filter(|task| task.running && task.client_id == client)
+            .map(|task| async move { engine.stop_task(&task.id).await });
+        futures_util::future::join_all(stopping).await;
+    }
+
+    /// This computer is out of the account, or in another one: what agents of
+    /// the old one still run here ends. Does not make the caller wait.
+    pub(crate) fn left_account(app: &Arc<App>) {
+        let app = Arc::clone(app);
+        tokio::spawn(async move {
+            app.machine_mcp.stop_work().await;
+            app.machine_mcp.changed();
+        });
+    }
+
+    /// The account's sign-in was renewed, so what the gateway last said, or
+    /// refused to say, is out of date.
+    pub(crate) fn signed_in(app: &Arc<App>) {
+        let app = Arc::clone(app);
+        tokio::spawn(async move {
+            app.machine_mcp.look_again().await;
+            app.machine_mcp.changed();
+        });
     }
 
     /// The daemon is leaving: no new calls, every command and what it
     /// started gone, and the list on disk.
     pub(crate) async fn shutdown(&self) {
-        self.leaving.store(true, Ordering::SeqCst);
-        self.stop_work(&self.calls).await;
+        self.switch().leaving = true;
+        self.stop_work().await;
         if let Some(activity) = self.activity.get() {
             activity.flush().await;
         }
     }
 
-    /// Where commands start and relative paths begin.
-    fn start_in(&self) -> PathBuf {
-        self.settings()
-            .start_in
-            .filter(|dir| dir.is_dir())
-            .unwrap_or_else(|| self.default_start_in())
+    /// One entry with its command, output and diff. A command's output is
+    /// read from its log while that is there, so it grows as the command runs.
+    async fn details(&self, id: &str) -> Option<Value> {
+        let mut whole = self.activity().details(id).await?;
+        let output = whole["task_id"]
+            .as_str()
+            .and_then(|task| self.engine.get()?.task_output(task));
+        if let Some(output) = output {
+            activity::put_output(&mut whole, &output);
+        }
+        Some(whole)
+    }
+
+    /// Where commands start and relative paths begin. `Err` is the folder the
+    /// owner chose, when its drive does not answer: working somewhere else
+    /// instead would put files where nobody expects them.
+    async fn start_in(&self) -> Result<PathBuf, PathBuf> {
+        let Some(chosen) = self.settings().start_in else {
+            return Ok(self.default_start_in());
+        };
+        let folder = chosen.clone();
+        match in_time(START_IN_TIME, move || folder.is_dir()).await {
+            Some(true) => Ok(chosen),
+            Some(false) => Ok(self.default_start_in()),
+            None => Err(chosen),
+        }
     }
 
     fn default_start_in(&self) -> PathBuf {
         home().unwrap_or_else(|| self.data_dir.clone())
     }
+}
+
+/// Asks the disk something on a thread of its own, and stops waiting after
+/// `limit`: a network drive that is away can take a minute to say so.
+async fn in_time<T: Send + 'static>(
+    limit: Duration,
+    ask: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    tokio::time::timeout(limit, tokio::task::spawn_blocking(ask))
+        .await
+        .ok()?
+        .ok()
 }
 
 fn home() -> Option<PathBuf> {
@@ -292,25 +337,26 @@ fn computer_name(app: &App) -> String {
         .unwrap_or_else(|| app.cloud.config().device_name.clone())
 }
 
-/// This computer as agents are told about it. Off the runtime's threads: a
-/// project on a network drive that is away can take its time.
-async fn computer(app: &Arc<App>) -> Computer {
+/// The project folders that are there, the one last worked in first. Each is
+/// looked for on its own, so one that is away hides no other.
+async fn projects(app: &Arc<App>) -> Vec<PathBuf> {
     let shared = Arc::clone(app);
-    let looked = tokio::task::spawn_blocking(move || Computer {
-        name: computer_name(&shared),
-        start_in: shared.machine_mcp.start_in(),
-        projects: projects(&shared),
-    })
-    .await;
-    looked.unwrap_or_else(|_| Computer {
-        name: computer_name(app),
-        start_in: app.machine_mcp.default_start_in(),
-        projects: Vec::new(),
-    })
+    let folders = tokio::task::spawn_blocking(move || project_folders(&shared))
+        .await
+        .unwrap_or_default();
+    let looks = folders.into_iter().map(|folder| async move {
+        let there = folder.clone();
+        in_time(PROJECTS_TIME, move || there.is_dir())
+            .await
+            .unwrap_or(false)
+            .then_some(folder)
+    });
+    let found = futures_util::future::join_all(looks).await;
+    found.into_iter().flatten().collect()
 }
 
-/// The project folders that are there, the one last worked in first.
-fn projects(app: &App) -> Vec<PathBuf> {
+/// Every project folder, the one last worked in first.
+fn project_folders(app: &App) -> Vec<PathBuf> {
     let mut folders: Vec<(i64, PathBuf)> = Vec::new();
     for project in app.supervisor.projects() {
         for folder in project.folders {
@@ -331,24 +377,50 @@ fn projects(app: &App) -> Vec<PathBuf> {
         }
     }
     folders.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    folders
-        .into_iter()
-        .map(|(_, folder)| folder)
-        .filter(|folder| folder.is_dir())
-        .collect()
+    folders.into_iter().map(|(_, folder)| folder).collect()
 }
 
 /// Files the engine's reports in the owner's list.
-struct Watcher(Arc<Activity>);
+struct Watcher {
+    activity: Arc<Activity>,
+    /// Weak, because the engine holds its watcher.
+    engine: Weak<OnceLock<Engine>>,
+    ctx: FeatureContext,
+}
 
 impl openremote_machine::Observer for Watcher {
     fn started(&self, start: &openremote_machine::CallStart) {
-        self.0.started(start);
+        self.activity.started(start);
     }
     fn ended(&self, end: &openremote_machine::CallEnd) {
-        self.0.ended(end);
+        self.activity.ended(end);
     }
     fn task_ended(&self, task_id: &str, exit_code: Option<i32>, stopped: bool) {
-        self.0.task_ended(task_id, exit_code, stopped);
+        self.activity.task_ended(task_id, exit_code, stopped);
+        let engine = self.engine.upgrade().and_then(|e| e.get().cloned());
+        if let Some(engine) = engine {
+            let task = task_id.to_string();
+            self.activity
+                .keep_output(task_id, move || engine.task_output(&task));
+        }
+    }
+    fn tasks_changed(&self) {
+        self.ctx.notify_data_changed(CHANGED, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_drive_that_does_not_answer_is_not_waited_for() {
+        let (answer, wait) = std::sync::mpsc::channel::<bool>();
+        let asked = in_time(Duration::from_millis(50), move || wait.recv()).await;
+        assert!(asked.is_none(), "nothing has answered yet");
+        // Lets the thread go, or the test would wait for it at its end.
+        drop(answer);
+        let there = in_time(Duration::from_secs(60), || true).await;
+        assert_eq!(there, Some(true));
     }
 }

@@ -89,6 +89,9 @@ struct World {
     endpoints: Vec<mcp::McpEndpoint>,
     old_gateway: Option<mcp::OldGateway>,
     mcp_down: bool,
+    /// Tokens minted from now on are already spent, so each use refreshes.
+    short_tokens: bool,
+    auth_down: bool,
 }
 
 #[derive(Clone)]
@@ -148,6 +151,23 @@ impl FakeCloud {
     /// Who the authorize page signs in as from now on.
     pub fn set_user(&self, email: &str) {
         self.world().current_user = email.to_string();
+    }
+
+    /// While on, tokens are minted spent: whoever holds one has to refresh
+    /// it before each use.
+    pub fn set_short_tokens(&self, short: bool) {
+        self.world().short_tokens = short;
+    }
+
+    /// While on, the token endpoint answers 503.
+    pub fn set_auth_down(&self, down: bool) {
+        self.world().auth_down = down;
+    }
+
+    /// Ends every sign-in: no refresh token is good any more. Devices keep
+    /// their own credentials.
+    pub fn end_sign_ins(&self) {
+        self.world().refresh.clear();
     }
 
     /// Codes minted from now on stop working after `after`, as the real
@@ -439,11 +459,15 @@ fn tokens(cloud: &FakeCloud, account: String) -> Response {
     let mut world = cloud.world();
     world.access.insert(access.clone(), account.clone());
     world.refresh.insert(refresh.clone(), account);
-    Json(json!({"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 3600}))
+    let expires_in = if world.short_tokens { 0 } else { 3600 };
+    Json(json!({"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": expires_in}))
         .into_response()
 }
 
 async fn token_endpoint(State(cloud): State<FakeCloud>, Form(f): Form<TokenForm>) -> Response {
+    if cloud.world().auth_down {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable");
+    }
     if f.client_id.as_deref() != Some(CLIENT_ID) {
         return error(StatusCode::BAD_REQUEST, "invalid_grant");
     }

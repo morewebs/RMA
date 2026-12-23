@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { consoleError } from '../../error-copy.js'
 import { createMachineMcpClient } from './client.js'
 import { useKeepPlace } from './keep-place.js'
-import { ACTIVITY_PAGE, foldActivity, foldTasks, problem } from './view.js'
+import { ACTIVITY_PAGE, foldActivity, foldTasks, mergeEntry, problem, signInEnded } from './view.js'
 
 const BEAT = 3000
 
@@ -15,6 +15,7 @@ export function useMachineMcp(api, rootRef, listRef) {
   const [page, setPage] = useState({ state: null, tasks: [], activity: [], waiting: 0, now: Date.now(), error: null })
   const [busy, setBusy] = useState(null)
   const [note, setNote] = useState(null)
+  const [refusedAt, setRefusedAt] = useState(null)
   const limit = useRef(ACTIVITY_PAGE)
   const open = useRef(new Set())
   const latest = useRef(null)
@@ -41,7 +42,9 @@ export function useMachineMcp(api, rootRef, listRef) {
       const onTasks = rootRef.current?.querySelector('[data-keep^="task-"]:is(:hover, :focus-within)') != null
       setPage((page) => {
         const { shown, waiting } = foldActivity(page.activity, state.activity, reading())
-        return { state, tasks: foldTasks(page.tasks, state.tasks, now, onTasks), activity: shown, waiting, now, error: null }
+        // Switching off takes the commands that ended away with the rest.
+        const tasks = page.state?.enabled && !state.enabled ? [] : page.tasks
+        return { state, tasks: foldTasks(tasks, state.tasks, now, onTasks), activity: shown, waiting, now, error: null }
       })
     } catch (error) {
       if (mine !== turn.current || signal?.aborted) return
@@ -100,6 +103,7 @@ export function useMachineMcp(api, rootRef, listRef) {
       if (done) setNote({ at, text: done })
     } catch (error) {
       failure = error
+      if (error?.code === 'signed_out') setRefusedAt(Date.now())
       if (at) setNote({ at, text: problem(error), bad: true })
     }
     await refresh()
@@ -108,9 +112,18 @@ export function useMachineMcp(api, rootRef, listRef) {
     return failure
   }, [client, refresh])
 
+  const updateEntry = useCallback((entry) => {
+    setPage((page) => ({ ...page, activity: mergeEntry(page.activity, entry) }))
+  }, [])
+
   return {
     ...page, busy, note, client, act, refresh, settled,
+    signInEnded: signInEnded(page.state, refusedAt, page.now),
+    latest: () => latest.current,
+    say: (at, text) => setNote({ at, text, bad: true }),
     clearNote: () => setNote(null),
+    /** Puts a freshly read entry in its row, which the list may be too short to reach. */
+    updateEntry,
     showNew: () => {
       const incoming = latest.current?.activity
       if (incoming) setPage((page) => ({ ...page, activity: incoming, waiting: 0 }))

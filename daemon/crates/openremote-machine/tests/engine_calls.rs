@@ -71,6 +71,48 @@ async fn cancelling_ends_the_command_for_its_own_agent_only() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_that_comes_first_still_counts() {
+    let s = patient();
+    let call = s.request("a", "Bash", json!({ "command": "echo x >> ran" }));
+    let run = |call| s.engine.call(&s.computer, Access::Full, call);
+    assert!(!s.engine.cancel("a", &call.call_id).await);
+    // The second is a repeat, which must not start it either.
+    for _ in 0..2 {
+        let result = run(call.clone()).await;
+        assert!(failed(&result));
+        assert_eq!(text(&result), "Stopped before it started.");
+    }
+    assert!(!s.path("ran").exists());
+    assert!(s.seen.lines().is_empty());
+
+    let mut other = call;
+    other.agent_id = "b".into();
+    assert!(!failed(&run(other).await));
+    assert!(s.path("ran").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_all_refuses_calls_that_were_let_in_before_it() {
+    let s = patient();
+    let mut early = s.request("a", "Bash", json!({ "command": "echo x >> ran" }));
+    early.admission = Some(s.engine.admit());
+    s.engine.stop_all().await;
+    let run = |call| s.engine.call(&s.computer, Access::Full, call);
+    assert_eq!(
+        text(&run(early.clone()).await),
+        "Stopped before it started."
+    );
+    // A repeat is let in anew, but it is still the same call.
+    early.admission = Some(s.engine.admit());
+    assert!(failed(&run(early).await));
+    assert!(!s.path("ran").exists());
+
+    let mut later = s.request("a", "Bash", json!({ "command": "echo on" }));
+    later.admission = Some(s.engine.admit());
+    assert_eq!(text(&run(later).await), "on");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cancelling_a_wait_leaves_the_task_running() {
     let s = setup(Duration::from_millis(500));
     let id = task_id(&s.bash("sleep 300").await);
@@ -98,6 +140,8 @@ async fn stop_all_ends_calls_tasks_and_what_they_left_behind() {
         for name in ["left", "task", "call"] {
             beating(&s.path(name)).await;
         }
+        let tasks = s.engine.tasks();
+        assert_eq!(tasks.iter().filter(|task| task.running).count(), 3);
         s.engine.stop_all().await;
         for name in ["left", "task", "call"] {
             assert!(still(&s.path(name)).await, "{name} still runs");
@@ -178,7 +222,8 @@ async fn access_decides_what_is_listed_and_what_runs() {
         let result = s.engine.call(&s.computer, access, call).await;
         assert!(failed(&result));
         assert!(
-            text(&result).contains("ask the user to allow"),
+            text(&result).contains("ask the user to allow")
+                && text(&result).contains("in RMA on that computer, under Settings, Machine MCP"),
             "{}",
             text(&result)
         );

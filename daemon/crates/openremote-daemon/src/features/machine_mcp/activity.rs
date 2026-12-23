@@ -149,9 +149,23 @@ pub enum NoUndo {
 
 enum Job {
     Log(String),
-    Details { id: String, details: Value },
-    Edit { id: String, change: FileChange },
-    Forget { id: String, details: bool },
+    Details {
+        id: String,
+        details: Value,
+    },
+    Edit {
+        id: String,
+        change: FileChange,
+    },
+    /// Reads what a command printed, for the entry of the call that began it.
+    Output {
+        id: String,
+        read: Box<dyn FnOnce() -> Option<String> + Send>,
+    },
+    Forget {
+        id: String,
+        details: bool,
+    },
     Flush(tokio::sync::oneshot::Sender<()>),
 }
 
@@ -244,6 +258,28 @@ impl Activity {
             }
         }
         Some(whole)
+    }
+
+    /// A command that outlived its call has ended: what it printed in all
+    /// takes the place of what that call returned. Read by the thread that
+    /// owns the folder, because the log is a file too.
+    pub fn keep_output(
+        &self,
+        task_id: &str,
+        read: impl FnOnce() -> Option<String> + Send + 'static,
+    ) {
+        let id = lock(&self.state)
+            .records
+            .iter()
+            .rev()
+            .find(|r| r.entry.task_id.as_deref() == Some(task_id))
+            .map(|r| r.entry.id.clone());
+        if let Some(id) = id {
+            self.send(Job::Output {
+                id,
+                read: Box::new(read),
+            });
+        }
     }
 
     /// The whole text of a command whose call is about to start.
@@ -491,11 +527,7 @@ impl Observer for Activity {
             // What a Read returned is the file itself: the path says it all.
             let quiet = matches!(record.entry.tool.as_str(), "Read" | "OpenProject");
             if !quiet || end.failed {
-                let (output, cut) = clipped(&text_of(&end.result), OUTPUT_BYTES);
-                details["output"] = json!(output);
-                if cut {
-                    details["output_truncated"] = json!(true);
-                }
+                put_output(&mut details, &text_of(&end.result));
             }
             self.send(Job::Details {
                 id: id.clone(),
@@ -540,6 +572,17 @@ fn finish_task(entry: &mut Entry, exit_code: Option<i32>, stopped: bool) {
         Some(0) => Status::Done,
         _ => Status::Failed,
     };
+}
+
+/// Sets an entry's output, in place of any it had.
+pub fn put_output(details: &mut Value, output: &str) {
+    let (output, cut) = clipped(output, OUTPUT_BYTES);
+    details["output"] = json!(output);
+    if cut {
+        details["output_truncated"] = json!(true);
+    } else if let Some(details) = details.as_object_mut() {
+        details.remove("output_truncated");
+    }
 }
 
 /// The text an MCP tool result carries.
@@ -697,6 +740,11 @@ impl Keeper {
                     let _ = self.write("details", &id, details.to_string().as_bytes());
                 }
                 Job::Edit { id, change } => self.edit(&id, &change),
+                Job::Output { id, read } => {
+                    if let Some(output) = read() {
+                        self.change_details(&id, |details| put_output(details, &output));
+                    }
+                }
                 Job::Forget { id, details } => {
                     let _ = std::fs::remove_file(self.dir.join("before").join(&id));
                     if details {
@@ -765,16 +813,25 @@ impl Keeper {
         let Some(diff) = diff_of(change) else {
             return;
         };
-        let file = self.dir.join("details").join(id);
-        let mut details = std::fs::read(file)
+        let (diff, cut) = clipped(&diff, DIFF_BYTES);
+        self.change_details(id, |details| {
+            details["diff"] = json!(diff);
+            if cut {
+                details["diff_truncated"] = json!(true);
+            }
+        });
+    }
+
+    /// Changes what is stored for an entry, unless it has left the list.
+    fn change_details(&self, id: &str, change: impl FnOnce(&mut Value)) {
+        if !lock(&self.state).records.iter().any(|r| r.entry.id == id) {
+            return;
+        }
+        let mut details = std::fs::read(self.dir.join("details").join(id))
             .ok()
             .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
             .unwrap_or_else(|| json!({}));
-        let (diff, cut) = clipped(&diff, DIFF_BYTES);
-        details["diff"] = json!(diff);
-        if cut {
-            details["diff_truncated"] = json!(true);
-        }
+        change(&mut details);
         let _ = self.write("details", id, details.to_string().as_bytes());
     }
 }
@@ -908,6 +965,39 @@ mod tests {
         activity.task_ended("t3", None, true);
         activity.ended(&handed_over("c3", "t3"));
         assert_eq!(activity.list(1)[0].status, Status::Stopped);
+    }
+
+    #[tokio::test]
+    async fn the_whole_output_of_a_long_command_replaces_what_its_call_returned() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let activity = open(tmp.path(), Limits::default());
+        activity.expect_command("c1", "cargo build");
+        start(&activity, "c1", "Bash");
+        activity.ended(&CallEnd {
+            task_id: Some("t1".into()),
+            result: json!({"content": [
+                {"type": "text", "text": "x".repeat(OUTPUT_BYTES + 1)}
+            ]}),
+            ..end("c1")
+        });
+        let id = activity.list(1)[0].id.clone();
+        let whole = activity.details(&id).await.unwrap();
+        assert_eq!(whole["output_truncated"], true);
+
+        activity.task_ended("t1", Some(1), false);
+        activity.keep_output("t1", || Some("compiling\nerror: no".into()));
+        // One nobody started, and one whose log is gone, change nothing.
+        activity.keep_output("t9", || Some("not this".into()));
+        activity.keep_output("t1", || None);
+        activity.flush().await;
+        drop(activity);
+
+        let again = open(tmp.path(), Limits::default());
+        let whole = again.details(&id).await.unwrap();
+        assert_eq!(whole["output"], "compiling\nerror: no");
+        assert_eq!(whole["command"], "cargo build");
+        assert_eq!(whole["exit_code"], 1);
+        assert!(whole.get("output_truncated").is_none(), "{whole}");
     }
 
     #[tokio::test]

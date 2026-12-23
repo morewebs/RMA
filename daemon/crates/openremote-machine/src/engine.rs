@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -19,6 +19,10 @@ use crate::{Access, CallEnd, CallStart, Observer};
 /// How long an answer is kept for a repeat of its call.
 const KEEP_ANSWER: Duration = Duration::from_secs(5 * 60);
 const MAX_ANSWERS: usize = 256;
+/// The most characters of all kept answers together. Pictures are large.
+const MAX_KEPT: usize = 32 * 1024 * 1024;
+/// The most cancels remembered for calls that have not arrived.
+const MAX_EARLY: usize = 256;
 /// The most a file tool may take. Commands have their own, shorter limit.
 const FILE_LIMIT: Duration = Duration::from_secs(50);
 /// How long [`Engine::stop_all`] waits for calls that do not stop.
@@ -63,18 +67,31 @@ pub struct Call {
     pub agent_name: String,
     pub tool: String,
     pub arguments: Value,
+    /// From `Engine::admit`, taken before the caller checked whether calls
+    /// are allowed. `None` skips the check.
+    pub admission: Option<Admission>,
 }
 
-/// A command that is running, or finished within the last hour.
+/// Proof of when a call was let in. A `stop_all` after that refuses it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Admission {
+    stops: u64,
+}
+
+/// A command that still runs something, or finished within the last hour.
 #[derive(Clone, Debug, Serialize)]
 pub struct TaskView {
     pub id: String,
     pub agent_id: String,
+    pub client_id: String,
     pub agent_name: String,
     pub command: String,
     pub cwd: PathBuf,
     pub started_at_ms: i64,
+    /// True until the command and everything it started are gone.
     pub running: bool,
+    /// Set once the command itself has ended, which can be while something it
+    /// started still runs.
     pub exit_code: Option<i32>,
 }
 
@@ -96,8 +113,22 @@ struct Inner {
     files: FileTools,
     shell: Shell,
     observer: Arc<dyn Observer>,
-    /// By agent and call id: one agent never gets another's answer.
-    calls: Mutex<HashMap<(String, String), Entry>>,
+    calls: Mutex<Calls>,
+}
+
+/// Agent and call id: one agent never gets another's answer.
+type Key = (String, String);
+
+struct Calls {
+    entries: HashMap<Key, Entry>,
+    /// Cancels that came before their call, and when.
+    early: HashMap<Key, Instant>,
+    /// How often everything was stopped.
+    stops: u64,
+    /// How long answers and early cancels are kept.
+    keep: Duration,
+    /// Somebody is waiting to clean up.
+    cleaning: bool,
 }
 
 /// A call that is running, or whose answer is kept for a repeat.
@@ -111,6 +142,23 @@ struct Answer {
     result: Arc<Value>,
     stopped: bool,
     at: Instant,
+    /// Characters of text and picture data.
+    size: usize,
+}
+
+impl Answer {
+    fn new(result: Value, stopped: bool) -> Self {
+        let parts = result["content"].as_array().map_or(&[][..], Vec::as_slice);
+        let texts = parts
+            .iter()
+            .filter_map(|part| part["text"].as_str().or(part["data"].as_str()));
+        Self {
+            size: texts.map(str::len).sum(),
+            result: Arc::new(result),
+            stopped,
+            at: Instant::now(),
+        }
+    }
 }
 
 impl Entry {
@@ -125,6 +173,85 @@ impl Entry {
             .as_ref()
             .map(|answer| answer.at.elapsed())
     }
+
+    fn size(&self) -> usize {
+        self.answer
+            .borrow()
+            .as_ref()
+            .map_or(0, |answer| answer.size)
+    }
+}
+
+impl Default for Calls {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            early: HashMap::new(),
+            stops: 0,
+            keep: KEEP_ANSWER,
+            cleaning: false,
+        }
+    }
+}
+
+impl Calls {
+    /// Forgets what is old, and the oldest answers when there are too many or
+    /// they take too much room.
+    fn make_room(&mut self) {
+        let keep = self.keep;
+        self.early.retain(|_, at| at.elapsed() < keep);
+        self.entries
+            .retain(|_, entry| entry.running() || entry.age().is_some_and(|age| age < keep));
+        let mut size: usize = self.entries.values().map(Entry::size).sum();
+        while self.entries.len() >= MAX_ANSWERS || size > MAX_KEPT {
+            let oldest = self
+                .entries
+                .iter()
+                .filter_map(|(key, entry)| Some((entry.age()?, key.clone())))
+                .max_by_key(|(age, _)| *age);
+            let Some((_, key)) = oldest else { return };
+            size -= self.entries.remove(&key).map_or(0, |entry| entry.size());
+        }
+    }
+
+    /// Remembers a cancel whose call has not arrived yet.
+    fn cancel_early(&mut self, key: Key) {
+        self.make_room();
+        if self.early.len() >= MAX_EARLY {
+            let oldest = self.early.iter().min_by_key(|(_, at)| **at);
+            if let Some(key) = oldest.map(|(key, _)| key.clone()) {
+                self.early.remove(&key);
+            }
+        }
+        self.early.insert(key, Instant::now());
+    }
+}
+
+/// Cleans up while no call comes that would do it. Does not keep the engine
+/// alive.
+fn clean_later(inner: &Arc<Inner>) {
+    let keep = {
+        let mut calls = lock(&inner.calls);
+        if std::mem::replace(&mut calls.cleaning, true) {
+            return;
+        }
+        calls.keep
+    };
+    let engine: Weak<Inner> = Arc::downgrade(inner);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(keep).await;
+            let Some(inner) = engine.upgrade() else {
+                return;
+            };
+            let mut calls = lock(&inner.calls);
+            calls.make_room();
+            if calls.entries.is_empty() && calls.early.is_empty() {
+                calls.cleaning = false;
+                return;
+            }
+        }
+    });
 }
 
 impl Engine {
@@ -171,6 +298,13 @@ impl Engine {
         catalog::describe(computer, access, self.inner.shell.program())
     }
 
+    /// Take this first, then check whether calls are allowed, then `call`.
+    pub fn admit(&self) -> Admission {
+        Admission {
+            stops: lock(&self.inner.calls).stops,
+        }
+    }
+
     /// Runs a call and returns an MCP tool result. Never panics, never takes
     /// longer than about 50 seconds. A tool failure is a result with
     /// `isError: true`.
@@ -181,13 +315,31 @@ impl Engine {
         let key = (call.agent_id.clone(), call.call_id.clone());
         let mut answer = {
             let mut calls = lock(&self.inner.calls);
-            make_room(&mut calls);
-            if let Some(entry) = calls.get(&key) {
+            calls.make_room();
+            let stops = calls.stops;
+            if let Some(entry) = calls.entries.get(&key) {
                 entry.answer.clone()
+            } else if calls.early.remove(&key).is_some()
+                || call
+                    .admission
+                    .is_some_and(|admission| admission.stops != stops)
+            {
+                let outcome = Outcome::stopped("Stopped before it started.");
+                let done = Answer::new(outcome.to_mcp(), true);
+                // Kept, so that a repeat does not start it after all.
+                let answer = watch::channel(Some(done)).1;
+                calls.entries.insert(
+                    key,
+                    Entry {
+                        cancel: watch::channel(true).0,
+                        answer: answer.clone(),
+                    },
+                );
+                answer
             } else {
                 let (cancel, cancelled) = watch::channel(false);
                 let (send, answer) = watch::channel(None);
-                calls.insert(
+                calls.entries.insert(
                     key,
                     Entry {
                         cancel,
@@ -199,10 +351,12 @@ impl Engine {
                 tokio::spawn(async move {
                     let done = engine.perform(&computer, access, call, cancelled).await;
                     send.send_replace(Some(done));
+                    lock(&engine.inner.calls).make_room();
                 });
                 answer
             }
         };
+        clean_later(&self.inner);
         let done = answer.wait_for(Option::is_some).await;
         match done.as_deref() {
             Ok(Some(answer)) => (*answer.result).clone(),
@@ -213,41 +367,68 @@ impl Engine {
     /// Stops a running call, if this agent made it, and the command it runs.
     /// Returns when it has ended. A Write or Edit is not cut short: it is
     /// over in a moment, and half of one would be worse.
+    ///
+    /// False when no such call is running. If it has not arrived yet, it will
+    /// not start when it does.
     pub async fn cancel(&self, agent_id: &str, call_id: &str) -> bool {
-        let mut answer = {
-            let calls = lock(&self.inner.calls);
+        let running = {
+            let mut calls = lock(&self.inner.calls);
             let key = (agent_id.to_owned(), call_id.to_owned());
-            match calls.get(&key) {
+            match calls.entries.get(&key) {
                 Some(entry) if entry.running() => {
                     entry.cancel.send_replace(true);
-                    entry.answer.clone()
+                    Some(entry.answer.clone())
                 }
-                _ => return false,
+                Some(_) => return false,
+                None => {
+                    calls.cancel_early(key);
+                    None
+                }
             }
+        };
+        let Some(mut answer) = running else {
+            clean_later(&self.inner);
+            return false;
         };
         let done = answer.wait_for(Option::is_some).await;
         done.is_ok_and(|answer| answer.as_ref().is_some_and(|answer| answer.stopped))
     }
 
+    /// Every command that still runs something, also when the command itself
+    /// is done and left a server behind, and those that ended lately.
     pub fn tasks(&self) -> Vec<TaskView> {
         self.inner.shell.tasks()
     }
 
+    /// What a task has printed, for the owner: all of it, or its start and end
+    /// when it is long. The agent still gets its output.
+    pub fn task_output(&self, task_id: &str) -> Option<String> {
+        self.inner.shell.whole_output(task_id)
+    }
+
+    /// Stops a task and everything it started or left running. False when
+    /// nothing of it was running, or some of it would not end.
     pub async fn stop_task(&self, task_id: &str) -> bool {
         self.inner.shell.stop_task(task_id).await
     }
 
     /// Stops every task and every running call, and returns when their
-    /// processes are gone. New calls are still accepted afterwards.
+    /// processes are gone. Calls let in before this are refused, later ones are
+    /// accepted.
     pub async fn stop_all(&self) {
-        let running: Vec<_> = lock(&self.inner.calls)
-            .values()
-            .filter(|entry| entry.running())
-            .map(|entry| {
-                entry.cancel.send_replace(true);
-                entry.answer.clone()
-            })
-            .collect();
+        let running: Vec<_> = {
+            let mut calls = lock(&self.inner.calls);
+            calls.stops += 1;
+            calls
+                .entries
+                .values()
+                .filter(|entry| entry.running())
+                .map(|entry| {
+                    entry.cancel.send_replace(true);
+                    entry.answer.clone()
+                })
+                .collect()
+        };
         self.inner.shell.stop_all().await;
         let _ = tokio::time::timeout(STOP_WAIT, async {
             for mut answer in running {
@@ -305,11 +486,7 @@ impl Engine {
         if let Some(task) = &outcome.task_id {
             self.inner.shell.announce(task);
         }
-        Answer {
-            result: Arc::new(result),
-            stopped: outcome.stopped,
-            at: Instant::now(),
-        }
+        Answer::new(result, outcome.stopped)
     }
 
     /// One line about a call for the owner.
@@ -354,6 +531,9 @@ impl Engine {
         if needs > access {
             return Outcome::fail(refusal(&call.tool, needs, access));
         }
+        if *cancel.borrow() {
+            return Outcome::stopped("Stopped before it started.");
+        }
 
         let ctx = CallCtx {
             agent_id: call.agent_id.clone(),
@@ -371,9 +551,7 @@ impl Engine {
             done = &mut work => done,
             () = cancelled(&mut cancel), if can_abort => {
                 work.abort();
-                let mut outcome = Outcome::fail("Stopped before it finished.");
-                outcome.stopped = true;
-                return outcome;
+                return Outcome::stopped("Stopped before it finished.");
             }
             () = tokio::time::sleep(FILE_LIMIT), if is_file_tool => {
                 if can_abort {
@@ -395,8 +573,8 @@ impl Engine {
     async fn work(&self, ctx: &CallCtx, call: &Call, cancel: watch::Receiver<bool>) -> Outcome {
         let Inner { files, shell, .. } = &*self.inner;
         match call.tool.as_str() {
-            TASK_OUTPUT => shell.output(&call.arguments, cancel).await,
-            TASK_STOP => shell.stop(&call.arguments).await,
+            TASK_OUTPUT => shell.output(ctx, &call.arguments, cancel).await,
+            TASK_STOP => shell.stop(ctx, &call.arguments).await,
             tool if FileTools::has(tool) => files.run(ctx, tool, &call.arguments).await,
             _ => {
                 let ran = shell
@@ -415,19 +593,6 @@ impl Engine {
                 outcome
             }
         }
-    }
-}
-
-/// Forgets answers that are old, and the oldest when there are too many.
-fn make_room(calls: &mut HashMap<(String, String), Entry>) {
-    calls.retain(|_, entry| entry.running() || entry.age().is_some_and(|age| age < KEEP_ANSWER));
-    while calls.len() >= MAX_ANSWERS {
-        let oldest = calls
-            .iter()
-            .filter_map(|(key, entry)| Some((entry.age()?, key.clone())))
-            .max_by_key(|(age, _)| *age);
-        let Some((_, key)) = oldest else { return };
-        calls.remove(&key);
     }
 }
 
@@ -453,10 +618,85 @@ fn refusal(tool: &str, needs: Access, access: Access) -> String {
     };
     format!(
         "{tool} is not allowed: the user lets agents {may} on this computer. If you need it, ask \
-         the user to allow {want} in the settings of this connection, then try again."
+         the user to allow {want} in RMA on that computer, under Settings, Machine MCP, \
+         and then try again. The settings of this chat or its connectors cannot change it."
     )
 }
 
 fn broken() -> Outcome {
     Outcome::fail("Something went wrong inside this tool. Try again, or go about it another way.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NoObserver;
+
+    fn key(call: usize) -> Key {
+        ("a".into(), call.to_string())
+    }
+
+    fn answered(size: usize) -> Entry {
+        let result = Outcome::text("x".repeat(size)).to_mcp();
+        Entry {
+            cancel: watch::channel(false).0,
+            answer: watch::channel(Some(Answer::new(result, false))).1,
+        }
+    }
+
+    #[test]
+    fn kept_answers_do_not_pile_up() {
+        let mut calls = Calls::default();
+        for call in 0..5 {
+            calls.entries.insert(key(call), answered(MAX_KEPT / 3));
+            // So that each is older than the next.
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        calls.make_room();
+        let left = |calls: &Calls, call| calls.entries.contains_key(&key(call));
+        assert_eq!(calls.entries.len(), 3);
+        assert!(!left(&calls, 1) && left(&calls, 2) && left(&calls, 4));
+
+        for call in 0..2 * MAX_EARLY {
+            calls.cancel_early(key(call));
+        }
+        assert_eq!(calls.early.len(), MAX_EARLY);
+        assert!(calls.early.contains_key(&key(2 * MAX_EARLY - 1)));
+    }
+
+    #[tokio::test]
+    async fn answers_go_without_another_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::new(EngineOptions {
+            dir: dir.path().join("engine"),
+            private_dirs: Vec::new(),
+            observer: Arc::new(NoObserver),
+        });
+        lock(&engine.inner.calls).keep = Duration::from_millis(20);
+        let computer = Computer {
+            name: "Desk".into(),
+            start_in: dir.path().into(),
+            projects: Vec::new(),
+        };
+        let call = Call {
+            call_id: "1".into(),
+            agent_id: "a".into(),
+            client_id: "a".into(),
+            agent_name: "a".into(),
+            tool: "Glob".into(),
+            arguments: serde_json::json!({ "pattern": "*" }),
+            admission: None,
+        };
+        engine.call(&computer, Access::Read, call).await;
+        engine.cancel("a", "never came").await;
+        for _ in 0..1_000 {
+            let calls = lock(&engine.inner.calls);
+            if calls.entries.is_empty() && calls.early.is_empty() && !calls.cleaning {
+                return;
+            }
+            drop(calls);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the answer is still there");
+    }
 }

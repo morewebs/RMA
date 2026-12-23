@@ -11,44 +11,49 @@ import PickerMenu from '../../PickerMenu.jsx'
 import Toggle from '../../Toggle.jsx'
 import Activity from './Activity.jsx'
 import AllowDialog from './AllowDialog.jsx'
+import Fold from './Fold.jsx'
 import LinkSetup from './LinkSetup.jsx'
 import Row from './Row.jsx'
 import { useMachineMcp } from './use-machine-mcp.js'
-import { ACCESS, agentsProblem, connectionNotice, taskStatus, when } from './view.js'
+import { ACCESS, agentsProblem, buttonName, connectionNotice, newLinkProblem, taskStatus, when } from './view.js'
 import './machine-mcp.css'
+
+const SWITCHING = { 'turn-on': 'Setting up your link…', 'turn-off': 'Turning off…' }
 
 function Note({ note, at }) {
   const mine = note?.at === at ? note : null
   return <p className="mm-note" data-bad={mine?.bad ? '' : undefined} role="status">{mine?.text}</p>
 }
 
-/** A button that asks once more before it acts, without changing width. */
-function Confirmed({ id, label, sure, pending, busy, armed, watch, onArm, onConfirm }) {
+/**
+ * A button that asks once more before it acts, without changing width.
+ * `subject` is what it acts on, for whoever hears the button without its row.
+ */
+function Confirmed({ id, subject, label, sure, pending, busy, disabled = false, armed, watch, onArm, onConfirm }) {
   if (!rowIsArmed(armed, id)) {
-    return <button type="button" className="pn-btn mm-two" onClick={() => onArm(id)} aria-disabled={busy || undefined}>{pending ? 'Working…' : label}</button>
+    const shown = pending ? 'Working…' : label
+    return <button type="button" className="pn-btn mm-two" aria-label={buttonName(shown, subject)} onClick={() => onArm(id)} disabled={disabled} aria-disabled={busy || undefined}>{shown}</button>
   }
   return (
-    <button type="button" className="pn-btn pn-btn--danger mm-two" ref={watch.buttonRef} onBlur={watch.onBlur} onClick={onConfirm}>
+    <button type="button" className="pn-btn pn-btn--danger mm-two" aria-label={buttonName(`${sure}:`, subject)} ref={watch.buttonRef} onBlur={watch.onBlur} onClick={onConfirm}>
       {sure}
     </button>
   )
 }
 
-function Connection({ notice, signIn, busy, settled, onAllow, onCreate }) {
-  // One that appears while the page is being looked at opens its space gently.
-  const [fresh] = useState(() => settled.current)
+function Connection({ notice, signIn, busy, onAllow, onCreate }) {
   const alert = notice.need === 'sign-in' ? signIn.alertFor(notice.text) : null
   return (
-    <div className="mm-notice" data-fresh={fresh || undefined}><div className="mm-fold"><div className="mm-connection">
+    <div className="mm-connection">
       <p>{notice.text}</p>
       {notice.need === 'sign-in' && (signIn.signingIn
         ? <button type="button" className="pn-btn" onClick={signIn.cancel}>Cancel sign-in</button>
-        : <button type="button" className="pn-btn mm-primary" onClick={signIn.start} disabled={!signIn.ready} aria-disabled={signIn.busy || undefined}>{signIn.again ? 'Sign in again' : 'Sign in'}</button>)}
+        : <button type="button" className="pn-btn mm-primary" onClick={signIn.start} disabled={!signIn.ready} aria-disabled={signIn.busy || undefined}>{signIn.again || notice.again ? 'Sign in again' : 'Sign in'}</button>)}
       {notice.need === 'allow' && <button type="button" className="pn-btn mm-primary" onClick={onAllow}>Review and allow</button>}
       {notice.need === 'link' && <button type="button" className="pn-btn mm-primary" onClick={onCreate} aria-disabled={busy || undefined}>{notice.action}</button>}
       {alert && <p className="mm-note" data-bad="" role="alert">{alert}</p>}
       {signIn.link && <div className="mm-sign-in"><CloudSignInLink key={signIn.link} link={signIn.link} inRow /></div>}
-    </div></div></div>
+    </div>
   )
 }
 
@@ -67,22 +72,34 @@ function MachineMcp() {
   const watch = useArmedRow(armed, setArmed)
 
   const on = state?.enabled === true
-  const notice = state ? connectionNotice(state, cloud) : null
+  const notice = state ? connectionNotice(state, cloud, { signInEnded: live.signInEnded, signingIn: signIn.signingIn }) : null
   const access = ACCESS.find(({ id }) => id === state?.access)
   const running = tasks.filter((task) => task.running)
+  const stopLabel = (task) => busy === `task-${task.id}` ? 'Stopping…' : task.running ? 'Stop' : 'Ended'
   const confirm = { armed, watch, busy: busy != null, onArm: (id) => setArmed((current) => armRow(current, id)) }
   const sure = (...args) => { setArmed(clearRow()); void act(...args) }
 
   const turnOn = async () => {
     if (state.cloud.privacyMode === 'e2ee') { setAsking(true); return }
-    const failure = await act('switch', 'switch', (client) => client.turnOn(false))
+    const failure = await act('turn-on', 'switch', (client) => client.turnOn(false))
     if (failure?.code === 'cloud_features_required') { live.clearNote(); setAsking(true) }
   }
   const flip = () => {
-    if (on) void act('switch', 'switch', (client) => client.turnOff(), 'Off. Assistants can no longer reach this computer, and their commands were stopped.')
+    if (on) void act('turn-off', 'switch', (client) => client.turnOff(), 'Off. Assistants can no longer reach this computer, and their commands were stopped.')
     else void turnOn()
   }
-  const switchNote = busy === 'switch' ? (on ? 'Turning off…' : 'Setting up your link…')
+  const newLink = async () => {
+    setArmed(clearRow())
+    const failure = await act('new-link', 'new-link', (client) => client.newLink(), 'The new link is at the top of this page. The old one no longer works.')
+    const text = failure && newLinkProblem(failure, live.latest())
+    if (!text) return
+    // It is off now, so the button and its message are gone. The switch is
+    // what helps, and it may be a long way up.
+    live.say('switch', text)
+    root.current?.querySelector('[role="switch"]')?.focus()
+    if (failure.code === 'cloud_features_required') setAsking(true)
+  }
+  const switchNote = SWITCHING[busy] ? SWITCHING[busy]
     : note?.at === 'switch' ? note.text
       : error ? (state ? `${error} This page shows what was last known.` : error)
         : !state ? (api?.ready ? 'Loading…' : 'Waiting for the RMA service on this computer.') : null
@@ -105,14 +122,12 @@ function MachineMcp() {
           />
         </div>
       </div>
-      <p className="mm-note mm-switch-note" data-bad={(busy !== 'switch' && (note?.at === 'switch' ? note.bad : error)) ? '' : undefined} role="status">{switchNote}</p>
+      <p className="mm-note mm-switch-note" data-bad={(!SWITCHING[busy] && (note?.at === 'switch' ? note.bad : error)) ? '' : undefined} role="status">{switchNote}</p>
       {error && !state && <button type="button" className="pn-btn" onClick={() => live.refresh()}>Try again</button>}
 
-      {notice && (
-        <Connection
-          notice={notice} signIn={signIn} busy={busy != null} settled={live.settled} onAllow={() => setAsking(true)} onCreate={turnOn}
-        />
-      )}
+      <Fold shown={notice != null} settled={live.settled}>
+        {notice && <Connection notice={notice} signIn={signIn} busy={busy != null} onAllow={() => setAsking(true)} onCreate={turnOn} />}
+      </Fold>
 
       {on && state.link && <LinkSetup key={state.link} link={state.link} computer={state.computer} />}
 
@@ -166,8 +181,8 @@ function MachineMcp() {
                       <div className="pn-detail">{agent.lastSeen ? `Last used ${when(agent.lastSeen, now)}` : 'Not used yet'}</div>
                     </div>
                     <Confirmed
-                      {...confirm} id={`agent-${agent.id}`} label="Disconnect" sure="Disconnect it" pending={busy === `agent-${agent.id}`}
-                      onConfirm={() => sure(`agent-${agent.id}`, 'agents', (client) => client.disconnect(agent.id), 'Disconnected. It has to sign in again to come back.')}
+                      {...confirm} id={`agent-${agent.id}`} subject={agent.name} label="Disconnect" sure="Disconnect it" pending={busy === `agent-${agent.id}`}
+                      onConfirm={() => sure(`agent-${agent.id}`, 'agents', (client) => client.disconnect(agent.id), 'Disconnected, and its commands were stopped. It has to sign in again to come back.')}
                     />
                   </div>
                 </Row>
@@ -178,7 +193,12 @@ function MachineMcp() {
               {note?.at === 'agents' ? note.text : state.agentsError && state.agents.length ? agentsProblem(state.agentsError) : null}
             </p>
           </section>
+        </>
+      )}
 
+      {/* A command can outlive the switch, and then it still has to be seen and stopped. */}
+      {state && (
+        <Fold shown={on || tasks.length > 0} settled={live.settled}>
           <section className="mm-section" aria-labelledby="mm-tasks-title">
             <div className="mm-head" data-keep="tasks">
               <h3 className="stg-list-heading" id="mm-tasks-title">Running commands</h3>
@@ -200,10 +220,10 @@ function MachineMcp() {
                       </div>
                     </div>
                     <button
-                      type="button" className="pn-btn mm-stop" disabled={!task.running} aria-disabled={busy != null || undefined} aria-label={`Stop ${task.command}`}
+                      type="button" className="pn-btn mm-stop" disabled={!task.running} aria-disabled={busy != null || undefined} aria-label={buttonName(stopLabel(task), task.command)}
                       onClick={() => act(`task-${task.id}`, 'tasks', (client) => client.stop(task.id))}
                     >
-                      {busy === `task-${task.id}` ? 'Stopping…' : task.running ? 'Stop' : 'Ended'}
+                      {stopLabel(task)}
                     </button>
                   </div>
                 </Row>
@@ -212,7 +232,7 @@ function MachineMcp() {
             </ul>
             <Note note={note} at="tasks" />
           </section>
-        </>
+        </Fold>
       )}
 
       {state && (on || live.activity.length > 0) && <Activity live={live} listRef={activity} />}
@@ -227,15 +247,15 @@ function MachineMcp() {
               </div>
               <Confirmed
                 {...confirm} id="new-link" label="New link" sure="Replace it" pending={busy === 'new-link'}
-                onConfirm={() => sure('new-link', 'new-link', (client) => client.newLink(), 'The new link is at the top of this page. The old one no longer works.')}
+                disabled={notice != null} onConfirm={newLink}
               />
             </div>
           </div>
-          <Note note={note} at="new-link" />
+          <Note note={note?.at !== 'new-link' && notice ? { at: 'new-link', text: 'First, see the message at the top of this page.' } : note} at="new-link" />
         </section>
       )}
 
-      {asking && <AllowDialog onClose={closeAsking} onAllow={() => act('switch', null, (client) => client.turnOn(true))} />}
+      {asking && <AllowDialog onClose={closeAsking} onAllow={() => act('turn-on', null, (client) => client.turnOn(true))} />}
       {picking && createPortal(
         <FolderPickerModal
           api={api} where="this computer" start={state?.startIn ?? state?.defaultStartIn}

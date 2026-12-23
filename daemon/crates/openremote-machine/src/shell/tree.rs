@@ -46,7 +46,7 @@ impl Tree {
         self.gone_within(child, KILL_WAIT).await;
     }
 
-    async fn gone_within(&self, child: Option<&mut Child>, limit: Duration) -> bool {
+    pub async fn gone_within(&self, child: Option<&mut Child>, limit: Duration) -> bool {
         tokio::time::timeout(limit, async {
             if let Some(child) = child {
                 let _ = child.wait().await;
