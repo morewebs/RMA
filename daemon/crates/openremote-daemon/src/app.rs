@@ -114,10 +114,16 @@ pub struct AppOptions {
 struct ChatSources(Weak<App>);
 
 impl Sources for ChatSources {
-    fn fresh(&self, id: &SessionId, kind: &Kind, told: Option<&Value>) -> Option<Fresh> {
+    fn fresh(
+        &self,
+        id: &SessionId,
+        kind: &Kind,
+        told: Option<&Value>,
+        tools: bool,
+    ) -> Option<Fresh> {
         let app = self.0.upgrade()?;
         match kind {
-            Kind::BotBrief => app.bot_brief(id, told),
+            Kind::BotBrief => app.bot_brief(id, told, tools),
             Kind::BotAnswers => app.bot_answers(id, told),
             Kind::BrowserTabs => app.browser.tabs_note(app.browser_in_play(id), told),
             _ => None,
@@ -125,12 +131,16 @@ impl Sources for ChatSources {
     }
 
     fn delivered(&self, id: &SessionId, kind: &Kind, mark: &Value) {
-        if *kind != Kind::BotAnswers {
+        let Some(app) = self.0.upgrade() else {
             return;
-        }
-        if let (Some(app), Some(ids)) = (self.0.upgrade(), mark.as_array()) {
-            let ids: Vec<&str> = ids.iter().filter_map(Value::as_str).collect();
-            app.bots.loops.told_late(id, &ids);
+        };
+        match (kind, mark.as_array()) {
+            (Kind::BotBrief, _) => app.bots.memory_views.brief_arrived(id),
+            (Kind::BotAnswers, Some(ids)) => {
+                let ids: Vec<&str> = ids.iter().filter_map(Value::as_str).collect();
+                app.bots.loops.told_late(id, &ids);
+            }
+            _ => {}
         }
     }
 }
@@ -155,8 +165,12 @@ impl App {
     /// The brief of a bot's chat, or None when the chat has no bot or its
     /// agent has this brief. Known again by everything in it but memory: what
     /// a bot writes there itself does not make its brief due. An upkeep turn
-    /// works on the memory in its brief, so every one has it fresh.
-    fn bot_brief(&self, id: &SessionId, told: Option<&Value>) -> Option<Fresh> {
+    /// works on the memory in its brief, so every one has it fresh. It names
+    /// the bot tools the chat lists: none when its App has no `tools` of RMA's.
+    fn bot_brief(&self, id: &SessionId, told: Option<&Value>, tools: bool) -> Option<Fresh> {
+        // Read first: a brief written while the App shortens the conversation
+        // does not count as remembered after it.
+        let stretch = self.supervisor.ledger().stretch(id);
         let (bot_id, mode) = {
             let store = crate::supervisor::lock_recovering(&self.store);
             let session = store.session(id).ok()?;
@@ -168,6 +182,11 @@ impl App {
             return None;
         }
         let active_connectors = record.connectors.enabled_kinds();
+        let listed = match tools {
+            true => crate::bots::mcp::tools_of_a_chat(&record.config, mode),
+            false => Vec::new(),
+        };
+        let listed: Vec<&str> = listed.iter().filter_map(|t| t["name"].as_str()).collect();
         let brief = |memory: Option<&str>| {
             let input = openremote_bots::BotBriefInput {
                 config: &record.config,
@@ -177,22 +196,22 @@ impl App {
                 mode,
                 external_trigger: None,
             };
-            // An upkeep turn has no tools; its reply is what gets saved.
-            let brief = match mode {
-                BriefMode::MemoryUpkeep => openremote_bots::build_bot_brief_with_tools(&input, &[]),
-                _ => openremote_bots::build_bot_brief(&input),
-            };
-            brief.text
+            openremote_bots::build_bot_brief_with_tools(&input, &listed)
         };
-        let digest = Sha256::digest(brief(None).as_bytes());
+        let digest = Sha256::digest(brief(None).text.as_bytes());
         let mark = Value::from(format!("{digest:x}"));
         if told == Some(&mark) && mode != BriefMode::MemoryUpkeep {
             return None;
         }
+        let written = brief(Some(&record.memory_md));
+        // An upkeep turn has no tool to write with.
+        let shown = written.constraints.memory_included && mode != BriefMode::MemoryUpkeep;
+        let memory = shown.then_some(record.memory_md.as_str());
+        self.bots.memory_views.brief_written(id, stretch, memory);
         const TAG: &str = "rma-bot-brief";
         let mut out = format!(
             "<{TAG}>\n{}\n</{TAG}>",
-            crate::ledger::inside(brief(Some(&record.memory_md)).trim(), TAG)
+            crate::ledger::inside(written.text.trim(), TAG)
         );
         let mut granted_apps: Vec<String> = active_connectors
             .iter()
@@ -1627,7 +1646,7 @@ mod tests {
         }
 
         let sources = ChatSources(Arc::downgrade(&app));
-        let fresh = |told: Option<&Value>| sources.fresh(&sid, &Kind::BotBrief, told);
+        let fresh = |told: Option<&Value>| sources.fresh(&sid, &Kind::BotBrief, told, true);
         let first = fresh(None).expect("brief rendered");
         let brief = &first.text;
         assert!(brief.contains("Mode: `look_around`"), "{brief}");
@@ -1667,6 +1686,27 @@ mod tests {
             .unwrap();
         let third = fresh(Some(&second.mark)).expect("the soul changed");
         assert_eq!(third.text.matches("</rma-bot-brief>").count(), 1);
+
+        // It names the tools the chat lists, and none to an App without them.
+        assert!(third.text.contains("`ask_person`"), "{}", third.text);
+        assert!(!third.text.contains("message_bot"), "{}", third.text);
+        let bare = sources
+            .fresh(&sid, &Kind::BotBrief, Some(&third.mark), false)
+            .expect("its App has no tools now");
+        assert!(!bare.text.contains("ask_person"), "{}", bare.text);
+        let mut granted = app.bots.store.get_bot("ops-bot").unwrap();
+        granted.delegation_bot_ids = vec!["scout-bot".into()];
+        app.bots.store.save_bot(&granted).unwrap();
+        let fourth = fresh(Some(&third.mark)).expect("it may hand work on now");
+        assert!(fourth.text.contains("`message_bot`"), "{}", fourth.text);
+
+        // What the brief shows counts as seen once it has arrived.
+        let memory = app.bots.store.read_memory("ops-bot").unwrap();
+        let stretch = app.supervisor.ledger().stretch(&sid);
+        let seen = || app.bots.memory_views.of(&sid, &stretch).is_whole(&memory);
+        assert!(!seen());
+        sources.delivered(&sid, &Kind::BotBrief, &fourth.mark);
+        assert!(seen());
 
         // Soft-deleting the bot suppresses any brief injection.
         app.bots.store.soft_delete_bot("ops-bot").unwrap();

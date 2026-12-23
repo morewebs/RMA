@@ -287,15 +287,6 @@ pub(super) async fn put_acp_harnesses(
 
 // ---- Per-session Bot MCP tools (local only, empty for non-bot chats) ----
 
-fn bot_tool_gates_for(cfg: &openremote_bots::BotConfig) -> crate::bots::mcp::BotToolGates {
-    crate::bots::mcp::BotToolGates {
-        has_delegation: !cfg.delegation_bot_ids.is_empty(),
-        enable_artifacts: true,
-        enable_routines: true,
-        enable_memory_v2: cfg.memory_mode == openremote_bots::MemoryMode::Openremote,
-    }
-}
-
 pub(super) async fn get_session_bot_tools(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
@@ -320,12 +311,8 @@ pub(super) async fn get_session_bot_tools(
         return Json(json!({"tools": []})).into_response();
     }
     let mode = crate::app::parse_brief_mode(brief_mode.as_deref());
-    let constraints = openremote_bots::BriefConstraints::for_mode(mode, cfg.memory_mode);
-    let gates = bot_tool_gates_for(&cfg);
-    Json(json!({
-        "tools": crate::bots::mcp::tool_schemas_for_bot(constraints, gates)
-    }))
-    .into_response()
+    let tools = crate::bots::mcp::tools_of_a_chat(&cfg, mode);
+    Json(json!({"tools": tools})).into_response()
 }
 
 #[derive(Deserialize)]
@@ -588,12 +575,20 @@ pub(super) async fn call_session_bot_tool(
     // What this kind of turn never runs is refused before the policy is asked:
     // an approval must not be asked for, or spent, on a call that cannot run.
     let constraints = openremote_bots::BriefConstraints::for_mode(mode, cfg.memory_mode);
-    if !constraints.allow_tools || (constraints.read_only && !is_read_only_bot_tool(&body.name)) {
-        let why = if constraints.allow_tools {
-            format!("'{}' is refused: this turn only reads", body.name)
-        } else {
-            "tools are disabled in memory_upkeep mode".to_string()
-        };
+    let mut mcp_ctx = crate::bots::mcp::BotMcpContext::with_mode(&bot_id, mode);
+    mcp_ctx.actor = Some(owner_id);
+    mcp_ctx.session_id = Some(chat.to_string());
+    mcp_ctx.stretch = app.supervisor.ledger().stretch(&chat);
+    let refused = if !constraints.allow_tools {
+        Some("tools are disabled in memory_upkeep mode".to_string())
+    } else if constraints.read_only && !is_read_only_bot_tool(&body.name) {
+        Some(format!("'{}' is refused: this turn only reads", body.name))
+    } else {
+        crate::bots::mcp::check_before_asking(&app.bots, &mcp_ctx, &body.name)
+            .err()
+            .map(|e| e.to_string())
+    };
+    if let Some(why) = refused {
         record_tool_audit(
             &app,
             "refused",
@@ -696,8 +691,7 @@ pub(super) async fn call_session_bot_tool(
                     .and_then(Value::as_u64)
                     .map(|n| (n as usize).clamp(1, 50))
                     .unwrap_or(15);
-                let schemas =
-                    crate::bots::mcp::tool_schemas_for_bot(constraints, bot_tool_gates_for(&cfg));
+                let schemas = crate::bots::mcp::tools_of_a_chat(&cfg, mode);
                 let mut catalog = Vec::with_capacity(schemas.len());
                 let mut all_names = std::collections::BTreeSet::new();
                 for schema in &schemas {
@@ -741,10 +735,6 @@ pub(super) async fn call_session_bot_tool(
                     obj.insert("session_id".to_string(), json!(chat.to_string()));
                 }
             }
-
-            let mut mcp_ctx = crate::bots::mcp::BotMcpContext::with_mode(&bot_id, mode);
-            mcp_ctx.actor = Some(owner_id);
-            mcp_ctx.session_id = Some(chat.to_string());
 
             match crate::bots::mcp::dispatch_tool_async(&app.bots, &mcp_ctx, &body.name, args).await
             {

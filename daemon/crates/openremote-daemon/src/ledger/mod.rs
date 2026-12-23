@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use openremote_core::store::session_dir;
 use openremote_core::{Origin, Session, SessionId, Store};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::supervisor::lock_recovering;
@@ -51,17 +52,46 @@ pub struct Fresh {
 pub trait Sources: Send + Sync {
     /// The part for a chat's next message. `told` is the mark of what the
     /// conversation already has, or None when it has nothing: then all of it
-    /// is wanted. None when there is nothing new to say.
-    fn fresh(&self, id: &SessionId, kind: &Kind, told: Option<&Value>) -> Option<Fresh>;
+    /// is wanted. `tools`: the chat's agent has RMA's tools. None when there
+    /// is nothing new to say.
+    fn fresh(
+        &self,
+        id: &SessionId,
+        kind: &Kind,
+        told: Option<&Value>,
+        tools: bool,
+    ) -> Option<Fresh>;
 
     /// A part this wrote reached the chat's agent.
     fn delivered(&self, _id: &SessionId, _kind: &Kind, _mark: &Value) {}
 }
 
+/// How far a chat's conversation has come without its agent losing any of it.
+/// What was said in one stretch is not known in the next: the conversation
+/// started over, or the App shortened it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stretch {
+    pub starts: u64,
+    pub compactions: u64,
+    /// The App's name for the conversation; None until it gave one.
+    pub conversation: Option<String>,
+}
+
+impl Stretch {
+    /// Whether what was said in this one is still known in `now`.
+    pub fn goes_on_in(&self, now: &Self) -> bool {
+        let same_name = match (&self.conversation, &now.conversation) {
+            (Some(then), Some(now)) => then == now,
+            _ => true,
+        };
+        same_name && (self.starts, self.compactions) == (now.starts, now.compactions)
+    }
+}
+
 /// What the App of a message can take.
 #[derive(Clone, Copy)]
 pub struct Takes {
-    /// Its agent has RMA's tools, which the tabs note is about.
+    /// Its agent has RMA's tools, which the brief and the tabs note name.
     pub tools: bool,
     /// The prompt goes on its command line.
     pub argv: bool,
@@ -198,10 +228,10 @@ impl Ledger {
             };
         }
         let mut parts = Vec::new();
-        parts.extend(self.source(id, Kind::BotBrief));
+        parts.extend(self.source(id, Kind::BotBrief, takes));
         // They come with a brief, not in the middle of other work.
         if !parts.is_empty() {
-            parts.extend(self.source(id, Kind::BotAnswers));
+            parts.extend(self.source(id, Kind::BotAnswers, takes));
         }
         let brief = parts.iter().map(|part: &Part| part.text.len()).sum();
         let history = self.history(id, history::room(takes.argv, brief));
@@ -209,7 +239,7 @@ impl Ledger {
         parts.extend(history.map(|(_, part)| part));
         parts.extend(origin.map(|o| Part::once(Kind::OriginLine, origin_line(o))));
         if takes.tools {
-            parts.extend(self.source(id, Kind::BrowserTabs));
+            parts.extend(self.source(id, Kind::BrowserTabs, takes));
         }
         parts.extend(context);
         Outgoing {
@@ -263,7 +293,7 @@ impl Ledger {
         });
     }
 
-    fn source(&self, id: &SessionId, kind: Kind) -> Option<Part> {
+    fn source(&self, id: &SessionId, kind: Kind, takes: Takes) -> Option<Part> {
         let sources = self.sources.get()?;
         let session = self.session(id)?;
         let key = kind.key();
@@ -273,7 +303,7 @@ impl Ledger {
             let told = record.mark(&key).filter(|_| due.is_none()).cloned();
             (told, record.compactions, record.starts)
         });
-        let fresh = sources.fresh(id, &kind, told.as_ref())?;
+        let fresh = sources.fresh(id, &kind, told.as_ref(), takes.tools)?;
         let due = Due {
             compactions,
             starts,
@@ -344,6 +374,11 @@ impl Ledger {
             chat.record.started_over(old);
             chat.unnamed_carry = None;
         });
+    }
+
+    /// The stretch of its conversation the chat is in.
+    pub fn stretch(&self, id: &SessionId) -> Stretch {
+        self.with(id, |chat| chat.record.stretch())
     }
 
     /// The chat is gone.

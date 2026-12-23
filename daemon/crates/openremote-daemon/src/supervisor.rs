@@ -3531,9 +3531,15 @@ impl Supervisor {
                 HookContext::Dropped => return Ok(()),
             },
         };
+        // A chat on a ChatGPT plan runs without RMA's tools.
+        let on_plan = self.session(id).is_ok_and(|s| {
+            let account = s.app_account_id.as_deref();
+            account.is_some_and(|account| self.is_plan_account(account))
+        });
+        let given = self.controls.get().is_some() && !self.integration_level().is_direct();
         let mut driver = entry.driver.lock().await;
         let takes = ledger::Takes {
-            tools: driver.rides_mcp() && self.controls.get().is_some(),
+            tools: driver.rides_mcp() && given && !on_plan,
             argv: driver.prompt_on_argv(),
         };
         // What the chat's agent has not been told goes around the words; the

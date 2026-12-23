@@ -41,8 +41,8 @@ async fn say(daemon: &TestDaemon, chat: &str, text: &str) {
     assert_eq!(sent.status, 200, "{}", sent.raw);
 }
 
-/// One of the bot's tools, called from its chat. The answer's text, as JSON.
-async fn tool(daemon: &TestDaemon, chat: &str, name: &str, arguments: Value) -> Value {
+/// One of the bot's tools, called from its chat: the answer as MCP has it.
+async fn tool_answer(daemon: &TestDaemon, chat: &str, name: &str, arguments: Value) -> Value {
     let body = json!({"name": name, "arguments": arguments});
     let answer = call(
         daemon,
@@ -51,8 +51,14 @@ async fn tool(daemon: &TestDaemon, chat: &str, name: &str, arguments: Value) -> 
         Some(body),
     )
     .await;
-    let text = answer.body["content"][0]["text"].as_str().unwrap();
-    serde_json::from_str(text).unwrap_or_else(|_| panic!("{}", answer.raw))
+    answer.body
+}
+
+/// The same, for a call that is not refused: the answer's text, as JSON.
+async fn tool(daemon: &TestDaemon, chat: &str, name: &str, arguments: Value) -> Value {
+    let answer = tool_answer(daemon, chat, name, arguments).await;
+    let text = answer["content"][0]["text"].as_str().unwrap();
+    serde_json::from_str(text).unwrap_or_else(|_| panic!("{answer}"))
 }
 
 /// The messages the chat was sent, with who they are from.
@@ -283,6 +289,67 @@ async fn the_result_of_handed_on_work_comes_back_to_the_chat_that_asked() {
     for item in ["\"pr-1\"", "\"pr-2\"", "\"pr-3\""] {
         assert_eq!(count(&daemon, &chat, item), 1, "{item}");
     }
+}
+
+/// A brief shows part of a long memory. The rest has to be read before the
+/// bot may replace the file, and what it read counts after a restart too,
+/// until its App shortens the conversation.
+#[tokio::test]
+async fn a_bot_replaces_its_memory_only_once_it_has_seen_all_of_it() {
+    let mut daemon = start_daemon(&[]).await;
+    make_bot(&daemon, "ops-bot").await;
+    let memory = format!("# Memory\n{}- newest\n", "- fact\n".repeat(3_000));
+    let store = daemon.app().bots.store.clone();
+    store.write_memory("ops-bot", &memory).unwrap();
+    let new_file = json!({"content": "- tidy\n"});
+    let refused = |answer: &Value| {
+        assert_eq!(answer["isError"], true, "{answer}");
+        let text = answer["content"][0]["text"].as_str().unwrap();
+        let (_, rest) = text.split_once("from offset ").expect(text);
+        let digits = rest.split(' ').next().unwrap();
+        digits.parse::<usize>().unwrap()
+    };
+
+    let ws = workspace(None);
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    say(&daemon, &chat, "hello").await;
+    until_heard(&daemon, &chat, "hello").await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    let read = std::fs::read_to_string(ws.path().join("fixture-claude-input")).unwrap();
+    assert!(read.contains("ask the owner with `ask_person`"), "{read}");
+    assert!(!read.contains("message_bot"), "it may hand on no work");
+
+    let answer = tool_answer(&daemon, &chat, "bot_memory_update", new_file.clone()).await;
+    let from = refused(&answer);
+    let hint = format!("Read them with `bot_memory_read` from offset {from}.");
+    assert!(read.contains(&hint), "{hint}: {read}");
+    let first = tool(&daemon, &chat, "bot_memory_read", json!({"offset": from})).await;
+    assert_eq!(first["all_seen"], false, "{first}");
+    daemon.app().supervisor.shutdown_all().await;
+    daemon = start_again(&daemon).await;
+    let mut next = first["next_offset"].clone();
+    for _ in 0..10 {
+        let page = tool(&daemon, &chat, "bot_memory_read", json!({"offset": next})).await;
+        if page["all_seen"] == true {
+            break;
+        }
+        next = page["next_offset"].clone();
+    }
+    let done = tool(&daemon, &chat, "bot_memory_update", new_file.clone()).await;
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(store.read_memory("ops-bot").unwrap(), "- tidy\n");
+
+    // This App shortens the conversation in its first turn, brief and all.
+    let ws = workspace(Some("compact"));
+    let chat = bot_chat(&daemon, "ops-bot", ws.path()).await;
+    say(&daemon, &chat, "hello").await;
+    until_heard(&daemon, &chat, "hello").await;
+    until_status(&daemon, &chat, &["idle"]).await;
+    let answer = tool_answer(&daemon, &chat, "bot_memory_update", new_file.clone()).await;
+    assert_eq!(refused(&answer), 0);
+    tool(&daemon, &chat, "bot_memory_read", json!({})).await;
+    let done = tool(&daemon, &chat, "bot_memory_update", new_file).await;
+    assert_eq!(done["ok"], true, "{done}");
 }
 
 #[tokio::test]

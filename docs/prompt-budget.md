@@ -15,7 +15,8 @@ these ways, and each is kept small because it is paid again and again:
 3. **The bot brief** put in front of a bot chat's message (`app.rs`,
    `bot_brief`), inside `<rma-bot-brief>`. It stays in the conversation, and
    is sent again only when the conversation lost it or the brief itself
-   changed (another bot, brief mode, `SOUL.md` or connector).
+   changed (another bot, brief mode, `SOUL.md`, connector or the tools it
+   names).
 
 4. **Plugin turn-hook context** appended to a message that opens a turn
    (`plugin_runtime/hooks.rs`), one `<rma-plugin-context>` block per plugin.
@@ -136,8 +137,9 @@ listed everything from the start, at the shorter sizes below.
 **Pi 1.0.0 and later loads RMA's tools on demand.** RMA's extension
 (`openremote-pi/src/mcp-extension.js`) registers RMA's server as deferred.
 The model is shown `read_chat`, `browser_tabs`, `browser_tab_open`,
-`agents_query`, `agents_act` and `agents_report` (`ENTRY_TOOLS`), whichever
-the chat is offered, and finds the rest with Pi's own tool search, one extra
+`agents_query`, `agents_act` and `agents_report`, and in a bot's chat
+`ask_person`, `message_bot`, `bot_memory_append` and `bot_memory_read`
+(`ENTRY_TOOLS`), whichever the chat is offered, and finds the rest with Pi's own tool search, one extra
 step the first time. The user's own servers are deferred whole. The extension
 starts `mcp-chat` with `OPENREMOTE_MCP_ON_DEMAND=1`: a listed tool then costs
 nothing until Pi loads it, so every tool is listed with its full schema,
@@ -216,10 +218,20 @@ truncation notice.
 `SOUL.md` at 6,000 bytes and `MEMORY.md` at 8,000 bytes. A longer memory keeps
 its opening and its newest end, and says how many bytes are hidden; a Memory
 Upkeep brief carries the whole file. What RMA adds around them stays under
-1,700 bytes. Outside Memory Upkeep the brief the daemon sends names no tool.
+1,700 bytes, connector etiquette not counted. It names only the bot tools the
+chat lists, and none when the chat's App has no RMA tools. When an
+update of RMA rewords the brief, each bot chat is sent it once more.
 An upkeep turn has no tools: it is told how to mark its reply, and the daemon
 saves that reply as the new memory when it was made from the file as it still
 is. No upkeep runs when memory has not changed since the last one.
+
+**A long memory is read in pages, and never replaced unseen.**
+`bot_memory_read` gives at most 8,000 bytes at a time. RMA keeps which parts of
+the file each chat has seen, in its brief or in pages
+(`bots/memory_view.rs`), and refuses `bot_memory_update` until the chat has
+seen all of the file as it is now; the refusal says where to read on. A
+conversation that was compacted or started over has seen nothing. The owner's
+own editor is not limited.
 
 **What a bot waits for comes once.** Each of these is one message in the chat
 that asked, queued when that chat is busy (`bots/loops.rs`, `bots/settle.rs`):
@@ -305,11 +317,12 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 | Team lead (has workers, no browser) | 3,725 | 1,190 | 642 | 1,433 |
 | Worker (reports up, no browser) | - | 428 | 366 | - |
 | Worker with sibling messaging | - | 603 | 712 | - |
-| Bot session (interactive, may hand work to another bot) | - | - | 2,114 | - |
+| Bot session (interactive, may hand work to another bot) | - | - | about 2,182 (computed) | - |
 | 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
 
-The bot row is every tool such a chat lists: the 642 of a plain chat and 1,472
-for the bot's own 15. It used to say 1,271, which left out the memory,
+The bot row is every tool such a chat lists: the 642 of a plain chat and 1,540
+for the bot's own 16. It was computed from the source, not yet printed by the
+test. It used to say 1,271, which left out the memory,
 routine, artifact and delegation tools; the real figure then was about 2,346.
 
 On Pi 1.0.0 and later a plain chat that can start workers is shown 1,341
@@ -342,8 +355,8 @@ cd daemon && cargo test -p openremote-daemon --lib what_one_message_can_carry --
 
 | App | Bytes | About |
 |---|---|---|
-| Takes its prompt in a file or on its input | 65,297 | 16,300 tokens |
-| Takes its prompt on the command line | 25,085 | 6,300 tokens |
+| Takes its prompt in a file or on its input | 65,432 (computed) | 16,400 tokens |
+| Takes its prompt on the command line | 25,220 (computed) | 6,300 tokens |
 | The next message, nothing changed | 0 | 0 |
 
 These estimates cover the built-in definitions, not the host App's own

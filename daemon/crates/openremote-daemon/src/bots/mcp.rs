@@ -10,10 +10,11 @@
 //!   does not fight the App's native auto-memory.
 
 use openremote_bots::{
-    ArtifactBundle, ArtifactError, ArtifactKind, AuditEvent, BotError, BotVisibility,
+    ArtifactBundle, ArtifactError, ArtifactKind, AuditEvent, BotConfig, BotError, BotVisibility,
     BriefConstraints, BriefMode, ConnectorKind, CredentialKind, ExactEditOp, HandoffEnvelope,
-    InitiatorKind, JsonPatchOp, MAX_HANDOFF_HOPS, MemoryMode, RoutineError, check_handoff_hop,
-    normalize_handle, now_ms,
+    InitiatorKind, JsonPatchOp, MAX_HANDOFF_HOPS, MEMORY_PAGE_BYTES, MEMORY_READ_TOOL, MemoryMode,
+    MemoryView, RoutineError, check_handoff_hop, may_replace_memory, memory_fingerprint,
+    memory_page, normalize_handle, now_ms,
 };
 use openremote_core::SessionId;
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::{BotActivityEntry, BotQuestion, BotsState, HandoffDispatchRequest};
+use crate::ledger::Stretch;
 
 const DEFAULT_SEARCH_LIMIT: usize = 20;
 const MAX_SEARCH_LIMIT: usize = 100;
@@ -29,7 +31,8 @@ const MAX_SUGGESTED_REPLIES: usize = 8;
 /// How much of an artifact one read answers with, in characters.
 const ARTIFACT_READ_CHARS: usize = 32_000;
 /// The bot tools that only read. A chat runs them without asking.
-pub(crate) const READING_TOOLS: [&str; 5] = [
+pub(crate) const READING_TOOLS: [&str; 6] = [
+    MEMORY_READ_TOOL,
     "bot_memory_search",
     "bot_schedule_list",
     "list_routines",
@@ -45,6 +48,8 @@ pub struct BotMcpContext {
     pub bot_id: String,
     /// The chat the call comes from: answers and results go back there.
     pub session_id: Option<String>,
+    /// Where that chat's conversation is, for what its agent still remembers.
+    pub stretch: Stretch,
     pub mode: BriefMode,
     pub actor: Option<String>,
     pub connector: Option<ConnectorKind>,
@@ -56,6 +61,7 @@ impl BotMcpContext {
         Self {
             bot_id: bot_id.into(),
             session_id: None,
+            stretch: Stretch::default(),
             mode: BriefMode::Interactive,
             actor: None,
             connector: None,
@@ -67,6 +73,7 @@ impl BotMcpContext {
         Self {
             bot_id: bot_id.into(),
             session_id: None,
+            stretch: Stretch::default(),
             mode,
             actor: None,
             connector: None,
@@ -100,6 +107,10 @@ pub enum McpToolError {
     NativeMemoryMode(String),
     #[error("invalid arguments for '{tool}': {detail}")]
     InvalidArgs { tool: String, detail: String },
+    #[error(
+        "nothing was saved: this chat has not seen all of MEMORY.md as it is now, and replacing it would delete the rest. Read it with bot_memory_read from offset {from} until all_seen is true, then update it again"
+    )]
+    MemoryUnseen { from: usize },
     #[error("delegation refused: {0}")]
     DelegationRefused(String),
     #[error("tool execution failed: {0}")]
@@ -120,6 +131,12 @@ struct MemoryAppendArgs {
 #[derive(Deserialize)]
 struct MemoryUpdateArgs {
     content: String,
+}
+
+#[derive(Deserialize)]
+struct MemoryReadArgs {
+    #[serde(default)]
+    offset: usize,
 }
 
 #[derive(Deserialize)]
@@ -249,7 +266,7 @@ struct MemorySearchHit {
     text: String,
 }
 
-/// Lists the 5 baseline compact MCP tool schemas allowed under `constraints`.
+/// Lists the baseline compact MCP tool schemas allowed under `constraints`.
 ///
 /// Even though disallowed tools are omitted here, [`dispatch_tool`] enforces
 /// the same constraints directly so callers cannot invoke hidden tools by name.
@@ -287,6 +304,20 @@ pub fn tool_schemas(constraints: BriefConstraints) -> Vec<Value> {
                     }
                 },
                 "required": ["content"],
+                "additionalProperties": false
+            }
+        }));
+    }
+
+    if constraints.memory_included {
+        tools.push(json!({
+            "name": MEMORY_READ_TOOL,
+            "description": "Read this bot's MEMORY.md. A long one comes in parts: go on at next_offset.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "offset": { "type": "integer", "minimum": 0 }
+                },
                 "additionalProperties": false
             }
         }));
@@ -539,6 +570,18 @@ pub fn tool_schemas_for_bot(constraints: BriefConstraints, gates: BotToolGates) 
     tools
 }
 
+/// The tools a chat of the bot `config` lists in `mode`: what its App is told
+/// it has, and what its brief may name.
+pub(crate) fn tools_of_a_chat(config: &BotConfig, mode: BriefMode) -> Vec<Value> {
+    let gates = BotToolGates {
+        has_delegation: !config.delegation_bot_ids.is_empty(),
+        enable_artifacts: true,
+        enable_routines: true,
+        enable_memory_v2: config.memory_mode == MemoryMode::Openremote,
+    };
+    tool_schemas_for_bot(BriefConstraints::for_mode(mode, config.memory_mode), gates)
+}
+
 /// Say of each tool that only reads that it does.
 fn mark_reading(tools: &mut [Value]) {
     for tool in tools {
@@ -548,6 +591,47 @@ fn mark_reading(tools: &mut [Value]) {
         {
             tool["annotations"] = json!({ "readOnlyHint": true });
         }
+    }
+}
+
+/// Refuses a call that could not run even with the owner's leave, so that no
+/// approval is asked for, or spent, on it.
+pub(crate) fn check_before_asking(
+    state: &BotsState,
+    ctx: &BotMcpContext,
+    tool_name: &str,
+) -> Result<(), McpToolError> {
+    if tool_name == "bot_memory_update" {
+        let config = state.store.get_bot(&ctx.bot_id)?;
+        require_openremote_memory(tool_name, config.memory_mode)?;
+        require_memory_seen(state, ctx, &state.store.read_memory(&ctx.bot_id)?)?;
+    }
+    Ok(())
+}
+
+fn chat_of(ctx: &BotMcpContext) -> Option<SessionId> {
+    ctx.session_id.as_deref().and_then(SessionId::parse)
+}
+
+/// `MEMORY.md` is replaced whole, so only by a chat that knows all of it.
+fn require_memory_seen(
+    state: &BotsState,
+    ctx: &BotMcpContext,
+    memory: &str,
+) -> Result<(), McpToolError> {
+    let view = chat_of(ctx).map(|chat| state.memory_views.of(&chat, &ctx.stretch));
+    if memory.trim().is_empty() || may_replace_memory(memory, view.as_ref()) {
+        return Ok(());
+    }
+    let from = view.and_then(|view| view.first_unseen(memory)).unwrap_or(0);
+    Err(McpToolError::MemoryUnseen { from })
+}
+
+/// The chat read or wrote some of the memory.
+fn note_memory(state: &BotsState, ctx: &BotMcpContext, change: impl FnOnce(&mut MemoryView)) {
+    if let Some(chat) = chat_of(ctx) {
+        let stretch = ctx.stretch.clone();
+        state.memory_views.change(&chat, stretch, change);
     }
 }
 
@@ -582,7 +666,11 @@ pub fn dispatch_tool(
                     detail: "entry cannot be empty".to_string(),
                 });
             }
-            let snapshot = state.store.append_memory(&ctx.bot_id, &parsed.entry)?;
+            let added = state.store.append_to_memory(&ctx.bot_id, &parsed.entry)?;
+            note_memory(state, ctx, |view| {
+                view.note_append(&added.before, &added.after);
+            });
+            let snapshot = added.snapshot;
             log_mcp_activity(
                 state,
                 ctx,
@@ -599,7 +687,20 @@ pub fn dispatch_tool(
             require_write(tool_name, ctx.mode, constraints)?;
             require_openremote_memory(tool_name, config.memory_mode)?;
             let parsed: MemoryUpdateArgs = parse_args(tool_name, args)?;
-            let snapshot = state.store.write_memory(&ctx.bot_id, &parsed.content)?;
+            let current = state.store.read_memory(&ctx.bot_id)?;
+            require_memory_seen(state, ctx, &current)?;
+            let snapshot = state
+                .store
+                .replace_memory_if_unchanged(
+                    &ctx.bot_id,
+                    &parsed.content,
+                    &memory_fingerprint(&current),
+                )?
+                // Someone wrote to it this very moment.
+                .ok_or(McpToolError::MemoryUnseen { from: 0 })?;
+            note_memory(state, ctx, |view| {
+                *view = MemoryView::of_whole(&parsed.content);
+            });
             log_mcp_activity(
                 state,
                 ctx,
@@ -610,6 +711,23 @@ pub fn dispatch_tool(
                 "ok": true,
                 "bot_id": ctx.bot_id,
                 "snapshot": snapshot,
+            }))
+        }
+        MEMORY_READ_TOOL => {
+            let parsed: MemoryReadArgs = parse_args(tool_name, args)?;
+            let memory = state.store.read_memory(&ctx.bot_id)?;
+            let page = memory_page(&memory, parsed.offset, MEMORY_PAGE_BYTES);
+            let mut all_seen = false;
+            note_memory(state, ctx, |view| {
+                view.note_page(&page);
+                all_seen = view.is_whole(&memory);
+            });
+            Ok(json!({
+                "text": page.text,
+                "offset": page.start,
+                "total_bytes": page.total_bytes,
+                "next_offset": page.next_offset,
+                "all_seen": all_seen,
             }))
         }
         "bot_memory_search" => {
@@ -1414,7 +1532,7 @@ mod tests {
             BriefMode::Interactive,
             MemoryMode::Openremote,
         ));
-        assert_eq!(interactive.len(), 5);
+        assert_eq!(interactive.len(), 6);
 
         let native = tool_schemas(BriefConstraints::for_mode(
             BriefMode::Interactive,
@@ -1423,6 +1541,7 @@ mod tests {
         let native_names: Vec<&str> = native.iter().filter_map(|v| v["name"].as_str()).collect();
         assert!(!native_names.contains(&"bot_memory_append"));
         assert!(!native_names.contains(&"bot_memory_update"));
+        assert!(!native_names.contains(&"bot_memory_read"));
         assert_eq!(native_names.len(), 3);
 
         let look_around = tool_schemas(BriefConstraints::for_mode(
@@ -1433,7 +1552,10 @@ mod tests {
             .iter()
             .filter_map(|v| v["name"].as_str())
             .collect();
-        assert_eq!(la_names, vec!["bot_memory_search", "bot_schedule_list"]);
+        assert_eq!(
+            la_names,
+            vec!["bot_memory_read", "bot_memory_search", "bot_schedule_list"]
+        );
 
         let upkeep = tool_schemas(BriefConstraints::for_mode(
             BriefMode::MemoryUpkeep,
@@ -1580,6 +1702,79 @@ mod tests {
     }
 
     #[test]
+    fn memory_is_replaced_only_by_a_chat_that_has_seen_all_of_it() {
+        let (tmp, state) = setup_state();
+        let chat = SessionId::new();
+        let folder = openremote_core::store::session_dir(tmp.path(), &chat);
+        std::fs::create_dir_all(folder).unwrap();
+        let ctx = BotMcpContext {
+            session_id: Some(chat.to_string()),
+            ..BotMcpContext::interactive("review-bot")
+        };
+        let run = |tool: &str, args: Value| dispatch_tool(&state, &ctx, tool, args);
+        let update = |content: &str| run("bot_memory_update", json!({ "content": content }));
+        let unseen = |result: Result<Value, McpToolError>| match result {
+            Err(McpToolError::MemoryUnseen { from }) => from,
+            other => panic!("it should be refused: {other:?}"),
+        };
+        let memory = format!("# Memory\n{}- newest\n", "- fact\n".repeat(3_000));
+        state.store.write_memory("review-bot", &memory).unwrap();
+        assert_eq!(unseen(update("- gone")), 0);
+
+        // The brief shows the opening and the newest part.
+        let views = &state.memory_views;
+        views.brief_written(&chat, ctx.stretch.clone(), Some(&memory));
+        views.brief_arrived(&chat);
+        let from = unseen(update("- gone"));
+        assert!(from > 0);
+        assert!(check_before_asking(&state, &ctx, "bot_memory_update").is_err());
+        assert_eq!(state.store.read_memory("review-bot").unwrap(), memory);
+
+        // Adding a fact is always allowed, and does not hide what was seen.
+        run("bot_memory_append", json!({ "entry": "- mine" })).unwrap();
+        assert_eq!(unseen(update("- gone")), from);
+        let (mut offset, mut pages) = (from, 0);
+        loop {
+            let page = run("bot_memory_read", json!({ "offset": offset })).unwrap();
+            assert!(page["text"].as_str().unwrap().len() <= MEMORY_PAGE_BYTES);
+            pages += 1;
+            if page["all_seen"] == true {
+                break;
+            }
+            offset = page["next_offset"].as_u64().expect("there is more") as usize;
+        }
+        assert!(pages > 1);
+        assert!(check_before_asking(&state, &ctx, "bot_memory_update").is_ok());
+        update("- tidy\n").unwrap();
+        // It knows what it wrote.
+        update("- tidier\n").unwrap();
+
+        // The owner's editor is free to write, and what it wrote is unseen,
+        // however short.
+        state.store.write_memory("review-bot", "- hers\n").unwrap();
+        assert_eq!(unseen(update("- gone")), 0);
+        let page = run("bot_memory_read", json!({})).unwrap();
+        assert_eq!(page["text"], "- hers\n");
+        assert_eq!(page["next_offset"], Value::Null);
+        update("- hers\n- mine\n").unwrap();
+
+        // The App shortened the conversation: what it read there is gone.
+        let later = BotMcpContext {
+            stretch: Stretch {
+                compactions: 1,
+                ..Stretch::default()
+            },
+            ..ctx.clone()
+        };
+        let again = json!({ "content": "- gone" });
+        let refused = dispatch_tool(&state, &later, "bot_memory_update", again);
+        assert_eq!(unseen(refused), 0);
+        let empty = json!({ "content": "" });
+        state.store.write_memory("review-bot", "").unwrap();
+        dispatch_tool(&state, &later, "bot_memory_update", empty).unwrap();
+    }
+
+    #[test]
     fn dispatch_blocks_disallowed_tools_in_look_around_upkeep_and_native_memory() {
         let (_tmp, state) = setup_state();
 
@@ -1588,6 +1783,7 @@ mod tests {
             dispatch_tool(&state, &la, "bot_memory_search", json!({ "query": "main" })).is_ok()
         );
         assert!(dispatch_tool(&state, &la, "bot_schedule_list", json!({})).is_ok());
+        assert!(dispatch_tool(&state, &la, "bot_memory_read", json!({})).is_ok());
         for forbidden in [
             ("bot_memory_append", json!({ "entry": "x" })),
             ("bot_memory_update", json!({ "content": "x" })),

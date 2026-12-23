@@ -8,6 +8,7 @@ pub mod agui;
 pub mod connectors;
 pub(crate) mod loops;
 pub mod mcp;
+pub(crate) mod memory_view;
 pub mod parity_routes;
 pub mod routes;
 pub mod scheduler;
@@ -528,6 +529,8 @@ pub struct BotsState {
     pub runtime_bridge: Arc<RwLock<Option<Arc<dyn BotRuntimeBridge>>>>,
     /// What the bots wait to hear.
     pub(crate) loops: loops::LoopStore,
+    /// How much of its bot's memory each chat has seen.
+    pub(crate) memory_views: memory_view::MemoryViews,
     io_lock: Arc<Mutex<()>>,
 }
 
@@ -562,6 +565,7 @@ impl BotsState {
             redactor,
             runtime_bridge: Arc::new(RwLock::new(None)),
             loops: loops::LoopStore::in_data_dir(&dir),
+            memory_views: memory_view::MemoryViews::in_data_dir(&dir),
             io_lock: Arc::new(Mutex::new(())),
         }
     }

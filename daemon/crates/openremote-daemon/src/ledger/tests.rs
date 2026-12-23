@@ -14,7 +14,7 @@ struct Desk {
 }
 
 impl Sources for Desk {
-    fn fresh(&self, _: &SessionId, kind: &Kind, told: Option<&Value>) -> Option<Fresh> {
+    fn fresh(&self, _: &SessionId, kind: &Kind, told: Option<&Value>, _: bool) -> Option<Fresh> {
         let text = match kind {
             Kind::BotBrief => self.brief.lock().unwrap().clone()?,
             Kind::BrowserTabs => self.tabs.lock().unwrap().clone()?,
@@ -416,15 +416,28 @@ fn what_one_message_can_carry() {
         openremote_bots::ConnectorKind::Webhook,
     ];
     let long = "remember this line\n".repeat(2_000);
-    let brief = openremote_bots::build_bot_brief(&openremote_bots::BotBriefInput {
-        config: &config,
-        soul_md: &long,
-        memory_md: Some(&long),
-        active_connectors: &connectors,
-        mode: openremote_bots::BriefMode::LookAround,
-        external_trigger: None,
-    });
-    *chat.desk.brief.lock().unwrap() = Some(brief.text);
+    config.delegation_bot_ids = vec!["scout-bot".into()];
+    let brief = |mode| {
+        let listed = crate::bots::mcp::tools_of_a_chat(&config, mode);
+        let tools: Vec<&str> = listed.iter().filter_map(|t| t["name"].as_str()).collect();
+        let input = openremote_bots::BotBriefInput {
+            config: &config,
+            soul_md: &long,
+            memory_md: Some(&long),
+            active_connectors: &connectors,
+            mode,
+            external_trigger: None,
+        };
+        openremote_bots::build_bot_brief_with_tools(&input, &tools).text
+    };
+    let longest = [
+        openremote_bots::BriefMode::Interactive,
+        openremote_bots::BriefMode::LookAround,
+    ]
+    .map(brief)
+    .into_iter()
+    .max_by_key(String::len);
+    *chat.desk.brief.lock().unwrap() = longest;
     // Five lines, each with an address of 80 characters and a title of 60.
     *chat.desk.tabs.lock().unwrap() = Some("t".repeat(1_000));
     chat.say(MessageRole::User, &long);
