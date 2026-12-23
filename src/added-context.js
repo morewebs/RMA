@@ -8,6 +8,7 @@ import { seg } from './shape.js'
 
 const PART_NAMES = {
   bot_brief: 'bot brief',
+  bot_answers: 'your answers',
   carried_history: 'earlier messages',
   origin_line: 'sender lines',
   browser_tabs: 'open tabs',

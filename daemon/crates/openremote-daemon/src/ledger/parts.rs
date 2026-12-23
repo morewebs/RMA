@@ -7,6 +7,8 @@ use serde_json::Value;
 pub enum Kind {
     /// Who the bot is, its rules and its memory.
     BotBrief,
+    /// The owner's answers to questions of the bot's whose chats are gone.
+    BotAnswers,
     /// The chat so far, for a conversation that starts over.
     CarriedHistory,
     /// Which agent the message is from, when it is not the user's.
@@ -24,6 +26,7 @@ impl Kind {
     pub fn name(&self) -> (&'static str, Option<&str>) {
         match self {
             Kind::BotBrief => ("bot_brief", None),
+            Kind::BotAnswers => ("bot_answers", None),
             Kind::CarriedHistory => ("carried_history", None),
             Kind::OriginLine => ("origin_line", None),
             Kind::BrowserTabs => ("browser_tabs", None),
@@ -44,10 +47,11 @@ impl Kind {
     fn place(&self) -> u8 {
         match self {
             Kind::BotBrief => 0,
-            Kind::CarriedHistory => 1,
-            Kind::OriginLine => 2,
-            Kind::BrowserTabs => 3,
-            Kind::PluginOpening(_) | Kind::PluginContext(_) => 4,
+            Kind::BotAnswers => 1,
+            Kind::CarriedHistory => 2,
+            Kind::OriginLine => 3,
+            Kind::BrowserTabs => 4,
+            Kind::PluginOpening(_) | Kind::PluginContext(_) => 5,
         }
     }
 }
@@ -151,11 +155,12 @@ mod tests {
             part(Kind::BrowserTabs, "TABS"),
             part(Kind::OriginLine, "FROM"),
             part(Kind::CarriedHistory, "EARLIER"),
+            part(Kind::BotAnswers, "ANSWERS"),
             part(Kind::BotBrief, "BRIEF"),
         ];
         assert_eq!(
             assemble("words", &parts),
-            "BRIEF\n\nEARLIER\n\nFROM\nwords\n\nTABS\n\nPLUGIN"
+            "BRIEF\n\nANSWERS\n\nEARLIER\n\nFROM\nwords\n\nTABS\n\nPLUGIN"
         );
         assert_eq!(assemble("words", &[]), "words");
         // A message that is only a picture, and a writer with nothing to say.

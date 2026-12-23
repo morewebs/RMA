@@ -8,6 +8,9 @@ use super::*;
 struct Desk {
     brief: Mutex<Option<String>>,
     tabs: Mutex<Option<String>>,
+    answers: Mutex<Option<String>>,
+    /// The parts it heard had reached the agent.
+    reached: Mutex<Vec<&'static str>>,
 }
 
 impl Sources for Desk {
@@ -15,10 +18,15 @@ impl Sources for Desk {
         let text = match kind {
             Kind::BotBrief => self.brief.lock().unwrap().clone()?,
             Kind::BrowserTabs => self.tabs.lock().unwrap().clone()?,
+            Kind::BotAnswers => self.answers.lock().unwrap().clone()?,
             _ => return None,
         };
         let mark = json!(text);
         (told != Some(&mark)).then_some(Fresh { text, mark })
+    }
+
+    fn delivered(&self, _: &SessionId, kind: &Kind, _: &Value) {
+        self.reached.lock().unwrap().push(kind.name().0);
     }
 }
 
@@ -60,6 +68,7 @@ fn fixture() -> Fixture {
     let desk = Arc::new(Desk {
         brief: Mutex::new(Some("BRIEF".into())),
         tabs: Mutex::new(Some("TABS".into())),
+        ..Desk::default()
     });
     let ledger = ledger_over(&store, &desk);
     Fixture {
@@ -129,6 +138,25 @@ impl Fixture {
 fn worker() -> Origin {
     let from = json!({"kind": "agent", "chat": SessionId::new(), "title": "Lead \"one\""});
     serde_json::from_value(from).unwrap()
+}
+
+/// The answers a bot missed go with its brief, never into the middle of
+/// other work, and their writer hears when they have arrived.
+#[test]
+fn late_answers_come_with_a_brief() {
+    let chat = fixture();
+    chat.send("hi");
+    *chat.desk.answers.lock().unwrap() = Some("ANSWERS".into());
+    assert_eq!(chat.send("again"), "again");
+    chat.desk.reached.lock().unwrap().clear();
+
+    chat.ledger.compacted(&chat.id);
+    let lost = chat.compose("more");
+    assert_eq!(lost.text, "BRIEF\n\nANSWERS\n\nmore\n\nTABS");
+    assert!(chat.desk.reached.lock().unwrap().is_empty());
+    assert_eq!(chat.send("more"), lost.text, "the first never arrived");
+    let reached = chat.desk.reached.lock().unwrap().clone();
+    assert_eq!(reached, ["bot_brief", "bot_answers", "browser_tabs"]);
 }
 
 const FULL: &str = "BRIEF\n\nhi\n\nTABS";

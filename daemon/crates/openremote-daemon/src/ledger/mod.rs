@@ -53,6 +53,9 @@ pub trait Sources: Send + Sync {
     /// conversation already has, or None when it has nothing: then all of it
     /// is wanted. None when there is nothing new to say.
     fn fresh(&self, id: &SessionId, kind: &Kind, told: Option<&Value>) -> Option<Fresh>;
+
+    /// A part this wrote reached the chat's agent.
+    fn delivered(&self, _id: &SessionId, _kind: &Kind, _mark: &Value) {}
 }
 
 /// What the App of a message can take.
@@ -196,7 +199,11 @@ impl Ledger {
         }
         let mut parts = Vec::new();
         parts.extend(self.source(id, Kind::BotBrief));
-        let brief = parts.first().map_or(0, |brief: &Part| brief.text.len());
+        // They come with a brief, not in the middle of other work.
+        if !parts.is_empty() {
+            parts.extend(self.source(id, Kind::BotAnswers));
+        }
+        let brief = parts.iter().map(|part: &Part| part.text.len()).sum();
         let history = self.history(id, history::room(takes.argv, brief));
         let carried = history.as_ref().map(|(from, _)| *from);
         parts.extend(history.map(|(_, part)| part));
@@ -218,6 +225,13 @@ impl Ledger {
     /// the chat's waiting history went with it, and is spent.
     pub fn delivered(&self, id: &SessionId, sent: Outgoing) -> bool {
         self.settle(id, &sent.parts, true);
+        if let Some(sources) = self.sources.get() {
+            for part in &sent.parts {
+                if let Some(due) = &part.due {
+                    sources.delivered(id, &part.kind, &due.mark);
+                }
+            }
+        }
         self.with(id, |chat| {
             let carried = sent.carried.filter(|_| sent.starts == chat.record.starts);
             chat.unnamed_carry = carried.or(chat.unnamed_carry);
