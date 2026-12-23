@@ -6,9 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const META_LINES: usize = 32;
+/// How far back a turn's start or end is looked for.
+const TURN_LINES: usize = 64;
+const TITLE_LINES: usize = 8;
+/// A log untouched for longer than this is history, whatever its last line says.
+const RUNNING_FOR: Duration = Duration::from_secs(10 * 60);
 pub(super) const MAX_LINE: usize = 128 * 1024;
 const MAX_TEXT: usize = 64 * 1024;
 
@@ -47,6 +52,9 @@ pub(super) struct Entry {
     pub archived: bool,
     pub conflict: bool,
     pub generation: String,
+    /// The log's last turn has begun and not ended. An App that was closed
+    /// mid-turn never says so: a reader weighs this against `updated_at`.
+    pub running: bool,
     #[serde(skip)]
     pub native_id: String,
     #[serde(skip)]
@@ -259,13 +267,23 @@ impl Source {
         if !recognized {
             return Ok(None);
         }
+        let modified = metadata.modified().ok();
+        let recent = modified.is_some_and(|at| at.elapsed().is_ok_and(|age| age < RUNNING_FOR));
+        // An old log is read only as far as its title needs.
+        let depth = match (recent, self.app) {
+            (true, _) => TURN_LINES,
+            (false, AppKind::Claude) => TITLE_LINES,
+            (false, AppKind::Codex) => 0,
+        };
+        let latest = if depth == 0 {
+            Vec::new()
+        } else {
+            tail::latest(&mut file, None, depth, MAX_LINE)?.records
+        };
+        let running = recent && turn_open(self.app, latest.iter().filter_map(|r| r.value.as_ref()));
         if self.app == AppKind::Claude {
-            for record in tail::latest(&mut file, None, 8, MAX_LINE)?
-                .records
-                .into_iter()
-                .rev()
-            {
-                let Some(value) = record.value else {
+            for record in latest.iter().rev().take(TITLE_LINES) {
+                let Some(value) = &record.value else {
                     continue;
                 };
                 if value["type"] != "custom-title"
@@ -283,7 +301,6 @@ impl Source {
                 }
             }
         }
-        let modified = metadata.modified().ok();
         let file_id = file_identity(&file, &metadata);
         let first_record = records
             .first()
@@ -314,6 +331,7 @@ impl Source {
             archived,
             conflict: false,
             generation,
+            running,
             native_id,
             path,
             modified,
@@ -348,6 +366,76 @@ impl Source {
             _ => None,
         }
     }
+}
+
+/// Whether the last turn in these records is still going, newest record last.
+fn turn_open<'a>(app: AppKind, records: impl DoubleEndedIterator<Item = &'a Value>) -> bool {
+    match app {
+        // Each turn is bracketed. With neither end in sight, a long one is under way.
+        AppKind::Codex => {
+            let mut any = false;
+            for record in records.rev() {
+                any = true;
+                if record["type"] == "event_msg" {
+                    match record["payload"]["type"].as_str() {
+                        Some("task_started" | "turn_started") => return true,
+                        Some("task_complete" | "turn_complete" | "turn_aborted") => return false,
+                        _ => {}
+                    }
+                }
+            }
+            any
+        }
+        AppKind::Claude => records
+            .rev()
+            .find_map(|record| {
+                if record["isSidechain"] == true || record["isMeta"] == true {
+                    return None;
+                }
+                let message = &record["message"];
+                match record["type"].as_str()? {
+                    // The reply's reasoning is written before its words, with the same reason.
+                    "assistant" => Some(
+                        !matches!(
+                            message["stop_reason"].as_str(),
+                            Some("end_turn" | "stop_sequence" | "max_tokens" | "refusal")
+                        ) || message["content"]
+                            .as_array()
+                            .and_then(|blocks| blocks.last())
+                            .is_some_and(|block| block["type"] == "thinking"),
+                    ),
+                    "user" => user_turn(&message["content"]),
+                    _ => None,
+                }
+            })
+            .unwrap_or(false),
+    }
+}
+
+/// What a user record says of the turn: begun, stopped by the person, or
+/// nothing (the App's own notes about a command it ran by itself).
+fn user_turn(content: &Value) -> Option<bool> {
+    let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+    let texts = || {
+        content
+            .as_str()
+            .into_iter()
+            .chain(blocks.iter().filter_map(|block| block["text"].as_str()))
+    };
+    if texts().any(|text| {
+        text.trim_start()
+            .starts_with("[Request interrupted by user")
+    }) {
+        return Some(false);
+    }
+    let speaks = texts().any(display_text)
+        || blocks.iter().any(|block| {
+            matches!(
+                block["type"].as_str(),
+                Some("tool_result" | "image" | "document")
+            )
+        });
+    speaks.then_some(true)
 }
 
 fn compatible_copies(source: &Source, left: &Entry, right: &Entry) -> io::Result<bool> {
@@ -748,6 +836,101 @@ mod tests {
         assert_eq!(scan.len(), 2);
         assert!(scan.values().any(|e| e.archived));
         assert!(scan.values().all(|e| e.title == "A real question"));
+    }
+
+    fn open(app: AppKind, records: &[Value]) -> bool {
+        turn_open(app, records.iter())
+    }
+
+    #[test]
+    fn a_claude_turn_is_open_until_its_last_words_or_a_stop() {
+        use serde_json::json;
+        let user =
+            |content: Value| json!({"type":"user","message":{"role":"user","content":content}});
+        let said = |stop: Value, kind: &str| json!({"type":"assistant","message":{"role":"assistant","stop_reason":stop,"content":[{"type":kind}]}});
+        let ask = user(json!("Fix it"));
+        let tool = said(json!("tool_use"), "tool_use");
+        let result = user(json!([{"type":"tool_result","content":"ok"}]));
+        let done = said(json!("end_turn"), "text");
+        let noise = json!({"type":"system","subtype":"stop_hook_summary"});
+        let claude = |records: &[&Value]| {
+            open(
+                AppKind::Claude,
+                &records.iter().map(|r| (*r).clone()).collect::<Vec<_>>(),
+            )
+        };
+        assert!(!claude(&[]));
+        assert!(claude(&[&ask]));
+        assert!(claude(&[&ask, &tool, &noise]));
+        assert!(claude(&[&ask, &tool, &result]));
+        assert!(claude(&[&ask, &said(json!("end_turn"), "thinking")]));
+        assert!(claude(&[&ask, &said(Value::Null, "text")]));
+        assert!(!claude(&[&ask, &done, &noise]));
+        // A subagent's own records say nothing about the chat.
+        let mut side = tool.clone();
+        side["isSidechain"] = json!(true);
+        assert!(!claude(&[&ask, &done, &side]));
+        // Nor does a command the App answered by itself.
+        let command = user(json!("<command-name>/model</command-name>"));
+        assert!(!claude(&[&ask, &done, &command]));
+        let stopped =
+            user(json!([{"type":"text","text":"[Request interrupted by user for tool use]"}]));
+        assert!(!claude(&[&ask, &tool, &stopped]));
+    }
+
+    #[test]
+    fn a_codex_turn_is_open_between_its_two_events() {
+        let event = |kind: &str| serde_json::json!({"type":"event_msg","payload":{"type":kind}});
+        let item = serde_json::json!({"type":"response_item","payload":{}});
+        let codex = |records: &[Value]| open(AppKind::Codex, records);
+        assert!(!codex(&[]));
+        assert!(codex(&[
+            event("task_complete"),
+            event("task_started"),
+            item.clone()
+        ]));
+        assert!(!codex(&[
+            event("task_started"),
+            item.clone(),
+            event("task_complete"),
+            event("token_count")
+        ]));
+        assert!(!codex(&[event("task_started"), event("turn_aborted")]));
+        assert!(
+            codex(&[item.clone(), item]),
+            "a long turn whose start is out of reach"
+        );
+    }
+
+    #[test]
+    fn a_log_left_alone_is_not_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Source::new(AppKind::Claude, dir.path().to_path_buf(), None);
+        let id = "01800000-0000-7000-8000-000000000001";
+        let folder = dir.path().join("projects").join("one");
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(format!("{id}.jsonl"));
+        let line = serde_json::json!({
+            "type":"user","sessionId":id,"message":{"role":"user","content":"Fix it"}
+        });
+        fs::write(&path, format!("{line}\n")).unwrap();
+        let running = || {
+            source
+                .scan(&Default::default(), None)
+                .0
+                .values()
+                .next()
+                .unwrap()
+                .running
+        };
+        assert!(running());
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(SystemTime::now() - RUNNING_FOR * 2)
+            .unwrap();
+        assert!(!running());
     }
 
     #[test]

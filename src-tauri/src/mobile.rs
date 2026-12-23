@@ -138,6 +138,7 @@ pub fn run() {
 
 fn start_daemon(app: tauri::AppHandle, data_dir: std::path::PathBuf) {
     eprintln!("openremote: starting the in-app daemon");
+    openremote_daemon::plugins::set_app_version(app.package_info().version.to_string());
     tauri::async_runtime::spawn(async move {
         match openremote_daemon::embedded::start(data_dir, cloud_config()).await {
             Ok(daemon) => {

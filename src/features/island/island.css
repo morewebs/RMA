@@ -1202,3 +1202,100 @@ textarea.isl-field {
 @keyframes isl-bubble {
   from { opacity: 0; scale: 0.3; }
 }
+
+.isl-counts {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.isl-counts .is-add { color: var(--green); }
+.isl-counts .is-del { color: var(--red); }
+
+.isl-changed {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.isl-changed:hover { color: var(--text-primary); }
+
+.isl-changed:focus-visible,
+.isl-changes-list:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.isl-changes {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-block-size: 0;
+  margin-block-start: var(--space-2);
+}
+
+.isl-changes-head,
+.isl-change-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  font: 400 var(--type-caption) var(--font-sans);
+}
+
+.isl-changes-list {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+}
+
+.isl-changes-list::-webkit-scrollbar { inline-size: 6px; }
+.isl-changes-list::-webkit-scrollbar-thumb { border-radius: 3px; background: var(--line-control); }
+
+.isl-change {
+  margin-block-end: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-compact);
+  background: var(--surface-raised);
+}
+
+.isl-change-head { padding: var(--space-1) var(--space-2); }
+
+.isl-change-path {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.isl-change-lines {
+  margin: 0;
+  padding: var(--space-1) 0;
+  overflow-x: auto;
+  border-block-start: 1px solid var(--line);
+  font: 400 11px/16px var(--font-mono);
+}
+
+.isl-change-lines > span {
+  display: block;
+  inline-size: max-content;
+  min-inline-size: 100%;
+  box-sizing: border-box;
+  padding-inline: var(--space-2);
+  color: var(--text-secondary);
+  white-space: pre;
+}
+
+.isl-change-lines > .is-add { background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--text-primary); }
+.isl-change-lines > .is-del { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--text-primary); }

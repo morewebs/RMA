@@ -147,6 +147,8 @@ export function createMockBackend() {
         status(chat, 'working')
         addEvent(chat, { type: 'tool.started', name: 'Read', turn: 2, input: { file_path: '/preview/openremote/src/App.jsx' } })
         addEvent(chat, { type: 'tool.result', name: 'Read', turn: 2, output: 'ok', is_error: false })
+        addEvent(chat, { type: 'tool.started', name: 'Edit', turn: 2, input: { file_path: '/preview/openremote/src/App.jsx', old_string: 'const ready = false\nreturn ready', new_string: 'const ready = true\nconst since = Date.now()\nreturn ready' } })
+        addEvent(chat, { type: 'tool.result', name: 'Edit', turn: 2, output: 'Updated successfully', is_error: false })
         addEvent(chat, { type: 'tool.started', name: 'Bash', turn: 2, input: { command } })
       }
     }
@@ -280,6 +282,20 @@ export function createMockBackend() {
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
       if (path === '/healthz') return reply(res, { ok: true, version: 'mock-preview' })
       if (path === '/capabilities') return reply(res, { daemon: 'preview', harnesses, chat_app_switch: true })
+      // One more at work in a terminal, for the island.
+      if (scenario === 'island' && path === '/native-chats') return reply(res, {
+        epoch: 'preview', revision: 1, sources: [], total: 1, next: null,
+        rows: [{ id: 'a'.repeat(32), source_id: 'preview', app: 'claude', title: 'Tidy the release script', cwd: '/preview/openremote', updated_at: Date.now(), archived: false, conflict: false, generation: 'a', running: true }],
+      })
+      if (scenario === 'island' && path === '/native-chats/stream') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+        res.write('data: {"epoch":"preview","rev":1}\n\n')
+        return undefined
+      }
+      if (scenario === 'island' && /^\/native-chats\/[a-f0-9]{32}\/history$/.test(path)) return reply(res, {
+        items: [{ id: 1, role: 'user', text: 'Tidy the release script', limited: false }, { id: 2, role: 'assistant', text: 'Reading the script, then I will split the upload step out.', limited: false }],
+        before: null, next: 'a:2:0', more: false, gaps: 0,
+      })
       if (path === '/harnesses/updates/check' && method === 'POST') return reply(res, { harnesses })
       if (path === '/acp/harnesses' && (method === 'GET' || method === 'PUT')) {
         if (method === 'PUT') acpApps = body.harnesses

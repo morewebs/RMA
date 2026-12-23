@@ -1330,6 +1330,8 @@ function Shell() {
   popoutBridgeRef.current = {
     focusChat: (chatId) => {
       setPopup(null)
+      // One that runs outside RMA is only there to read.
+      if (isNativeChatId(chatId)) return openSearchChat(chatId)
       const current = workspaceRef.current
       const session = (current.sessions ?? []).find((s) => s.id === chatId)
       if (session) {

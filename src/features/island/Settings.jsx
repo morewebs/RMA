@@ -24,6 +24,7 @@ const [onRow, hoverRow, foldAwayRow, autoFoldRow, foldedRow, clockRow, displayRo
 const {
   'island-position': positionRow, 'island-click': clickRow, 'island-shortcut': shortcutRow, 'island-main': mainRow,
   'island-usage-open': usageOpenRow, 'island-usage-compact': usageCompactRow, 'island-slots': slotsRow,
+  'island-new-shortcut': newShortcutRow, 'island-outside': outsideRow, 'island-usage-tray': usageTrayRow,
 } = byKey
 
 // What's playing is stored but not offered: nothing in RMA knows it yet.
@@ -209,10 +210,54 @@ function UsageSettings({ prefs, disabled, pending, save }) {
         <Toggle label={t(usageCompactRow.label)} checked={prefs.usageCompact} disabled={disabled} pending={pending}
           onChange={() => save({ usageCompact: !prefs.usageCompact })} />
       </div>
+      <div className="pn-row" data-stg="island-usage-tray">
+        <Words row={usageTrayRow} />
+        <Toggle label={t(usageTrayRow.label)} checked={prefs.usageTray} disabled={disabled} pending={pending}
+          onChange={() => save({ usageTray: !prefs.usageTray })} />
+      </div>
       <div className="pn-row" data-stg="island-usage-compact">
         <Picker row={{ key: 'island-usage-app', label: N_('Gauge and folded line show'), detail: N_('The App the compact gauge and the folded App usage line speak for.') }}
           items={items} selected={prefs.usageApp} disabled={disabled} onChoose={(usageApp) => save({ usageApp })} />
       </div>
+    </div>
+  )
+}
+
+// The same consent as Settings > Apps gives, for this computer's own Claude
+// Code and Codex together. A named account is switched there.
+function OutsideRow({ disabled }) {
+  const { api } = useConsole()
+  const [sources, setSources] = useState(null)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState(null)
+  const mine = (sources ?? []).filter((source) => !source.label && source.supported !== false)
+  const on = mine.length > 0 && mine.every((source) => source.enabled)
+  const read = async () => setSources((await api.nativeChats({ limit: 1 }))?.sources ?? [])
+
+  useEffect(() => {
+    if (!api?.ready) return
+    read().catch(() => {})
+  }, [api])
+
+  const change = async () => {
+    setPending(true)
+    setError(null)
+    try {
+      await api.configureNativeChats(mine.map((source) => source.id), !on)
+      await read()
+    } catch (err) {
+      setError(errorCopy(err))
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <div className="pn-row" data-stg="island-outside">
+      <div>
+        <Words row={outsideRow} />
+        {error && <div className="pn-detail" role="alert">{error}</div>}
+      </div>
+      <Toggle label={t(outsideRow.label)} checked={on} disabled={disabled || !mine.length} pending={pending} onChange={change} />
     </div>
   )
 }
@@ -290,8 +335,13 @@ function IslandSettings() {
         <div className="pn-row" data-stg="island-click">{toggle(clickRow, 'clickOpens')}</div>
         <div className="pn-row" data-stg="island-shortcut">
           <Words row={shortcutRow} />
-          <ShortcutControl disabled={off} name={t(shortcutRow.label)} />
+          <ShortcutControl action="island-toggle" disabled={off} name={t(shortcutRow.label)} />
         </div>
+        <div className="pn-row" data-stg="island-new-shortcut">
+          <Words row={newShortcutRow} />
+          <ShortcutControl action="island-new" disabled={off} name={t(newShortcutRow.label)} />
+        </div>
+        <OutsideRow disabled={off} />
         <div className="pn-row" data-stg="island-fold-away">
           <NumberRow row={foldAwayRow} value={shown.foldAwayMinutes} clamp={clampFoldAway} min={1} max={1440}
             disabled={off} onSave={(foldAwayMinutes) => save({ foldAwayMinutes })} />

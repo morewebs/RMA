@@ -31,6 +31,7 @@ export function targetSize(state, { wake = false, foldedWidth = FOLDED.w, view, 
   if (menu) return { w: OPEN.w, h: PANEL.h - 20 }
   if (view === 'drop') return { w: OPEN.w, h: 176 }
   if (view === 'email') return { w: OPEN.w, h: 200 }
+  if (view === 'changes') return { w: OPEN.w, h: PANEL.h - 20 }
   // A card with options to pick from needs the extra room.
   return view === 'request' && picker ? { w: OPEN.w, h: 200 } : OPEN
 }

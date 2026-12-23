@@ -338,10 +338,13 @@ pub fn run() {
             crate::features::island::island_read_file,
             crate::features::island::island_file_to_chat,
             crate::features::island::island_mail,
+            crate::features::island::island_run_in_terminal,
+            crate::features::island::island_tray_usage,
             crate::features::island_settings::island_prefs,
             crate::features::island_settings::island_set_prefs,
             crate::features::island_settings::island_list_displays,
             crate::features::island_settings::island_toggle,
+            crate::features::island_settings::island_new_chat,
             // ---- end feature commands ----
         ])
         .setup(|app| {
@@ -465,7 +468,12 @@ fn spawn_daemon(app: tauri::AppHandle) {
             let sidecar = match system_env() {
                 Some(vars) => sidecar.env_clear().envs(vars),
                 None => sidecar,
-            };
+            }
+            // Its own version number is not the app's: plugins ask for the app's.
+            .env(
+                "OPENREMOTE_APP_VERSION",
+                app.package_info().version.to_string(),
+            );
             let (mut rx, child) = match sidecar.spawn() {
                 Ok(spawned) => spawned,
                 Err(err) => {

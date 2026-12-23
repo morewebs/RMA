@@ -586,7 +586,7 @@ const HOST_FEATURES: &[&str] = &["turn_hooks", "tool_hooks", "harness_icon"];
 /// Why a `requires` value (openremote.json's, or a catalog entry's
 /// `metadata.openremote.requires`) keeps a plugin off this host. None when
 /// there is no requirement, or every word is one this host knows.
-pub fn requirement_problem(requires: Option<&Value>) -> Option<String> {
+fn requirement_problem(requires: Option<&Value>) -> Option<String> {
     let words: Option<Vec<&str>> = requires?
         .as_array()
         .and_then(|list| list.iter().map(Value::as_str).collect());
@@ -606,10 +606,58 @@ pub fn requirement_problem(requires: Option<&Value>) -> Option<String> {
     })
 }
 
-/// `requirement_problem` of the manifest a folder carries.
-pub(crate) fn folder_requirement_problem(dir: &Path) -> Option<String> {
-    let raw: Value = read_json(&dir.join("openremote.json")).ok()??;
-    requirement_problem(raw.get("requires"))
+static APP_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The app around this daemon says which RMA it is. Without one (a server's
+/// agent) it is the release the daemon was built from.
+pub fn set_app_version(version: String) {
+    let _ = APP_VERSION.set(version);
+}
+
+/// This RMA's own version. A nightly counts as the release it leads to.
+fn app_version() -> semver::Version {
+    static BUILT_FROM: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let package: Value = serde_json::from_str(include_str!("../../../../package.json"))
+            .expect("package.json is JSON");
+        package["version"].as_str().unwrap_or_default().to_string()
+    });
+    let full = APP_VERSION
+        .get()
+        .and_then(|v| semver::Version::parse(v).ok())
+        .or_else(|| semver::Version::parse(&BUILT_FROM).ok())
+        .unwrap_or(semver::Version::new(0, 0, 0));
+    semver::Version::new(full.major, full.minor, full.patch)
+}
+
+/// The RMA a `min_version` value asks for, when this one is older. An error
+/// for a value that is not a plain X.Y.Z version.
+pub fn newer_app_needed(min: Option<&Value>) -> Result<Option<semver::Version>, String> {
+    let Some(min) = min else { return Ok(None) };
+    let wanted = min
+        .as_str()
+        .and_then(|v| semver::Version::parse(v).ok())
+        .filter(|v| v.pre.is_empty() && v.build.is_empty())
+        .ok_or("its 'min_version' is not a version such as 1.2.3")?;
+    Ok((wanted > app_version()).then_some(wanted))
+}
+
+/// Why what openremote.json, or a catalog entry's `metadata.openremote`, says
+/// it needs (`min_version`, `requires`) keeps a plugin off this host.
+pub fn host_problem(said: Option<&Value>) -> Option<String> {
+    let said = said?;
+    match newer_app_needed(said.get("min_version")) {
+        Err(why) => Some(why),
+        Ok(Some(wanted)) => Some(format!(
+            "it needs a newer RMA: version {wanted} or later, and this is {}",
+            app_version()
+        )),
+        Ok(None) => requirement_problem(said.get("requires")),
+    }
+}
+
+/// What the openremote.json a folder carries says, as `host_problem` reads it.
+pub(crate) fn folder_manifest(dir: &Path) -> Option<Value> {
+    read_json(&dir.join("openremote.json")).ok()?
 }
 
 /// The version a folder's openremote.json names, for one this host can't read
@@ -777,7 +825,7 @@ pub fn read_manifest(dir: &Path, builtin_ids: &[String]) -> Result<Manifest, Plu
     // Asked before the manifest is read for what it says: a plugin written
     // for a newer host may use words this one would only call mistakes.
     let raw: Option<Value> = read_json(&dir.join("openremote.json"))?;
-    if let Some(why) = requirement_problem(raw.as_ref().and_then(|r| r.get("requires"))) {
+    if let Some(why) = host_problem(raw.as_ref()) {
         return Err(PluginError::Invalid(why));
     }
     let ours: Option<OpenRemoteManifest> = read_json(&dir.join("openremote.json"))?;
@@ -1337,11 +1385,11 @@ impl PluginHost {
         }
         // What the catalog says the plugin needs is refused before anything
         // is fetched; the fetched manifest is asked again when it is read.
-        let requires = request
+        let said = request
             .entry
             .as_ref()
-            .and_then(|e| e.get("metadata")?.get("openremote")?.get("requires"));
-        if let Some(why) = requirement_problem(requires) {
+            .and_then(|e| e.get("metadata")?.get("openremote"));
+        if let Some(why) = host_problem(said) {
             return Err(PluginError::Invalid(why));
         }
         let id = uuid::Uuid::new_v4().to_string();
@@ -3954,6 +4002,32 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("'holograms'"), "{err}");
+    }
+
+    #[test]
+    fn a_plugin_for_a_later_rma_is_refused_and_says_which() {
+        let said = |min: &str| host_problem(Some(&serde_json::json!({ "min_version": min })));
+        assert_eq!(said("0.0.1"), None);
+        assert_eq!(said(&app_version().to_string()), None);
+        let why = said("999.0.0").unwrap();
+        assert!(
+            why.starts_with("it needs a newer RMA: version 999.0.0 or later"),
+            "{why}"
+        );
+        for bad in ["1.2", "v1.2.3", "1.2.3-nightly.1", ""] {
+            assert!(said(bad).unwrap().starts_with("its 'min_version'"), "{bad}");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("openremote.json"),
+            r#"{"api":1,"name":"toy","runtime":"hologram","min_version":"999.0.0"}"#,
+        )
+        .unwrap();
+        let err = read_manifest(dir.path(), &builtins())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("999.0.0"), "{err}");
     }
 
     #[test]

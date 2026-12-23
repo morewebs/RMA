@@ -1,4 +1,4 @@
-// The one desktop-wide key: it opens the island and gives it the keyboard.
+// A desktop-wide key of the island's: it opens it and gives it the keyboard.
 
 import { useEffect, useState } from 'react'
 import { errorCopy } from '../../error-copy.js'
@@ -7,14 +7,13 @@ import { t } from '../../i18n/index.js'
 import { comboFromEvent } from '../../shortcuts.js'
 import { nativeKeys, shownKeys, statusWords } from './hotkey.js'
 
-export const ACTION = 'island-toggle'
 const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
 
-export default function ShortcutControl({ disabled, name }) {
+export default function ShortcutControl({ action, disabled, name }) {
   const [row, setRow] = useState(null)
   const [recording, setRecording] = useState(false)
   const [error, setError] = useState(null)
-  const read = (report) => setRow(report?.actions?.find((a) => a.id === ACTION) ?? null)
+  const read = (report) => setRow(report?.actions?.find((a) => a.id === action) ?? null)
 
   useEffect(() => {
     if (!disabled) globalKeysReport().then(read, (err) => setError(errorCopy(err)))
@@ -29,7 +28,7 @@ export default function ShortcutControl({ disabled, name }) {
   const save = async (keys) => {
     setError(null)
     try {
-      read(await globalKeysSave(ACTION, keys, Boolean(keys)))
+      read(await globalKeysSave(action, keys, Boolean(keys)))
     } catch (err) {
       setError(errorCopy(err))
     }
