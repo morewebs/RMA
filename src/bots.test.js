@@ -27,6 +27,7 @@ import {
   looksLikeRawSecret,
   normalizeBotBundle,
   normalizeHandle,
+  normalizeQuestion,
   partitionBotThreads,
   previewBotImport,
   promoteSuggestionToAutomation,
@@ -771,4 +772,10 @@ test('createBotsClient wires daemon undo, automations, guard, groups, secrets, d
   const blocked = await probeClient.testConnection({ endpoint: 'https://agent.example.com/agui' })
   assert.equal(blocked.ok, false)
   assert.equal(blocked.error, 'Blocked host')
+})
+
+test('a question keeps the chat that asked, and an older one has none', () => {
+  const asked = { id: 'q-1', question: 'Ship?', session_id: ' chat-1 ' }
+  assert.equal(normalizeQuestion(asked, 'ops-bot').session_id, 'chat-1')
+  assert.equal('session_id' in normalizeQuestion({ id: 'q-2', question: 'Ship?' }, 'ops-bot'), false)
 })

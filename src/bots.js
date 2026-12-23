@@ -248,6 +248,7 @@ export function normalizeQuestion(raw, fallbackBotId = '') {
         ? raw.answer.trim()
         : ''
   if (replyText) out.reply = replyText
+  if (typeof raw.session_id === 'string' && raw.session_id.trim()) out.session_id = raw.session_id.trim()
   return out
 }
 

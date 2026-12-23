@@ -168,7 +168,7 @@ export default function ApprovalCard({
           `/approvals/${encodeURIComponent(approval.id)}/decide`,
           { decision: decisionId },
         )
-        if (res?.approval) resolved = res.approval
+        if (res?.approval) resolved = { ...res.approval, tells_chat: res.tells_chat === true }
       }
       onDecided?.(resolved, decisionId)
     } catch (err) {

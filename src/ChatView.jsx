@@ -834,7 +834,8 @@ export default function ChatView({
   const handleSemanticApprovalDecided = (resolved, decisionId) => {
     setSessionApprovals((current) => {
       const remaining = current.filter((a) => a.id !== resolved?.id)
-      if (remaining.length === 0 && decisionId !== 'deny') {
+      // The daemon tells the chat itself, unless it is an older one.
+      if (remaining.length === 0 && decisionId !== 'deny' && !resolved?.tells_chat) {
         setCarryOnReady(true)
       }
       return remaining
