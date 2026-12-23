@@ -22,6 +22,11 @@ fn rules(request: &Value) -> Vec<Value> {
     let list = |value: Option<&Value>| value.and_then(Value::as_array).cloned().unwrap_or_default();
     let word = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(String::from);
     let mut rules = Vec::new();
+    // A question is answered in the user's own words, which can be this
+    // choice's word too.
+    if word(request, "tool_name").as_deref() == Some("AskUserQuestion") {
+        return rules;
+    }
     for suggestion in list(request.get("permission_suggestions")) {
         if word(&suggestion, "type").as_deref() != Some("addRules")
             || word(&suggestion, "behavior").as_deref() != Some("allow")
@@ -34,7 +39,9 @@ fn rules(request: &Value) -> Vec<Value> {
             };
             let kept = match rule.get("ruleContent") {
                 None | Some(Value::Null) => json!({"toolName": tool}),
-                Some(Value::String(content)) => json!({"toolName": tool, "ruleContent": content}),
+                Some(Value::String(content)) if !content.is_empty() => {
+                    json!({"toolName": tool, "ruleContent": content})
+                }
                 // A limit this build cannot read must not become a rule
                 // without one, which allows the whole tool.
                 Some(_) => continue,
@@ -137,6 +144,17 @@ mod tests {
     }
 
     #[test]
+    fn a_questions_own_answer_is_never_a_grant() {
+        // The word is the user's answer here, not the chat-wide choice.
+        let mut question = suggesting(json!([
+            {"type": "addRules", "behavior": "allow", "rules": [{"toolName": "AskUserQuestion"}]}
+        ]));
+        question["tool_name"] = json!("AskUserQuestion");
+        assert!(!offered(&question));
+        assert_eq!(answer_outcome(CHOICE, &question), AnswerOutcome::default());
+    }
+
+    #[test]
     fn a_request_without_an_allow_rule_grants_nothing() {
         for request in [
             json!({"tool_name": "Bash", "input": {}}),
@@ -148,7 +166,8 @@ mod tests {
             ])),
             suggesting(json!([{"type": "addRules", "behavior": "allow", "rules": [
                 {"toolName": ""}, {"ruleContent": "ls"}, "Bash",
-                {"toolName": "Bash", "ruleContent": {"prefix": "ls"}}
+                {"toolName": "Bash", "ruleContent": {"prefix": "ls"}},
+                {"toolName": "Bash", "ruleContent": ""}
             ]}])),
         ] {
             assert!(!offered(&request), "{request}");

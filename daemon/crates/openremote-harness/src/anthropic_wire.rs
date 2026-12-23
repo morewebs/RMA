@@ -408,8 +408,9 @@ pub fn can_use_tool_response(
 
 /// The context a usage says the model saw: the input fields together (the
 /// SDK's own semantics). It is the conversation's size when the usage is of
-/// one model call, and a sum when it covers several. None when the frame names no input at all -
-/// zero is a frame that did not report, not an empty conversation.
+/// one model call, and a sum when it covers several. None when the frame
+/// names no input at all - zero is a frame that did not report, not an
+/// empty conversation.
 pub fn context_used(usage: Option<&Value>) -> Option<u64> {
     let usage = usage?;
     let field = |name: &str| usage.get(name).and_then(Value::as_u64).unwrap_or(0);

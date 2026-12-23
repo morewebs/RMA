@@ -241,15 +241,21 @@ impl TurnUsage {
             });
             return events;
         }
-        let known = self.steps.iter_mut().find(|(id, counted)| match &step {
-            Some(_) => *id == step,
-            // A report without an id that repeats the figures of a counted
-            // step is that step again, told by another event.
-            None => *counted == spent,
-        });
-        match known {
+        // Two events can tell of one step, and only one of them name it. The
+        // same figures without a name on one side are the same step.
+        let known = self
+            .steps
+            .iter()
+            .position(|(id, _)| step.is_some() && *id == step)
+            .or_else(|| {
+                self.steps
+                    .iter()
+                    .position(|(id, counted)| (step.is_none() || id.is_none()) && *counted == spent)
+            });
+        match known.map(|at| &mut self.steps[at]) {
             // A later report of a step can leave out what an earlier one had.
-            Some((_, counted)) => {
+            Some((id, counted)) => {
+                *id = id.take().or(step);
                 counted.thinking = counted.thinking.max(spent.thinking);
                 counted.cost_usd = counted.cost_usd.max(spent.cost_usd);
             }
@@ -519,5 +525,13 @@ mod tests {
         assert_eq!(told(&reader.read(part).await).1, Some(0.25));
         assert_eq!(told(&reader.read(ended(0.25)).await).1, Some(0.25));
         assert_eq!(told(&reader.read(ended(0.5)).await).1, Some(0.75));
+        // And told the other way round: the report that names the step last.
+        let message = json!({"type": "message.updated", "properties": {"info":
+            {"id": "msg_2", "sessionID": "ses_1", "cost": 0.5}}});
+        assert_eq!(told(&reader.read(message).await).1, Some(0.75));
+        // It has a name from here on, so a later figure of it is not a new step.
+        let grown = json!({"type": "message.updated", "properties": {"info":
+            {"id": "msg_2", "sessionID": "ses_1", "cost": 0.625}}});
+        assert_eq!(told(&reader.read(grown).await).1, Some(0.875));
     }
 }

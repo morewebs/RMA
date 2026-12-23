@@ -1919,6 +1919,95 @@ mod tests {
         assert_eq!(asking_session(&json!({"kind": "form"}), "ses_1"), "ses_1");
     }
 
+    /// A driver on a stand-in server that says yes to everything, and the
+    /// paths it is asked for.
+    async fn driver_on_a_stand_in() -> (Driver, Arc<Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let paths = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::clone(&paths);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut head = [0u8; 4096];
+                let read = stream.read(&mut head).await.unwrap();
+                let head = String::from_utf8_lossy(&head[..read]).into_owned();
+                let path = head.split(' ').nth(1).unwrap().to_string();
+                heard.lock().unwrap().push(path);
+                let answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        // The driver owns a child process; any that ends by itself will do.
+        let child = Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let driver = Driver {
+            child: Arc::new(AsyncMutex::new(child)),
+            client: crate::http::HttpClient::new(port, "pw"),
+            session_id: "ses_1".into(),
+            commands: None,
+            wire: Wire::V2,
+            turn_open: Arc::new(AtomicBool::new(false)),
+            usage: Arc::default(),
+            current_model: None,
+            current_effort: None,
+        };
+        (driver, paths)
+    }
+
+    #[tokio::test]
+    async fn an_answer_goes_to_the_subagent_that_asked() {
+        let (mut driver, paths) = driver_on_a_stand_in().await;
+        for session in ["ses_2", "ses_1"] {
+            let request = json!({"kind": "permission", "sessionID": session});
+            driver.answer("per_1", "once", &request).await.unwrap();
+        }
+        assert_eq!(
+            *paths.lock().unwrap(),
+            [
+                permission_reply_path(Wire::V2, "ses_2", "per_1"),
+                permission_reply_path(Wire::V2, "ses_1", "per_1"),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_turn_is_counted_from_nothing_and_a_steer_adds_to_its_turn() {
+        let (mut driver, _) = driver_on_a_stand_in().await;
+        let mut reader = EventReader::new(
+            Wire::V2,
+            "ses_1".into(),
+            crate::http::HttpClient::new(1, "pw"),
+            Arc::clone(&driver.turn_open),
+            Arc::clone(&driver.usage),
+        );
+        let say = Prompt {
+            text: "go".into(),
+            images: Vec::new(),
+        };
+        let mut costs = Vec::new();
+        for (step, ends) in [("msg_1", false), ("msg_2", true), ("msg_3", false)] {
+            driver.send_prompt(&say).await.unwrap();
+            let step = json!({"sessionID": "ses_1", "assistantMessageID": step,
+                "finish": "stop", "cost": 0.25});
+            for event in reader.read(event("session.step.ended", step)).await {
+                if let DriverEvent::TurnCost { cost_usd } = event {
+                    costs.push(cost_usd);
+                }
+            }
+            if ends {
+                let end = json!({"sessionID": "ses_1"});
+                reader.read(event("session.execution.succeeded", end)).await;
+            }
+        }
+        assert_eq!(costs, [0.25, 0.5, 0.25]);
+    }
+
     #[test]
     fn a_custom_permission_config_keeps_the_order_its_rules_were_written_in() {
         // OpenCode reads the object as an ordered rule list where a later
