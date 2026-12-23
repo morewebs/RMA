@@ -12,9 +12,21 @@ pub(crate) const INFO_TOOL: &str = "plugin_tool_info";
 const RICH_BYTES: usize = 8 * 1024;
 const DESCRIPTION_BYTES: usize = 48;
 const DETAIL_BYTES: usize = 6 * 1024;
-/// Global safety cap on compact plugin tool stubs listed in `tools/list`,
-/// preventing a large set of installed plugins from inflating every turn.
+/// Compact plugin tool stubs listed in `tools/list` with a word on their
+/// arguments, so a large set of installed plugins does not inflate every turn.
+/// Most Apps are listed no more than these: some models take at most 128 tools
+/// in a request.
 const MAX_COMPACT_TOOLS: usize = 64;
+
+/// How many plugin tools an App is listed. Claude Code takes any number, and
+/// loads the definitions of many only when needed, so it gets every tool under
+/// its own name.
+fn room(harness: &str) -> usize {
+    match harness {
+        "claude" => usize::MAX,
+        _ => MAX_COMPACT_TOOLS,
+    }
+}
 
 fn utf8_prefix(text: &str, bytes: usize) -> &str {
     let mut end = bytes.min(text.len());
@@ -40,7 +52,7 @@ fn info_definition(left_out: usize) -> Value {
     });
     if left_out > 0 {
         definition["description"] = json!(format!(
-            "Read one installed plugin tool's argument schema. Does not run it. Call the named tool directly after inspection. {left_out} more plugin tools are not on this list: call this without a name to see them and how to run them."
+            "Read one installed plugin tool's argument schema. Does not run it. Call the named tool directly after inspection. {left_out} more plugin tools are not on this list: call this without a name to see them."
         ));
         definition["inputSchema"]["required"] = json!([]);
     }
@@ -56,23 +68,22 @@ fn is_rich(tools: &[Value]) -> bool {
     })
 }
 
-/// The tools of `tools` a compact listing has no place for.
-pub(super) fn left_out(tools: &[Value]) -> &[Value] {
-    if tools.len() <= MAX_COMPACT_TOOLS || is_rich(tools) {
+/// The tools of `tools` a compact listing for this App has no place for.
+pub(super) fn left_out<'a>(tools: &'a [Value], harness: &str) -> &'a [Value] {
+    let room = room(harness);
+    if tools.len() <= room || is_rich(tools) {
         return &[];
     }
-    &tools[MAX_COMPACT_TOOLS..]
+    &tools[room..]
 }
 
-/// The way to a tool the App was not listed, and so does not call.
-pub(super) fn how_to_run(chat: &str) -> String {
-    format!(
-        "Your tool list has no place for this one. Run it with: rma-cli api POST /sessions/{chat}/plugins/call --body '{{\"name\": \"<tool>\", \"arguments\": {{...}}}}'. The user can bring it onto the list by turning off plugins this chat does not need."
-    )
-}
+/// What to do about a tool the App was not listed. It is not run another way
+/// (through a shell, say): the App would then approve that way and not the
+/// tool, past the rules the user set for the tool's own name.
+pub(super) const NOT_LISTED: &str = "Your tool list has no place for this one, so you cannot call it. If the task needs it, tell the user: turning off plugins this chat does not need brings it onto the list of a new chat.";
 
-/// The tools left off the list, by name, and how to run one.
-pub(super) fn names(tools: &[Value], chat: &str) -> Value {
+/// The tools left off the list, by name, and what to do about one.
+pub(super) fn names(tools: &[Value]) -> Value {
     let mut out = String::from(
         "Plugin tools not on your list (plugin_tool_info has the arguments of each):\n",
     );
@@ -89,30 +100,37 @@ pub(super) fn names(tools: &[Value], chat: &str) -> Value {
         }
         out.push_str(&line);
     }
-    out.push_str(&how_to_run(chat));
+    out.push_str(NOT_LISTED);
     tool_result(json!(out))
 }
 
-pub(crate) fn listing(tools: Vec<Value>) -> Vec<Value> {
+pub(crate) fn listing(tools: Vec<Value>, harness: &str) -> Vec<Value> {
     if is_rich(&tools) {
         return tools;
     }
     let total = tools.len();
-    let shown = total.min(MAX_COMPACT_TOOLS);
+    let shown = total.min(room(harness));
     if total > shown {
         eprintln!(
             "plugins: listing first {shown} of {total} plugin tools in compact mode to protect prompt budget"
         );
     }
     let mut compact = Vec::with_capacity(shown + 1);
-    for tool in tools.into_iter().take(shown) {
+    for (at, tool) in tools.into_iter().take(shown).enumerate() {
         let description = tool["description"].as_str().unwrap_or("").trim();
         let short = utf8_prefix(description, DESCRIPTION_BYTES).trim_end();
-        let summary = if short.len() < description.len() {
-            format!("{short}... Use plugin_tool_info for args.")
+        let dots = if short.len() < description.len() {
+            "..."
         } else {
-            format!("{short} Use plugin_tool_info for args.")
+            ""
         };
+        // Past the first ones each costs as little as it can.
+        let args = if at < MAX_COMPACT_TOOLS {
+            " Use plugin_tool_info for args."
+        } else {
+            ""
+        };
+        let summary = format!("{short}{dots}{args}");
         compact.push(json!({
             "name": tool["name"],
             "description": summary.trim(),
@@ -190,8 +208,8 @@ mod tests {
             "inputSchema": {"type": "object", "description": "\\".repeat(3_100)},
             "annotations": {"readOnlyHint": true}
         });
-        assert_eq!(listing(vec![one.clone()]), vec![one.clone()]);
-        let many = listing(vec![one.clone(), one]);
+        assert_eq!(listing(vec![one.clone()], "codex"), vec![one.clone()]);
+        let many = listing(vec![one.clone(), one], "codex");
         assert_eq!(many[2]["name"], INFO_TOOL);
         assert!(many[0]["inputSchema"].get("description").is_none());
         assert_eq!(many[0]["annotations"]["readOnlyHint"], true);
@@ -209,20 +227,22 @@ mod tests {
                 })
             })
             .collect();
-        let missing = left_out(&tools);
+        let missing = left_out(&tools, "codex");
         assert_eq!(missing.len(), 26);
-        let named = names(missing, "c1").to_string();
+        let named = names(missing).to_string();
         assert!(named.contains("p6__t64") && named.contains("p8__t89"));
-        assert!(named.contains("/sessions/c1/plugins/call"), "{named}");
-        assert!(left_out(&tools[..64]).is_empty());
-        let listed = listing(tools.clone());
+        // A way around the App's own approval of the tool is never offered.
+        assert!(!named.contains("rma-cli") && !named.contains("plugins/call"));
+        assert!(named.contains("turning off plugins"), "{named}");
+        assert!(left_out(&tools[..64], "codex").is_empty());
+        let listed = listing(tools.clone(), "codex");
         assert_eq!(listed.len(), MAX_COMPACT_TOOLS + 1);
         let info = listed.last().unwrap();
         assert_eq!(info["name"], INFO_TOOL);
         // The agent is told what its list leaves out, and only then.
         let about = info["description"].as_str().unwrap();
         assert!(about.contains("26 more plugin tools"), "{about}");
-        let all_listed = listing(tools[..64].to_vec());
+        let all_listed = listing(tools[..64].to_vec(), "codex");
         let info = all_listed.last().unwrap();
         assert!(
             !info["description"]
@@ -230,6 +250,31 @@ mod tests {
                 .unwrap()
                 .contains("more plugin")
         );
+        assert_eq!(info["inputSchema"]["required"], json!(["name"]));
+    }
+
+    #[test]
+    fn claude_code_is_listed_every_plugin_tool_under_its_own_name() {
+        let tools: Vec<Value> = (0..90)
+            .map(|i| {
+                json!({
+                    "name": format!("p{}__t{i}", i / 10),
+                    "description": "A plugin tool with a long enough description to trigger compact mode.",
+                    "inputSchema": {"type": "object", "description": "x".repeat(120)},
+                    "annotations": {"readOnlyHint": false}
+                })
+            })
+            .collect();
+        assert!(left_out(&tools, "claude").is_empty());
+        let listed = listing(tools.clone(), "claude");
+        assert_eq!(listed.len(), 91);
+        for (tool, stub) in tools.iter().zip(&listed) {
+            assert_eq!(tool["name"], stub["name"]);
+            assert_eq!(stub["annotations"]["readOnlyHint"], false);
+        }
+        assert!(listed[89].to_string().len() < listed[0].to_string().len());
+        let info = listed.last().unwrap();
+        assert_eq!(info["name"], INFO_TOOL);
         assert_eq!(info["inputSchema"]["required"], json!(["name"]));
     }
 }

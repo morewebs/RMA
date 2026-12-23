@@ -393,7 +393,7 @@ impl PluginRuntime {
     /// The same tools as an App that sends every listed tool with every
     /// request is shown them: in short once they are many.
     pub fn tool_listing(&self, workspace: Option<&Path>, harness: &str) -> Vec<Value> {
-        catalog::listing(self.full_tool_listing(workspace, harness))
+        catalog::listing(self.full_tool_listing(workspace, harness), harness)
     }
 
     /// Both metadata and execution use the same enabled, scoped tool.
@@ -426,13 +426,13 @@ impl PluginRuntime {
 
     pub fn describe_tool(&self, chat: &ChatInfo, arguments: &Value) -> Value {
         let all = self.full_tool_listing(chat.workspace.as_deref(), &chat.harness);
-        let left_out = catalog::left_out(&all);
+        let left_out = catalog::left_out(&all, &chat.harness);
         let named = arguments.get("name").and_then(Value::as_str);
         let Some(name) = named.filter(|name| !name.trim().is_empty()) else {
             if left_out.is_empty() {
                 return error_result("plugin_tool_info needs the full plugin tool name.");
             }
-            return catalog::names(left_out, &chat.id.to_string());
+            return catalog::names(left_out);
         };
         let cursor = match arguments.get("cursor") {
             None => None,
@@ -445,8 +445,7 @@ impl PluginRuntime {
                 let mut details = catalog::details(&definition, cursor);
                 if left_out.iter().any(|tool| tool["name"] == name) {
                     if let Some(content) = details["content"].as_array_mut() {
-                        let how = catalog::how_to_run(&chat.id.to_string());
-                        content.push(json!({"type": "text", "text": how}));
+                        content.push(json!({"type": "text", "text": catalog::NOT_LISTED}));
                     }
                 }
                 details

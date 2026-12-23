@@ -324,12 +324,14 @@ the caps keeps working; the daemon notes on stderr that it is over.
 **Plugin-heavy chats get compact definitions.** If a chat's approved plugin
 definitions together exceed 8 KiB of serialized JSON, RMA lists up to 64
 original tools by name with a 48-byte description prefix and a generic argument
-object. When there are more than 64, the description of `plugin_tool_info` says
-how many are missing. Called without a name it lists those, with the
-`rma-cli api` call that runs one, since an App does not call a tool it was not
-listed. `plugin_tool_info` reads the exact reviewed schema on demand, one
-tool at a time, in pages of at most 6 KiB. It can't run tools or read
-another project's catalog. The agent still calls the original tool name,
+object. Claude Code is listed the tools past the 64th too, with the name and the
+description prefix alone. Other Apps are not, since some models take at most 128
+tools in a request: there the description of `plugin_tool_info` says how many
+are missing, and called without a name it lists those and says that turning off
+plugins makes room. It names no other way to run them: a call through a shell
+would pass by the rules the user set for the tool. `plugin_tool_info` reads the
+exact reviewed schema on demand, one tool at a time, in pages of at most 6 KiB.
+It can't run tools or read another project's catalog. The agent still calls the original tool name,
 so granting a call does not grant a gateway to other tools. Third-party MCP
 servers are not compressed by RMA.
 
