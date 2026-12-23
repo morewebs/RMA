@@ -66,6 +66,13 @@ pub(super) async fn save_model_endpoint(
     if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
         return receipt_response(&receipt);
     }
+    let new_key = openremote_core::clean_key(body.key.as_deref().unwrap_or_default());
+    if new_key.is_empty() && saved_key_would_move(&app, &body) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "The address changed. Enter the key again, so the saved one goes nowhere new.",
+        );
+    }
     let outcome = {
         let mut store = crate::supervisor::lock_recovering(&app.store);
         let id = body
@@ -73,13 +80,9 @@ pub(super) async fn save_model_endpoint(
             .clone()
             .filter(|id| !id.trim().is_empty())
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let key = match body
-            .key
-            .clone()
-            .map(|k| k.trim().to_string())
-            .filter(|k| !k.is_empty())
-        {
+        let key = match Some(new_key).filter(|key| !key.is_empty()) {
             Some(secret) => Some(openremote_core::EndpointSecret::new(secret)),
+            None if body.auth_kind == openremote_core::EndpointAuthKind::None => None,
             None => store
                 .model_endpoint(&id)
                 .ok()
@@ -131,6 +134,35 @@ pub(super) async fn save_model_endpoint(
             store_http_error(err)
         }
     }
+}
+
+/// Whether an edit without a key would send the saved one to another server:
+/// a new address, or a model list kept somewhere else.
+fn saved_key_would_move(app: &App, body: &SaveEndpointBody) -> bool {
+    if body.auth_kind == openremote_core::EndpointAuthKind::None {
+        return false;
+    }
+    let saved = body.id.as_deref().and_then(|id| {
+        crate::supervisor::lock_recovering(&app.store)
+            .model_endpoint(id)
+            .ok()
+    });
+    let Some(saved) = saved.filter(|saved| saved.key.is_some()) else {
+        return false;
+    };
+    let reached = |base: &str, list: Option<&str>| -> Vec<String> {
+        let list = openremote_core::endpoint_models_url(base, list).ok();
+        [Some(base.to_string()), list]
+            .into_iter()
+            .flatten()
+            .filter_map(|url| openremote_core::address::ApiRoot::saved(&url).ok())
+            .map(|root| root.origin().to_string())
+            .collect()
+    };
+    let before = reached(&saved.base_url, saved.models_path.as_deref());
+    reached(&body.base_url, body.models_path.as_deref())
+        .iter()
+        .any(|origin| !before.contains(origin))
 }
 
 pub(super) async fn remove_model_endpoint(
@@ -372,13 +404,17 @@ pub(super) struct SessionEndpointBody {
     request_id: String,
     #[serde(default)]
     endpoint_id: Option<String>,
+    /// The model to run on it. None picks the source's own first choice.
+    #[serde(default)]
+    model: Option<String>,
 }
 
-/// Point a stopped chat at another custom endpoint (or back at the
-/// harness's own provider with none). Live chats refuse with 409.
+/// Point a stopped chat at another model source, and set its model with it.
+/// None and `app` are the App's own provider. Live chats refuse with 409.
 pub(super) async fn post_session_endpoint(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
     Json(body): Json<SessionEndpointBody>,
 ) -> Response {
     if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
@@ -387,9 +423,23 @@ pub(super) async fn post_session_endpoint(
     let Some(session_id) = SessionId::parse(&id) else {
         return error(StatusCode::BAD_REQUEST, "bad session id");
     };
+    // For another device, a ChatGPT connection does not exist.
+    let hidden = peer.is_some()
+        && body.endpoint_id.as_deref().is_some_and(|source| {
+            crate::supervisor::lock_recovering(&app.store)
+                .connection(source.trim())
+                .is_ok_and(|connection| connection.kind == openremote_core::ConnectionKind::Chatgpt)
+        });
+    if hidden {
+        return error(StatusCode::NOT_FOUND, "No such model connection.");
+    }
     match app
         .supervisor
-        .set_session_endpoint(&session_id, body.endpoint_id.as_deref())
+        .set_session_endpoint(
+            &session_id,
+            body.endpoint_id.as_deref(),
+            body.model.as_deref(),
+        )
         .await
     {
         Ok(session) => {

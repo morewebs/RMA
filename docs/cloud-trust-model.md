@@ -58,7 +58,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-242 rows: 5 Sync, 202 Machine, 34 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
+250 rows: 5 Sync, 210 Machine, 34 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -71,7 +71,7 @@ sessions.
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (201)
+### Machine tier (210)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
@@ -107,11 +107,19 @@ sessions.
 | `POST /projects` | Machine | add or update a project entry (store metadata only) | point a project at a folder that is not an absolute existing directory |
 | `DELETE /projects/{id}` | Machine | delete a project entry | delete the folder on disk |
 | `GET /model-endpoints` | Machine | list custom model endpoints: names, harnesses, base URLs, model ids | see their API keys: the store hands metadata only (`http.rs`, `list_model_endpoints`) |
-| `POST /model-endpoints` | Machine | add or update a custom model endpoint on this machine | read back stored API keys |
+| `POST /model-endpoints` | Machine | add or update a custom model endpoint on this machine | read back stored API keys, or point a saved key at another address without entering it again |
 | `POST /model-endpoints/default` | Machine | set or clear the default custom model endpoint for a harness on this machine | invent an endpoint that does not exist |
 | `DELETE /model-endpoints/{id}` | Machine | delete a custom model endpoint on this machine | affect chats on other machines |
 | `POST /model-endpoints/{id}/enabled` | Machine | enable or disable a custom model endpoint on this machine | read stored API keys |
 | `GET /model-endpoints/{id}/models` | Machine | make this machine fetch the endpoint's live model list (a network call with the stored key, the key is not returned) | read the key, or use it against another address |
+| `GET /connections` | Machine | list the model servers connected here: name, address, Apps, model ids, last check | see that a ChatGPT plan is connected, or read a key |
+| `POST /connections/checks` | Machine | make this machine check a server that is already connected, which can send up to two short test messages to it | name an address, or check a ChatGPT plan (`models/routes.rs`, `begin`) |
+| `GET /connections/checks/{id}` | Machine | follow a check of a connected server | follow the check of a server being added on this computer (404) |
+| `PATCH /connections/{id}` | Machine | rename a connected server, turn it on or off here or for one App, make it an App's default, or correct a model's type | change its address, or touch a ChatGPT plan (404) |
+| `POST /connections/{id}/key` | Machine | replace a connected server's key | read the saved key, or send it to another address |
+| `DELETE /connections/{id}` | Machine | remove a connected server and its key from this machine | remove a ChatGPT plan or end its sign-in (404) |
+| `GET /model-defaults` | Machine | read which connection and model speech uses, by id | read an address or a key |
+| `PUT /model-defaults` | Machine | choose the voice models this machine and its plugins use, among those connected | choose a ChatGPT plan, or connect a server |
 | `GET /plugins` | Machine | list built-in harnesses, installed plugins, discovered repo plugins, and pending global plugins on this machine | read plugin secrets |
 | `POST /plugins/stage` | Machine | stage a plugin from a marketplace entry, folder, git repo, archive, or global sync record for review on this machine | enable or run the staged plugin before install approval |
 | `POST /plugins/stage/{id}/install` | Machine | install a staged plugin on this machine with approved powers and scope | install a stage ID that does not exist |
@@ -474,6 +482,8 @@ refused on every path, route and note alike, is touching a private chat.
 
 - Reading private chats or listing all chats (`GET /sessions`, `GET /sessions/{id}`,
   `GET /sessions/{id}/events`), and `POST /sessions/{id}/sync`.
+- Adding a model server (`POST /connections`), looking for local ones (`POST /connections/detect`), and
+  every read and change of a ChatGPT plan connection.
 - Browser routes (`/browser/*`), daemon lifecycle routes (`/daemon/*`), `/openapi.json`, internal MCP tool routes (`/sessions/{id}/plugins/{tools,call}`, `/sessions/{id}/agents/{tools,call}`, `/sessions/{id}/bots/{tools,call}`), local secret/vault/callback/webhook/import routes (`/bots/secrets*`, `/vault/*`, `/bots/{id}/callback-token`, `/bots/callbacks/{id}`, `/bots/{id}/webhooks/*`, `/assistant-imports`), deleting a machine (`DELETE /machines/{id}`), and every Cloud route (`/cloud/...`, including `/cloud/trust`).
 
 ## Unverified on this page

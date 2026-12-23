@@ -418,6 +418,26 @@ fn extension_schemas() -> Value {
                 "enabled": { "type": "boolean" }
             }
         },
+        "ModelConnection": {
+            "type": "object",
+            "required": ["id", "name", "kind", "auth_kind", "has_key", "enabled", "formats", "models", "apps"],
+            "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "kind": { "type": "string", "enum": ["server", "chatgpt"] },
+                "base_url": { "type": "string" },
+                "auth_kind": { "type": "string", "enum": ["bearer", "api_key", "none"] },
+                "has_key": { "type": "boolean" },
+                "account_label": { "type": "string" },
+                "enabled": { "type": "boolean" },
+                "formats": { "type": "array", "items": { "type": "string" } },
+                "models": { "type": "array", "items": { "type": "object" } },
+                "apps": { "type": "object" },
+                "last_check": { "type": "object" },
+                "created_at": { "type": "integer" },
+                "updated_at": { "type": "integer" }
+            }
+        },
         "GuestPairingView": {
             "type": "object",
             "required": ["phones", "relay_online", "invite_active"],
@@ -545,6 +565,19 @@ fn json_body(schema_ref: &str) -> Value {
                 "schema": { "$ref": schema_ref }
             }
         }
+    })
+}
+
+/// A JSON object body with these fields required. The others are described
+/// where the route is.
+fn object_body(required: &[&str]) -> Value {
+    let mut schema = json!({ "type": "object" });
+    if !required.is_empty() {
+        schema["required"] = json!(required);
+    }
+    json!({
+        "required": true,
+        "content": { "application/json": { "schema": schema } }
     })
 }
 
@@ -1426,6 +1459,98 @@ fn extension_paths() -> Value {
                 "summary": "Enable or disable a discovered agent skill",
                 "responses": {
                     "200": json_response("Updated skill state", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/connections": {
+            "get": {
+                "operationId": "listConnections",
+                "summary": "List the model servers and ChatGPT plans connected on this machine",
+                "responses": {
+                    "200": json_response("Connections and whether ChatGPT may be shared across Apps", json!({ "type": "object" }))
+                }
+            },
+            "post": {
+                "operationId": "saveConnection",
+                "summary": "Save the server a finished check found (this computer only)",
+                "requestBody": object_body(&["request_id", "check_id", "name"]),
+                "responses": {
+                    "200": json_response("Saved connection", ref_schema("ModelConnection"))
+                }
+            }
+        },
+        "/connections/detect": {
+            "post": {
+                "operationId": "detectConnections",
+                "summary": "Look for model servers on their usual ports (this computer only)",
+                "responses": {
+                    "200": json_response("Servers found", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/connections/checks": {
+            "post": {
+                "operationId": "startConnectionCheck",
+                "summary": "Check a new address or a saved connection. Sends up to two short test messages",
+                "requestBody": object_body(&[]),
+                "responses": {
+                    "200": json_response("The check's id", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/connections/checks/{id}": {
+            "parameters": [path_id_param("id", "Check id")],
+            "get": {
+                "operationId": "getConnectionCheck",
+                "summary": "Follow a check. It is kept for ten minutes",
+                "responses": {
+                    "200": json_response("Steps, whether it is done, and what it found", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/connections/{id}": {
+            "parameters": [path_id_param("id", "Connection id")],
+            "patch": {
+                "operationId": "updateConnection",
+                "summary": "Rename a connection, or change its Apps and model types",
+                "requestBody": object_body(&["request_id"]),
+                "responses": {
+                    "200": json_response("Updated connection", ref_schema("ModelConnection"))
+                }
+            },
+            "delete": {
+                "operationId": "removeConnection",
+                "summary": "Remove a connection and its key. Takes request_id as a query parameter",
+                "responses": {
+                    "200": json_response("Removed", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/connections/{id}/key": {
+            "parameters": [path_id_param("id", "Connection id")],
+            "post": {
+                "operationId": "setConnectionKey",
+                "summary": "Replace a server's key. The key is never returned",
+                "requestBody": object_body(&["request_id", "key"]),
+                "responses": {
+                    "200": json_response("Updated connection", ref_schema("ModelConnection"))
+                }
+            }
+        },
+        "/model-defaults": {
+            "get": {
+                "operationId": "getModelDefaults",
+                "summary": "Read which models speak and listen",
+                "responses": {
+                    "200": json_response("Voice models", json!({ "type": "object" }))
+                }
+            },
+            "put": {
+                "operationId": "setModelDefault",
+                "summary": "Choose or clear a voice model, for this machine or one plugin",
+                "requestBody": object_body(&["request_id", "kind"]),
+                "responses": {
+                    "200": json_response("Voice models", json!({ "type": "object" }))
                 }
             }
         },

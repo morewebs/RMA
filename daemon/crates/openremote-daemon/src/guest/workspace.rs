@@ -168,6 +168,10 @@ impl GuestHost {
                 return answer(200, json!(bounded(projects)));
             }
             ("GET", ["model-endpoints" | "commands" | "files"]) => return answer(200, json!([])),
+            ("GET", ["connections"]) => {
+                let sharing = json!({"on": false, "reason": null});
+                return answer(200, json!({"connections": [], "chatgpt_sharing": sharing}));
+            }
             ("GET", ["harnesses", app, "models"])
                 if !app.is_empty()
                     && app

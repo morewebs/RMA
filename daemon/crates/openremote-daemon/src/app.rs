@@ -52,6 +52,9 @@ pub struct App {
     /// and desktop GUI handoff).
     pub shutdown_tx: tokio::sync::watch::Sender<Option<String>>,
     pub sync: crate::sync::SyncState,
+    /// Model connections: the checks in progress and the ChatGPT sharing
+    /// state. The connections themselves are in the store.
+    pub(crate) models: crate::models::Models,
     pub(crate) native_chats: Arc<crate::native_chats::NativeChats>,
     /// The plugin folders on this machine and the installs awaiting an
     /// answer (Plugins).
@@ -696,6 +699,7 @@ impl App {
             bot_scheduler: OnceLock::new(),
             browser,
             token: options.token,
+            models: crate::models::Models::open(&options.data_dir),
             native_chats: crate::native_chats::NativeChats::machine(&options.data_dir),
             data_dir: options.data_dir,
             plugins,
@@ -746,6 +750,7 @@ impl App {
             let _ = app.bot_scheduler.set(handle.abort_handle());
             app.features.spawn();
             app.native_chats.start();
+            crate::models::start(&app);
             crate::sync::start_pusher(&app);
             crate::browser::start_sweeper(&app);
             crate::plugin_runtime::updates::start(&app);

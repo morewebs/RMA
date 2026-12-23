@@ -517,3 +517,47 @@ fn an_address_found_without_v1_survives_an_older_client() {
     let saved = store.put_model_endpoint(entry).unwrap();
     assert_eq!(saved.base_url, "http://localhost:5000/v1");
 }
+
+#[test]
+fn a_chat_never_takes_one_sources_model_to_another() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let mut connection = server("c-1", "One", &["claude"]);
+    connection.models = vec![
+        ConnectionModel {
+            model_type: ModelType::SpeechToText,
+            ..unlisted_model("whisper-1")
+        },
+        unlisted_model("qwen-coder"),
+    ];
+    store.put_connection(connection, None).unwrap();
+    let mut chat = session();
+    chat.model = Some("opus".into());
+    let id = chat.id;
+    store
+        .append(id, EventPayload::SessionCreated { session: chat })
+        .unwrap();
+    let moved = store.set_session_source(&id, Some("c-1"), None).unwrap();
+    assert_eq!(moved.model.as_deref(), Some("qwen-coder"));
+    let voice = store.set_session_source(&id, Some("c-1"), Some("whisper-1"));
+    assert!(voice.is_err());
+    let back = store
+        .set_session_source(&id, Some(APP_SOURCE), None)
+        .unwrap();
+    assert_eq!(back.model, None);
+}
+
+#[test]
+fn chatgpt_accounts_may_share_a_name() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let plan = |id: &str| Connection {
+        kind: ConnectionKind::Chatgpt,
+        ..server(id, "ChatGPT", &["codex"])
+    };
+    store.put_connection(plan("p-1"), None).unwrap();
+    store.put_connection(plan("p-2"), None).unwrap();
+    assert!(
+        store
+            .put_connection(server("c-1", "chatgpt", &["claude"]), None)
+            .is_err()
+    );
+}

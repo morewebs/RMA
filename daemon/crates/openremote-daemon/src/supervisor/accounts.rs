@@ -95,6 +95,20 @@ impl Supervisor {
             .map_err(SupervisorError::Conflict)
     }
 
+    /// A plan's current access token, for one request. The account is free for
+    /// others again when this returns.
+    pub(crate) async fn plan_token(
+        &self,
+        account: &str,
+    ) -> Result<openremote_core::EndpointSecret, SupervisorError> {
+        self.require_accounts("codex")?;
+        let lease = self
+            .plan_lease(Some(account))
+            .await?
+            .ok_or_else(|| SupervisorError::NotFound("No ChatGPT plan account.".into()))?;
+        Ok(lease.token.clone())
+    }
+
     pub(crate) async fn plan_models(
         &self,
         account: &str,

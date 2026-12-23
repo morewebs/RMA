@@ -182,7 +182,7 @@ pub fn peer_router(app: Arc<App>) -> Router {
 
 /// Marks all requests on the mesh router, even when no PeerOrigin is attached.
 #[derive(Clone, Copy)]
-struct PeerRequest;
+pub(crate) struct PeerRequest;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tier {
@@ -211,7 +211,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (199)
+    // Machine tier (210)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -269,6 +269,16 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("DELETE", "/model-endpoints/{id}", Tier::Machine),
     ("POST", "/model-endpoints/{id}/enabled", Tier::Machine),
     ("GET", "/model-endpoints/{id}/models", Tier::Machine),
+    // Model connections. Trying an address, looking for local servers, saving
+    // a new server and everything about ChatGPT stay on this computer.
+    ("GET", "/connections", Tier::Machine),
+    ("POST", "/connections/checks", Tier::Machine),
+    ("GET", "/connections/checks/{id}", Tier::Machine),
+    ("PATCH", "/connections/{id}", Tier::Machine),
+    ("POST", "/connections/{id}/key", Tier::Machine),
+    ("DELETE", "/connections/{id}", Tier::Machine),
+    ("GET", "/model-defaults", Tier::Machine),
+    ("PUT", "/model-defaults", Tier::Machine),
     // Plugins and marketplaces
     ("GET", "/plugins", Tier::Machine),
     ("POST", "/plugins/stage", Tier::Machine),
@@ -744,6 +754,7 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/decisions/{id}/answer", post(post_answer))
         .route("/receipts/{request_id}", get(get_receipt))
         .merge(crate::plugin_runtime::global::peer_routes())
+        .merge(crate::models::routes::routes())
 }
 
 /// The console is a webview on a different origin than the daemon
@@ -1408,6 +1419,9 @@ async fn update_app_account(
                 .supervisor
                 .disconnect_plan_account(&account, body.label.as_deref())
                 .await;
+            if result.is_ok() {
+                crate::models::routes::plan_disconnected(&app, &account);
+            }
             return app_account_mutation(&app, body.request_id, || result);
         }
     }

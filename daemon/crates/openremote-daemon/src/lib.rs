@@ -33,6 +33,7 @@ pub mod marketplace;
 pub mod mcp_bridge;
 pub mod mcp_chat;
 pub mod mcp_machines;
+mod models;
 mod native_chats;
 pub mod openapi;
 pub mod pairing;

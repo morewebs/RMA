@@ -1377,6 +1377,7 @@ dependencies = [
  "openremote-cloud",
  "openremote-codex",
  "openremote-core",
+ "openremote-gateway",
  "openremote-grok",
  "openremote-harness",
  "openremote-opencode",

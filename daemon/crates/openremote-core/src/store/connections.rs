@@ -136,6 +136,16 @@ fn unlisted_model(id: &str) -> ConnectionModel {
     }
 }
 
+/// The model a chat starts on when it names none.
+fn first_chat_model(connection: &Connection) -> Option<String> {
+    connection.default_model.clone().or_else(|| {
+        let mut models = connection.models.iter();
+        models
+            .find(|model| model.model_type == ModelType::Chat)
+            .map(|model| model.id.clone())
+    })
+}
+
 /// The connection an older endpoint record becomes: on for its own App only,
 /// so an old key reaches no App the user did not give it to.
 fn from_endpoint(entry: &ModelEndpoint) -> Connection {
@@ -267,8 +277,12 @@ impl Store {
         // Two endpoints of different Apps could share a name, so the check is
         // for a new name only: such a pair must still be able to change.
         let renamed = known.is_none_or(|old| !old.name.eq_ignore_ascii_case(&connection.name));
+        // ChatGPT accounts share one name and are told apart by their label.
+        let plan = |entry: &Connection| entry.kind == ConnectionKind::Chatgpt;
         let taken = self.connections.connections.values().any(|other| {
-            other.id != connection.id && other.name.eq_ignore_ascii_case(&connection.name)
+            other.id != connection.id
+                && other.name.eq_ignore_ascii_case(&connection.name)
+                && !(plan(other) && plan(&connection))
         });
         if renamed && taken {
             return Err(StoreError::Conflict(format!(
@@ -468,15 +482,45 @@ impl Store {
         if let Some(model) = model {
             validate_model_id(model).map_err(StoreError::Conflict)?;
         }
+        let voice = resolved
+            .as_ref()
+            .zip(model)
+            .is_some_and(|(connection, model)| {
+                let mut models = connection.models.iter();
+                models.any(|known| known.id == model && known.model_type != ModelType::Chat)
+            });
+        if voice {
+            return Err(StoreError::Conflict(
+                "that is a voice model - choose a chat model".to_string(),
+            ));
+        }
         let session = self
             .state
             .sessions
             .get_mut(id)
             .ok_or_else(|| StoreError::NotFound(format!("session {id}")))?;
-        session.endpoint_id = resolved.map(|connection| connection.id);
-        if let Some(model) = model {
-            session.model = Some(model.to_string());
+        // One source's model means nothing to another. A move that names none
+        // keeps a model the new source could have, since an older client sets
+        // the model on its own.
+        let lists = |connection: &Connection, id: &str| {
+            connection.models.iter().any(|model| model.id == id)
+        };
+        let current = session.model.as_deref().unwrap_or_default();
+        let left = session
+            .endpoint_id
+            .as_ref()
+            .and_then(|id| self.connections.connections.get(id));
+        match (&resolved, model) {
+            (_, Some(model)) => session.model = Some(model.to_string()),
+            (Some(to), None) if !lists(to, current) => {
+                if let Some(first) = first_chat_model(to) {
+                    session.model = Some(first);
+                }
+            }
+            (None, None) if left.is_some_and(|left| lists(left, current)) => session.model = None,
+            _ => {}
         }
+        session.endpoint_id = resolved.map(|connection| connection.id);
         session.updated_at = crate::now_ms();
         let updated = session.clone();
         self.persist()?;

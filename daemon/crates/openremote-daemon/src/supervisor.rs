@@ -3937,12 +3937,13 @@ impl Supervisor {
         Ok(updated)
     }
 
-    /// Point a stopped chat at another custom endpoint. A live chat keeps
-    /// the binding it started with - the switch lands on resume.
+    /// Point a stopped chat at another model source, with its model. A live
+    /// chat keeps the binding it started with - the switch lands on resume.
     pub async fn set_session_endpoint(
         &self,
         id: &SessionId,
         endpoint_id: Option<&str>,
+        model: Option<&str>,
     ) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
         let _change = Moving::reserve(id)?;
@@ -3966,7 +3967,7 @@ impl Supervisor {
             ));
         }
         let updated = self
-            .with_store(|s| s.set_session_endpoint(id, cleaned))
+            .with_store(|s| s.set_session_source(id, cleaned, model))
             .map_err(store_error)?;
         self.emit_all(
             id,
