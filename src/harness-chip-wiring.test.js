@@ -17,8 +17,8 @@ test('App selection opens a working picker and management is an explicit action'
   assert.match(view, /kind === 'harness' && <PickerMenu label="App"/)
   assert.match(view, /switchChatApp\(chat\.id, chat\.harness, id\)/)
   assert.doesNotMatch(view, /onChooseApp/)
-  assert.match(view, /compactControls && <button[^>]+className="nc-compact-app"[^>]+onClick=\{togglePicker\('harness'\)\}/,
-    'compact chats expose the App picker directly')
+  assert.match(view, /compactControls && <ComposerOptions className="nc-compact-run"[\s\S]*?\{ label: 'App', hint: harnessText, onSelect: togglePicker\('harness'\) \}/,
+    'compact chats reach the App picker from the button that names what will run')
   assert.match(read('NewChat.jsx'), /\{compact && appTrigger\}/, 'compact New chat exposes the same control as the wide layout')
   assert.match(view, /setManagingHarnesses\(true\)[^\n]*>Manage apps…<\/button>/)
   assert.match(view, /\{managingHarnesses && !paired && createPortal\(/)

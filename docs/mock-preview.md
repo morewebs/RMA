@@ -38,7 +38,8 @@ not the real app's behavior. Use `attention` to compare a chat with two
 outstanding requests and a separate approval in the **Needs you** section.
 Use `showcase` for a sample calendar project with parallel chats, a pending
 command, board activity, and a PR review bot asking before it posts a comment.
-Use `team` for a chat with three workers, one of them waiting for an answer.
+Use `team` for a chat with four workers: one working, one with a question, one idle
+in a worktree and one stopped.
 Set **Settings > Appearance > Color theme** to Light for product captures.
 
 Send a message starting with `demo work` to watch a turn with steps, thinking

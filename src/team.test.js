@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { descendantsOf, discardCopy, foldsTeamResult, isTeamTool, leadOf, rolledStatus, teamDot, teamGlance, teamTool, workersOf } from './team.js'
+import { descendantsOf, discardCopy, foldsTeamResult, isTeamTool, leadOf, rolledStatus, teamDot, teamGlance, teamTool, workersOf, workerLine } from './team.js'
 
 const chat = (id, status, parent = null, at = 0) => ({
   id,
@@ -98,19 +98,30 @@ test('a held-back clean says what would be lost and what the branch keeps', () =
 
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
-test('a narrow pane keeps a worker name whole and its actions inside the pane', () => {
+test('a worker row says what it does, or what it asks', () => {
+  const now = 10 * 3_600_000
+  const line = (session) => workerLine(session, now)
+  assert.deepEqual(line({ status: 'working', updated_at: now }), { text: 'Working', own: false, action: null, more: 0 })
+  assert.equal(line({ status: 'idle', updated_at: now - 4 * 60_000 }).text, 'Idle 4m ago')
+  assert.equal(line({ status: 'stopped', updated_at: now - 2 * 3_600_000 }).text, 'Stopped 2h ago')
+  assert.equal(line({ status: 'idle' }).text, 'Idle', 'no time is made up')
+  // The question itself, marked as the chat's own words so privacy mode blurs it.
+  assert.deepEqual(line({ status: 'waiting', attention: { kind: 'question', text: 'Both keys?', count: 3 } }),
+    { text: 'Both keys?', own: true, action: 'Answer', more: 2 })
+  assert.deepEqual(line({ status: 'waiting', attention: { kind: 'approval', text: null, count: 1 } }),
+    { text: 'Needs your approval', own: false, action: 'Review', more: 0 })
+  assert.equal(line({ status: 'waiting' }).action, 'Open', 'a daemon that names no reason still gets a way in')
+})
+
+test('a worker row has a set height, and its actions are reachable without a pointer', () => {
   const view = source('TeamBar.jsx')
   const css = source('team.css')
-  // The branch, the state and the actions share one wrapper after the name.
-  assert.match(view, /className="cv-team-name pv"[\s\S]*?<div className="cv-team-meta">[\s\S]*?className="cv-team-branch"[\s\S]*?className="cv-team-state"[\s\S]*?className="cv-team-actions"/)
-  // In a wide pane the wrapper is no box, so the row is the one line it was.
-  assert.match(css, /\.cv-team-meta \{\s*display: contents;\s*\}/)
-  const narrow = css.match(/@container workspace-pane \(max-width: 560px\) \{([\s\S]*?)\n\}/)?.[1] ?? ''
-  assert.match(narrow, /\.cv-team-row \{[^}]*flex-wrap: wrap;/)
-  assert.match(narrow, /\.cv-team-name \{[^}]*overflow-wrap: anywhere;[^}]*white-space: normal;/)
-  assert.match(narrow, /\.cv-team-meta \{[^}]*display: flex;[^}]*flex: 0 0 100%;[^}]*flex-wrap: wrap;/)
-  assert.match(narrow, /\.cv-team-actions \{[^}]*flex-wrap: wrap;/)
-  // The count stays beside the word at any width.
+  assert.match(css, /\.cv-team--card \.cv-team-row \{ height: 48px;/)
+  assert.match(css, /\.cv-team-row:is\(:hover, :has\(:focus-visible\)\) \.cv-team-actions \{ width: auto; overflow: visible; opacity: 1; \}/)
+  // Icon buttons keep their words for a screen reader.
+  for (const word of ['Interrupt', 'Stop', 'Clean']) assert.match(view, new RegExp(`<span className="cv-team-btn-label">${word}</span>`))
+  // A phone shows the actions with their words, and a long name wraps.
+  assert.match(css, /\.cv-team:not\(\.cv-team--card\) \.cv-team-name \{ overflow-wrap: anywhere; white-space: normal; \}/)
   assert.match(css, /\.cv-team-title \{[^}]*white-space: nowrap;/)
 })
 

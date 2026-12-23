@@ -1264,6 +1264,7 @@ export default function ChatView({
     setPicker(null)
     setManageModels(true)
   }
+  const runModel = chat.model ? modelDisplayName(models, chat.model, chat.harness) : null
   const togglePicker = (kind) => (event) => {
     const isSame = picker != null && picker.kind === kind
     if (isSame) {
@@ -2164,14 +2165,6 @@ export default function ChatView({
               disabled={!canCompose || !reachable}
               spellCheck={false}
             />
-            {compactControls && <button type="button" className="nc-compact-app" data-picker="harness"
-              onClick={togglePicker('harness')} aria-haspopup="listbox"
-              aria-expanded={picker?.kind === 'harness'}
-              title="Switch App in this chat" aria-label={`App: ${harnessText}`}>
-              <HarnessMark harness={chat.harness} size={16} />
-              <span className="nc-control-label">{harnessText}</span>
-              <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
-            </button>}
             <div className="nc-pickers">
               {/* The App changes, not the chat or its composer. */}
               {!compactControls && <button
@@ -2342,12 +2335,21 @@ export default function ChatView({
                 />
               )}
             </div>
-            {compactControls && <ComposerOptions items={[
-              { label: `Model: ${chat.model ? modelDisplayName(models, chat.model, chat.harness) : 'App default'}`, disabled: !canChange.model, onSelect: togglePicker('model') },
-              ...(canChange.effort && efforts.length ? [{ label: `Effort: ${chat.effort ? effortLabel(chat.effort) : 'App default'}`, onSelect: toggleEffort }] : []),
-              ...(permissionItems.length ? [{ label: `${permissionTitle}: ${permissionLabel}`, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
-              ...(canSwitchEndpoint ? [{ label: 'Model provider', onSelect: togglePicker('endpoint') }] : []),
-            ]} />}
+            {/* A narrow chat folds its pickers into one button that still says
+                what will run: the App's mark and the model. */}
+            {compactControls && <ComposerOptions className="nc-compact-run"
+              label={`Chat options: ${[harnessText, runModel].filter(Boolean).join(', ')}`} title="App, model and permission"
+              items={[
+                { label: 'App', hint: harnessText, onSelect: togglePicker('harness') },
+                { label: 'Model', hint: runModel ?? 'App default', disabled: !canChange.model, onSelect: togglePicker('model') },
+                ...(canChange.effort && efforts.length ? [{ label: 'Effort', hint: chat.effort ? effortLabel(chat.effort) : 'App default', onSelect: toggleEffort }] : []),
+                ...(permissionItems.length ? [{ label: permissionTitle, hint: permissionLabel, disabled: !canPickPermission, onSelect: togglePicker('permission') }] : []),
+                ...(canSwitchEndpoint ? [{ label: 'Model provider', onSelect: togglePicker('endpoint') }] : []),
+              ]}>
+              <HarnessMark harness={chat.harness} size={16} />
+              <span className="nc-control-label">{runModel ?? harnessText}</span>
+              <CaretDown className="nc-picker-caret" size={12} aria-hidden="true" />
+            </ComposerOptions>}
             <div className="nc-send-group">
               {/* The buttons plugins add to the composer (dictation's
                   microphone, say), dimmed while the chat can't take text. A

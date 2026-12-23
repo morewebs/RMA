@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CaretDown, CaretRight, GitBranch, Pause, Stop, Trash, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { errorCopy } from './error-copy.js'
@@ -8,7 +8,7 @@ import { harnessLabel } from './harness-names.js'
 import { useEscLayer } from './esc-layer.js'
 import { usePrivacyMode } from './privacy.js'
 import MotionFold from './MotionFold.jsx'
-import { descendantsOf, discardCopy, isAlive, nameOf, stateWord, teamDot, teamSummary } from './team.js'
+import { descendantsOf, discardCopy, isAlive, nameOf, teamDot, teamSummary, workerLine } from './team.js'
 import { requestBeside } from './team-placement.js'
 import { FAILED, isLive, runsElsewhere } from './stop-tree.js'
 import './team.css'
@@ -200,11 +200,12 @@ export default function TeamBar({
   }
 
   return (
-    <section ref={card} className={`cv-team${floating ? ' cv-team--card' : ''}`} aria-label="Workers" hidden={floating && !shown}>
+    <section ref={card} className={`cv-team${floating ? ' cv-team--card' : ''}${over ? ' is-over' : ''}`} aria-label="Workers" hidden={floating && !shown}>
       <div className="cv-team-bar">
         {floating ? (
           <div className="cv-team-head">
-            <span className="cv-team-title">Workers ({members.length})</span>
+            <span className="cv-team-title">Workers</span>
+            <span className="cv-team-count">{members.length}</span>
           </div>
         ) : (
           <button
@@ -214,7 +215,8 @@ export default function TeamBar({
             aria-expanded={open}
           >
             {open ? <CaretDown size={11} /> : <CaretRight size={11} />}
-            <span className="cv-team-title">Workers ({members.length})</span>
+            <span className="cv-team-title">Workers</span>
+            <span className="cv-team-count">{members.length}</span>
             {roll && <span className={`dot dot--${roll}`} />}
             {summary && <span className="cv-team-summary">{summary}</span>}
           </button>
@@ -222,25 +224,23 @@ export default function TeamBar({
         {canAct && running.length > 0 && (
           <button
             type="button"
-            className="cv-team-btn"
+            className="cv-team-btn cv-team-stop-all"
             onClick={stopAll}
             title="Stop every worker that is still running - this chat stays up"
           >
-            <Stop size={14} weight="fill" />
+            {!floating && <Stop size={14} weight="fill" aria-hidden="true" />}
             Stop all
           </button>
         )}
         {floating && (
-          <div className="cv-team-card-tools">
-            <button type="button" className="cv-team-tool" aria-label="Hide workers" title="Hide workers"
-              onClick={() => onHide?.({ refocus: true })}>
-              <X size={14} aria-hidden="true" />
-            </button>
-          </div>
+          <button type="button" className="cv-team-tool" aria-label="Hide workers" title="Hide workers"
+            onClick={() => onHide?.({ refocus: true })}>
+            <X size={14} aria-hidden="true" />
+          </button>
         )}
       </div>
       {open && (
-        <div className="cv-team-rows">
+        <div className="cv-team-rows" role="list">
           {members.map(({ session, depth }) => {
             const branch = session.parent?.worktree_branch
             const isWorktree = session.parent?.workspace_mode === 'worktree'
@@ -253,50 +253,39 @@ export default function TeamBar({
               !cleaned.has(session.id) &&
               typeof teamApi?.cleanWorkerWorktree === 'function'
             const note = noteOf(session)
+            const line = workerLine(session)
+            const openIt = () => requestBeside({ from: chat.id, chat: session.id, decision: session.attention?.id ?? null })
+            const indent = { '--cv-team-depth': Math.min(depth, 4) - 1 }
             return (
-              <Fragment key={session.id}>
-              <div
-                className="cv-team-row"
-                style={depth > 1 ? { paddingLeft: 6 + (depth - 1) * 16 } : undefined}
-              >
+              <div key={session.id} className="cv-team-item" role="listitem" style={indent}>
+              <div className={`cv-team-row${line.own ? ' is-asking' : ''}`} data-state={session.status}>
                 <span className="cv-team-app" role="img" aria-label={`App: ${harnessLabel(session.harness)}`} title={harnessLabel(session.harness)}>
                   <HarnessMark harness={session.harness} size={16} />
+                  <span className={`dot dot--${chatStatus(session.status)}`} />
                 </span>
+                {/* The name's button covers the whole row; the row's other
+                    buttons sit above it. */}
                 <button
                   type="button"
                   className="cv-team-name pv"
-                  onClick={() => requestBeside({ from: chat.id, chat: session.id, decision: session.status === 'waiting' ? session.attention?.id ?? null : null })}
-                  title={`${privacy ? 'Open' : `Open ${nameOf(session)}`} beside this chat`}
+                  onClick={openIt}
+                  title={privacy ? 'Open beside this chat' : line.own ? line.text : `Open ${nameOf(session)} beside this chat`}
                 >
                   {nameOf(session)}
                 </button>
-                {/* The branch, the state and the actions. They sit on the row in
-                    a wide pane and take the line under the name in a narrow one. */}
                 <div className="cv-team-meta">
-                  {branch && (
+                  <span className={`cv-team-state${line.action ? ' cv-team-state--ask' : ''}${line.own ? ' pv' : ''}`}>
+                    {line.text}
+                  </span>
+                  {line.more > 0 && <span className="cv-team-more">+{line.more}<span className="cv-team-a11y"> more waiting</span></span>}
+                  {branch && !line.action && (
                     <span className="cv-team-branch" title={`Isolated worktree branch ${branch}`}>
-                      <GitBranch size={11} />
+                      <GitBranch size={12} aria-hidden="true" />
                       <span>{branch}</span>
                     </span>
                   )}
-                  {session.status === 'waiting' ? (
-                    // Waiting for the user: the state is the way to what it
-                    // waits on, opened beside this chat at that decision.
-                    <button
-                      type="button"
-                      className="cv-team-state cv-team-state--ask"
-                      onClick={() => requestBeside({ from: chat.id, chat: session.id, decision: session.attention?.id ?? null })}
-                      title="Open this worker at what it is waiting for"
-                    >
-                      <span className={`dot dot--${chatStatus(session.status)}`} />
-                      {floating ? 'needs you' : stateWord(session.status)}
-                    </button>
-                  ) : (
-                    <span className="cv-team-state">
-                      <span className={`dot dot--${chatStatus(session.status)}`} />
-                      {stateWord(session.status)}
-                    </span>
-                  )}
+                </div>
+                <div className="cv-team-end">
                   <div className="cv-team-actions">
                     {canAct && session.status === 'working' && (
                       <button
@@ -339,18 +328,25 @@ export default function TeamBar({
                       </button>
                     )}
                   </div>
+                  {line.action && (
+                    // Opens the worker beside this chat at what it waits on.
+                    <button type="button" className="cv-team-ask" onClick={openIt}
+                      aria-label={privacy ? line.action : `${line.action} ${nameOf(session)}`}>
+                      {line.action}
+                    </button>
+                  )}
                 </div>
               </div>
               {/* The row's own outcome, in a slot under it that eases open,
                   so the rows below move down smoothly instead of jumping. */}
               <MotionFold open={Boolean(note)}>
                 {note && (
-                  <p className="cv-team-note" role="status" style={depth > 1 ? { marginLeft: 31 + (depth - 1) * 16 } : undefined}>
+                  <p className="cv-team-note" role="status">
                     {note}
                   </p>
                 )}
               </MotionFold>
-              </Fragment>
+              </div>
             )
           })}
         </div>

@@ -546,9 +546,10 @@ html[data-reduce-motion] .ca-remove {
   min-width: 0;
   margin-top: 8px;
 }
-/* A chat's field shares that row: its App is the mark alone, and a long
-   message or a phone gives the field a row of its own. */
-.cv-foot.is-compact-composer { margin-top: 0; }
+/* A chat's field shares that row; a long message or a phone gives the field a
+   row of its own. */
+.cv-foot.is-compact-composer { gap: 4px 2px; margin-top: 0; }
+.cv-foot.is-compact-composer > .nc-send-group { gap: 2px; }
 .cv-foot.is-compact-composer:is(.is-tall, .is-stacked) { flex-wrap: wrap; }
 :is(.cv-foot, .nc-foot).is-compact-composer > .nc-pickers { display: none; }
 .nc-compact-app { display: flex; align-items: center; gap: 7px; flex: 1 1 0; min-width: 0; height: 32px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
@@ -559,10 +560,15 @@ html[data-reduce-motion] .ca-remove {
 .nc-compact-app:hover:not(:disabled), .nc-compact-app[aria-expanded="true"] { background: var(--bg-hover); color: var(--text-1); }
 .nc-compact-options { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; color: var(--text-3); background: transparent; cursor: pointer; }
 .nc-compact-options:hover, .nc-compact-options[aria-expanded='true'] { color: var(--text-1); background: var(--bg-hover); }
-.cv-foot:not(.is-stacked) > .nc-compact-app { flex: none; gap: 3px; }
-.cv-foot:not(.is-stacked) > .nc-compact-app > .nc-control-label { display: none; }
+.nc-compact-run { display: flex; align-items: center; flex: 0 1 auto; gap: 6px; width: auto; min-width: 0; height: 28px; padding: 0 8px; color: var(--text-2); font: 500 12px var(--font-sans); }
+.nc-compact-run > .nc-control-label { max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nc-compact-run[aria-expanded='true'] > .nc-picker-caret { transform: rotate(180deg); }
+.cv-foot.is-stacked > .nc-compact-run { margin-right: auto; }
+/* A pane this narrow keeps the message its room: the mark speaks alone. */
+@container workspace-pane (max-width: 440px) { .cv-foot:not(.is-stacked) > .nc-compact-run > .nc-control-label { display: none; } }
 @container workspace-pane (max-width: 940px) { .cv-foot .nc-app-name { display: none; } }
 .nc-compact-app:focus-visible, .nc-compact-options:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-:is(.cv-foot, .nc-foot).is-compact-composer > .nc-send-group { display: flex; flex: none; flex-wrap: nowrap; gap: 5px; margin-left: 0; }
+:is(.cv-foot, .nc-foot).is-compact-composer > .nc-send-group { display: flex; flex: none; flex-wrap: nowrap; margin-left: 0; }
+.nc-foot.is-compact-composer > .nc-send-group { gap: 5px; }
 :is(.cv-foot, .nc-foot).is-compact-composer > .nc-send-group > .nc-meta { display: none; }
 .split-area.is-split .nc-box > textarea { min-height: 48px; }

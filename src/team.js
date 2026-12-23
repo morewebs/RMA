@@ -113,6 +113,38 @@ export function stateWord(status) {
   }
 }
 
+const MINUTE = 60_000
+
+/** How long ago, as short as a row can say it: "4m ago". Null when unknown. */
+export function shortAge(at, now = Date.now()) {
+  if (!Number.isFinite(at) || at <= 0) return null
+  const minutes = Math.floor(Math.max(0, now - at) / MINUTE)
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes}m ago`
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ago`
+  return `${Math.floor(minutes / (24 * 60))}d ago`
+}
+
+/**
+ * The line under a worker's name. A waiting worker says what it waits for,
+ * in its own words when it asked a question (`own`, so privacy mode can blur
+ * them), and `action` names the button that opens it there. Any other says
+ * its state, and one that is not running says since when.
+ */
+export function workerLine(session, now = Date.now()) {
+  if (session?.status === 'waiting') {
+    const { kind, text, count } = session.attention ?? {}
+    const more = count > 1 ? count - 1 : 0
+    if (kind === 'question') return { text: text || 'Has a question for you', own: Boolean(text), action: 'Answer', more }
+    if (kind === 'approval') return { text: 'Needs your approval', own: false, action: 'Review', more }
+    return { text: 'Waiting for you', own: false, action: 'Open', more }
+  }
+  const word = stateWord(session?.status)
+  const state = word.charAt(0).toUpperCase() + word.slice(1)
+  const age = word === 'working' ? null : shortAge(session?.updated_at, now)
+  return { text: age ? `${state} ${age}` : state, own: false, action: null, more: 0 }
+}
+
 /** How many of a chat's team are running a turn (working or waiting). */
 export function runningCount(sessions, chatId) {
   return descendantsOf(sessions, chatId).filter(({ session }) =>

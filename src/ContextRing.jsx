@@ -27,27 +27,30 @@ export default function ContextRing({ used = null, window = null }) {
   const limit = window > 0 ? window : null
   const frac = known && limit ? Math.min(1, Math.max(0, used / limit)) : 0
   const pct = Math.round(frac * 100)
-  const circumference = 2 * Math.PI * 8
+  const circumference = 2 * Math.PI * 6
+  const level = frac >= 0.95 ? 'full' : frac >= 0.8 ? 'high' : undefined
   const label = !known ? 'Context: not reported yet'
     : limit ? `Context: ${formatTokens(used)} of ${formatTokens(limit)} tokens, ${pct}%`
       : `Context: ${formatTokens(used)} tokens`
   return (
-    <div className="nc-ring-wrap" role="img" aria-label={label}>
-      {known && !limit ? <span className="nc-ring-count">{formatTokens(used)}</span> : (
-        <svg className="nc-ring" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
-          <circle className="nc-ring-track" cx="10" cy="10" r="8" />
+    <div className="nc-ring-wrap" role="img" aria-label={label} data-level={level}>
+      {known && !limit ? <span className="nc-ring-count">{formatTokens(used)}</span> : <>
+        <svg className="nc-ring" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <circle className="nc-ring-track" cx="8" cy="8" r="6" />
           {frac > 0 && (
             <circle
               className="nc-ring-fill"
-              cx="10"
-              cy="10"
-              r="8"
+              cx="8"
+              cy="8"
+              r="6"
               strokeDasharray={circumference}
               strokeDashoffset={circumference * (1 - frac)}
             />
           )}
         </svg>
-      )}
+        {/* The number is what tells a meter from a spinner. */}
+        {known && <span className="nc-ring-count">{pct}%</span>}
+      </>}
       <div className="nc-ctx-card">
         <div className="nc-ctx-title">Context</div>
         {known ? (

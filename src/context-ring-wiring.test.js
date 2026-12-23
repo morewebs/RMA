@@ -15,3 +15,10 @@ test('no limit is guessed for an App that reported none', () => {
   assert.match(ring, /const frac = known && limit \?/)
   assert.match(ring, /known && !limit \? <span className="nc-ring-count">/)
 })
+
+test('the ring reads as a meter: a number beside it, colour only when room runs out', () => {
+  assert.match(read('./ContextRing.jsx'), /\{known && <span className="nc-ring-count">\{pct\}%<\/span>\}/)
+  const css = read('./contextring.css')
+  assert.match(css, /--ring: var\(--text-2\);/)
+  assert.doesNotMatch(css, /rgba\(255, 255, 255/, 'it shows in the light theme too')
+})

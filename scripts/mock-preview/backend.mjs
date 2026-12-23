@@ -123,15 +123,16 @@ export function createMockBackend() {
       bots = [reviewer, createBotFromTemplate('release-notes-drafter', { now })]
     }
     if (next === 'team') {
-      const lead = session('team-lead', 'Launch 3 agents and ask them to say hi', 'claude', '/preview/rma')
+      const lead = session('team-lead', 'Rename a chat from its header', 'claude', '/preview/rma')
       const worker = (id, title, harness, state, extra = {}) => ({
         ...session(id, title, harness, '/preview/rma'), status: state,
         parent: { chat: 'team-lead', depth: 1, spawned_at: stamp, ...extra },
       })
       sessions = [lead,
-        worker('team-1', 'Hi agent 1', 'opencode', 'idle'),
-        worker('team-2', 'Hi agent 2', 'codex', 'waiting'),
-        worker('team-3', 'Check the worktree branch', 'opencode', 'idle', { workspace_mode: 'worktree', worktree_branch: 'team/check-branch' }),
+        worker('team-1', 'Write the rename tests', 'opencode', 'working'),
+        worker('team-2', 'Update the shortcuts guide', 'codex', 'waiting'),
+        worker('team-3', 'Check renaming on a phone', 'opencode', 'idle', { workspace_mode: 'worktree', worktree_branch: 'team/phone-rename' }),
+        worker('team-4', 'Review keyboard access', 'claude', 'stopped'),
       ]
     }
     automations = []
@@ -161,12 +162,26 @@ export function createMockBackend() {
       for (const [chat, command] of [[sessions[1], 'npm test'], [sessions[2], 'npm run build']]) {
         addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'user', text: 'Carry on' } })
         status(chat, 'working')
-        addEvent(chat, { type: 'tool.started', name: 'Read', turn: 2, input: { file_path: '/preview/openremote/src/App.jsx' } })
+        addEvent(chat, { type: 'tool.started', name: 'Read', turn: 2, input: { file_path: '/preview/rma/src/App.jsx' } })
         addEvent(chat, { type: 'tool.result', name: 'Read', turn: 2, output: 'ok', is_error: false })
-        addEvent(chat, { type: 'tool.started', name: 'Edit', turn: 2, input: { file_path: '/preview/openremote/src/App.jsx', old_string: 'const ready = false\nreturn ready', new_string: 'const ready = true\nconst since = Date.now()\nreturn ready' } })
+        addEvent(chat, { type: 'tool.started', name: 'Edit', turn: 2, input: { file_path: '/preview/rma/src/App.jsx', old_string: 'const ready = false\nreturn ready', new_string: 'const ready = true\nconst since = Date.now()\nreturn ready' } })
         addEvent(chat, { type: 'tool.result', name: 'Edit', turn: 2, output: 'Updated successfully', is_error: false })
         addEvent(chat, { type: 'tool.started', name: 'Bash', turn: 2, input: { command } })
       }
+    }
+    if (next === 'team') {
+      const [, , guide, phone, review] = sessions
+      const question = 'Should the guide show the Windows keys, the Mac keys, or both?'
+      addEvent(guide, { type: 'decision.requested', decision: {
+        id: 'preview-team-question', turn: 1, kind: 'question', state: 'pending', tool_name: 'AskUserQuestion', created_at: now,
+        harness_request: { tool_name: 'AskUserQuestion', openremote_question_v1: true, input: { questions: [{
+          question, header: 'Keys', multiSelect: false,
+          options: [{ label: 'Both', description: 'Two columns' }, { label: 'Windows', description: 'One column' }, { label: 'Mac', description: 'One column' }],
+        }] } },
+        options: [{ id: 'Both', label: 'Both' }, { id: 'Windows', label: 'Windows' }, { id: 'Mac', label: 'Mac' }],
+      } })
+      phone.updated_at = now - 4 * 60_000
+      review.updated_at = now - 2 * 3_600_000
     }
     if (next === 'showcase') {
       const say = (chat, role, text) => addEvent(chat, {
@@ -301,7 +316,7 @@ export function createMockBackend() {
       // One more at work in a terminal, for the island.
       if (scenario === 'island' && path === '/native-chats') return reply(res, {
         epoch: 'preview', revision: 1, sources: [], total: 1, next: null,
-        rows: [{ id: 'a'.repeat(32), source_id: 'preview', app: 'claude', title: 'Tidy the release script', cwd: '/preview/openremote', updated_at: Date.now(), archived: false, conflict: false, generation: 'a', running: true }],
+        rows: [{ id: 'a'.repeat(32), source_id: 'preview', app: 'claude', title: 'Tidy the release script', cwd: '/preview/rma', updated_at: Date.now(), archived: false, conflict: false, generation: 'a', running: true }],
       })
       if (scenario === 'island' && path === '/native-chats/stream') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })

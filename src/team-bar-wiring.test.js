@@ -57,7 +57,8 @@ test('Clean runs on the daemon that runs the lead, never on a copy here', () => 
 })
 
 test('a worker waiting for the user opens beside the lead at the decision it waits on', () => {
-  assert.match(bar, /className="cv-team-state cv-team-state--ask"/)
+  assert.match(bar, /\{line\.action && \([\s\S]*?className="cv-team-ask" onClick=\{openIt\}/)
+  assert.match(bar, /className="cv-team-name pv"\s+onClick=\{openIt\}/)
   assert.match(bar, /requestBeside\(\{ from: chat\.id, chat: session\.id, decision: session\.attention\?\.id \?\? null \}\)/)
   const placement = source('team-placement.js')
   assert.match(placement, /export function requestBeside\(\{ from, chat, decision = null \}\)/)
