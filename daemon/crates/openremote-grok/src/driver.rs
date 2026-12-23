@@ -633,15 +633,18 @@ async fn read_prompt(
                 parent_tool_use_id,
                 ..
             } => {
+                let subagent = parent_tool_use_id.is_some();
                 for text in wire::block_texts(&content) {
-                    if tx.send(DriverEvent::AssistantText { text }).await.is_err() {
+                    let said = DriverEvent::AssistantText { text }.of_subagent(subagent);
+                    if tx.send(said).await.is_err() {
                         return;
                     }
                 }
                 // Grok shares claude's wire shape - thinking blocks ride
                 // the same content array when the model shares them.
                 for text in wire::block_thinking(&content) {
-                    if tx.send(DriverEvent::ReasoningText { text }).await.is_err() {
+                    let thought = DriverEvent::ReasoningText { text }.of_subagent(subagent);
+                    if tx.send(thought).await.is_err() {
                         return;
                     }
                 }
@@ -700,11 +703,13 @@ async fn read_prompt(
                     return;
                 }
             }
-            wire::Frame::TextDelta { text } => {
-                let _ = tx.send(DriverEvent::TextDelta { text }).await;
+            wire::Frame::TextDelta { text, subagent } => {
+                let said = DriverEvent::TextDelta { text }.of_subagent(subagent);
+                let _ = tx.send(said).await;
             }
-            wire::Frame::ThinkingDelta { text } => {
-                let _ = tx.send(DriverEvent::ReasoningDelta { text }).await;
+            wire::Frame::ThinkingDelta { text, subagent } => {
+                let thought = DriverEvent::ReasoningDelta { text }.of_subagent(subagent);
+                let _ = tx.send(thought).await;
             }
             wire::Frame::Result {
                 subtype,

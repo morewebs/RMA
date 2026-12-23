@@ -222,10 +222,13 @@ only the workers whose state changed since the lead was last told, failed, or
 wait for the user, then counts the team in one line; `list` has everyone. It
 lasts up to 240 seconds on Codex (which is given 670 seconds for RMA's server),
 110 on Claude Code (which moves an MCP call to the background after 120) and 40
-on other Apps, by default as long as it may. A message queued for the lead or
-steered into its turn ends it, each message one wait only; one steered in just
-before the wait counts until the agent has it, which is when every tool call of
-its step has ended, so several waits in one step all end. The
+on other Apps, by default as long as it may. A message queued for the lead ends
+one wait. One steered into its turn ends every wait that runs, and one that
+starts before the agent has read it: that is, before the agent writes or thinks
+something after a later tool result. RMA cannot see the reading itself, so a
+message ends at most two waits made one after the other
+(`supervisor/team.rs`, `Steers`), and a subagent's waits do not end again and
+again for a message meant for the lead. The
 server says how long it keeps the request open (`holds_s`); a chat still running
 an older server gets the 40 seconds that one can take. A wait made through
 `rma-mcp` ends within 45 of the start of its tool call, since its clients can

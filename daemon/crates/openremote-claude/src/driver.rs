@@ -1164,8 +1164,10 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                 command_answer = local_command
                     .as_deref()
                     .is_some_and(|command| SETTINGS_COMMANDS.contains(&command));
+                let subagent = parent_tool_use_id.is_some();
                 for text in frames::block_texts(&content) {
-                    if tx.send(DriverEvent::AssistantText { text }).await.is_err() {
+                    let said = DriverEvent::AssistantText { text }.of_subagent(subagent);
+                    if tx.send(said).await.is_err() {
                         return;
                     }
                 }
@@ -1173,7 +1175,8 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                 // dim and collapsible in the console, never mixed into the
                 // reply text.
                 for text in frames::block_thinking(&content) {
-                    if tx.send(DriverEvent::ReasoningText { text }).await.is_err() {
+                    let thought = DriverEvent::ReasoningText { text }.of_subagent(subagent);
+                    if tx.send(thought).await.is_err() {
                         return;
                     }
                 }
@@ -1217,8 +1220,12 @@ async fn read_stdout<R: tokio::io::AsyncBufRead + Unpin>(
                 }
                 continue;
             }
-            Frame::TextDelta { text } => Some(DriverEvent::TextDelta { text }),
-            Frame::ThinkingDelta { text } => Some(DriverEvent::ReasoningDelta { text }),
+            Frame::TextDelta { text, subagent } => {
+                Some(DriverEvent::TextDelta { text }.of_subagent(subagent))
+            }
+            Frame::ThinkingDelta { text, subagent } => {
+                Some(DriverEvent::ReasoningDelta { text }.of_subagent(subagent))
+            }
             Frame::CompactBoundary => {
                 context.compacted();
                 Some(DriverEvent::Compacted)
@@ -1618,6 +1625,30 @@ mod tests {
                 "role": "assistant", "model": "claude-haiku-5-5", "content": []}}),
         ]);
         assert_eq!(context_of(&turn).await, [(40_691, Some(1_000_000))]);
+    }
+
+    #[tokio::test]
+    async fn a_subagents_words_are_marked_as_not_the_chats_own() {
+        let said = |parent: Value| {
+            json!({"type": "assistant", "parent_tool_use_id": parent, "message": {
+                "role": "assistant", "content": [
+                    {"type": "text", "text": "Done."},
+                    {"type": "thinking", "thinking": "Hm."}]}})
+        };
+        let events = events_of(&format!("{}\n{}\n", said(json!("task")), said(json!(null)))).await;
+        assert!(
+            matches!(
+                events.as_slice(),
+                [
+                    DriverEvent::OfSubagent(text),
+                    DriverEvent::OfSubagent(thought),
+                    DriverEvent::AssistantText { .. },
+                    DriverEvent::ReasoningText { .. },
+                    ..
+                ] if text.is_words() && thought.is_words()
+            ),
+            "{events:?}"
+        );
     }
 
     #[tokio::test]

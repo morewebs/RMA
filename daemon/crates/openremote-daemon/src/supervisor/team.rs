@@ -358,56 +358,64 @@ pub(super) fn one_turn_of(
     }
 }
 
-/// The messages put into a chat's running turn, and how many of them its
-/// agent has read. An App hands them over with the results of a step, once
-/// every tool call the agent made in that step has ended.
+/// How many waits a message steered into a turn ends when nothing shows that
+/// its agent has read it. Two, because an agent can ask for two waits in one
+/// step, and it reads the message only after both. Not more, because the wait
+/// can be a subagent's inside a call the chat's own agent still has open: the
+/// message is not for the subagent, which would wait again and again.
+const WAITS_ENDED_PER_MESSAGE: u32 = 2;
+
+/// The messages put into a chat's running turn, and how many of them count as
+/// read by its agent. RMA cannot see when an App hands one to its model, and
+/// Apps differ in the order of their events, so this is a bounded rule: a
+/// message is read once the agent speaks or thinks after a result that came
+/// after the message, or once it has ended `WAITS_ENDED_PER_MESSAGE` waits.
+///
+/// Being wrong is cheap both ways. An App that gives its words late, or not
+/// at all, has one more wait end early. One that does not mark a subagent's
+/// words can have a message count as read too soon: a wait then runs its
+/// normal time, and the App still delivers the message.
 #[derive(Default)]
 struct Steers {
     turn: u64,
     put: u64,
     read: u64,
-    /// The agent's own tool calls that have started and not ended.
-    open: HashSet<String>,
-    /// How many had been put when a wait last ended for them.
-    told: u64,
-    /// A tool call has ended since that wait did.
+    /// A tool call of the agent's own has ended since the last message.
     answered: bool,
+    /// The waits that have ended for the messages now unread.
+    ended: u32,
 }
 
 impl Steers {
-    fn call_started(&mut self, call: &str) {
-        // A call made after a wait gave its answer is a later step's: the
-        // agent has read what that wait ended for. What is still open from
-        // before runs on in the background (a server Codex left running) and
-        // holds nothing back, or every later wait would end at once.
-        if std::mem::take(&mut self.answered) {
-            self.read = self.read.max(self.told);
-            self.open.clear();
-        }
-        if !call.is_empty() {
-            self.open.insert(call.to_string());
+    fn put(&mut self) {
+        self.put += 1;
+        self.answered = false;
+        self.ended = 0;
+    }
+
+    /// The chat's own agent speaks or thinks. After a result that is a new
+    /// model step, which has what was put in before the result. A result or
+    /// a new call alone is not: an App can run the calls of one step one by one.
+    fn words(&mut self) {
+        if self.answered {
+            self.read = self.put;
+            self.answered = false;
         }
     }
 
-    fn call_ended(&mut self, call: &str) {
-        self.open.remove(call);
-        if self.open.is_empty() {
-            self.read = self.put;
-            self.answered = false;
-        } else if self.told > self.read {
-            self.answered = true;
+    /// Whether a wait that began when `read` messages were read ends now.
+    /// Waits that run at the same time all end, each by the `read` it began
+    /// with. Each also counts as one: two that end together are the two waits
+    /// of one step, and any more were running already, so none starts over.
+    fn ends_wait(&mut self, read: u64) -> bool {
+        if self.put <= read {
+            return false;
         }
-    }
-
-    /// A wait ends for what was put. Its own result carries that to the
-    /// agent, unless the App does not say when its tool calls start.
-    fn wait_ended(&mut self) {
-        if self.open.is_empty() {
+        self.ended += 1;
+        if self.ended >= WAITS_ENDED_PER_MESSAGE {
             self.read = self.put;
-        } else {
-            self.told = self.put;
-            self.answered = false;
         }
+        true
     }
 }
 
@@ -1816,7 +1824,7 @@ impl Supervisor {
         let mut guard = WaitGuard::new(self, *caller);
         // One steered in just before this wait is as unread as one that
         // comes during it.
-        let (_, read) = self.steers(caller, turn);
+        let read = self.steers_read(caller, turn);
         // What already waits: reports queued behind this very turn, and
         // failures nobody queued.
         guard.hold(self.take_queued_reports(caller, &team).await);
@@ -1891,8 +1899,7 @@ impl Supervisor {
             }
             // A message for the lead is not kept waiting behind its own wait.
             if in_a_turn {
-                let note = if self.steers(caller, turn).0 > read {
-                    self.with_steers(caller, turn, Steers::wait_ended);
+                let note = if self.with_steers(caller, turn, |steers| steers.ends_wait(read)) {
                     Some("This wait ended early: a new message for you follows this answer.")
                 } else if self.new_in_queue(caller) {
                     Some(
@@ -3159,36 +3166,39 @@ impl Supervisor {
 
     /// A message went into a chat's running turn: its waits end, so that the
     /// agent reads it now and not once they run out. A wait that begins
-    /// before the agent has read it ends at once.
+    /// while it is unread ends at once (`Steers`).
     pub(super) fn end_waits_of(&self, lead: &SessionId) {
         let turn = self.current_turn(lead);
-        self.with_steers(lead, turn, |steers| steers.put += 1);
+        self.with_steers(lead, turn, Steers::put);
         self.wake_waits_of(lead);
     }
 
-    fn with_steers(&self, chat: &SessionId, turn: u64, change: impl FnOnce(&mut Steers)) {
-        change(steers_of(&mut lock_recovering(&self.team.book), chat, turn));
+    fn with_steers<T>(
+        &self,
+        chat: &SessionId,
+        turn: u64,
+        change: impl FnOnce(&mut Steers) -> T,
+    ) -> T {
+        change(steers_of(&mut lock_recovering(&self.team.book), chat, turn))
     }
 
-    /// How many messages were put into this turn of a chat's, and how many of
-    /// them its agent has read.
-    fn steers(&self, chat: &SessionId, turn: u64) -> (u64, u64) {
-        lock_recovering(&self.team.book)
-            .steered
-            .get(chat)
-            .filter(|steers| steers.turn == turn)
-            .map_or((0, 0), |steers| (steers.put, steers.read))
+    /// How many of the messages put into this turn count as read.
+    fn steers_read(&self, chat: &SessionId, turn: u64) -> u64 {
+        self.with_steers(chat, turn, |steers| steers.read)
     }
 
-    /// A tool call of the chat's own agent, not of a subagent's, started.
-    pub(super) fn own_call_started(&self, chat: &SessionId, turn: u64, call: &str) {
-        self.with_steers(chat, turn, |steers| steers.call_started(call));
+    /// A tool call of the chat's own agent, not of a subagent's, ended.
+    pub(super) fn own_call_ended(&self, chat: &SessionId) {
+        if let Some(steers) = lock_recovering(&self.team.book).steered.get_mut(chat) {
+            steers.answered = true;
+        }
     }
 
-    /// It ended. With the last one of a step the agent reads what was put
-    /// into the turn before.
-    pub(super) fn own_call_ended(&self, chat: &SessionId, turn: u64, call: &str) {
-        self.with_steers(chat, turn, |steers| steers.call_ended(call));
+    /// The chat's own agent, not a subagent, wrote or thought something.
+    pub(super) fn own_words(&self, chat: &SessionId) {
+        if let Some(steers) = lock_recovering(&self.team.book).steered.get_mut(chat) {
+            steers.words();
+        }
     }
 
     /// The chat's turn is over, and what was put into it with it.
@@ -5941,7 +5951,9 @@ Do the thing."
             .expect("the wait ran")
             .expect("an answer");
         assert!(said.contains("follows this answer"), "{said}");
-        // The lead has read it with that answer.
+        // The lead has read it once it speaks after that answer.
+        supervisor.own_call_ended(&lead);
+        supervisor.own_words(&lead);
         let said = supervisor
             .team_wait(&lead, Some(1), None, None, false)
             .await
@@ -5986,12 +5998,17 @@ Do the thing."
             .expect("a subagent's result");
         let said = wait(200).await;
         assert!(said.contains("follows this answer"), "{said}");
-        // Read with the result of an earlier call: nothing is left to end for.
+        // Read once the agent speaks after the result of an earlier call:
+        // nothing is left to end for.
         supervisor.end_waits_of(&lead);
-        supervisor
-            .pump_one(&lead, result_of(None))
-            .await
-            .expect("a result");
+        for event in [
+            result_of(None),
+            DriverEvent::TextDelta {
+                text: "I see.".into(),
+            },
+        ] {
+            supervisor.pump_one(&lead, event).await.expect("an event");
+        }
         let said = wait(1).await;
         assert!(said.starts_with("Nothing new"), "{said}");
         // A turn that ends takes its messages with it.
@@ -6001,72 +6018,174 @@ Do the thing."
         assert!(said.starts_with("Nothing new"), "{said}");
     }
 
-    /// An App hands a steered message over once a whole step's calls have
-    /// ended: the first result of several is not yet that moment.
+    /// A lead with a worker that never ends, for what a steered message does
+    /// to its waits.
+    struct Steered {
+        supervisor: Arc<Supervisor>,
+        lead: SessionId,
+    }
+
+    impl Steered {
+        fn new() -> Self {
+            let supervisor = a_supervisor();
+            let lead = a_chat(&supervisor, "Lead", "working", None);
+            a_chat(&supervisor, "Busy", "working", Some(lead));
+            Self { supervisor, lead }
+        }
+
+        fn steer(&self) {
+            self.supervisor.end_waits_of(&self.lead);
+        }
+
+        async fn pump(&self, event: DriverEvent) {
+            self.supervisor
+                .pump_one(&self.lead, event)
+                .await
+                .expect("an event");
+        }
+
+        async fn started(&self, call: &str, parent: Option<&str>) {
+            self.pump(DriverEvent::ToolStarted {
+                tool_use_id: call.into(),
+                name: "tool".into(),
+                input: json!({}),
+                parent_call_id: parent.map(str::to_string),
+            })
+            .await;
+        }
+
+        async fn ended(&self, call: &str, parent: Option<&str>) {
+            self.pump(DriverEvent::ToolResult {
+                tool_use_id: call.into(),
+                name: "tool".into(),
+                text: "done".into(),
+                is_error: false,
+                images: Vec::new(),
+                parent_call_id: parent.map(str::to_string),
+            })
+            .await;
+        }
+
+        async fn wait(&self, seconds: u64) -> String {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                self.supervisor
+                    .team_wait(&self.lead, Some(seconds), None, None, false),
+            )
+            .await
+            .expect("the wait ended early")
+            .expect("an answer")
+        }
+
+        async fn wait_is_cut_short(&self) {
+            let said = self.wait(200).await;
+            assert!(said.contains("follows this answer"), "{said}");
+        }
+
+        async fn wait_runs_its_time(&self) {
+            let said = self.wait(1).await;
+            assert!(said.starts_with("Nothing new"), "{said}");
+        }
+    }
+
+    fn words() -> [DriverEvent; 4] {
+        let text = || "On it.".to_string();
+        [
+            DriverEvent::AssistantText { text: text() },
+            DriverEvent::TextDelta { text: text() },
+            DriverEvent::ReasoningText { text: text() },
+            DriverEvent::ReasoningDelta { text: text() },
+        ]
+    }
+
+    /// Codex runs the calls of one step one by one and reports each as it
+    /// begins, so a result and a new call do not show a new step.
     #[tokio::test]
-    async fn a_steered_message_is_unread_until_every_call_of_the_step_has_ended() {
-        let supervisor = a_supervisor();
-        let lead = a_chat(&supervisor, "Lead", "working", None);
-        a_chat(&supervisor, "Busy", "working", Some(lead));
-        let wait = |seconds| {
-            let supervisor = Arc::clone(&supervisor);
-            async move {
-                tokio::time::timeout(
-                    Duration::from_secs(5),
-                    supervisor.team_wait(&lead, Some(seconds), None, None, false),
-                )
+    async fn a_steered_message_ends_both_waits_of_a_step_and_no_third() {
+        let chat = Steered::new();
+        chat.started("spawn", None).await;
+        chat.steer();
+        chat.ended("spawn", None).await;
+        for call in ["wait-1", "wait-2"] {
+            chat.started(call, None).await;
+            chat.wait_is_cut_short().await;
+            chat.ended(call, None).await;
+        }
+        chat.started("wait-3", None).await;
+        chat.wait_runs_its_time().await;
+        // The next message starts the count again.
+        chat.steer();
+        chat.wait_is_cut_short().await;
+        chat.steer();
+        chat.wait_is_cut_short().await;
+        chat.wait_is_cut_short().await;
+        chat.wait_runs_its_time().await;
+    }
+
+    /// The message goes to the lead, whose call to the subagent stays open.
+    #[tokio::test]
+    async fn a_subagents_waits_do_not_end_again_and_again() {
+        let chat = Steered::new();
+        chat.started("task", None).await;
+        chat.steer();
+        for call in ["wait-1", "wait-2"] {
+            chat.started(call, Some("task")).await;
+            chat.wait_is_cut_short().await;
+            chat.ended(call, Some("task")).await;
+        }
+        chat.started("wait-3", Some("task")).await;
+        chat.wait_runs_its_time().await;
+    }
+
+    #[tokio::test]
+    async fn a_steered_message_is_read_once_the_agent_speaks_after_a_result() {
+        for said in words() {
+            let chat = Steered::new();
+            chat.started("spawn", None).await;
+            chat.steer();
+            chat.ended("spawn", None).await;
+            chat.pump(said).await;
+            chat.wait_runs_its_time().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn words_before_a_result_or_of_a_subagent_do_not_count() {
+        for said in words() {
+            let chat = Steered::new();
+            // Still the step the message came into.
+            chat.started("spawn", None).await;
+            chat.ended("spawn", None).await;
+            chat.steer();
+            chat.pump(said.clone()).await;
+            chat.wait_is_cut_short().await;
+
+            let chat = Steered::new();
+            chat.steer();
+            chat.ended("spawn", None).await;
+            chat.pump(said.of_subagent(true)).await;
+            chat.wait_is_cut_short().await;
+        }
+    }
+
+    /// Three at once is one more than a message ends one after the other.
+    #[tokio::test]
+    async fn a_steered_message_ends_every_wait_that_is_running() {
+        let chat = Steered::new();
+        let mut waits = Vec::new();
+        for _ in 0..3 {
+            waits.push(a_wait(&chat.supervisor, chat.lead, 200, false).await);
+        }
+        chat.steer();
+        for wait in waits {
+            let said = tokio::time::timeout(Duration::from_secs(5), wait)
                 .await
                 .expect("the wait ended early")
-                .expect("an answer")
-            }
-        };
-        let started = |call: &str| DriverEvent::ToolStarted {
-            tool_use_id: call.into(),
-            name: "tool".into(),
-            input: json!({}),
-            parent_call_id: None,
-        };
-        let ended = |call: &str| DriverEvent::ToolResult {
-            tool_use_id: call.into(),
-            name: "tool".into(),
-            text: "done".into(),
-            is_error: false,
-            images: Vec::new(),
-            parent_call_id: None,
-        };
-        let pump = |event| {
-            let supervisor = Arc::clone(&supervisor);
-            async move { supervisor.pump_one(&lead, event).await.expect("an event") }
-        };
-        // One step: a spawn and two waits, run one after the other. The user
-        // steers a message in during the spawn.
-        for call in ["spawn", "wait-1", "wait-2"] {
-            pump(started(call)).await;
+                .expect("the wait ran")
+                .expect("an answer");
+            assert!(said.contains("follows this answer"), "{said}");
         }
-        supervisor.end_waits_of(&lead);
-        pump(ended("spawn")).await;
-        for call in ["wait-1", "wait-2"] {
-            let said = wait(200).await;
-            assert!(said.contains("follows this answer"), "{call}: {said}");
-            pump(ended(call)).await;
-        }
-        // The step is over, and the agent has read the message.
-        pump(started("wait-3")).await;
-        let said = wait(1).await;
-        assert!(said.starts_with("Nothing new"), "{said}");
-        pump(ended("wait-3")).await;
-
-        // A command left running in the background never ends its call. The
-        // message ends one wait, not every one until the command stops.
-        pump(started("server")).await;
-        supervisor.end_waits_of(&lead);
-        pump(started("wait-4")).await;
-        let said = wait(200).await;
-        assert!(said.contains("follows this answer"), "{said}");
-        pump(ended("wait-4")).await;
-        pump(started("wait-5")).await;
-        let said = wait(1).await;
-        assert!(said.starts_with("Nothing new"), "{said}");
+        chat.wait_runs_its_time().await;
     }
 
     /// An App can go on without the answer of a wait and finish its turn: the

@@ -5489,7 +5489,20 @@ impl Supervisor {
         id: &SessionId,
         event: DriverEvent,
     ) -> Result<(), SupervisorError> {
+        // A subagent's words show in the chat like its own agent's, and say
+        // nothing about what that agent has read.
+        let event = match event {
+            DriverEvent::OfSubagent(event) => *event,
+            event => {
+                if event.is_words() {
+                    self.own_words(id);
+                }
+                event
+            }
+        };
         match event {
+            // Unwrapped above, and never one in another.
+            DriverEvent::OfSubagent(_) => {}
             DriverEvent::Initialized {
                 session_ref,
                 model,
@@ -5607,9 +5620,6 @@ impl Supervisor {
                 parent_call_id,
             } => {
                 let turn = self.current_turn(id);
-                if parent_call_id.is_none() {
-                    self.own_call_started(id, turn, &tool_use_id);
-                }
                 self.emit_all(
                     id,
                     vec![EventPayload::ToolStarted {
@@ -5635,7 +5645,7 @@ impl Supervisor {
                 let images = crate::images::keep_tool_images(&self.blobs, *id, &images);
                 // The user reads what the tool really said.
                 let text = self.replaced.original((*id, tool_use_id.clone()), text);
-                let own = parent_call_id.is_none().then(|| tool_use_id.clone());
+                let own = parent_call_id.is_none();
                 self.emit_all(
                     id,
                     vec![EventPayload::ToolResult {
@@ -5648,8 +5658,8 @@ impl Supervisor {
                         parent_call_id: parent_call_id.and_then(call_id_of),
                     }],
                 )?;
-                if let Some(call) = own {
-                    self.own_call_ended(id, turn, &call);
+                if own {
+                    self.own_call_ended(id);
                 }
             }
             DriverEvent::ApprovalRequested { approval } => {
