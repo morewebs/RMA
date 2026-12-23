@@ -20,8 +20,9 @@ import './models.css'
 
 /**
  * `harnesses` is the machine's own App list, or null while it loads. With
- * `connectAtOnce` the connect dialog opens over the tab, and `onConnected`
- * hears about the first connection saved there.
+ * `connectAtOnce` the connect dialog opens over the tab, once: `onConnectSeen`
+ * tells the window not to ask again when this tab comes back. `onConnected`
+ * hears about each connection saved there.
  */
 export default function ModelsManager({
   deviceId = null,
@@ -29,6 +30,7 @@ export default function ModelsManager({
   harnesses = null,
   web = false,
   connectAtOnce = false,
+  onConnectSeen = null,
   onConnected = null,
 }) {
   const {
@@ -53,6 +55,7 @@ export default function ModelsManager({
     if (node) setHost(node.closest('.dv-modal-backdrop') ?? document.body)
   }, [])
   const listRef = useRef(null)
+  const headingRef = useRef(null)
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -94,6 +97,9 @@ export default function ModelsManager({
     autoConnect.current = false
     openConnect()
   }, [host, openConnect])
+  useEffect(() => {
+    if (connectAtOnce) onConnectSeen?.()
+  }, [connectAtOnce, onConnectSeen])
 
   const codex = harnesses?.find((entry) => entry.id === 'codex')
   const planHere = hasTauri && here && codexSignInChoices(codex?.sign_in_methods, {
@@ -167,6 +173,7 @@ export default function ModelsManager({
       setSaid(`${connection.name} removed`)
       setExpanded(null)
       setDialog(null)
+      setArrived({ id: null })
       return
     }
     const saved = kind === 'rename' ? await api.updateConnection(connection.id, { name: value })
@@ -191,6 +198,11 @@ export default function ModelsManager({
   // after the closing dialog has handed it back.
   useEffect(() => {
     if (!arrived) return
+    // A removed row leaves the keyboard at the top of the list it was in.
+    if (arrived.id === null) {
+      headingRef.current?.focus({ preventScroll: true })
+      return
+    }
     const row = listRef.current?.querySelector(`[data-connection="${CSS.escape(arrived.id)}"]`)
     row?.scrollIntoView({ block: 'nearest' })
     row?.querySelector('.mdl-row-toggle')?.focus({ preventScroll: true })
@@ -265,7 +277,7 @@ export default function ModelsManager({
         <section aria-label="Connected models">
           <div className="mdl-head">
             <div>
-              <h3>Models</h3>
+              <h3 ref={headingRef} tabIndex={-1}>Models</h3>
               <p>Connect a source once, then pick it in any App.</p>
             </div>
             {here && (

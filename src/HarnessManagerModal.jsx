@@ -120,6 +120,8 @@ export function AppsManager({
   // Settings > Apps has no tabs: its Models link opens the window on that tab.
   const [tab, setTab] = useState(embedded ? 'apps' : initialTab)
   const showModels = !embedded && tab === 'models'
+  const [connectAtOnce, setConnectAtOnce] = useState(initialConnect)
+  const connectSeen = useCallback(() => setConnectAtOnce(false), [])
   const openModels = embedded ? onOpenModels : () => setTab('models')
   const [picker, setPicker] = useState(null)
   const dismissPicker = useCallback(() => setPicker(null), [])
@@ -509,7 +511,8 @@ export function AppsManager({
               machineName={target.name}
               harnesses={current?.view?.harnesses ?? null}
               web={web}
-              connectAtOnce={initialConnect}
+              connectAtOnce={connectAtOnce}
+              onConnectSeen={connectSeen}
               onConnected={onConnected}
             />
           </div>

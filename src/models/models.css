@@ -490,6 +490,10 @@
   padding: 18px 20px 10px;
 }
 
+.mdl-head h3:focus {
+  outline: none;
+}
+
 .mdl-connect .dv-modal-title {
   flex: 1;
   min-width: 0;

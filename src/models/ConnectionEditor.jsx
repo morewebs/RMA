@@ -95,7 +95,7 @@ export default function ConnectionEditor({ kind, connection, appName = null, onS
           <p className="dv-modal-hint">
             {plan
               ? <>This signs <b className="pv">{connection.account_label ?? connection.name}</b> out on this machine. Its chats stay, but need it signed in again to continue.</>
-              : <>Its key is deleted from this machine. Chats that use it stay, and ask you to choose another model.</>}
+              : <>{connection.has_key ? 'Its key is deleted from this machine. ' : ''}Chats that use it stay, and ask you to choose another model.</>}
           </p>
         )}
         {kind === 'disclosure' && (
