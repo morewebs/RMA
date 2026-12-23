@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, MagnifyingGlass, X, ArrowLeft } from '@phosphor-icons/react'
+import { CaretRight, Check, MagnifyingGlass, X, ArrowLeft } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
 import { useBack } from './use-back.js'
 import { fitPicker, fitTriggerPicker, isRealPoint, resolvePickerSpot } from './picker-anchor.js'
-import { filterPickerItems } from './picker-filter.js'
+import { filterPickerItems, pickerRows, pickerSections } from './picker-filter.js'
+import MotionFold from './MotionFold.jsx'
 import { menuEdge } from './surface-motion.js'
 import './pickermenu.css'
 import { useDialog } from './dialog-focus.js'
@@ -60,12 +61,17 @@ function markScrolling(menu) {
  * harness sent them: `detail`, a muted second line under the name (a model's
  * cost tier), and `note`, the row's hover sentence. `tone: 'danger'` marks a
  * row that removes or ends something.
+ *
+ * With `collapsible`, `groups` is the list of sections ([{ id, label }]), each
+ * row's `group` is a section's id, and a section's header folds it. A row's
+ * `subgroup` ({ id, label }) heads the run of rows it starts.
  */
 export default function PickerMenu({
   label,
   searchPlaceholder,
   items,
-  groups, // [{ label, items }] or null for a flat list
+  groups, // [{ label, items }] or null for a flat list; [{ id, label }] with `collapsible`
+  collapsible = null, // { state: { [section]: true when folded }, onToggle(section, folded) }
   selectedId,
   onChoose,
   onClose,
@@ -79,6 +85,7 @@ export default function PickerMenu({
   compact = false, // tighter row density and width (e.g. model selector)
   className, // surface-specific styling without a separate dropdown engine
   footer, // a pinned action row under the list; renders in the empty state too
+  overlay = null, // laid over the menu's lower edge, so what it asks moves no row
   note, // one line under the search field, for a list the caller knows is stale
   hideSearch,
   leaving,
@@ -146,7 +153,10 @@ export default function PickerMenu({
   }, [onClose])
 
   useEffect(() => {
-    setCursor(Math.max(0, filtered.findIndex((i) => i.id === selectedId)))
+    // With nothing selected a folding list starts on its first row, not on
+    // the header above it: Enter should pick, as it does in every other list.
+    const at = rows.findIndex((row) => !row.section && row.id === selectedId)
+    setCursor(Math.max(0, at >= 0 ? at : rows.findIndex((row) => !row.section)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query])
 
@@ -209,7 +219,7 @@ export default function PickerMenu({
   })
 
   useEffect(() => {
-    ref.current?.querySelector('.nc-item.cursor')?.scrollIntoView({ block: 'nearest' })
+    ref.current?.querySelector('.nc-item.cursor, .nc-section.cursor')?.scrollIntoView({ block: 'nearest' })
   }, [cursor])
 
   // Keys are handled at the menu root, not on the search input: Tab can
@@ -225,6 +235,16 @@ export default function PickerMenu({
       return
     }
     const typingInQuery = searchRef.current === e.target
+    // Left and Right fold and unfold the section the cursor is in. In a
+    // search they belong to the text caret, and nothing is folded.
+    if (sections && !searching && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const id = e.target.dataset?.section ?? rows[cursor]?.section ?? rows[cursor]?.group
+      const section = sections.find((entry) => entry.id === id)
+      if (!section) return
+      e.preventDefault()
+      if (section.open === (e.key === 'ArrowLeft')) toggleSection(section)
+      return
+    }
     if (!(hideSearch || typingInQuery)) return
     if (actions && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault()
@@ -245,29 +265,33 @@ export default function PickerMenu({
     // has the keyboard: there they move the text caret, as in any field.
     if ((e.key === 'Home' || e.key === 'End') && !typingInQuery) {
       // In the order the rows are drawn, which groups can differ from the list's.
-      const rows = [...ref.current.querySelectorAll('.nc-item')]
       const enabled = rows.flatMap((row, i) => (row.disabled ? [] : [i]))
       if (!enabled.length) return
       e.preventDefault()
       const next = e.key === 'Home' ? enabled[0] : enabled[enabled.length - 1]
       setCursor(next)
-      if (actions) rows[next].focus()
+      if (actions) ref.current.querySelectorAll('.nc-item')[next]?.focus()
       return
     }
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setCursor((c) => Math.min(filtered.length - 1, c + 1))
+      setCursor((c) => Math.min(rows.length - 1, c + 1))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setCursor((c) => Math.max(0, c - 1))
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      const item = filtered[cursor]
-      if (item && !item.disabled) onChoose(item.id)
+      const item = rows[cursor]
+      if (item?.section) toggleSection(sections.find((entry) => entry.id === item.section))
+      else if (item && !item.disabled) onChoose(item.id)
     }
   }
 
-  const grouped = groups
+  const searching = query.trim() !== ''
+  const sections = collapsible && groups
+    ? pickerSections(filtered, groups, { collapsed: collapsible.state, searching })
+    : null
+  const grouped = sections ?? (groups
     ? (() => {
         const byLabel = new Map()
         for (const item of filtered) {
@@ -277,7 +301,14 @@ export default function PickerMenu({
         }
         return [...byLabel.entries()].map(([label, items]) => ({ label, items }))
       })()
-    : [{ label: null, items: filtered }]
+    : [{ label: null, items: filtered }])
+  // Every row the cursor can stand on, in the order they are drawn.
+  const rows = sections ? pickerRows(sections, { searching }) : grouped.flatMap((group) => group.items)
+  const toggleSection = (section) => {
+    // The rows above a header do not change with it, so its place holds.
+    setCursor(rows.findIndex((row) => row.section === section.id))
+    collapsible.onToggle(section.id, section.open)
+  }
 
   let flatIndex = -1
 
@@ -294,6 +325,44 @@ export default function PickerMenu({
   const emptyLine = query.trim()
     ? `No ${plural(label)} match "${query}"`
     : `No ${plural(label)} yet`
+
+  const renderItem = (item) => {
+    flatIndex++
+    const i = flatIndex
+    return (
+      <button
+        key={item.id}
+        className={`nc-item${item.detail ? ' has-detail' : ''}${item.tone === 'danger' ? ' is-danger' : ''}${
+          item.id === selectedId ? ' selected' : ''
+        }${i === cursor ? ' cursor' : ''}`}
+        role={actions ? 'menuitem' : 'option'}
+        aria-selected={actions ? undefined : item.id === selectedId}
+        disabled={item.disabled || undefined}
+        title={item.note || undefined}
+        onClick={() => onChoose(item.id)}
+        // On movement, not on entry: when the arrow keys scroll the
+        // list under a resting pointer, the row arriving under it
+        // must not take the cursor back.
+        onMouseMove={() => {
+          if (i !== cursor) setCursor(i)
+        }}
+      >
+        <span className="nc-item-main">
+          {renderIcon?.(item)}
+          {/* an item marked veiled carries the user's own name for a thing
+              (a project, a machine): privacy mode blurs it */}
+          <span className={item.veiled ? 'nc-item-name pv' : 'nc-item-name'}>{markMatch(item.name, query)}</span>
+          {/* the catalog's second fact about the row (a model's cost
+              tier): ordered after the marks so it takes the full
+              width under them, see nc-item-detail */}
+          {item.detail && <span className="nc-item-detail">{item.detail}</span>}
+          {renderTrailing?.(item)}
+          {item.id === selectedId && <Check size={14} weight="bold" className="nc-check" aria-hidden="true" />}
+        </span>
+        {renderSubline?.(item)}
+      </button>
+    )
+  }
 
   const menu = (
     <div
@@ -324,55 +393,57 @@ export default function PickerMenu({
       )}
       {note && <p className="nc-note">{note}</p>}
       <div className="nc-items" role={actions && phone ? 'menu' : undefined} aria-label={actions && phone ? label : undefined}>
-        {grouped.map((group) => (
+        {sections ? sections.map((section) => {
+          if (!searching) flatIndex++
+          const at = flatIndex
+          let under = null
+          return (
+            <div key={section.id} className="nc-group" role="group" aria-label={section.label}>
+              {searching ? <div className="nc-section is-label">{section.label}</div> : (
+                <button
+                  type="button"
+                  className={`nc-section${at === cursor ? ' cursor' : ''}`}
+                  data-section={section.id}
+                  aria-expanded={section.open}
+                  // The keyboard stays in the search field after a click here.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => toggleSection(section)}
+                  onMouseMove={() => {
+                    if (at !== cursor) setCursor(at)
+                  }}
+                >
+                  <CaretRight size={11} weight="bold" className="nc-section-caret" aria-hidden="true" />
+                  <span>{section.label}</span>
+                </button>
+              )}
+              <MotionFold open={section.open}>
+                {section.open ? section.items.map((item) => {
+                  const heads = item.subgroup && item.subgroup.id !== under
+                  under = item.subgroup?.id ?? null
+                  return (
+                    <Fragment key={item.id}>
+                      {heads && <div className="nc-subgroup">{item.subgroup.label}</div>}
+                      {renderItem(item)}
+                    </Fragment>
+                  )
+                }) : null}
+              </MotionFold>
+            </div>
+          )
+        }) : grouped.map((group) => (
           <div key={group.label ?? 'all'} className={`nc-group${actions && group.items.every(i => i.tile) ? ' ca-add-tiles' : ''}`}>
             {group.label && !actions && (
               <div className="nc-group-label">
                 {group.label}
               </div>
             )}
-            {group.items.map((item) => {
-              flatIndex++
-              const i = flatIndex
-              return (
-                <button
-                  key={item.id}
-                  className={`nc-item${item.detail ? ' has-detail' : ''}${item.tone === 'danger' ? ' is-danger' : ''}${
-                    item.id === selectedId ? ' selected' : ''
-                  }${i === cursor ? ' cursor' : ''}`}
-                  role={actions ? 'menuitem' : 'option'}
-                  aria-selected={actions ? undefined : item.id === selectedId}
-                  disabled={item.disabled || undefined}
-                  title={item.note || undefined}
-                  onClick={() => onChoose(item.id)}
-                  // On movement, not on entry: when the arrow keys scroll the
-                  // list under a resting pointer, the row arriving under it
-                  // must not take the cursor back.
-                  onMouseMove={() => {
-                    if (i !== cursor) setCursor(i)
-                  }}
-                >
-                  <span className="nc-item-main">
-                    {renderIcon?.(item)}
-                    {/* an item marked veiled carries the user's own name for a thing
-                        (a project, a machine): privacy mode blurs it */}
-                    <span className={item.veiled ? 'nc-item-name pv' : 'nc-item-name'}>{markMatch(item.name, query)}</span>
-                    {/* the catalog's second fact about the row (a model's cost
-                        tier): ordered after the marks so it takes the full
-                        width under them, see nc-item-detail */}
-                    {item.detail && <span className="nc-item-detail">{item.detail}</span>}
-                    {renderTrailing?.(item)}
-                    {item.id === selectedId && <Check size={14} weight="bold" className="nc-check" aria-hidden="true" />}
-                  </span>
-                  {renderSubline?.(item)}
-                </button>
-              )
-            })}
+            {group.items.map(renderItem)}
           </div>
         ))}
         {filtered.length === 0 && <div className="nc-empty">{emptyLine}</div>}
       </div>
       {footer && <div className="nc-footer">{footer}</div>}
+      {overlay}
     </div>
   )
   // The phone sheet moves over its sidebar. Its popups must escape that

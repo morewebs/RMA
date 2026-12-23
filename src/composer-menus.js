@@ -482,7 +482,8 @@ export function argItems(query, choices = []) {
       kind: 'arg',
       label: c.name ?? c.id,
       detail: c.detail ?? '',
-      insertion: c.id,
+      // A choice whose word holds a space is written quoted.
+      insertion: c.insertion ?? c.id,
       disabled: false,
     }))
 }

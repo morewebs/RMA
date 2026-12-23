@@ -125,6 +125,64 @@
   font: 500 11px/16px var(--font-sans);
 }
 
+/* A section that folds: its header is a row the arrow keys can reach, as
+   quiet as any other group label. */
+.nc-section {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--menu-row-radius);
+  background: none;
+  color: var(--text-3);
+  font: 500 11px/16px var(--font-sans);
+  text-align: start;
+  cursor: default;
+}
+
+.nc-section.cursor {
+  background: var(--menu-fill);
+  color: var(--text-2);
+}
+
+.nc-section:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* While searching the header folds nothing: the caret's room stays, so the
+   words do not step sideways. */
+.nc-section.is-label {
+  padding-left: 25px;
+}
+
+.nc-section-caret {
+  flex: none;
+}
+
+.nc-section[aria-expanded="true"] .nc-section-caret {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .nc-section-caret {
+    transition: transform var(--motion-feedback) var(--motion-out);
+  }
+}
+
+/* Whose models the rows under it are. */
+.nc-subgroup {
+  padding: 5px 8px 1px;
+  overflow: hidden;
+  color: var(--text-3);
+  font: 400 11px/16px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .nc-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -326,6 +384,21 @@
 .nc-menu.is-phone .nc-item,
 .nc-menu.is-phone .nc-footer button {
   min-height: var(--control-touch);
+}
+
+.nc-menu.is-phone .nc-section {
+  min-height: var(--control-touch);
+  padding-inline: 12px;
+  font-size: 13px;
+}
+
+.nc-menu.is-phone .nc-section.is-label {
+  padding-left: 29px;
+}
+
+.nc-menu.is-phone .nc-subgroup {
+  padding-inline: 12px;
+  font-size: 13px;
 }
 
 .nc-menu.is-phone .nc-item {
