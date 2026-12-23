@@ -149,6 +149,10 @@ pub struct Cloud {
     data_dir: PathBuf,
     inner: Mutex<Inner>,
     running: Mutex<Option<Running>>,
+    /// Held while the account's tokens are refreshed. A refresh token works
+    /// once, and the server ends the whole sign-in when a spent one comes
+    /// back, so two callers must never send the same one.
+    refreshing: tokio::sync::Mutex<()>,
 }
 
 /// One mesh run. It is alive exactly as long as its relay loop is: the
@@ -215,6 +219,7 @@ impl Cloud {
             registry: Registry::new(http.clone(), &config.api_base),
             data_dir: data_dir.to_path_buf(),
             running: Mutex::new(None),
+            refreshing: tokio::sync::Mutex::new(()),
             config,
             http,
             inner: Mutex::new(Inner {
@@ -282,6 +287,23 @@ impl Cloud {
 
     pub fn enrolled(&self) -> bool {
         self.inner().credentials.device_credential.is_some()
+    }
+
+    /// Whether this device holds the account's own sign-in, which changing
+    /// the account's settings takes. A machine that joined with a code does
+    /// not.
+    pub fn can_manage_account(&self) -> bool {
+        self.inner().credentials.refresh_token.is_some()
+    }
+
+    /// The account this device is in, once it has joined one.
+    pub fn account_id(&self) -> Option<String> {
+        let inner = self.inner();
+        inner
+            .credentials
+            .account
+            .as_ref()
+            .map(|account| account.id.clone())
     }
 
     /// Starts or reopens a sign-in: the URL to open in the system browser. The code
@@ -732,20 +754,41 @@ impl Cloud {
 
     /// The account's access token, refreshed when it is about to expire.
     /// Only desktops hold one; a machine acts with its device credential.
-    pub async fn account_token(&self) -> Result<String, CloudError> {
-        let (access, expires, refresh) = {
-            let inner = self.inner();
-            let c = &inner.credentials;
-            (
-                c.access_token.clone(),
-                c.access_expires_at,
-                c.refresh_token.clone(),
-            )
-        };
-        if let Some(access) = access.filter(|_| expires - 60 > now_s()) {
+    ///
+    /// Callers that arrive together share one refresh. It runs as a task of
+    /// its own, so a caller that gives up halfway does not lose the new
+    /// tokens and leave the spent one to be sent again.
+    pub async fn account_token(self: &Arc<Self>) -> Result<String, CloudError> {
+        if let Some(access) = self.live_access_token() {
             return Ok(access);
         }
-        let refresh = refresh.ok_or(CloudError::SignedOut)?;
+        let cloud = Arc::clone(self);
+        tokio::spawn(async move { cloud.refresh_account_token().await })
+            .await
+            .unwrap_or_else(|e| Err(CloudError::Io(std::io::Error::other(e))))
+    }
+
+    /// The access token, while it has more than a minute left.
+    fn live_access_token(&self) -> Option<String> {
+        let inner = self.inner();
+        let c = &inner.credentials;
+        c.access_token
+            .clone()
+            .filter(|_| c.access_expires_at - 60 > now_s())
+    }
+
+    async fn refresh_account_token(&self) -> Result<String, CloudError> {
+        let _one_at_a_time = self.refreshing.lock().await;
+        // Whoever held the lock may have refreshed already.
+        if let Some(access) = self.live_access_token() {
+            return Ok(access);
+        }
+        let refresh = self
+            .inner()
+            .credentials
+            .refresh_token
+            .clone()
+            .ok_or(CloudError::SignedOut)?;
         let tokens = oauth::refresh(
             &self.http,
             &self.config.auth_issuer,
@@ -1133,6 +1176,40 @@ mod tests {
         assert!(saved.access_token.is_none(), "no minted token was written");
         assert!(saved.refresh_token.is_none());
         assert_eq!(cloud.phase(), Phase::SignedOut);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Callers that find the token spent at the same moment send the refresh
+    /// token once between them, and one that gives up halfway does not lose
+    /// what the refresh brought back.
+    #[tokio::test]
+    async fn callers_that_arrive_together_share_one_refresh() {
+        let (base, arrived, release) = gated_backend().await;
+        let dir = scratch_dir();
+        seed_refresh(&dir);
+        let cloud = Cloud::open(test_config(&base), &dir);
+        let ask = || {
+            let cloud = Arc::clone(&cloud);
+            tokio::spawn(async move { cloud.account_token().await })
+        };
+        let gives_up = ask();
+        arrived.notified().await;
+        gives_up.abort();
+        let _ = gives_up.await;
+        let others: Vec<_> = (0..4).map(|_| ask()).collect();
+        // A second refresh would knock here and find its token spent.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), arrived.notified())
+                .await
+                .is_err(),
+            "the refresh token was sent a second time"
+        );
+        release.notify_one();
+        for other in others {
+            assert_eq!(other.await.unwrap().unwrap(), "at-new");
+        }
+        let saved = Files::new(&dir).credentials();
+        assert_eq!(saved.refresh_token.as_deref(), Some("rt-new"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

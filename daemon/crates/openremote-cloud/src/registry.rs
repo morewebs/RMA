@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use crate::https::{Http, HttpError, Response};
+use crate::https::{Http, HttpError, Response, form_encode};
 use crate::identity::Account;
 
 #[derive(Debug, thiserror::Error)]
@@ -175,6 +175,101 @@ impl Registry {
         body: Option<&Value>,
     ) -> Result<Value, RegistryError> {
         let url = self.url(&format!("/teams{path}"));
+        check(
+            self.http
+                .json(method, &url, Some(account_token), body)
+                .await?,
+        )
+    }
+
+    /// The account's preferences, the privacy mode among them. Any device of
+    /// the account may read them.
+    pub async fn prefs(&self, bearer: &str) -> Result<Value, RegistryError> {
+        let url = self.url("/prefs");
+        check(self.http.json("GET", &url, Some(bearer), None).await?)
+    }
+
+    /// Changes the account's preferences. Takes the account's own token.
+    pub async fn set_prefs(
+        &self,
+        account_token: &str,
+        body: &Value,
+    ) -> Result<Value, RegistryError> {
+        let url = self.url("/prefs");
+        check(
+            self.http
+                .json("PUT", &url, Some(account_token), Some(body))
+                .await?,
+        )
+    }
+
+    /// The account's hosted MCP links, with its privacy mode:
+    /// `{privacy_mode, endpoints: [..]}`.
+    pub async fn mcp_endpoints(&self, account_token: &str) -> Result<Value, RegistryError> {
+        self.mcp("GET", "", account_token, None).await
+    }
+
+    /// Makes a hosted MCP link: `{endpoint: {id, path, kind, ..}}`.
+    pub async fn create_mcp_endpoint(
+        &self,
+        account_token: &str,
+        body: &Value,
+    ) -> Result<Value, RegistryError> {
+        self.mcp("POST", "", account_token, Some(body)).await
+    }
+
+    pub async fn patch_mcp_endpoint(
+        &self,
+        account_token: &str,
+        id: &str,
+        body: &Value,
+    ) -> Result<Value, RegistryError> {
+        self.mcp("PATCH", &format!("/{id}"), account_token, Some(body))
+            .await
+    }
+
+    pub async fn delete_mcp_endpoint(
+        &self,
+        account_token: &str,
+        id: &str,
+    ) -> Result<(), RegistryError> {
+        self.mcp("DELETE", &format!("/{id}"), account_token, None)
+            .await
+            .map(|_| ())
+    }
+
+    /// The agents that have signed in to one link: `{clients: [..]}`.
+    pub async fn mcp_clients(&self, account_token: &str, id: &str) -> Result<Value, RegistryError> {
+        self.mcp("GET", &format!("/{id}/clients"), account_token, None)
+            .await
+    }
+
+    /// Ends one agent's sign-in to a link.
+    pub async fn disconnect_mcp_client(
+        &self,
+        account_token: &str,
+        id: &str,
+        client_id: &str,
+    ) -> Result<(), RegistryError> {
+        let query = form_encode(&[("client_id", client_id)]);
+        self.mcp(
+            "DELETE",
+            &format!("/{id}/clients?{query}"),
+            account_token,
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn mcp(
+        &self,
+        method: &str,
+        path: &str,
+        account_token: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, RegistryError> {
+        let url = self.url(&format!("/mcp/endpoints{path}"));
         check(
             self.http
                 .json(method, &url, Some(account_token), body)
