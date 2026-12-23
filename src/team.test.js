@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { descendantsOf, discardCopy, foldsTeamResult, isTeamTool, leadOf, rolledStatus, teamDot, teamTool, workersOf } from './team.js'
+import { descendantsOf, discardCopy, foldsTeamResult, isTeamTool, leadOf, rolledStatus, rosterOrder, teamDot, teamGlance, teamTool, workersOf, workerLine } from './team.js'
 
 const chat = (id, status, parent = null, at = 0) => ({
   id,
@@ -98,20 +98,47 @@ test('a held-back clean says what would be lost and what the branch keeps', () =
 
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
-test('a narrow pane keeps a worker name whole and its actions inside the pane', () => {
-  const view = source('TeamBar.jsx')
+test('a worker row says what it does, or what it asks', () => {
+  const now = 10 * 3_600_000
+  const line = (session) => workerLine(session, now)
+  assert.deepEqual(line({ status: 'working', updated_at: now }), { text: 'Working', own: false, action: null, more: 0, age: null })
+  assert.deepEqual([line({ status: 'idle', updated_at: now - 4 * 60_000 })].map(({ text, age }) => [text, age]), [['Idle 4m ago', '4m']])
+  assert.equal(line({ status: 'idle', updated_at: now }).text, 'Idle just now')
+  assert.equal(line({ status: 'stopped', updated_at: now - 2 * 3_600_000 }).text, 'Stopped 2h ago')
+  assert.equal(line({ status: 'idle' }).text, 'Idle', 'no time is made up')
+  // The question itself, marked as the chat's own words so privacy mode blurs it.
+  assert.deepEqual(line({ status: 'waiting', attention: { kind: 'question', text: 'Both keys?', count: 3 } }),
+    { text: 'Both keys?', own: true, action: 'Answer', more: 2, age: null })
+  assert.deepEqual(line({ status: 'waiting', attention: { kind: 'approval', text: null, count: 1 } }),
+    { text: 'Needs your approval', own: false, action: 'Review', more: 0, age: null })
+  assert.equal(line({ status: 'waiting' }).action, 'Open', 'a daemon that names no reason still gets a way in')
+})
+
+test('whoever waits rises to the top, and the order holds while the list is in use', () => {
+  const member = (id, status, since, depth = 1) => ({ session: { id, status, attention: since ? { since } : null }, depth })
+  const members = [member('a', 'working'), member('b', 'waiting', 20, 2), member('c', 'idle'), member('d', 'waiting', 10)]
+  const ids = (list) => list.map(({ session }) => session.id).join('')
+  assert.equal(ids(rosterOrder(members)), 'dbac', 'longest waiting first, then the tree')
+  assert.equal(rosterOrder(members)[1].depth, 1, 'out of the tree it wears no indent')
+  assert.equal(ids(rosterOrder(members, ['a', 'b', 'c'])), 'abcd', 'held order stays, a new worker joins at the end')
+  assert.equal(ids(members), 'abcd', 'the list it was given is untouched')
+})
+
+test('a worker row never re-cuts its name, and its actions are reachable without a pointer', () => {
+  const row = source('WorkerRow.jsx')
   const css = source('team.css')
-  // The branch, the state and the actions share one wrapper after the name.
-  assert.match(view, /className="cv-team-name pv"[\s\S]*?<div className="cv-team-meta">[\s\S]*?className="cv-team-branch"[\s\S]*?className="cv-team-state"[\s\S]*?className="cv-team-actions"/)
-  // In a wide pane the wrapper is no box, so the row is the one line it was.
-  assert.match(css, /\.cv-team-meta \{\s*display: contents;\s*\}/)
-  const narrow = css.match(/@container workspace-pane \(max-width: 560px\) \{([\s\S]*?)\n\}/)?.[1] ?? ''
-  assert.match(narrow, /\.cv-team-row \{[^}]*flex-wrap: wrap;/)
-  assert.match(narrow, /\.cv-team-name \{[^}]*overflow-wrap: anywhere;[^}]*white-space: normal;/)
-  assert.match(narrow, /\.cv-team-meta \{[^}]*display: flex;[^}]*flex: 0 0 100%;[^}]*flex-wrap: wrap;/)
-  assert.match(narrow, /\.cv-team-actions \{[^}]*flex-wrap: wrap;/)
-  // The count stays beside the word at any width.
+  // The status column keeps the room this row's actions need.
+  assert.match(row, /'--cv-team-actions': actions\.length/)
+  assert.match(css, /minmax\(calc\(var\(--cv-team-actions, 0\) \* 26px - 5px\), auto\)/)
+  assert.match(css, /:has\(\.cv-team-actions :focus-visible\)\) \.cv-team-actions \{ opacity: 1;/)
+  // Icon buttons have names, and touch gets the same actions as a worded menu.
+  assert.match(row, /className="cv-team-btn" aria-label=\{label\} title=\{title\} onClick=\{run\}/)
+  assert.match(row, /<ContextMenu anchor=\{menu\} label="Worker actions"/)
+  assert.match(css, /@media \(hover: none\) \{[\s\S]*?\.cv-team--card \.cv-team-menu \{ display: grid; \}/)
+  assert.match(css, /\.cv-team:not\(\.cv-team--card\) \.cv-team-name \{ overflow-wrap: anywhere; white-space: normal; \}/)
   assert.match(css, /\.cv-team-title \{[^}]*white-space: nowrap;/)
+  // Rows glide only when motion is wanted.
+  assert.match(source('use-roster-order.js'), /if \(!before\?\.size \|\| still\(\)\) return/)
 })
 
 test('the question about a held-back clean unfolds under the rows and takes the focus', () => {
@@ -123,7 +150,7 @@ test('the question about a held-back clean unfolds under the rows and takes the 
   // The answer that deletes nothing has the focus, Escape gives it, and the
   // button that asked gets the focus back.
   assert.match(view, /if \(discard\) keepButton\.current\?\.focus\(/)
-  assert.match(view, /if \(event\.key === 'Escape'\) keep\(\)/)
+  assert.match(view, /if \(event\.key !== 'Escape'\) return[\s\S]{0,120}event\.preventDefault\(\)\s+keep\(\)/)
   assert.match(view, /<button ref=\{keepButton\} type="button" className="cv-team-btn" onClick=\{keep\}>\s*Keep the worktree/)
   assert.match(view, /asker\.current = event\.currentTarget\s+clean\(session, false\)/)
   assert.match(view, /if \(asker\.current\?\.isConnected\) asker\.current\.focus\(/)
@@ -136,4 +163,28 @@ test('the question about a held-back clean unfolds under the rows and takes the 
   assert.match(css, /\.cv-team-confirm p \{[^}]*overflow-wrap: anywhere;/)
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.cv-team-confirm \{\s*animation: none;/)
   assert.match(css, /html\[data-reduce-motion\] \.cv-team-confirm \{\s*animation: none;/)
+})
+
+test('the header button says who works under a chat, and who waits for the user', () => {
+  const under = (id, harness, status) => ({ id, harness, status, title: id, parent: { chat: 'lead', depth: 1, spawned_at: 1 } })
+  assert.equal(teamGlance([{ id: 'lead' }], 'lead'), null, 'no workers, no button')
+  const sessions = [{ id: 'lead' }, under('a', 'opencode', 'idle'), under('b', 'codex', 'waiting'), under('c', 'opencode', 'idle')]
+  const glance = teamGlance(sessions, 'lead')
+  assert.equal(glance.count, 3)
+  assert.deepEqual(glance.apps, ['opencode', 'codex'], 'each App once')
+  assert.equal(glance.dot, 'waiting')
+  assert.equal(glance.summary, '1 waiting for you, 2 idle')
+  assert.deepEqual(glance.waiting.map((s) => s.id), ['b'])
+})
+
+test('the workers island is there by default, outlives being hidden, and opens again for an answer that needs reading', () => {
+  const view = source('TeamBar.jsx')
+  assert.match(view, /hidden=\{floating && !shown\}/)
+  assert.match(view, /setNote\(session, errorCopy\(err\), \{ whileLive \}\)\s+reveal\.current\?\.\(\)/)
+  // Beside the text it stays through Esc and a press elsewhere.
+  assert.match(view, /const passing = floating && shown && over/)
+  // No click to see it: it shows until somebody hides it.
+  assert.match(source('settings.js'), /show_workers: raw\.show_workers !== false/)
+  assert.match(source('ChatView.jsx'), /const teamShown = teamDocks \? teamWanted : teamOver/)
+  assert.match(view, /useEscLayer\(passing,/)
 })

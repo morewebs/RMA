@@ -54,7 +54,7 @@
   padding-block-start: 6px;
 }
 
-.console-skeleton-input.is-chat { min-height: 38px; }
+.console-skeleton-tools.is-chat { min-height: 32px; }
 .console-skeleton.is-phone .console-skeleton-input { min-height: 24px; }
 
 .console-skeleton-tools {

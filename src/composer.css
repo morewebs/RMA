@@ -143,6 +143,7 @@ button.nc-meta:not(:disabled) {
   max-width: 100%;
 }
 
+.nc-permission-icon { flex: none; }
 .nc-meta .nc-picker-caret {
   flex: none;
   color: currentColor;
@@ -161,13 +162,13 @@ button.nc-meta:not(:disabled) {
   opacity: 1;
 }
 
-:is(.nc-meta, .nc-compact-app)[aria-expanded='true'] .nc-picker-caret {
+.nc-meta[aria-expanded='true'] .nc-picker-caret {
   transform: rotate(180deg);
 }
 
 /* A trigger that draws its own caret does not also take the generic
    unset chevron (sidebar.css), which would show a second one. */
-:is(.nc-meta, .nc-compact-app):has(> .nc-picker-caret)::after {
+.nc-meta:has(> .nc-picker-caret)::after {
   display: none;
 }
 
@@ -461,13 +462,13 @@ html[data-reduce-motion] .ca-remove {
 /* Pane width, rather than window width, decides when the controls need a
    second row. Keep every picker and the two primary actions reachable. */
 @container workspace-pane (max-width: 560px) {
-  .split-area.is-split :is(.nc-foot, .cv-foot) {
+  .split-area.is-split .nc-foot {
     display: grid;
     grid-template-columns: 32px minmax(0, 1fr);
     gap: 4px 8px;
   }
 
-  .split-area.is-split :is(.nc-foot, .cv-foot) > .nc-pickers {
+  .split-area.is-split .nc-foot > .nc-pickers {
     grid-column: 1 / -1;
     grid-row: 1;
     flex-wrap: wrap;
@@ -475,12 +476,12 @@ html[data-reduce-motion] .ca-remove {
     gap: 2px 4px;
   }
 
-  .split-area.is-split :is(.nc-foot, .cv-foot) > .ca-attach {
+  .split-area.is-split .nc-foot > .ca-attach {
     grid-column: 1;
     grid-row: 2;
   }
 
-  .split-area.is-split :is(.nc-foot, .cv-foot) > .nc-send-group {
+  .split-area.is-split .nc-foot > .nc-send-group {
     grid-column: 2;
     grid-row: 2;
     flex-wrap: wrap;
@@ -546,16 +547,28 @@ html[data-reduce-motion] .ca-remove {
   min-width: 0;
   margin-top: 8px;
 }
+/* A chat's field shares that row; a long message or a phone gives the field a
+   row of its own. */
+.cv-foot.is-compact-composer { gap: 4px 2px; margin-top: 0; }
+.cv-foot.is-compact-composer > .nc-send-group { gap: 2px; }
+.cv-foot.is-compact-composer:is(.is-tall, .is-stacked) { flex-wrap: wrap; }
 :is(.cv-foot, .nc-foot).is-compact-composer > .nc-pickers { display: none; }
-.nc-compact-app { display: flex; align-items: center; gap: 7px; flex: 1 1 0; min-width: 0; height: 32px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-.nc-compact-app :is(.nc-control-label, .nc-provider-name) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nc-compact-app .nc-provider { min-width: 0; }
-.nc-compact-app svg { flex: none; }
-.nc-compact-app:disabled { cursor: default; }
-.nc-compact-app:hover:not(:disabled), .nc-compact-app[aria-expanded="true"] { background: var(--bg-hover); color: var(--text-1); }
 .nc-compact-options { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; color: var(--text-3); background: transparent; cursor: pointer; }
 .nc-compact-options:hover, .nc-compact-options[aria-expanded='true'] { color: var(--text-1); background: var(--bg-hover); }
-.nc-compact-app:focus-visible, .nc-compact-options:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-:is(.cv-foot, .nc-foot).is-compact-composer > .nc-send-group { display: flex; flex: none; flex-wrap: nowrap; gap: 5px; margin-left: 0; }
+.nc-compact-options:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.nc-compact-run { display: flex; align-items: center; flex: 0 1 auto; gap: 6px; width: auto; min-width: 0; height: 28px; padding: 0 8px; color: var(--text-2); font: 500 12px var(--font-sans); }
+.nc-compact-run > .nc-control-label { max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nc-compact-run[aria-expanded='true'] > .nc-picker-caret { transform: rotate(180deg); }
+:is(.cv-foot.is-stacked, .nc-foot) > .nc-compact-run { margin-right: auto; }
+/* A pane this narrow keeps the message its room: the mark speaks alone. */
+@container workspace-pane (max-width: 440px) { .cv-foot:not(.is-stacked) > .nc-compact-run > .nc-control-label { display: none; } }
+@container workspace-pane (max-width: 940px) {
+  .cv-foot .nc-app-name { display: none; }
+  /* The mark alone belongs to the model beside it: together they say what runs. */
+  .cv-foot .nc-pickers > .nc-run-app { padding-inline: 6px; }
+  .cv-foot .nc-pickers > .nc-run-app + .nc-meta { margin-left: -4px; padding-left: 4px; }
+}
+:is(.cv-foot, .nc-foot).is-compact-composer > .nc-send-group { display: flex; flex: none; flex-wrap: nowrap; margin-left: 0; }
+.nc-foot.is-compact-composer > .nc-send-group { gap: 5px; }
 :is(.cv-foot, .nc-foot).is-compact-composer > .nc-send-group > .nc-meta { display: none; }
-.split-area.is-split :is(.nc-box, .cv-box) > textarea { min-height: 48px; }
+.split-area.is-split .nc-box > textarea { min-height: 48px; }

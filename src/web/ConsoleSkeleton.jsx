@@ -9,12 +9,21 @@ function Status({ children }) {
 }
 
 function ComposerContents({ chat = false }) {
+  if (chat) {
+    return (
+      <div className="cv-foot console-skeleton-tools is-chat">
+        <Line width="32px" className="console-skeleton-chip" />
+        <Line width="96px" />
+        <Line width="32px" className="console-skeleton-chip console-skeleton-send" />
+      </div>
+    )
+  }
   return (
     <>
-      <div className={`console-skeleton-input${chat ? ' is-chat' : ''}`}>
+      <div className="console-skeleton-input">
         <Line width="clamp(84px, 42%, 144px)" />
       </div>
-      <div className={chat ? 'cv-foot console-skeleton-tools' : 'nc-foot console-skeleton-tools'}>
+      <div className="nc-foot console-skeleton-tools">
         <Line width="32px" className="console-skeleton-chip" />
         <Line width="72px" className="console-skeleton-chip" />
         <Line width="30px" className="console-skeleton-chip console-skeleton-send" />

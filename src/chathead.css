@@ -1,19 +1,41 @@
+/* One row: the name, where the chat runs, then its actions. The same height as
+   a pane's bar, so splitting the window does not move the conversation. */
 .ch {
   flex: none;
   display: grid;
-  grid-template: "title actions" auto "meta meta" auto / minmax(0, 1fr) auto;
+  grid-template: "title meta actions" 40px / fit-content(60%) minmax(0, 1fr) auto;
   align-items: center;
-  column-gap: 12px;
-  row-gap: 3px;
-  padding: 12px var(--cv-gutter) 11px;
+  column-gap: 8px;
+  padding: 0 8px 0 16px;
   border-bottom: 1px solid var(--line);
 }
 
 .ch-title {
   grid-area: title;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
   margin: 0;
   color: var(--text-1);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* While the name is edited it takes the details' room, and they wait unseen
+   rather than being pushed along the row. */
+.ch:has(.ct-edit) { grid-template-columns: minmax(0, 520px) minmax(0, 1fr) auto; }
+.ch:has(.ct-edit) .ch-meta { visibility: hidden; }
+
+/* A phone keeps the name and the details on rows of their own. */
+.ch--stacked {
+  grid-template: "title actions" auto "meta meta" auto / minmax(0, 1fr) auto;
+  row-gap: 3px;
+  padding: 12px var(--cv-gutter) 11px;
+}
+
+.ch--stacked .ch-title {
+  display: block;
   font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -107,6 +129,7 @@
 
 .ch-actions {
   grid-area: actions;
+  gap: 2px;
 }
 
 .ch-action {
@@ -162,7 +185,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 5px 10px;
-  padding: 6px 0 1px;
+  padding: 6px 0 8px;
   color: var(--text-2);
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -205,14 +228,6 @@
   padding: 0;
 }
 
-/* The pane itself already names the chat, so its header needs just one row. */
-.split-area.is-split .ch {
-  grid-template: "meta actions" auto / minmax(0, 1fr) auto;
-  padding-block: 4px;
-}
-
-.split-area.is-split .ch-title { display: none; }
-
 .is-mobile .ch {
   padding: 4px var(--cv-gutter) 8px;
   row-gap: 1px;
@@ -243,5 +258,5 @@
 }
 
 @media (max-width: 640px) {
-  .ch { padding-block: 6px 8px; }
+  .ch--stacked { padding-block: 6px 8px; }
 }

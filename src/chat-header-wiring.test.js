@@ -10,6 +10,11 @@ test('both desktop panes and signed-in web shell rename their own chat', () => {
   assert.match(app, /<ChatView key=\{paneChat\.id\}[^\n]*\n\s*onRename=\{\(\) => openRename\(paneChat\.id\)\}/)
   assert.match(read('./web/WebShell.jsx'), /onRename=\{paired \? null : \(\) => openRename\(paneChat\.id\)\}/)
   assert.match(read('./ChatView.jsx'), /<ChatHeader[\s\S]*onRename=\{onRename\}/)
+  // The name in the header is edited in place, through the same save.
+  assert.match(app, /onRetitle=\{\(next\) => renameTo\(chat\.id, next\)\}/)
+  assert.match(app, /onRetitle=\{\(next\) => renameTo\(paneChat\.id, next\)\}/)
+  assert.match(app, /<SplitArea[\s\S]*onRetitle=\{renameTo\}/)
+  assert.match(read('./web/WebShell.jsx'), /onRetitle=\{paired \? null : renameTo\}/)
 })
 
 test('composer actions are icon-only, stop interrupts cleanly, and sending auto-resumes stopped chats', () => {

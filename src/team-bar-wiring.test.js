@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs'
 
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 const bar = source('TeamBar.jsx')
+const row = source('WorkerRow.jsx')
 
 test('Stop all reads the outcome and names each worker that did not stop on its own row', () => {
   assert.match(bar, /const outcome = await stopTeam\(chat\.id\)/)
@@ -25,8 +26,9 @@ test('Stop all reads the outcome and names each worker that did not stop on its 
 test('a row keeps its own outcome in a slot under it, eased open, instead of one shared line', () => {
   // Errors from Stop, Interrupt and Clean on any row used to share one line
   // under the bar, with no name and no count.
-  assert.match(bar, /<MotionFold open=\{Boolean\(note\)\}>/)
-  assert.match(bar, /className="cv-team-note"/)
+  assert.match(bar, /note=\{noteOf\(session\)\}/)
+  assert.match(row, /<MotionFold open=\{Boolean\(note\)\}>/)
+  assert.match(row, /className="cv-team-note"/)
   assert.match(bar, /act\(session, \(\) => stopChat\(session\.id\), \{ whileLive: true \}\)/)
   assert.match(bar, /act\(session, \(\) => interruptChat\(session\.id\)\)/)
   // A stop's note stays while the worker is still running, and goes when it
@@ -57,7 +59,8 @@ test('Clean runs on the daemon that runs the lead, never on a copy here', () => 
 })
 
 test('a worker waiting for the user opens beside the lead at the decision it waits on', () => {
-  assert.match(bar, /className="cv-team-state cv-team-state--ask"/)
+  assert.match(row, /<div className="cv-team-ask">[\s\S]*?<button type="button" onClick=\{onOpen\}/)
+  assert.match(row, /className="cv-team-name pv" onClick=\{onOpen\}/)
   assert.match(bar, /requestBeside\(\{ from: chat\.id, chat: session\.id, decision: session\.attention\?\.id \?\? null \}\)/)
   const placement = source('team-placement.js')
   assert.match(placement, /export function requestBeside\(\{ from, chat, decision = null \}\)/)
