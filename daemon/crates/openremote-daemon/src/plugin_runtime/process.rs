@@ -101,9 +101,18 @@ pub struct Conn {
     /// requests are being answered.
     spoke: StdMutex<Instant>,
     asking: AtomicU64,
+    /// What it said it handles beyond protocol 1's first shape, in its answer
+    /// to `initialize`.
+    accepts: OnceLock<Vec<String>>,
 }
 
 impl Conn {
+    /// Whether the plugin named `word` in its `accepts`.
+    pub fn accepts(&self, word: &str) -> bool {
+        let said = self.accepts.get();
+        said.is_some_and(|words| words.iter().any(|w| w == word))
+    }
+
     pub fn is_alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
     }
@@ -483,6 +492,7 @@ async fn start(
         started: Instant::now(),
         spoke: StdMutex::new(Instant::now()),
         asking: AtomicU64::new(0),
+        accepts: OnceLock::new(),
     });
     tokio::spawn(read_stdout(Arc::clone(&conn), stdout, requests, slot));
     tokio::spawn(read_stderr(spec.id.clone(), stderr));
@@ -503,7 +513,12 @@ async fn start(
     });
     let answer = conn.call("initialize", hello, HANDSHAKE).await;
     let spoken = match answer {
-        Ok(reply) => reply.get("protocol").and_then(Value::as_u64),
+        Ok(reply) => {
+            let words = reply.get("accepts").and_then(Value::as_array);
+            let words = words.into_iter().flatten().filter_map(Value::as_str);
+            let _ = conn.accepts.set(words.map(String::from).collect());
+            reply.get("protocol").and_then(Value::as_u64)
+        }
         Err(e) => {
             conn.kill().await;
             return Err(format!("the plugin did not start: {e}"));
