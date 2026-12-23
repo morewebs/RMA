@@ -2122,6 +2122,48 @@ fn a_subagents_request_outlives_the_turn_but_not_the_process() {
     );
 }
 
+/// A chat can wait for a subagent with its own turn over: that work is done,
+/// so a restart stops it. One that waited inside its turn lost work.
+#[test]
+fn a_restart_fails_a_waiting_chat_only_when_its_turn_was_open() {
+    for ended in [true, false] {
+        let dir = std::env::temp_dir().join(format!("or-waiting-{}", uuid::Uuid::new_v4()));
+        let mut store = Store::open(dir.clone()).unwrap();
+        let s = session();
+        let sid = s.id;
+        let mut asked = decision(&s);
+        asked.harness_request["openremote_from_subagent"] = serde_json::json!(true);
+        store
+            .append(sid, EventPayload::SessionCreated { session: s })
+            .unwrap();
+        let turn = store.bump_turn(&sid).unwrap();
+        let mut events = vec![
+            EventPayload::TurnStarted { turn },
+            EventPayload::DecisionRequested { decision: asked },
+        ];
+        if ended {
+            events.push(EventPayload::TurnCompleted {
+                turn,
+                outcome: "success".into(),
+                coarse: TurnOutcome::Completed,
+            });
+        }
+        events.push(EventPayload::SessionStatusChanged {
+            status: SessionStatus::Waiting,
+            reason: None,
+        });
+        store.append_batch(sid, events).unwrap();
+        drop(store);
+        let status = Store::open(dir).unwrap().session(&sid).unwrap().status;
+        let wanted = if ended {
+            SessionStatus::Stopped
+        } else {
+            SessionStatus::Failed
+        };
+        assert_eq!(status, wanted, "turn ended: {ended}");
+    }
+}
+
 /// Claude Code keeps "allow for this chat" in its own process. Codex's word
 /// stays on the chat as before.
 #[test]

@@ -45,7 +45,9 @@ export function semanticActionTone(kind) {
  * Returns the exact plain-English decision buttons for an approval card.
  * High-risk website password/2FA handoff prompts offer only the 2-button
  * human handoff choices. An approval that can only be given once leaves out the
- * two lasting ones. All others offer the 4 scoped choices.
+ * two lasting ones. One with no action kind (every Extra Vigilant ask) cannot
+ * hold past this chat, so it leaves out "Always allow". All others offer the 4
+ * scoped choices.
  */
 export function approvalOptionsFor(approval) {
   if (approval?.handoff_only === true) {
@@ -56,7 +58,7 @@ export function approvalOptionsFor(approval) {
   }
   const lasting = approval?.once_only === true ? [] : [
     { id: 'allow_conversation', label: 'Allow for this chat', tone: 'default' },
-    { id: 'always_allow', label: 'Always allow', tone: 'default' },
+    ...(approval?.action_kind ? [{ id: 'always_allow', label: 'Always allow', tone: 'default' }] : []),
   ]
   return [
     { id: 'allow_once', label: 'Allow once', tone: 'primary' },

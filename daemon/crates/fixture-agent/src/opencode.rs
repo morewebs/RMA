@@ -7,7 +7,8 @@
 //! Scenarios: `plain` completes a turn; `ask` requests a permission
 //! (`permission.v2.asked`) and reflects the reply (once/always → run,
 //! reject → denied); `subagent` ends its turn while a session it started
-//! still waits for a permission, and `subagent-form` for a form; `question` asks a structured question; `drop`
+//! still waits for a permission (`subagent-lost` has settled it without a
+//! word, and answers 404), and `subagent-form` for a form; `question` asks a structured question; `drop`
 //! closes every event connection cleanly from mid-turn onward;
 //! `reconnect-once` finishes the turn on the next connection.
 
@@ -186,6 +187,11 @@ impl Server {
                         && p.contains("/permission/")
                         && p.ends_with("/reply") =>
                 {
+                    if self.scenario == "subagent-lost" {
+                        let gone = json!({"name": "NotFoundError"});
+                        respond_json(&mut stream, 404, gone)?;
+                        continue;
+                    }
                     let key = if self.is_v2() { "decision" } else { "reply" };
                     let choice = body
                         .get(key)
@@ -269,7 +275,7 @@ impl Server {
                 "id": evt(), "type": "session.execution.succeeded",
                 "data": {"sessionID": session}
             })),
-            "subagent" => {
+            "subagent" | "subagent-lost" => {
                 let child = "ses_child_1";
                 self.broadcast(json!({
                     "id": evt(), "type": "session.created",
@@ -283,6 +289,9 @@ impl Server {
                     }
                 }));
                 self.finish(session, text, true);
+                if self.scenario == "subagent-lost" {
+                    return;
+                }
                 if let Some(choice) = self.wait_for_reply("permission") {
                     self.broadcast(json!({
                         "id": evt(), "type": "permission.replied",

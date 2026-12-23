@@ -380,7 +380,8 @@ impl Store {
 
     /// Chats that were running here when the daemon died: mid-turn deaths
     /// lose work (failed, reason recorded), quiet ones just need a resume
-    /// (stopped), and their pending decisions retire silently. A private
+    /// (stopped), and their pending decisions retire silently. A chat that
+    /// waited only for a subagent, its own turn over, is a quiet one. A private
     /// chat changes silently, as always; a synced one records the change as
     /// an event so the user's other devices learn of it. Copies of chats
     /// running on another device are that device's business.
@@ -393,7 +394,12 @@ impl Store {
             .map(|s| (s.id, s.status, s.executor.is_some()))
             .collect();
         for (id, was, synced) in &crashed {
-            let status = if matches!(was, SessionStatus::Working | SessionStatus::Waiting) {
+            let mid_turn = match was {
+                SessionStatus::Working => true,
+                SessionStatus::Waiting => self.current_turn_open(id) != Some(false),
+                _ => false,
+            };
+            let status = if mid_turn {
                 SessionStatus::Failed
             } else {
                 SessionStatus::Stopped
@@ -2356,6 +2362,33 @@ impl Store {
             }
         }
         Ok(out)
+    }
+
+    /// Whether the chat's current turn is still open, by the transcript.
+    /// `None` when it never says so.
+    pub fn current_turn_open(&self, id: &SessionId) -> Option<bool> {
+        let session = self.session(id).ok()?;
+        let current = session.next_turn.saturating_sub(1);
+        if session.next_turn == 0 {
+            return Some(false); // no turn was ever started
+        }
+        let events = self.events_after(id, None).ok()?;
+        // Scan back over everything to the last word on the current
+        // turn: messages, notes, status changes, and daemon errors
+        // all belong to a turn and never decide its state. The first
+        // turn-scoped event found (walking back) is that word.
+        let decided = events.iter().rev().find(|event| {
+            matches!(
+                &event.payload,
+                EventPayload::TurnStarted { turn, .. }
+                | EventPayload::TurnCompleted { turn, .. }
+                    if *turn == current
+            )
+        });
+        // Its own start, with no boundary after, leaves it open. No word
+        // on the current turn at all (a heal, a torn write) is no answer:
+        // never a guess from silence.
+        decided.map(|event| matches!(&event.payload, EventPayload::TurnStarted { .. }))
     }
 
     fn event_log(&self, session_id: &SessionId) -> PathBuf {

@@ -858,6 +858,40 @@ async fn an_opencode_subagents_permission_outlives_the_turn() {
     );
 }
 
+/// OpenCode settled a subagent's permission and the word of it was lost.
+/// Answering it closes it, so the chat does not wait for good.
+#[tokio::test]
+async fn answering_a_request_opencode_no_longer_knows_closes_it() {
+    let (daemon, ws) = opencode_daemon(Some("subagent-lost")).await;
+    let id = create_opencode(&daemon, &ws).await;
+    until_status(&daemon, &id, &["idle"]).await;
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "ocl-1", "text": "hand it on"})),
+    )
+    .await;
+    let path = format!("/sessions/{id}/events");
+    let events = until_count(&daemon, &path, "turn.completed", 1).await;
+    let decision = events
+        .iter()
+        .find(|(_, p)| kind(p) == "decision.requested")
+        .map(|(_, p)| p["decision"]["id"].as_str().expect("id").to_string())
+        .expect("the subagent asked");
+    until_status(&daemon, &id, &["waiting"]).await;
+    let answer = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{decision}/answer"),
+        Some(json!({"request_id": "ocl-a", "choice": "once"})),
+    )
+    .await;
+    assert_eq!(answer.status, 409, "raw: {}", answer.raw);
+    until_status(&daemon, &id, &["idle"]).await;
+    until_count(&daemon, &path, "decision.retired", 1).await;
+}
+
 /// "Send now and dismiss the question" with a subagent's question: the
 /// subagent is stopped, the message goes in, and the chat's own turn, when one
 /// runs, is not cut short for it.

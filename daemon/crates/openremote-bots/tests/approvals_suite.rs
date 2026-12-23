@@ -92,6 +92,37 @@ fn an_allowed_call_goes_through_once_and_only_as_it_was_asked() {
 }
 
 #[test]
+fn an_approval_says_which_call_it_lets_through() {
+    let tmp = TempDir::new().unwrap();
+    let policy = vigilant(&tmp);
+    let routine = |instruction: &str| {
+        let args = json!({"name": "n", "instruction": instruction});
+        ask(&policy, &call("create_routine"), &args).summary
+    };
+    let first = routine("Water the\nplants");
+    assert!(first.starts_with("create_routine: "), "{first}");
+    assert!(
+        first.contains(r#"instruction = "Water the\nplants""#),
+        "{first}"
+    );
+    assert!(first.contains("Extra Vigilant"), "{first}");
+    assert_ne!(first, routine("Sell the plants"));
+
+    // Two long ones that differ only at the end.
+    let long = "x".repeat(5_000);
+    let (one, two) = (routine(&format!("{long}1")), routine(&format!("{long}2")));
+    assert_ne!(one, two);
+    assert!(
+        one.contains("5003 characters") && one.len() < 1_000,
+        "{one}"
+    );
+
+    let risky = json!({"instruction": "DROP TABLE users"});
+    let risky = ask(&policy, &call("create_routine"), &risky).summary;
+    assert!(risky.contains("DROP TABLE users"), "{risky}");
+}
+
+#[test]
 fn two_calls_at_once_cannot_share_one_approval() {
     let tmp = TempDir::new().unwrap();
     let policy = vigilant(&tmp);
@@ -268,6 +299,8 @@ fn a_password_step_stays_with_the_person_whatever_was_approved() {
     assert!(matches!(first.verdict, PolicyVerdict::Handoff { .. }));
     let approval = first.approval.unwrap();
     assert!(approval.handoff_only && approval.once_only);
+    // What is typed there can be the password itself.
+    assert!(!approval.summary.contains("users"), "{}", approval.summary);
     policy
         .decide_approval(&approval.id, ApprovalDecisionKind::AllowOnce)
         .unwrap();

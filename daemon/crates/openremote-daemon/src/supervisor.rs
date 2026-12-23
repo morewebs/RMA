@@ -3980,6 +3980,7 @@ impl Supervisor {
         self.hold_queue(id)?;
         if let Some(ended) = self.drop_held(id, &entry).await? {
             drop(order);
+            self.refuse_subagent_requests(id, false).await;
             self.team_held_turn_interrupted(id, ended).await;
             self.after_turn(id, ended).await;
             return Ok(());
@@ -4254,30 +4255,7 @@ impl Supervisor {
     /// Whether the chat's current turn is still open, by the transcript.
     /// `None` when it never says so.
     fn current_turn_open(&self, id: &SessionId) -> Option<bool> {
-        self.with_store(|s| {
-            let session = s.session(id).ok()?;
-            let current = session.next_turn.saturating_sub(1);
-            if session.next_turn == 0 {
-                return Some(false); // no turn was ever started
-            }
-            let events = s.events_after(id, None).ok()?;
-            // Scan back over everything to the last word on the current
-            // turn: messages, notes, status changes, and daemon errors
-            // all belong to a turn and never decide its state. The first
-            // turn-scoped event found (walking back) is that word.
-            let decided = events.iter().rev().find(|event| {
-                matches!(
-                    &event.payload,
-                    EventPayload::TurnStarted { turn, .. }
-                    | EventPayload::TurnCompleted { turn, .. }
-                        if *turn == current
-                )
-            });
-            // Its own start, with no boundary after, leaves it open. No word
-            // on the current turn at all (a heal, a torn write) is no answer:
-            // never a guess from silence.
-            decided.map(|event| matches!(&event.payload, EventPayload::TurnStarted { .. }))
-        })
+        self.with_store(|s| s.current_turn_open(id))
     }
 
     /// Whether a turn is running. A chat can also wait for a person with no
@@ -4702,9 +4680,21 @@ impl Supervisor {
         };
         forget_live_settings(id);
         lock_recovering(&self.stderr_ring).remove(id);
-        self.forget_replaced_process(id)?;
-        supervisor.spawn_pump(*id, generation, rx);
-        Ok(())
+        supervisor.take_over(id, generation, rx)
+    }
+
+    /// Read the process that now runs the chat, then settle what the one
+    /// before it held. In that order: a failed write must not leave a live
+    /// process that nobody listens to. The caller holds the chat's order lock,
+    /// so nothing the new process says is applied before the old is settled.
+    fn take_over(
+        self: &Arc<Self>,
+        id: &SessionId,
+        generation: Uuid,
+        rx: mpsc::Receiver<DriverEvent>,
+    ) -> Result<(), SupervisorError> {
+        self.spawn_pump(*id, generation, rx);
+        self.forget_replaced_process(id)
     }
 
     /// What the process just replaced held went with it: its open requests can
@@ -4909,7 +4899,7 @@ impl Supervisor {
                 .iter()
                 .any(|decision| decision.id != *decision_id && decision.blocks_turn())
         });
-        let outcome = entry
+        let answered = entry
             .driver
             .lock()
             .await
@@ -4919,7 +4909,19 @@ impl Supervisor {
                 &decision.harness_request,
                 decision.tool_name.as_deref(),
             )
-            .await?;
+            .await;
+        let outcome = match answered {
+            // The App settled it and the word of that was lost. No turn's end
+            // closes a subagent's request, so it is closed here.
+            Err(openremote_harness::DriverError::NotFound(err)) if decision.from_subagent() => {
+                eprintln!("session {session_id}: a subagent's request is gone: {err}");
+                self.close_request(&session_id, &harness_ref)?;
+                return Err(SupervisorError::Conflict(
+                    "The App no longer waits for this answer, so the request is closed.".into(),
+                ));
+            }
+            answered => answered?,
+        };
         {
             let mut payloads = vec![EventPayload::DecisionResponded {
                 decision_id: *decision_id,

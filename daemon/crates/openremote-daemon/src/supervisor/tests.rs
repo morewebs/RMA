@@ -1650,3 +1650,66 @@ async fn a_request_that_cannot_be_turned_down_does_not_leave_the_chat_waiting() 
         );
     }
 }
+
+/// A message a plugin's hook still holds is dropped by Stop, and what a
+/// subagent asks is turned down by that same Stop.
+#[tokio::test]
+async fn a_stop_that_drops_a_held_message_turns_a_subagents_request_down_too() {
+    let (supervisor, id, decision) = chat_with_a_subagents_request().await;
+    supervisor.pump_one(&id, turn_ends()).await.expect("ended");
+    let turn = supervisor.with_store(|s| s.bump_turn(&id)).expect("turn");
+    let working = EventPayload::SessionStatusChanged {
+        status: SessionStatus::Working,
+        reason: None,
+    };
+    supervisor
+        .emit_all(&id, vec![working, EventPayload::TurnStarted { turn }])
+        .expect("open turn");
+    let (cancel, _held) = oneshot::channel();
+    let entry = supervisor.entry(&id).await.expect("entry");
+    lock_recovering(&entry.hooking).replace(cancel);
+
+    supervisor.interrupt(&id).await.expect("stops");
+    assert_eq!(
+        supervisor.decision(&decision).expect("decision").state,
+        DecisionState::Retired
+    );
+    assert_eq!(
+        supervisor.session(&id).expect("session").status,
+        SessionStatus::Idle
+    );
+}
+
+/// A write that fails while the old process is settled must not leave the new
+/// one unheard.
+#[tokio::test]
+async fn a_new_process_is_heard_even_when_settling_the_old_one_fails() {
+    let (supervisor, id, _) = chat_with_a_subagents_request().await;
+    supervisor.pump_one(&id, turn_ends()).await.expect("ended");
+    let entry = supervisor.entry(&id).await.expect("entry");
+    let generation = lock_recovering(&entry.process).generation;
+    let (tx, rx) = mpsc::channel(4);
+
+    // A folder in the file's place: the state cannot be saved.
+    let state = supervisor.with_store(|s| s.dir().join("state.json"));
+    std::fs::remove_file(&state).expect("state file");
+    std::fs::create_dir(&state).expect("in its place");
+    assert!(supervisor.take_over(&id, generation, rx).is_err());
+    std::fs::remove_dir(&state).expect("writable again");
+
+    tx.send(subagent_asks("cr-new"))
+        .await
+        .expect("a pump reads");
+    let heard = async {
+        while !supervisor
+            .decisions(&id)
+            .iter()
+            .any(|d| d.harness_ref.as_deref() == Some("cr-new"))
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), heard)
+        .await
+        .expect("the new process is heard");
+}

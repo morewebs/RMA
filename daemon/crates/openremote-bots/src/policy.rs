@@ -845,6 +845,55 @@ impl PendingApproval {
     }
 }
 
+/// How many arguments an approval names, and how much of each it shows.
+const SHOWN_ARGUMENTS: usize = 12;
+const SHOWN_HEAD_CHARS: usize = 300;
+const SHOWN_TAIL_CHARS: usize = 80;
+
+/// What an approval says of its call: the tool, each argument, and why it is
+/// asked. A yes lets exactly this call run, so the person must see which it
+/// is. A step they do themselves can hold a password, so its arguments stay
+/// out.
+fn call_summary(tool: &str, arguments: &Value, handoff_only: bool, reason: &str) -> String {
+    let shown = match arguments {
+        _ if handoff_only => String::new(),
+        Value::Null => String::new(),
+        Value::Object(fields) => {
+            let mut parts: Vec<String> = fields
+                .iter()
+                .take(SHOWN_ARGUMENTS)
+                .map(|(name, value)| format!("{} = {}", shorten(name), shorten_value(value)))
+                .collect();
+            if fields.len() > SHOWN_ARGUMENTS {
+                parts.push(format!("and {} more", fields.len() - SHOWN_ARGUMENTS));
+            }
+            parts.join(", ")
+        }
+        other => shorten_value(other),
+    };
+    if shown.is_empty() {
+        format!("{tool}. {reason}")
+    } else {
+        format!("{tool}: {shown}. {reason}")
+    }
+}
+
+/// A value as JSON, which keeps it on one line and shows where it ends.
+fn shorten_value(value: &Value) -> String {
+    shorten(&value.to_string())
+}
+
+/// The start and the end of a long text, and how long it is.
+fn shorten(text: &str) -> String {
+    let length = text.chars().count();
+    if length <= SHOWN_HEAD_CHARS + SHOWN_TAIL_CHARS {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(SHOWN_HEAD_CHARS).collect();
+    let tail: String = text.chars().skip(length - SHOWN_TAIL_CHARS).collect();
+    format!("{head} ... {tail} ({length} characters)")
+}
+
 fn same_tool(a: &str, b: &str) -> bool {
     canonical_bot_tool(a) == canonical_bot_tool(b)
 }
@@ -1316,7 +1365,7 @@ impl PolicyStore {
         let _guard = lock_state();
         let mut state = self.load()?;
         let mut result = evaluate(&state, &ctx, guard_rules);
-        let (summary, action_kind, handoff_only) = match &result.final_verdict {
+        let (reason, action_kind, handoff_only) = match &result.final_verdict {
             PolicyVerdict::Allow { .. } | PolicyVerdict::Deny { .. } => {
                 return Ok(CallAuthorization {
                     verdict: result.final_verdict,
@@ -1377,7 +1426,7 @@ impl PolicyStore {
                     session_id: ctx.session_id.clone(),
                     bot_id: ctx.bot_id.clone(),
                     tool_name: ctx.tool_name.clone(),
-                    summary,
+                    summary: call_summary(&ctx.tool_name, arguments, handoff_only, &reason),
                     action_kind,
                     handoff_only,
                     status: "pending".to_string(),

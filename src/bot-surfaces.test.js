@@ -282,6 +282,18 @@ test('ApprovalCard offers 4 scoped decisions normally and 2 human-handoff option
   const once = approvalOptionsFor({ id: 'ap-3', action_kind: 'payment', once_only: true })
   assert.deepEqual(once.map((o) => o.id), ['allow_once', 'deny'])
 
+  // Extra Vigilant asks name no action kind, and "always" would hold for this chat only.
+  for (const action_kind of [undefined, null]) {
+    assert.deepEqual(
+      approvalOptionsFor({ id: 'ap-4', action_kind }).map((o) => o.id),
+      ['allow_once', 'allow_conversation', 'deny'],
+    )
+  }
+
+  // The daemon's words name the call, and reach the card as they are.
+  const said = 'create_routine: name = "n". Extra Vigilant mode asks before every state-changing action'
+  assert.equal(formatApprovalTarget({ tool_name: 'create_routine', summary: said }), said)
+
   // Never dumps raw JSON verbatim.
   const summarized = formatApprovalTarget({
     action_kind: 'send_external',

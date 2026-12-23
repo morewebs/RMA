@@ -29,6 +29,9 @@ pub enum DriverError {
     Protocol(String),
     #[error("harness rejected the call: {0}")]
     Harness(String),
+    /// The App does not know what the call was about, or no longer does.
+    #[error("harness rejected the call: {0}")]
+    NotFound(String),
     #[error("harness process is gone")]
     Gone,
 }
