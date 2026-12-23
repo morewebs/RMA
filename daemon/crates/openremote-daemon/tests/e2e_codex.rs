@@ -955,3 +955,99 @@ async fn a_codex_that_logs_heavily_while_starting_still_starts() {
     let id = created.body["id"].as_str().expect("session id");
     until_status(&daemon, id, &["idle"]).await;
 }
+
+/// The chat's own reply and turn end stay its own while a subagent works, and
+/// what the subagent asks after that turn is still answered.
+#[tokio::test]
+async fn a_codex_subagent_outlives_the_turn_and_its_approval_is_still_answered() {
+    let (daemon, ws) = codex_daemon(Some("subagent")).await;
+    let id = create_codex(&daemon, &ws).await;
+    until_status(&daemon, &id, &["idle"]).await;
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "sub-1", "text": "hand it on"})),
+    )
+    .await;
+    let path = format!("/sessions/{id}/events");
+    let events = until_count(&daemon, &path, "decision.requested", 1).await;
+    let of = |wanted: &str| -> Vec<Value> {
+        events
+            .iter()
+            .filter(|(_, p)| kind(p) == wanted)
+            .map(|(_, p)| p.clone())
+            .collect()
+    };
+    assert_eq!(of("turn.completed").len(), 1, "{}", dump(&events));
+    let said = of("message.added");
+    assert!(
+        said.iter().all(|m| m["message"]["text"] != "child words"),
+        "{said:?}"
+    );
+    let context: Vec<_> = of("context.used")
+        .iter()
+        .map(|c| c["used"].clone())
+        .collect();
+    assert_eq!(context, [json!(300)], "only the chat's own");
+    let command = of("tool.started")
+        .into_iter()
+        .find(|t| t["name"] == "commandExecution")
+        .expect("the subagent's command");
+    assert_eq!(command["parent_call_id"], "call-1");
+
+    // Asked with no turn open: the chat waits for the user, then rests.
+    let waiting = until_status(&daemon, &id, &["waiting"]).await;
+    assert_eq!(waiting["status"], "waiting");
+    let decision = of("decision.requested")[0]["decision"]["id"]
+        .as_str()
+        .expect("decision id")
+        .to_string();
+    let answer = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{decision}/answer"),
+        Some(json!({"request_id": "sub-a", "choice": "accept"})),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "raw: {}", answer.raw);
+    until_status(&daemon, &id, &["idle"]).await;
+    let calls = std::fs::read_to_string(ws.path().join("fixture-codex-calls")).unwrap();
+    assert!(calls.contains("child accept"), "{calls}");
+
+    // A second one, still open when the user goes on: the message starts a
+    // turn of its own, and Stop turns the request down.
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "sub-2", "text": "again"})),
+    )
+    .await;
+    until_count(&daemon, &path, "decision.requested", 2).await;
+    until_status(&daemon, &id, &["waiting"]).await;
+    std::fs::write(ws.path().join("fixture-release"), "").unwrap();
+    let sent = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "sub-3", "text": "meanwhile"})),
+    )
+    .await;
+    assert!(sent.status < 300, "raw: {}", sent.raw);
+    let events = until_count(&daemon, &path, "turn.completed", 3).await;
+    let turns = events.iter().filter(|(_, p)| kind(p) == "turn.started");
+    assert_eq!(turns.count(), 3, "{}", dump(&events));
+    until_status(&daemon, &id, &["waiting"]).await;
+    let stopped = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/interrupt"),
+        Some(json!({"request_id": "sub-i"})),
+    )
+    .await;
+    assert!(stopped.status < 300, "raw: {}", stopped.raw);
+    until_status(&daemon, &id, &["idle"]).await;
+    let calls = std::fs::read_to_string(ws.path().join("fixture-codex-calls")).unwrap();
+    assert!(calls.contains("child cancel"), "{calls}");
+}

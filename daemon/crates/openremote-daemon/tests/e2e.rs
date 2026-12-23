@@ -1668,3 +1668,67 @@ async fn workspace_stream_emits_initial_and_bumped_revisions() {
     .expect("bumped workspace rev frame");
     assert!(bumped > initial);
 }
+
+/// "Allow for this chat" gives Claude Code the rule it suggested and nothing
+/// else, the chat lists that rule, and the grant ends with the process.
+#[tokio::test]
+async fn a_claude_grant_for_the_chat_is_the_suggested_rule_and_ends_with_its_process() {
+    let daemon = start_daemon(&[("claude", fixture_agent())]).await;
+    let ws = workspace(Some("approve-rule"));
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({"request_id": "g-create", "harness": "claude", "workspace": ws.path()})),
+    )
+    .await;
+    let id = created.body["id"].as_str().expect("session id").to_string();
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "g-p", "text": "run it"})),
+    )
+    .await;
+    let path = format!("/sessions/{id}/events");
+    until_count(&daemon, &path, "decision.requested", 1).await;
+    let decisions = call(&daemon, "GET", &format!("/sessions/{id}/decisions"), None).await;
+    let options: Vec<_> = decisions.body[0]["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .map(|o| o["id"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(options, ["allow", "always", "deny"]);
+    let decision = decisions.body[0]["id"].as_str().expect("id").to_string();
+    let answer = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{decision}/answer"),
+        Some(json!({"request_id": "g-a", "choice": "always"})),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "raw: {}", answer.raw);
+    until_count(&daemon, &path, "turn.completed", 1).await;
+    let session = call(&daemon, "GET", &format!("/sessions/{id}"), None).await;
+    assert_eq!(
+        session.body["approved_tools"],
+        json!(["Bash(echo fixture *)"])
+    );
+    let answers = std::fs::read_to_string(ws.path().join("fixture-claude-answers")).unwrap();
+    let sent: serde_json::Value = serde_json::from_str(answers.trim()).unwrap();
+    let updates = sent["updatedPermissions"].as_array().expect("the rule");
+    assert_eq!(updates.len(), 1, "never the mode with it: {sent}");
+    assert_eq!(updates[0]["destination"], "session");
+
+    let stopped = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/stop"),
+        Some(json!({"request_id": "g-s"})),
+    )
+    .await;
+    assert!(stopped.status < 300, "raw: {}", stopped.raw);
+    let session = until_status(&daemon, &id, &["stopped"]).await;
+    assert!(session.get("approved_tools").is_none(), "{session}");
+}

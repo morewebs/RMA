@@ -6,7 +6,8 @@
 //!
 //! Scenarios: `plain` completes a turn; `ask` requests a permission
 //! (`permission.v2.asked`) and reflects the reply (once/always → run,
-//! reject → denied); `question` asks a structured question; `drop`
+//! reject → denied); `subagent` ends its turn while a session it started
+//! still waits for a permission; `question` asks a structured question; `drop`
 //! closes every event connection cleanly from mid-turn onward;
 //! `reconnect-once` finishes the turn on the next connection.
 
@@ -191,6 +192,7 @@ impl Server {
                         .unwrap_or("reject")
                         .to_string();
                     respond_json(&mut stream, 200, json!({}))?;
+                    crate::record("fixture-opencode-replies", &format!("{p} {choice}"));
                     self.resolve_pending("permission", choice);
                 }
                 ("POST", p)
@@ -266,6 +268,27 @@ impl Server {
                 "id": evt(), "type": "session.execution.succeeded",
                 "data": {"sessionID": session}
             })),
+            "subagent" => {
+                let child = "ses_child_1";
+                self.broadcast(json!({
+                    "id": evt(), "type": "session.created",
+                    "properties": {"info": {"id": child, "parentID": session}}
+                }));
+                self.broadcast(json!({
+                    "id": evt(), "type": "permission.v2.asked",
+                    "properties": {
+                        "id": "per_child_1", "sessionID": child,
+                        "action": "bash", "resources": ["echo child"]
+                    }
+                }));
+                self.finish(session, text, true);
+                if let Some(choice) = self.wait_for_reply("permission") {
+                    self.broadcast(json!({
+                        "id": evt(), "type": "permission.replied",
+                        "properties": {"sessionID": child, "requestID": "per_child_1", "reply": choice}
+                    }));
+                }
+            }
             "ask" => {
                 self.broadcast(json!({
                     "id": evt(), "type": "permission.v2.asked",

@@ -819,3 +819,41 @@ async fn a_v2_retry_keeps_working_until_the_execution_succeeds() {
     }));
     assert!(!events.iter().any(|(_, p)| kind(p) == "daemon.error"));
 }
+
+/// A subagent's permission is still open when the chat's turn ends. It is
+/// answered on the subagent's own session, and the chat rests after it.
+#[tokio::test]
+async fn an_opencode_subagents_permission_outlives_the_turn() {
+    let (daemon, ws) = opencode_daemon(Some("subagent")).await;
+    let id = create_opencode(&daemon, &ws).await;
+    until_status(&daemon, &id, &["idle"]).await;
+    call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "ocs-1", "text": "hand it on"})),
+    )
+    .await;
+    let path = format!("/sessions/{id}/events");
+    let events = until_count(&daemon, &path, "turn.completed", 1).await;
+    let decision = events
+        .iter()
+        .find(|(_, p)| kind(p) == "decision.requested")
+        .map(|(_, p)| p["decision"]["id"].as_str().expect("id").to_string())
+        .expect("the subagent asked");
+    until_status(&daemon, &id, &["waiting"]).await;
+    let answer = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{decision}/answer"),
+        Some(json!({"request_id": "ocs-a", "choice": "once"})),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "raw: {}", answer.raw);
+    until_status(&daemon, &id, &["idle"]).await;
+    let replies = std::fs::read_to_string(ws.path().join("fixture-opencode-replies")).unwrap();
+    assert!(
+        replies.contains("/session/ses_child_1/permission/per_child_1/reply once"),
+        "{replies}"
+    );
+}
