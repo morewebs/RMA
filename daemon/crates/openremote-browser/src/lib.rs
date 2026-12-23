@@ -168,9 +168,12 @@ pub enum Call {
     Reload {
         tab: String,
     },
-    /// The page as text, each element an agent can act on with a ref.
+    /// The page as text, each element an agent can act on with a ref; or
+    /// only what one element holds.
     Snapshot {
         tab: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
     },
     Click {
         tab: String,
@@ -304,7 +307,7 @@ impl Call {
             | Call::Back { tab }
             | Call::Forward { tab }
             | Call::Reload { tab }
-            | Call::Snapshot { tab }
+            | Call::Snapshot { tab, .. }
             | Call::Click { tab, .. }
             | Call::Hover { tab, .. }
             | Call::Type { tab, .. }

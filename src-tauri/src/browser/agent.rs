@@ -177,13 +177,30 @@ mod page {
         world: Option<i64>,
         instrumented: bool,
         picker_bound: bool,
-        console: VecDeque<String>,
-        network: VecDeque<String>,
+        console: Lines,
+        network: Lines,
         requests: HashMap<String, (String, String, String)>,
         /// An alert, confirm or prompt waiting for an answer: (kind, text).
         dialog: Option<(String, String)>,
         /// A file picker the page opened while we were listening for one.
         chooser: Option<i64>,
+    }
+
+    /// What a page wrote since an agent last read it.
+    #[derive(Default)]
+    struct Lines {
+        kept: VecDeque<String>,
+        /// Older lines that made room for newer ones.
+        lost: u64,
+    }
+
+    impl Lines {
+        /// Everything kept, as the daemon reads it.
+        fn take(&mut self) -> Value {
+            let lost = std::mem::take(&mut self.lost);
+            let lines: Vec<String> = self.kept.drain(..).collect();
+            json!({ "lines": lines, "lost": lost })
+        }
     }
 
     static PAGES: Mutex<Option<HashMap<String, Page>>> = Mutex::new(None);
@@ -204,15 +221,16 @@ mod page {
         }
     }
 
-    fn keep(lines: &mut VecDeque<String>, line: String) {
+    fn keep(lines: &mut Lines, line: String) {
         let line = if line.chars().count() > 600 {
             format!("{}…", line.chars().take(599).collect::<String>())
         } else {
             line
         };
-        lines.push_back(line);
-        while lines.len() > KEPT {
-            lines.pop_front();
+        lines.kept.push_back(line);
+        while lines.kept.len() > KEPT {
+            lines.kept.pop_front();
+            lines.lost += 1;
         }
     }
 
@@ -567,8 +585,9 @@ mod page {
         instrument(app, &webview).await?;
         let w = &webview;
         match call {
-            Call::Snapshot { .. } => {
-                let text = helper(w, "snapshot()").await?;
+            Call::Snapshot { target, .. } => {
+                let target = target.map(|t| js(&t)).unwrap_or_default();
+                let text = helper(w, &format!("snapshot({target})")).await?;
                 Ok(page_answer(app, &tab, json!({ "text": text })))
             }
             Call::Click {
@@ -690,12 +709,12 @@ mod page {
                 ))
             }
             Call::Console { .. } => {
-                let lines: Vec<String> = with_page(&tab, |p| p.console.drain(..).collect());
-                Ok(page_answer(app, &tab, json!({ "lines": lines })))
+                let lines = with_page(&tab, |p| p.console.take());
+                Ok(page_answer(app, &tab, lines))
             }
             Call::Network { .. } => {
-                let lines: Vec<String> = with_page(&tab, |p| p.network.drain(..).collect());
-                Ok(page_answer(app, &tab, json!({ "lines": lines })))
+                let lines = with_page(&tab, |p| p.network.take());
+                Ok(page_answer(app, &tab, lines))
             }
             Call::Evaluate { script, .. } => {
                 let trimmed = script.trim();
