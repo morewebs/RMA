@@ -11,20 +11,25 @@ use std::time::Duration;
 use common::*;
 use serde_json::{Value, json};
 
-fn fixture_driver() -> PathBuf {
-    let target = std::env::var("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"));
-    let status = std::process::Command::new("cargo")
-        .args(["build", "-p", "fixture-driver"])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .status()
-        .expect("spawn cargo to build the fixture driver");
-    assert!(status.success(), "cargo build -p fixture-driver failed");
-    target.join("debug").join(if cfg!(windows) {
-        "fixture-driver.exe"
-    } else {
-        "fixture-driver"
+/// The stand-in plugin program, built once. Each build puts the finished file
+/// in place anew, and a test copying it in that moment would find none.
+fn fixture_driver() -> &'static Path {
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BUILT.get_or_init(|| {
+        let target = std::env::var("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"));
+        let status = std::process::Command::new("cargo")
+            .args(["build", "-p", "fixture-driver"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .status()
+            .expect("spawn cargo to build the fixture driver");
+        assert!(status.success(), "cargo build -p fixture-driver failed");
+        target.join("debug").join(if cfg!(windows) {
+            "fixture-driver.exe"
+        } else {
+            "fixture-driver"
+        })
     })
 }
 
