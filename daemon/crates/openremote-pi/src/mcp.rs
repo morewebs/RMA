@@ -11,6 +11,12 @@ use serde_json::{Value, json};
 
 const EXTENSION: &str = include_str!("mcp-extension.js");
 
+/// Its name in the chat's data folder. Pi reads a `.ts` file through its own
+/// loader wherever it lies, so the extension can ask Pi's package for its
+/// version. A `.js` file under a folder whose package.json says
+/// `"type": "module"` goes to Node, which knows no such package.
+const EXTENSION_FILE: &str = "rma-mcp.ts";
+
 /// Carries the servers to the extension, off the command line.
 pub(crate) const SERVERS_ENV: &str = "OPENREMOTE_PI_MCP";
 
@@ -24,7 +30,7 @@ pub(crate) fn prepare(opts: &SpawnOptions) -> Result<Option<(PathBuf, String)>, 
     if opts.mcp_servers.is_empty() && opts.tool_hook.is_none() {
         return Ok(None);
     }
-    let path = dir.join("rma-mcp.js");
+    let path = dir.join(EXTENSION_FILE);
     if let Err(e) = write_extension(dir, &path) {
         let why = format!(
             "pi's MCP extension could not be written at {}: {e}",
@@ -114,7 +120,7 @@ mod tests {
             prepare(&opts).unwrap().is_none(),
             "direct level gives nothing"
         );
-        assert!(!dir.join("rma-mcp.js").exists());
+        assert!(!dir.join(EXTENSION_FILE).exists());
 
         opts.mcp_servers = vec![McpServer {
             id: "openremote".into(),

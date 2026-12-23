@@ -7,7 +7,49 @@ import { spawn } from "node:child_process";
 // Outlives a /reload, which runs this file again.
 const SETUP = Symbol.for("rma.mcp.setup");
 
-export default function (pi) {
+// RMA's tools the model is shown from the start: the ones a chat begins with.
+// `rma_tool_schema` explains a tool that is listed in short.
+const ENTRY_TOOLS = [
+  "read_chat",
+  "browser_tabs",
+  "browser_tab_open",
+  "agents_query",
+  "agents_act",
+  "agents_report",
+  "rma_tool_schema",
+];
+
+/// Whether this Pi can leave a tool out until `tool_search` loads it. Pi has
+/// done so since 0.99.0, but before 1.0.0 a resumed chat lost what it loaded.
+/// Pi says its version itself; one that does not is shown every tool.
+async function loadsOnDemand() {
+  try {
+    const { VERSION } = await import("@earendil-works/pi-coding-agent");
+    return Number.parseInt(VERSION, 10) >= 1;
+  } catch {
+    return false;
+  }
+}
+
+/// How the model reaches a server's tools. Pi's own default hides them behind
+/// a script tool.
+function reach(own, onDemand) {
+  if (!onDemand) return { exposure: "direct" };
+  if (!own) return { exposure: "deferred" };
+  return {
+    exposure: "deferred",
+    toolExposure: Object.fromEntries(ENTRY_TOOLS.map((tool) => [tool, "direct"])),
+    // Pi lists the server by this line, and searches its tools by it.
+    description:
+      "RMA, the app this chat runs in: its web browser (click, type, read and capture pages), " +
+      "other chats, worker agents, and the tools of its plugins and bots.",
+    // Tells RMA's server that a tool costs nothing until it is loaded, so each
+    // can be listed with its full arguments.
+    env: { OPENREMOTE_MCP_ON_DEMAND: "1" },
+  };
+}
+
+export default async function (pi) {
   // Taken out of the environment, which Pi hands to its shell and to every
   // server it starts: the servers' arguments can hold keys.
   globalThis[SETUP] ??= process.env.OPENREMOTE_PI_MCP;
@@ -26,27 +68,34 @@ export default function (pi) {
   // without the prefix below.
   const namespaces = new Map();
   if (setup.hook) tellOfToolCalls(pi, setup.hook, namespaces);
-  const registered = [];
-  for (const server of setup.servers) {
+  const plain = (word) => `mcp__${word.replace(/-/g, "_")}`;
+  const servers = setup.servers.map((server) => {
     const id = server.id.replace(/[^A-Za-z0-9_-]/g, "-");
     // A server of the same name in the user's mcp.json would take the place of
     // this one. The prefix keeps the two apart; RMA's own tools keep theirs.
     const own = id === "openremote";
     const name = own ? id : `rma-${id}`;
+    namespaces.set(plain(name), plain(id));
+    return { ...server, own, name };
+  });
+  const onDemand = servers.length > 0 && (await loadsOnDemand());
+  const register = ({ own, name, command, args }, onDemand) =>
+    pi.registerMcpServer(name, {
+      command,
+      args,
+      ...reach(own, onDemand),
+      // Seconds. Above the longest wait of RMA's own server, for a plugin
+      // tool, where Pi would otherwise give up after 60.
+      ...(own ? { timeout: 670 } : {}),
+    });
+  const registered = [];
+  for (const server of servers) {
+    const { name } = server;
     try {
-      pi.registerMcpServer(name, {
-        command: server.command,
-        args: server.args,
-        // The default hides tools from the model behind a script tool.
-        exposure: "direct",
-        // Seconds. Above the longest wait of RMA's own server, for a plugin
-        // tool, where Pi would otherwise give up after 60.
-        ...(own ? { timeout: 670 } : {}),
-      });
+      register(server, onDemand);
       registered.push(name);
-      const plain = (word) => `mcp__${word.replace(/-/g, "_")}`;
-      namespaces.set(plain(name), plain(id));
     } catch (error) {
+      namespaces.delete(plain(name));
       console.error(`RMA could not add the MCP server ${name}: ${error.message}`);
     }
   }
@@ -58,6 +107,10 @@ export default function (pi) {
     if (owner && owner.sourceInfo?.source !== "builtin") {
       for (const name of registered) pi.unregisterMcpServer(name);
       return;
+    }
+    // The user turned Pi's tool search off, and nothing else loads a tool.
+    if (onDemand && !pi.getAllTools().some((tool) => tool.name === "tool_search")) {
+      for (const server of servers) if (registered.includes(server.name)) register(server, false);
     }
     if (registered.length) ctx.ui.setStatus("rma-mcp", "on");
   });
