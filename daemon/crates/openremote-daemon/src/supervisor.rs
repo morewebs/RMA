@@ -5607,6 +5607,9 @@ impl Supervisor {
                 parent_call_id,
             } => {
                 let turn = self.current_turn(id);
+                if parent_call_id.is_none() {
+                    self.own_call_started(id, turn, &tool_use_id);
+                }
                 self.emit_all(
                     id,
                     vec![EventPayload::ToolStarted {
@@ -5632,7 +5635,7 @@ impl Supervisor {
                 let images = crate::images::keep_tool_images(&self.blobs, *id, &images);
                 // The user reads what the tool really said.
                 let text = self.replaced.original((*id, tool_use_id.clone()), text);
-                let own = parent_call_id.is_none();
+                let own = parent_call_id.is_none().then(|| tool_use_id.clone());
                 self.emit_all(
                     id,
                     vec![EventPayload::ToolResult {
@@ -5645,8 +5648,8 @@ impl Supervisor {
                         parent_call_id: parent_call_id.and_then(call_id_of),
                     }],
                 )?;
-                if own {
-                    self.steers_read(id);
+                if let Some(call) = own {
+                    self.own_call_ended(id, turn, &call);
                 }
             }
             DriverEvent::ApprovalRequested { approval } => {

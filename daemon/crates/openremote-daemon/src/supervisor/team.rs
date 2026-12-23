@@ -358,13 +358,69 @@ pub(super) fn one_turn_of(
     }
 }
 
-/// The messages put into a lead's running turn, and how many of them its
-/// agent has read: an App hands them over when a tool call ends.
-#[derive(Clone, Copy, Default)]
+/// The messages put into a chat's running turn, and how many of them its
+/// agent has read. An App hands them over with the results of a step, once
+/// every tool call the agent made in that step has ended.
+#[derive(Default)]
 struct Steers {
     turn: u64,
     put: u64,
     read: u64,
+    /// The agent's own tool calls that have started and not ended.
+    open: HashSet<String>,
+    /// How many had been put when a wait last ended for them.
+    told: u64,
+    /// A tool call has ended since that wait did.
+    answered: bool,
+}
+
+impl Steers {
+    fn call_started(&mut self, call: &str) {
+        // A call made after a wait gave its answer is a later step's: the
+        // agent has read what that wait ended for. What is still open from
+        // before runs on in the background (a server Codex left running) and
+        // holds nothing back, or every later wait would end at once.
+        if std::mem::take(&mut self.answered) {
+            self.read = self.read.max(self.told);
+            self.open.clear();
+        }
+        if !call.is_empty() {
+            self.open.insert(call.to_string());
+        }
+    }
+
+    fn call_ended(&mut self, call: &str) {
+        self.open.remove(call);
+        if self.open.is_empty() {
+            self.read = self.put;
+            self.answered = false;
+        } else if self.told > self.read {
+            self.answered = true;
+        }
+    }
+
+    /// A wait ends for what was put. Its own result carries that to the
+    /// agent, unless the App does not say when its tool calls start.
+    fn wait_ended(&mut self) {
+        if self.open.is_empty() {
+            self.read = self.put;
+        } else {
+            self.told = self.put;
+            self.answered = false;
+        }
+    }
+}
+
+/// What was put into a chat's turn, from nothing when the turn is a new one.
+fn steers_of<'a>(book: &'a mut Book, chat: &SessionId, turn: u64) -> &'a mut Steers {
+    let steers = book.steered.entry(*chat).or_default();
+    if steers.turn != turn {
+        *steers = Steers {
+            turn,
+            ..Steers::default()
+        };
+    }
+    steers
 }
 
 #[derive(Default)]
@@ -1760,7 +1816,7 @@ impl Supervisor {
         let mut guard = WaitGuard::new(self, *caller);
         // One steered in just before this wait is as unread as one that
         // comes during it.
-        let read = self.steers(caller, turn).read;
+        let (_, read) = self.steers(caller, turn);
         // What already waits: reports queued behind this very turn, and
         // failures nobody queued.
         guard.hold(self.take_queued_reports(caller, &team).await);
@@ -1835,8 +1891,8 @@ impl Supervisor {
             }
             // A message for the lead is not kept waiting behind its own wait.
             if in_a_turn {
-                let note = if self.steers(caller, turn).put > read {
-                    self.steers_read(caller);
+                let note = if self.steers(caller, turn).0 > read {
+                    self.with_steers(caller, turn, Steers::wait_ended);
                     Some("This wait ended early: a new message for you follows this answer.")
                 } else if self.new_in_queue(caller) {
                     Some(
@@ -3106,36 +3162,33 @@ impl Supervisor {
     /// before the agent has read it ends at once.
     pub(super) fn end_waits_of(&self, lead: &SessionId) {
         let turn = self.current_turn(lead);
-        {
-            let mut book = lock_recovering(&self.team.book);
-            let steers = book.steered.entry(*lead).or_default();
-            if steers.turn != turn {
-                *steers = Steers {
-                    turn,
-                    ..Steers::default()
-                };
-            }
-            steers.put += 1;
-        }
+        self.with_steers(lead, turn, |steers| steers.put += 1);
         self.wake_waits_of(lead);
     }
 
-    /// What was put into this turn of a chat's.
-    fn steers(&self, lead: &SessionId, turn: u64) -> Steers {
-        lock_recovering(&self.team.book)
-            .steered
-            .get(lead)
-            .copied()
-            .filter(|steers| steers.turn == turn)
-            .unwrap_or_default()
+    fn with_steers(&self, chat: &SessionId, turn: u64, change: impl FnOnce(&mut Steers)) {
+        change(steers_of(&mut lock_recovering(&self.team.book), chat, turn));
     }
 
-    /// A tool call of the chat's own agent ended: with its result the agent
-    /// reads what was put into the turn before.
-    pub(super) fn steers_read(&self, lead: &SessionId) {
-        if let Some(steers) = lock_recovering(&self.team.book).steered.get_mut(lead) {
-            steers.read = steers.put;
-        }
+    /// How many messages were put into this turn of a chat's, and how many of
+    /// them its agent has read.
+    fn steers(&self, chat: &SessionId, turn: u64) -> (u64, u64) {
+        lock_recovering(&self.team.book)
+            .steered
+            .get(chat)
+            .filter(|steers| steers.turn == turn)
+            .map_or((0, 0), |steers| (steers.put, steers.read))
+    }
+
+    /// A tool call of the chat's own agent, not of a subagent's, started.
+    pub(super) fn own_call_started(&self, chat: &SessionId, turn: u64, call: &str) {
+        self.with_steers(chat, turn, |steers| steers.call_started(call));
+    }
+
+    /// It ended. With the last one of a step the agent reads what was put
+    /// into the turn before.
+    pub(super) fn own_call_ended(&self, chat: &SessionId, turn: u64, call: &str) {
+        self.with_steers(chat, turn, |steers| steers.call_ended(call));
     }
 
     /// The chat's turn is over, and what was put into it with it.
@@ -5948,6 +6001,74 @@ Do the thing."
         assert!(said.starts_with("Nothing new"), "{said}");
     }
 
+    /// An App hands a steered message over once a whole step's calls have
+    /// ended: the first result of several is not yet that moment.
+    #[tokio::test]
+    async fn a_steered_message_is_unread_until_every_call_of_the_step_has_ended() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "working", None);
+        a_chat(&supervisor, "Busy", "working", Some(lead));
+        let wait = |seconds| {
+            let supervisor = Arc::clone(&supervisor);
+            async move {
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    supervisor.team_wait(&lead, Some(seconds), None, None, false),
+                )
+                .await
+                .expect("the wait ended early")
+                .expect("an answer")
+            }
+        };
+        let started = |call: &str| DriverEvent::ToolStarted {
+            tool_use_id: call.into(),
+            name: "tool".into(),
+            input: json!({}),
+            parent_call_id: None,
+        };
+        let ended = |call: &str| DriverEvent::ToolResult {
+            tool_use_id: call.into(),
+            name: "tool".into(),
+            text: "done".into(),
+            is_error: false,
+            images: Vec::new(),
+            parent_call_id: None,
+        };
+        let pump = |event| {
+            let supervisor = Arc::clone(&supervisor);
+            async move { supervisor.pump_one(&lead, event).await.expect("an event") }
+        };
+        // One step: a spawn and two waits, run one after the other. The user
+        // steers a message in during the spawn.
+        for call in ["spawn", "wait-1", "wait-2"] {
+            pump(started(call)).await;
+        }
+        supervisor.end_waits_of(&lead);
+        pump(ended("spawn")).await;
+        for call in ["wait-1", "wait-2"] {
+            let said = wait(200).await;
+            assert!(said.contains("follows this answer"), "{call}: {said}");
+            pump(ended(call)).await;
+        }
+        // The step is over, and the agent has read the message.
+        pump(started("wait-3")).await;
+        let said = wait(1).await;
+        assert!(said.starts_with("Nothing new"), "{said}");
+        pump(ended("wait-3")).await;
+
+        // A command left running in the background never ends its call. The
+        // message ends one wait, not every one until the command stops.
+        pump(started("server")).await;
+        supervisor.end_waits_of(&lead);
+        pump(started("wait-4")).await;
+        let said = wait(200).await;
+        assert!(said.contains("follows this answer"), "{said}");
+        pump(ended("wait-4")).await;
+        pump(started("wait-5")).await;
+        let said = wait(1).await;
+        assert!(said.starts_with("Nothing new"), "{said}");
+    }
+
     /// An App can go on without the answer of a wait and finish its turn: the
     /// queue is then not held, as an interrupt holds it.
     #[tokio::test]
@@ -5979,6 +6100,76 @@ Do the thing."
                 "{coarse:?}"
             );
             assert!(!supervisor.turn_finished(&lead, turn + 1));
+        }
+    }
+
+    /// The reports a wait had taken go back to the queue when the lead's turn
+    /// ends: free to run after a turn that finished, held after one that was
+    /// cut short.
+    #[tokio::test]
+    async fn reports_a_wait_gives_back_are_held_only_after_a_turn_cut_short() {
+        for (coarse, held) in [
+            (TurnOutcome::Completed, false),
+            (TurnOutcome::Interrupted, true),
+        ] {
+            let supervisor = a_supervisor();
+            let lead = a_chat(&supervisor, "Lead", "working", None);
+            let alpha = a_chat(&supervisor, "Alpha", "idle", Some(lead));
+            a_chat(&supervisor, "Beta", "working", Some(lead));
+            let turn = supervisor
+                .with_store(|s| s.bump_turn(&lead))
+                .expect("a turn");
+            supervisor
+                .queue_reports(&lead, vec![report(alpha, "Alpha", "alpha's findings")])
+                .await;
+            let running = Arc::clone(&supervisor);
+            let wait = tokio::spawn(async move {
+                running
+                    .team_wait(&lead, Some(25), None, Some("all"), false)
+                    .await
+            });
+            // The wait takes Alpha's report and goes on for Beta's.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !queued(&supervisor, &lead).is_empty() {
+                assert!(Instant::now() < deadline, "the wait never took the report");
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let before = supervisor
+                .with_store(|s| s.events_after(&lead, None))
+                .expect("events")
+                .len();
+            supervisor
+                .emit_all(
+                    &lead,
+                    vec![
+                        EventPayload::TurnCompleted {
+                            turn,
+                            outcome: "over".into(),
+                            coarse,
+                        },
+                        EventPayload::SessionStatusChanged {
+                            status: SessionStatus::Idle,
+                            reason: None,
+                        },
+                    ],
+                )
+                .expect("a turn that ended");
+            let answer = wait.await.expect("the wait ran").expect("an answer");
+            assert!(answer.starts_with("Your turn ended"), "{answer}");
+            // The first change is the wait's own. The lead here has no
+            // running App, so its queue is held after that in any case.
+            let events = supervisor
+                .with_store(|s| s.events_after(&lead, None))
+                .expect("events");
+            let paused = events[before..]
+                .iter()
+                .find_map(|event| match &event.payload {
+                    EventPayload::QueueChanged { queue, paused } if !queue.is_empty() => {
+                        Some(*paused)
+                    }
+                    _ => None,
+                });
+            assert_eq!(paused, Some(held), "{coarse:?}");
         }
     }
 
