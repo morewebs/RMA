@@ -1357,6 +1357,19 @@ impl PolicyStore {
         arguments: &Value,
         guard_rules: &[GuardRule],
     ) -> Result<CallAuthorization, PolicyError> {
+        self.authorize_call_shown_as(ctx, arguments, arguments, guard_rules)
+    }
+
+    /// As `authorize_call`, with `shown` in place of the arguments in what the
+    /// person reads and in what is stored: the same call without its secrets.
+    /// The decision and the match with an approval go by `arguments`.
+    pub fn authorize_call_shown_as(
+        &self,
+        ctx: &PolicyEvalContext,
+        arguments: &Value,
+        shown: &Value,
+        guard_rules: &[GuardRule],
+    ) -> Result<CallAuthorization, PolicyError> {
         let ctx = PolicyEvalContext {
             args: vec![arguments.to_string()],
             ..ctx.clone()
@@ -1426,7 +1439,7 @@ impl PolicyStore {
                     session_id: ctx.session_id.clone(),
                     bot_id: ctx.bot_id.clone(),
                     tool_name: ctx.tool_name.clone(),
-                    summary: call_summary(&ctx.tool_name, arguments, handoff_only, &reason),
+                    summary: call_summary(&ctx.tool_name, shown, handoff_only, &reason),
                     action_kind,
                     handoff_only,
                     status: "pending".to_string(),

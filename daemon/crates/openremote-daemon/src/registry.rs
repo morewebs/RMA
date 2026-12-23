@@ -265,6 +265,17 @@ impl SessionDriver {
         }
     }
 
+    /// Whether a prompt goes to the App on its command line, which the
+    /// system caps, so what RMA adds to it is held smaller. Grok reads its
+    /// prompt from a file and Antigravity from its input, though each runs
+    /// once per prompt. A plugin's manifest says.
+    pub fn prompt_on_argv(&self) -> bool {
+        match self {
+            SessionDriver::Plugin(driver) => driver.prompt_on_argv(),
+            _ => false,
+        }
+    }
+
     /// Whether a message sent while a turn is working lands inside that
     /// turn: the harness folds it into the run in progress and closes the
     /// whole thing with one result. Claude does (seen live on 2.1.300);

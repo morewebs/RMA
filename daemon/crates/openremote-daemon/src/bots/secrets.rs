@@ -23,6 +23,7 @@ use openremote_core::fsx;
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -864,6 +865,19 @@ impl SecretRedactor {
         }
         out
     }
+
+    /// `redact` for every text in a JSON value, names of fields included.
+    pub fn redact_value(&self, value: &Value) -> Value {
+        match value {
+            Value::String(text) => Value::String(self.redact(text)),
+            Value::Array(items) => items.iter().map(|item| self.redact_value(item)).collect(),
+            Value::Object(fields) => fields
+                .iter()
+                .map(|(name, item)| (self.redact(name), self.redact_value(item)))
+                .collect(),
+            other => other.clone(),
+        }
+    }
 }
 
 /// Filters out environment variables reserved for OpenRemote bot connector
@@ -1083,6 +1097,20 @@ mod tests {
         assert_eq!(logins.list().unwrap().len(), 1);
         assert!(logins.delete(&summary.id).unwrap());
         assert!(logins.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_secret_is_stripped_wherever_it_sits_in_a_json_value() {
+        let redactor = SecretRedactor::new();
+        redactor.register("hunter2-secret");
+        let value = serde_json::json!({
+            "url": "https://example.test/?key=hunter2-secret",
+            "list": [1, {"hunter2-secret": "a \"hunter2-secret\""}],
+        });
+        let shown = redactor.redact_value(&value).to_string();
+        assert!(!shown.contains("hunter2-secret"), "{shown}");
+        assert_eq!(shown.matches("[REDACTED]").count(), 3, "{shown}");
+        assert!(shown.contains("https://example.test/?key="), "{shown}");
     }
 
     #[test]

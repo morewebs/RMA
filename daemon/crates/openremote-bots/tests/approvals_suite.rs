@@ -123,6 +123,37 @@ fn an_approval_says_which_call_it_lets_through() {
 }
 
 #[test]
+fn an_approval_is_shown_without_secrets_and_still_matches_the_real_call() {
+    let tmp = TempDir::new().unwrap();
+    let policy = vigilant(&tmp);
+    let ctx = call("create_routine");
+    let real = json!({"name": "n", "instruction": "use hunter2"});
+    let shown = json!({"name": "n", "instruction": "use [REDACTED]"});
+    let asked = policy
+        .authorize_call_shown_as(&ctx, &real, &shown, &[])
+        .unwrap()
+        .approval
+        .unwrap();
+    assert!(!asked.summary.contains("hunter2"), "{}", asked.summary);
+    assert!(asked.summary.contains("[REDACTED]"), "{}", asked.summary);
+    policy
+        .decide_approval(&asked.id, ApprovalDecisionKind::AllowOnce)
+        .unwrap();
+    // What was shown is not what was approved.
+    assert!(matches!(
+        policy.authorize_call(&ctx, &shown, &[]).unwrap().verdict,
+        PolicyVerdict::Ask { .. }
+    ));
+    assert!(matches!(
+        policy
+            .authorize_call_shown_as(&ctx, &real, &shown, &[])
+            .unwrap()
+            .verdict,
+        PolicyVerdict::Allow { .. }
+    ));
+}
+
+#[test]
 fn two_calls_at_once_cannot_share_one_approval() {
     let tmp = TempDir::new().unwrap();
     let policy = vigilant(&tmp);

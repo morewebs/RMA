@@ -133,6 +133,39 @@ async fn switching_apps_keeps_the_chat_and_carries_context_once() {
     );
 }
 
+/// Grok runs once per prompt but reads it from a file, so it is handed as
+/// much of the chat as any other App.
+#[tokio::test]
+async fn an_app_that_reads_its_prompt_from_a_file_is_handed_the_whole_chat() {
+    let daemon = start_daemon(&[]).await;
+    let folder = workspace(None);
+    let id = chat(&daemon, folder.path()).await;
+    let events_path = format!("/sessions/{id}/events");
+    let long = "a long brief ".repeat(700);
+    prompt(&daemon, &id, "long-one", &format!("THE TASK {long}")).await;
+    until_count(&daemon, &events_path, "turn.completed", 1).await;
+    until_status(&daemon, &id, &["idle"]).await;
+    let switched = switch(&daemon, &id, "to-grok", "claude", "grok").await;
+    assert_eq!(switched.status, 200, "{}", switched.raw);
+    let resume = Some(json!({"request_id": "grok-resume"}));
+    let resumed = call(&daemon, "POST", &format!("/sessions/{id}/resume"), resume).await;
+    assert_eq!(resumed.status, 200, "{}", resumed.raw);
+    // Grok starts with its first prompt, so there is no idle to wait for.
+    prompt(&daemon, &id, "grok-next", "Add a footer").await;
+    until_count(&daemon, &events_path, "turn.completed", 2).await;
+    let added = call(
+        &daemon,
+        "GET",
+        &format!("/sessions/{id}/added-context"),
+        None,
+    )
+    .await;
+    let carried = &added.body["last"][0];
+    assert_eq!(carried["part"], "carried_history", "{}", added.raw);
+    // The task and the answer that repeats it, both whole.
+    assert!(carried["chars"].as_u64().unwrap() > 18_000, "{}", added.raw);
+}
+
 #[tokio::test]
 async fn unavailable_choices_and_running_turns_cannot_change_the_binding() {
     let daemon = start_daemon(&[]).await;

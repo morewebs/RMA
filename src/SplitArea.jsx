@@ -1,5 +1,5 @@
 import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowSquareOut, ArrowUp, ArrowsIn, ArrowsOut, DotsSixVertical, X } from '@phosphor-icons/react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowSquareOut, ArrowUp, ArrowsIn, ArrowsOut, DotsSixVertical, FolderSimple, X } from '@phosphor-icons/react'
 import ContextMenu from './ContextMenu.jsx'
 import WorkspaceLayouts from './WorkspaceLayouts.jsx'
 import { movePanes, paneSnapshot } from './workspace-motion.js'
@@ -7,6 +7,8 @@ import { HarnessMark } from './brand-marks.jsx'
 import { useKeyboard } from './keyboard.jsx'
 import { useEscLayer } from './esc-layer.js'
 import { RECONNECTING, paneChatId, paneHeader } from './pane-header.js'
+import ChatTitle from './ChatTitle.jsx'
+import { PaneSlotContext } from './pane-chrome.js'
 import { usePrivacyMode } from './privacy.js'
 import { projectFor } from './projects.js'
 import { useConsole } from './state/console.jsx'
@@ -17,9 +19,11 @@ import './split.css'
 const position = r => ({ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` })
 const actionLabel = zone => ({ center: 'Swap panes', left: 'Dock left', right: 'Dock right', top: 'Dock above', bottom: 'Dock below' })[zone]
 
-function Pane({ node, rect, focused, hidden, zoomed, showHeader, labelFor, renderPane, currentChat, onFocus, onStartDrag, onZoom, onClose, onSplit, onPopOut, onDropInPane, layout, room, canSplit, onPreview, onClearPreview }) {
+function Pane({ node, rect, focused, hidden, zoomed, showHeader, labelFor, renderPane, currentChat, onFocus, onStartDrag, onZoom, onClose, onSplit, onPopOut, onRetitle, onDropInPane, layout, room, canSplit, onPreview, onClearPreview }) {
   const [menu, setMenu] = useState(null)
   const dropRef = useRef(null)
+  // Where the chat in this pane draws its own controls: one bar, not two.
+  const [slot, setSlot] = useState(null)
   const label = labelFor(node)
   const { chats, projects, reconnecting } = useConsole()
   const privacy = usePrivacyMode()
@@ -82,23 +86,34 @@ function Pane({ node, rect, focused, hidden, zoomed, showHeader, labelFor, rende
     data-leaf-id={node.id} style={{ ...position(rect), display: hidden ? 'none' : undefined }} inert={hidden || undefined}
     onPointerDownCapture={onFocus} onFocusCapture={onFocus} aria-label={paneName}>
     {showHeader && <header className="split-bar">
-      <div className="split-label" title={`${paneName} - drag to dock or swap; double-click to maximize`}
-        tabIndex={0} role="button" aria-label={`Move ${paneName}`} onPointerDown={e => onStartDrag(e, node.id)} onDoubleClick={onZoom}
-        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); onZoom() } }}
+      <div className="split-label" title="Drag to dock or swap; double-click to maximize"
+        onPointerDown={e => onStartDrag(e, node.id)} onDoubleClick={onZoom}
         onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY }) }}>
         <DotsSixVertical size={14} className="split-grip" />
-        {head.chat && <span className={`dot dot--${head.status}`} aria-hidden="true" />}
-        {head.chat && head.harness && <HarnessMark harness={head.harness} size={16} />}
-        <span className={head.chat ? 'split-title pv' : 'split-title'}>{head.title}</span>
+        {/* The dot sits on the App's mark, so a status that comes or goes
+            moves nothing beside it. */}
+        {head.chat && <span className="split-mark">
+          {head.chat && head.harness && <HarnessMark harness={head.harness} size={16} />}
+          {head.chat && <span className={`dot dot--${head.status}`} aria-hidden="true" />}
+        </span>}
+        {head.chat
+          ? <ChatTitle key={chatId} title={head.title} privacy={privacy} onRename={onRetitle ? next => onRetitle(chatId, next) : null} />
+          : <span className="split-title">{head.title}</span>}
         {head.reconnecting && <span className="split-reconnecting">{RECONNECTING}</span>}
-        {head.project && <span className="split-project pv">{head.project}</span>}
+        {head.project && <span className="split-folder" title={privacy ? undefined : `Project: ${head.project}`}>
+          <FolderSimple size={13} aria-hidden="true" />
+          {head.project && <span className="split-project pv">{head.project}</span>}
+        </span>}
       </div>
+      <div ref={setSlot} className="split-slot" />
       <div className="split-actions">
         <button type="button" className="split-btn" title={zoomed ? 'Restore panes' : 'Maximize pane'} aria-label={zoomed ? 'Restore panes' : 'Maximize pane'} onClick={onZoom}>{zoomed ? <ArrowsIn size={18} /> : <ArrowsOut size={18} />}</button>
         <button type="button" className="split-btn" title="Close this pane" aria-label="Close this pane" onClick={onClose}><X size={18} /></button>
       </div>
     </header>}
-    <div className="split-body" onDragOver={over} onDragLeave={leave} onDrop={drop}>{renderPane(node)}</div>
+    <div className="split-body" onDragOver={over} onDragLeave={leave} onDrop={drop}>
+      <PaneSlotContext.Provider value={showHeader ? slot : undefined}>{renderPane(node)}</PaneSlotContext.Provider>
+    </div>
     {menu && <ContextMenu x={menu.x} y={menu.y} items={items} compact label="Pane actions" onClose={() => setMenu(null)} />}
   </section>
 }
@@ -126,7 +141,7 @@ class PaneMotion extends Component {
 }
 
 /** Flat keyed panes stay mounted when the layout tree changes around them. */
-export default function SplitArea({ layout, setLayout, renderPane, labelFor, onDropInPane, canSplit = true, onSaveLayout = null, onRestoreLayout = null, currentChat = null, onClosePane = null, onPopOut = null, layoutControl = null, onCloseLayoutControl = null, onRoomChange = null }) {
+export default function SplitArea({ layout, setLayout, renderPane, labelFor, onDropInPane, canSplit = true, onSaveLayout = null, onRestoreLayout = null, currentChat = null, onClosePane = null, onPopOut = null, onRetitle = null, layoutControl = null, onCloseLayoutControl = null, onRoomChange = null }) {
   const areaRef = useRef(null)
   const latest = useRef(layout)
   latest.current = layout
@@ -233,6 +248,9 @@ export default function SplitArea({ layout, setLayout, renderPane, labelFor, onD
     const start = { x: e.clientX, y: e.clientY }
     const target = e.currentTarget
     const pointerId = e.pointerId
+    // The bar takes the pointer for the drag, so a press that never became one
+    // is handed back to the name it landed on.
+    const pressedTitle = e.target.closest?.('[data-chat-title]')
     setDragArmed(true)
     const box = areaRef.current.getBoundingClientRect()
     let started = false
@@ -275,6 +293,7 @@ export default function SplitArea({ layout, setLayout, renderPane, labelFor, onD
       if (!workspaceGestureValid(base, latest.current, ev.pointerId, pointerId)) return finish(false)
       if (started) move(ev)
       finish(true)
+      if (!started) pressedTitle?.click()
     }
     const cancel = ev => { if (!ev || ev.type === 'blur' || ev.pointerId === pointerId) finish(false) }
     gesture.current = { cancel, base, pointerId, chat: currentChat }
@@ -298,7 +317,7 @@ export default function SplitArea({ layout, setLayout, renderPane, labelFor, onD
       labelFor={labelFor} renderPane={renderPane} currentChat={currentChat} layout={layout} room={room} canSplit={canSplit && count < MAX_PANES}
       onFocus={() => setLayout(l => focusLeaf(l, node.id))} onStartDrag={startPaneDrag}
       onZoom={() => { setLayout(l => focusLeaf(l, node.id)); setZoom(z => z === node.id ? null : node.id) }}
-      onClose={() => { setZoom(null); onClosePane?.(node.id) }} onSplit={split} onPopOut={onPopOut} onDropInPane={onDropInPane} onPreview={setPreview} onClearPreview={clearPreview} />)}
+      onClose={() => { setZoom(null); onClosePane?.(node.id) }} onSplit={split} onPopOut={onPopOut} onRetitle={onRetitle} onDropInPane={onDropInPane} onPreview={setPreview} onClearPreview={clearPreview} />)}
     </PaneMotion>
     {!zoomId && geometry.dividers.map(d => <div key={d.id} data-divider-id={d.id} className={`split-divider split-divider--${d.dir}`}
       style={{ left: `${d.x * 100}%`, top: `${d.y * 100}%`, width: d.dir === 'row' ? 9 : `${d.w * 100}%`, height: d.dir === 'col' ? 9 : `${d.h * 100}%` }}

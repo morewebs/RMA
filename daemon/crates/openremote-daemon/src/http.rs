@@ -105,6 +105,9 @@ pub fn router(app: Arc<App>) -> Router {
         // request, and removing the worktree it started in (also on
         // `peer_router` under `PEER_ROUTES`, Chat tier).
         .merge(crate::chat_git::routes())
+        // How much RMA has added to a chat (its GET is also on
+        // `peer_router` under `PEER_ROUTES`, Chat tier).
+        .merge(crate::ledger::routes::routes())
         // Per-turn shadow git snapshots, file revert, and local chat fork
         // (selected routes are also exposed on `peer_router` under `PEER_ROUTES`).
         .merge(crate::snapshots::routes())
@@ -168,6 +171,7 @@ pub fn peer_router(app: Arc<App>) -> Router {
         .merge(crate::plugin_runtime::routes::routes())
         .merge(crate::git_place::routes())
         .merge(crate::chat_git::routes())
+        .merge(crate::ledger::routes::routes())
         .merge(crate::snapshots::routes())
         .with_state(Arc::clone(&app))
         .merge(crate::bots::router(app.bots.clone()))
@@ -455,7 +459,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/receipts/{request_id}", Tier::Machine),
     ("GET", "/diagnostics", Tier::Machine),
     ("POST", "/state/backup", Tier::Machine),
-    // Chat tier (34)
+    // Chat tier (35)
     ("DELETE", "/sessions/{id}", Tier::Chat),
     ("GET", "/sessions/{id}/decisions", Tier::Chat),
     ("POST", "/sessions/{id}/prompts", Tier::Chat),
@@ -491,6 +495,8 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/sessions/{id}/wake", Tier::Chat),
     ("GET", "/sessions/{id}/recovery", Tier::Chat),
     ("GET", "/sessions/{id}/history", Tier::Chat),
+    // Sizes and part names. Only the chat's own computer reports them.
+    ("GET", "/sessions/{id}/added-context", Tier::Chat),
     ("PATCH", "/sessions/{id}/bot", Tier::Chat),
     ("POST", "/sessions/{id}/carry-on", Tier::Chat),
     ("POST", "/sessions/{id}/members", Tier::Chat),

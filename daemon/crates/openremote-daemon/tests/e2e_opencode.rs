@@ -893,11 +893,12 @@ async fn answering_a_request_opencode_no_longer_knows_closes_it() {
 }
 
 /// "Send now and dismiss the question" with a subagent's question: the
-/// subagent is stopped, the message goes in, and the chat's own turn, when one
-/// runs, is not cut short for it.
+/// subagent is stopped and the message goes in as a turn of its own. OpenCode
+/// takes no message into a running turn, so one that runs gives way to it, as
+/// it does for any message sent now.
 #[tokio::test]
 async fn sending_now_dismisses_an_opencode_subagents_form() {
-    for (first, turns) in [("hand it on", 2), ("hand it on and go on", 1)] {
+    for (first, running) in [("hand it on", false), ("hand it on and go on", true)] {
         let (daemon, ws) = opencode_daemon(Some("subagent-form")).await;
         let id = create_opencode(&daemon, &ws).await;
         until_status(&daemon, &id, &["idle"]).await;
@@ -910,7 +911,7 @@ async fn sending_now_dismisses_an_opencode_subagents_form() {
         .await;
         let path = format!("/sessions/{id}/events");
         until_count(&daemon, &path, "decision.requested", 1).await;
-        until_count(&daemon, &path, "turn.completed", turns - 1).await;
+        until_count(&daemon, &path, "turn.completed", usize::from(!running)).await;
         until_status(&daemon, &id, &["waiting"]).await;
         let sent = call(
             &daemon,
@@ -920,14 +921,15 @@ async fn sending_now_dismisses_an_opencode_subagents_form() {
         )
         .await;
         assert_eq!(sent.status, 200, "raw: {}", sent.raw);
-        let events = until_count(&daemon, &path, "turn.completed", turns).await;
+        let events = until_count(&daemon, &path, "turn.completed", 2).await;
         let of = |wanted: &str| events.iter().filter(|(_, p)| kind(p) == wanted).count();
-        assert_eq!(of("turn.started"), turns, "{first}: {}", dump(&events));
-        assert!(
-            events.iter().all(|(_, p)| p["coarse"] != "interrupted"),
-            "{first}: {}",
-            dump(&events)
-        );
+        assert_eq!(of("turn.started"), 2, "{first}: {}", dump(&events));
+        let outcomes: Vec<bool> = events
+            .iter()
+            .filter(|(_, p)| kind(p) == "turn.completed")
+            .map(|(_, p)| p["coarse"] == "interrupted")
+            .collect();
+        assert_eq!(outcomes, [running, false], "{first}: {}", dump(&events));
         until_status(&daemon, &id, &["idle"]).await;
         let replies = std::fs::read_to_string(ws.path().join("fixture-opencode-replies")).unwrap();
         assert!(

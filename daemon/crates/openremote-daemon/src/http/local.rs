@@ -617,11 +617,14 @@ pub(super) async fn call_session_bot_tool(
         }))
         .into_response();
     }
-    let decided = match app
-        .bots
-        .policy
-        .authorize_call(&policy_ctx, &body.arguments, &rules)
-    {
+    // The card and the stored approval name the call without the secrets in it.
+    let shown = app.bots.redactor.redact_value(&body.arguments);
+    let decided = match app.bots.policy.authorize_call_shown_as(
+        &policy_ctx,
+        &body.arguments,
+        &shown,
+        &rules,
+    ) {
         Ok(res) => res,
         Err(err) => {
             record_tool_audit(

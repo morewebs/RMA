@@ -952,3 +952,55 @@ async fn sharing_a_page_with_a_chat_opens_its_browser_tools() {
     .await;
     assert_eq!(refused.status, 404, "{}", refused.raw);
 }
+
+/// The tabs note goes to the App once, and again only for what changed. The
+/// chat's sizes count it.
+#[tokio::test]
+async fn a_chat_that_browses_is_told_of_the_tabs_once() {
+    let ws = workspace(Some("plain"));
+    let side = sidecar(ws.path()).await;
+    let daemon = &side.daemon;
+    let body = json!({"request_id": "n-create", "harness": "claude", "workspace": ws.path()});
+    let created = call(daemon, "POST", "/sessions", Some(body)).await;
+    assert_eq!(created.status, 201, "{}", created.raw);
+    let chat = created.body["id"].as_str().unwrap().to_string();
+    send(
+        &side.stdin,
+        &FromHost::Hello {
+            engine: "stand-in".into(),
+            caps: Default::default(),
+        },
+    );
+    let mut connected = false;
+    for _ in 0..200 {
+        connected = call(daemon, "GET", "/browser", None).await.body["status"]["connected"] == true;
+        if connected {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(connected, "the daemon heard hello");
+    let open = json!({"url": "https://example.com/?key=secret"});
+    let opened = tool(daemon, &chat, "browser_tab_open", open).await;
+    assert_ne!(opened["isError"], true, "{opened}");
+
+    let path = format!("/sessions/{chat}/events");
+    for (turn, request) in [(1, "n-one"), (2, "n-two")] {
+        let body = json!({"request_id": request, "text": "hello"});
+        let route = format!("/sessions/{chat}/prompts");
+        assert_eq!(call(daemon, "POST", &route, Some(body)).await.status, 200);
+        until_count(daemon, &path, "turn.completed", turn).await;
+    }
+    let sent = std::fs::read_to_string(ws.path().join("fixture-claude-input")).unwrap();
+    assert_eq!(sent.matches("</openremote-browser>").count(), 1, "{sent}");
+    let route = format!("/sessions/{chat}/added-context");
+    let added = call(daemon, "GET", &route, None).await.body;
+    assert_eq!(added["last"], json!([]), "{added}");
+    assert_eq!(
+        added["total"]["parts"][0]["part"], "browser_tabs",
+        "{added}"
+    );
+    let record = daemon.data_dir().join("sessions").join(&chat);
+    let record = std::fs::read_to_string(record.join("ledger.json")).unwrap();
+    assert!(!record.contains("example.com"), "{record}");
+}

@@ -4,6 +4,8 @@
 // refusal for a command that only works in the App's terminal, and what
 // /help and /status show. Pure: tested without a DOM.
 
+import { addedTokens } from './added-context.js'
+
 // The actions a `console` row can name. The daemon's table names only these
 // (slash_tables.rs, CONSOLE_ACTIONS); the test keeps the two lists equal.
 export const CONSOLE_ACTIONS = [
@@ -141,7 +143,7 @@ export function filterHelp(groups, query) {
 }
 
 // /status: what RMA knows about this chat, as label and value rows.
-export function statusRows(chat, { app = null, permissionLabel = null, modelLabel = null, device = null } = {}) {
+export function statusRows(chat, { app = null, permissionLabel = null, modelLabel = null, device = null, added = null } = {}) {
   const rows = [['App', app ?? chat?.harness ?? 'Unknown']]
   if (chat?.model) rows.push(['Model', modelLabel ?? chat.model])
   if (chat?.effort) rows.push(['Effort', chat.effort])
@@ -155,6 +157,10 @@ export function statusRows(chat, { app = null, permissionLabel = null, modelLabe
   if (used) {
     const window = chat.context.window
     rows.push(['Context', window ? `${used.toLocaleString('en-US')} of ${window.toLocaleString('en-US')} tokens` : `${used.toLocaleString('en-US')} tokens`])
+  }
+  if (added) {
+    const parts = added.map(([name, tokens]) => `${name} ${tokens.toLocaleString('en-US')}`).join(', ')
+    rows.push(['Added by RMA', `About ${addedTokens(added).toLocaleString('en-US')} tokens${parts ? `: ${parts}` : ''}`])
   }
   if (chat?.costUsd > 0) rows.push(['Cost so far', `$${chat.costUsd.toFixed(4)}`])
   if (chat?.thinkingTokens > 0) rows.push(['Thinking tokens', chat.thinkingTokens.toLocaleString('en-US')])

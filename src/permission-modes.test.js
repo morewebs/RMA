@@ -167,7 +167,7 @@ test('all permission pickers translate backend modes through permissionModeItems
   }
 })
 
-test('composer model, effort, and permission buttons carry picker carets and permission drops its prefix', () => {
+test('composer pickers say their value without a caret, and permission carries its icon instead of a prefix', () => {
   for (const file of ['NewChat.jsx', 'ChatView.jsx']) {
     const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
     for (const kind of ['model', 'effort', 'permission']) {
@@ -177,8 +177,12 @@ test('composer model, effort, and permission buttons carry picker carets and per
       const btnEnd = src.indexOf('</button>', idx)
       const button = src.slice(btnStart, btnEnd)
       assert.match(button, /nc-meta--picker/, `${file} ${kind} uses nc-meta--picker`)
-      assert.match(button, /<CaretDown className="nc-picker-caret"/, `${file} ${kind} shows a dropdown caret`)
+      // One caret per picker made the row read as three arrows. Only New
+      // chat's phone form, a list of fields, still draws them.
+      assert.doesNotMatch(button.replaceAll('{phone && <CaretDown', ''), /<CaretDown/, `${file} ${kind} draws no caret`)
+      assert.doesNotMatch(button, /: 'Model'\}/, `${file} names a model, not the word Model`)
       if (kind === 'permission') {
+        assert.match(button, /<PermissionIcon mode=/, `${file} permission says what kind of choice it is`)
         assert.doesNotMatch(button, /'Permission: '|Permission:\s*\{permissionLabel\}/, `${file} permission button omits visible "Permission: " prefix`)
       }
     }

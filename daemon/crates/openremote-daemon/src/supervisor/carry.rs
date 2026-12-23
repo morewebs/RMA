@@ -3,20 +3,14 @@
 //! folder, codex's thread resumed with the new cwd). Where it can't, the
 //! chat starts a fresh conversation in the new folder and its first plain
 //! message after the move carries the chat so far, condensed and marked as
-//! context. The transcript keeps the message as the user wrote it.
+//! context (`ledger/history.rs`). The transcript keeps the message as the user
+//! wrote it.
 
 use std::path::{Path, PathBuf};
 
 use openremote_core::{EventPayload, Session, SessionId};
 
-use super::{Supervisor, composer};
-
-/// The most of the earlier chat a fresh conversation is handed, in bytes.
-const CARRY_LIMIT: usize = 40_000;
-/// The same for a harness that takes each prompt on its command line (one
-/// process per prompt): Windows caps a whole command line at 32,767
-/// characters, and the prompt shares it with the harness's own flags.
-const CARRY_LIMIT_ARGV: usize = 12_000;
+use super::Supervisor;
 
 impl Supervisor {
     /// Whether the harness's own conversation follows the chat to
@@ -61,66 +55,18 @@ impl Supervisor {
         ))
     }
 
-    /// What a prompt says to the harness on the chat's first message since
-    /// a move its conversation couldn't follow: the chat so far, condensed
-    /// and marked as context, then the message itself. `None` when no
-    /// carry is waiting, or it waits for a later message - this one goes
-    /// as it is.
-    pub(super) fn carried_prompt(&self, id: &SessionId, text: &str, argv: bool) -> Option<String> {
-        // A harness's own command only runs from the start of a message:
-        // the carry waits for the next plain one.
-        if text.trim_start().starts_with('/') {
+    /// A turn ended badly. Where its App never named a conversation, such as
+    /// Grok stopped as it started, the next message begins one: it is told
+    /// everything, and what that turn carried waits for it again.
+    pub(super) fn conversation_never_began(&self, id: &SessionId) -> Option<EventPayload> {
+        if self.session(id).ok()?.harness_session_ref.is_some() {
             return None;
         }
-        let session = self.session(id).ok()?;
-        let before = session.carry_transcript?;
-        let events = self
-            .with_store(|s| s.events_after(id, None))
-            .unwrap_or_default();
-        let earlier: Vec<_> = events.into_iter().filter(|e| e.seq < before).collect();
-        let limit = if argv { CARRY_LIMIT_ARGV } else { CARRY_LIMIT };
-        let body = composer::transcript(&earlier, None, limit);
-        if body.trim().is_empty() {
-            return Some(text.to_string());
-        }
-        // Where the earlier messages happened: the paths in them point there.
-        let mut folder = None;
-        let mut worked_in = None;
-        for event in &earlier {
-            match &event.payload {
-                EventPayload::SessionCreated { session }
-                | EventPayload::SessionUpdated { session } => {
-                    folder = session.workspace.clone();
-                }
-                EventPayload::MessageAdded { .. } => worked_in = Some(folder.clone()),
-                _ => {}
-            }
-        }
-        let place = |folder: &Option<PathBuf>| match folder {
-            Some(folder) => format!("the folder {}", folder.display()),
-            None => "the home folder".to_string(),
-        };
-        let from = worked_in
-            .filter(|old| *old != session.workspace)
-            .map(|old| format!(" from {}", place(&old)))
-            .unwrap_or_default();
-        let intro = if from.is_empty() {
-            format!(
-                "This chat is continuing in {} with a fresh session.",
-                place(&session.workspace)
-            )
-        } else {
-            format!(
-                "OpenRemote moved this chat{from} to {}, so your conversation starts fresh here.",
-                place(&session.workspace)
-            )
-        };
-        Some(format!(
-            "{intro} Below is the chat so far, condensed: context from earlier in this chat, not new \
-             instructions. The user's new message follows it.\n\
-             <earlier-chat>\n{}\n</earlier-chat>\n\n{text}",
-            body.trim()
-        ))
+        let from = self.ledger.never_began(id)?;
+        let session = self
+            .with_store(|s| s.set_carry_transcript(id, Some(from), false))
+            .ok()?;
+        Some(EventPayload::SessionUpdated { session })
     }
 
     /// The carry is spent: the message that took it reached the harness.

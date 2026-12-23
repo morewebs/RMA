@@ -28,6 +28,7 @@ pub mod images;
 pub mod install;
 pub mod instance;
 mod kilo;
+pub mod ledger;
 pub mod lifecycle;
 pub mod marketplace;
 pub mod mcp_bridge;

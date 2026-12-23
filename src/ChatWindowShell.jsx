@@ -100,6 +100,7 @@ export default function ChatWindowShell({ initialChatId }) {
   const [renamed, setRenamed] = useState({})
   const [everConnected, setEverConnected] = useState(false)
   const popoutActionsRef = useRef(null)
+  const [teamSlot, setTeamSlot] = useState(null)
 
   useEffect(() => {
     if (connection.state === 'connected') setEverConnected(true)
@@ -448,6 +449,7 @@ export default function ChatWindowShell({ initialChatId }) {
           </div>
 
           <div className="cw-right">
+            <div ref={setTeamSlot} className="cw-team" />
             <div className="cw-tools">
               {chat && (
                 <button
@@ -541,6 +543,7 @@ export default function ChatWindowShell({ initialChatId }) {
                   sideChatOpen={sideChatOpen}
                   onSideChatOpenChange={setSideChatOpen}
                   popoutActionsRef={popoutActionsRef}
+                  teamSlot={teamSlot}
                   onRename={openRename}
                   onOpenPlugins={() => forwardChatWindowAction('view', { id: 'plugins' }).catch(() => {})}
                 />

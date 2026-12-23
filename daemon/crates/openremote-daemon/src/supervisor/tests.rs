@@ -8,56 +8,6 @@ fn a_call_id_rides_the_wire_only_when_the_driver_has_one() {
 
 /// A supervisor over a throwaway store with no harnesses: enough for
 /// the maps and rule removal - nothing here spawns a session.
-/// Records what the supervisor asks of the tabs note.
-#[derive(Default)]
-struct Notes(StdMutex<Vec<String>>);
-
-impl PromptNotes for Notes {
-    fn note(&self, _: &SessionId) -> Option<String> {
-        self.0.lock().unwrap().push("note".into());
-        Some("<tabs>".into())
-    }
-    fn settled(&self, _: &SessionId, delivered: bool) {
-        self.0.lock().unwrap().push(format!("settled {delivered}"));
-    }
-    fn forget(&self, _: &SessionId) {
-        self.0.lock().unwrap().push("forget".into());
-    }
-}
-
-use std::path::PathBuf;
-
-#[tokio::test]
-async fn a_note_counts_only_once_delivered_and_a_cleared_conversation_forgets_it() {
-    let supervisor = supervisor();
-    supervisor.set_controls(PathBuf::from("openremote-daemon"), 1);
-    let notes = Arc::new(Notes::default());
-    supervisor.set_prompt_notes(notes.clone());
-    let id = SessionId::new();
-    let calls = || std::mem::take(&mut *notes.0.lock().unwrap());
-
-    let (text, noted, briefed) = supervisor.with_prompt_note(&id, true, "hi", None);
-    assert_eq!(
-        (text.as_str(), noted, briefed),
-        ("hi\n\n<tabs>", true, false)
-    );
-    supervisor.note_delivered(&id, noted, false);
-    assert_eq!(calls(), ["note", "settled false"]);
-    supervisor.note_delivered(&id, true, true);
-    assert_eq!(calls(), ["settled true"]);
-
-    // /clear starts the conversation over: what it was told is gone, and
-    // the command itself carries no note.
-    let (text, noted, briefed) = supervisor.with_prompt_note(&id, true, "/clear", None);
-    assert_eq!((text.as_str(), noted, briefed), ("/clear", false, false));
-    assert_eq!(calls(), ["forget"]);
-    // An App without OpenRemote's tools is never asked.
-    let (_, noted, briefed) = supervisor.with_prompt_note(&id, false, "hi", None);
-    assert!(!briefed);
-    supervisor.note_delivered(&id, noted, true);
-    assert!(calls().is_empty());
-}
-
 fn supervisor() -> Arc<Supervisor> {
     let dir = std::env::temp_dir().join(format!("or-supervisor-{}", Uuid::new_v4()));
     let store = Arc::new(StdMutex::new(Store::open(dir).expect("store opens")));

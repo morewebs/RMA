@@ -113,6 +113,58 @@ export function stateWord(status) {
   }
 }
 
+const MINUTE = 60_000
+
+/** How long since, as short as a column can say it: "4m". Null when unknown. */
+export function shortAge(at, now = Date.now()) {
+  if (!Number.isFinite(at) || at <= 0) return null
+  const minutes = Math.floor(Math.max(0, now - at) / MINUTE)
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes}m`
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`
+  return `${Math.floor(minutes / (24 * 60))}d`
+}
+
+/**
+ * What a worker's row says. A waiting worker says what it waits for, in its
+ * own words when it asked a question (`own`, so privacy mode can blur them),
+ * and `action` names the button that opens it there. Any other says its state,
+ * and one that is not running since when (`age`).
+ */
+export function workerLine(session, now = Date.now()) {
+  if (session?.status === 'waiting') {
+    const { kind, text, count } = session.attention ?? {}
+    const ask = { own: false, more: count > 1 ? count - 1 : 0, age: null }
+    if (kind === 'question') return { ...ask, text: text || 'Has a question for you', own: Boolean(text), action: 'Answer' }
+    if (kind === 'approval') return { ...ask, text: 'Needs your approval', action: 'Review' }
+    return { ...ask, text: 'Waiting for you', action: 'Open' }
+  }
+  const word = stateWord(session?.status)
+  const state = word.charAt(0).toUpperCase() + word.slice(1)
+  const age = word === 'working' ? null : shortAge(session?.updated_at, now)
+  const text = !age ? state : age === 'now' ? `${state} just now` : `${state} ${age} ago`
+  return { text, own: false, action: null, more: 0, age }
+}
+
+/**
+ * The order a team is shown in: whoever waits for the user first, longest
+ * waiting first, and everyone else where the tree has them. `held` is the
+ * order on screen to keep while somebody is using the list.
+ */
+export function rosterOrder(members, held = null) {
+  const waits = ({ session }) => session.status === 'waiting'
+  const since = ({ session }) => session.attention?.since ?? 0
+  const order = [
+    // Out of its place in the tree, a worker's indent would point at the wrong lead.
+    ...members.filter(waits).sort((a, b) => since(a) - since(b)).map((member) => ({ ...member, depth: 1 })),
+    ...members.filter((member) => !waits(member)),
+  ]
+  if (!held?.length) return order
+  const place = new Map(held.map((id, i) => [id, i]))
+  const at = ({ session }) => place.get(session.id) ?? held.length
+  return order.sort((a, b) => at(a) - at(b))
+}
+
 /** How many of a chat's team are running a turn (working or waiting). */
 export function runningCount(sessions, chatId) {
   return descendantsOf(sessions, chatId).filter(({ session }) =>
@@ -132,6 +184,23 @@ export function teamSummary(sessions, chatId) {
     .filter((word) => counts[word])
     .map((word) => `${counts[word]} ${word}`)
     .join(', ')
+}
+
+/**
+ * What the header's workers button says: how many there are, the Apps they run
+ * on (each once, first started first), the heaviest dot, the summary, and the
+ * workers waiting for the user. Null for a chat with no workers.
+ */
+export function teamGlance(sessions, chatId) {
+  const members = descendantsOf(sessions, chatId).map(({ session }) => session)
+  if (members.length === 0) return null
+  return {
+    count: members.length,
+    apps: [...new Set(members.map((session) => session.harness).filter(Boolean))],
+    dot: teamDot(sessions, chatId),
+    summary: teamSummary(sessions, chatId),
+    waiting: members.filter((session) => session.status === 'waiting'),
+  }
 }
 
 /** A session's name as the team shows it. */
