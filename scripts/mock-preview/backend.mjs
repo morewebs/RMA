@@ -87,12 +87,12 @@ export function createMockBackend() {
       { id: 'guest-3', name: 'Phone browser', paired_at: now - 21 * 60_000 },
     ] : []
     projects = next === 'empty' ? [] : [
-      { id: 'openremote', name: 'OpenRemote', folders: ['/preview/openremote'] },
+      { id: 'rma', name: 'RMA', folders: ['/preview/rma'] },
       { id: 'website', name: 'Website', folders: ['/preview/website'] },
     ]
     sessions = next === 'empty' ? [] : [
-      session('design-review', 'Polish the chat composer', 'claude', '/preview/openremote'),
-      session('navigation', 'Simplify navigation', 'codex', '/preview/openremote'),
+      session('design-review', 'Polish the chat composer', 'claude', '/preview/rma'),
+      session('navigation', 'Simplify navigation', 'codex', '/preview/rma'),
       session('landing-page', 'Explore the landing page', 'grok', '/preview/website'),
     ]
     bots = []
@@ -123,9 +123,9 @@ export function createMockBackend() {
       bots = [reviewer, createBotFromTemplate('release-notes-drafter', { now })]
     }
     if (next === 'team') {
-      const lead = session('team-lead', 'Launch 3 agents and ask them to say hi', 'claude', '/preview/openremote')
+      const lead = session('team-lead', 'Launch 3 agents and ask them to say hi', 'claude', '/preview/rma')
       const worker = (id, title, harness, state, extra = {}) => ({
-        ...session(id, title, harness, '/preview/openremote'), status: state,
+        ...session(id, title, harness, '/preview/rma'), status: state,
         parent: { chat: 'team-lead', depth: 1, spawned_at: stamp, ...extra },
       })
       sessions = [lead,
@@ -149,12 +149,12 @@ export function createMockBackend() {
       if (chat.id === 'team-lead') addEvent(chat, { type: 'context.used', used: 40_307, window: 1_000_000 })
       if (chat.id === 'team-1') addEvent(chat, { type: 'context.used', used: 14_805 })
       if (chat.id === 'design-review') {
-        addEvent(chat, { type: 'tool.started', name: 'write', turn: 1, input: { path: '/preview/openremote/hello.md', content: '# Hello\n\nThis file is sample data.\n\n- Created from a tool event\n- Expand to inspect the content\n' } })
+        addEvent(chat, { type: 'tool.started', name: 'write', turn: 1, input: { path: '/preview/rma/hello.md', content: '# Hello\n\nThis file is sample data.\n\n- Created from a tool event\n- Expand to inspect the content\n' } })
         addEvent(chat, { type: 'tool.result', name: 'write', turn: 1, output: 'Created file successfully: hello.md', is_error: false })
-        addEvent(chat, { type: 'tool.started', name: 'Edit', turn: 1, input: { file_path: '/preview/openremote/src/App.jsx', old_string: 'const greeting = "Hello"\nreturn greeting', new_string: 'const greeting = "Welcome back"\nreturn greeting' } })
+        addEvent(chat, { type: 'tool.started', name: 'Edit', turn: 1, input: { file_path: '/preview/rma/src/App.jsx', old_string: 'const greeting = "Hello"\nreturn greeting', new_string: 'const greeting = "Welcome back"\nreturn greeting' } })
         addEvent(chat, { type: 'tool.result', name: 'Edit', turn: 1, output: 'Updated successfully', is_error: false })
       }
-      addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'assistant', text: 'This is sample conversation data in the actual OpenRemote UI. Open the + menu, change models, or send a message to inspect the interaction.' } })
+      addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'assistant', text: 'This is sample conversation data in the actual RMA UI. Open the + menu, change models, or send a message to inspect the interaction.' } })
     }
     // Two Apps at work, for the island's faces and step line.
     if (next === 'island') {
@@ -355,7 +355,7 @@ export function createMockBackend() {
       if (scenario === 'showcase' && path === '/bots' && method === 'GET') return reply(res, { bots })
       if (path === '/sessions' && method === 'GET') return reply(res, sessions.map(sessionIndexRow))
       if (path === '/sessions' && method === 'POST') {
-        const chat = session(randomUUID(), null, body.harness, body.workspace || '/preview/openremote')
+        const chat = session(randomUUID(), null, body.harness, body.workspace || '/preview/rma')
         Object.assign(chat, { model: body.model, effort: body.effort, permission_mode: body.permission_mode ?? 'default' })
         sessions.unshift(chat)
         return reply(res, chat)
@@ -717,7 +717,7 @@ export function createMockBackend() {
             const script = [
               run('Bash', { command: 'git status --short', description: 'Check the working tree' }),
               done('Bash', ' M src/ChatView.jsx'),
-              run('Read', { file_path: '/preview/openremote/src/ChatView.jsx' }),
+              run('Read', { file_path: '/preview/rma/src/ChatView.jsx' }),
               done('Read', 'export default function ChatView() {}'),
               { type: 'reasoning.delta', turn, text: 'The rail folds the replies. ' },
               run('Grep', { pattern: 'workLabel' }),
@@ -725,7 +725,7 @@ export function createMockBackend() {
               say('The rail folds the agent\'s own replies away. I\'m checking which tests pin that next.'),
               run('Bash', { command: 'npm test -- quiet-rail', description: 'Run the rail tests' }),
               done('Bash', 'pass 19'),
-              run('Edit', { file_path: '/preview/openremote/src/quiet-rail.js', old_string: 'fold(items)', new_string: 'group(items)' }),
+              run('Edit', { file_path: '/preview/rma/src/quiet-rail.js', old_string: 'fold(items)', new_string: 'group(items)' }),
               done('Edit', 'Updated successfully'),
               run('Bash', { command: 'npm run build', description: 'Build the console' }),
               done('Bash', 'error: missing export', true),

@@ -30,7 +30,7 @@ const server = await createServer({
   }],
 })
 await server.listen()
-console.log(`\nOpenRemote mock preview: http://127.0.0.1:${port}/#new\nReal UI + Vite hot reload. Sample API data only. No daemon or agents.\n`)
+console.log(`\nRMA mock preview: http://127.0.0.1:${port}/#new\nReal UI + Vite hot reload. Sample API data only. No daemon or agents.\n`)
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {
   backend.close()
   await server.close()

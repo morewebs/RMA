@@ -1,5 +1,5 @@
 import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowSquareOut, ArrowUp, ArrowsIn, ArrowsOut, DotsSixVertical, X } from '@phosphor-icons/react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowSquareOut, ArrowUp, ArrowsIn, ArrowsOut, DotsSixVertical, FolderSimple, X } from '@phosphor-icons/react'
 import ContextMenu from './ContextMenu.jsx'
 import WorkspaceLayouts from './WorkspaceLayouts.jsx'
 import { movePanes, paneSnapshot } from './workspace-motion.js'
@@ -90,13 +90,20 @@ function Pane({ node, rect, focused, hidden, zoomed, showHeader, labelFor, rende
         onPointerDown={e => onStartDrag(e, node.id)} onDoubleClick={onZoom}
         onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY }) }}>
         <DotsSixVertical size={14} className="split-grip" />
-        {head.chat && <span className={`dot dot--${head.status}`} aria-hidden="true" />}
-        {head.chat && head.harness && <HarnessMark harness={head.harness} size={16} />}
+        {/* The dot sits on the App's mark, so a status that comes or goes
+            moves nothing beside it. */}
+        {head.chat && <span className="split-mark">
+          {head.chat && head.harness && <HarnessMark harness={head.harness} size={16} />}
+          {head.chat && <span className={`dot dot--${head.status}`} aria-hidden="true" />}
+        </span>}
         {head.chat
           ? <ChatTitle key={chatId} title={head.title} privacy={privacy} onRename={onRetitle ? next => onRetitle(chatId, next) : null} />
           : <span className="split-title">{head.title}</span>}
         {head.reconnecting && <span className="split-reconnecting">{RECONNECTING}</span>}
-        {head.project && <span className="split-project pv">{head.project}</span>}
+        {head.project && <span className="split-folder" title={privacy ? undefined : `Project: ${head.project}`}>
+          <FolderSimple size={13} aria-hidden="true" />
+          {head.project && <span className="split-project pv">{head.project}</span>}
+        </span>}
       </div>
       <div ref={setSlot} className="split-slot" />
       <div className="split-actions">
