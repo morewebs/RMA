@@ -18,14 +18,36 @@
 .stg-side {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 20px 12px 24px;
+  padding: 18px 10px 22px;
   border-right: 1px solid var(--line);
   background: var(--bg-side);
   scrollbar-width: thin;
+  scrollbar-color: rgb(var(--ink-rgb) / 14%) transparent;
+}
+
+.stg-side::-webkit-scrollbar {
+  width: 6px;
+}
+
+.stg-side::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.stg-side::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgb(var(--ink-rgb) / 14%);
+}
+
+.stg-side::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--ink-rgb) / 24%);
+}
+
+.stg-side::-webkit-scrollbar-button {
+  display: none;
 }
 
 .stg-side-head {
