@@ -255,6 +255,9 @@ const browser = spawn(browserBin, [
   // Linux headless Chromium may have no pointer. Start with a mouse (hover=2, fine pointer=4);
   // the sidebar check explicitly switches to touch to cover the other layout.
   '--blink-settings=availableHoverTypes=2,primaryHoverType=2,availablePointerTypes=4,primaryPointerType=4',
+  // Every page here comes from one address, and a page kept for Back holds its open
+  // streams. Six of those use up the browser's connections and the next page never loads.
+  '--disable-features=BackForwardCache',
   '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
   `--user-data-dir=${profile}`, 'about:blank',
 ], { stdio: 'ignore' })
@@ -324,7 +327,12 @@ try {
   const check = async (label, run) => {
     if (process.env.OPENREMOTE_UI_SMOKE_FILTER && !label.includes(process.env.OPENREMOTE_UI_SMOKE_FILTER)) return
     try { await run(); console.log('PASS', label) }
-    catch (error) { console.error('FAIL', label, error.message); process.exitCode = 1 }
+    catch (error) {
+      // Which line gave up: many checks in one ask the same kind of question.
+      const lines = [...(error.stack ?? '').matchAll(/ui-resilience-smoke\.mjs:(\d+)/g)].map(([, line]) => line)
+      console.error('FAIL', label, `(lines ${lines.join(', ')})`, error.message)
+      process.exitCode = 1
+    }
   }
 
   await check('desktop sidebar stays put on window restore', async () => {
@@ -967,7 +975,7 @@ try {
         ['Which storage should the first version use?', 'Review the requested action'])
       assert.equal(await evalPage("document.querySelector('.attention-more-count [aria-hidden]').textContent"), '+1')
       assert.equal(await evalPage("document.querySelectorAll('[data-chat-row=design-review]').length"), 1)
-      assert.equal(await evalPage("document.querySelector('[data-project-id=openremote] .sb-project-empty').textContent"),
+      assert.equal(await evalPage("document.querySelector('[data-project-id=rma] .sb-project-empty').textContent"),
         'Waiting chats are shown in Needs you.')
       assert.equal(await evalPage(`[...document.querySelectorAll('.attention-prompt, .attention-title')].every(el =>
         el.scrollHeight <= el.clientHeight + 1)`), true, 'the question and title fit in the compact sidebar')
@@ -1051,7 +1059,7 @@ try {
       await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 844, deviceScaleFactor: 1, mobile: false })
       await wait("innerWidth === 375")
       await scrollToCard()
-      assert.equal(await evalPage("document.querySelector('.cv-question').scrollWidth <= document.querySelector('.cv-question').clientWidth"), true)
+      await wait("document.querySelector('.cv-question').scrollWidth <= document.querySelector('.cv-question').clientWidth", 'the question fits a phone width once the layout has settled')
       await wait(`document.querySelector('.cv-question-submit').getBoundingClientRect().bottom
         <= document.querySelector('.cv-scroll').getBoundingClientRect().bottom`, 'Next fits above the composer')
       await shot('narrow')
