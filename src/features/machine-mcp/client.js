@@ -1,0 +1,25 @@
+import { seg } from '../../shape.js'
+import { readState, readEntry } from './view.js'
+
+// Creating or replacing the link waits for the Cloud, so it gets longer than
+// a local read.
+const CLOUD_WAIT = 45_000
+
+export function createMachineMcpClient(api) {
+  const post = (path, body = {}, options) => api.call('POST', `/machine-mcp/${path}`, body, options)
+  return {
+    read: async ({ limit, signal } = {}) =>
+      readState(await api.call('GET', `/machine-mcp?activity_limit=${limit}`, null, { signal })),
+    entry: async (id, signal) =>
+      readEntry(await api.call('GET', `/machine-mcp/activity/${seg(id)}`, null, { signal })),
+    turnOn: (allowCloudFeatures) =>
+      post('turn-on', { allow_cloud_features: allowCloudFeatures }, { timeoutMs: CLOUD_WAIT }),
+    turnOff: () => post('turn-off', {}, { timeoutMs: CLOUD_WAIT }),
+    change: (settings) => api.call('PUT', '/machine-mcp/settings', settings),
+    newLink: () => post('new-link', {}, { timeoutMs: CLOUD_WAIT }),
+    disconnect: (clientId) => post('agents/disconnect', { client_id: clientId }, { timeoutMs: CLOUD_WAIT }),
+    stop: (taskId) => post(`tasks/${seg(taskId)}/stop`),
+    stopAll: () => post('stop-all'),
+    undo: (id) => post(`activity/${seg(id)}/undo`),
+  }
+}

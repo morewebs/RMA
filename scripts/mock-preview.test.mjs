@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { createMockBackend } from './mock-preview/backend.mjs'
 import { DaemonApi } from '../src/api/daemon.js'
+import { createMachineMcpClient } from '../src/features/machine-mcp/client.js'
+import { parseDiff } from '../src/features/machine-mcp/diff.js'
 
 async function fixture(t) {
   const backend = createMockBackend()
@@ -131,4 +133,54 @@ test('the showcase has one workflow across chats and the bot workspace', async t
   const { bots } = await api.call('GET', '/bots?include=full')
   assert.equal(bots[0].threads[0].status, 'needs_you')
   assert.equal(bots[0].automations[0].schedule_or_event, 'pull_request.opened')
+})
+
+test('Machine MCP answers every route its page uses, through the page’s own client', async t => {
+  const { api, origin } = await fixture(t)
+  const client = createMachineMcpClient(api)
+  const reset = machine_mcp => fetch(`${origin}/__preview/reset`, { method: 'POST', body: JSON.stringify({ scenario: 'cloud', machine_mcp }) })
+  const read = () => client.read({ limit: 30 })
+  assert.equal((await reset('nonsense')).status, 400)
+
+  await reset('e2ee')
+  assert.equal((await read()).enabled, false)
+  await assert.rejects(client.turnOn(false), error => error.status === 409 && error.code === 'cloud_features_required')
+  await client.turnOn(true)
+  assert.match((await read()).link, /^https:.*\/mcp\/mcp_/)
+
+  await reset('on')
+  const before = await read()
+  assert.deepEqual(before.agents.map(({ name }) => name), ['Claude', 'ChatGPT'])
+  const edit = before.activity.find(({ tool }) => tool === 'Edit')
+  assert.deepEqual([edit.undo, edit.diff], ['available', ''], 'the list leaves the diff to the entry')
+  const rows = parseDiff((await client.entry(edit.id)).diff)
+  assert.deepEqual([rows.filter(({ kind }) => kind === 'add').length, rows.filter(({ kind }) => kind === 'del').length], [edit.added, edit.removed])
+  await client.undo(edit.id)
+  assert.equal((await client.entry(edit.id)).undo, 'undone')
+  await assert.rejects(client.undo('a2'), error => error.code === 'changed_since')
+
+  await client.stop('task-dev')
+  await client.disconnect('client-chatgpt')
+  await client.change({ access: 'read', start_in: 'D:\\work' })
+  await client.newLink()
+  const after = await read()
+  assert.deepEqual(after.tasks, [], 'only running commands are listed')
+  await assert.rejects(client.stop('task-dev'), error => error.code === 'not_running')
+  assert.equal(after.activity.find(({ taskId }) => taskId === 'task-dev').status, 'stopped')
+  assert.deepEqual([after.access, after.startIn], ['read', 'D:\\work'])
+  assert.notEqual(after.link, before.link)
+  await client.change({ start_in: null })
+  await client.turnOff()
+  assert.deepEqual([(await read()).enabled, (await read()).startIn], [false, null])
+
+  await reset('offline')
+  assert.equal((await read()).agentsError, 'cloud_unreachable')
+  await assert.rejects(client.newLink(), error => error.code === 'cloud_unreachable')
+  await client.stopAll()
+  await reset('gone')
+  assert.equal((await read()).link, null)
+  await client.turnOn(false)
+  assert.ok((await read()).link)
+  await reset('gateway_too_old')
+  await assert.rejects(client.turnOn(false), error => error.code === 'gateway_too_old')
 })

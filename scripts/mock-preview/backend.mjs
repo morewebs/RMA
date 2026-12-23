@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createBotFromTemplate } from '../../src/bots.js'
 import { addDays, previousWeekStart } from '../../src/recap-summary.js'
+import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 
 // A large team, so the Teams page can be read at the size it is built for.
 const FIRST = ['sam', 'jo', 'kim', 'ria', 'noor', 'lee', 'ana', 'ben', 'chen', 'dara', 'eli', 'fay', 'gus', 'hana', 'ivan', 'jules', 'kai', 'lena', 'milo', 'nia']
@@ -45,11 +46,13 @@ export const harnesses = [
 export function createMockBackend() {
   let scenario, sessions, projects, automations, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams
   let recap, bots
+  const machineMcp = createMachineMcpMock()
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
   const streams = new Map()
   const timers = new Set()
-  function reset(next = 'default') {
+  function reset(next = 'default', machine = undefined) {
     scenario = next
+    machineMcp.reset(machine)
     for (const timer of timers) clearTimeout(timer)
     timers.clear()
     for (const clients of streams.values()) for (const client of clients) client.end()
@@ -264,7 +267,8 @@ export function createMockBackend() {
       }
       if (path === '/__preview/reset' && method === 'POST') {
         if (!['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'showcase'].includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
-        reset(body.scenario)
+        if (body.machine_mcp !== undefined && !MACHINE_MCP_STATES.includes(body.machine_mcp)) return reply(res, { error: 'Unknown Machine MCP state' }, 400)
+        reset(body.scenario, body.machine_mcp)
         return reply(res, { ok: true, scenario })
       }
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
@@ -331,6 +335,8 @@ export function createMockBackend() {
         res.writeHead(204)
         return res.end()
       }
+      const machineAnswer = machineMcp.handle(method, path, url.searchParams, body)
+      if (machineAnswer) return reply(res, machineAnswer.body, machineAnswer.status)
       if (path === '/projects' && method === 'GET') return reply(res, projects)
       if (path === '/projects' && method === 'POST') {
         const project = { id: randomUUID(), name: body.folders?.[0]?.split('/').at(-1) || 'Project', folders: body.folders ?? [] }
