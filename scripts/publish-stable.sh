@@ -64,7 +64,7 @@ check_fetched() {
   local args=()
   # A published release without the Mac update was made without a Mac, and is
   # as complete as it will ever be.
-  if [ "${MAC_SKIPPED:-}" = 1 ] || { [ "$state" = published ] && [ -s "$work/remote-names" ] \
+  if [ "${MAC_SKIPPED:-}" = 1 ] || { [ "$state" = published ] && grep -q . "$work/remote-names" \
     && ! grep -qxF OpenRemote-universal.app.tar.gz "$work/remote-names"; }; then
     args+=(--without-mac)
   fi
