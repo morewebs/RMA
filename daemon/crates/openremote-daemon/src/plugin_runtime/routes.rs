@@ -8,7 +8,7 @@
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -237,7 +237,11 @@ fn chat(app: &App, raw: &str) -> Result<ChatInfo, Box<Response>> {
 
 /// The plugin tools a chat's agent gets (OpenRemote's MCP server lists
 /// them beside its own).
-async fn chat_tools(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
+async fn chat_tools(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Query(asked): Query<ToolListQuery>,
+) -> Response {
     let chat = match chat(&app, &id) {
         Ok(c) => c,
         Err(r) => return *r,
@@ -246,10 +250,21 @@ async fn chat_tools(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>)
         return Json(json!({"tools": []})).into_response();
     }
     // Only the plugins this chat gets: a project's own ride its chats alone.
-    Json(
-        json!({"tools": app.plugin_runtime.tool_listing(chat.workspace.as_deref(), &chat.harness)}),
-    )
-    .into_response()
+    let folder = chat.workspace.as_deref();
+    let tools = if asked.full {
+        app.plugin_runtime.full_tool_listing(folder, &chat.harness)
+    } else {
+        app.plugin_runtime.tool_listing(folder, &chat.harness)
+    };
+    Json(json!({"tools": tools})).into_response()
+}
+
+#[derive(Deserialize)]
+struct ToolListQuery {
+    /// Every tool with its full arguments, for an App that loads a tool only
+    /// when it is needed.
+    #[serde(default)]
+    full: bool,
 }
 
 #[derive(Deserialize)]

@@ -356,7 +356,7 @@ impl PluginRuntime {
     /// those of the enabled plugins it gets that the user approved to give
     /// agents tools. Two of one name would give two tools one name: the
     /// first (by id) keeps it, and the clash is noted on stderr.
-    pub fn tool_listing(&self, workspace: Option<&Path>, harness: &str) -> Vec<Value> {
+    pub fn full_tool_listing(&self, workspace: Option<&Path>, harness: &str) -> Vec<Value> {
         let mut seen = std::collections::BTreeSet::new();
         let mut out = Vec::new();
         for active in self.active(workspace) {
@@ -386,7 +386,13 @@ impl PluginRuntime {
                 out.push(tool_definition(harness, &plugin.name, tool));
             }
         }
-        catalog::listing(out)
+        out
+    }
+
+    /// The same tools as an App that sends every listed tool with every
+    /// request is shown them: in short once they are many.
+    pub fn tool_listing(&self, workspace: Option<&Path>, harness: &str) -> Vec<Value> {
+        catalog::listing(self.full_tool_listing(workspace, harness))
     }
 
     /// Both metadata and execution use the same enabled, scoped tool.

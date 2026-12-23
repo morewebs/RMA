@@ -14,7 +14,10 @@
 //! browser's two entry tools until the chat uses the browser, then all of
 //! them; `agents_spawn` until the chat has workers, then the tools that
 //! manage them. What is listed only ever grows, so a tool the chat has used
-//! is never taken away. Without `--staged` everything is listed at once.
+//! is never taken away. Without `--staged` everything is listed at once,
+//! the browser's and plugins' tools in short. Where the App itself loads a
+//! tool only when it is needed (`OPENREMOTE_MCP_ON_DEMAND=1`), everything is
+//! listed at once and in full.
 
 use std::collections::HashMap;
 use std::io;
@@ -43,17 +46,32 @@ pub const SCHEMA_TOOL: &str = "rma_tool_schema";
 /// treatment the token beside it gets.
 pub const PORT_FILE: &str = "mcp-port";
 
+/// Set to 1 by an App that keeps a listed tool from the model until it is
+/// needed: what a listing says of it costs nothing before then.
+const ON_DEMAND: &str = "OPENREMOTE_MCP_ON_DEMAND";
+
 struct Config {
     session: String,
     port: u16,
     data_dir: PathBuf,
     /// List tools as the chat comes to need them, and say when the list grew.
     staged: bool,
+    /// List every tool with its full arguments (see `ON_DEMAND`).
+    on_demand: bool,
     /// One client for every request to the daemon.
     http: openremote_cloud::https::Http,
 }
 
 impl Config {
+    /// What to ask of a listing the daemon can shorten.
+    fn how_full(&self) -> &'static str {
+        if self.on_demand && !self.staged {
+            "?full=true"
+        } else {
+            ""
+        }
+    }
+
     /// The daemon may be listening on a different port than it was when
     /// the harness launched this MCP process. The flag is the fallback for
     /// daemons without a published port file.
@@ -146,6 +164,7 @@ fn parse(args: &[String]) -> Option<Config> {
         port: value("--port")?.parse().ok()?,
         data_dir: PathBuf::from(value("--data-dir")?),
         staged: args.iter().any(|a| a == "--staged"),
+        on_demand: std::env::var(ON_DEMAND).is_ok_and(|v| v == "1"),
         http: openremote_cloud::https::Http::new(),
     })
 }
@@ -331,6 +350,11 @@ impl Server {
                 seen.open
             };
             tools = staged(tools, open);
+        } else if config.on_demand {
+            tools.extend(browser);
+            tools.extend(agents);
+            tools.extend(plugins);
+            tools.extend(bots);
         } else {
             let (compressed_browser, compressed_any) = compact_browser_tools(browser);
             tools.extend(compressed_browser);
@@ -601,7 +625,11 @@ async fn browser_tools(config: &Config, token: &str) -> Vec<Value> {
 /// off, and only the ones this chat can use (a chat at the bottom of a team
 /// can only report up).
 async fn agent_tools(config: &Config, token: &str) -> Vec<Value> {
-    let path = format!("/sessions/{}/agents/tools", encode(&config.session));
+    let path = format!(
+        "/sessions/{}/agents/tools{}",
+        encode(&config.session),
+        config.how_full()
+    );
     tools_at(config, token, &path).await
 }
 
@@ -618,7 +646,11 @@ async fn agent_tools_in_full(config: &Config, token: &str) -> Vec<Value> {
 /// The installed plugins' agent tools (`<plugin>__<tool>`), as the daemon
 /// lists them for this chat.
 async fn plugin_tools(config: &Config, token: &str) -> Vec<Value> {
-    let path = format!("/sessions/{}/plugins/tools", encode(&config.session));
+    let path = format!(
+        "/sessions/{}/plugins/tools{}",
+        encode(&config.session),
+        config.how_full()
+    );
     tools_at(config, token, &path).await
 }
 
@@ -916,6 +948,7 @@ mod tests {
             session: "s1".into(),
             port: 4567,
             staged: true,
+            on_demand: false,
             http: openremote_cloud::https::Http::new(),
         };
         assert_eq!(config.port(), 4567);
@@ -1120,8 +1153,35 @@ mod tests {
             ),
         ));
         let bot_session = cost(bot_all, true);
+        // Pi lists everything in full and shows the model only the entry
+        // tools (`ENTRY_TOOLS` in openremote-pi's mcp-extension.js).
+        let mut in_full = vec![tool()];
+        in_full.extend(crate::browser::tools::TOOLS.iter().map(|t| t.listing()));
+        in_full.extend(crate::team::full_listing(
+            crate::supervisor::Offer {
+                spawn: true,
+                manage: true,
+                report: false,
+                sideways: false,
+                read_only: false,
+            },
+            true,
+        ));
+        let on_demand_all = cost(in_full.clone(), false);
+        in_full.retain(|t| {
+            [
+                "read_chat",
+                "browser_tabs",
+                "browser_tab_open",
+                "agents_query",
+                "agents_act",
+            ]
+            .contains(&t["name"].as_str().unwrap())
+        });
+        assert_eq!(in_full.len(), 5);
+        let on_demand = cost(in_full, false);
         println!(
-            "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} lead={lead} worker={worker} worker_sideways={worker_sideways} bot_session={bot_session} compact_plugins_32={compact_plugins_32} tools={}",
+            "MEASURE unstaged={unstaged} plain={plain} browsing={browsing} lead={lead} worker={worker} worker_sideways={worker_sideways} bot_session={bot_session} compact_plugins_32={compact_plugins_32} on_demand={on_demand} on_demand_all={on_demand_all} tools={}",
             all.len()
         );
         assert!(unstaged <= 1_600, "{unstaged}");
@@ -1132,6 +1192,7 @@ mod tests {
         assert!(worker_sideways <= 750, "{worker_sideways}");
         assert!(bot_session <= 1_400, "{bot_session}");
         assert!(compact_plugins_32 <= 2_000, "{compact_plugins_32}");
+        assert!(on_demand <= 2_000, "{on_demand}");
     }
 
     #[test]
@@ -1206,6 +1267,7 @@ mod tests {
             port,
             data_dir: dir.path().to_path_buf(),
             staged: false,
+            on_demand: false,
             http: openremote_cloud::https::Http::new(),
         };
         let limit = std::time::Duration::from_secs(1);
@@ -1262,11 +1324,88 @@ mod tests {
             port,
             data_dir: dir.path().to_path_buf(),
             staged: false,
+            on_demand: false,
             http: openremote_cloud::https::Http::new(),
         };
         let tools = browser_tools(&config, "t").await;
         assert_eq!(names(&tools), ["browser_tabs"]);
         served.await.unwrap();
+    }
+
+    /// An App that loads tools on demand reads each in full from the list
+    /// itself, so there is nothing to look up.
+    #[tokio::test]
+    async fn an_app_that_loads_tools_on_demand_is_listed_each_in_full() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::clone(&asked);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    head.extend_from_slice(&buf[..n]);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let path = head.split(' ').nth(1).unwrap().to_string();
+                let tools: Vec<Value> = if path == "/browser/tools" {
+                    crate::browser::tools::TOOLS
+                        .iter()
+                        .map(|t| t.listing())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                heard.lock().unwrap().push(path);
+                let body = json!({"tools": tools}).to_string();
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let (out, _frames) = mpsc::unbounded_channel();
+        let server = Server {
+            config: Config {
+                session: "s1".into(),
+                port,
+                data_dir: dir.path().to_path_buf(),
+                staged: false,
+                on_demand: true,
+                http: openremote_cloud::https::Http::new(),
+            },
+            token: "t".into(),
+            seen: Mutex::new(Seen {
+                open: Gates::default(),
+                listed: None,
+            }),
+            out,
+        };
+        let listed = server.list().await;
+        let tools = listed["tools"].as_array().unwrap();
+        assert!(!names(tools).contains(&SCHEMA_TOOL));
+        let click = tools.iter().find(|t| t["name"] == "browser_click").unwrap();
+        assert!(click["inputSchema"].get("additionalProperties").is_none());
+        assert!(
+            !click["inputSchema"]["properties"]
+                .as_object()
+                .unwrap()
+                .is_empty()
+        );
+        let asked = asked.lock().unwrap();
+        for path in [
+            "/sessions/s1/agents/tools?full=true",
+            "/sessions/s1/plugins/tools?full=true",
+        ] {
+            assert!(asked.iter().any(|p| p == path), "{path} in {asked:?}");
+        }
     }
 
     #[test]

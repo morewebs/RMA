@@ -401,42 +401,12 @@ pub fn listing_for(offer: Offer, compact: bool) -> Vec<Value> {
 /// gives it, each action says what it does, and the classic tools the pair
 /// stands for come after, each saying how to call it here.
 pub fn detailed_listing(offer: Offer, compact: bool) -> Vec<Value> {
-    let mut tools = listing_for(offer, compact);
     if !compact {
-        return tools;
+        return listing_for(offer, compact);
     }
-    let mut words: serde_json::Map<String, Value> = serde_json::Map::new();
-    for tool in TOOLS {
-        let schema = (tool.schema)();
-        for (key, prop) in schema["properties"].as_object().into_iter().flatten() {
-            if let Some(said) = prop.get("description") {
-                words.entry(key.clone()).or_insert_with(|| said.clone());
-            }
-        }
-    }
-    let classic = |name: &str| TOOLS.iter().find(|t| t.name == name);
+    let mut tools = listing_with_words(offer);
     for listed in &mut tools {
-        let name = listed["name"].as_str().unwrap_or_default().to_string();
-        if let Some(props) = listed["inputSchema"]["properties"].as_object_mut() {
-            for (key, prop) in props.iter_mut() {
-                if prop.get("description").is_none() {
-                    if let Some(said) = words.get(key) {
-                        prop["description"] = said.clone();
-                    }
-                }
-            }
-        }
-        let actions: serde_json::Map<String, Value> = ACTIONS
-            .iter()
-            .filter(|(tool, _, _)| *tool == name)
-            .map(|(_, action, what)| {
-                let what = match classic(what) {
-                    Some(tool) => format!("As {}: {}", tool.name, tool.description),
-                    None => what.to_string(),
-                };
-                (action.to_string(), json!(what))
-            })
-            .collect();
+        let actions = actions_of(listed["name"].as_str().unwrap_or_default());
         if !actions.is_empty() {
             listed["actions"] = Value::Object(actions);
         }
@@ -450,6 +420,75 @@ pub fn detailed_listing(offer: Offer, compact: bool) -> Vec<Value> {
             tool["call_as"] = json!(how_to(true, action));
         }
         tools.push(tool);
+    }
+    tools
+}
+
+/// The tools a chat is offered, each said in full in its own schema, for a
+/// list that has no schema lookup beside it. What an action does goes with
+/// the `action` argument: a client keeps only the fields MCP knows.
+pub fn full_listing(offer: Offer, compact: bool) -> Vec<Value> {
+    if !compact {
+        return listing_for(offer, compact);
+    }
+    let mut tools = listing_with_words(offer);
+    for listed in &mut tools {
+        let actions = actions_of(listed["name"].as_str().unwrap_or_default());
+        if !actions.is_empty() {
+            let said: Vec<String> = actions
+                .iter()
+                .map(|(action, what)| format!("{action}: {}", what.as_str().unwrap_or_default()))
+                .collect();
+            listed["inputSchema"]["properties"]["action"]["description"] = json!(said.join("\n"));
+        }
+    }
+    // The words name the classic tools, which this list does not have.
+    let mut words = Value::Array(tools).to_string();
+    for (tool, action, classic) in ACTIONS {
+        if *action != "report" && classic.starts_with("agents_") {
+            words = words.replace(classic, &format!("{tool} {action}"));
+        }
+    }
+    serde_json::from_str(&words).unwrap_or_default()
+}
+
+/// What each action of a tool of the compact pair does, in the pair's order.
+fn actions_of(name: &str) -> serde_json::Map<String, Value> {
+    ACTIONS
+        .iter()
+        .filter(|(tool, _, _)| *tool == name)
+        .map(|(_, action, what)| {
+            let what = TOOLS
+                .iter()
+                .find(|t| t.name == *what)
+                .map_or(*what, |t| t.description);
+            (action.to_string(), json!(what))
+        })
+        .collect()
+}
+
+/// The compact pair, each argument in the words its classic tool gives it.
+fn listing_with_words(offer: Offer) -> Vec<Value> {
+    let mut tools = listing_for(offer, true);
+    let mut words: serde_json::Map<String, Value> = serde_json::Map::new();
+    for tool in TOOLS {
+        let schema = (tool.schema)();
+        for (key, prop) in schema["properties"].as_object().into_iter().flatten() {
+            if let Some(said) = prop.get("description") {
+                words.entry(key.clone()).or_insert_with(|| said.clone());
+            }
+        }
+    }
+    for listed in &mut tools {
+        if let Some(props) = listed["inputSchema"]["properties"].as_object_mut() {
+            for (key, prop) in props.iter_mut() {
+                if prop.get("description").is_none() {
+                    if let Some(said) = words.get(key) {
+                        prop["description"] = said.clone();
+                    }
+                }
+            }
+        }
     }
     tools
 }
@@ -694,6 +733,10 @@ struct ToolListQuery {
     /// Everything the listing leaves out, for the schema lookup.
     #[serde(default)]
     detail: bool,
+    /// The same said in each tool's own schema, for a list whose tools cost
+    /// nothing until they are loaded.
+    #[serde(default)]
+    full: bool,
 }
 
 /// The team tools one chat's MCP server lists: none where the user turned
@@ -711,6 +754,8 @@ async fn tool_list(
     let offer = app.supervisor.team_offer(&session);
     let tools = if query.detail {
         detailed_listing(offer, compact)
+    } else if query.full {
+        full_listing(offer, compact)
     } else {
         listing_for(offer, compact)
     };
@@ -1053,6 +1098,19 @@ pub(crate) mod tests {
             .find(|t| t["name"] == "agents_spawn")
             .unwrap();
         assert_eq!(spawn["call_as"], "agents_act(action:\"spawn\")");
+        // Without the lookup, the same is in what MCP lists of a tool.
+        let full = full_listing(lead, true);
+        assert_eq!(full.len(), 2, "no tool the App cannot call");
+        for (tool, actions) in full.iter().zip([QUERY_ACTIONS, ACT_ACTIONS]) {
+            let props = tool["inputSchema"]["properties"].as_object().unwrap();
+            let said = props["action"]["description"].as_str().unwrap();
+            for action in actions {
+                assert!(said.lines().any(|l| l.starts_with(&format!("{action}: "))));
+            }
+            assert!(tool.get("actions").is_none());
+            let agent = props["agent"]["description"].as_str().unwrap();
+            assert!(agent.contains("agents_query list"), "{agent}");
+        }
         // The listing a request pays for stays as it was.
         assert_eq!(listing_for(lead, true).len(), 2);
         assert_eq!(detailed_listing(lead, false), listing_for(lead, false));
