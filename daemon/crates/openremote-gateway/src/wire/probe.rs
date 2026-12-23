@@ -18,7 +18,7 @@ const ASK_TOOL: &str =
 /// Room for a model that thinks first.
 const ROOM: u64 = 1024;
 
-/// The address after the server's `/v1`, and the body to post there.
+/// The path to join to the server's address, without a leading slash, and the body to post there.
 #[derive(Clone, Debug)]
 pub struct ProbeRequest {
     pub path: &'static str,
@@ -52,9 +52,9 @@ impl ProbeAnswer {
 impl Format {
     pub fn path(self) -> &'static str {
         match self {
-            Self::Messages => "/messages",
-            Self::Responses => "/responses",
-            Self::Chat => "/chat/completions",
+            Self::Messages => "messages",
+            Self::Responses => "responses",
+            Self::Chat => "chat/completions",
         }
     }
 }

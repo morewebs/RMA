@@ -218,7 +218,9 @@ fn tidy(message: &str) -> String {
         } else {
             out.extend(word.chars().take(LONGEST_MESSAGE));
         }
-        after_bearer = word.trim_end_matches(':').eq_ignore_ascii_case("bearer");
+        after_bearer = word
+            .trim_matches(|c: char| !c.is_ascii_alphanumeric())
+            .eq_ignore_ascii_case("bearer");
     }
     out
 }

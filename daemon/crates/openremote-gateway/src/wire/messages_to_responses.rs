@@ -194,8 +194,13 @@ impl Stream {
 
     fn end(&mut self, response: &Value, early: Option<&str>) {
         // Servers that skip the item events still list the items here.
+        // Their positions need not match the events' numbers, so text that
+        // already went out is told by there being any.
+        let spoken = !self.texts.is_empty();
         for (index, item) in (0..).zip(response["output"].as_array().into_iter().flatten()) {
-            self.item(item, index);
+            if !(spoken && item["type"] == "message") {
+                self.item(item, index);
+            }
         }
         if self.incomplete_call && early.is_none() {
             self.writer.fail(&UpstreamError::bad_call());

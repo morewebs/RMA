@@ -40,10 +40,23 @@ pub(super) fn read_messages(events: &[SseEvent]) -> Result<Value, UpstreamError>
         };
         match event["type"].as_str().unwrap_or_default() {
             "error" => return Err(UpstreamError::event(&event)),
-            "message_start" => message = event["message"].take(),
+            "message_start" => {
+                message = event["message"].take();
+                if !message.is_object() {
+                    return Err(UpstreamError::unreadable());
+                }
+                if !message["usage"].is_object() {
+                    message["usage"] = json!({});
+                }
+            }
+            "message_delta" if message.is_null() => return Err(UpstreamError::unreadable()),
             "content_block_start" => {
                 arguments.clear();
-                blocks.push(event["content_block"].take());
+                let block = event["content_block"].take();
+                if !block.is_object() {
+                    return Err(UpstreamError::unreadable());
+                }
+                blocks.push(block);
             }
             "content_block_delta" => {
                 let delta = &event["delta"];

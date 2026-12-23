@@ -67,7 +67,7 @@ impl ChatReader {
         let mut calls = Vec::new();
         let mut ids = HashSet::new();
         for mut call in std::mem::take(&mut self.calls) {
-            if call.arguments.trim().is_empty() && stop != Stop::Length {
+            if call.arguments.trim().is_empty() && stop == Stop::Done {
                 call.arguments = "{}".to_owned();
             }
             let whole = serde_json::from_str::<Value>(&call.arguments)
@@ -76,7 +76,7 @@ impl ChatReader {
                 if stop == Stop::Done {
                     return self.fail(UpstreamError::bad_call());
                 }
-                // The reply ran out of room inside this call.
+                // The reply ran out of room, or was stopped, inside this call.
                 continue;
             }
             // Messages only takes these characters, and the App pairs its
@@ -102,6 +102,10 @@ impl ChatReader {
 
     pub fn whole(&mut self, body: &Value) -> Vec<Piece> {
         let mut pieces = self.chunk(body);
+        // One whole body is complete even when the server gives no reason.
+        if body["choices"][0]["message"].is_object() {
+            self.stop.get_or_insert(Stop::Done);
+        }
         pieces.extend(self.finish());
         pieces
     }

@@ -392,6 +392,14 @@ fn a_call_cut_by_the_length_limit_is_left_out() {
 }
 
 #[test]
+fn a_call_stopped_by_a_filter_before_its_arguments_is_left_out() {
+    let events = vec![call(0, "a", "Write", ""), stop("content_filter"), done()];
+    let whole = collect::messages(&to_messages(events)).unwrap();
+    assert_eq!(whole["stop_reason"], "refusal");
+    assert_eq!(whole["content"], json!([]));
+}
+
+#[test]
 fn broken_arguments_are_an_error_even_when_the_server_says_done() {
     let events = vec![call(0, "a", "Read", "{\"p\":"), stop("tool_calls"), done()];
     assert_eq!(last(&to_messages(events))["type"], "error");
@@ -594,6 +602,24 @@ fn a_responses_stream_becomes_a_message() {
     );
     assert_eq!(whole["stop_reason"], "tool_use");
     assert_eq!(whole["usage"]["input_tokens"], 70);
+}
+
+#[test]
+fn text_listed_again_at_the_end_is_not_repeated() {
+    let item = json!({"type":"message","content":[{"type":"output_text","text":"hi"}]});
+    let out = from_responses(vec![
+        json!({"type":"response.output_text.delta","delta":"hi"}),
+        json!({"type":"response.completed","response":{"output":[
+            {"type":"reasoning","summary":[]}, item]}}),
+    ]);
+    assert_eq!(
+        collect::messages(&out).unwrap()["content"],
+        json!([{"type":"text","text":"hi"}])
+    );
+    let out = from_responses(vec![
+        json!({"type":"response.completed","response":{"output":[item]}}),
+    ]);
+    assert_eq!(collect::messages(&out).unwrap()["content"][0]["text"], "hi");
 }
 
 #[test]
@@ -894,7 +920,7 @@ fn refusals_are_read_in_every_shape() {
 
 #[test]
 fn a_refusal_never_repeats_a_key() {
-    let body = br#"{"error":{"message":"Incorrect key sk-abc123 or Bearer qwerty given"}}"#;
+    let body = br#"{"error":{"message":"Incorrect key sk-abc123 or \"Bearer qwerty\" given"}}"#;
     for status in [400, 401, 403] {
         let text = UpstreamError::parse(status, body).message;
         assert!(
@@ -923,9 +949,9 @@ fn encode(events: &[SseEvent]) -> String {
 #[test]
 fn probes_are_small_and_in_the_servers_own_format() {
     for (format, path) in [
-        (Format::Messages, "/messages"),
-        (Format::Responses, "/responses"),
-        (Format::Chat, "/chat/completions"),
+        (Format::Messages, "messages"),
+        (Format::Responses, "responses"),
+        (Format::Chat, "chat/completions"),
     ] {
         let reply = probe::reply(format, "m");
         assert_eq!(reply.path, path);
@@ -961,6 +987,29 @@ fn probe_answers_are_read_in_each_format() {
     assert!(probe::read(Format::Chat, 200, messages.as_bytes()).is_err());
     assert!(probe::read(Format::Chat, 200, b"{\"error\":\"no\"}").is_err());
     assert_eq!(probe::read(Format::Chat, 404, b"").unwrap_err().status, 404);
+}
+
+#[test]
+fn malformed_message_events_are_an_error() {
+    let start = json!({"type":"message_start","message":{"usage":"none"}});
+    let end = json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},
+        "usage":{"output_tokens":1}});
+    let stop = json!({"type":"message_stop"});
+    let read = |events: &[&Value]| {
+        let events: Vec<_> = events.iter().map(|e| SseEvent::typed(e)).collect();
+        probe::read(Format::Messages, 200, encode(&events).as_bytes())
+    };
+    assert!(read(&[&json!({"type":"message_start","message":"x"}), &end, &stop]).is_err());
+    assert!(read(&[&end, &stop]).is_err());
+    assert!(
+        read(&[
+            &start,
+            &json!({"type":"content_block_start","content_block":"x"}),
+            &json!({"type":"content_block_delta","delta":{"text":"x"}}),
+        ])
+        .is_err()
+    );
+    assert!(read(&[&start, &end, &stop]).is_ok());
 }
 
 #[test]
