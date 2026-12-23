@@ -970,7 +970,7 @@ try {
         ['Which storage should the first version use?', 'Review the requested action'])
       assert.equal(await evalPage("document.querySelector('.attention-more-count [aria-hidden]').textContent"), '+1')
       assert.equal(await evalPage("document.querySelectorAll('[data-chat-row=design-review]').length"), 1)
-      assert.equal(await evalPage("document.querySelector('[data-project-id=openremote] .sb-project-empty').textContent"),
+      assert.equal(await evalPage("document.querySelector('[data-project-id=rma] .sb-project-empty').textContent"),
         'Waiting chats are shown in Needs you.')
       assert.equal(await evalPage(`[...document.querySelectorAll('.attention-prompt, .attention-title')].every(el =>
         el.scrollHeight <= el.clientHeight + 1)`), true, 'the question and title fit in the compact sidebar')
