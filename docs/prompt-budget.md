@@ -13,9 +13,9 @@ these ways, and each is kept small because it is paid again and again:
    note is paid for the rest of the chat.
 
 3. **The bot brief** put in front of a bot chat's message (`app.rs`,
-   `bot_brief`), inside `<rma-bot-brief>`. It is sent again only after the
-   chat's brief is reset (a fresh conversation, another bot or brief mode),
-   and it stays in the conversation.
+   `bot_brief`), inside `<rma-bot-brief>`. It stays in the conversation, and
+   is sent again only when the conversation lost it or the brief itself
+   changed (another bot, brief mode, `SOUL.md` or connector).
 
 4. **Plugin turn-hook context** appended to a message that opens a turn
    (`plugin_runtime/hooks.rs`), one `<rma-plugin-context>` block per plugin.
@@ -23,6 +23,9 @@ these ways, and each is kept small because it is paid again and again:
    grows with every turn a plugin adds to. `session_start` context goes the
    same way, once per conversation, and `tool_end` context beside a tool's
    result.
+
+5. **Carried history**, for a chat whose App starts a fresh conversation, and
+   **a line naming the sender** when another agent sent the message.
 
 Claude Code, Codex, OpenCode, ACP, Pi 0.99.0 and later, and plugin Apps whose
 manifest says `"mcp": true` (and granted `AgentTools`) get the tools and the
@@ -36,10 +39,48 @@ context do not depend on either. A Pi or Grok team worker is briefed with
 
 When a chat switches Apps, it keeps its RMA history but starts a fresh native
 conversation. The first plain message includes a marked excerpt of earlier
-messages and tool names, budgeted at 40,000 bytes (12,000 for Apps that pass a
-prompt on the command line). The new message is not shortened. Earlier
+messages and tool names, budgeted at 40,000 bytes. It keeps the message that
+began the chat (up to 6,000 bytes of it) and the newest messages, cuts between
+messages, and says how many it left out. A message with more than eight tool
+calls gets them as counts. The new message is not shortened. Earlier
 attachments, tool inputs, outputs and approvals are not part of the excerpt.
 Choosing an App does not start a turn or send the excerpt.
+
+An App that takes a prompt on its command line gets less, because Windows caps
+a command line at 32,767 characters: 12,000 bytes of history (down to 4,000
+beside a long bot brief) and 4,000 characters of plugin context. Of the built-in
+Apps none does: Grok reads its prompt from a file and Antigravity from its
+input. A plugin App says so with
+[`prompt_on_command_line`](harness-plugins.md).
+
+## One ledger for what a chat has been told
+
+`daemon/crates/openremote-daemon/src/ledger/` puts every message together and
+remembers what each chat's agent has. The order is: bot brief, carried history,
+the sender's line, the message, the tabs note, plugin context. The sender's
+line sits directly on the message, so carried history is never credited to
+another agent.
+
+The brief, the tabs note and each plugin's `session_start` words are told once.
+They are due again when they changed, when the conversation is a new one
+(`/clear`, another App, a move it could not follow, a rewind), or when the App
+compacted it. Carried history is not sent again after a compaction. Two things
+do not make a brief due: the bot writing its own memory, and setting the brief
+mode the chat already has, as each run of a routine bound to a chat does.
+
+A part counts as told only once the message carrying it reached the App. The
+record is `ledger.json` in the chat's own folder, so it outlives a restart; it
+is never synced and is deleted with the chat. One that is missing or cannot be
+read means everything is told again.
+
+The record holds sizes, part names, a digest of the brief and digests of tab
+addresses, never the text of a part. `GET /sessions/{id}/added-context` returns
+the characters added by part, for the last message, for the conversation since
+it began or was last compacted, and for the chat, with the size of RMA's tool
+list and tool results. The console shows the conversation's figure as "Added by
+RMA" in the context card and in `/status`, at four characters to a token. A
+chat's MCP server is another process, so it reports through `POST` on the same
+path (`{"tool_list": n}` or `{"tool_result": n}`, in characters).
 
 ## How each part is kept small
 
@@ -159,17 +200,15 @@ and `MEMORY.md` at 8,000 bytes.
 note. A chat with it gets every tab the first time (at most 5, then "and N
 more (browser_tabs lists them)"), then only the tabs opened, moved to
 another address (a new query counts), or closed since it was last told, and
-nothing when nothing changed. A note counts as told only once the message
-carrying it reached the harness: a failed send, a fresh conversation (a
-move the conversation could not follow, `/clear`) or a deleted chat leaves
-the chat told nothing, so its next note says it all. The note shows each
+nothing when nothing changed. A conversation that lost its notes is told
+every tab again. The note shows each
 address without its query and fragment, cut to 80 characters, and each
 title cut to 60, to keep it short. That is not a privacy boundary:
 `browser_tabs` gives the agent the whole address. Private tabs the user has
 not handed to agents never reach the daemon, so they are never in a note.
 
 **Hook context is capped per message.** Each plugin gets at most 4,000
-characters and all plugins together 8,000, or 4,000 for Apps that take the
+characters and all plugins together 8,000, or 4,000 for an App that takes its
 prompt on the command line; the block's own tags are not counted. Longer
 replies are cut. All plugins together have 8 seconds, and a late reply is
 dropped. A `/` command, a message steered into a running turn and the
@@ -237,6 +276,21 @@ page, a dev server):
 | Later message, tabs unchanged | 220 | 0 |
 | Later message, one tab opened and one closed | 220 | 58 |
 | 50 messages, tabs unchanged | about 11,000 kept in history | 163 |
+
+The most RMA can add to one message, with every part at its cap (bot brief,
+carried history, sender's line, tabs note, plugin context). The test
+`ledger::tests::what_one_message_can_carry` puts such a message together,
+prints it and fails if it grows past its bounds:
+
+```sh
+cd daemon && cargo test -p openremote-daemon --lib what_one_message_can_carry -- --nocapture
+```
+
+| App | Bytes | About |
+|---|---|---|
+| Takes its prompt in a file or on its input | 65,297 | 16,300 tokens |
+| Takes its prompt on the command line | 25,085 | 6,300 tokens |
+| The next message, nothing changed | 0 | 0 |
 
 These estimates cover the built-in definitions, not the host App's own
 tools or actual provider token accounting. The plugin regression separately
