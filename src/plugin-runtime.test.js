@@ -22,9 +22,14 @@ import {
   isPluginView,
   parseInput,
   parseViewKey,
+  pluginStanding,
+  readActions,
+  readSettings,
+  readStatus,
   refusal,
   ridesProject,
   settingsKey,
+  shownNow,
   viewKey,
   withDefaults,
   PAGE_RUNTIMES,
@@ -78,7 +83,7 @@ test('what a plugin adds is read from its install record', () => {
   assert.deepEqual(contributionsOf(record({ entry: undefined })).inputs, [])
   // A page that climbs out of the folder is no page.
   assert.equal(contributionsOf(record({ entry: '../outside.js' })).entry, null)
-  assert.deepEqual(contributionsOf({}), { entry: null, inputs: [], views: [], settings: [] })
+  assert.deepEqual(contributionsOf({}), { entry: null, inputs: [], views: [], settings: [], actions: [], setUp: false })
 })
 
 test('an icon is one of the console\'s own, else the plugin piece', () => {
@@ -421,4 +426,54 @@ test('an open plugin view swaps to the new version without going blank', () => {
   assert.match(host, /frame\.onSettled\?\.\(\)/)
   assert.match(host, /document\.activeElement === /)
   assert.match(host, /heldVersion\(/)
+})
+
+test("a plugin's actions and start come from its record, and either gives it a place in Settings", () => {
+  const ui = contributionsOf({ contributes: { start: 'boot', actions: [{ id: 'wipe', label: 'Wipe', confirm: 'Sure?', danger: true }, { label: 'no id' }] } })
+  assert.deepEqual(ui.actions, [{ id: 'wipe', label: 'Wipe', help: null, confirm: 'Sure?', danger: true, show_when: null }])
+  assert.equal(ui.setUp, true)
+  assert.equal(contributionsOf({ contributes: { start: 'boot' } }).setUp, true)
+  assert.deepEqual(readActions(null), [])
+})
+
+test('a conditional setting shows by the saved choice, else by the default', () => {
+  const settings = readSettings([
+    { key: 'server', type: 'enum', options: [{ value: 'local' }, { value: 'cloud' }], default: 'local' },
+    { key: 'keep', type: 'boolean' },
+    { key: 'url', type: 'string', show_when: { key: 'server', in: ['cloud'] } },
+    { key: 'port', type: 'number', show_when: { key: 'keep', in: [true] } },
+    { key: 'lost', type: 'string', show_when: { key: 'gone', in: ['x'] } },
+  ])
+  const shown = (values) => settings.filter((s) => shownNow(s, settings, values)).map((s) => s.key)
+  assert.deepEqual(shown({}), ['server', 'keep'])
+  assert.deepEqual(shown({ server: 'cloud', keep: true }), ['server', 'keep', 'url', 'port'])
+  assert.deepEqual(shown({ server: null, keep: false }), ['server', 'keep'])
+})
+
+test('a status is read only in its own shape', () => {
+  const full = readStatus({
+    state: 'working', title: ' Installing ', detail: 'x'.repeat(400), progress: 1.5,
+    link: { url: 'https://example.com/device', code: 'ABCD' }, actions: ['cancel', 7],
+  })
+  assert.equal(full.title, 'Installing')
+  assert.equal(full.detail.length, 300)
+  assert.equal(full.progress, 1)
+  assert.deepEqual(full.link, { url: 'https://example.com/device', label: 'Open the page', code: 'ABCD' })
+  assert.deepEqual(full.actions, ['cancel'])
+  for (const url of ['http://example.com', 'javascript:alert(1)', 'file:///c:/x', 'nonsense', undefined]) {
+    assert.equal(readStatus({ state: 'ready', title: 'Ready', link: { url } }).link, null, String(url))
+  }
+  assert.equal(readStatus({ state: 'ready', title: 'Ready', progress: '0.4' }).progress, null)
+  for (const bad of [null, {}, { state: 'ready' }, { state: 'dancing', title: 'x' }]) assert.equal(readStatus(bad), null)
+})
+
+test("a plugin's standing is its program's word, else what is known", () => {
+  const plugin = { enabled: true, contributes: {} }
+  const status = { state: 'ready', title: 'Ready' }
+  assert.equal(pluginStanding(plugin, { process: { state: 'running' }, status }).title, 'Ready')
+  assert.equal(pluginStanding({ ...plugin, enabled: false }, { status }).title, 'Off')
+  assert.equal(pluginStanding(plugin, { process: { state: 'running' }, status: null }).title, 'Running')
+  assert.match(pluginStanding(plugin, { process: { state: 'waiting', error: 'exit 1' } }).detail, /\(exit 1\)/)
+  assert.match(pluginStanding(plugin, null).detail, /when something needs it/)
+  assert.match(pluginStanding({ ...plugin, contributes: { start: 'boot' } }, null).detail, /starts with RMA/)
 })

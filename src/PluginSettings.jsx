@@ -3,13 +3,16 @@
 // secret, on or off, a number, one of a few choices - each with its label
 // and help. A change saves as it is made (text on Enter or leaving the
 // field). A secret is write-only: the console never gets one back, so the row
-// says only whether it is set, with Replace and Clear (asked twice).
+// says only whether it is set, with Replace and Clear (asked twice). Above
+// them, how the plugin's program is doing; below, the buttons it answers.
 
 import { useEffect, useState } from 'react'
+import MotionFold from './MotionFold.jsx'
 import PickerMenu from './PickerMenu.jsx'
+import { ActionButton, ActionFollowUp, PluginStatusStrip, SmoothHeight, usePluginActions, usePluginStatus } from './PluginStatus.jsx'
 import { useConsole } from './state/console.jsx'
 import { usePlugins } from './plugins-host.jsx'
-import { fieldPlaceholder, offersDefault, parseInput, pluginSlug, shownValue, typedValue } from './plugin-runtime.js'
+import { fieldPlaceholder, offersDefault, parseInput, pluginSlug, readStatus, shownNow, shownValue, typedValue } from './plugin-runtime.js'
 import { scopeLabel } from './plugins.js'
 import { projectName } from './projects.js'
 import { errorCopy } from './error-copy.js'
@@ -42,6 +45,16 @@ function PluginBlock({ record, host }) {
   const [error, setError] = useState(null)
   const { loadSettings, saveSettings } = host
   const project = (projects ?? []).find((p) => p.id === record.plugin.project)
+  const { answer, refresh } = usePluginStatus(record.plugin)
+  const actions = usePluginActions(record.plugin, refresh)
+  // An action that belongs to this moment sits beside the status, and the rest
+  // in rows. What a pressed one answers shows wherever its button is.
+  const wanted = readStatus(answer?.status)?.actions ?? []
+  const moment = record.ui.actions.filter((action) => wanted.includes(action.id))
+  const { settings } = record.ui
+  const rows = view
+    ? record.ui.actions.filter((action) => !moment.includes(action) && shownNow(action, settings, view.values))
+    : []
 
   useEffect(() => {
     let cancelled = false
@@ -76,18 +89,57 @@ function PluginBlock({ record, host }) {
         <span className="ps-id">{scopeLabel(record.plugin, project ? projectName(project) : null)}</span>
         {!record.plugin.enabled && <span className="ps-off">Off</span>}
       </h3>
+      <PluginStatusStrip
+        plugin={record.plugin}
+        ui={record.ui}
+        answer={answer}
+        actions={actions}
+        moment={moment}
+        followUp={record.ui.actions.filter((action) => !rows.includes(action))}
+      />
       {loadError ? (
         <p className="pn-error" role="alert">{loadError}</p>
       ) : (
-        view && (
+        view && (settings.length > 0 || record.ui.actions.length > 0) && (
           <div className="pn-list pn-list--tight">
-            {record.ui.settings.map((setting) => (
-              <SettingRow key={setting.key} slug={slug} setting={setting} view={view} onSave={save} />
+            {settings.map((setting) => {
+              const row = <SettingRow key={setting.key} slug={slug} setting={setting} view={view} onSave={save} />
+              if (!setting.show_when) return row
+              // Named out here too, so a search for a hidden one still lands.
+              return (
+                <div className="ps-when" key={setting.key} data-stg={`plugin-${slug}-${setting.key}`}>
+                  <MotionFold open={shownNow(setting, settings, view.values)}>{row}</MotionFold>
+                </div>
+              )
+            })}
+            {record.ui.actions.map((action) => (
+              <div className="ps-when" key={action.id}>
+                <MotionFold open={rows.includes(action)}>
+                  <ActionRow action={action} actions={actions} />
+                </MotionFold>
+              </div>
             ))}
           </div>
         )
       )}
       {error && <p className="pn-error" role="alert">{error}</p>}
+    </div>
+  )
+}
+
+function ActionRow({ action, actions }) {
+  return (
+    <div className="pn-row ps-action">
+      <div className="ps-text">
+        <div className="pn-name">{action.label}</div>
+        {action.help && <div className="pn-detail">{action.help}</div>}
+      </div>
+      <ActionButton action={action} actions={actions} />
+      <div className="ps-action-after">
+        <SmoothHeight>
+          <ActionFollowUp list={[action]} actions={actions} />
+        </SmoothHeight>
+      </div>
     </div>
   )
 }

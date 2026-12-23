@@ -33,6 +33,56 @@ export const HOOK_LABEL = {
   session_start: 'Can add text the chat does not show when a conversation begins or is compacted',
   tool_start: 'Sees each tool the agent is about to use, and can stop it',
   tool_end: 'Reads what each tool gave the agent, and can replace it or add to it with text the chat does not show',
+  chat_deleted: 'Is told when a chat is deleted',
+  chat_rewound: 'Is told when a chat is taken back to an earlier turn',
+  turn_command: 'Also hears the slash commands you send',
+  turn_steer: 'Also hears messages you send while the agent works',
+  turn_answer: "Also hears your answers to the agent's questions",
+}
+
+const onThisComputer = (address) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/.test(address)
+
+/**
+ * What a plugin would start, offer, reach and hear beyond its powers and
+ * hooks, a line each for the review. `reach` is the daemon's `new_reach`: what
+ * the installed copy did not have, on lines of their own marked new.
+ */
+export function reachLines(manifest, reach) {
+  const contributes = manifest?.contributes ?? {}
+  const lines = []
+  const split = (items, added, line) => {
+    const fresh = items.filter((item) => added?.includes(item.id))
+    for (const [part, isNew] of [[items.filter((item) => !fresh.includes(item)), false], [fresh, true]]) {
+      if (part.length) lines.push({ text: line(part.length === 1, part.map((item) => item.label).join(', ')), isNew })
+    }
+  }
+  if (contributes.start) {
+    lines.push({
+      text: 'Starts with RMA. It is also given your proxy settings, which can hold a password, and where Codex and Claude Code keep their files',
+      isNew: Boolean(reach?.start),
+    })
+  }
+  split(contributes.actions ?? [], reach?.actions, (one, names) =>
+    `${one ? 'A button' : 'Buttons'} on its settings page: ${names}`)
+  if (manifest?.hosts) {
+    if (manifest.hosts.length === 0) {
+      lines.push({ text: 'Reaches only addresses you type in its settings', isNew: false })
+    }
+    split(
+      manifest.hosts.map((host) => ({ id: host, label: onThisComputer(host) ? `${host} (this computer)` : host })),
+      reach?.hosts,
+      (one, names) => `Reaches only ${one ? 'this address' : 'these addresses'}, and ones you type in its settings: ${names}`,
+    )
+  } else if (reach?.any_host) {
+    lines.push({ text: 'Reaches any public address. The installed copy keeps to a list', isNew: true })
+  }
+  if (manifest?.terminal_chats) {
+    lines.push({
+      text: "Asks to reach chats in an App's own terminal too. That stays off until you turn it on for this plugin",
+      isNew: Boolean(reach?.terminal_chats),
+    })
+  }
+  return lines
 }
 
 // Marketplace IDs can double as labels when no display name is supplied.
@@ -105,6 +155,8 @@ export function contributionLines(contributes) {
   add(c.composer_inputs, 'Composer button', 'Composer buttons', 'label')
   add(c.views, 'View', 'Views', 'title')
   add(c.settings, 'Setting', 'Settings', 'label')
+  add(c.actions, 'Settings page button', 'Settings page buttons', 'label')
+  if (c.start) lines.push('Starts with RMA')
   for (const hook of c.hooks ?? []) lines.push(HOOK_LABEL[hook] ?? hook)
   return lines
 }

@@ -1605,8 +1605,8 @@ export function ConsoleProvider({ children }) {
   )
 
   const removePlugin = useCallback(
-    async (id) => {
-      await api.removePlugin(id)
+    async (id, options) => {
+      await api.removePlugin(id, options)
       await Promise.all([refreshPlugins(), refreshCapabilities()])
     },
     [api, refreshPlugins, refreshCapabilities],

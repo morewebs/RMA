@@ -61,6 +61,23 @@ test('removing a plugin is bounded, so a hung daemon still answers', async () =>
   assert.ok(request.init.signal instanceof AbortSignal)
 })
 
+test('a removal deletes what the plugin saved only when told to', async () => {
+  const kept = await call((api) => api.removePlugin('name@market'))
+  assert.deepEqual(Object.keys(JSON.parse(kept.init.body)), ['request_id'])
+  const gone = await call((api) => api.removePlugin('name@market', { deleteData: true }))
+  assert.equal(JSON.parse(gone.init.body).delete_data, true)
+})
+
+test("a plugin's status is read, and an action is named by its id alone", async () => {
+  const status = await call((api) => api.pluginStatus('name@market'))
+  assert.equal(status.init.method, 'GET')
+  assert.match(status.url, /\/plugins\/name%40market\/status$/)
+  const action = await call((api) => api.pluginAction('name@market', 'install'))
+  assert.equal(action.init.method, 'POST')
+  assert.match(action.url, /\/plugins\/name%40market\/action$/)
+  assert.deepEqual(JSON.parse(action.init.body), { id: 'install' })
+})
+
 test('a plain list read keeps the normal budget', async () => {
   const request = await call((api) => api.plugins())
   assert.match(request.url, /\/plugins$/)

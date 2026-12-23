@@ -142,14 +142,103 @@ export function readSettings(list) {
       min: typeof raw.min === 'number' ? raw.min : null,
       max: typeof raw.max === 'number' ? raw.max : null,
       required: Boolean(raw.required),
+      show_when: readShowWhen(raw.show_when),
     })
   }
   return out
 }
 
+function readShowWhen(raw) {
+  return typeof raw?.key === 'string' && Array.isArray(raw.in) ? { key: raw.key, in: raw.in } : null
+}
+
+// The buttons a plugin's program answers, from the install record.
+export function readActions(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((raw) => typeof raw?.id === 'string')
+    .map((raw) => ({
+      id: raw.id,
+      label: text(raw.label, 40) ?? raw.id,
+      help: text(raw.help, 300),
+      confirm: text(raw.confirm, 300),
+      danger: raw.danger === true,
+      show_when: readShowWhen(raw.show_when),
+    }))
+}
+
+/**
+ * Whether a setting or an action shows, given the saved values: the daemon's
+ * own rule (manifest::shown), the other setting's default counting until the
+ * user picks.
+ */
+export function shownNow(item, settings, values) {
+  const when = item?.show_when
+  if (!when) return true
+  const on = settings.find((s) => s.key === when.key)
+  return Boolean(on) && when.in.includes(shownValue(on, values))
+}
+
+const STATUS_STATES = new Set(['needs_setup', 'working', 'ready', 'error', 'off'])
+
+function readLink(raw) {
+  let url
+  try {
+    url = new URL(raw?.url)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:') return null
+  return { url: url.href, label: text(raw.label, 40) ?? 'Open the page', code: text(raw.code, 80) }
+}
+
+/** The host a status link goes to, so its label never hides where it leads. */
+export const linkHost = (url) => new URL(url).host
+
+/** What a program last said of itself (its `status`), or null for nothing usable. */
+export function readStatus(raw) {
+  const title = text(raw?.title, 80)
+  if (!title || !STATUS_STATES.has(raw.state)) return null
+  return {
+    state: raw.state,
+    title,
+    detail: text(raw.detail, 300),
+    progress: Number.isFinite(raw.progress) ? Math.min(1, Math.max(0, raw.progress)) : null,
+    link: readLink(raw.link),
+    actions: Array.isArray(raw.actions) ? raw.actions.filter((id) => typeof id === 'string') : [],
+  }
+}
+
+/**
+ * How a plugin stands: its program's own words, or what is known without them.
+ * `answer` is the daemon's ({ process, status }), null when it gave none.
+ */
+export function pluginStanding(plugin, answer) {
+  if (!plugin.enabled) return { state: 'off', title: 'Off', detail: 'Turn it on under Plugins to use it.' }
+  const said = readStatus(answer?.status)
+  if (said) return said
+  const program = answer?.process ?? plugin.process
+  if (program?.state === 'waiting') {
+    const why = program.error ? ` (${program.error})` : ''
+    return {
+      state: 'error',
+      title: 'Stopped by itself',
+      detail: `Its program stopped${why} and starts again on its next use, after a short pause.`,
+    }
+  }
+  if (program?.state === 'running') return { state: 'ready', title: 'Running', detail: null }
+  return {
+    state: 'off',
+    title: 'Not running',
+    detail: plugin.contributes?.start
+      ? 'It starts with RMA, once its required settings are set.'
+      : 'It starts when something needs it.',
+  }
+}
+
 // What an installed plugin adds to the console, read from its install
 // record: the page its composer buttons run (its entry), the buttons, the
-// views it opens in a pane (those placed in the sidebar), and its settings.
+// views it opens in a pane (those placed in the sidebar), its settings and its
+// actions. `setUp`: it is looked after from its settings page.
 // A button whose page is missing is left out - a control that can do
 // nothing is never drawn.
 export function contributionsOf(plugin) {
@@ -169,7 +258,15 @@ export function contributionsOf(plugin) {
     if (!item || typeof item.id !== 'string' || item.place !== 'sidebar' || !insidePath(item.entry)) continue
     views.push({ id: item.id, title: text(item.title, 48) ?? item.id, icon: iconName(item.icon), entry: item.entry })
   }
-  return { entry, inputs, views, settings: readSettings(contributes.settings) }
+  const actions = readActions(contributes.actions)
+  return {
+    entry,
+    inputs,
+    views,
+    settings: readSettings(contributes.settings),
+    actions,
+    setUp: actions.length > 0 || Boolean(contributes.start),
+  }
 }
 
 // Which page runs a clicked composer button: the button's own entry when it

@@ -157,9 +157,10 @@ export function PluginProvider({ children }) {
     [running],
   )
 
-  // Settings belong to every installed plugin that declares them, on or
-  // off: a plugin is set up before it is turned on as often as after.
-  const settingsPlugins = useMemo(() => allRecords.filter((r) => r.ui.settings.length > 0), [allRecords])
+  // Settings belong to every installed plugin that declares them (or actions,
+  // or a program to look after), on or off: a plugin is set up before it is
+  // turned on as often as after.
+  const settingsPlugins = useMemo(() => allRecords.filter((r) => r.ui.settings.length > 0 || r.ui.setUp), [allRecords])
 
   const backgroundFrames = useMemo(
     () =>

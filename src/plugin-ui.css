@@ -259,7 +259,224 @@
   width: 200px;
 }
 
+/* ---- how a plugin's program is doing, and its actions ---- */
+
+.ps-smooth {
+  overflow: clip;
+  transition: height var(--motion-unfold) var(--motion-land);
+}
+
+.ps-smooth > div {
+  display: flow-root;
+}
+
+.ps-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--dot-idle);
+}
+
+[data-state='working'] > .ps-dot,
+[data-state='working'] > .ps-status-main > .ps-dot,
+[data-state='needs_setup'] > .ps-dot,
+[data-state='needs_setup'] > .ps-status-main > .ps-dot {
+  background: var(--accent);
+}
+
+[data-state='ready'] > .ps-dot,
+[data-state='ready'] > .ps-status-main > .ps-dot {
+  background: var(--green);
+}
+
+[data-state='error'] > .ps-dot,
+[data-state='error'] > .ps-status-main > .ps-dot {
+  background: var(--red);
+}
+
+.ps-status {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  background: var(--surface-control);
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+/* A title and two lines of detail always fit, so the usual changes of status
+   move nothing. */
+.ps-status-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 54px;
+}
+
+.ps-status-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.ps-status p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ps-status-title {
+  min-height: 18px;
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.ps-status-main .pn-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.ps-progress {
+  height: 3px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 2px;
+}
+
+.ps-progress:not(:empty) {
+  background: var(--line);
+}
+
+.ps-progress-bar {
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 0.3s linear;
+}
+
+.ps-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+
+.ps-link-host {
+  min-width: 0;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.ps-link-code {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ps-link-code code {
+  color: var(--text-1);
+  font: 600 14px 'Geist Mono', monospace;
+  letter-spacing: 0.06em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.ps-link-note {
+  flex-basis: 100%;
+}
+
+.ps-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 18px;
+  padding-top: 10px;
+}
+
+.ps-confirm p {
+  flex: 1 1 24ch;
+  margin: 0;
+  color: var(--text-1);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.ps-confirm .pn-actions {
+  margin-left: auto;
+}
+
+.ps-note,
+.ps-status p.ps-note {
+  margin: 0;
+  padding-top: 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* A setting or an action that comes and goes, folded in its list. */
+.stg-panel .ps-when .pn-row {
+  padding: var(--space-3) 0;
+  border-width: 1px 0 0;
+  border-radius: 0;
+  background: none;
+}
+
+.stg-panel .ps-when:first-child .pn-row {
+  border-top-width: 0;
+}
+
+.stg-panel .pn-list > .ps-when + .pn-row {
+  border-block-start: 1px solid var(--line);
+}
+
+.ps-when .pn-row > .ps-text {
+  flex: 1 1 12ch;
+}
+
+.ps-action {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.ps-action-after {
+  flex-basis: 100%;
+}
+
+/* The one-line status on an installed plugin's row. */
+.ps-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 24px;
+  padding-top: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.ps-line-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ps-line .ps-default {
+  flex: none;
+  text-decoration: underline;
+}
+
 @media (max-width: 639px) {
+  .ps-status-main {
+    flex-wrap: wrap;
+  }
+
+  .ps-status-main .pn-actions {
+    flex-basis: 100%;
+  }
+
   .ps-input,
   .ps-secret .ps-input {
     width: 160px;
@@ -275,9 +492,16 @@
   .plg-input[data-state='active'] svg {
     animation: none;
   }
+
+  .ps-smooth,
+  .ps-progress-bar {
+    transition: none;
+  }
 }
 
-html[data-reduce-motion] .plg-input {
+html[data-reduce-motion] .plg-input,
+html[data-reduce-motion] .ps-smooth,
+html[data-reduce-motion] .ps-progress-bar {
   transition: none;
 }
 

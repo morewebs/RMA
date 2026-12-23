@@ -13,6 +13,7 @@ import {
   SCOPE_LABEL,
   contributionLines,
   defaultScope,
+  reachLines,
   removeScopeNote,
   reviewWaitingLine,
   scopeLabel,
@@ -80,6 +81,33 @@ test('the review lists hooks with the permissions and marks the ones an update a
   assert.match(review, /newHooks=\{staged\.new_hooks \?\? \[\]\}/)
   assert.match(review, /newPowers\.length > 0 \|\| newHooks\.length > 0/)
   assert.match(review, /HOOK_LABEL\[hook\][\s\S]*?newHooks\.includes\(hook\) && <span className="pg-new">new<\/span>/)
+})
+
+test('every hook has words of its own in the review', () => {
+  const hooks = ['turn_start', 'turn_end', 'session_start', 'tool_start', 'tool_end', 'chat_deleted', 'chat_rewound', 'turn_command', 'turn_steer', 'turn_answer']
+  contributionLines({ hooks }).forEach((line, i) => assert.notEqual(line, hooks[i]))
+})
+
+test('the review says what a plugin starts, offers, reaches and hears, and what of it is new', () => {
+  assert.deepEqual(reachLines({ contributes: {} }, undefined), [])
+  const manifest = {
+    contributes: { start: 'boot', actions: [{ id: 'install', label: 'Install' }, { id: 'wipe', label: 'Wipe' }] },
+    hosts: ['https://api.example.com', 'http://localhost:8888', 'https://localhost.example.com'],
+    terminal_chats: true,
+  }
+  // A first install marks nothing.
+  assert.ok(reachLines(manifest, undefined).every((line) => !line.isNew))
+  const lines = reachLines(manifest, { start: true, actions: ['wipe'], hosts: ['http://localhost:8888'], any_host: false, terminal_chats: true })
+  const fresh = lines.filter((line) => line.isNew).map((line) => line.text)
+  assert.match(fresh[0], /^Starts with RMA.*proxy settings, which can hold a password/)
+  assert.equal(fresh[1], 'A button on its settings page: Wipe')
+  assert.match(fresh[2], /: http:\/\/localhost:8888 \(this computer\)$/)
+  assert.match(fresh[3], /terminal.*off until you turn it on/)
+  const known = lines.filter((line) => !line.isNew).map((line) => line.text)
+  assert.equal(known[0], 'A button on its settings page: Install')
+  assert.match(known[1], /these addresses.*: https:\/\/api\.example\.com, https:\/\/localhost\.example\.com$/)
+  assert.match(reachLines({ hosts: [] }, {})[0].text, /only addresses you type/)
+  assert.equal(reachLines({}, { any_host: true })[0].isNew, true)
 })
 
 test('the remove button says when it reaches past this computer', () => {

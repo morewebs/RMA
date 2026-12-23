@@ -6,7 +6,7 @@
 
 import './settings-list.css'
 import SearchResetButton from './SearchResetButton.jsx'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { CaretRight, MagnifyingGlass, Plus, PuzzlePiece } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { HarnessMark } from './brand-marks.jsx'
@@ -14,6 +14,7 @@ import LoadingIndicator from './LoadingIndicator.jsx'
 import InstallPluginModal from './InstallPluginModal.jsx'
 import PluginDiscover from './PluginDiscover.jsx'
 import PluginIcon from './PluginIcon.jsx'
+import { PluginStatusLine, SmoothHeight } from './PluginStatus.jsx'
 import { UpdateBadge } from './PluginUpdates.jsx'
 import { blockedUpdateNote, needsNewerApp, plainInstallError, updateOffered } from './plugin-updates.js'
 import PluginMarketplaces from './PluginMarketplaces.jsx'
@@ -266,6 +267,55 @@ function InstalledJumps({ reviewCount, installedCount, builtinCount }) {
   )
 }
 
+// Whether removing a plugin takes what it saved too: asked only when it has
+// saved something here.
+function SavedDataChoice({ id, checked, onChange, onKeep }) {
+  const { api } = useConsole()
+  const [saved, setSaved] = useState(false)
+  useEffect(() => {
+    let live = true
+    const ask = async () => {
+      try {
+        const answer = await api.pluginStatus(id)
+        if (live) setSaved(answer?.has_data === true)
+      } catch {
+        // A computer that cannot say keeps the data, as every removal does.
+      }
+    }
+    ask()
+    return () => {
+      live = false
+    }
+  }, [api, id])
+  return (
+    <SmoothHeight>
+      {saved && (
+        // A press on the words must not take the focus, which would end the
+        // question.
+        <label className="pg-data-choice" onMouseDown={(e) => e.preventDefault()}>
+          <input
+            type="checkbox"
+            checked={checked}
+            onChange={(e) => onChange(e.target.checked)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape') return
+              e.preventDefault()
+              e.stopPropagation()
+              onKeep()
+            }}
+          />
+          <span>
+            Also delete what it saved on this computer
+            <span className="pg-sub">
+              {checked ? "This can't be undone." : 'Otherwise its data stays, and is there if you install it again.'}
+            </span>
+          </span>
+        </label>
+      )}
+    </SmoothHeight>
+  )
+}
+
 function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
   const { plugins, catalog, marketplaces, projects, removePlugin, capabilities } = useConsole()
   // Which plugins have settings of their own, and where a JavaScript
@@ -276,6 +326,8 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
   // The arm ends when the row scrolls out of view or loses focus, so a first
   // press cannot outlive the user's attention (use-armed-row.js).
   const armWatch = useArmedRow(confirmRemove, setConfirmRemove)
+  // Every removal keeps what the plugin saved unless it is ticked for that one.
+  const [deleteData, setDeleteData] = useState(false)
   // The row whose removal is in flight. A second press used to start a
   // second delete and a second refresh, so the list could settle one
   // action behind; the pane disables the button and says what it is doing
@@ -491,6 +543,11 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
               {orphaned && (
                 <div className="pg-sub">Its marketplace was removed: it keeps working, with no more updates.</div>
               )}
+              <PluginStatusLine
+                plugin={p}
+                setUp={Boolean(p.contributes?.start || p.contributes?.actions?.length)}
+                onSetUp={hasSettings(p.id) ? () => pluginHost.openSettings(p.id) : null}
+              />
               {p.process?.state === 'waiting' && (
                 <div className="pg-sub">
                   Its program stopped by itself{p.process.error ? ` (${p.process.error})` : ''} and starts again on
@@ -505,6 +562,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                     {(p.powers ?? []).map((w) => (
                       <span key={w} className="pg-chip">{POWER_SHORT[w] ?? w}</span>
                     ))}
+                    {p.contributes?.start && <span className="pg-chip">Starts with RMA</span>}
                     {pluginHost?.records.get(p.id)?.ui.inputs.length > 0 && (
                       <span className="pg-chip">In the composer</span>
                     )}
@@ -520,43 +578,54 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                     </div>
                   )}
                   <p>Turning off a plugin keeps its settings.</p>
-                  <div className="pg-installed-controls">
-                    {hasSettings(p.id) && (
-                      <button type="button" className="pn-btn" onClick={() => pluginHost.openSettings(p.id)}>
-                        Settings
-                      </button>
+                  <div
+                    onBlur={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget)) armWatch.onBlur()
+                    }}
+                  >
+                    <div className="pg-installed-controls">
+                      {hasSettings(p.id) && (
+                        <button type="button" className="pn-btn" onClick={() => pluginHost.openSettings(p.id)}>
+                          Settings
+                        </button>
+                      )}
+                      {confirmRemove === p.id || removing === p.id ? (
+                        <button
+                          type="button"
+                          className="pn-btn pn-btn--danger"
+                          ref={armWatch.buttonRef}
+                          disabled={removing === p.id}
+                          onClick={() => {
+                            setConfirmRemove(null)
+                            setRemoving(p.id)
+                            run(() => removePlugin(p.id, { deleteData })).finally(() => setRemoving(null))
+                          }}
+                        >
+                          {removing === p.id ? 'Removing…' : 'Remove it'}
+                        </button>
+                      ) : (
+                        <button type="button" className="pn-btn" disabled={removing != null}
+                          onClick={() => {
+                            setDeleteData(false)
+                            setConfirmRemove(p.id)
+                          }}>
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    {confirmRemove === p.id && (
+                      <div className="pg-sub" role="alert">
+                        Its folder on this computer is deleted.{' '}
+                        {p.marketplace === 'local' || orphaned
+                          ? 'Install it again from its folder, repo or archive to get it back.'
+                          : 'Its marketplace still lists it, so it can be installed again from there.'}
+                        {removeScopeNote(p) ? ` ${removeScopeNote(p)}` : ''}
+                      </div>
                     )}
-                    {confirmRemove === p.id || removing === p.id ? (
-                      <button
-                        type="button"
-                        className="pn-btn pn-btn--danger"
-                        ref={armWatch.buttonRef}
-                        onBlur={armWatch.onBlur}
-                        disabled={removing === p.id}
-                        onClick={() => {
-                          setConfirmRemove(null)
-                          setRemoving(p.id)
-                          run(() => removePlugin(p.id)).finally(() => setRemoving(null))
-                        }}
-                      >
-                        {removing === p.id ? 'Removing…' : 'Remove it'}
-                      </button>
-                    ) : (
-                      <button type="button" className="pn-btn" disabled={removing != null}
-                        onClick={() => setConfirmRemove(p.id)}>
-                        Remove
-                      </button>
+                    {confirmRemove === p.id && (
+                      <SavedDataChoice id={p.id} checked={deleteData} onChange={setDeleteData} onKeep={() => setConfirmRemove(null)} />
                     )}
                   </div>
-                  {confirmRemove === p.id && (
-                    <div className="pg-sub" role="alert">
-                      Its folder on this computer is deleted.{' '}
-                      {p.marketplace === 'local' || orphaned
-                        ? 'Install it again from its folder, repo or archive to get it back.'
-                        : 'Its marketplace still lists it, so it can be installed again from there.'}
-                      {removeScopeNote(p) ? ` ${removeScopeNote(p)}` : ''}
-                    </div>
-                  )}
                 </div>
               )}</MotionFold>
             </div>

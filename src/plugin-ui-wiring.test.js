@@ -236,6 +236,27 @@ test('a settings field holds only what the user typed', () => {
   assert.match(form, /<TextControl\s+setting=\{setting\}\s+value=\{view\.values\?\.\[setting\.key\]\}/)
 })
 
+test("a plugin's status keeps its place, and its motion stops when asked", () => {
+  const css = read('plugin-ui.css')
+  assert.match(css, /\.ps-status-main \{[^}]*min-height: 54px/)
+  assert.match(css, /prefers-reduced-motion: reduce\)[\s\S]*\.ps-smooth,\s*\.ps-progress-bar \{\s*transition: none/)
+  assert.match(css, /html\[data-reduce-motion\] \.ps-smooth,\s*html\[data-reduce-motion\] \.ps-progress-bar \{\s*transition: none/)
+})
+
+test('an action with a question runs only from the question', () => {
+  const status = read('PluginStatus.jsx')
+  assert.match(status, /if \(!action\.confirm\) return run\(action\)/)
+  assert.match(status, /onClick=\{\(\) => actions\.press\(action\)\}/)
+  assert.equal((status.match(/actions\.run\(action\)/g) ?? []).length, 1)
+})
+
+test('a removal keeps saved data unless it is ticked for that removal', () => {
+  const view = read('PluginsView.jsx')
+  assert.match(view, /answer\?\.has_data === true/)
+  assert.match(view, /setDeleteData\(false\)\s*setConfirmRemove\(p\.id\)/)
+  assert.match(view, /removePlugin\(p\.id, \{ deleteData \}\)/)
+})
+
 test('a field with a default offers "Use default", which saves it by a click', () => {
   const form = read('PluginSettings.jsx')
   assert.match(form, /saved=\{\(view\.saved \?\? \[\]\)\.includes\(setting\.key\)\}/)

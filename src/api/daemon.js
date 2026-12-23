@@ -1001,17 +1001,36 @@ export class DaemonApi {
   }
 
   // An installed plugin's id is name@marketplace; a built-in's is the
-  // harness id.
+  // harness id. Turning one off gives its program 15 seconds to finish, and
+  // may start it first to be told.
   setPluginEnabled(id, enabled) {
-    return this.call('POST', `/plugins/${seg(id)}/enabled`, { request_id: newRequestId(), enabled })
+    return this.call('POST', `/plugins/${seg(id)}/enabled`, { request_id: newRequestId(), enabled }, { timeoutMs: 60_000 })
   }
 
   // Removing deletes the plugin's whole directory: a large plugin on a
   // slow disk can outlast the normal budget, and a timeout would report a
   // failure for a removal that happened. Bounded rather than exempt,
   // because a daemon that is hung should still give the pane its answer.
-  removePlugin(id) {
-    return this.call('POST', `/plugins/${seg(id)}/remove`, { request_id: newRequestId() }, { timeoutMs: 180_000 })
+  // What the plugin saved stays unless `deleteData` says otherwise.
+  removePlugin(id, { deleteData = false } = {}) {
+    return this.call(
+      'POST',
+      `/plugins/${seg(id)}/remove`,
+      { request_id: newRequestId(), ...(deleteData ? { delete_data: true } : {}) },
+      { timeoutMs: 180_000 },
+    )
+  }
+
+  // How a plugin's program stands: { process, status, has_data }. Asking never
+  // starts it. `has_data`: it keeps something on this computer.
+  pluginStatus(id) {
+    return this.call('GET', `/plugins/${seg(id)}/status`)
+  }
+
+  // One of the plugin's declared actions. Its program may have to start first,
+  // then has a minute to answer: { message? }.
+  pluginAction(id, action) {
+    return this.call('POST', `/plugins/${seg(id)}/action`, { id: action }, { timeoutMs: 100_000 })
   }
 
   // ---- JavaScript plugins (the frames the console hosts) ----

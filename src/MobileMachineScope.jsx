@@ -279,8 +279,8 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
     [remoteApi, refreshPlugins, refreshCapabilities],
   )
   const removePlugin = useCallback(
-    async (id) => {
-      await remoteApi.removePlugin(id)
+    async (id, options) => {
+      await remoteApi.removePlugin(id, options)
       await Promise.all([refreshPlugins(), refreshCapabilities()])
     },
     [remoteApi, refreshPlugins, refreshCapabilities],

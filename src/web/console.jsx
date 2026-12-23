@@ -1230,9 +1230,9 @@ export function WebConsoleProvider({
   )
 
   const removePlugin = useCallback(
-    async (id) => {
+    async (id, options) => {
       if (pairedMachine) return UNAVAILABLE()
-      await apiFor(null).removePlugin(id)
+      await apiFor(null).removePlugin(id, options)
       await Promise.all([refreshPlugins(), refreshCapabilities()])
     },
     [apiFor, pairedMachine, refreshPlugins, refreshCapabilities],
