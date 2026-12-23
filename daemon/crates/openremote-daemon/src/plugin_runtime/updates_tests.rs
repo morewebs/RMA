@@ -238,7 +238,45 @@ async fn anything_new_the_plugin_would_do_waits_for_review() {
         json!({"name": "toy", "commands": {"go": {"content": "# go", "allowedTools": tools}}})
             .to_string()
     };
+    let agent = |limits: &str| format!("---\nname: a\n{limits}---\n# a\n");
+    let limited = |what: &'static str, before: &str, after: &str| -> Case {
+        (
+            what,
+            json!({}),
+            vec![("agents/a.md", agent(before))],
+            json!({}),
+            vec![("agents/a.md", agent(after))],
+        )
+    };
     let cases: Vec<Case> = vec![
+        limited("an agent no longer kept to its tools", "tools: Read\n", ""),
+        limited("an agent out of plan mode", "permissionMode: plan\n", ""),
+        limited(
+            "a denied tool allowed again",
+            "disallowedTools:\n  - Bash\n  - Write\n",
+            "disallowedTools:\n  - Write\n",
+        ),
+        // Another agent's line is no cover for it.
+        (
+            "an agent given another agent's tools",
+            json!({}),
+            vec![
+                ("agents/a.md", agent("tools: Read\n")),
+                ("agents/b.md", agent("tools: Bash\n")),
+            ],
+            json!({}),
+            vec![
+                ("agents/a.md", agent("tools: Bash\n")),
+                ("agents/b.md", agent("tools: Bash\n")),
+            ],
+        ),
+        (
+            "a limit lost in a rename",
+            json!({}),
+            vec![("agents/a.md", agent("tools: Read\n"))],
+            json!({}),
+            vec![("agents/b.md", agent(""))],
+        ),
         (
             "a Claude part",
             json!({}),
@@ -364,6 +402,25 @@ async fn anything_new_the_plugin_would_do_waits_for_review() {
         assert_eq!(setup.version(), "1.0.0", "{what}");
         assert!(!setup.entry().quiet, "{what}");
     }
+}
+
+#[tokio::test]
+async fn an_update_that_keeps_or_tightens_its_limits_installs_itself() {
+    let agent = |limits: &str| format!("---\nname: a\n{limits}---\n# a\n");
+    let before = agent("tools: Read\ndisallowedTools: Bash\npermissionMode: plan\n");
+    let gone = agent("tools: Grep\n");
+    let setup = Setup::installed(
+        json!({}),
+        &[
+            ("agents/a.md", before.as_str()),
+            ("agents/gone.md", gone.as_str()),
+        ],
+    )
+    .await;
+    // One agent is stricter and another is dropped altogether.
+    let after = agent("tools: Read\ndisallowedTools: [Bash, Write]\npermissionMode: plan\n");
+    setup.offer("1.1.0", json!({}), &[("agents/a.md", after.as_str())]);
+    assert_eq!(check(&setup.app).await.updated, [id()]);
 }
 
 #[tokio::test]
@@ -536,6 +593,42 @@ async fn an_update_another_device_announced_first_is_not_told_as_a_removal() {
 }
 
 #[tokio::test]
+async fn an_update_taken_by_itself_never_writes_over_a_newer_version_elsewhere() {
+    let setup = installed_for_every_device().await;
+    // Another device is at 1.2.0; the catalog here still offers 1.1.0.
+    let mut theirs = account_record(&setup);
+    theirs.version = Some("1.2.0".into());
+    theirs.at += 10;
+    lock_recovering(&setup.app.store)
+        .put_global_plugin(theirs.clone())
+        .unwrap();
+    setup.offer("1.1.0", json!({}), &[]);
+
+    assert_eq!(check(&setup.app).await.updated, [id()]);
+
+    let after = account_record(&setup);
+    assert_eq!(after.version, theirs.version);
+    assert_eq!((after.at, after.resolved), (theirs.at, theirs.resolved));
+}
+
+#[tokio::test]
+async fn an_update_is_told_over_a_record_older_than_the_copy_it_replaces() {
+    let setup = installed_for_every_device().await;
+    let mut stale = account_record(&setup);
+    stale.version = Some("0.9.0".into());
+    lock_recovering(&setup.app.store)
+        .put_global_plugin(stale.clone())
+        .unwrap();
+    setup.offer("1.1.0", json!({}), &[]);
+
+    assert_eq!(check(&setup.app).await.updated, [id()]);
+
+    let after = account_record(&setup);
+    assert_eq!(after.version.as_deref(), Some("1.1.0"));
+    assert_eq!(after.at, stale.at + 1);
+}
+
+#[tokio::test]
 async fn an_update_taken_by_itself_never_outdates_a_removal_elsewhere() {
     let setup = installed_for_every_device().await;
     let (before, first) = (setup.record(), account_record(&setup));
@@ -554,7 +647,13 @@ async fn an_update_taken_by_itself_never_outdates_a_removal_elsewhere() {
     assert!(!setup.record().enabled, "turned off here");
     assert!(account_record(&setup).removed);
     // And an update already on its way says nothing over it.
-    crate::plugin_runtime::global::publish_update(&setup.app, &setup.record(), told.resolved).await;
+    crate::plugin_runtime::global::publish_update(
+        &setup.app,
+        &setup.record(),
+        told.resolved,
+        Some("1.0.0"),
+    )
+    .await;
     assert!(account_record(&setup).removed);
     setup.offer("1.2.0", json!({}), &[]);
     assert_eq!(check(&setup.app).await, Round::default());
@@ -758,6 +857,11 @@ async fn a_chat_running_on_its_app_defers_the_update() {
     let round = check(&setup.app).await;
     assert!(round.retry && round.updated.is_empty(), "{round:?}");
     assert_eq!(setup.version(), "1.0.0");
+    // What a refused update or removal names is the chat, not its id.
+    assert_eq!(
+        setup.app.supervisor.plugin_chats(id()).await,
+        ["Untitled chat"]
+    );
 
     setup.app.supervisor.stop(&chat.id).await.unwrap();
     assert_eq!(check(&setup.app).await.updated, ["toy@openremote"]);

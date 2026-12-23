@@ -15,7 +15,7 @@ import InstallPluginModal from './InstallPluginModal.jsx'
 import PluginDiscover from './PluginDiscover.jsx'
 import PluginIcon from './PluginIcon.jsx'
 import { UpdateBadge } from './PluginUpdates.jsx'
-import { blockedUpdateNote, needsNewerApp, updateOffered } from './plugin-updates.js'
+import { blockedUpdateNote, needsNewerApp, plainInstallError, updateOffered } from './plugin-updates.js'
 import PluginMarketplaces from './PluginMarketplaces.jsx'
 import Toggle from './Toggle.jsx'
 import {
@@ -308,7 +308,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
     try {
       await action()
     } catch (err) {
-      setError(errorCopy(err))
+      setError(plainInstallError(errorCopy(err)))
     }
   }
   const switchError = (id) => enablement.error?.id === id && (

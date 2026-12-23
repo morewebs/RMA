@@ -65,15 +65,45 @@ pub struct Packed {
 /// plugin: the record is kept here and sent to every device online now.
 /// `resolved` is the installed folder's content hash.
 pub async fn publish(app: &Arc<App>, plugin: &InstalledPlugin, resolved: String, removed: bool) {
-    tell(app, plugin, resolved, removed, false).await;
+    tell(app, plugin, resolved, removed, None).await;
 }
 
 /// `publish` for a copy this device took by itself. Nobody here decided
 /// anything, so the record is dated just after the one it replaces, not
 /// now: whatever a person did on another device since, a removal above all,
 /// stays the newer word, and a removal already known is left standing.
-pub(crate) async fn publish_update(app: &Arc<App>, plugin: &InstalledPlugin, resolved: String) {
-    tell(app, plugin, resolved, false, true).await;
+/// Nothing is said over a record that is already ahead of this copy.
+/// `replaced`: the version this copy took the place of.
+pub(crate) async fn publish_update(
+    app: &Arc<App>,
+    plugin: &InstalledPlugin,
+    resolved: String,
+    replaced: Option<&str>,
+) {
+    tell(app, plugin, resolved, false, Some(Replaced(replaced))).await;
+}
+
+/// The version an update taken by itself replaced.
+#[derive(Clone, Copy)]
+struct Replaced<'a>(Option<&'a str>);
+
+/// Whether the account's record is behind a copy of version `installing`
+/// taken by itself in place of `replaced`: it names the replaced version, or
+/// an older one. Another device may be ahead of this one's catalog, or have
+/// approved there a copy that needed review; that stays the account's word.
+fn behind(held: &GlobalPluginRecord, replaced: Option<&str>, installing: Option<&str>) -> bool {
+    let recorded = held.version.as_deref();
+    if recorded == installing {
+        return false;
+    }
+    if recorded == replaced {
+        return true;
+    }
+    let parse = |v: Option<&str>| v.and_then(|v| semver::Version::parse(v).ok());
+    matches!(
+        (parse(recorded), parse(installing)),
+        (Some(recorded), Some(installing)) if recorded < installing
+    )
 }
 
 async fn tell(
@@ -81,7 +111,7 @@ async fn tell(
     plugin: &InstalledPlugin,
     resolved: String,
     removed: bool,
-    by_itself: bool,
+    by_itself: Option<Replaced<'_>>,
 ) {
     // The archive every device packs of these bytes, so a copy is checked
     // before a byte of it is unpacked.
@@ -111,14 +141,19 @@ async fn tell(
     };
     let record = {
         let mut store = lock_recovering(&app.store);
-        let held = store.global_plugin(&plugin.id()).map(|r| (r.at, r.removed));
-        if by_itself && held.is_some_and(|(_, removed)| removed) {
-            return;
+        let held = store.global_plugin(&plugin.id());
+        // Decided under the same lock as the write, so a record that arrived
+        // while the copy was being packed counts.
+        if let Some(Replaced(replaced)) = by_itself {
+            let installing = plugin.version.as_deref();
+            if held.is_some_and(|r| r.removed || !behind(r, replaced, installing)) {
+                return;
+            }
         }
-        let at = match held {
-            Some((at, _)) if by_itself => at.saturating_add(1),
-            None if by_itself => plugin.updated_at,
-            held => local_at(openremote_core::now_ms(), held.map(|(at, _)| at)),
+        let at = match held.map(|r| r.at) {
+            Some(at) if by_itself.is_some() => at.saturating_add(1),
+            None if by_itself.is_some() => plugin.updated_at,
+            held => local_at(openremote_core::now_ms(), held),
         };
         let record = GlobalPluginRecord {
             name: plugin.name.clone(),
@@ -736,6 +771,24 @@ mod tests {
             by: Some(DeviceId::new()),
             removed,
         }
+    }
+
+    #[test]
+    fn an_update_taken_by_itself_speaks_only_over_a_record_that_is_behind() {
+        let held = |version: &str| GlobalPluginRecord {
+            version: Some(version.into()),
+            ..record("shout", false)
+        };
+        let (old, new) = (Some("1.1.0"), Some("1.3.0"));
+        assert!(behind(&held("1.1.0"), old, new), "the replaced copy");
+        assert!(behind(&held("1.0.0"), old, new), "older still");
+        assert!(behind(&held("1.2.0"), old, new), "between the two");
+        assert!(!behind(&held("1.3.0"), old, new), "told already");
+        assert!(!behind(&held("1.4.0"), old, new), "another device is ahead");
+        // A catalog that went back a version: the record names what was here.
+        assert!(behind(&held("1.3.0"), Some("1.3.0"), Some("1.2.0")));
+        // Versions that can't be ordered say nothing over each other.
+        assert!(!behind(&held("tuesday"), old, new));
     }
 
     #[test]

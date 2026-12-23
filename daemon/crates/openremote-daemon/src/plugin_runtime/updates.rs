@@ -8,7 +8,7 @@
 //! project copies are never touched, and nothing is replaced while it is in
 //! use.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
 use std::time::Duration;
@@ -501,13 +501,8 @@ async fn apply(app: &Arc<App>, plugin: &InstalledPlugin, waiting: bool) -> Appli
     if let Some(why) = in_use(app, plugin, &old).await {
         return keep(staged, Applied::InUse(why));
     }
-    // The account hears of it from the first device that has this version.
-    let announce = !lock_recovering(&app.store)
-        .global_plugin(&id)
-        .is_some_and(|r| !r.removed && r.version == staged.manifest.version);
     let version = staged.manifest.version.clone();
-    let word = Word::Automatic { announce };
-    match super::install::place(app, staged, plugin.scope, None, word).await {
+    match super::install::place(app, staged, plugin.scope, None, Word::Automatic).await {
         Ok(_) => Applied::Updated(version),
         Err((_, why)) => Applied::Failed(why),
     }
@@ -600,6 +595,9 @@ pub fn asks_for_more(
     match (grants(installed_dir), grants(staged_dir)) {
         (Some(before), Some(after)) if after.is_subset(&before) => {}
         _ => return Some("what Claude Code runs or allows for it changed".into()),
+    }
+    if loosens(installed_dir, staged_dir) != Some(false) {
+        return Some("it drops a limit on what its Claude Code parts may do".into());
     }
     settings_change(
         &record.contributes.settings,
@@ -836,56 +834,158 @@ const GRANTING: &[&str] = &[
     "force-for-plugin",
 ];
 
-fn front_matter_grants(dir: &Path, out: &mut BTreeSet<String>) -> Option<()> {
-    for entry in std::fs::read_dir(dir).ok()? {
-        let entry = entry.ok()?;
-        let path = entry.path();
-        let kind = entry.file_type().ok()?;
-        let name = entry.file_name();
-        if kind.is_dir() {
-            if name != ".git" && name != "node_modules" {
-                front_matter_grants(&path, out)?;
-            }
-            continue;
-        }
-        if !path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
-        {
-            continue;
-        }
-        text_grants(&String::from_utf8_lossy(&std::fs::read(&path).ok()?), out);
+fn front_matter_grants(root: &Path, out: &mut BTreeSet<String>) -> Option<()> {
+    for text in markdown(root)?.values() {
+        text_grants(text, out);
     }
     Some(())
 }
 
-/// The granting lines of a text's front matter.
-fn text_grants(text: &str, out: &mut BTreeSet<String>) {
+/// Every Markdown file of a plugin folder, named from it with forward slashes.
+fn markdown(root: &Path) -> Option<BTreeMap<String, String>> {
+    fn walk(dir: &Path, prefix: &str, out: &mut BTreeMap<String, String>) -> Option<()> {
+        for entry in std::fs::read_dir(dir).ok()? {
+            let entry = entry.ok()?;
+            let path = entry.path();
+            let kind = entry.file_type().ok()?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if kind.is_dir() {
+                if name != ".git" && name != "node_modules" {
+                    walk(&path, &format!("{prefix}{name}/"), out)?;
+                }
+                continue;
+            }
+            if !path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+            {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
+            out.insert(format!("{prefix}{name}"), text);
+        }
+        Some(())
+    }
+    let mut out = BTreeMap::new();
+    walk(root, "", &mut out)?;
+    Some(out)
+}
+
+/// A text's front matter, one string per key with the lines that belong to
+/// it. None when the text has none.
+fn front_matter(text: &str) -> Option<Vec<String>> {
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     if lines.next().map(str::trim_end) != Some("---") {
-        return;
+        return None;
     }
-    let mut held: Option<String> = None;
+    let mut keys: Vec<String> = Vec::new();
     for line in lines {
-        let done = line.trim_end() == "---";
-        let continues = line.starts_with([' ', '\t', '-']) && !done;
-        if continues {
-            if let Some(held) = &mut held {
+        if line.trim_end() == "---" {
+            break;
+        }
+        if line.starts_with([' ', '\t', '-']) {
+            if let Some(held) = keys.last_mut() {
                 held.push('\n');
                 held.push_str(line.trim_end());
             }
-            continue;
-        }
-        out.extend(held.take());
-        if done {
-            break;
-        }
-        let key = line.split(':').next().unwrap_or_default().trim();
-        if GRANTING.contains(&key) {
-            held = Some(line.trim_end().to_string());
+        } else {
+            keys.push(line.trim_end().to_string());
         }
     }
-    out.extend(held);
+    Some(keys)
+}
+
+fn key_of(block: &str) -> &str {
+    block.split([':', '\n']).next().unwrap_or_default().trim()
+}
+
+/// The granting lines of a text's front matter.
+fn text_grants(text: &str, out: &mut BTreeSet<String>) {
+    out.extend(
+        front_matter(text)
+            .into_iter()
+            .flatten()
+            .filter(|block| GRANTING.contains(&key_of(block))),
+    );
+}
+
+/// What one Markdown file holds itself to. Taking any of it away lets it do
+/// more, though no line is added.
+#[derive(Default)]
+struct Limits {
+    /// The only tools it may use.
+    tools: Option<BTreeSet<String>>,
+    /// Tools it may not use.
+    denied: BTreeSet<String>,
+    /// A permission mode that does not itself allow anything.
+    mode: Option<String>,
+}
+
+impl Limits {
+    fn of(blocks: &[String]) -> Self {
+        let mut limits = Self::default();
+        for block in blocks {
+            match key_of(block) {
+                "tools" => limits.tools = Some(listed(block)),
+                "disallowedTools" | "disallowed-tools" => limits.denied.extend(listed(block)),
+                "permissionMode" => {
+                    limits.mode = listed(block)
+                        .into_iter()
+                        .next()
+                        .filter(|mode| mode != "acceptEdits" && mode != "bypassPermissions");
+                }
+                _ => {}
+            }
+        }
+        limits
+    }
+
+    fn any(&self) -> bool {
+        self.tools.is_some() || !self.denied.is_empty() || self.mode.is_some()
+    }
+
+    /// Whether everything `was` held to still holds.
+    fn keeps(&self, was: &Self) -> bool {
+        let tools = match (&was.tools, &self.tools) {
+            (None, _) => true,
+            (Some(was), Some(now)) => now.is_subset(was),
+            (Some(_), None) => false,
+        };
+        tools && was.denied.is_subset(&self.denied) && (was.mode.is_none() || was.mode == self.mode)
+    }
+}
+
+/// The values of one front matter key, written on its line or listed below.
+fn listed(block: &str) -> BTreeSet<String> {
+    block
+        .split_once(':')
+        .map_or("", |(_, rest)| rest)
+        .split([',', '\n'])
+        .map(|item| item.trim().trim_start_matches('-'))
+        .map(|item| item.trim_matches([' ', '[', ']', '"', '\'']))
+        .filter(|item| !item.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// Whether the staged copy takes a limit off a file the installed one had.
+/// A limited file that is gone is fine, unless a file with front matter
+/// appeared that may be the same one under a new name. None when a folder
+/// can't be read.
+fn loosens(installed: &Path, staged: &Path) -> Option<bool> {
+    let before = markdown(installed)?;
+    let after = markdown(staged)?;
+    let appeared = after
+        .iter()
+        .any(|(file, text)| !before.contains_key(file) && front_matter(text).is_some());
+    let limits = |text: &str| Limits::of(&front_matter(text).unwrap_or_default());
+    Some(before.iter().any(|(file, text)| {
+        let was = limits(text);
+        match after.get(file) {
+            Some(now) => !limits(now).keeps(&was),
+            None => appeared && was.any(),
+        }
+    }))
 }
 
 /// Say on each listed entry whether its update is one that goes in by

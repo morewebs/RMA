@@ -1568,7 +1568,7 @@ impl Supervisor {
             .any(|row| row.id == harness && row.settings_live)
     }
 
-    /// The live chats running a plugin's harnesses, by session id. A plugin
+    /// The live chats running a plugin's harnesses, by title. A plugin
     /// update or removal replaces the folder its driver runs from, and
     /// Windows will not rename or delete a folder holding a running image,
     /// so the caller refuses with these instead of a bare access error.
@@ -1601,9 +1601,12 @@ impl Supervisor {
                     | openremote_core::SessionStatus::Waiting
                     | openremote_core::SessionStatus::Idle
             ) {
-                chats.push(session.id.to_string());
+                let title = session.title.as_deref().map(str::trim);
+                let title = title.filter(|t| !t.is_empty()).unwrap_or("Untitled chat");
+                chats.push(title.to_string());
             }
         }
+        chats.sort();
         chats
     }
 

@@ -105,9 +105,8 @@ pub async fn install(
 pub(super) enum Word {
     /// The user approved it here.
     Users,
-    /// The daemon took an update by itself. `announce`: the account has not
-    /// heard of this version from another device yet.
-    Automatic { announce: bool },
+    /// The daemon took an update by itself.
+    Automatic,
 }
 
 /// `install` with `placing` already held.
@@ -167,10 +166,7 @@ pub(super) async fn place(
     // instead of an access-denied from the filesystem.
     let chats = app.supervisor.plugin_chats(&id).await;
     if !chats.is_empty() {
-        let why = format!(
-            "stop {} running on this plugin's App before updating it",
-            chats.join(", ")
-        );
+        let why = chats_still_open(&chats, "update the plugin");
         return refuse(staged, (StatusCode::CONFLICT, why));
     }
     // Agent tools are named `<plugin>__<tool>`: two plugins of one name that
@@ -281,7 +277,7 @@ pub(super) async fn place(
             // it replaces: a removal made elsewhere since that one still
             // applies. It still moves, so open pages of the plugin reload.
             updated_at: match (word, &before) {
-                (Word::Automatic { .. }, Some(before)) => before.updated_at.saturating_add(1),
+                (Word::Automatic, Some(before)) => before.updated_at.saturating_add(1),
                 _ => now,
             },
         };
@@ -313,11 +309,10 @@ pub(super) async fn place(
     match scope {
         PluginScope::Global => match word {
             Word::Users => super::global::publish(app, &plugin, hash, false).await,
-            Word::Automatic { announce: true } => {
-                super::global::publish_update(app, &plugin, hash).await
+            Word::Automatic => {
+                let replaced = before.as_ref().and_then(|b| b.version.as_deref());
+                super::global::publish_update(app, &plugin, hash, replaced).await
             }
-            // Another device told the account of this version already.
-            Word::Automatic { announce: false } => {}
         },
         // Moved from every device to this machine alone: the other devices
         // let their copies go.
@@ -357,6 +352,35 @@ fn project_files<S>(
         return Err((StatusCode::CONFLICT, why));
     }
     place_snapshot(staged).map_err(failure)
+}
+
+/// What to say when chats are still open on a plugin's App: which ones, by
+/// the names the user knows them by, and how to close them. An idle chat has
+/// no Stop button, so it is closed with `/stop`.
+fn chats_still_open(titles: &[String], then: &str) -> String {
+    const NAMED: usize = 3;
+    let mut names: Vec<String> = titles
+        .iter()
+        .take(NAMED)
+        .map(|title| format!("\"{title}\""))
+        .collect();
+    if titles.len() > NAMED {
+        names.push(format!("{} more", titles.len() - NAMED));
+    }
+    let last = names.pop().unwrap_or_default();
+    let list = if names.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", names.join(", "))
+    };
+    let (chats, are, open) = if titles.len() == 1 {
+        ("Your chat", "is", "Open it")
+    } else {
+        ("Your chats", "are", "Open each one")
+    };
+    format!(
+        "{chats} {list} {are} still open on this plugin's App. {open}, type /stop, then {then}."
+    )
 }
 
 /// A plugin folder's failure as the routes answer it.
@@ -399,10 +423,7 @@ pub async fn remove(app: &Arc<App>, id: &str, tell_account: bool) -> Result<(), 
     if !chats.is_empty() {
         return Err((
             StatusCode::CONFLICT,
-            format!(
-                "stop {} running on this plugin's App before removing it",
-                chats.join(", ")
-            ),
+            chats_still_open(&chats, "remove the plugin"),
         ));
     }
     // A repo copy is deleted only through a path that is no link and stays
@@ -559,6 +580,25 @@ mod tests {
             .path()
             .join(".openremote/plugins/shout/openremote.json");
         assert_eq!(std::fs::read_to_string(copy).unwrap(), "new");
+    }
+
+    #[test]
+    fn open_chats_are_named_by_their_titles_with_a_way_to_close_them() {
+        let titles = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            chats_still_open(&titles(&["Fix the login"]), "update the plugin"),
+            "Your chat \"Fix the login\" is still open on this plugin's App. \
+             Open it, type /stop, then update the plugin."
+        );
+        assert_eq!(
+            chats_still_open(&titles(&["A", "B"]), "remove the plugin"),
+            "Your chats \"A\" and \"B\" are still open on this plugin's App. \
+             Open each one, type /stop, then remove the plugin."
+        );
+        assert!(
+            chats_still_open(&titles(&["A", "B", "C", "D", "E"]), "remove the plugin")
+                .starts_with("Your chats \"A\", \"B\", \"C\" and 2 more are still open")
+        );
     }
 
     #[test]

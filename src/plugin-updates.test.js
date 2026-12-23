@@ -124,6 +124,8 @@ test('a reason from the daemon is said without its feature words', () => {
     'Its listing has a mistake.',
   )
   assert.match(source('InstallPluginModal.jsx'), /setError\(plainInstallError\(errorCopy\(err\)\)\)/)
+  // A refused removal reads the same way.
+  assert.match(source('PluginsView.jsx'), /setError\(plainInstallError\(errorCopy\(err\)\)\)/)
   assert.match(source('PluginCard.jsx'), /title=\{unavailableNote\(entry\) \?\? undefined\}/)
 })
 

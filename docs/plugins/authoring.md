@@ -461,6 +461,9 @@ what the user approved. It waits for the review if any of these is true:
   server, a monitor, the plugin's `settings.json`, or an `allowed-tools`,
   `tools`, `hooks`, `mcpServers` or `permissionMode` line in the front matter
   of a Markdown file;
+- it takes a limit off a Markdown file: drops its `tools` line or widens the
+  list, removes a `disallowedTools` entry, or leaves a `permissionMode` such
+  as `plan`;
 - it adds, removes or renames an App, or lets its App do more (`mcp`, a new
   permission word, another default permission);
 - it needs a setting the user has not filled in, or a saved value no longer
