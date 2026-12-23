@@ -1,0 +1,86 @@
+/* The question a change of model source asks. It lies over the menu's lower
+   edge instead of pushing the list, so no row moves under the pointer. */
+.mp-ask {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--menu-rule);
+  border-radius: 0 0 var(--menu-radius) var(--menu-radius);
+  background: var(--surface-menu);
+  box-shadow: 0 -10px 18px rgb(0 0 0 / 14%);
+}
+
+.mp-ask p {
+  margin: 0;
+  color: var(--text-1);
+  font: 400 12.5px/17px var(--font-sans);
+}
+
+.mp-ask-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.mp-ask-actions button {
+  min-height: var(--control-compact);
+  padding: 0 10px;
+  border: 1px solid var(--menu-edge);
+  border-radius: var(--menu-row-radius);
+  background: none;
+  color: var(--text-1);
+  font: 500 12.5px/16px var(--font-sans);
+  cursor: default;
+}
+
+.mp-ask-actions button:hover {
+  background: var(--menu-fill);
+}
+
+.mp-ask-actions .is-primary {
+  border-color: transparent;
+  background: var(--text-1);
+  color: var(--surface-menu);
+}
+
+.mp-ask-actions .is-primary:hover {
+  background: var(--text-2);
+}
+
+.mp-ask-actions button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.nc-menu.is-phone .mp-ask-actions button {
+  min-height: var(--control-touch);
+  padding: 0 16px;
+  font-size: 14.5px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .mp-ask {
+    animation: mp-ask-in var(--motion-feedback) var(--motion-out);
+  }
+}
+
+@keyframes mp-ask-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* The line under a chat whose model source stopped being available. */
+.mp-source-gone button {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: default;
+}

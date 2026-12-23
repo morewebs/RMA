@@ -12,7 +12,11 @@ import { HarnessMark } from './brand-marks.jsx'
 import SignInModal from './SignInModal.jsx'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { ChatGPTUsageLink } from './AppAccounts.jsx'
-import { EndpointManagerModal } from './EndpointManager.jsx'
+import ModelPicker from './models/ModelPicker.jsx'
+import {
+  APP_SOURCE, connectedModelName, connectionOf, defaultConnection, modelChoices, modelFromWord, modelSections,
+  takesConnections,
+} from './models/model-sections.js'
 import { useConsole } from './state/console.jsx'
 import { harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
@@ -74,7 +78,7 @@ import PluginComposerButtons from './PluginComposerButtons.jsx'
 import { allowsIntegrations } from './integration-mode.js'
 import './newchat.css'
 import './composer.css'
-import { errorCopy } from './error-copy.js'
+import { consoleError, errorCopy } from './error-copy.js'
 import { mobileHomeState } from './mobile-home.js'
 import { CHATGPT_PLAN, accountChoice, accountScope, rememberAppAccount, rememberedAppAccount } from './app-accounts.js'
 import { hasTauri, isMobile } from './platform.js'
@@ -134,8 +138,8 @@ export default function NewChat({
   const composerKey = scopedComposerKey('new', composerScope)
   const privacy = usePrivacyMode()
   const {
-    connection, capabilities, capabilitiesByDevice, chats, createChat, modelsFor, endpointsFor, refreshEndpoints,
-    refreshModels, endpointModelsFor, devices, thisDevice, machines, updateHarness,
+    connection, capabilities, capabilitiesByDevice, chats, createChat, modelsFor, connectionsFor, refreshConnections,
+    connectionsState, refreshModels, devices, thisDevice, machines, updateHarness,
     capabilitiesFor, apiFor, projects, addProject, plugins, cloud, renameChat, devicesAnswered,
   } = useConsole()
   // Plugins of one name both on: said here too, where chats start.
@@ -259,13 +263,17 @@ export default function NewChat({
   // sentence when it refused or failed, both read by the footer.
   const [catalogRefreshing, setCatalogRefreshing] = useState(false)
   const [catalogError, setCatalogError] = useState(null)
-  // Custom endpoints on the machine the chat will run on: the records,
-  // the models each enabled one lists today, and this chat's own pick
-  // (null = the harness's machine default, if any, else its provider).
-  const [endpoints, setEndpoints] = useState([])
-  const [endpointModels, setEndpointModels] = useState([])
-  const [endpointId, setEndpointId] = useState(null)
-  const [manageModels, setManageModels] = useState(false)
+  // Where this chat's model comes from: null until it is settled (the App's
+  // default then applies), 'app' for the App's own, or a connection's id. The
+  // ref is for the catalog answers below, which can land after a pick.
+  const [source, setSourceState] = useState(null)
+  const sourceRef = useRef(null)
+  const setSource = (next) => {
+    sourceRef.current = next
+    setSourceState(next)
+  }
+  const [connecting, setConnecting] = useState(false)
+  const [revealYours, setRevealYours] = useState(false)
   const [customDraft, setCustomDraft] = useState('')
   const [fast, setFast] = useState(false)
   // Start the chat in a new git worktree of its folder. Remembered on this
@@ -492,10 +500,17 @@ export default function NewChat({
   // The picked harness's own sign-in fact: a harness that isn't signed in
   // says so right here - the task is about to run on it.
   const existingUsesApiKey = currentHarness?.using_api_key === true && currentHarness.signed_in !== true
-  const usesCustomEndpoint = currentHarness?.custom_endpoint_supported
-    && (endpointId || endpoints.some((endpoint) => endpoint.is_default))
+  // The connections on the machine the chat will run on. A paired phone has
+  // none, and neither has a machine whose RMA is too old to answer: both keep
+  // the App's own list.
+  const machineModels = paired ? null : connectionsState?.(target) ?? null
+  const connections = takesConnections(currentHarness?.id, machineModels?.connections) ? machineModels.connections : null
+  const sharing = machineModels?.chatgptSharing ?? null
+  const sourceId = connections ? connectionOf(source) : null
+  const appDefault = currentHarness ? defaultConnection({ app: currentHarness.id, connections, sharing }) : null
+  const usesConnection = Boolean(sourceId || (source === null && appDefault))
   const providerAccounts = Boolean(
-    !paired && !usesCustomEndpoint
+    !paired && !usesConnection
       && currentHarness?.app_accounts_supported && connection.state === 'connected' && !targetOffline,
   )
   const accountState = useAppAccounts(apiFor, target, providerAccounts ? currentHarness.id : null)
@@ -525,9 +540,10 @@ export default function NewChat({
   useEffect(() => {
     if (focused) onUsageAccount?.({ harness: currentHarness?.id, appAccountId: managedAccountId, executor: target })
   }, [focused, onUsageAccount, currentHarness?.id, managedAccountId, target])
-  const usingApiKey = existingUsesApiKey && !managedAccountId
+  const usingApiKey = existingUsesApiKey && !managedAccountId && !sourceId
   const accountsBlocked = providerAccounts && (accountState.loading || accountState.error || chosenAccount.blocked)
-  const needsSignIn = currentHarness && currentHarness.signed_in === false && !usingApiKey && !managedAccountId
+  // A connected model answers without the App's own sign-in.
+  const needsSignIn = currentHarness && currentHarness.signed_in === false && !usingApiKey && !managedAccountId && !sourceId
   const reloadAppSetup = () => {
     accountState.refresh()
     if (target) setTargetRevision((revision) => revision + 1)
@@ -603,7 +619,8 @@ export default function NewChat({
       // invalid because a socket dropped. Only the catalogs are read again.
     } else {
       const { kept, dropped } = carrySetup(
-        { model, permission },
+        // A connected model means nothing to another App's catalog.
+        { model: connectionOf(sourceRef.current) ? null : model, permission },
         {
           // A machine change keeps this harness's catalog: the same rows, read
           // from the other machine. A harness change has no catalog yet.
@@ -611,13 +628,15 @@ export default function NewChat({
           permissionModes: currentHarness?.permission_modes ?? [],
         },
       )
-      const also = [...(fast ? ['fast'] : []), ...(endpointId ? ['endpoint'] : [])]
+      const also = [...(fast ? ['fast'] : []), ...(connectionOf(sourceRef.current) ? ['endpoint'] : [])]
       setModel(kept.model)
       setPermission(kept.permission)
       pendingCarry.current = dropped.includes('model') ? model : null
       droppedAtSwitch.current = [...dropped, ...also]
+      // The next App, or machine, starts on its own default. Anything less
+      // than such a change (a dropped socket) keeps the pick.
+      setSource(null)
     }
-    setEndpointId(null)
     setFast(false)
     if (!currentHarness) {
       setModels([])
@@ -657,7 +676,10 @@ export default function NewChat({
         // The catalog is the real answer about the model: one the setup
         // change had to drop comes back if this harness carries the same row.
         const back = restoreFromCatalog(pendingCarry.current, list ?? [])
-        if (back && !pendingPreset.current) {
+        if (connectionOf(sourceRef.current) && !pendingPreset.current) {
+          // The model is a connection's: this catalog has no say in it.
+          pendingCarry.current = null
+        } else if (back && !pendingPreset.current) {
           pendingCarry.current = null
           setModel(back)
           droppedAtSwitch.current = droppedAtSwitch.current.filter((key) => key !== 'model')
@@ -692,6 +714,7 @@ export default function NewChat({
               labels: presetLabels(waiting),
             })
             setModel(slots.model)
+            if (slots.model) setSource(APP_SOURCE)
             setEffort(slots.effort)
             if (slots.permission) setPermission(slots.permission)
             setFast(slots.fast && currentHarness.fast_supported === true)
@@ -714,38 +737,27 @@ export default function NewChat({
         }
       }
     }
-    // The custom rows ride beside the catalog: the records, then what
-    // each enabled one lists today. A listing that fails stays out -
-    // the catalog row is still the honest pick.
-    if (currentHarness?.custom_endpoint_supported) {
-      endpointsFor(currentHarness.id, target).then((rows) => {
-        if (cancelled) return
-        setEndpoints(rows ?? [])
-        const live = (rows ?? []).filter((e) => e.enabled)
-        if (!live.length) {
-          setEndpointModels([])
-          return
-        }
-        Promise.all(live.map((e) => endpointModelsFor(e.id, target).catch(() => []))).then((lists) => {
-          if (cancelled) return
-          setEndpointModels(lists.flat())
-        })
-      }).catch(() => {
-        if (!cancelled) {
-          setEndpoints([])
-          setEndpointModels([])
-        }
-      })
-    } else {
-      setEndpoints([])
-      setEndpointModels([])
-    }
     return () => {
       cancelled = true
       stopModels()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentHarness?.id, connection.state, target, setupSeed?.nonce, waitingForAccount, planCatalogKey])
+  useEffect(() => {
+    if (paired || connection.state !== 'connected') return
+    // A failure is not said here: the App's own models still start a chat, and
+    // the Models tab shows what went wrong.
+    connectionsFor?.(target)?.catch(() => {})
+  }, [paired, connection.state, target, connectionsFor])
+  // An App whose default is a connection starts there, visibly: its model and
+  // source are in the picker before the first message, not decided after it.
+  useEffect(() => {
+    if (source !== null || !appDefault || pendingPreset.current) return
+    setSource(appDefault.source)
+    setModel(appDefault.model)
+    setEffort(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, appDefault?.source, appDefault?.model, currentHarness?.id, nativeModelsPending])
 
   const chosenProject = targetProjects.find((p) => p.id === projectId && !folderless(p)) ?? null
   // The chat's workspace is the project's folder; no project, no
@@ -842,7 +854,7 @@ export default function NewChat({
   // The effort slot follows the model slot's rule: only where the active
   // model advertises tiers. A saved default that the active model doesn't
   // offer is dropped, not rendered - never a dead selection.
-  const activeModel = model ? models.find((m) => m.model === model) : null
+  const activeModel = model && !sourceId ? models.find((m) => m.model === model) : null
   const effortTiers = activeModel?.reasoning_efforts ?? []
   const [effort, setEffort] = useState(null)
   const savedEffort = effort ?? defaults.efforts?.[currentHarness?.id] ?? null
@@ -938,6 +950,7 @@ export default function NewChat({
       labels: presetLabels(preset),
     })
     setModel(slots.model)
+    setSource(slots.model ? APP_SOURCE : null)
     setEffort(slots.effort)
     setPermission(slots.permission)
     setFast(slots.fast && currentHarness?.fast_supported === true)
@@ -1027,19 +1040,7 @@ export default function NewChat({
   // frame reports it.
   const startModel = model ?? (configDefault ? null : catalogDefault)
 
-  // The model picker's custom rows: what each enabled endpoint lists
-  // today, grouped under its name. A composite id carries the endpoint
-  // back out (model ids never hold a newline - the daemon rejects
-  // control characters).
-  const customItems = (planSelected ? [] : endpointModels).map((m) => ({
-    id: `${m.endpoint_id}\n${m.model}`,
-    name: prettyModelName(m.display_name ?? m.model),
-    group: m.endpoint_name,
-    endpointId: m.endpoint_id,
-    endpointName: m.endpoint_name,
-    model: m.model,
-  }))
-  const modelItems = [
+  const appModelItems = [
     ...(currentHarness?.id === 'kilo' && models.length > 0 ? [{ id: '', name: 'App default' }] : []),
     ...models.map((m) => ({
       id: m.model,
@@ -1051,9 +1052,15 @@ export default function NewChat({
       detail: m.detail ?? null,
       note: m.note ?? null,
     })),
-    ...customItems,
   ]
-  const hasModel = modelItems.length > 0 || Boolean(resolvedDefault)
+  const { items: modelItems } = modelSections({
+    app: currentHarness?.id, appName: harnessLabel(currentHarness), appModels: appModelItems, connections, sharing,
+    selected: { model, source },
+  })
+  // A server is connected on the computer that will run it.
+  const connectHere = !web && (!target || target === thisDevice)
+  const canPickModel = appModelItems.length > 0 || Boolean(connections)
+  const hasModel = canPickModel || Boolean(resolvedDefault)
   // A captured catalog carries the moment it was captured (a harness that
   // ships its list with RMA has no capture and so no age to show).
   const catalogCapturedAt = planSelected ? null : currentHarness?.models_captured_at ?? null
@@ -1077,36 +1084,25 @@ export default function NewChat({
       setCatalogRefreshing(false)
     }
   }
-  const defaultEndpoint = endpoints.find((e) => e.is_default) ?? null
-  const chosenEndpoint = endpointId ? endpoints.find((e) => e.id === endpointId) ?? null : null
-  const endpointWord = chosenEndpoint?.name ?? (defaultEndpoint ? `Default (${defaultEndpoint.name})` : "App provider")
   const shownModelName = model
-    ? (modelDisplayName(models, model, currentHarness?.id) !== model
-      ? modelDisplayName(models, model, currentHarness?.id)
-      : (customItems.find((m) => m.model === model)?.name ?? model))
+    ? sourceId ? connectedModelName(connections, sourceId, model) : modelDisplayName(models, model, currentHarness?.id)
     : defaultLabel
-  const reloadEndpoints = async () => {
-    if (!currentHarness?.custom_endpoint_supported) return
-    const rows = (await refreshEndpoints(currentHarness.id, target).catch(() => [])) ?? []
-    const live = rows.filter((e) => e.enabled)
-    if (!live.length) {
-      setEndpointModels([])
-      return
-    }
-    const lists = await Promise.all(live.map((e) => endpointModelsFor(e.id, target).catch(() => [])))
-    setEndpointModels(lists.flat())
-  }
-  const chooseModelId = (id) => {
-    const custom = customItems.find((m) => m.id === id)
-    if (custom) {
-      setModel(custom.model)
-      setEndpointId(custom.endpointId)
-    } else {
-      setModel(id || null)
-      setEndpointId(null)
-    }
+  const sourceName = sourceId ? connections.find((entry) => entry.id === sourceId)?.name ?? null : null
+  const pickModel = ({ model: next, source: from }) => {
+    setModel(next || null)
+    setSource(from)
     setEffort(null)
     leaveModel()
+  }
+  // Closing the connect screen lands back in the picker when it added a
+  // source, so the new models are one press away.
+  const closeConnect = async () => {
+    setConnecting(false)
+    const before = new Set((connections ?? []).map((entry) => entry.id))
+    const after = await refreshConnections(target).catch(() => null)
+    if (!after?.some((entry) => !before.has(entry.id))) return
+    setRevealYours(true)
+    openPicker('model')()
   }
 
   const openPicker = (kind) => (e) => {
@@ -1130,7 +1126,13 @@ export default function NewChat({
   const openPermissionPicker = togglePicker('permission')
   const openProjectPicker = togglePicker('project')
   const toggleEffort = togglePicker('effort')
-  const openModelPicker = togglePicker('model')
+  const openModelPicker = (event) => {
+    setRevealYours(false)
+    // A server can have gone since the last look; the list on hand shows
+    // meanwhile.
+    if (connections && picker?.kind !== 'model') refreshConnections(target).catch(() => {})
+    return togglePicker('model')(event)
+  }
 
   // The keyboard acts on the focused pane's composer (keyboard.jsx); a
   // picker that isn't on screen (no catalog, no permission words) lets
@@ -1193,7 +1195,7 @@ export default function NewChat({
     inChat: false,
     cloudReady,
     choicesFor: (arg) => {
-      if (arg === 'model') return modelItems.map((m) => ({ id: m.id, name: m.name }))
+      if (arg === 'model') return modelChoices(modelItems)
       if (arg === 'effort') return effortTiers.map((e) => ({ id: e }))
       if (arg === 'fast') return [{ id: 'on' }, { id: 'off' }]
       if (arg === 'permission') return permissionWords.map((w) => ({ id: w.w, name: w.l }))
@@ -1246,6 +1248,7 @@ export default function NewChat({
   }, [focused, composerKey])
   const chooseModel = (id) => {
     setModel(id)
+    setSource(APP_SOURCE)
     setEffort(null)
   }
   useShortcut(
@@ -1265,7 +1268,7 @@ export default function NewChat({
     },
     focused,
   )
-  useShortcut('pick-model', () => modelItems.length ? openModelPicker() : false, focused)
+  useShortcut('pick-model', () => canPickModel ? openModelPicker() : false, focused)
   useShortcut('pick-effort', () => model && effortTiers.length ? toggleEffort() : false, focused)
   useShortcut('pick-permission', () => permissionItems.length ? openPermissionPicker() : false, focused)
   useShortcut('pick-harness', () => togglePicker('harness')(), focused)
@@ -1292,7 +1295,7 @@ export default function NewChat({
               name: prettyModelName(m.display_name ?? m.model, currentHarness?.id),
               icon: <ModelMark maker={modelMaker(currentHarness?.id, m.model, m.resolved_model)} size={14} />,
             })),
-            selectedId: model,
+            selectedId: sourceId ? null : model,
             choose: chooseModel,
           }
         : null,
@@ -1352,6 +1355,18 @@ export default function NewChat({
         ...menus.appCommands.filter((c) => before.includes(c.action)),
       ])
       const picked = Object.fromEntries(run.map((c) => [c.action ?? c.name, c.arg]))
+      // `/model My server/qwen` names a source with its model; anything else is
+      // one of the App's own, and leaves a connection.
+      const typed = picked.model ? modelFromWord(modelItems, picked.model) ?? { model: picked.model, source: APP_SOURCE } : null
+      if (typed) picked.model = typed.model
+      if (planSelected && connectionOf(typed?.source)) {
+        // The plan's rules shaped this screen (no folder, no pictures), so the
+        // source moves first and the message waits for a second look.
+        setModel(typed.model)
+        setSource(typed.source)
+        throw consoleError('This chat now uses your own model instead of your ChatGPT plan. Remove the /model command and send again.')
+      }
+      const startSource = typed ? typed.source : source
       if ('help' in picked) setShowHelp(true)
       for (const action of Object.keys(ACTION_TARGETS)) {
         if (!(action in picked)) continue
@@ -1370,7 +1385,10 @@ export default function NewChat({
       })
       if (!payload.text && !payload.attachments.length) {
         // Only commands: they set this screen's pickers.
-        if (picked.model) setModel(picked.model)
+        if (typed) {
+          setModel(typed.model)
+          setSource(typed.source)
+        }
         if (picked.effort) setEffort(picked.effort)
         if ('fast' in picked) setFast(fastPicked)
         if (picked.permissions) setPermission(picked.permissions)
@@ -1409,6 +1427,7 @@ export default function NewChat({
           }
         }
       }
+      const startEndpoint = connections && (connectionOf(startSource) || !managedAccountId) ? startSource ?? undefined : undefined
       const requestedModel = picked.model ?? (managedAccountId ? model : startModel)
       if (planSelected && picked.model && !models.some((row) => row.model === picked.model)) {
         throw new Error('That model isn’t available with this ChatGPT plan.')
@@ -1428,8 +1447,11 @@ export default function NewChat({
           deviceId: planSelected ? null : target,
           synced: !planSelected && (cloudMode || 'sync' in picked || 'cloud' in picked),
           mentionedChats: mentionedChats(message, chats),
-          endpointId: planSelected ? undefined : endpointId ?? undefined,
-          appAccountId: managedAccountId,
+          // Said in as many words, so an App whose default is a connection does
+          // not take over a chat the person put on the App's own models. An
+          // App account already says it.
+          endpointId: startEndpoint,
+          appAccountId: connectionOf(startEndpoint) ? null : managedAccountId,
           attachments: payload.attachments,
           botId: resolvedBotId,
           ...(resolvedParticipants ? { participantBotIds: resolvedParticipants } : {}),
@@ -1844,7 +1866,7 @@ export default function NewChat({
               <span className="nc-skeleton" aria-hidden="true" />
             ) : hasModel && (
               <>
-                {modelItems.length > 0 ? (
+                {canPickModel ? (
                   <button
                     type="button"
                     className="nc-meta nc-meta--picker"
@@ -1853,7 +1875,7 @@ export default function NewChat({
                     aria-expanded={picker?.kind === 'model'}
                     data-picker="model"
                     data-unset={!model || undefined}
-                    title={hintModel('Model')}
+                    title={hintModel(sourceName ? `Model from ${sourceName}` : 'Model')}
                   >
                     <span className="nc-mobile-field-label">Model</span>
                     <span className="nc-picker-value">
@@ -1871,24 +1893,27 @@ export default function NewChat({
                   </span>
                 )}
                 {(picker?.kind === 'model' || modelLeaving) && (
-                  <PickerMenu
-                    label="Model"
-                    portal
-                    place={phone || compact ? 'above' : 'below'}
-                    searchPlaceholder="Search models"
-                    compact
-                    leaving={modelLeaving}
-                    items={modelItems}
-                    groups={customItems.length > 0}
-                    selectedId={model ?? ''}
-                    onChoose={chooseModelId}
+                  <ModelPicker
+                    app={currentHarness?.id}
+                    appName={harnessLabel(currentHarness)}
+                    appModels={appModelItems}
+                    connections={connections}
+                    sharing={sharing}
+                    selected={{ model, source }}
+                    revealYours={revealYours}
+                    canConnect={connectHere}
+                    emptyLine={`Connect models on ${targetItem?.name ?? 'that computer'}`}
+                    onPick={pickModel}
+                    onConnect={() => {
+                      setPicker(null)
+                      setConnecting(true)
+                    }}
                     onClose={leaveModel}
+                    place={phone || compact ? 'above' : 'below'}
+                    leaving={modelLeaving}
                     opener={picker?.opener}
-                    renderSubline={(m) =>
-                      m.group ? <span className="nc-item-sub">via {m.group}</span> : null
-                    }
                     footer={
-                      catalogCapturedAt || currentHarness?.custom_endpoint_supported ? (
+                      catalogCapturedAt ? (
                         <>
                           {catalogCapturedAt && (
                             <span className="nc-catalog-age" role="status">
@@ -1898,17 +1923,6 @@ export default function NewChat({
                           {catalogCapturedAt && !target && (
                             <button type="button" onClick={refreshCatalog} disabled={catalogRefreshing}>
                               {catalogRefreshing ? 'Refreshing…' : 'Refresh'}
-                            </button>
-                          )}
-                          {currentHarness?.custom_endpoint_supported && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPicker(null)
-                                setManageModels(true)
-                              }}
-                            >
-                              Manage models…
                             </button>
                           )}
                         </>
@@ -1949,70 +1963,11 @@ export default function NewChat({
                     fastSupported={!planSelected && currentHarness?.fast_supported === true}
                     onEffort={setEffort}
                     onFast={() => setFast((v) => !v)}
-                    onPickModel={modelItems.length > 0 ? () => openModelPicker() : null}
+                    onPickModel={canPickModel ? () => openModelPicker() : null}
                     onClose={leaveEffort}
                   />
                 )}
               </div>
-            )}
-            {!modelsPending && hasModel && (
-              <>
-                {currentHarness?.custom_endpoint_supported && endpoints.length > 0 && (
-                  <button
-                    type="button"
-                    className="nc-meta"
-                    onClick={openPicker('endpoint')}
-                    aria-haspopup="listbox"
-                    aria-expanded={picker?.kind === 'endpoint'}
-                    data-picker="endpoint"
-                    title="Which model server this chat runs through"
-                  >
-                    <span className="nc-mobile-field-label">Provider</span>
-                    <span className="nc-control-label">{endpointWord}</span>
-                  </button>
-                )}
-                {picker?.kind === 'endpoint' && (
-                  <PickerMenu
-                    label="Endpoint"
-                    portal
-                    place={phone ? 'above' : 'below'}
-                    searchPlaceholder="Search endpoints"
-                    items={[
-                      {
-                        id: '',
-                        name: defaultEndpoint ? `App default (${defaultEndpoint.name})` : 'App provider',
-                      },
-                      ...endpoints.filter((e) => e.enabled).map((e) => ({ id: e.id, name: e.name })),
-                    ]}
-                    groups={null}
-                    selectedId={endpointId ?? ''}
-                    onChoose={(id) => {
-                      setEndpointId(id || null)
-                      setPicker(null)
-                    }}
-                    onClose={() => setPicker(null)}
-                    opener={picker?.opener}
-                    renderSubline={(item) =>
-                      item.id === '' ? (
-                        <span className="nc-item-sub">
-                          {defaultEndpoint ? "This app's own default" : "This app's own provider"}
-                        </span>
-                      ) : null
-                    }
-                    footer={
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPicker(null)
-                          setManageModels(true)
-                        }}
-                      >
-                        Manage models…
-                      </button>
-                    }
-                  />
-                )}
-              </>
             )}
             {phone && permissionPicker}
           </div>
@@ -2041,10 +1996,9 @@ export default function NewChat({
             label={`Chat options: ${[appName, runModel].filter(Boolean).join(', ')}`} title="App, model and permission"
             items={[
               { label: 'App', hint: appName, onSelect: togglePicker('harness') },
-              { label: 'Model', hint: runModel ?? 'App default', disabled: modelItems.length === 0, onSelect: openModelPicker },
+              { label: 'Model', hint: runModel ?? 'App default', disabled: !canPickModel, onSelect: openModelPicker },
               ...(effortTiers.length ? [{ label: 'Effort', hint: chosenEffort ? effortLabel(chosenEffort) : 'App default', onSelect: toggleEffort }] : []),
               ...(permissionItems.length ? [{ label: permissionTitle, hint: chosenPermissionLabel, onSelect: openPermissionPicker }] : []),
-              ...(currentHarness?.custom_endpoint_supported && endpoints.length ? [{ label: 'Model provider', onSelect: openPicker('endpoint') }] : []),
             ]}>
             <HarnessMark harness={currentHarness?.id} size={16} />
             <span className="nc-control-label">{runModel ?? appName}</span>
@@ -2355,13 +2309,14 @@ export default function NewChat({
             }}
           />, document.body
         )}
-        {manageModels && currentHarness && createPortal(
-          <EndpointManagerModal
-            harness={currentHarness.id}
-            deviceId={target}
-            where={targetItem?.name ?? 'this computer'}
-            onClose={() => setManageModels(false)}
-            onChanged={reloadEndpoints}
+        {connecting && currentHarness && createPortal(
+          <HarnessManagerModal
+            web={web}
+            initialDeviceId={target}
+            initialHarnessId={currentHarness.id}
+            initialTab="models"
+            initialConnect
+            onClose={closeConnect}
           />, document.body
         )}
 

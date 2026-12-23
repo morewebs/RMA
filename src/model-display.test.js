@@ -51,7 +51,6 @@ test('every model display surface passes harness context for Claude Code normali
     const pickerCalls = [...src.matchAll(/prettyModelName\(m\.display_name \?\? m\.model([^)]*)\)/g)]
     assert.ok(pickerCalls.length > 0, `${file} formats catalog model rows`)
     for (const match of pickerCalls) {
-      if (src.slice(Math.max(0, match.index - 120), match.index).includes('endpoint_id')) continue
       assert.match(match[1], /,/, `${file}: ${match[0]} passes harness`)
     }
   }

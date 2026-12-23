@@ -41,7 +41,8 @@ test('both composers show App, model, then effort without a via separator', () =
     const positions = [appHook, 'data-picker="model"', 'data-picker="effort"']
       .map(hook => row.indexOf(hook))
     assert.ok(positions.every((position, index) => position >= 0 && (!index || position > positions[index - 1])), file)
-    assert.ok(row.indexOf('data-picker="endpoint"') > positions[2], file)
+    // The model says its source in its own menu: there is no second control.
+    assert.doesNotMatch(row, /data-picker="endpoint"/, file)
     assert.doesNotMatch(row, /className="nc-via"/, file)
   }
 })
