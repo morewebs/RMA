@@ -122,7 +122,10 @@ mod platform {
     ///   and an exit throws away what it holds.
     /// - For the same reason a script with its own `exit` runs as a file,
     ///   where that ends the script only. Some computers do not allow script
-    ///   files at all, so everything else runs as text.
+    ///   files at all, so everything else runs as text. Asking the file for
+    ///   its script block is what tells: PowerShell refuses there too.
+    /// - Nothing here needs a module. One can fail to load on a busy computer,
+    ///   and `Get-ExecutionPolicy` is in one.
     /// - Without a `try` around it, because that would change what an error in
     ///   the script does.
     /// - Windows PowerShell calls a program failed when it wrote an error line
@@ -130,13 +133,15 @@ mod platform {
     ///   something else failed after it.
     const RUN_POWER_SHELL: &str = "\
         try { $OutputEncoding = [Console]::OutputEncoding = \
-        New-Object System.Text.UTF8Encoding $false } catch { }; \
+        [System.Text.UTF8Encoding]::new($false) } catch { }; \
         $ProgressPreference = 'SilentlyContinue'; \
         $global:LASTEXITCODE = $null; $__end = $null; $__run = $null; \
         $__run = [scriptblock]::Create([IO.File]::ReadAllText('{file}')); \
         if ($null -eq $__run) { exit 1 }; \
-        if (\"$__run\" -match '\\bexit\\b' -and \
-        'Restricted', 'AllSigned' -notcontains (Get-ExecutionPolicy)) { $__run = '{file}' }; \
+        if (\"$__run\" -match '\\bexit\\b') { try { \
+        if ($ExecutionContext.InvokeCommand.GetCommand('{file}', 'ExternalScript').ScriptBlock) \
+        { $__run = '{file}' } } catch { } }; \
+        $Error.Clear(); \
         . $__run | Out-Default; \
         if ($null -eq $__end) { exit $LASTEXITCODE }; \
         if ($__end) { exit 0 }; \
@@ -276,8 +281,12 @@ mod tests {
             let mut run = shell.command(&command, &script).unwrap();
             let out = run.output().await.unwrap();
             let text = String::from_utf8_lossy(&out.stdout);
-            assert_eq!(out.status.code(), Some(code), "{command}\n{text}");
-            assert!(text.contains("cell"), "{command}\n{text}");
+            let all = format!(
+                "{command}\n{text}\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(out.status.code(), Some(code), "{all}");
+            assert!(text.contains("cell"), "{all}");
         }
     }
 
