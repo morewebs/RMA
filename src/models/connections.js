@@ -1,0 +1,254 @@
+// What a model connection means in words: which Apps it works in, what went
+// wrong with it, and the one thing to do next. No React and no requests, so
+// every sentence a person reads here is tested as data.
+
+import { harnessLabel } from '../harness-names.js'
+import { modelMaker } from '../model-maker.js'
+import { CHATGPT_SIGNIN_HARNESSES } from '../harness-manager.js'
+import { redactedUrl } from '../form-checks.js'
+
+export const CHATGPT = 'chatgpt'
+
+// The order Apps are listed in everywhere here, so a row never moves when its
+// state changes. An App this build has no place for goes last, by name.
+const APP_ORDER = ['claude', 'codex', 'opencode', 'kilo', 'pi', 'freehand', 'grok', 'agy']
+const place = (id) => {
+  const at = APP_ORDER.indexOf(id)
+  return at < 0 ? APP_ORDER.length : at
+}
+
+export const MODEL_TYPES = [
+  { id: 'chat', name: 'Chat', heading: 'Chat models' },
+  { id: 'speech_to_text', name: 'Speech to text', heading: 'Speech to text' },
+  { id: 'text_to_speech', name: 'Text to speech', heading: 'Text to speech' },
+]
+
+export const isChatGpt = (connection) => connection?.kind === CHATGPT
+
+/** The address as a row prints it: the host and any path, never a credential. */
+export function shortAddress(url) {
+  return redactedUrl(url).replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+}
+
+/** What tells two connections with the same name apart. */
+export function connectionDetail(connection) {
+  return isChatGpt(connection)
+    ? connection.account_label && connection.account_label !== connection.name ? connection.account_label : 'ChatGPT plan'
+    : shortAddress(connection?.base_url)
+}
+
+const works = (use) => use?.state === 'ready' || use?.state === 'translated'
+
+/** One App's state on a connection, as a sentence. */
+export function appStateWords(use) {
+  if (use?.state === 'ready') return 'Ready'
+  if (use?.state === 'translated') return 'Ready, RMA translates'
+  if (use?.state === 'failed') return use.reason || 'Did not work in the last check'
+  if (use?.state === 'unsupported') return use.reason || 'Not supported yet'
+  return 'Not tested yet'
+}
+
+/**
+ * The Apps of a connection, in a fixed order. `apps` is the machine's own list
+ * ({ id, name, installed }), or null while it is unknown; Apps that are not
+ * installed there are left out, because nothing can run in them.
+ * `chatgptSharing` is null until the machine has answered.
+ */
+export function appRows(connection, { apps = null, chatgptSharing = null } = {}) {
+  const uses = connection?.apps ?? {}
+  const known = new Map((apps ?? []).map((app) => [app.id, app]))
+  const sharingOff = isChatGpt(connection) && chatgptSharing?.on === false
+  return Object.entries(uses)
+    .filter(([id]) => !known.has(id) || known.get(id).installed !== false)
+    .map(([id, use]) => {
+      const name = harnessLabel(id, apps)
+      const held = sharingOff && id !== 'codex'
+      const closed = held || use.state === 'unsupported'
+      return {
+        id,
+        name,
+        enabled: use.enabled === true && !held,
+        // Turning one off is always possible; only turning one on is held back.
+        canTurnOn: !closed,
+        works: works(use) && !held,
+        tone: held || use.state === 'failed' ? 'warn' : works(use) ? 'ok' : 'quiet',
+        text: held
+          ? CHATGPT_SIGNIN_HARNESSES.has(id) ? `Sign in to ChatGPT inside ${name}` : 'Not available with ChatGPT right now'
+          : appStateWords(use),
+      }
+    })
+    .sort((a, b) => place(a.id) - place(b.id) || a.name.localeCompare(b.name))
+}
+
+const plural = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`
+
+export function worksInLabel(rows) {
+  const count = rows.filter((row) => row.enabled && row.works).length
+  return count ? `Works in ${plural(count, 'App')}` : 'Not on in any App'
+}
+
+/** The right-hand words of a closed row. */
+export function connectionSummary(connection, options) {
+  if (connection.enabled === false) return { text: 'Off', tone: 'quiet' }
+  if (connection.last_check?.ok === false) return { text: 'Needs attention', tone: 'warn' }
+  const rows = appRows(connection, options)
+  if (isChatGpt(connection)) return { text: worksInLabel(rows), tone: 'ok' }
+  const count = rows.filter((row) => row.enabled && row.works).length
+  return {
+    text: `${plural(connection.models?.length ?? 0, 'model')}, ${plural(count, 'App')}`,
+    tone: 'ok',
+  }
+}
+
+// The machine's plain words for a failed step say what our title says already.
+const RESTATES = /^(?:(?:the|this|that) (?:server|key|model) )(?:isn't answering|is not answering|did not answer|didn't answer|refused the key|was refused|lists no models|can chat but can't edit files)\.?$/i
+
+/**
+ * What a failed step means and the one action that answers it. `action` is
+ * retry, key, model or signin. `detail` is the machine's own words, or our
+ * advice when it sent none.
+ */
+export function failureCopy({ step, name = 'This server', model = null, message = null, kind = 'server' }) {
+  const said = typeof message === 'string' && message.trim() && !RESTATES.test(message.trim()) ? message.trim() : null
+  if (kind === CHATGPT && step === 'key') {
+    return { title: 'ChatGPT needs you to sign in again.', detail: said, action: 'signin' }
+  }
+  switch (step) {
+    case 'reach':
+      return { title: `${name} isn't answering.`, detail: said ?? 'Check that it is running and that the address is right.', action: 'retry' }
+    case 'key':
+      return { title: `${name} refused the key.`, detail: said, action: 'key' }
+    case 'models':
+      return { title: `${name} didn't list any models.`, detail: said ?? 'Add a model to the server, then try again.', action: 'retry' }
+    case 'reply':
+      return { title: `${model ?? 'The test model'} didn't reply.`, detail: said ?? 'Another model on this server may work.', action: 'model' }
+    case 'tools':
+      return { title: "This model can chat but can't edit files.", detail: said ?? 'Pick a model that can use tools.', action: 'model' }
+    default:
+      return { title: `${name} didn't pass its last check.`, detail: said, action: 'retry' }
+  }
+}
+
+export const ACTION_WORDS = {
+  retry: 'Try again',
+  key: 'Replace key',
+  model: 'Choose another model',
+  signin: 'Sign in again',
+}
+
+export function connectionFailure(connection) {
+  const check = connection?.last_check
+  if (!check || check.ok !== false) return null
+  return failureCopy({ step: check.failed_step, name: connection.name, message: check.message, kind: connection.kind })
+}
+
+/** The models in type order, each type under its own heading; empty types are left out. */
+export function modelGroups(models, query = '') {
+  const needle = query.trim().toLowerCase()
+  const list = (models ?? []).filter((model) =>
+    !needle || `${model.name ?? ''} ${model.id}`.toLowerCase().includes(needle))
+  return MODEL_TYPES
+    .map((type) => ({ ...type, models: list.filter((model) => (model.type ?? 'chat') === type.id) }))
+    .filter((group) => group.models.length)
+}
+
+/** What is known about a model. An unknown context size is said, never guessed. */
+export function modelFacts(model) {
+  if (model.type && model.type !== 'chat') return ''
+  const facts = []
+  if (model.tested) facts.push(model.tools === false ? 'Can chat but not edit files' : 'Tested')
+  else facts.push('Not tested yet')
+  facts.push(model.context > 0 ? `${contextWords(model.context)} context` : 'Context size unknown')
+  if (model.images) facts.push('Images')
+  return facts.join(' · ')
+}
+
+export function contextWords(tokens) {
+  if (tokens >= 1000000) return `${Number((tokens / 1000000).toFixed(1))}M`
+  if (tokens >= 1000) return `${Math.round(tokens / 1000)}K`
+  return String(tokens)
+}
+
+/** Whether Claude Code would run something other than Claude through this. */
+export function claudeIsBestEffort(connection) {
+  if (connection?.apps?.claude?.enabled !== true) return false
+  return (connection.models ?? []).some((model) =>
+    (model.type ?? 'chat') === 'chat' && modelMaker(null, model.id, model.name) !== 'claude')
+}
+
+/**
+ * Whether turning `appId` on has to show the ChatGPT disclosure first: a
+ * ChatGPT connection, an App other than Codex, and no other App on yet.
+ */
+export function needsChatGptDisclosure(connection, appId, turningOn) {
+  if (!turningOn || !isChatGpt(connection) || appId === 'codex') return false
+  return !Object.entries(connection.apps ?? {}).some(([id, use]) => id !== 'codex' && use.enabled)
+}
+
+/**
+ * The Codex account a new ChatGPT sign-in should use: one RMA made earlier
+ * whose sign-in was never finished, or null to make a new one. Without this,
+ * each cancelled attempt would leave another empty account behind.
+ */
+export function unfinishedPlanAccount(accounts, connections) {
+  const taken = new Set((connections ?? []).map((entry) => entry.id))
+  return (accounts ?? []).find((account) =>
+    account.status !== 'ready' && !taken.has(account.id) && /^ChatGPT(?: \d+)?$/.test(account.label ?? '')) ?? null
+}
+
+/** The first free name: ChatGPT, then ChatGPT 2. */
+export function planAccountName(accounts) {
+  const names = new Set((accounts ?? []).map((account) => account.label))
+  let name = 'ChatGPT'
+  for (let n = 2; names.has(name); n += 1) name = `ChatGPT ${n}`
+  return name
+}
+
+/** Where new chats of one App start: its own models, or a connection. */
+export function startChoices(connections, appId, appName) {
+  const own = { id: 'app', name: `${appName}'s own models` }
+  const rows = (connections ?? [])
+    // A ChatGPT plan is never a default: a chat would spend it unasked.
+    .filter((entry) => !isChatGpt(entry) && entry.apps?.[appId])
+    .filter((entry) => entry.apps[appId].is_default || (entry.enabled !== false && entry.apps[appId].enabled && works(entry.apps[appId])))
+    .map((entry) => ({ id: entry.id, name: entry.name, detail: entry.enabled === false ? 'Off' : undefined }))
+  const chosen = (connections ?? []).find((entry) => entry.apps?.[appId]?.is_default)
+  return { rows: [own, ...rows], selected: rows.find((row) => row.id === chosen?.id) ?? own }
+}
+
+const choiceId = (connectionId, model) => JSON.stringify([connectionId, model])
+export const readChoiceId = (id) => {
+  const [connection_id, model] = JSON.parse(id)
+  return { connection_id, model }
+}
+
+/**
+ * The models that can take a voice job, as picker rows. The chosen one stays
+ * in the list when its connection is off, failing or gone, and says so: a
+ * default that silently vanished would read as "Not set".
+ */
+export function voiceChoices(connections, kind, choice = null) {
+  const rows = (connections ?? []).flatMap((connection) =>
+    (connection.models ?? [])
+      .filter((model) => model.type === kind)
+      .map((model) => {
+        const off = connection.enabled === false
+        const failed = connection.last_check?.ok === false
+        return {
+          id: choiceId(connection.id, model.id),
+          name: model.name || model.id,
+          detail: off ? `${connection.name} · Off` : failed ? `${connection.name} · Needs attention` : connection.name,
+          disabled: off || failed,
+        }
+      }))
+  if (!choice) return { rows, selected: null }
+  const id = choiceId(choice.connection_id, choice.model)
+  const selected = rows.find((row) => row.id === id) ?? {
+    id,
+    name: choice.model,
+    detail: connections?.find((entry) => entry.id === choice.connection_id)?.name ?? 'Its connection was removed',
+    disabled: true,
+    missing: true,
+  }
+  return { rows: selected.missing ? [selected, ...rows] : rows, selected }
+}
