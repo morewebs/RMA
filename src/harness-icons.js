@@ -47,6 +47,29 @@ export function useHarnessIcon(id) {
   return useSyncExternalStore(subscribe, read, read)
 }
 
+// How long a machine that did not answer is left alone before it is asked again.
+export const APP_ICON_RETRY_MS = 60 * 1000
+
+/**
+ * Asks each wanted machine for its capabilities, which remembers its App
+ * marks. `asked` carries over between calls: a machine that answered is done,
+ * one that did not is tried again later, and one that goes offline is asked
+ * afresh when it returns.
+ */
+export function askForAppIcons({ wanted, asked, devices, capabilitiesFor, now = Date.now() }) {
+  for (const { machine, harness } of wanted) {
+    const key = `${machine}:${harness}`
+    if ((devices ?? []).some((d) => d.id === machine && d.online === false)) {
+      asked.delete(key)
+      continue
+    }
+    if (now < (asked.get(key) ?? 0)) continue
+    asked.set(key, Infinity)
+    const retry = () => asked.set(key, now + APP_ICON_RETRY_MS)
+    Promise.resolve(capabilitiesFor(machine)).then((caps) => { if (!caps) retry() }, retry)
+  }
+}
+
 /**
  * The machines to ask for capabilities so a synced chat can show its App's
  * mark: its App is not installed here and no icon is known for it yet.

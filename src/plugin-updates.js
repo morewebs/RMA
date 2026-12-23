@@ -55,3 +55,62 @@ export function unavailableNote(entry) {
   if (!why) return null
   return `${why.charAt(0).toUpperCase()}${why.slice(1)}.`
 }
+
+// Catalogs of the account's computers, as this console last read them. A
+// phone's Plugins page shows a computer the console is not connected to, and
+// the badges leading to that page count from here.
+const catalogs = new Map()
+const listeners = new Set()
+let badgeMachine = null
+
+function changed() {
+  for (const listener of listeners) listener()
+}
+
+export function subscribeCatalogs(listener) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+export function rememberCatalog(machine, catalog) {
+  if (catalogs.get(machine) === catalog) return
+  catalogs.set(machine, catalog)
+  changed()
+}
+
+export function knownCatalog(machine) {
+  return catalogs.get(machine)
+}
+
+/** Whose updates the badges count: null for the console's own, '' for none. */
+export function setBadgeMachine(machine) {
+  if (badgeMachine === machine) return
+  badgeMachine = machine
+  changed()
+}
+
+export function badgeCatalog(consoleValue) {
+  if (consoleValue?.scopedMachine || badgeMachine === null) return consoleValue?.catalog
+  return knownCatalog(badgeMachine)
+}
+
+/** One quiet round for a computer: read its catalog, and refresh what is stale. */
+export async function checkMachineUpdates({ api, machine, tried }) {
+  const read = async () => {
+    const before = knownCatalog(machine)
+    const catalog = await api.marketplaceCatalog()
+    // The page may have read a newer one while this was on its way.
+    if (catalog && knownCatalog(machine) === before) rememberCatalog(machine, catalog)
+  }
+  const [plugins, marketplaces] = await Promise.all([api.plugins(), api.marketplaces(), read()])
+  const key = (name) => `${machine}|${name}`
+  const names = marketplacesToCheck({
+    marketplaces,
+    installed: plugins?.installed,
+    lastTried: (name) => tried.get(key(name)),
+  })
+  if (!names.length) return
+  for (const name of names) tried.set(key(name), Date.now())
+  await Promise.allSettled(names.map((name) => api.refreshMarketplace(name)))
+  await read()
+}

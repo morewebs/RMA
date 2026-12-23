@@ -85,6 +85,6 @@ test('the badge is drawn on the navigation entry and both Plugins tabs, out of t
 })
 
 test('both consoles check catalogs while they are open', () => {
-  assert.match(source('App.jsx'), /usePluginUpdateChecks\(\)/)
+  assert.match(source('App.jsx'), /usePluginUpdateChecks\(phonePluginMachine\)/)
   assert.match(source('web/WebShell.jsx'), /usePluginUpdateChecks\(\)/)
 })

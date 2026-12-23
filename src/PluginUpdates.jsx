@@ -2,21 +2,24 @@
 // and the count badge on the ways into Plugins. Updating stays the user's own
 // press, through the same review as an install.
 
-import { useContext, useEffect, useRef } from 'react'
+import { useContext, useEffect, useRef, useSyncExternalStore } from 'react'
 import { ConsoleContext, useConsole } from './state/console.jsx'
-import { appIconMachinesToAsk } from './harness-icons.js'
+import { appIconMachinesToAsk, askForAppIcons } from './harness-icons.js'
 import {
-  CHECK_EVERY_MS, availableUpdates, marketplacesToCheck, updateBadgeLabel,
+  CHECK_EVERY_MS, availableUpdates, badgeCatalog, checkMachineUpdates, marketplacesToCheck,
+  setBadgeMachine, subscribeCatalogs, updateBadgeLabel,
 } from './plugin-updates.js'
 import './update-badge.css'
 
-export function usePluginUpdateChecks() {
+// `remote` is the computer a phone's Plugins page shows ({ id, online }), and
+// null wherever that page shows the console's own daemon.
+export function usePluginUpdateChecks(remote = null) {
   const {
-    api, machineId, marketplaces, plugins, refreshMarketplace,
+    api, apiFor, devices, machineId, marketplaces, plugins, refreshMarketplace,
     sessions, capabilities, capabilitiesFor, thisDevice,
   } = useConsole()
   const tried = useRef(new Map())
-  const asked = useRef(new Set())
+  const asked = useRef(new Map())
   const check = useRef(null)
   check.current = () => {
     // A name can be on several daemons, so an attempt belongs to one.
@@ -43,24 +46,43 @@ export function usePluginUpdateChecks() {
     return () => clearInterval(timer)
   }, [])
 
-  // A synced chat's App may be a plugin only its own machine has: ask that
-  // machine once, for its mark.
+  const remoteId = remote?.id ?? null
+  const remoteOnline = Boolean(remote?.online)
+
   useEffect(() => {
-    for (const { machine, harness } of appIconMachinesToAsk({
-      sessions, harnesses: capabilities?.harnesses, thisDevice,
-    })) {
-      const key = `${machine}:${harness}`
-      if (asked.current.has(key)) continue
-      asked.current.add(key)
-      Promise.resolve(capabilitiesFor(machine)).catch(() => {})
+    setBadgeMachine(remoteId ? (remoteOnline ? remoteId : '') : null)
+    return () => setBadgeMachine(null)
+  }, [remoteId, remoteOnline])
+
+  useEffect(() => {
+    if (!remoteId || !remoteOnline) return undefined
+    const run = () => {
+      // As quiet as the local check: the next round tries again.
+      checkMachineUpdates({ api: apiFor(remoteId), machine: remoteId, tried: tried.current }).catch(() => {})
     }
-  }, [sessions, capabilities, thisDevice, capabilitiesFor])
+    run()
+    const timer = setInterval(run, CHECK_EVERY_MS)
+    return () => clearInterval(timer)
+  }, [remoteId, remoteOnline, apiFor])
+
+  // A synced chat's App may be a plugin only its own machine has: ask that
+  // machine for its mark.
+  useEffect(() => {
+    askForAppIcons({
+      wanted: appIconMachinesToAsk({ sessions, harnesses: capabilities?.harnesses, thisDevice }),
+      asked: asked.current,
+      devices,
+      capabilitiesFor,
+    })
+  }, [sessions, capabilities, thisDevice, devices, capabilitiesFor])
 }
 
 // Laid over its button's corner, so arriving late moves nothing.
 export function UpdateBadge() {
   // The sidebar's tiles are also drawn on their own, with no console around.
-  const count = availableUpdates(useContext(ConsoleContext)?.catalog)
+  const value = useContext(ConsoleContext)
+  const read = () => badgeCatalog(value)
+  const count = availableUpdates(useSyncExternalStore(subscribeCatalogs, read, read))
   if (!count) return null
   const label = updateBadgeLabel(count)
   return (

@@ -36,7 +36,7 @@ import { onBrowserRequest, openedKey, shouldAutoOpen } from './browser-placement
 import { DEFAULT_PANE_WIDTH, MIN_PANE_WIDTH, clampPaneWidth, loadPaneWidth, savePaneWidth } from './pane-width.js'
 import FloatingBar from './FloatingBar.jsx'
 import { ConsoleProvider, useConsole } from './state/console.jsx'
-import { defaultMachine, machinePickerItems, needsSignIn, sessionsForMode, signedIn } from './cloud.js'
+import { defaultMachine, machinePickerItems, resolveScopeMachine, needsSignIn, sessionsForMode, signedIn } from './cloud.js'
 import CloudNotices from './CloudNotices.jsx'
 import { hasTauri, isIOS, isMobile } from './platform.js'
 import { PHONE_WEB_QUERY, PhoneLayoutContext } from './phone-layout.js'
@@ -212,7 +212,6 @@ function Shell() {
     projects,
     thisDevice,
   } = useConsole()
-  usePluginUpdateChecks()
   const nativeCatalog = useNativeCatalog(isMobile ? null : api)
   const nativeIndex = useMemo(() => nativeChatIndex(nativeCatalog.rows, sessions ?? []), [nativeCatalog.rows, sessions])
   const nativeArchived = nativeIndex.sessions.filter((row) => row.nativeArchived || archived?.has(row.id))
@@ -235,6 +234,10 @@ function Shell() {
         ? mobileMachinePref
         : (defaultMachine(mobileMachines)?.id ?? mobileMachines[0]?.id ?? null))
     : null
+  // The badges count for whichever computer the Plugins page shows.
+  const pluginMachineId = resolveScopeMachine(mobileMachines, mobilePluginTarget ?? activeMobileMachine ?? 'local', true)
+  const phonePluginMachine = mobileMachines.find((m) => m.id === pluginMachineId) ?? null
+  usePluginUpdateChecks(phonePluginMachine)
   const chooseMobileMachine = useCallback((id) => {
     setMobileMachinePref(id)
     try {

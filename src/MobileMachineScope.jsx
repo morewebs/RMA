@@ -10,7 +10,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ConsoleContext, useConsole } from './state/console.jsx'
 import { PluginProvider } from './plugins-host.jsx'
 import PluginSettings from './PluginSettings.jsx'
-import { machinePickerItems } from './cloud.js'
+import { machinePickerItems, resolveScopeMachine } from './cloud.js'
+import { rememberCatalog } from './plugin-updates.js'
 import { errorCopy } from './error-copy.js'
 import './mobile-machine-scope.css'
 
@@ -144,11 +145,14 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
     }
   }, [remoteApi])
 
+  // The installed list and the catalog's view of it (installed, update) move
+  // together, so an applied update or a removal leaves the badges too.
   const refreshPlugins = useCallback(async () => {
     try {
-      const data = (await remoteApi.plugins()) ?? NO_PLUGINS
+      const [data, catalogList] = await Promise.all([remoteApi.plugins(), remoteApi.marketplaceCatalog()])
       if (mounted.current) {
-        setPlugins(data)
+        setPlugins(data ?? NO_PLUGINS)
+        setCatalog(catalogList ?? EMPTY_CATALOG)
         setPluginsError(null)
       }
     } catch (err) {
@@ -171,6 +175,11 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
       if (mounted.current) setMarketplacesError(errorCopy(err))
     }
   }, [remoteApi])
+
+  // The badges outside this scope count from what was read here.
+  useEffect(() => {
+    if (catalog !== EMPTY_CATALOG) rememberCatalog(targetId, catalog)
+  }, [targetId, catalog])
 
   const refreshMcpServers = useCallback(async () => {
     try {
@@ -485,6 +494,7 @@ function RemoteMachineProvider({ targetId, withPlugins, children }) {
       api: remoteApi,
       apiFor,
       machineId: targetId,
+      scopedMachine: targetId,
       capabilities,
       capabilitiesFor,
       projects,
@@ -616,14 +626,7 @@ export default function MobileMachineScope({
     () => machinePickerItems(devices, thisDevice, { phone: true }).filter((m) => m.id),
     [devices, thisDevice],
   )
-  const resolved = useMemo(() => {
-    if (allowLocal && machineId === 'local') return 'local'
-    if (machineId && machines.some((m) => m.id === machineId)) return machineId
-    const online = machines.find((m) => m.online)
-    if (online) return online.id
-    if (machines[0]) return machines[0].id
-    return allowLocal ? 'local' : null
-  }, [allowLocal, machineId, machines])
+  const resolved = resolveScopeMachine(machines, machineId, allowLocal)
 
   const selectedMachine = machines.find((m) => m.id === resolved) ?? null
   const bar = !hideBar ? (

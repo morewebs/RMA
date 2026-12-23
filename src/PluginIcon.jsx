@@ -28,7 +28,7 @@ import {
 import { useState } from 'react'
 import { useHarnessIcon } from './harness-icons.js'
 import { PLUGIN_LOGO_PATHS } from './plugin-logo-paths.js'
-import { resolvePluginMark } from './plugins.js'
+import { resolvePluginMark, usableMark } from './plugins.js'
 
 // Draw from bundled marks and glyphs. Resolving a catalog homepage to a
 // remote avatar would disclose the plugins this computer has listed.
@@ -94,10 +94,10 @@ const CATEGORY_ICONS = {
 // `harness` is the id of the App an installed plugin provides: its own
 // icon, when it has one, comes before the catalog's.
 export default function PluginIcon({ name, id, category, icon, harness, size = 36 }) {
-  const [failedIcon, setFailedIcon] = useState(null)
+  const [failedIcons, setFailedIcons] = useState([])
   const appIcon = useHarnessIcon(harness)
   const listed = typeof icon === 'string' && icon.startsWith('data:image/png;base64,') ? icon : null
-  const catalogMark = [appIcon, listed].find((mark) => mark && mark !== failedIcon) ?? null
+  const catalogMark = usableMark([appIcon, listed], failedIcons)
   const categoryKey = (category ?? '').trim().toLowerCase()
   const categoryIcon = Object.hasOwn(CATEGORY_ICONS, categoryKey) ? CATEGORY_ICONS[categoryKey] : PuzzlePiece
   const brandMark = catalogMark ?? resolvePluginMark(PLUGIN_MARKS, id, name)
@@ -109,7 +109,7 @@ export default function PluginIcon({ name, id, category, icon, harness, size = 3
     // Raster favicons may already have their own tile; inset vector symbols
     // instead of putting a second frame around the favicon artwork.
     graphic = <img className="pg-icon-image" data-symbol={/\.svg(?:$|[?#])/.test(Mark) || undefined} src={Mark} width={size} height={size} alt="" loading="lazy"
-      onError={catalogMark ? () => setFailedIcon(catalogMark) : undefined} />
+      onError={catalogMark ? () => setFailedIcons((failed) => [...failed, catalogMark]) : undefined} />
   } else if (Mark.path) {
     graphic = (
       <svg width={glyphSize} height={glyphSize} viewBox="0 0 24 24" fill="currentColor">

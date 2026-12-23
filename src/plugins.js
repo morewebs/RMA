@@ -166,6 +166,11 @@ export function clashes(installed) {
 // checks those something is installed from (plugin-updates.js).
 export const STALE_MS = 24 * 60 * 60 * 1000
 
+/** The first of an icon's candidates that has not failed to decode. */
+export function usableMark(marks, failed) {
+  return marks.find((mark) => mark && !failed.includes(mark)) ?? null
+}
+
 export function isStale(record, now = Date.now()) {
   return Boolean(record?.enabled) && (!record.refreshed_at || now - record.refreshed_at > STALE_MS)
 }
