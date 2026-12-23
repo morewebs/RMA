@@ -818,6 +818,8 @@ mod tests {
                 }],
                 ..Default::default()
             },
+            hosts: None,
+            terminal_chats: false,
             harness: None,
             enabled: true,
             installed_at: 0,

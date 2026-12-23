@@ -17,11 +17,13 @@ use openremote_core::{
     GlobalPluginRecord, InstalledPlugin, MarketplaceRecord, MarketplaceSource, PluginScope,
     PluginSource, SessionStatus, SettingField, SettingKind,
 };
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::global::Pending;
 use super::install::Word;
-use super::manifest::check_value;
+use super::js::goes_to;
+use super::manifest::{check_value, on_this_computer, shown};
 use crate::app::App;
 use crate::marketplace::{EntryView, OFFICIAL, OFFICIAL_REPO};
 use crate::plugins::{Manifest, SourceRequest};
@@ -551,6 +553,78 @@ async fn in_use(app: &Arc<App>, plugin: &InstalledPlugin, dir: &Path) -> Option<
     (plugin.enabled && claude_parts && working()).then(|| "a chat may be using it".into())
 }
 
+/// What a new version would hear, start, offer or reach that the record the
+/// user approved does not hold, its powers aside.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct NewReach {
+    pub hooks: Vec<String>,
+    pub start: bool,
+    /// The ids of actions it adds.
+    pub actions: Vec<String>,
+    pub hosts: Vec<String>,
+    /// It no longer keeps to a list of addresses.
+    pub any_host: bool,
+    pub terminal_chats: bool,
+}
+
+impl NewReach {
+    pub fn of(record: &InstalledPlugin, new: &Manifest) -> Self {
+        let had = &record.contributes;
+        let adds = &new.contributes;
+        // With no list a request reaches the public internet, so a first
+        // list adds only what is on this computer.
+        let reached = |host: &String| match &record.hosts {
+            Some(had) => had.iter().any(|old| goes_to(host, old)),
+            None => !on_this_computer(host),
+        };
+        Self {
+            hooks: adds
+                .hooks
+                .iter()
+                .filter(|hook| !had.hooks.contains(hook))
+                .cloned()
+                .collect(),
+            start: adds.start.is_some() && adds.start != had.start,
+            actions: adds
+                .actions
+                .iter()
+                .filter(|action| !had.actions.iter().any(|old| old.id == action.id))
+                .map(|action| action.id.clone())
+                .collect(),
+            hosts: new
+                .hosts
+                .iter()
+                .flatten()
+                .filter(|host| !reached(host))
+                .cloned()
+                .collect(),
+            any_host: record.hosts.is_some() && new.hosts.is_none(),
+            terminal_chats: new.terminal_chats && !record.terminal_chats,
+        }
+    }
+
+    /// Each new thing in words that follow "it asks for".
+    pub fn words(&self) -> Vec<&'static str> {
+        [
+            (!self.hooks.is_empty(), "hearing more about your chats"),
+            (self.start, "starting with RMA"),
+            (
+                !self.actions.is_empty(),
+                "another button on its settings page",
+            ),
+            (!self.hosts.is_empty(), "reaching another address"),
+            (self.any_host, "reaching addresses it does not name"),
+            (
+                self.terminal_chats,
+                "hearing chats in your Apps' own terminals",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(new, words)| new.then_some(words))
+        .collect()
+    }
+}
+
 /// Why the staged copy needs the user's review: something it would do that
 /// the installed one, which the user approved, does not. None only when
 /// every check could be made and found nothing new.
@@ -567,13 +641,8 @@ pub fn asks_for_more(
     if new.powers.iter().any(|p| !record.powers.contains(p)) {
         return Some("it asks for a new power".into());
     }
-    if new
-        .contributes
-        .hooks
-        .iter()
-        .any(|h| !record.contributes.hooks.contains(h))
-    {
-        return Some("it hears about more of your chats".into());
+    if let Some(more) = NewReach::of(record, new).words().first() {
+        return Some(format!("it asks for {more}"));
     }
     // A tool that says it only reads runs without a question in some Apps.
     if new.contributes.tools.iter().any(|tool| {
@@ -654,6 +723,10 @@ fn settings_change(
         Some(Value::String(s)) => s.is_empty(),
         Some(_) => false,
     };
+    // A setting that isn't shown asks nothing of the user.
+    let needed = |f: &SettingField, all: &[SettingField]| {
+        f.required && unset(f) && shown(f.show_when.as_ref(), all, stored)
+    };
     let has_secret = old.iter().any(|f| f.kind == SettingKind::Secret);
     for field in new {
         let before = old.iter().find(|f| f.key == field.key);
@@ -662,7 +735,7 @@ fn settings_change(
         if before.is_none() && stored.get(&field.key).is_some_and(saved) {
             return Some(format!("{} brings back a value you saved", field.label));
         }
-        if field.required && unset(field) && !before.is_some_and(|b| b.required && unset(b)) {
+        if needed(field, new) && !before.is_some_and(|b| needed(b, old)) {
             return Some(format!("it needs {} set", field.label));
         }
         if stored

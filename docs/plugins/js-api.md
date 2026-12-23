@@ -49,11 +49,8 @@ my-plugin/
 
 This is the same `openremote.json` every plugin runtime reads (see
 [authoring.md](authoring.md)); a JavaScript plugin uses the
-`composer_inputs`, `views` and `settings` parts of it.
-
-A JavaScript plugin cannot receive turn hooks: `contributes.hooks` is for
-process plugins only ([protocol.md](protocol.md#turn-hooks)), and a
-JavaScript plugin that declares it is refused at review.
+`composer_inputs`, `views`, `settings` and `hooks` parts of it, and
+`hosts` and `terminal_chats` beside them.
 
 | Field | Meaning |
 |---|---|
@@ -62,13 +59,16 @@ JavaScript plugin that declares it is refused at review.
 | `contributes.composer_inputs` | Buttons for the composer's foot: `id` (lowercase letters, digits, dashes), `label` (up to 40 characters), `icon`. The plugin's own `entry` answers them unless a button names an `entry` of its own. |
 | `contributes.views` | Views, each a tile in the sidebar's Plugins group that opens in a pane: `id`, `title`, `icon`, `place` (`sidebar`), and the page's `entry`. Views placed in `machines` or `settings` are accepted but have no place in the console yet. |
 | `contributes.settings` | The plugin's settings, in order; see below. |
+| `contributes.hooks` | Moments of a chat your page hears; see [Hooks](#hooks). |
+| `hosts` | The addresses `openremote.fetch` is held to ([authoring.md](authoring.md#hosts)). |
 
 People read the plugin's name with its first letter raised and dashes as
 spaces (`voice-notes` reads "Voice notes").
 
 There is no background page: a plugin with composer buttons costs nothing
 until the user first clicks one of its buttons, which starts its hidden
-page and hands it that click.
+page and hands it that click. A plugin with hooks has its hidden page
+started by the first one, too.
 
 Icons are named in letters only, case and dashes aside, from the app's
 own set: `microphone`, `waveform`, `translate`, `sparkle`, `magicwand`,
@@ -105,7 +105,7 @@ Every page of your plugin runs in a frame sandboxed to scripts alone
 
 - It has no origin of its own (it is opaque), so it can read nothing of
   the app, and `localStorage`, cookies and IndexedDB are not there. Keep
-  what must last in your settings.
+  what must last in [`openremote.storage`](#storage).
 - It never holds the daemon's token or address. Every call it makes goes
   to the console by `postMessage`, and the console makes the daemon
   request itself and hands back only the answer.
@@ -213,6 +213,53 @@ project's chats. The answers are the daemon's own shapes.
 | `chats.steer(id, text)` | `agent_tools` | Sends `text` to the chat: now, or after the running turn. Answers `{ queued: true }`. |
 | `chats.stop(id)` | `agent_tools` | Stops the chat. Answers `{ stopped: true }`. |
 
+### Hooks
+
+With `contributes.hooks` and `"requires": ["js_hooks"]`, your page is told of
+the moments [authoring.md](authoring.md#hooks) lists:
+
+```js
+openremote.hooks.on('turn_start', async ({ chat, text, can_add_context }) => {
+  if (!can_add_context) return {}
+  const note = await openremote.storage.get(`note:${chat.workspace}`)
+  return note ? { context: note } : {}
+})
+```
+
+| Call | Does |
+|---|---|
+| `hooks.on(name, handler)` | `handler(params)` for each `name`, a hook your manifest declares. It answers, or resolves to, the hook's answer. Params, answers and time limits are [protocol.md](protocol.md#turn-hooks)'s. Answers a function that stops listening. One handler for each hook: a second one throws. |
+
+- A steer, a command or an answer comes to the `turn_start` handler with its
+  `kind`: `turn_command`, `turn_steer` and `turn_answer` have no handler of
+  their own.
+- Set your handlers as the page starts. A hook nobody handles answers `{}`, and a
+  handler that throws or rejects answers an error.
+- **A hook needs RMA open on the computer that runs the chat.** Its window may be
+  hidden in the tray. A phone, the web console and another computer never
+  answer. With no window nothing waits: a message or a tool call goes on without
+  you, `session_start` comes with a later message, and `turn_end`,
+  `chat_deleted` and `chat_rewound` are kept until a window is back
+  ([Delivery](protocol.md#delivery)).
+- With several windows, one answers: the main window, or else the oldest.
+- So `tool_start` here is no dependable guard. Use a process or WASM plugin for
+  one that must hold.
+
+### Storage
+
+A small store of the plugin's own on this computer, with the word `js_hooks` in
+`requires`. All its pages share it.
+
+| Call | Does |
+|---|---|
+| `storage.get(key)` | The value, or `null`. |
+| `storage.set(key, value)` | Keeps any JSON value. |
+| `storage.delete(key)` | Removes it. |
+| `storage.keys()` | Every key. |
+
+Up to 256 keys, 64 KiB for each value and 1 MiB in all; past that `set` rejects.
+The last write wins. Keep secrets in settings, not here.
+
 ### The network
 
 `openremote.fetch(url, init)` (power `network`) works like `fetch`: it
@@ -231,7 +278,9 @@ cached, redirected for you, or given cookies:
   saved. A setting's default never counts. So a server on this computer,
   a local transcription server for one, works once the user types its
   address (for example `http://127.0.0.1:8080/v1`) into your address
-  setting.
+  setting. With [`hosts`](authoring.md#hosts) in your manifest, only the
+  addresses you name there, which may be on this computer, and the ones the
+  user typed are reached.
 - The connection goes to the very address that was checked; redirects
   come back as they are.
 - The connection's own headers (`Host`, `Content-Length`, `Connection`,

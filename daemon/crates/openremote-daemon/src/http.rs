@@ -2032,16 +2032,10 @@ async fn stage_plugin(State(app): State<Arc<App>>, Json(body): Json<StageBody>) 
                     .collect(),
                 None => Vec::new(),
             };
-            let new_hooks: Vec<String> = match &installed {
-                Some(have) => manifest
-                    .contributes
-                    .hooks
-                    .iter()
-                    .filter(|h| !have.contributes.hooks.contains(h))
-                    .cloned()
-                    .collect(),
-                None => Vec::new(),
-            };
+            let new_reach = installed
+                .as_ref()
+                .map(|have| crate::plugin_runtime::updates::NewReach::of(have, &manifest))
+                .unwrap_or_default();
             Ok(json!({
                 // Who it may be for (global, machine, project_local,
                 // project), and where the copy it would replace is.
@@ -2062,7 +2056,8 @@ async fn stage_plugin(State(app): State<Arc<App>>, Json(body): Json<StageBody>) 
                 // new version adds.
                 "replaces": installed.as_ref().map(|p| p.version.clone().unwrap_or_default()),
                 "new_powers": new_powers,
-                "new_hooks": new_hooks,
+                "new_hooks": new_reach.hooks,
+                "new_reach": new_reach,
                 "command": command,
             }))
         }

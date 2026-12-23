@@ -258,6 +258,17 @@ impl ToolHook {
         })
     }
 
+    /// The command line for an App that runs its hooks through `cmd.exe` on
+    /// Windows, which knows neither single quotes nor the call operator. A
+    /// Windows path holds no double quote, so quoting is all it takes.
+    pub fn cmd_line(&self) -> String {
+        if !cfg!(windows) {
+            return self.shell_line();
+        }
+        let words: Vec<String> = self.words().map(|w| format!("\"{w}\"")).collect();
+        words.join(" ")
+    }
+
     /// The program and its arguments. Forward slashes on Windows: a POSIX
     /// shell there takes a backslash for an escape.
     fn words(&self) -> impl Iterator<Item = String> + '_ {
@@ -391,6 +402,22 @@ mod tests {
     fn powershell_reads_a_quoted_word_back_as_it_was() {
         assert_eq!(powershell_quoted("C:/plain dir"), "C:/plain dir");
         assert_eq!(powershell_quoted("a'b\u{2019}c"), "a''b\u{2019}\u{2019}c");
+    }
+
+    #[test]
+    fn cmd_gets_double_quotes_and_forward_slashes() {
+        let hook = ToolHook {
+            command: r"C:\Program Files\RMA\rma.exe".into(),
+            args: vec!["chat-hook".into(), "--data-dir".into(), r"C:\a & b".into()],
+        };
+        if cfg!(windows) {
+            assert_eq!(
+                hook.cmd_line(),
+                r#""C:/Program Files/RMA/rma.exe" "chat-hook" "--data-dir" "C:/a & b""#
+            );
+        } else {
+            assert_eq!(hook.cmd_line(), hook.shell_line());
+        }
     }
 
     #[test]

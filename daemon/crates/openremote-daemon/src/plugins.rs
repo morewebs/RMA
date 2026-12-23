@@ -103,6 +103,10 @@ pub struct Manifest {
     /// agent tools, composer inputs, views, settings - what the review
     /// shows and the install record keeps.
     pub contributes: openremote_core::PluginContributions,
+    /// The addresses its requests are held to; none named, none listed.
+    pub hosts: Option<Vec<String>>,
+    /// It asks to hear chats in an App's own terminal too.
+    pub terminal_chats: bool,
     /// For a plugin written in another layout: what the install rewrites
     /// so Claude Code runs it, and what it leaves out and why.
     pub adapted: Vec<String>,
@@ -569,6 +573,21 @@ struct OpenRemoteManifest {
 }
 
 /// The feature words this host knows, as a plugin's `requires` names them.
+///
+/// A word is a promise that all of it works, so each of these joins the list
+/// in the change that finishes it, though the manifest already reads the
+/// fields:
+///
+/// | Word | Promises | Joins with |
+/// |---|---|---|
+/// | `chat_deleted` | `chat_deleted` and `chat_rewound`, kept until answered | the outbox |
+/// | `plugin_setup` | `start`, `actions`, `show_when`, status, `shared_data`, `plugin/shutdown` | the plugin lifecycle |
+/// | `turn_kinds` | `turn_command`, `turn_steer`, `turn_answer` | turn kinds |
+/// | `wasm_hooks` | `or_hook` and storage in a wasm plugin | wasm hooks |
+/// | `network_hosts` | `hosts`, for wasm and js | wasm hooks |
+/// | `js_hooks` | `openremote.hooks` and `openremote.storage` | js hooks |
+///
+/// `terminal_chats` has no word: a host that lacks it only stays silent.
 const HOST_FEATURES: &[&str] = &["turn_hooks", "tool_hooks", "harness_icon"];
 
 /// Why a `requires` value (openremote.json's, or a catalog entry's
@@ -901,6 +920,8 @@ pub fn read_manifest(dir: &Path, builtin_ids: &[String]) -> Result<Manifest, Plu
         harness,
         entry: section.entry.as_ref().map(|e| e.describe()),
         contributes,
+        hosts: section.hosts,
+        terminal_chats: section.terminal_chats,
         adapted: plan
             .as_ref()
             .map(|p| p.notes.adapted.clone())
@@ -2588,14 +2609,7 @@ where
         .map(|power| power_word(*power))
         .collect();
     // A new hook is new reach into chats, even under a power it already has.
-    if fresh_manifest
-        .contributes
-        .hooks
-        .iter()
-        .any(|hook| !plugin.contributes.hooks.contains(hook))
-    {
-        added.push("hearing about your chats' turns");
-    }
+    added.extend(crate::plugin_runtime::updates::NewReach::of(plugin, &fresh_manifest).words());
     if !added.is_empty() {
         let _ = std::fs::remove_dir_all(&fresh);
         return Err(PluginError::Invalid(format!(
@@ -3701,6 +3715,8 @@ mod tests {
             scope: openremote_core::PluginScope::Machine,
             project: None,
             contributes: Default::default(),
+            hosts: None,
+            terminal_chats: false,
             harness: None,
             enabled: true,
             installed_at: 0,
@@ -3775,6 +3791,8 @@ mod tests {
             scope: openremote_core::PluginScope::Machine,
             project: None,
             contributes: Default::default(),
+            hosts: None,
+            terminal_chats: false,
             harness: None,
             enabled: true,
             installed_at: 0,
@@ -3919,6 +3937,31 @@ mod tests {
         ] {
             read_manifest(requiring(requires).path(), &builtins()).expect(requires);
         }
+    }
+
+    #[test]
+    fn a_manifest_carries_its_hosts_and_whether_it_hears_terminals() {
+        let read = |more: &str| {
+            let dir = folder(&[
+                (
+                    "openremote.json",
+                    &format!(
+                        r#"{{"api":1,"name":"toy","runtime":"js","entry":"main.js",
+                            "contributes":{{"hooks":["turn_end"]}}{more}}}"#
+                    ),
+                ),
+                ("main.js", ""),
+            ]);
+            read_manifest(dir.path(), &builtins()).unwrap()
+        };
+        let plain = read("");
+        assert_eq!(plain.hosts, None);
+        assert!(!plain.terminal_chats);
+        assert_eq!(plain.powers, [PluginPower::ReadChats]);
+        let more = read(r#","terminal_chats":true,"hosts":["https://a.example"]"#);
+        assert_eq!(more.hosts, Some(vec!["https://a.example".to_string()]));
+        assert!(more.terminal_chats);
+        assert!(more.powers.contains(&PluginPower::Network));
     }
 
     #[test]
@@ -4312,6 +4355,8 @@ mod tests {
             scope: openremote_core::PluginScope::Machine,
             project: None,
             contributes: Default::default(),
+            hosts: None,
+            terminal_chats: false,
             harness: Some(openremote_core::PluginHarnessRef {
                 id: harness_id.into(),
                 name: "Freebuff".into(),

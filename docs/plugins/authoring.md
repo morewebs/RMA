@@ -100,6 +100,8 @@ installs and runs those too (its runtime is shown as "Claude plugin").
 | `entry` | when it contributes something that runs | What it runs (below). |
 | `powers` | no | What it may do (below). |
 | `harness` | no | A harness the plugin adds: see [../harness-plugins.md](../harness-plugins.md). |
+| `hosts` | no | The addresses a `wasm` or `js` plugin's requests are held to (below). |
+| `terminal_chats` | no | `true` to ask to hear chats in an App's own terminal (below). |
 | `contributes` | no | What it adds to OpenRemote (below). |
 
 Everything is checked when the plugin is staged for install. A mistake is
@@ -120,6 +122,17 @@ A plugin that depends on something an older RMA lacks names it:
 | `turn_hooks` | Turn hooks (`contributes.hooks`): `turn_start` and `turn_end`. |
 | `tool_hooks` | Tool hooks as well: `session_start`, `tool_start` and `tool_end`. |
 | `harness_icon` | A harness plugin's own mark (`harness.icon`). |
+| `chat_deleted` | The hooks `chat_deleted` and `chat_rewound`, kept until the plugin answers. |
+| `turn_kinds` | The hooks `turn_command`, `turn_steer` and `turn_answer`. |
+| `plugin_setup` | `contributes.start` and `contributes.actions`, a setting's `show_when`, the plugin's `status`, `shared_data` and `plugin/shutdown`. |
+| `wasm_hooks` | Hooks and storage in a `wasm` plugin. |
+| `js_hooks` | Hooks and storage in a `js` plugin. |
+| `network_hosts` | `hosts`. |
+
+Name every word whose part you use. One matters more than the rest: an RMA
+without `network_hosts` ignores `hosts` and says nothing, so a plugin with
+`hosts` always requires it. `terminal_chats` has no word, because an RMA
+without it only stays silent about those chats.
 
 A host that does not know a word refuses the plugin at review, saying it needs
 a newer RMA and naming the word. So does a value that is not a list of words.
@@ -137,20 +150,22 @@ a plugin does not require `harness_icon` just to have one. An RMA from before
   was started with. A harness driver (the `harness` block) is different:
   it keeps the full environment, as every harness child does
   ([../harness-plugins.md](../harness-plugins.md), "Install and trust").
-- **`wasm`**: agent tools compiled to WebAssembly, run inside the daemon,
-  sandboxed. It sees its own memory and only the host functions its powers
-  grant (with `network`, HTTP requests to the public internet). Pick it
-  for tools that compute or call web APIs.
+- **`wasm`**: agent tools and hooks compiled to WebAssembly, run inside the
+  daemon, sandboxed. It sees its own memory and only the host functions its
+  powers grant (with `network`, HTTP requests to the public internet and to
+  the `hosts` it names). Pick it for work that computes or calls web APIs.
 - **`js`**: a plugin that lives in the console, in a sandboxed frame:
-  composer buttons and views of its own ([js-api.md](js-api.md)).
+  composer buttons and views of its own ([js-api.md](js-api.md)). Its hooks
+  answer only while RMA is open on the computer that runs the chat, so do not
+  build a guard on them.
 - **`content`**: a Claude Code plugin with no OpenRemote code of its own
   (skills, agents, commands, hooks, MCP servers).
 
 ### entry
 
 An entry is needed only when the plugin contributes something that runs:
-a process plugin's tools, views, composer buttons or turn hooks, a wasm
-plugin's tools. A harness plugin's driver is named by its `harness` block, not by
+a process plugin's tools, views, composer buttons, hooks, actions or start, a
+wasm plugin's tools or hooks, a js plugin's hooks. A harness plugin's driver is named by its `harness` block, not by
 `entry`.
 
 - A **process** plugin's entry is its program:
@@ -196,9 +211,9 @@ What a plugin may do, approved by the user at install, in these words:
 
 Some powers come with what a plugin is, and are shown like the rest
 without being listed: a process plugin runs programs, a harness block runs
-programs, a plugin with agent tools has `agent_tools`, a plugin with turn
-hooks has `read_chats`, and a Claude Code plugin's hooks and MCP servers
-run programs.
+programs, a plugin with agent tools has `agent_tools`, a plugin with any
+hook has `read_chats`, a plugin that names `hosts` has `network`, and a
+Claude Code plugin's hooks and MCP servers run programs.
 
 **Powers come only from the install review.** What the user approved is
 written into the plugin's install record, and every check reads the
@@ -210,8 +225,8 @@ for an install from Plugins.
 
 What the powers gate in OpenRemote's own surfaces:
 
-- a WASM module may import `http` and `take` only with `network`, and
-  they reach public addresses only;
+- a WASM module may import `http` only with `network`, and it reaches public
+  addresses and the ones in `hosts` only;
 - a process plugin's calls to OpenRemote, and a JavaScript plugin's chat
   calls: `chats/list` and `chats/read` need `read_chats`; `chats/start`,
   `chats/prompt` and `chats/stop` need `agent_tools`;
@@ -223,10 +238,48 @@ What the powers gate in OpenRemote's own surfaces:
 A process plugin runs as you whatever it declares: declare honestly, the
 user decides on what you say.
 
+### hosts
+
+The addresses a `wasm` or `js` plugin's requests may go to:
+
+```json
+"requires": ["network_hosts"],
+"hosts": ["https://api.example.com/v1", "http://localhost:8888"]
+```
+
+- With a list, a request goes only to an address in it, or under it (the same
+  scheme, host and port, and a path at or below the one named), or to one the
+  user typed into one of the plugin's text settings. An empty list leaves only
+  those. Without a list, requests reach the public internet.
+- Up to 16 plain `http` or `https` addresses, with the host in full and in
+  lowercase: no wildcard, name and password, query, or `..`.
+- `localhost`, `127.0.0.1` and `[::1]` are this computer, and must name their
+  port. Any other private address is refused: only the user can give a plugin
+  one, in a text setting.
+- The review shows the list. An update that adds an address or drops the list
+  waits for a review.
+- A WASM plugin holds its secrets in plain form, so `sendTo` cannot guard them
+  there. A short list does.
+
+A process plugin is a program that reaches what it likes, so it can't name
+`hosts`.
+
+### terminal_chats
+
+```json
+"terminal_chats": true
+```
+
+Asks that the plugin's hooks and tools also reach chats the user has in an App's
+own terminal. It stays off until the user turns it on for this plugin, and an
+update that adds it waits for a review. A plugin with neither hooks nor tools
+can't ask. [protocol.md](protocol.md#chats-in-an-apps-own-terminal) says what
+such a chat tells.
+
 ### contributes
 
-`contributes` takes `tools`, `composer_inputs`, `views`, `settings` and
-`hooks`.
+`contributes` takes `tools`, `composer_inputs`, `views`, `settings`, `hooks`,
+`start` and `actions`.
 A harness is not a contribution: `contributes.harnesses` is refused, and
 the plugin's `harness` block is the one place a harness is declared (the
 review still lists it under what the plugin adds).
@@ -275,8 +328,9 @@ tools to the same chats: the second install is refused.
 
 #### hooks
 
-Moments of a chat the plugin's program is told of. Process plugins
-only: a WASM or JavaScript plugin that declares one is refused.
+Moments of a chat the plugin is told of. Process plugins, and with the words
+`wasm_hooks` and `js_hooks` in `requires`, WASM and JavaScript plugins. A
+content plugin that declares one is refused.
 
 ```json
 "contributes": {"hooks": ["turn_start", "turn_end"]}
@@ -289,7 +343,18 @@ only: a WASM or JavaScript plugin that declares one is refused.
 | `session_start` | Add up to 4,000 characters of context as a conversation begins, is cleared or is compacted. | Can add text the chat does not show when a conversation begins or is compacted |
 | `tool_start` | See a tool call before it runs, and stop it with a reason the agent reads. | Sees each tool the agent is about to use, and can stop it |
 | `tool_end` | Read a tool's output, and give the agent other words in its place or beside it. The chat still shows the user the tool's own output. | Reads what each tool gave the agent, and can replace it or add to it with text the chat does not show |
+| `chat_deleted` | Forget what it kept of a chat the user deleted. | Is told when a chat is deleted |
+| `chat_rewound` | Forget the turns the user took back. | Is told when a chat is taken back to an earlier turn |
+| `turn_command` | Hear slash commands that carry words for the agent. | Also hears the slash commands you send |
+| `turn_steer` | Hear messages sent while the agent works. | Also hears messages you send while the agent works |
+| `turn_answer` | Hear answers to the agent's questions, except the secret ones. | Also hears your answers to the agent's questions |
 
+- `turn_command`, `turn_steer` and `turn_answer` add a kind of input to
+  `turn_start` and `turn_end`, so one of those two must be named beside them.
+- `chat_deleted`, `chat_rewound` and `turn_end` are kept on disk until the
+  plugin has them. The first two are sent again until they are answered, so
+  handling one twice must do no harm. See
+  [Delivery](protocol.md#delivery).
 - These are words written in the chat by the user, and also messages other
   agents send it (`origin` says which).
 - Declaring a hook implies the `read_chats` power. The review lists each
@@ -301,7 +366,7 @@ only: a WASM or JavaScript plugin that declares one is refused.
 - Do not count on context arriving: all plugins together have 8 seconds
   at `turn_start`, and a late reply is dropped.
 
-The last three (the tool hooks) work in Claude Code, Codex, OpenCode, Pi
+The tool hooks (`session_start`, `tool_start` and `tool_end`) work in Claude Code, Codex, OpenCode, Pi
 (0.99.0 and later) and Grok. Antigravity does not give its hooks a tool's
 output and Codex on a ChatGPT plan takes none, so a plugin hears of no tool
 calls there. Grok runs the hooks from an agent file RMA writes for the chat.
@@ -326,8 +391,45 @@ None of these are Claude Code hooks, which go in the plugin's `hooks/` folder
 and reach Claude chats only. [protocol.md](protocol.md#turn-hooks) has the
 requests and their limits.
 
-An OpenRemote that does not know `contributes.hooks` refuses the plugin at
-review.
+An OpenRemote that does not know `contributes.hooks`, or one of the names in
+it, refuses the plugin at review.
+
+#### start
+
+```json
+"start": "boot"
+```
+
+Has the plugin's program start with RMA, about 5 seconds after it, and again
+when the user saves its settings, instead of at its first use. Process plugins
+only; `boot` is the one word. The plugin must be on and have its required
+settings. The review says it starts with RMA. Use it for a program that looks
+after something, such as a local server, or that has work left over.
+
+#### actions
+
+Buttons on the plugin's settings page that its program answers
+([`action/run`](protocol.md#actionrun-openremote-to-plugin)). Process plugins
+only, up to 8.
+
+```json
+"actions": [
+  {"id": "install", "label": "Install", "show_when": {"key": "server", "in": ["local"]}},
+  {"id": "delete_memory", "label": "Delete memory", "help": "Removes everything it saved.",
+   "confirm": "Delete all saved memory? This can't be undone.", "danger": true}
+]
+```
+
+- `id`: lowercase letters, digits and underscores, a letter first.
+- `label`: up to 40 characters.
+- `help`: a line beside the button. `confirm`: what the user is asked before it
+  runs. Up to 300 characters each.
+- `danger`: it destroys something, and the button says so by its color.
+- `show_when`: as for a setting (below).
+
+The program says how it is going with its
+[`status`](protocol.md#status-plugin-to-openremote-notification), which can also
+bring up an action that belongs to the moment, such as Cancel.
 
 #### composer_inputs
 
@@ -400,6 +502,12 @@ Values the user sets for the plugin, under Settings > Plugins.
   default never counts: with no saved address the header is left out, or
   the request is refused when the secret is `required`
   ([js-api.md](js-api.md)).
+- `show_when` (word `plugin_setup`): `{"key": "server", "in": ["existing",
+  "cloud"]}` shows the setting only while the setting `key` has one of these
+  values, its default counting until the user picks. `key` names an `enum` or
+  `boolean` setting of the plugin that has no `show_when` itself. A hidden
+  setting is never missing, even when `required`; it keeps its value, and the
+  plugin still gets it.
 
 The values are kept on each machine, in a file only the user can read.
 Secrets never come back out through the API (only whether they are set)
@@ -437,6 +545,12 @@ The user picks who a plugin is for when installing:
 A project's plugin reaches only its project's chats: its tools ride only
 those chats, its chat calls refuse any other, and its composer buttons
 and views show only there.
+
+Removing a plugin always drops its settings, its secrets and the events still
+waiting for it. When it has kept anything in its own folder, the user is asked
+whether to delete that too; it stays unless they say so, and a removal that
+comes from another device always leaves it. The folder all installs of a plugin
+share goes only with the last of them.
 
 A plugin made by a marketplace's command installs for this machine only,
 and a plugin with a harness can't be for one project.
@@ -481,8 +595,11 @@ project's copies never update themselves: the user reviews each update.
 A new version goes in without a review only when it asks for nothing new over
 what the user approved. It waits for the review if any of these is true:
 
-- it names a power or a turn hook the installed copy lacks, or changes its
+- it names a power or a hook the installed copy lacks, or changes its
   `runtime`;
+- it adds `start`, an action or `terminal_chats`;
+- it adds an address to `hosts`, names this computer in its first list, or
+  drops the list;
 - it marks a tool `read_only` that was not before, or adds a composer button;
 - it adds a Claude Code part, or adds or changes a hook, an MCP or language
   server, a monitor, the plugin's `settings.json`, or an `allowed-tools`,

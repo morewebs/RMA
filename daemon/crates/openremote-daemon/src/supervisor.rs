@@ -5675,6 +5675,29 @@ impl Supervisor {
                     self.emit_all(id, events)?;
                 }
             }
+            DriverEvent::TurnOpened => {
+                // The pump holds the order lock, so no prompt opens a turn
+                // beside this one. One already open takes the work as its own.
+                if matches!(
+                    self.session(id)?.status,
+                    SessionStatus::Starting | SessionStatus::Idle
+                ) {
+                    let turn = self.begin_prompt_turn(id).await?;
+                    self.emit_all(
+                        id,
+                        vec![
+                            EventPayload::SessionStatusChanged {
+                                status: SessionStatus::Working,
+                                reason: None,
+                            },
+                            EventPayload::TurnStarted { turn },
+                        ],
+                    )?;
+                }
+            }
+            DriverEvent::Note { text } => {
+                self.emit_all(id, vec![EventPayload::NoteAdded { text }])?;
+            }
             DriverEvent::TurnCompleted {
                 subtype,
                 coarse,

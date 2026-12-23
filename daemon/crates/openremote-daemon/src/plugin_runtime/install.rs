@@ -265,6 +265,8 @@ pub(super) async fn place(
             scope,
             project,
             contributes: manifest.contributes.clone(),
+            hosts: manifest.hosts.clone(),
+            terminal_chats: manifest.terminal_chats,
             harness,
             // Read now: it may have been switched while the files moved.
             enabled: store

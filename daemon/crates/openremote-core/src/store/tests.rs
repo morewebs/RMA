@@ -188,11 +188,68 @@ fn installed(name: &str, scope: PluginScope, project: Option<ProjectId>) -> Inst
             }],
             ..Default::default()
         },
+        hosts: None,
+        terminal_chats: false,
         harness: None,
         enabled: true,
         installed_at: 1,
         updated_at: 1,
     }
+}
+
+#[test]
+fn what_a_plugin_starts_shows_reaches_and_hears_survives_a_reopen() {
+    use crate::model::{PluginAction, ShowWhen};
+    let dir = tempdir();
+    let mut plugin = installed("memory", PluginScope::Machine, None);
+    let before = serde_json::to_value(&plugin).unwrap();
+    for absent in ["hosts", "terminal_chats"] {
+        assert!(before.get(absent).is_none(), "{absent} is written unasked");
+    }
+    for absent in ["start", "actions"] {
+        assert!(
+            before["contributes"].get(absent).is_none(),
+            "{absent} is written unasked"
+        );
+    }
+    plugin.hosts = Some(Vec::new());
+    plugin.terminal_chats = true;
+    plugin.contributes.start = Some("boot".into());
+    plugin.contributes.actions = vec![PluginAction {
+        id: "install".into(),
+        label: "Install".into(),
+        help: None,
+        confirm: None,
+        danger: false,
+        show_when: Some(ShowWhen {
+            key: "server".into(),
+            values: vec!["local".into()],
+        }),
+    }];
+    Store::open(dir.clone())
+        .unwrap()
+        .put_installed_plugin(plugin.clone())
+        .unwrap();
+    let store = Store::open(dir).unwrap();
+    let read = store.installed_plugin("memory@local").unwrap();
+    // No address at all is not the same as no list.
+    assert_eq!(read.hosts, Some(Vec::new()));
+    assert!(read.terminal_chats);
+    assert_eq!(read.contributes, plugin.contributes);
+}
+
+#[test]
+fn contributions_of_any_kind_are_not_nothing() {
+    use crate::model::PluginContributions;
+    for some in [
+        serde_json::json!({"hooks": ["turn_end"]}),
+        serde_json::json!({"start": "boot"}),
+        serde_json::json!({"actions": [{"id": "a", "label": "A"}]}),
+    ] {
+        let read: PluginContributions = serde_json::from_value(some.clone()).unwrap();
+        assert!(!read.is_empty(), "{some}");
+    }
+    assert!(PluginContributions::default().is_empty());
 }
 
 #[test]

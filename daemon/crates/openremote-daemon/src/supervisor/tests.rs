@@ -628,6 +628,69 @@ async fn a_channel_that_ends_without_stdoutclosed_still_removes_the_entry() {
     assert_eq!(session.status, SessionStatus::Failed, "unchanged");
 }
 
+#[tokio::test]
+async fn work_with_no_prompt_opens_one_turn_of_its_own_and_a_note_is_shown() {
+    let (supervisor, id) = lifecycle_supervisor().await;
+    let kinds = || -> Vec<&'static str> {
+        supervisor
+            .with_store(|s| s.events_after(&id, None))
+            .expect("events")
+            .iter()
+            .map(|e| e.kind())
+            .collect()
+    };
+    let started = || kinds().iter().filter(|k| **k == "turn.started").count();
+    let turns = supervisor.session(&id).unwrap().next_turn;
+
+    supervisor
+        .pump_one(&id, DriverEvent::TurnOpened)
+        .await
+        .expect("opens");
+    let session = supervisor.session(&id).unwrap();
+    assert_eq!(session.status, SessionStatus::Working);
+    assert_eq!(session.next_turn, turns + 1);
+    assert_eq!(started(), 1);
+
+    // Said again while it is open, it is the same turn.
+    supervisor
+        .pump_one(&id, DriverEvent::TurnOpened)
+        .await
+        .expect("stays open");
+    assert_eq!(supervisor.session(&id).unwrap().next_turn, turns + 1);
+    assert_eq!(started(), 1);
+
+    supervisor
+        .pump_one(
+            &id,
+            DriverEvent::TurnCompleted {
+                subtype: "end_turn".into(),
+                coarse: TurnOutcome::Completed,
+                is_error: false,
+                error_message: None,
+            },
+        )
+        .await
+        .expect("closes");
+    assert_eq!(supervisor.session(&id).unwrap().status, SessionStatus::Idle);
+
+    supervisor
+        .pump_one(
+            &id,
+            DriverEvent::Note {
+                text: "started without RMA's tools".into(),
+            },
+        )
+        .await
+        .expect("notes");
+    let events = supervisor
+        .with_store(|s| s.events_after(&id, None))
+        .expect("events");
+    assert!(matches!(
+        &events.last().unwrap().payload,
+        EventPayload::NoteAdded { text } if text == "started without RMA's tools"
+    ));
+}
+
 /// The stderr ring keeps a bounded tail and the death reason splices
 /// its last lines: a harness that dies
 /// explaining itself on stderr leaves its own words in the Failed

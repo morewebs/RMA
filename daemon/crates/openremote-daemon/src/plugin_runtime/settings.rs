@@ -182,6 +182,7 @@ mod tests {
             max: None,
             required: false,
             send_to: None,
+            show_when: None,
         }
     }
 

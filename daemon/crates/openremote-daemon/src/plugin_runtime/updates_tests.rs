@@ -219,6 +219,78 @@ type Case = (
     Vec<(&'static str, String)>,
 );
 
+/// A process plugin with a hook and `more` under `contributes`.
+fn setup_program(more: Value) -> Value {
+    let mut manifest = json!({
+        "runtime": "process",
+        "entry": {"command": "${OPENREMOTE_PLUGIN_ROOT}/program/run"},
+        "contributes": {"hooks": ["turn_end"]},
+    });
+    for (key, value) in more.as_object().unwrap() {
+        manifest["contributes"][key] = value.clone();
+    }
+    manifest
+}
+
+/// A js plugin with a hook, the network and `more` at the top.
+fn hearing(more: Value) -> Value {
+    let mut manifest = json!({
+        "runtime": "js",
+        "powers": ["network"],
+        "entry": "ui/page.html",
+        "contributes": {"hooks": ["turn_end"]},
+    });
+    for (key, value) in more.as_object().unwrap() {
+        manifest[key] = value.clone();
+    }
+    manifest
+}
+
+/// A js plugin whose required setting shows for `values` of a choice that
+/// starts at `a`.
+fn needing(values: Value) -> Value {
+    json!({"runtime": "js", "entry": "ui/page.html", "contributes": {"settings": [
+        {"key": "server", "type": "enum", "label": "Server", "options": ["a", "b"], "default": "a"},
+        {"key": "address", "type": "string", "label": "Address", "required": true,
+         "show_when": {"key": "server", "in": values}},
+    ]}})
+}
+
+#[tokio::test]
+async fn an_update_that_reaches_less_or_the_same_installs_itself() {
+    let page = [("ui/page.html", "p")];
+    let program = [("program/run", "1")];
+    let cases: Vec<(Value, Value, &[(&str, &str)])> = vec![
+        // A first list only narrows, and so does a path under a listed one.
+        (
+            hearing(json!({})),
+            hearing(json!({"hosts": ["https://a.example"]})),
+            &page,
+        ),
+        (
+            hearing(json!({"hosts": ["https://a.example/v1"], "terminal_chats": true})),
+            hearing(json!({"hosts": ["https://a.example/v1/items"]})),
+            &page,
+        ),
+        // A needed setting nobody is shown needs nobody.
+        (
+            json!({"runtime": "js", "entry": "ui/page.html"}),
+            needing(json!(["b"])),
+            &page,
+        ),
+        (
+            setup_program(json!({"start": "boot", "actions": [{"id": "a", "label": "A"}]})),
+            setup_program(json!({"actions": [{"id": "a", "label": "Again"}]})),
+            &program,
+        ),
+    ];
+    for (old, new, files) in cases {
+        let setup = Setup::installed(old, files).await;
+        setup.offer("1.1.0", new.clone(), files);
+        assert_eq!(check(&setup.app).await.updated, [id()], "{new}");
+    }
+}
+
 #[tokio::test]
 async fn anything_new_the_plugin_would_do_waits_for_review() {
     let skill = |grant: &str| format!("---\nname: run\n{grant}---\n# run\n");
@@ -412,6 +484,62 @@ async fn anything_new_the_plugin_would_do_waits_for_review() {
             secret("address", "https://a.example"),
             vec![page.clone()],
             secret("address", "https://b.example"),
+            vec![page.clone()],
+        ),
+        (
+            "a start with RMA",
+            setup_program(json!({})),
+            vec![program.clone()],
+            setup_program(json!({"start": "boot"})),
+            vec![program.clone()],
+        ),
+        (
+            "another action",
+            setup_program(json!({"actions": [{"id": "a", "label": "A"}]})),
+            vec![program.clone()],
+            setup_program(json!({"actions": [{"id": "b", "label": "A"}]})),
+            vec![program.clone()],
+        ),
+        (
+            "a deleted chat's name",
+            setup_program(json!({})),
+            vec![program.clone()],
+            setup_program(json!({"hooks": ["turn_end", "chat_deleted"]})),
+            vec![program.clone()],
+        ),
+        (
+            "the chats in terminals",
+            hearing(json!({})),
+            vec![page.clone()],
+            hearing(json!({"terminal_chats": true})),
+            vec![page.clone()],
+        ),
+        (
+            "another address",
+            hearing(json!({"hosts": ["https://a.example/v1"]})),
+            vec![page.clone()],
+            hearing(json!({"hosts": ["https://a.example/v1", "https://a.example/v2"]})),
+            vec![page.clone()],
+        ),
+        (
+            "every address",
+            hearing(json!({"hosts": ["https://a.example"]})),
+            vec![page.clone()],
+            hearing(json!({})),
+            vec![page.clone()],
+        ),
+        (
+            "this computer",
+            hearing(json!({})),
+            vec![page.clone()],
+            hearing(json!({"hosts": ["http://localhost:8888"]})),
+            vec![page.clone()],
+        ),
+        (
+            "a needed setting now shown",
+            needing(json!(["b"])),
+            vec![page.clone()],
+            needing(json!(["a"])),
             vec![page.clone()],
         ),
     ];

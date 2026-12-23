@@ -106,6 +106,14 @@ pub enum DriverEvent {
     DecisionClosed {
         harness_ref: String,
     },
+    /// The App went to work with no prompt (a background command finished).
+    /// Sent before the turn's first output; a `TurnCompleted` closes it.
+    TurnOpened,
+    /// A line for the user about how the App runs, shown in the transcript
+    /// and never sent to the App.
+    Note {
+        text: String,
+    },
     /// The turn boundary. `subtype` is the harness's own outcome string
     /// verbatim (claude `result.subtype`, codex `turn.status`, …); `coarse`
     /// is the grid-facing enum. `error_message` is the harness's own

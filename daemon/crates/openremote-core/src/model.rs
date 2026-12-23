@@ -797,6 +797,14 @@ pub struct InstalledPlugin {
     /// new install the user approves does.
     #[serde(default)]
     pub contributes: PluginContributions,
+    /// The addresses a wasm or js plugin's requests are held to. None: it
+    /// named none, and the runtime's own rules are all there is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<Vec<String>>,
+    /// It asks to hear chats in an App's own terminal too. It hears none
+    /// until the user says so for this plugin.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal_chats: bool,
     /// The harness this plugin provides, when it provides one. The record
     /// keeps the id and name for the plugin list; the daemon re-reads the
     /// folder's manifest when it probes the driver, so the folder stays the
@@ -925,6 +933,13 @@ pub struct PluginContributions {
     /// enum: a record a newer daemon wrote must still load on an older one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hooks: Vec<String>,
+    /// When its program starts without being needed: `boot`, or never. A
+    /// word for the same reason as `hooks`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    /// Buttons on its settings page that its program answers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<PluginAction>,
 }
 
 impl PluginContributions {
@@ -934,7 +949,35 @@ impl PluginContributions {
             && self.composer_inputs.is_empty()
             && self.views.is_empty()
             && self.settings.is_empty()
+            && self.hooks.is_empty()
+            && self.start.is_none()
+            && self.actions.is_empty()
     }
+}
+
+/// A button on a plugin's settings page (`action/run`).
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct PluginAction {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+    /// What the user is asked before it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<String>,
+    /// It destroys something.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub danger: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_when: Option<ShowWhen>,
+}
+
+/// Shown only while the setting `key` has one of these values.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct ShowWhen {
+    pub key: String,
+    #[serde(rename = "in")]
+    pub values: Vec<serde_json::Value>,
 }
 
 /// One tool a plugin gives a chat's agent. The agent sees it as
@@ -1025,6 +1068,9 @@ pub struct SettingField {
         skip_serializing_if = "Option::is_none"
     )]
     pub send_to: Option<String>,
+    /// A hidden setting keeps its value and still reaches the plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_when: Option<ShowWhen>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]

@@ -531,7 +531,7 @@ pub(crate) async fn public_address(url: &str) -> Result<SocketAddr, String> {
     Ok(addresses[0])
 }
 
-fn is_public(ip: &IpAddr) -> bool {
+pub(super) fn is_public(ip: &IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             let [a, b, c, _] = v4.octets();

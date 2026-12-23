@@ -1,6 +1,8 @@
 //! The OpenRemote part of a plugin's manifest beyond its name, powers and
 //! harness block: what it runs (`entry`) and what it adds to OpenRemote
-//! (`contributes`: agent tools, composer inputs, views, settings).
+//! (`contributes`: agent tools, composer inputs, views, settings, hooks,
+//! actions, a start with the daemon), the addresses it is held to (`hosts`)
+//! and whether it asks to hear chats in an App's own terminal.
 //! Everything is checked when the plugin is read for review, so the review
 //! shows exactly what the plugin declares and nothing it declares goes
 //! unseen: a kind of contribution this OpenRemote doesn't know is refused
@@ -13,15 +15,18 @@
 //! place a plugin declares its driver.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
+use axum::http::Uri;
 use openremote_core::{
-    ComposerInputContribution, PluginContributions, PluginPower, PluginRuntime, SettingField,
-    SettingKind, ToolContribution, ViewContribution,
+    ComposerInputContribution, PluginAction, PluginContributions, PluginPower, PluginRuntime,
+    SettingField, SettingKind, ShowWhen, ToolContribution, ViewContribution,
 };
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
+use super::wasm::is_public;
 use crate::plugins::{PluginError, relative_inside};
 
 /// The placeholder a process plugin's command and arguments may use for
@@ -45,15 +50,48 @@ const MAX_TOOL_SCHEMA: usize = 4096;
 /// The places a plugin's view can show.
 pub const VIEW_PLACES: &[&str] = &["sidebar", "machines", "settings"];
 
-const CONTRIBUTION_KINDS: &[&str] = &["tools", "composer_inputs", "views", "settings", "hooks"];
+const CONTRIBUTION_KINDS: &[&str] = &[
+    "tools",
+    "composer_inputs",
+    "views",
+    "settings",
+    "hooks",
+    "start",
+    "actions",
+];
 
-/// The moments of a turn a plugin may ask to hear of.
+/// The moments of a chat a plugin may ask to hear of.
 pub const TURN_START: &str = "turn_start";
 pub const TURN_END: &str = "turn_end";
 pub const SESSION_START: &str = "session_start";
 pub const TOOL_START: &str = "tool_start";
 pub const TOOL_END: &str = "tool_end";
-const HOOKS: [&str; 5] = [TURN_START, TURN_END, SESSION_START, TOOL_START, TOOL_END];
+pub const CHAT_DELETED: &str = "chat_deleted";
+pub const CHAT_REWOUND: &str = "chat_rewound";
+/// These three name no moment of their own: they add a kind of input to
+/// what `turn_start` and `turn_end` tell.
+pub const TURN_COMMAND: &str = "turn_command";
+pub const TURN_STEER: &str = "turn_steer";
+pub const TURN_ANSWER: &str = "turn_answer";
+pub const TURN_KINDS: [&str; 3] = [TURN_COMMAND, TURN_STEER, TURN_ANSWER];
+const HOOKS: [&str; 10] = [
+    TURN_START,
+    TURN_END,
+    SESSION_START,
+    TOOL_START,
+    TOOL_END,
+    CHAT_DELETED,
+    CHAT_REWOUND,
+    TURN_COMMAND,
+    TURN_STEER,
+    TURN_ANSWER,
+];
+
+/// The one word `contributes.start` takes.
+pub const START_BOOT: &str = "boot";
+
+const MAX_ACTIONS: usize = 8;
+const MAX_HOSTS: usize = 16;
 
 /// What a plugin runs: a file in its folder, or a program in its folder
 /// with arguments.
@@ -179,9 +217,12 @@ pub fn confined(dir: &Path, path: &str, what: &str) -> Result<PathBuf, String> {
 #[derive(Debug, Default)]
 pub struct Section {
     pub entry: Option<Entry>,
-    /// Tools, composer inputs, views and settings. `harnesses` is left
-    /// empty here: the caller fills it from the manifest's harness block.
+    /// Everything under `contributes`. `harnesses` is left empty here: the
+    /// caller fills it from the manifest's harness block.
     pub contributes: PluginContributions,
+    /// The addresses its requests are held to, when it names any.
+    pub hosts: Option<Vec<String>>,
+    pub terminal_chats: bool,
     /// Powers its contributions need, which it gets without naming them
     /// (and which the review shows like any other).
     pub implied: Vec<PluginPower>,
@@ -228,8 +269,8 @@ pub fn tool_name_for(harness: &str, plugin: &str, tool: &str) -> String {
     }
 }
 
-/// Read and check `entry` and `contributes` from openremote.json. `name` is
-/// the plugin's name.
+/// Read and check what openremote.json says beyond its name, powers and
+/// harness. `name` is the plugin's name.
 pub fn read_section(
     raw: &Value,
     dir: &Path,
@@ -238,8 +279,9 @@ pub fn read_section(
 ) -> Result<Section, PluginError> {
     let contributes = read_contributes(raw.get("contributes"), dir, name, runtime)?;
     // What runs a plugin's contributions: a process plugin's program
-    // answers its tools and its views' requests; a wasm plugin's module
-    // answers its tools. A plugin that contributes none of those runs
+    // answers its tools, its views' requests, its hooks and its actions; a
+    // wasm plugin's module answers its tools and hooks; a js plugin's page
+    // answers its hooks. A plugin that contributes none of those runs
     // nothing, and may name no entry (a harness plugin's driver is its
     // harness block's).
     let runs = match runtime {
@@ -247,12 +289,27 @@ pub fn read_section(
             !(contributes.tools.is_empty()
                 && contributes.views.is_empty()
                 && contributes.composer_inputs.is_empty()
-                && contributes.hooks.is_empty())
+                && contributes.hooks.is_empty()
+                && contributes.actions.is_empty()
+                && contributes.start.is_none())
         }
-        PluginRuntime::Wasm => !contributes.tools.is_empty(),
-        _ => false,
+        PluginRuntime::Wasm => !(contributes.tools.is_empty() && contributes.hooks.is_empty()),
+        PluginRuntime::Js => !contributes.hooks.is_empty(),
+        PluginRuntime::Content => false,
     };
     let entry = read_entry(raw.get("entry"), dir, runtime, runs)?;
+    let hosts = read_hosts(raw.get("hosts"), runtime)?;
+    let terminal_chats = match raw.get("terminal_chats") {
+        None => false,
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| invalid("terminal_chats must be true or false"))?,
+    };
+    if terminal_chats && contributes.hooks.is_empty() && contributes.tools.is_empty() {
+        return Err(invalid(
+            "terminal_chats lets a plugin's hooks and tools reach chats in an App's own terminal, and this plugin has neither",
+        ));
+    }
     let mut implied = Vec::new();
     if !contributes.tools.is_empty() {
         implied.push(PluginPower::AgentTools);
@@ -261,11 +318,100 @@ pub fn read_section(
     if !contributes.hooks.is_empty() {
         implied.push(PluginPower::ReadChats);
     }
+    if hosts.as_ref().is_some_and(|hosts| !hosts.is_empty()) {
+        implied.push(PluginPower::Network);
+    }
     Ok(Section {
         entry,
         contributes,
+        hosts,
+        terminal_chats,
         implied,
     })
+}
+
+/// The addresses a wasm or js plugin says it will ask. A program reaches
+/// what it likes, so a list from one would promise what nothing keeps.
+fn read_hosts(
+    raw: Option<&Value>,
+    runtime: PluginRuntime,
+) -> Result<Option<Vec<String>>, PluginError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    if !matches!(runtime, PluginRuntime::Wasm | PluginRuntime::Js) {
+        return Err(invalid(
+            "hosts limits what a wasm or js plugin's requests reach; no other plugin takes it",
+        ));
+    }
+    let hosts: Vec<String> = raw
+        .as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .map(|item| item.as_str().map(String::from))
+                .collect()
+        })
+        .ok_or_else(|| invalid("hosts must be a list of addresses"))?;
+    if hosts.len() > MAX_HOSTS {
+        return Err(invalid(format!(
+            "hosts names {} addresses; at most {MAX_HOSTS}",
+            hosts.len()
+        )));
+    }
+    for host in &hosts {
+        check_host(host).map_err(|why| invalid(format!("the address '{host}' in hosts {why}")))?;
+    }
+    unique(hosts.iter().map(String::as_str), "hosts")?;
+    Ok(Some(hosts))
+}
+
+fn check_host(base: &str) -> Result<(), &'static str> {
+    const PLAIN: &str =
+        "must be a plain http or https address, like https://api.example.com/v1, with no wildcard";
+    if base.contains(['*', '@', '?', '#', '\\']) {
+        return Err(PLAIN);
+    }
+    let uri: Uri = base.parse().map_err(|_| PLAIN)?;
+    let (Some("http" | "https"), Some(host)) = (uri.scheme_str(), uri.host()) else {
+        return Err(PLAIN);
+    };
+    // `127.1` and `0x7f.1` are 127.0.0.1 to a client: a host is taken only
+    // as a client would write it back, so the review shows where it goes.
+    if !reqwest::Url::parse(base).is_ok_and(|u| u.host_str() == Some(host)) {
+        return Err("must write its host out in full, in lowercase");
+    }
+    let path = uri.path().to_ascii_lowercase();
+    if path.contains("%2e") || path.split('/').any(|part| matches!(part, "." | "..")) {
+        return Err("must not have . or .. in its path");
+    }
+    if is_loopback(&uri) {
+        return match uri.port_u16() {
+            Some(_) => Ok(()),
+            None => Err("is on this computer, so it must name its port"),
+        };
+    }
+    if host.ends_with(".localhost") || host == "localhost." {
+        return Err("must be written localhost");
+    }
+    let ip = host.trim_matches(['[', ']']).parse::<IpAddr>();
+    if ip.is_ok_and(|ip| !is_public(&ip)) {
+        return Err(
+            "is on a private network: only the user can give a plugin such an address, in a text setting",
+        );
+    }
+    Ok(())
+}
+
+/// Whether an address is this computer, in one of the three spellings
+/// `hosts` takes.
+fn is_loopback(uri: &Uri) -> bool {
+    matches!(uri.host(), Some("localhost" | "127.0.0.1" | "[::1]"))
+}
+
+/// `is_loopback` of an address as `hosts` keeps it.
+pub fn on_this_computer(base: &str) -> bool {
+    base.parse::<Uri>().is_ok_and(|uri| is_loopback(&uri))
 }
 
 fn read_entry(
@@ -280,7 +426,10 @@ fn read_entry(
                 "openremote.json names no entry: a process plugin names the program that runs what it contributes",
             )),
             PluginRuntime::Wasm if runs => Err(invalid(
-                "openremote.json names no entry: a wasm plugin names the .wasm module that runs its tools",
+                "openremote.json names no entry: a wasm plugin names the .wasm module that runs its tools and hooks",
+            )),
+            PluginRuntime::Js if runs => Err(invalid(
+                "openremote.json names no entry: a js plugin names the page that answers its hooks",
             )),
             _ => Ok(None),
         };
@@ -434,13 +583,118 @@ fn read_contributes(
         out.hooks = list(raw, "hooks")?;
     }
     check_hooks(&out.hooks, runtime)?;
+    if let Some(raw) = fields.get("start") {
+        if raw.as_str() != Some(START_BOOT) {
+            return Err(invalid(format!(
+                "contributes.start takes one word, \"{START_BOOT}\""
+            )));
+        }
+        out.start = Some(START_BOOT.into());
+    }
+    if let Some(raw) = fields.get("actions") {
+        out.actions = list(raw, "actions")?;
+    }
+    if runtime != PluginRuntime::Process && (out.start.is_some() || !out.actions.is_empty()) {
+        return Err(invalid(
+            "contributes.start and contributes.actions are a program's: only a process plugin takes them",
+        ));
+    }
+    check_actions(&out.actions, &out.settings)?;
     Ok(out)
 }
 
+fn check_actions(actions: &[PluginAction], settings: &[SettingField]) -> Result<(), PluginError> {
+    if actions.len() > MAX_ACTIONS {
+        return Err(invalid(format!(
+            "the plugin has {} actions; at most {MAX_ACTIONS}",
+            actions.len()
+        )));
+    }
+    unique(actions.iter().map(|a| a.id.as_str()), "actions")?;
+    for a in actions {
+        if !snake(&a.id, 48) {
+            return Err(invalid(format!(
+                "the action id '{}' must be lowercase letters, digits and underscores, a letter first",
+                a.id
+            )));
+        }
+        if a.label.trim().is_empty() || a.label.chars().count() > 40 {
+            return Err(invalid(format!(
+                "the action '{}' needs a label of up to 40 characters",
+                a.id
+            )));
+        }
+        for (what, text) in [("help", &a.help), ("confirm", &a.confirm)] {
+            if text.as_ref().is_some_and(|t| t.chars().count() > 300) {
+                return Err(invalid(format!(
+                    "the action '{}''s {what} is longer than 300 characters",
+                    a.id
+                )));
+            }
+        }
+        if let Some(when) = &a.show_when {
+            check_show_when(when, settings, &format!("the action '{}'", a.id))?;
+        }
+    }
+    Ok(())
+}
+
+/// What shows a setting or an action is one choice or switch that is itself
+/// always shown, with a value it can have.
+fn check_show_when(
+    when: &ShowWhen,
+    settings: &[SettingField],
+    what: &str,
+) -> Result<(), PluginError> {
+    let Some(on) = settings
+        .iter()
+        .find(|f| f.key == when.key && matches!(f.kind, SettingKind::Enum | SettingKind::Boolean))
+    else {
+        return Err(invalid(format!(
+            "{what}'s show_when names '{}', which is not one of the plugin's enum or boolean settings",
+            when.key
+        )));
+    };
+    if on.show_when.is_some() {
+        return Err(invalid(format!(
+            "{what}'s show_when names '{}', which has a show_when of its own",
+            when.key
+        )));
+    }
+    if when.values.is_empty() {
+        return Err(invalid(format!("{what}'s show_when lists no value")));
+    }
+    for value in &when.values {
+        check_value(on, value).map_err(|why| {
+            invalid(format!(
+                "{what}'s show_when lists a value '{}' can't have: it {why}",
+                when.key
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+/// Whether what carries this `show_when` shows, given the saved values.
+pub fn shown(
+    when: Option<&ShowWhen>,
+    settings: &[SettingField],
+    stored: &Map<String, Value>,
+) -> bool {
+    when.is_none_or(|when| {
+        let on = settings.iter().find(|f| f.key == when.key);
+        stored
+            .get(&when.key)
+            .filter(|v| !v.is_null())
+            .or(on.and_then(|f| f.default.as_ref()))
+            .is_some_and(|value| when.values.contains(value))
+    })
+}
+
 fn check_hooks(hooks: &[String], runtime: PluginRuntime) -> Result<(), PluginError> {
-    if !hooks.is_empty() && runtime != PluginRuntime::Process {
+    if !hooks.is_empty() && runtime == PluginRuntime::Content {
         return Err(invalid(
-            "only a process plugin can declare contributes.hooks",
+            "a content plugin runs nothing of its own, so it can't declare contributes.hooks",
         ));
     }
     for hook in hooks {
@@ -448,6 +702,14 @@ fn check_hooks(hooks: &[String], runtime: PluginRuntime) -> Result<(), PluginErr
             return Err(invalid(format!(
                 "contributes.hooks names '{hook}'; it takes {}",
                 HOOKS.join(", ")
+            )));
+        }
+    }
+    let has = |hook: &str| hooks.iter().any(|h| h == hook);
+    if let Some(kind) = TURN_KINDS.into_iter().find(|kind| has(kind)) {
+        if !has(TURN_START) && !has(TURN_END) {
+            return Err(invalid(format!(
+                "contributes.hooks names '{kind}', which adds to turn_start and turn_end: name one of them too"
             )));
         }
     }
@@ -702,6 +964,9 @@ fn check_settings(fields: &[SettingField]) -> Result<(), PluginError> {
                     f.key
                 )));
             }
+        }
+        if let Some(when) = &f.show_when {
+            check_show_when(when, fields, &format!("the setting '{}'", f.key))?;
         }
     }
     Ok(())
@@ -975,6 +1240,247 @@ mod tests {
         let section = read_section(&raw, dir.path(), "p", PluginRuntime::Process).unwrap();
         assert!(section.entry.is_none());
         assert!(section.implied.is_empty());
+    }
+
+    #[test]
+    fn a_plugin_that_sets_itself_up_reads_whole() {
+        let dir = folder(&["bin/plugin"]);
+        let raw = json!({
+            "entry": "bin/plugin",
+            "terminal_chats": true,
+            "contributes": {
+                "hooks": ["turn_start", "turn_end", "chat_deleted", "chat_rewound",
+                          "turn_command", "turn_steer", "turn_answer"],
+                "start": "boot",
+                "actions": [
+                    {"id": "install", "label": "Install",
+                     "show_when": {"key": "server", "in": ["local"]}},
+                    {"id": "delete_memory", "label": "Delete memory", "help": "All of it.",
+                     "confirm": "Delete it all?", "danger": true}
+                ],
+                "settings": [
+                    {"key": "server", "type": "enum", "label": "Server", "options": ["local", "cloud"]},
+                    {"key": "api_key", "type": "secret", "label": "Key", "required": true,
+                     "show_when": {"key": "server", "in": ["cloud"]}}
+                ]
+            }
+        });
+        let section = read_section(&raw, dir.path(), "memory", PluginRuntime::Process).unwrap();
+        assert!(section.terminal_chats);
+        assert_eq!(section.hosts, None);
+        assert_eq!(section.implied, vec![PluginPower::ReadChats]);
+        let c = section.contributes;
+        assert_eq!(c.hooks.len(), 7);
+        assert_eq!(c.start.as_deref(), Some(START_BOOT));
+        assert!(!c.actions[0].danger && c.actions[1].danger);
+        assert_eq!(c.actions[1].confirm.as_deref(), Some("Delete it all?"));
+
+        let when = c.settings[1].show_when.as_ref();
+        let saved = |server: &str| Map::from_iter([("server".to_string(), json!(server))]);
+        assert!(!shown(when, &c.settings, &Map::new()), "nothing chosen yet");
+        assert!(!shown(when, &c.settings, &saved("local")));
+        assert!(shown(when, &c.settings, &saved("cloud")));
+        assert!(shown(None, &c.settings, &Map::new()));
+        // The default counts until the user chooses.
+        let mut defaulted = c.settings.clone();
+        defaulted[0].default = Some(json!("cloud"));
+        assert!(shown(when, &defaulted, &Map::new()));
+        assert!(!shown(when, &defaulted, &saved("local")));
+    }
+
+    #[test]
+    fn a_start_or_an_action_alone_needs_a_program() {
+        for contributes in [
+            json!({"start": "boot"}),
+            json!({"actions": [{"id": "go", "label": "Go"}]}),
+        ] {
+            let raw = json!({"contributes": contributes});
+            let err = read_section(&raw, folder(&[]).path(), "p", PluginRuntime::Process)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("names no entry"), "{raw}: {err}");
+        }
+    }
+
+    #[test]
+    fn wasm_and_js_plugins_take_hooks_and_content_plugins_do_not() {
+        let dir = folder(&["tool.wasm", "main.js"]);
+        let read = |entry: Option<&str>, runtime| {
+            let mut raw = json!({"contributes": {"hooks": ["turn_end"]}});
+            if let Some(entry) = entry {
+                raw["entry"] = json!(entry);
+            }
+            read_section(&raw, dir.path(), "p", runtime)
+        };
+        for (entry, runtime) in [
+            ("tool.wasm", PluginRuntime::Wasm),
+            ("main.js", PluginRuntime::Js),
+        ] {
+            let section = read(Some(entry), runtime).unwrap();
+            assert_eq!(section.contributes.hooks, ["turn_end"]);
+            assert_eq!(section.implied, vec![PluginPower::ReadChats]);
+            let err = read(None, runtime).unwrap_err().to_string();
+            assert!(err.contains("names no entry"), "{runtime:?}: {err}");
+        }
+        let err = read(None, PluginRuntime::Content).unwrap_err().to_string();
+        assert!(err.contains("content plugin"), "{err}");
+    }
+
+    #[test]
+    fn hosts_are_plain_addresses_and_bring_the_network() {
+        let dir = folder(&["tool.wasm"]);
+        let read = |hosts: Value, runtime| {
+            let entry = (runtime == PluginRuntime::Wasm).then_some("tool.wasm");
+            read_section(
+                &json!({"entry": entry, "hosts": hosts}),
+                dir.path(),
+                "p",
+                runtime,
+            )
+        };
+        let fine = json!([
+            "https://api.example.com/v1",
+            "http://localhost:8888",
+            "http://127.0.0.1:80",
+            "http://[::1]:8080",
+            "https://1.1.1.1"
+        ]);
+        let section = read(fine.clone(), PluginRuntime::Wasm).unwrap();
+        assert_eq!(json!(section.hosts), fine);
+        assert_eq!(section.implied, vec![PluginPower::Network]);
+        let none = read(json!([]), PluginRuntime::Js).unwrap();
+        assert_eq!(none.hosts, Some(Vec::new()));
+        assert!(none.implied.is_empty());
+
+        for (hosts, says) in [
+            (json!("https://a.example"), "a list of addresses"),
+            (json!(null), "a list of addresses"),
+            (json!([1]), "a list of addresses"),
+            (json!(["https://*.example.com"]), "no wildcard"),
+            (json!(["https://me:pw@a.example"]), "plain http"),
+            (json!(["https://a.example/?q=1"]), "plain http"),
+            (json!(["ftp://a.example"]), "plain http"),
+            (json!(["a.example"]), "plain http"),
+            (json!(["http://localhost"]), "name its port"),
+            (json!(["http://app.localhost:80"]), "written localhost"),
+            (json!(["http://127.1:80"]), "in full"),
+            (json!(["https://A.example"]), "in full"),
+            (json!(["http://192.168.1.4:8888"]), "private network"),
+            (json!(["http://169.254.169.254"]), "private network"),
+            (json!(["https://a.example/v1/../admin"]), ".."),
+            (json!(["https://a.example/%2E%2E/admin"]), ".."),
+            (
+                json!(["https://a.example", "https://a.example"]),
+                "two hosts",
+            ),
+            (
+                json!(
+                    (0..17)
+                        .map(|i| format!("https://a{i}.example"))
+                        .collect::<Vec<_>>()
+                ),
+                "at most 16",
+            ),
+        ] {
+            let err = read(hosts.clone(), PluginRuntime::Wasm)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(says), "{hosts}: {err}");
+        }
+        for runtime in [PluginRuntime::Process, PluginRuntime::Content] {
+            let err = read(json!([]), runtime).unwrap_err().to_string();
+            assert!(err.contains("no other plugin"), "{runtime:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn mistakes_in_hooks_setup_and_terminal_chats_are_named() {
+        let dir = folder(&["bin/plugin", "main.js"]);
+        let refused = |top: Value, runtime: PluginRuntime, says: &str| {
+            let mut raw = top;
+            raw["entry"] = json!(if runtime == PluginRuntime::Js {
+                "main.js"
+            } else {
+                "bin/plugin"
+            });
+            let err = read_section(&raw, dir.path(), "p", runtime)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(says), "{raw}: {err}");
+        };
+        let contributes = |c: Value, says: &str| {
+            refused(json!({"contributes": c}), PluginRuntime::Process, says);
+        };
+        let choice = json!({"key": "server", "type": "enum", "label": "S", "options": ["a", "b"]});
+        let text = json!({"key": "url", "type": "string", "label": "U"});
+        let when = |key: &str, values: Value| {
+            json!({"settings": [choice, text,
+                {"key": "k", "type": "string", "label": "K", "show_when": {"key": key, "in": values}}]})
+        };
+
+        contributes(json!({"hooks": ["turn_steer"]}), "name one of them too");
+        contributes(
+            json!({"hooks": ["turn_command", "chat_deleted"]}),
+            "name one of them too",
+        );
+        contributes(json!({"hooks": ["chat_gone"]}), "chat_rewound");
+        contributes(json!({"start": "login"}), "one word");
+        contributes(json!({"start": true}), "one word");
+        contributes(
+            json!({"actions": [{"id": "a-b", "label": "A"}]}),
+            "underscores",
+        );
+        contributes(json!({"actions": [{"id": "a", "label": " "}]}), "label");
+        contributes(
+            json!({"actions": [{"id": "a", "label": "A"}, {"id": "a", "label": "B"}]}),
+            "two actions",
+        );
+        contributes(
+            json!({"actions": [{"id": "a", "label": "A", "confirm": "x".repeat(301)}]}),
+            "300 characters",
+        );
+        contributes(
+            json!({"actions": (0..9).map(|i| json!({"id": format!("a{i}"), "label": "A"})).collect::<Vec<_>>()}),
+            "at most 8",
+        );
+        contributes(
+            json!({"actions": [{"id": "a", "label": "A", "show_when": {"key": "server", "in": ["a"]}}]}),
+            "enum or boolean",
+        );
+        contributes(when("url", json!(["x"])), "enum or boolean");
+        contributes(when("server", json!([])), "lists no value");
+        contributes(when("server", json!(["c"])), "not one of its options");
+        contributes(
+            json!({"settings": [choice,
+                {"key": "on", "type": "boolean", "label": "On", "show_when": {"key": "server", "in": ["a"]}},
+                {"key": "k", "type": "string", "label": "K", "show_when": {"key": "on", "in": [true]}}]}),
+            "of its own",
+        );
+        contributes(
+            json!({"settings": [
+                {"key": "on", "type": "boolean", "label": "On", "show_when": {"key": "on", "in": [true]}}]}),
+            "of its own",
+        );
+        for c in [
+            json!({"start": "boot"}),
+            json!({"actions": [{"id": "a", "label": "A"}]}),
+        ] {
+            refused(
+                json!({"contributes": c}),
+                PluginRuntime::Js,
+                "only a process plugin",
+            );
+        }
+        refused(
+            json!({"terminal_chats": "yes"}),
+            PluginRuntime::Process,
+            "true or false",
+        );
+        refused(
+            json!({"terminal_chats": true}),
+            PluginRuntime::Process,
+            "has neither",
+        );
     }
 
     #[test]

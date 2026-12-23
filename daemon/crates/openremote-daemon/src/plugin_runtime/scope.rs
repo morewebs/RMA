@@ -587,6 +587,8 @@ pub(crate) mod tests {
             scope,
             project,
             contributes: PluginContributions::default(),
+            hosts: None,
+            terminal_chats: false,
             harness: None,
             enabled: true,
             installed_at: 0,
