@@ -1,6 +1,119 @@
-/* Agent teams: the team bar under a lead's header, the chip a message from
-   another agent wears, and Settings > Agents. App tokens only; 1px lines,
-   no shadows; motion is the hover fade. */
+/* Agent teams: the workers button in a lead's header and the card it opens
+   (on a phone, a bar under the header), the chip a message from another agent
+   wears, and Settings > Agents. App tokens only. */
+
+/* ---- the workers button ---- */
+
+.cv-team-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 26px;
+  margin-right: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--text-2);
+  font: 400 12px var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.cv-team-chip:hover,
+.cv-team-chip[aria-expanded='true'] {
+  background: var(--bg-hover);
+  color: var(--text-1);
+}
+
+.cv-team-chip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.cv-team-chip.is-asking {
+  border-color: color-mix(in srgb, var(--attention) 55%, var(--line));
+  background: color-mix(in srgb, var(--attention) 12%, transparent);
+  color: var(--text-1);
+}
+
+.cv-team-chip-apps { display: inline-flex; gap: 3px; }
+.cv-team-chip .dot { margin: 0; }
+.cv-team-chip-count { color: var(--text-1); font-weight: 500; font-variant-numeric: tabular-nums; }
+.cv-team-chip-text { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- the card it opens ---- */
+
+/* It floats in the corner under the header, over the conversation: opening
+   it moves nothing. */
+.cv-team-corner {
+  position: relative;
+  z-index: 4;
+  flex: none;
+  height: 0;
+}
+
+.cv-team.cv-team--card {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  box-sizing: border-box;
+  width: min(380px, calc(100% - 24px));
+  /* A split pane can be short, so the card is measured against its pane. */
+  max-height: max(120px, min(420px, 100cqh - 120px));
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+  box-shadow: 0 4px 10px rgb(0 0 0 / 22%), 0 14px 36px rgb(0 0 0 / 28%);
+  animation: cv-team-card-in 0.16s var(--motion-land);
+}
+
+.cv-team[hidden] { display: none; }
+
+.cv-team--card .cv-team-head { flex: 1; padding-left: 6px; cursor: default; }
+.cv-team--card .cv-team-app { padding-top: 2px; }
+.cv-team--card .cv-team-bar > .cv-team-btn { margin-left: 0; }
+
+.cv-team-card-tools { display: flex; flex: none; gap: 2px; }
+
+.cv-team-tool {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.cv-team-tool:hover,
+.cv-team-tool[aria-pressed='true'] { background: var(--bg-hover); color: var(--text-1); }
+.cv-team-tool:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+/* The name shares its line with the state and the actions; a worktree's
+   branch goes under it instead of squeezing it. */
+@container workspace-pane (min-width: 561px) {
+  .cv-team--card .cv-team-row { flex-wrap: wrap; row-gap: 3px; }
+  .cv-team--card .cv-team-name { flex: 1 1 100px; }
+  .cv-team--card .cv-team-branch { order: 1; flex: 0 1 auto; max-width: calc(100% - 40px); margin-left: 25px; }
+}
+
+/* A narrow view keeps its width for the chat's name; the dot and the amber
+   still say that a worker waits. */
+@container workspace-pane (max-width: 560px) {
+  .ch .cv-team-chip-text { display: none; }
+}
+
+@keyframes cv-team-card-in {
+  from { opacity: 0; translate: 0 -4px; }
+}
 
 /* ---- the team bar ---- */
 
@@ -114,6 +227,8 @@
   text-underline-offset: 3px;
 }
 
+.cv-team-app { display: inline-flex; flex: none; }
+
 .cv-team-state {
   display: inline-flex;
   align-items: center;
@@ -159,7 +274,7 @@
    and wraps instead of being cut to a few letters, and the rest moves to a
    line of its own under it, wrapping again before anything leaves the pane. */
 @container workspace-pane (max-width: 560px) {
-  .cv-team {
+  .cv-team:not(.cv-team--card) {
     padding-inline: 16px;
   }
 
@@ -185,8 +300,8 @@
     min-width: 0;
     /* As tall as a button, so a row keeps its height when its last one goes. */
     min-height: 20px;
-    /* Under the name, past the avatar and its gap. */
-    padding-left: 31px;
+    /* Under the name, past the App's mark and its gap. */
+    padding-left: 25px;
     box-sizing: border-box;
   }
 
@@ -229,7 +344,7 @@
 /* A row's own outcome (an action on it that failed, a stop that did not
    reach it), under the row's name, in a fold that eases open. */
 .cv-team-note {
-  margin: 0 6px 4px 37px;
+  margin: 0 6px 4px 31px;
   color: var(--red);
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -422,7 +537,7 @@
 }
 
 @media (max-width: 640px) {
-  .cv-team {
+  .cv-team:not(.cv-team--card) {
     padding: 8px 16px;
   }
 }
@@ -441,7 +556,18 @@
   .cv-team-confirm {
     animation: none;
   }
+
+  .cv-team-chip {
+    transition: none;
+  }
+
+  .cv-team.cv-team--card {
+    animation: none;
+  }
 }
+
+html[data-reduce-motion] .cv-team-chip { transition: none; }
+html[data-reduce-motion] .cv-team.cv-team--card { animation: none; }
 
 html[data-reduce-motion] .cv-team-confirm {
   animation: none;

@@ -134,6 +134,23 @@ export function teamSummary(sessions, chatId) {
     .join(', ')
 }
 
+/**
+ * What the header's workers button says: how many there are, the Apps they run
+ * on (each once, first started first), the heaviest dot, the summary, and the
+ * workers waiting for the user. Null for a chat with no workers.
+ */
+export function teamGlance(sessions, chatId) {
+  const members = descendantsOf(sessions, chatId).map(({ session }) => session)
+  if (members.length === 0) return null
+  return {
+    count: members.length,
+    apps: [...new Set(members.map((session) => session.harness).filter(Boolean))],
+    dot: teamDot(sessions, chatId),
+    summary: teamSummary(sessions, chatId),
+    waiting: members.filter((session) => session.status === 'waiting'),
+  }
+}
+
 /** A session's name as the team shows it. */
 export function nameOf(session) {
   return session?.title?.trim() || 'A new task'

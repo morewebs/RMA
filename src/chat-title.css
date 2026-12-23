@@ -1,0 +1,54 @@
+/* A chat's name in a header: read and edited in the same place, at the same
+   size, so nothing beside it moves when the field opens. */
+.ct-button,
+.ct-input {
+  box-sizing: border-box;
+  height: 26px;
+  margin: 0 0 0 -6px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-compact);
+  background: transparent;
+  color: var(--text-1);
+  font: 500 13px/24px var(--font-sans);
+}
+
+.ct-button {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-align: left;
+  cursor: text;
+}
+
+.ct-button:hover { border-color: var(--line-control); background: var(--bg-hover); }
+.ct-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+.ct-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ct-edit { position: relative; flex: 1 1 auto; min-width: 0; max-width: 520px; }
+.ct-input { width: 100%; border-color: var(--focus-edge); outline: none; background: var(--surface-composer); cursor: text; user-select: text; }
+.ct-input[aria-invalid] { border-color: var(--red); }
+
+.ct-error {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: -6px;
+  z-index: 8;
+  max-width: min(320px, 80vw);
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--red);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: normal;
+}

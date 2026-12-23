@@ -5,16 +5,26 @@
 .split-pane { position: absolute; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg-app); }
 .split-area.is-split .split-pane { box-shadow: inset 0 0 0 1px var(--line); }
 .split-area.is-split .split-pane.focused { box-shadow: inset 0 0 0 1px var(--surface-selected); }
-.split-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 4px 0 8px; border-bottom: 1px solid var(--line); background: var(--surface-rail); }
+.split-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 4px 0 8px; border-bottom: 1px solid var(--line); background: var(--surface-rail); container: pane-bar / inline-size; }
 .split-pane.focused .split-bar { box-shadow: inset 0 2px var(--accent); background: var(--surface-raised); }
 .split-label { flex: 1; display: flex; align-items: center; gap: 7px; height: 100%; min-width: 0; user-select: none; touch-action: none; cursor: grab; color: var(--text-2); font-size: 12px; }
 .split-label:active { cursor: grabbing; }
-.split-label:focus-visible { outline: 1px solid var(--accent); outline-offset: -3px; border-radius: 5px; }
 .split-grip { flex: none; color: var(--text-3); opacity: 0; width: 12px; }
-.split-pane:hover .split-grip, .split-label:focus-visible .split-grip { opacity: 1; }
+.split-pane:hover .split-grip { opacity: 1; }
 .split-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .split-project { flex: 0 1 auto; max-width: 30%; overflow: hidden; color: var(--text-3); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
+.split-label:has(.ct-edit) .split-project { visibility: hidden; }
 .split-reconnecting { flex: none; color: var(--text-3); font-size: 11px; white-space: nowrap; }
+/* The chat's own controls, then a line, then the pane's: closing a pane is
+   never a near miss for opening the chat's menu. */
+.split-slot { flex: 0 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.split-slot .ch-meta { flex: 0 1 auto; max-width: 220px; color: var(--text-3); }
+.split-slot .ch-meta:empty { display: none; }
+.split-slot .ch-meta-item { max-width: 100%; }
+.split-slot .ch-actions { flex: none; }
+.split-slot:not(:empty) + .split-actions { padding-left: 5px; border-left: 1px solid var(--line); }
+@container pane-bar (max-width: 620px) { .split-project, .split-slot .ch-meta { display: none; } }
+@container pane-bar (max-width: 520px) { .cv-team-chip-text { display: none; } }
 .split-actions { flex: none; display: flex; align-items: center; opacity: 0; pointer-events: none; }
 .split-pane:hover .split-actions, .split-pane:focus-within .split-actions, .split-pane.has-menu .split-actions, .split-pane.is-maximized .split-actions { opacity: 1; pointer-events: auto; }
 .split-btn { display: grid; place-items: center; flex: none; width: var(--control-standard); height: var(--control-standard); padding: 0; border: 0; border-radius: var(--radius-compact); color: var(--text-3); background: transparent; cursor: pointer; }
@@ -48,7 +58,6 @@
   .split-area.is-split .split-body :is(.cv-composer, .newchat) { padding-right: 10px; padding-left: 10px; padding-bottom: 12px; }
 }
 @media (hover: none) { .split-actions { opacity: 1; pointer-events: auto; } }
-@container workspace-pane (max-width: 400px) { .split-project { display: none; } }
 @container workspace-pane (max-height: 230px) {
   .split-area.is-split .nc-welcome, .split-area.is-split .nc-page-head { display: none; }
   .split-area.is-split .nc-box > textarea { min-height: 32px; max-height: 64px; }

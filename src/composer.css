@@ -461,13 +461,13 @@ html[data-reduce-motion] .ca-remove {
 /* Pane width, rather than window width, decides when the controls need a
    second row. Keep every picker and the two primary actions reachable. */
 @container workspace-pane (max-width: 560px) {
-  .split-area.is-split :is(.nc-foot, .cv-foot) {
+  .split-area.is-split .nc-foot {
     display: grid;
     grid-template-columns: 32px minmax(0, 1fr);
     gap: 4px 8px;
   }
 
-  .split-area.is-split :is(.nc-foot, .cv-foot) > .nc-pickers {
+  .split-area.is-split .nc-foot > .nc-pickers {
     grid-column: 1 / -1;
     grid-row: 1;
     flex-wrap: wrap;
@@ -475,12 +475,12 @@ html[data-reduce-motion] .ca-remove {
     gap: 2px 4px;
   }
 
-  .split-area.is-split :is(.nc-foot, .cv-foot) > .ca-attach {
+  .split-area.is-split .nc-foot > .ca-attach {
     grid-column: 1;
     grid-row: 2;
   }
 
-  .split-area.is-split :is(.nc-foot, .cv-foot) > .nc-send-group {
+  .split-area.is-split .nc-foot > .nc-send-group {
     grid-column: 2;
     grid-row: 2;
     flex-wrap: wrap;
@@ -546,6 +546,10 @@ html[data-reduce-motion] .ca-remove {
   min-width: 0;
   margin-top: 8px;
 }
+/* A chat's field shares that row: its App is the mark alone, and a long
+   message or a phone gives the field a row of its own. */
+.cv-foot.is-compact-composer { margin-top: 0; }
+.cv-foot.is-compact-composer:is(.is-tall, .is-stacked) { flex-wrap: wrap; }
 :is(.cv-foot, .nc-foot).is-compact-composer > .nc-pickers { display: none; }
 .nc-compact-app { display: flex; align-items: center; gap: 7px; flex: 1 1 0; min-width: 0; height: 32px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .nc-compact-app :is(.nc-control-label, .nc-provider-name) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -555,7 +559,10 @@ html[data-reduce-motion] .ca-remove {
 .nc-compact-app:hover:not(:disabled), .nc-compact-app[aria-expanded="true"] { background: var(--bg-hover); color: var(--text-1); }
 .nc-compact-options { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; color: var(--text-3); background: transparent; cursor: pointer; }
 .nc-compact-options:hover, .nc-compact-options[aria-expanded='true'] { color: var(--text-1); background: var(--bg-hover); }
+.cv-foot:not(.is-stacked) > .nc-compact-app { flex: none; gap: 3px; }
+.cv-foot:not(.is-stacked) > .nc-compact-app > .nc-control-label { display: none; }
+@container workspace-pane (max-width: 940px) { .cv-foot .nc-app-name { display: none; } }
 .nc-compact-app:focus-visible, .nc-compact-options:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 :is(.cv-foot, .nc-foot).is-compact-composer > .nc-send-group { display: flex; flex: none; flex-wrap: nowrap; gap: 5px; margin-left: 0; }
 :is(.cv-foot, .nc-foot).is-compact-composer > .nc-send-group > .nc-meta { display: none; }
-.split-area.is-split :is(.nc-box, .cv-box) > textarea { min-height: 48px; }
+.split-area.is-split .nc-box > textarea { min-height: 48px; }

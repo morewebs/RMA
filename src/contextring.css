@@ -2,8 +2,14 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: 26px;
+  min-width: 26px;
   height: 26px;
+}
+
+.nc-ring-count {
+  color: var(--text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .nc-ring-track {

@@ -539,15 +539,17 @@
   position: relative;
   max-width: var(--cv-measure);
   margin: 0 auto;
-  padding: 12px 10px 8px;
+  padding: 6px;
 }
 
 .cv-box textarea {
   display: block;
-  width: 100%;
-  min-height: 38px;
+  box-sizing: border-box;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 32px;
   max-height: min(180px, 26dvh);
-  padding: 1px 4px;
+  padding: 5px 4px;
   border: 0;
   outline: none;
   background: none;
@@ -559,30 +561,40 @@
 }
 
 .cv-box textarea::placeholder {
+  overflow: hidden;
   color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .cv-box textarea:disabled {
   color: var(--text-3);
 }
 
+/* One row: add, the message, the pickers, send. A message longer than its
+   share of the row moves to a row of its own above. The controls stay at the
+   same edges either way, so nothing moves from under the pointer. */
 .cv-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 6px;
+  gap: 4px 6px;
 }
 
+.cv-foot > .nc-pickers { flex: 0 1 auto; }
+.cv-foot > .nc-send-group { flex: none; gap: 6px; }
+.cv-foot:is(.is-tall, .is-stacked) > textarea { order: -1; flex: 0 0 100%; }
+.cv-foot.is-tall > :is(.nc-pickers, .nc-compact-app) { margin-left: auto; }
+.cv-foot.is-stacked > textarea { min-height: 48px; }
+
 /* Counter-scaling a moving frame keeps each control on its own edge. */
-:is(.cv-box, .nc-box) > textarea,
+:is(.cv-box textarea, .nc-box > textarea),
 :is(.cv-foot, .nc-foot) > :is(.nc-pickers, .nc-compact-app, .ca-attach) {
   transform-origin: left center;
 }
 :is(.cv-foot, .nc-foot) > .nc-send-group { transform-origin: right center; }
 
 .cv-foot .nc-pickers {
-  flex: 1;
   min-width: 0;
 }
 
@@ -688,7 +700,6 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
 
   .split-area.is-split .cv-box {
     min-width: 0;
-    padding: 9px 8px 4px;
   }
 }
 

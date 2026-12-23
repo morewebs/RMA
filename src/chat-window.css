@@ -123,6 +123,9 @@
   align-items: stretch;
 }
 
+.cw-team { display: flex; align-items: center; min-width: 0; }
+.cw-team:empty { display: none; }
+
 .cw-tools {
   display: flex;
   align-items: center;

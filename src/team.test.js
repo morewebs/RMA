@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { descendantsOf, discardCopy, foldsTeamResult, isTeamTool, leadOf, rolledStatus, teamDot, teamTool, workersOf } from './team.js'
+import { descendantsOf, discardCopy, foldsTeamResult, isTeamTool, leadOf, rolledStatus, teamDot, teamGlance, teamTool, workersOf } from './team.js'
 
 const chat = (id, status, parent = null, at = 0) => ({
   id,
@@ -123,7 +123,7 @@ test('the question about a held-back clean unfolds under the rows and takes the 
   // The answer that deletes nothing has the focus, Escape gives it, and the
   // button that asked gets the focus back.
   assert.match(view, /if \(discard\) keepButton\.current\?\.focus\(/)
-  assert.match(view, /if \(event\.key === 'Escape'\) keep\(\)/)
+  assert.match(view, /if \(event\.key !== 'Escape'\) return[\s\S]{0,120}event\.preventDefault\(\)\s+keep\(\)/)
   assert.match(view, /<button ref=\{keepButton\} type="button" className="cv-team-btn" onClick=\{keep\}>\s*Keep the worktree/)
   assert.match(view, /asker\.current = event\.currentTarget\s+clean\(session, false\)/)
   assert.match(view, /if \(asker\.current\?\.isConnected\) asker\.current\.focus\(/)
@@ -136,4 +136,25 @@ test('the question about a held-back clean unfolds under the rows and takes the 
   assert.match(css, /\.cv-team-confirm p \{[^}]*overflow-wrap: anywhere;/)
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.cv-team-confirm \{\s*animation: none;/)
   assert.match(css, /html\[data-reduce-motion\] \.cv-team-confirm \{\s*animation: none;/)
+})
+
+test('the header button says who works under a chat, and who waits for the user', () => {
+  const under = (id, harness, status) => ({ id, harness, status, title: id, parent: { chat: 'lead', depth: 1, spawned_at: 1 } })
+  assert.equal(teamGlance([{ id: 'lead' }], 'lead'), null, 'no workers, no button')
+  const sessions = [{ id: 'lead' }, under('a', 'opencode', 'idle'), under('b', 'codex', 'waiting'), under('c', 'opencode', 'idle')]
+  const glance = teamGlance(sessions, 'lead')
+  assert.equal(glance.count, 3)
+  assert.deepEqual(glance.apps, ['opencode', 'codex'], 'each App once')
+  assert.equal(glance.dot, 'waiting')
+  assert.equal(glance.summary, '1 waiting for you, 2 idle')
+  assert.deepEqual(glance.waiting.map((s) => s.id), ['b'])
+})
+
+test('the workers card outlives being closed, and opens again for an answer that needs reading', () => {
+  const view = source('TeamBar.jsx')
+  assert.match(view, /hidden=\{floating && !shown\}/)
+  assert.match(view, /setNote\(session, errorCopy\(err\), \{ whileLive \}\)\s+reveal\.current\?\.\(\)/)
+  // Pinned, it stays through Esc and a press elsewhere.
+  assert.match(view, /const passing = floating && shown && !pinned/)
+  assert.match(view, /useEscLayer\(passing,/)
 })

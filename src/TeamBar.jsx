@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { CaretDown, CaretRight, GitBranch, Pause, Stop, Trash } from '@phosphor-icons/react'
+import { CaretDown, CaretRight, GitBranch, Pause, PushPin, Stop, Trash, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { errorCopy } from './error-copy.js'
 import { chatStatus } from './state/reducer.js'
-import AgentAvatar from './AgentAvatar.jsx'
+import { HarnessMark } from './brand-marks.jsx'
+import { harnessLabel } from './harness-names.js'
+import { useEscLayer } from './esc-layer.js'
 import MotionFold from './MotionFold.jsx'
 import { descendantsOf, discardCopy, isAlive, nameOf, stateWord, teamDot, teamSummary } from './team.js'
 import { requestBeside } from './team-placement.js'
@@ -39,9 +41,22 @@ function strayLine(strays) {
 /// dot language, a way into each, and Stop. Shows only for a chat that has
 /// workers. A worker is an ordinary chat - clicking its row opens it beside
 /// this one, where the user can steer, stop or take it over.
-export default function TeamBar({ chat, canAct }) {
+///
+/// On a phone it is a bar in the chat (`floating` false). Everywhere else it is
+/// a card floating in the corner under the header, opened by the header's
+/// workers button; it stays mounted while closed, so an action's answer is not
+/// lost, and `onReveal` opens it again when that answer needs reading.
+export default function TeamBar({
+  chat, canAct, floating = false, shown = true, pinned = false, onPin = null, onHide = null, onReveal = null,
+}) {
   const { api, chatApi, sessions, stopChat, stopTeam, interruptChat, thisDevice } = useConsole()
-  const [open, setOpen] = useState(true)
+  const [folded, setFolded] = useState(false)
+  const open = floating || !folded
+  const card = useRef(null)
+  const reveal = useRef(onReveal)
+  reveal.current = onReveal
+  const hide = useRef(onHide)
+  hide.current = onHide
   // A failure no row owns: one the bar's own Stop all met as a whole.
   const [error, setError] = useState(null)
   // Each row's own outcome: an action on it that failed, or a stop that did
@@ -77,6 +92,19 @@ export default function TeamBar({ chat, canAct }) {
       return next ?? prev
     })
   }, [sessions, notes])
+  // An unpinned card goes like any menu: Esc, or a press anywhere else. The
+  // button that opens it answers its own presses.
+  const passing = floating && shown && !pinned && descendantsOf(sessions, chat.id).length > 0
+  useEscLayer(passing, () => hide.current?.({ refocus: true }))
+  useEffect(() => {
+    if (!passing) return undefined
+    const away = (event) => {
+      if (card.current?.contains(event.target) || event.target.closest?.('[data-team-chip]')) return
+      hide.current?.({ refocus: false })
+    }
+    document.addEventListener('pointerdown', away, true)
+    return () => document.removeEventListener('pointerdown', away, true)
+  }, [passing])
   const members = descendantsOf(sessions, chat.id)
   if (members.length === 0) return null
   // Team actions run on the daemon that runs this chat. A lead on another
@@ -113,6 +141,7 @@ export default function TeamBar({ chat, canAct }) {
       await run()
     } catch (err) {
       setNote(session, errorCopy(err), { whileLive })
+      reveal.current?.()
     }
   }
 
@@ -136,8 +165,10 @@ export default function TeamBar({ chat, canAct }) {
       }
       setNotes(next)
       if (strays.length) setError(strayLine(strays))
+      if (strays.length || Object.keys(next).length) reveal.current?.()
     } catch (err) {
       setError(errorCopy(err))
+      reveal.current?.()
     }
   }
 
@@ -151,10 +182,12 @@ export default function TeamBar({ chat, canAct }) {
     } catch (err) {
       if (!force && err?.code === UNCOMMITTED) {
         setDiscard({ session, changes: Number(err.body?.uncommitted) || 0 })
+        reveal.current?.()
         return
       }
       setDiscard(null)
       setNote(session, errorCopy(err))
+      reveal.current?.()
     }
   }
 
@@ -164,19 +197,25 @@ export default function TeamBar({ chat, canAct }) {
   }
 
   return (
-    <section className="cv-team" aria-label="Workers">
+    <section ref={card} className={`cv-team${floating ? ' cv-team--card' : ''}`} aria-label="Workers" hidden={floating && !shown}>
       <div className="cv-team-bar">
-        <button
-          type="button"
-          className="cv-team-head"
-          onClick={() => setOpen(!open)}
-          aria-expanded={open}
-        >
-          {open ? <CaretDown size={11} /> : <CaretRight size={11} />}
-          <span className="cv-team-title">Workers ({members.length})</span>
-          {roll && <span className={`dot dot--${roll}`} />}
-          {summary && <span className="cv-team-summary">{summary}</span>}
-        </button>
+        {floating ? (
+          <div className="cv-team-head">
+            <span className="cv-team-title">Workers ({members.length})</span>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="cv-team-head"
+            onClick={() => setFolded(open)}
+            aria-expanded={open}
+          >
+            {open ? <CaretDown size={11} /> : <CaretRight size={11} />}
+            <span className="cv-team-title">Workers ({members.length})</span>
+            {roll && <span className={`dot dot--${roll}`} />}
+            {summary && <span className="cv-team-summary">{summary}</span>}
+          </button>
+        )}
         {canAct && running.length > 0 && (
           <button
             type="button"
@@ -187,6 +226,19 @@ export default function TeamBar({ chat, canAct }) {
             <Stop size={14} weight="fill" />
             Stop all
           </button>
+        )}
+        {floating && (
+          <div className="cv-team-card-tools">
+            <button type="button" className="cv-team-tool" aria-pressed={pinned} onClick={onPin}
+              aria-label={pinned ? 'Unpin workers' : 'Keep workers open'}
+              title={pinned ? 'Unpin: close when you click elsewhere' : 'Pin: keep this open'}>
+              <PushPin size={14} weight={pinned ? 'fill' : 'regular'} aria-hidden="true" />
+            </button>
+            <button type="button" className="cv-team-tool" aria-label="Close workers" title="Close"
+              onClick={() => onHide?.({ refocus: true })}>
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
         )}
       </div>
       {open && (
@@ -209,7 +261,9 @@ export default function TeamBar({ chat, canAct }) {
                 className="cv-team-row"
                 style={depth > 1 ? { paddingLeft: 6 + (depth - 1) * 16 } : undefined}
               >
-                <AgentAvatar agent={session} size={22} showAppBadge />
+                <span className="cv-team-app" role="img" aria-label={`App: ${harnessLabel(session.harness)}`} title={harnessLabel(session.harness)}>
+                  <HarnessMark harness={session.harness} size={16} />
+                </span>
                 <button
                   type="button"
                   className="cv-team-name pv"
@@ -293,7 +347,7 @@ export default function TeamBar({ chat, canAct }) {
                   so the rows below move down smoothly instead of jumping. */}
               <MotionFold open={Boolean(note)}>
                 {note && (
-                  <p className="cv-team-note" role="status" style={depth > 1 ? { marginLeft: 37 + (depth - 1) * 16 } : undefined}>
+                  <p className="cv-team-note" role="status" style={depth > 1 ? { marginLeft: 31 + (depth - 1) * 16 } : undefined}>
                     {note}
                   </p>
                 )}
@@ -312,7 +366,10 @@ export default function TeamBar({ chat, canAct }) {
             role="alertdialog"
             aria-label="Discard uncommitted work"
             onKeyDown={(event) => {
-              if (event.key === 'Escape') keep()
+              if (event.key !== 'Escape') return
+              // This Esc answers the question; the card around it stays.
+              event.preventDefault()
+              keep()
             }}
           >
             <DiscardQuestion discard={discard} />

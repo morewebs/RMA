@@ -1176,10 +1176,10 @@ function Shell({
         web
         paired={paired}
         focused={leaf.id === layout.focus}
-        compact={paneCount(layout) > 1}
         composerScope={scope}
         onOpenPlugins={paired ? null : () => goView('plugins')}
         onRename={paired ? null : () => openRename(paneChat.id)}
+        onRetitle={paired ? null : (next) => renameTo(paneChat.id, next)}
         onBack={() => (primary ? go('new') : setLayout((l) => setLeafView(l, leaf.id, 'new')))}
         searchMessage={searchMessage?.chat === paneChat.id ? searchMessage : null}
         onSearchMessageRevealed={clearSearchMessage}
@@ -1322,6 +1322,7 @@ function Shell({
                     onDropInPane={dropInPane}
                     canSplit={panesCanSplit}
                     onClosePane={closePane}
+                    onRetitle={paired ? null : renameTo}
                     layoutControl={layoutControl}
                     onCloseLayoutControl={closeLayoutControl}
                     onRoomChange={setWorkspaceRoom}

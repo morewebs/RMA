@@ -122,6 +122,18 @@ export function createMockBackend() {
       }]
       bots = [reviewer, createBotFromTemplate('release-notes-drafter', { now })]
     }
+    if (next === 'team') {
+      const lead = session('team-lead', 'Launch 3 agents and ask them to say hi', 'claude', '/preview/openremote')
+      const worker = (id, title, harness, state, extra = {}) => ({
+        ...session(id, title, harness, '/preview/openremote'), status: state,
+        parent: { chat: 'team-lead', depth: 1, spawned_at: stamp, ...extra },
+      })
+      sessions = [lead,
+        worker('team-1', 'Hi agent 1', 'opencode', 'idle'),
+        worker('team-2', 'Hi agent 2', 'codex', 'waiting'),
+        worker('team-3', 'Check the worktree branch', 'opencode', 'idle', { workspace_mode: 'worktree', worktree_branch: 'team/check-branch' }),
+      ]
+    }
     automations = []
     acpApps = []
     appSettings = {
@@ -132,6 +144,10 @@ export function createMockBackend() {
     for (const chat of sessions) {
       if (next === 'showcase') continue
       addEvent(chat, { type: 'message.added', message: { id: randomUUID(), role: 'user', text: chat.title } })
+      // The three ways an App can report its context: with a limit, without
+      // one, and not at all yet.
+      if (chat.id === 'team-lead') addEvent(chat, { type: 'context.used', used: 40_307, window: 1_000_000 })
+      if (chat.id === 'team-1') addEvent(chat, { type: 'context.used', used: 14_805 })
       if (chat.id === 'design-review') {
         addEvent(chat, { type: 'tool.started', name: 'write', turn: 1, input: { path: '/preview/openremote/hello.md', content: '# Hello\n\nThis file is sample data.\n\n- Created from a tool event\n- Expand to inspect the content\n' } })
         addEvent(chat, { type: 'tool.result', name: 'write', turn: 1, output: 'Created file successfully: hello.md', is_error: false })
@@ -275,7 +291,7 @@ export function createMockBackend() {
         if (raw) body = JSON.parse(raw)
       }
       if (path === '/__preview/reset' && method === 'POST') {
-        if (!['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase'].includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
+        if (!['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team'].includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
         reset(body.scenario)
         return reply(res, { ok: true, scenario })
       }

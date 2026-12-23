@@ -83,6 +83,10 @@ import { errorCopy } from './error-copy.js'
 import { isTeamTool, teamTool } from './team.js'
 import { requestBeside } from './team-placement.js'
 import TeamBar from './TeamBar.jsx'
+import TeamChip from './TeamChip.jsx'
+import { loadPrefs, savePrefs } from './settings.js'
+import { COMPACT_CHAT_VIEW_WIDTH } from './compact-composer.js'
+import { useComposerGrow } from './use-composer-grow.js'
 import PluginComposerButtons from './PluginComposerButtons.jsx'
 import { allowsIntegrations } from './integration-mode.js'
 import TurnRevertModal from './TurnRevertModal.jsx'
@@ -588,15 +592,15 @@ const LIVE_SETTINGS = {
 
 export default function ChatView({
   chat, onBack, focused = true, web = false, paired = false, onOpenPlugins = null, composerScope = null,
-  compact = false, onRename = null, searchMessage = null, onSearchMessageRevealed,
+  onRename = null, onRetitle = null, searchMessage = null, onSearchMessageRevealed,
   onPopOut = null, popoutHeader = false, sideChatOpen: controlledSideChatOpen = undefined, onSideChatOpenChange = null,
-  popoutActionsRef = null,
+  popoutActionsRef = null, teamSlot = null,
 }) {
   const privacy = usePrivacyMode()
   const phone = usePhoneLayout()
   const viewRef = useRef(null)
-  const narrowComposer = useCompactComposer(viewRef)
-  const compactControls = compact || phone || narrowComposer
+  const narrowComposer = useCompactComposer(viewRef, COMPACT_CHAT_VIEW_WIDTH)
+  const compactControls = phone || narrowComposer
   const {
     capabilities,
     capabilitiesFor,
@@ -682,6 +686,13 @@ export default function ChatView({
     else setInternalSideChatOpen(resolved)
   }
   const headerBridgeRef = useRef(null)
+  // The workers card: opened by the header's button, or kept open by its pin.
+  const [teamPinned, setTeamPinned] = useState(() => loadPrefs().pin_workers)
+  const [teamOpen, setTeamOpen] = useState(teamPinned)
+  const teamChipRef = useRef(null)
+  const teamChip = phone ? null : (
+    <TeamChip buttonRef={teamChipRef} sessions={sessions} chatId={chat.id} open={teamOpen} onToggle={() => setTeamOpen((open) => !open)} />
+  )
   const [sideAnchor, setSideAnchor] = useState(null)
   const [sideQuestion, setSideQuestion] = useState('')
   const [rewindingId, setRewindingId] = useState(null)
@@ -869,6 +880,7 @@ export default function ChatView({
   const scrollRef = useRef(null)
   const composerBoxRef = useRef(null)
   const inputRef = useRef(null)
+  const tallMessage = useComposerGrow(inputRef, text)
   const threadRef = useRef(null)
   const followLatest = useRef(true)
   const rail = railItems(chat)
@@ -1845,6 +1857,10 @@ export default function ChatView({
           error={headerError}
           onClearError={() => setHeaderError(null)}
           onRename={onRename}
+          onRetitle={onRetitle}
+          team={teamChip}
+          teamSlot={teamSlot}
+          stacked={phone}
           onDetails={() => setSlashDialog('status')}
           onRefresh={handleRefresh}
           canRefresh={canRefresh}
@@ -1867,7 +1883,18 @@ export default function ChatView({
       {/* The workers this chat's agent started: each one's state, a way
           into it, Stop. Only for a chat that has workers. */}
       <ComponentBoundary key={chat.id + ":team"} label="Team status">
-        <TeamBar chat={chat} canAct={reachable} />
+        <div className={phone ? undefined : 'cv-team-corner'}>
+        <TeamBar chat={chat} canAct={reachable} floating={!phone} shown={teamOpen} pinned={teamPinned}
+          onPin={() => {
+            savePrefs({ pin_workers: !teamPinned })
+            setTeamPinned(!teamPinned)
+          }}
+          onHide={({ refocus }) => {
+            setTeamOpen(false)
+            if (refocus) teamChipRef.current?.focus({ preventScroll: true })
+          }}
+          onReveal={() => setTeamOpen(true)} />
+        </div>
       </ComponentBoundary>
       {!paired && (activeBotId || canvasOpen || sessionApprovals.length > 0 || carryOnReady) && (
         <div className="bs-chat-bot-bar" role="region" aria-label="Bot chat controls">
@@ -2080,53 +2107,55 @@ export default function ChatView({
             </div>
           )}
           <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={harnessText ?? 'This app'} />
-          <textarea
-            ref={inputRef}
-            aria-label="Message"
-            value={text}
-            onFocus={() => {
-              claimText()
-              claimPictures()
-            }}
-            onPaste={attachInput.onPaste}
-            onChange={(e) => {
-              setText(e.target.value)
-              menus.track(e)
-            }}
-            onKeyUp={menus.track}
-            onClick={menus.track}
-            onKeyDown={(e) => {
-              // The / and @ menus take their keys first.
-              if (menus.onKeyDown(e)) return
-              // A phone's keyboard Enter is a new line; the send button sends.
-              // Ctrl/Cmd+Enter is Steer's (the keyboard catalog's).
-              if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !phone && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                send()
-              }
-              // Up on an empty composer brings the last queued message back.
-              if (e.key === 'ArrowUp' && !text && queue.length > 0 && !phone) {
-                e.preventDefault()
-                pullBack(queue[queue.length - 1])
-              }
-            }}
-            placeholder={
-              blocked ??
-              (canCompose
-                ? delivery.send === 'dismiss'
-                  ? 'Send a message'
-                  : pendingDecision
-                  ? 'Decide above - or queue a message'
-                  : turnOpen
-                    ? 'Queue a message'
-                    : 'Send a message'
-                : 'This chat never started. Start a new chat to try again.')
-            }
-            disabled={!canCompose || !reachable}
-            spellCheck={false}
-          />
-          <div className={`cv-foot${compactControls ? ' is-compact-composer' : ''}`}>
+          <div className={`cv-foot${compactControls ? ' is-compact-composer' : ''}${phone ? ' is-stacked' : tallMessage ? ' is-tall' : ''}`}>
             {attachInput.button}
+            <textarea
+              ref={inputRef}
+              aria-label="Message"
+              rows={1}
+              title={blocked ?? undefined}
+              value={text}
+              onFocus={() => {
+                claimText()
+                claimPictures()
+              }}
+              onPaste={attachInput.onPaste}
+              onChange={(e) => {
+                setText(e.target.value)
+                menus.track(e)
+              }}
+              onKeyUp={menus.track}
+              onClick={menus.track}
+              onKeyDown={(e) => {
+                // The / and @ menus take their keys first.
+                if (menus.onKeyDown(e)) return
+                // A phone's keyboard Enter is a new line; the send button sends.
+                // Ctrl/Cmd+Enter is Steer's (the keyboard catalog's).
+                if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !phone && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  send()
+                }
+                // Up on an empty composer brings the last queued message back.
+                if (e.key === 'ArrowUp' && !text && queue.length > 0 && !phone) {
+                  e.preventDefault()
+                  pullBack(queue[queue.length - 1])
+                }
+              }}
+              placeholder={
+                blocked ??
+                (canCompose
+                  ? delivery.send === 'dismiss'
+                    ? 'Send a message'
+                    : pendingDecision
+                    ? 'Decide above - or queue a message'
+                    : turnOpen
+                      ? 'Queue a message'
+                      : 'Send a message'
+                  : 'This chat never started. Start a new chat to try again.')
+              }
+              disabled={!canCompose || !reachable}
+              spellCheck={false}
+            />
             {compactControls && <button type="button" className="nc-compact-app" data-picker="harness"
               onClick={togglePicker('harness')} aria-haspopup="listbox"
               aria-expanded={picker?.kind === 'harness'}
@@ -2148,7 +2177,7 @@ export default function ChatView({
                 title="Switch App in this chat"
               >
                 <HarnessMark harness={chat.harness} size={16} />
-                {harnessText}
+                <span className="nc-app-name">{harnessText}</span>
                 <CaretDown className="nc-picker-caret" size={13} aria-hidden="true" />
               </button>}
               {picker?.kind === 'harness' && <PickerMenu label="App" portal place="above" searchPlaceholder="Search apps"
@@ -2371,18 +2400,12 @@ export default function ChatView({
                   }
                 />
               )}
-              {/* The ring renders wherever usage is known - the composer's
-                  one live element; a claude chat carries it from its first
-                  breath at zero. Codex reports its window too; claude
-                  reports usage only, so the fill rides a nominal window
-                  and the card says so. */}
+              {/* Only what the App reported: a limit it never named is not
+                  guessed. Claude Code reports on every turn, so its ring holds
+                  its place from the start. */}
               {(chat.context?.used != null || chat.harness === 'claude') && (
                 <ComponentBoundary label="Context usage" fallback={null}>
-                  <ContextRing
-                  used={chat.context?.used ?? 0}
-                  window={chat.context?.window ?? (chat.harness === 'claude' ? 200_000 : 0)}
-                    nominal={chat.context?.window == null}
-                  />
+                  <ContextRing used={chat.context?.used ?? null} window={chat.context?.window ?? null} />
                 </ComponentBoundary>
               )}
               <ChatSendActions
