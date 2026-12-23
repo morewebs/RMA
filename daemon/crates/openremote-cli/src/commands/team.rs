@@ -68,8 +68,8 @@ pub enum TeamCommand {
         /// Target machine: workers start on this one only ("local"), for now.
         #[arg(long)]
         machine: Option<String>,
-        /// Wait up to N seconds (at most 40) for the worker's report after
-        /// spawning; run `team wait` to keep waiting.
+        /// Wait up to N seconds for the worker's report after spawning (the
+        /// longest is as for `team wait`); run `team wait` to keep waiting.
         #[arg(long)]
         wait: Option<u64>,
         /// Lead chat id (defaults to RMA_CHAT_ID / OPENREMOTE_CHAT_ID).
@@ -82,19 +82,30 @@ pub enum TeamCommand {
         #[arg(long)]
         chat: Option<String>,
     },
-    /// Read a worker's condensed transcript.
+    /// Read what a worker did: its newest message, or the ones asked for.
     Read {
         agent: String,
+        /// This many messages, whole (0: all that fit).
         #[arg(long)]
         tail: Option<usize>,
+        /// The messages before this number, as the last read gave it.
+        #[arg(long)]
+        before: Option<usize>,
         #[arg(long)]
         chat: Option<String>,
     },
-    /// Inspect git status and diff for a worker.
+    /// Inspect git status and diff for a worker. A long diff comes in pages.
     Diff {
         agent: String,
+        /// The changed files and their counts only.
         #[arg(long)]
         stat: bool,
+        /// Only this file or folder.
+        #[arg(long)]
+        path: Option<String>,
+        /// Which page of a long diff (from 1).
+        #[arg(long)]
+        page: Option<usize>,
         #[arg(long)]
         chat: Option<String>,
     },
@@ -105,7 +116,8 @@ pub enum TeamCommand {
         /// Wait mode: "any" (first report) or "all" (all targeted workers settle).
         #[arg(long, default_value = "any")]
         mode: String,
-        /// Timeout in seconds (1..=40, default 30).
+        /// Timeout in seconds (default 30). The longest is 240 for a chat on
+        /// Claude Code or Codex, and 40 on other Apps.
         #[arg(long, default_value_t = 30)]
         timeout: u64,
         #[arg(long)]
@@ -639,24 +651,39 @@ pub async fn run_team(cmd: TeamCommand, ctx: &ExecContext) -> Result<CommandOutp
             }
             Ok(CommandOutput::new(val).with_human(human))
         }
-        TeamCommand::Read { agent, tail, chat } => {
+        TeamCommand::Read {
+            agent,
+            tail,
+            before,
+            chat,
+        } => {
             let id = resolve_team_chat(chat, ctx).await?;
             let mut args = json!({ "action": "read", "agent": agent });
             if let Some(t) = tail {
                 args["tail"] = json!(t);
             }
+            if let Some(before) = before {
+                args["before"] = json!(before);
+            }
             let (val, human) = run_agent_call(ctx, &id, "agents_query", args).await?;
             Ok(CommandOutput::new(val).with_human(human))
         }
-        TeamCommand::Diff { agent, stat, chat } => {
+        TeamCommand::Diff {
+            agent,
+            stat,
+            path,
+            page,
+            chat,
+        } => {
             let id = resolve_team_chat(chat, ctx).await?;
-            let (val, human) = run_agent_call(
-                ctx,
-                &id,
-                "agents_query",
-                json!({ "action": "diff", "agent": agent, "stat": stat }),
-            )
-            .await?;
+            let mut args = json!({ "action": "diff", "agent": agent, "stat": stat });
+            if let Some(path) = path {
+                args["path"] = json!(path);
+            }
+            if let Some(page) = page {
+                args["page"] = json!(page);
+            }
+            let (val, human) = run_agent_call(ctx, &id, "agents_query", args).await?;
             Ok(CommandOutput::new(val).with_human(human))
         }
         TeamCommand::Wait {

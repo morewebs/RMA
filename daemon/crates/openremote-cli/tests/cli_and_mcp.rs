@@ -1054,6 +1054,9 @@ async fn team_cli_skill_works_offline_and_team_commands_use_rma_chat_id() {
         vec!["team", "harnesses"],
         vec!["team", "list"],
         vec!["team", "diff", CHAT_2, "--stat"],
+        vec!["team", "diff", CHAT_2, "--path", "src/a.rs", "--page", "2"],
+        vec!["team", "read", CHAT_2, "--before", "5", "--tail", "1"],
+        vec!["team", "wait", "--timeout", "240"],
         vec!["team", "clean", CHAT_2],
         vec!["team", "stop-all"],
     ] {

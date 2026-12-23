@@ -32,6 +32,8 @@ const ERROR_GRACE: Duration = Duration::from_secs(2);
 /// How many of a settled chat's newest events are read to learn how its
 /// last turn ended.
 const SETTLED_TAIL_EVENTS: u64 = 200;
+/// A wait for workers: longer than the daemon lets one take.
+const TEAM_WAIT_TIMEOUT: Duration = Duration::from_secs(275);
 const LONG_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_JSON_BODY_BYTES: usize = 16 * 1024 * 1024;
@@ -735,6 +737,14 @@ impl DaemonClient {
         });
         if outside_turn {
             body["outside_turn"] = Value::Bool(true);
+        }
+        let waits = name == "agents_wait"
+            || (name == "agents_query" && body["arguments"]["action"] == "wait");
+        if waits {
+            body["holds_s"] = json!(TEAM_WAIT_TIMEOUT.as_secs());
+            return self
+                .request_json(Method::POST, &path, Some(body), true, TEAM_WAIT_TIMEOUT)
+                .await;
         }
         self.post(&path, body).await
     }
