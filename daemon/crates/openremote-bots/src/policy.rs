@@ -5,13 +5,17 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::guard::{GuardAction, GuardRequest, GuardRule, SafetyGuard};
-use crate::hash::{constant_time_eq, hmac_sha256_hex};
+use crate::guard::{
+    GuardAction, GuardRequest, GuardRule, SafetyGuard, bot_tool_names, canonical_bot_tool,
+};
+use crate::hash::{constant_time_eq, hmac_sha256_hex, sha256_hex};
 use crate::model::{BotError, ConnectorKind, now_ms};
 use crate::store::write_atomic;
 
@@ -19,6 +23,16 @@ const POLICY_STATE_FILE: &str = "policy-state.json";
 const AUDIT_EVENTS_FILE: &str = "audit-events.jsonl";
 /// Maximum audit rows returned by a single CSV export.
 pub const MAX_CSV_EXPORT_ROWS: usize = 5_000;
+/// How long an allowed approval waits for its call before it lapses.
+pub const APPROVAL_TTL_MS: i64 = 60 * 60 * 1000;
+
+/// Held across every read-change-write of the policy file, so two calls at the
+/// same moment cannot both spend one approval.
+static STATE_WRITE: Mutex<()> = Mutex::new(());
+
+fn lock_state() -> MutexGuard<'static, ()> {
+    STATE_WRITE.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Errors returned by policy and boundary validation.
 #[derive(Debug, Error)]
@@ -626,7 +640,10 @@ impl BoundaryRule {
             }
         }
         if let Some(ref pat) = self.tool_pattern {
-            if !simple_glob_match(pat, &ctx.tool_name) {
+            if !bot_tool_names(&ctx.tool_name)
+                .into_iter()
+                .any(|name| simple_glob_match(pat, name))
+            {
                 return false;
             }
         }
@@ -794,8 +811,112 @@ pub struct PendingApproval {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action_kind: Option<SemanticActionKind>,
     pub handoff_only: bool,
-    pub status: String, // "pending" | "allowed" | "denied" | "did_it_myself"
+    /// "pending" | "allowed" | "used" | "withdrawn" | "denied" | "did_it_myself"
+    pub status: String,
     pub created_at_ms: i64,
+    /// [`hash_arguments`] of the call this was asked for. Approvals saved
+    /// before calls were recorded have none, and let nothing through.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments_sha256: Option<String>,
+    /// True when the answer can only cover this one call, never the
+    /// conversation or every later call.
+    #[serde(default)]
+    pub once_only: bool,
+    /// When an allowed approval lapses if its call has not come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<i64>,
+}
+
+impl PendingApproval {
+    fn is_for(&self, ctx: &PolicyEvalContext, arguments_sha256: &str) -> bool {
+        self.session_id == ctx.session_id
+            && self.bot_id == ctx.bot_id
+            && same_tool(&self.tool_name, &ctx.tool_name)
+            && self.arguments_sha256.as_deref() == Some(arguments_sha256)
+    }
+
+    fn lets_through(&self, now: i64) -> bool {
+        self.status == "allowed"
+            && !self.handoff_only
+            && self.expires_at_ms.is_some_and(|at| now < at)
+    }
+}
+
+fn same_tool(a: &str, b: &str) -> bool {
+    canonical_bot_tool(a) == canonical_bot_tool(b)
+}
+
+/// Hash of a call's arguments that does not depend on the order of their keys.
+/// Missing arguments and an empty object count as the same call.
+pub fn hash_arguments(arguments: &Value) -> String {
+    fn write(value: &Value, out: &mut String) {
+        match value {
+            Value::Object(map) => {
+                let mut entries: Vec<_> = map.iter().collect();
+                entries.sort_by(|a, b| a.0.cmp(b.0));
+                out.push('{');
+                for (i, (key, item)) in entries.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&Value::from(key.as_str()).to_string());
+                    out.push(':');
+                    write(item, out);
+                }
+                out.push('}');
+            }
+            Value::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write(item, out);
+                }
+                out.push(']');
+            }
+            scalar => out.push_str(&scalar.to_string()),
+        }
+    }
+    let mut canonical = String::new();
+    if arguments.is_null() {
+        canonical.push_str("{}");
+    } else {
+        write(arguments, &mut canonical);
+    }
+    sha256_hex(canonical.as_bytes())
+}
+
+/// Arguments that are only text to store: document bodies and memory. Saving
+/// the words "DROP TABLE" runs nothing, so the shell and SQL checks skip them.
+fn stored_text_arguments(tool: &str) -> &'static [&'static str] {
+    match tool {
+        "artifact_create" => &["title", "content"],
+        "artifact_edit" => &["edits"],
+        "artifact_patch" => &["ops"],
+        "bot_memory_append" => &["entry"],
+        "bot_memory_update" => &["content"],
+        "manage_memory" => &["fact", "user_message"],
+        _ => &[],
+    }
+}
+
+/// The call without its stored text, or `None` when all of it must be checked.
+fn command_text(ctx: &PolicyEvalContext) -> Option<String> {
+    let stored = stored_text_arguments(&ctx.tool_name);
+    if stored.is_empty() {
+        return None;
+    }
+    let mut out = ctx.command_or_target.clone();
+    for arg in &ctx.args {
+        let Ok(Value::Object(mut fields)) = serde_json::from_str::<Value>(arg) else {
+            return None;
+        };
+        fields.retain(|key, _| !stored.contains(&key.as_str()));
+        out.push(' ');
+        out.push_str(&Value::Object(fields).to_string());
+    }
+    Some(out)
 }
 
 /// User-level approval preferences (`Extra Vigilant`, host command policy).
@@ -886,6 +1007,22 @@ pub struct WhatIfLayerResult {
 pub struct WhatIfResult {
     pub final_verdict: PolicyVerdict,
     pub layers: Vec<WhatIfLayerResult>,
+    /// For an `Ask`: the answer can only cover this one call.
+    #[serde(default)]
+    pub once_only: bool,
+}
+
+/// What [`PolicyStore::authorize_call`] decided about one tool call.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CallAuthorization {
+    pub verdict: PolicyVerdict,
+    pub layers: Vec<WhatIfLayerResult>,
+    /// The approval to show for an `Ask` or `Handoff`, or the one this call
+    /// just spent for an `Allow`.
+    pub approval: Option<PendingApproval>,
+    /// False when the same call was already waiting for an answer, so the
+    /// person need not be told twice.
+    pub newly_asked: bool,
 }
 
 /// Immutable audit event stored in `<data_dir>/audit-events.jsonl`.
@@ -1004,6 +1141,7 @@ impl PolicyStore {
                 r.cedar_text = Some(r.render_cedar());
             }
         }
+        let _guard = lock_state();
         let mut state = self.load()?;
         state.boundaries = rules.clone();
         self.save(&state)?;
@@ -1018,6 +1156,7 @@ impl PolicyStore {
         &self,
         prefs: ApprovalPreferences,
     ) -> Result<ApprovalPreferences, PolicyError> {
+        let _guard = lock_state();
         let mut state = self.load()?;
         state.preferences = prefs.clone();
         self.save(&state)?;
@@ -1031,6 +1170,7 @@ impl PolicyStore {
         app_id: impl Into<String>,
         resource_id: impl Into<String>,
     ) -> Result<(), PolicyError> {
+        let _guard = lock_state();
         let mut state = self.load()?;
         let sid = session_id.into();
         let aid = app_id.into();
@@ -1059,6 +1199,7 @@ impl PolicyStore {
         app_id: &str,
         resource_id: &str,
     ) -> Result<(), PolicyError> {
+        let _guard = lock_state();
         let mut state = self.load()?;
         let mut changed = false;
         for rec in &mut state.session_creations {
@@ -1089,14 +1230,24 @@ impl PolicyStore {
     }
 
     pub fn revoke_conversation_grant(&self, id: &str) -> Result<bool, PolicyError> {
+        let _guard = lock_state();
         let mut state = self.load()?;
-        let before = state.conversation_grants.len();
-        state.conversation_grants.retain(|g| g.id != id);
-        let removed = state.conversation_grants.len() != before;
-        if removed {
-            self.save(&state)?;
+        let Some(at) = state.conversation_grants.iter().position(|g| g.id == id) else {
+            return Ok(false);
+        };
+        let grant = state.conversation_grants.remove(at);
+        // The yes that made this grant must not outlive it as a one-call pass.
+        for approval in &mut state.pending_approvals {
+            if approval.status == "allowed"
+                && approval.session_id == grant.session_id
+                && approval.bot_id == grant.bot_id
+                && same_tool(&approval.tool_name, &grant.tool_name)
+            {
+                approval.status = "withdrawn".to_string();
+            }
         }
-        Ok(removed)
+        self.save(&state)?;
+        Ok(true)
     }
 
     pub fn list_pending_approvals(
@@ -1121,6 +1272,7 @@ impl PolicyStore {
         action_kind: Option<SemanticActionKind>,
         handoff_only: bool,
     ) -> Result<PendingApproval, PolicyError> {
+        let _guard = lock_state();
         let mut state = self.load()?;
         let item = PendingApproval {
             id: format!("apr-{}", Uuid::new_v4().simple()),
@@ -1132,25 +1284,142 @@ impl PolicyStore {
             handoff_only,
             status: "pending".to_string(),
             created_at_ms: now_ms(),
+            arguments_sha256: None,
+            once_only: handoff_only,
+            expires_at_ms: None,
         };
         state.pending_approvals.push(item.clone());
         self.save(&state)?;
         Ok(item)
     }
 
-    /// Resolves a pending approval, installing conversation or always-allow grants when chosen.
+    /// Decides one tool call. An `Ask` first looks for an approval of this very
+    /// call (same chat, bot, tool and arguments) that is allowed, unspent and
+    /// not lapsed: that one is spent and the call goes through. Otherwise the
+    /// call is put to the person, once however often it is repeated. A deny
+    /// always wins, whatever was approved.
+    pub fn authorize_call(
+        &self,
+        ctx: &PolicyEvalContext,
+        arguments: &Value,
+        guard_rules: &[GuardRule],
+    ) -> Result<CallAuthorization, PolicyError> {
+        let ctx = PolicyEvalContext {
+            args: vec![arguments.to_string()],
+            ..ctx.clone()
+        };
+        let arguments_sha256 = hash_arguments(arguments);
+        let _guard = lock_state();
+        let mut state = self.load()?;
+        let mut result = evaluate(&state, &ctx, guard_rules);
+        let (summary, action_kind, handoff_only) = match &result.final_verdict {
+            PolicyVerdict::Allow { .. } | PolicyVerdict::Deny { .. } => {
+                return Ok(CallAuthorization {
+                    verdict: result.final_verdict,
+                    layers: result.layers,
+                    approval: None,
+                    newly_asked: false,
+                });
+            }
+            PolicyVerdict::Ask {
+                reason,
+                action_kind,
+            } => (reason.clone(), *action_kind, false),
+            PolicyVerdict::Handoff {
+                reason,
+                action_kind,
+            } => (reason.clone(), Some(*action_kind), true),
+        };
+
+        let now = now_ms();
+        if !handoff_only {
+            if let Some(approval) = state
+                .pending_approvals
+                .iter_mut()
+                .find(|a| a.is_for(&ctx, &arguments_sha256) && a.lets_through(now))
+            {
+                approval.status = "used".to_string();
+                let approval = approval.clone();
+                self.save(&state)?;
+                result.layers.push(WhatIfLayerResult {
+                    layer: "approval".to_string(),
+                    outcome: "allow_once".to_string(),
+                    detail: format!("Approval {} was given for this call", approval.id),
+                });
+                return Ok(CallAuthorization {
+                    verdict: PolicyVerdict::Allow {
+                        reason: format!("Approved once by approval {}", approval.id),
+                        dry_run_forbid_rule: dry_run_forbid_rule(&state, &ctx),
+                    },
+                    layers: result.layers,
+                    approval: Some(approval),
+                    newly_asked: false,
+                });
+            }
+        }
+
+        let waiting = state.pending_approvals.iter().find(|a| {
+            a.status == "pending"
+                && a.handoff_only == handoff_only
+                && a.action_kind == action_kind
+                && a.once_only == (handoff_only || result.once_only)
+                && a.is_for(&ctx, &arguments_sha256)
+        });
+        let (approval, newly_asked) = match waiting {
+            Some(approval) => (approval.clone(), false),
+            None => {
+                let approval = PendingApproval {
+                    id: format!("apr-{}", Uuid::new_v4().simple()),
+                    session_id: ctx.session_id.clone(),
+                    bot_id: ctx.bot_id.clone(),
+                    tool_name: ctx.tool_name.clone(),
+                    summary,
+                    action_kind,
+                    handoff_only,
+                    status: "pending".to_string(),
+                    created_at_ms: now,
+                    arguments_sha256: Some(arguments_sha256),
+                    once_only: handoff_only || result.once_only,
+                    expires_at_ms: None,
+                };
+                state.pending_approvals.push(approval.clone());
+                self.save(&state)?;
+                (approval, true)
+            }
+        };
+        Ok(CallAuthorization {
+            verdict: result.final_verdict,
+            layers: result.layers,
+            approval: Some(approval),
+            newly_asked,
+        })
+    }
+
+    /// Resolves a pending approval. Any kind of yes lets the call it was asked
+    /// for through once. A yes for the conversation or for always also covers
+    /// later calls, unless the approval is once-only. An approval that is
+    /// already settled is returned as it stands, except that a yes not yet
+    /// used can still be turned into a no.
     pub fn decide_approval(
         &self,
         approval_id: &str,
         decision: ApprovalDecisionKind,
     ) -> Result<PendingApproval, PolicyError> {
+        let _guard = lock_state();
         let mut state = self.load()?;
         let idx = state
             .pending_approvals
             .iter()
             .position(|a| a.id == approval_id)
             .ok_or_else(|| PolicyError::NotFound(approval_id.to_string()))?;
-        let (session_id, bot_id, tool_name, action_kind) = {
+        {
+            let a = &state.pending_approvals[idx];
+            let taking_back = a.status == "allowed" && decision == ApprovalDecisionKind::Deny;
+            if a.status != "pending" && !taking_back {
+                return Ok(a.clone());
+            }
+        }
+        let (session_id, bot_id, tool_name, action_kind, once_only) = {
             let a = &mut state.pending_approvals[idx];
             a.status = match decision {
                 ApprovalDecisionKind::AllowOnce
@@ -1159,14 +1428,22 @@ impl PolicyStore {
                 ApprovalDecisionKind::Deny => "denied".to_string(),
                 ApprovalDecisionKind::DidItMyself => "did_it_myself".to_string(),
             };
+            a.expires_at_ms = (a.status == "allowed").then(|| now_ms() + APPROVAL_TTL_MS);
             (
                 a.session_id.clone(),
                 a.bot_id.clone(),
                 a.tool_name.clone(),
                 a.action_kind,
+                a.once_only,
             )
         };
-        if decision == ApprovalDecisionKind::AllowConversation {
+        // "Always" on an ask with no action kind comes from Extra Vigilant,
+        // which a standing rule cannot switch off. It holds for the chat.
+        let for_conversation = decision == ApprovalDecisionKind::AllowConversation
+            || (decision == ApprovalDecisionKind::AlwaysAllow && action_kind.is_none());
+        if once_only {
+            // The one call is all this yes can cover.
+        } else if for_conversation {
             state.conversation_grants.push(ConversationGrant {
                 id: format!("cg-{}", Uuid::new_v4().simple()),
                 session_id,
@@ -1192,264 +1469,7 @@ impl PolicyStore {
         ctx: &PolicyEvalContext,
         guard_rules: &[GuardRule],
     ) -> Result<WhatIfResult, PolicyError> {
-        let state = self.load()?;
-        let mut layers = Vec::new();
-        let mut dry_run_forbid_rule: Option<String> = None;
-
-        // Layer 1: Cedar-style Boundaries (forbid > permit, fail-closed on non-empty permit set).
-        let active_boundaries: Vec<&BoundaryRule> =
-            state.boundaries.iter().filter(|r| r.enabled).collect();
-        let mut matched_forbid: Option<&BoundaryRule> = None;
-        let mut has_permit_rules = false;
-        let mut matched_permit: Option<&BoundaryRule> = None;
-        for rule in &active_boundaries {
-            if rule.effect == BoundaryEffect::Permit && !rule.dry_run {
-                has_permit_rules = true;
-            }
-            if rule.matches(ctx) {
-                match rule.effect {
-                    BoundaryEffect::Forbid => {
-                        if rule.dry_run {
-                            dry_run_forbid_rule = Some(rule.id.clone());
-                        } else if matched_forbid.is_none() {
-                            matched_forbid = Some(rule);
-                        }
-                    }
-                    BoundaryEffect::Permit => {
-                        if matched_permit.is_none() {
-                            matched_permit = Some(rule);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(forbid) = matched_forbid {
-            layers.push(WhatIfLayerResult {
-                layer: "boundaries".to_string(),
-                outcome: "deny".to_string(),
-                detail: format!("Forbid boundary '{}' matched", forbid.name),
-            });
-            return Ok(WhatIfResult {
-                final_verdict: PolicyVerdict::Deny {
-                    reason: format!("Blocked by boundary '{}'", forbid.name),
-                    matched_rule_id: Some(forbid.id.clone()),
-                },
-                layers,
-            });
-        }
-        if has_permit_rules && matched_permit.is_none() {
-            layers.push(WhatIfLayerResult {
-                layer: "boundaries".to_string(),
-                outcome: "deny".to_string(),
-                detail: "Permit boundaries exist and none permitted this action (fail-closed)"
-                    .to_string(),
-            });
-            return Ok(WhatIfResult {
-                final_verdict: PolicyVerdict::Deny {
-                    reason: "Not permitted by active Boundaries (fail-closed)".to_string(),
-                    matched_rule_id: None,
-                },
-                layers,
-            });
-        }
-        layers.push(WhatIfLayerResult {
-            layer: "boundaries".to_string(),
-            outcome: if dry_run_forbid_rule.is_some() {
-                "dry_run_forbid".to_string()
-            } else {
-                "pass".to_string()
-            },
-            detail: dry_run_forbid_rule
-                .as_ref()
-                .map(|id| format!("Dry-run forbid rule '{id}' matched (logged only)"))
-                .unwrap_or_else(|| "No forbidding boundary matched".to_string()),
-        });
-
-        // Layer 2: SafetyGuard deterministic rules (ExplicitDeny > HardcodedHighRisk > LastingOnly).
-        let guard = SafetyGuard::new(guard_rules.to_vec());
-        let guard_req = GuardRequest {
-            bot_id: ctx.bot_id.clone(),
-            tool: ctx.tool_name.clone(),
-            command_or_target: ctx.command_or_target.clone(),
-            args: ctx.args.clone(),
-            lasting_only: ctx.lasting_only,
-            actor: Some(ctx.actor_id.clone()),
-            connector: ctx.connector,
-        };
-        let guard_decision = guard.evaluate(&guard_req);
-        if guard_decision.action == GuardAction::Deny {
-            layers.push(WhatIfLayerResult {
-                layer: "safety_guard".to_string(),
-                outcome: "deny".to_string(),
-                detail: guard_decision.reason.clone(),
-            });
-            return Ok(WhatIfResult {
-                final_verdict: PolicyVerdict::Deny {
-                    reason: guard_decision.reason,
-                    matched_rule_id: guard_decision.matched_rule_id,
-                },
-                layers,
-            });
-        }
-        if guard_decision.action == GuardAction::AlwaysAsk {
-            layers.push(WhatIfLayerResult {
-                layer: "safety_guard".to_string(),
-                outcome: "always_ask".to_string(),
-                detail: guard_decision.reason.clone(),
-            });
-            return Ok(WhatIfResult {
-                final_verdict: PolicyVerdict::Ask {
-                    reason: guard_decision.reason,
-                    action_kind: None,
-                },
-                layers,
-            });
-        }
-        layers.push(WhatIfLayerResult {
-            layer: "safety_guard".to_string(),
-            outcome: format!("{:?}", guard_decision.action).to_ascii_lowercase(),
-            detail: guard_decision.reason.clone(),
-        });
-
-        // Layer 3: Proactive finding & Desktop Host Folder override.
-        if (ctx.proactive_origin || ctx.host_folder_write) && !ctx.read_only_hint {
-            let reason = if ctx.proactive_origin {
-                "Task started from a proactive finding requires approval for every write"
-                    .to_string()
-            } else {
-                "Writing inside a mounted host folder requires explicit confirmation".to_string()
-            };
-            layers.push(WhatIfLayerResult {
-                layer: "origin_override".to_string(),
-                outcome: "ask".to_string(),
-                detail: reason.clone(),
-            });
-            return Ok(WhatIfResult {
-                final_verdict: PolicyVerdict::Ask {
-                    reason,
-                    action_kind: None,
-                },
-                layers,
-            });
-        }
-
-        // Layer 4: 6 Semantic Action Kinds + Session-Created Resource Exemption + Scoped Grants.
-        let classify_input = ActionClassifyInput {
-            tool_name: ctx.tool_name.clone(),
-            destructive_hint: ctx.destructive_hint,
-            read_only_hint: ctx.read_only_hint,
-            action_intent: ctx.action.clone(),
-            url: ctx.url.clone(),
-            element_role: ctx.element_role.clone(),
-            element_name: ctx.element_name.clone(),
-            input_type: ctx.input_type.clone(),
-            prose_body: None,
-        };
-        if let Some(cls) = classify_semantic_action(&classify_input) {
-            if cls.requires_human_handoff {
-                let reason =
-                    "Website password or 2FA change must be completed by the human".to_string();
-                layers.push(WhatIfLayerResult {
-                    layer: "semantic_action_kind".to_string(),
-                    outcome: "handoff".to_string(),
-                    detail: reason.clone(),
-                });
-                return Ok(WhatIfResult {
-                    final_verdict: PolicyVerdict::Handoff {
-                        reason,
-                        action_kind: cls.kind,
-                    },
-                    layers,
-                });
-            }
-
-            // Session-created unshared resource exemption for DeleteOrArchive.
-            if cls.kind == SemanticActionKind::DeleteOrArchive && !state.preferences.extra_vigilant
-            {
-                if let (Some(app), Some(res)) = (&ctx.app_id, &ctx.resource_id) {
-                    let exempt = state.session_creations.iter().any(|c| {
-                        c.session_id == ctx.session_id
-                            && c.app_id == *app
-                            && c.resource_id == *res
-                            && !c.shared_externally
-                    });
-                    if exempt {
-                        layers.push(WhatIfLayerResult {
-                            layer: "session_created_exemption".to_string(),
-                            outcome: "allow".to_string(),
-                            detail: format!(
-                                "Resource '{res}' was created earlier in this chat and has not been shared"
-                            ),
-                        });
-                        return Ok(WhatIfResult {
-                            final_verdict: PolicyVerdict::Allow {
-                                reason: "Exempt: unshared resource created in this session"
-                                    .to_string(),
-                                dry_run_forbid_rule,
-                            },
-                            layers,
-                        });
-                    }
-                }
-            }
-
-            // Kind-specific conversation grant or always-allow rule.
-            let has_conv_grant = state.conversation_grants.iter().any(|g| {
-                g.session_id == ctx.session_id
-                    && g.bot_id == ctx.bot_id
-                    && g.tool_name == ctx.tool_name
-                    && g.action_kind == Some(cls.kind)
-            });
-            let has_always_grant = state
-                .always_allow_kinds
-                .iter()
-                .any(|(b, t, k)| b == &ctx.bot_id && t == &ctx.tool_name && *k == Some(cls.kind));
-            if !has_conv_grant && !has_always_grant {
-                let reason = format!("{} requires your approval", cls.kind.label());
-                layers.push(WhatIfLayerResult {
-                    layer: "semantic_action_kind".to_string(),
-                    outcome: "ask".to_string(),
-                    detail: reason.clone(),
-                });
-                return Ok(WhatIfResult {
-                    final_verdict: PolicyVerdict::Ask {
-                        reason,
-                        action_kind: Some(cls.kind),
-                    },
-                    layers,
-                });
-            }
-            layers.push(WhatIfLayerResult {
-                layer: "semantic_action_kind".to_string(),
-                outcome: "allow_via_grant".to_string(),
-                detail: format!("Granted for {}", cls.kind.label()),
-            });
-        }
-
-        // Layer 5: Extra Vigilant toggle.
-        if state.preferences.extra_vigilant && !ctx.read_only_hint {
-            let reason = "Extra Vigilant mode asks before every state-changing action".to_string();
-            layers.push(WhatIfLayerResult {
-                layer: "extra_vigilant".to_string(),
-                outcome: "ask".to_string(),
-                detail: reason.clone(),
-            });
-            return Ok(WhatIfResult {
-                final_verdict: PolicyVerdict::Ask {
-                    reason,
-                    action_kind: None,
-                },
-                layers,
-            });
-        }
-
-        Ok(WhatIfResult {
-            final_verdict: PolicyVerdict::Allow {
-                reason: "Permitted by policy".to_string(),
-                dry_run_forbid_rule,
-            },
-            layers,
-        })
+        Ok(evaluate(&self.load()?, ctx, guard_rules))
     }
 
     // ---- Audit Trail & Formula-Safe CSV Export ----
@@ -1671,6 +1691,297 @@ impl PolicyStore {
         })?;
 
         Ok((csv, truncated_total))
+    }
+}
+
+/// The dry-run forbid rule this call would break, for the log only.
+fn dry_run_forbid_rule(state: &PolicyStateFile, ctx: &PolicyEvalContext) -> Option<String> {
+    state
+        .boundaries
+        .iter()
+        .rfind(|r| r.dry_run && r.effect == BoundaryEffect::Forbid && r.matches(ctx))
+        .map(|r| r.id.clone())
+}
+
+/// Runs every layer over one call without changing anything.
+fn evaluate(
+    state: &PolicyStateFile,
+    ctx: &PolicyEvalContext,
+    guard_rules: &[GuardRule],
+) -> WhatIfResult {
+    let mut layers = Vec::new();
+    let dry_run_forbid_rule = dry_run_forbid_rule(state, ctx);
+
+    // Layer 1: Cedar-style Boundaries (forbid > permit, fail-closed on non-empty permit set).
+    let active_boundaries: Vec<&BoundaryRule> =
+        state.boundaries.iter().filter(|r| r.enabled).collect();
+    let mut matched_forbid: Option<&BoundaryRule> = None;
+    let mut has_permit_rules = false;
+    let mut matched_permit: Option<&BoundaryRule> = None;
+    for rule in &active_boundaries {
+        if rule.effect == BoundaryEffect::Permit && !rule.dry_run {
+            has_permit_rules = true;
+        }
+        if rule.matches(ctx) {
+            match rule.effect {
+                BoundaryEffect::Forbid => {
+                    if !rule.dry_run && matched_forbid.is_none() {
+                        matched_forbid = Some(rule);
+                    }
+                }
+                BoundaryEffect::Permit => {
+                    if matched_permit.is_none() {
+                        matched_permit = Some(rule);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(forbid) = matched_forbid {
+        layers.push(WhatIfLayerResult {
+            layer: "boundaries".to_string(),
+            outcome: "deny".to_string(),
+            detail: format!("Forbid boundary '{}' matched", forbid.name),
+        });
+        return WhatIfResult {
+            final_verdict: PolicyVerdict::Deny {
+                reason: format!("Blocked by boundary '{}'", forbid.name),
+                matched_rule_id: Some(forbid.id.clone()),
+            },
+            layers,
+            once_only: false,
+        };
+    }
+    if has_permit_rules && matched_permit.is_none() {
+        layers.push(WhatIfLayerResult {
+            layer: "boundaries".to_string(),
+            outcome: "deny".to_string(),
+            detail: "Permit boundaries exist and none permitted this action (fail-closed)"
+                .to_string(),
+        });
+        return WhatIfResult {
+            final_verdict: PolicyVerdict::Deny {
+                reason: "Not permitted by active Boundaries (fail-closed)".to_string(),
+                matched_rule_id: None,
+            },
+            layers,
+            once_only: false,
+        };
+    }
+    layers.push(WhatIfLayerResult {
+        layer: "boundaries".to_string(),
+        outcome: if dry_run_forbid_rule.is_some() {
+            "dry_run_forbid".to_string()
+        } else {
+            "pass".to_string()
+        },
+        detail: dry_run_forbid_rule
+            .as_ref()
+            .map(|id| format!("Dry-run forbid rule '{id}' matched (logged only)"))
+            .unwrap_or_else(|| "No forbidding boundary matched".to_string()),
+    });
+
+    // Layer 2: SafetyGuard deterministic rules (ExplicitDeny > HardcodedHighRisk > LastingOnly).
+    let guard = SafetyGuard::new(guard_rules.to_vec());
+    let guard_req = GuardRequest {
+        bot_id: ctx.bot_id.clone(),
+        tool: ctx.tool_name.clone(),
+        command_or_target: ctx.command_or_target.clone(),
+        args: ctx.args.clone(),
+        lasting_only: ctx.lasting_only,
+        actor: Some(ctx.actor_id.clone()),
+        connector: ctx.connector,
+    };
+    let guard_decision = guard.evaluate_call(&guard_req, command_text(ctx).as_deref());
+    if guard_decision.action == GuardAction::Deny {
+        layers.push(WhatIfLayerResult {
+            layer: "safety_guard".to_string(),
+            outcome: "deny".to_string(),
+            detail: guard_decision.reason.clone(),
+        });
+        return WhatIfResult {
+            final_verdict: PolicyVerdict::Deny {
+                reason: guard_decision.reason,
+                matched_rule_id: guard_decision.matched_rule_id,
+            },
+            layers,
+            once_only: false,
+        };
+    }
+    layers.push(WhatIfLayerResult {
+        layer: "safety_guard".to_string(),
+        outcome: match guard_decision.action {
+            GuardAction::AlwaysAsk => "always_ask".to_string(),
+            other => format!("{other:?}").to_ascii_lowercase(),
+        },
+        detail: guard_decision.reason.clone(),
+    });
+
+    // What only the person may do is settled before anything an approval could
+    // let through.
+    let classify_input = ActionClassifyInput {
+        tool_name: ctx.tool_name.clone(),
+        destructive_hint: ctx.destructive_hint,
+        read_only_hint: ctx.read_only_hint,
+        action_intent: ctx.action.clone(),
+        url: ctx.url.clone(),
+        element_role: ctx.element_role.clone(),
+        element_name: ctx.element_name.clone(),
+        input_type: ctx.input_type.clone(),
+        prose_body: None,
+    };
+    let classified = classify_semantic_action(&classify_input);
+    if let Some(cls) = classified.filter(|c| c.requires_human_handoff) {
+        let reason = "Website password or 2FA change must be completed by the human".to_string();
+        layers.push(WhatIfLayerResult {
+            layer: "semantic_action_kind".to_string(),
+            outcome: "handoff".to_string(),
+            detail: reason.clone(),
+        });
+        return WhatIfResult {
+            final_verdict: PolicyVerdict::Handoff {
+                reason,
+                action_kind: cls.kind,
+            },
+            layers,
+            once_only: true,
+        };
+    }
+
+    if guard_decision.action == GuardAction::AlwaysAsk {
+        return WhatIfResult {
+            final_verdict: PolicyVerdict::Ask {
+                reason: guard_decision.reason,
+                action_kind: None,
+            },
+            layers,
+            once_only: true,
+        };
+    }
+
+    // Layer 3: Proactive finding & Desktop Host Folder override.
+    if (ctx.proactive_origin || ctx.host_folder_write) && !ctx.read_only_hint {
+        let reason = if ctx.proactive_origin {
+            "Task started from a proactive finding requires approval for every write".to_string()
+        } else {
+            "Writing inside a mounted host folder requires explicit confirmation".to_string()
+        };
+        layers.push(WhatIfLayerResult {
+            layer: "origin_override".to_string(),
+            outcome: "ask".to_string(),
+            detail: reason.clone(),
+        });
+        return WhatIfResult {
+            final_verdict: PolicyVerdict::Ask {
+                reason,
+                action_kind: None,
+            },
+            layers,
+            once_only: true,
+        };
+    }
+
+    // Layer 4: 6 Semantic Action Kinds + Session-Created Resource Exemption + Scoped Grants.
+    if let Some(cls) = classified {
+        // Session-created unshared resource exemption for DeleteOrArchive.
+        if cls.kind == SemanticActionKind::DeleteOrArchive && !state.preferences.extra_vigilant {
+            if let (Some(app), Some(res)) = (&ctx.app_id, &ctx.resource_id) {
+                let exempt = state.session_creations.iter().any(|c| {
+                    c.session_id == ctx.session_id
+                        && c.app_id == *app
+                        && c.resource_id == *res
+                        && !c.shared_externally
+                });
+                if exempt {
+                    layers.push(WhatIfLayerResult {
+                        layer: "session_created_exemption".to_string(),
+                        outcome: "allow".to_string(),
+                        detail: format!(
+                            "Resource '{res}' was created earlier in this chat and has not been shared"
+                        ),
+                    });
+                    return WhatIfResult {
+                        final_verdict: PolicyVerdict::Allow {
+                            reason: "Exempt: unshared resource created in this session".to_string(),
+                            dry_run_forbid_rule,
+                        },
+                        layers,
+                        once_only: false,
+                    };
+                }
+            }
+        }
+
+        // Kind-specific conversation grant or always-allow rule.
+        let has_conv_grant = state.conversation_grants.iter().any(|g| {
+            g.session_id == ctx.session_id
+                && g.bot_id == ctx.bot_id
+                && same_tool(&g.tool_name, &ctx.tool_name)
+                && g.action_kind == Some(cls.kind)
+        });
+        let has_always_grant = state.always_allow_kinds.iter().any(|(b, t, k)| {
+            b == &ctx.bot_id && same_tool(t, &ctx.tool_name) && *k == Some(cls.kind)
+        });
+        if !has_conv_grant && !has_always_grant {
+            let reason = format!("{} requires your approval", cls.kind.label());
+            layers.push(WhatIfLayerResult {
+                layer: "semantic_action_kind".to_string(),
+                outcome: "ask".to_string(),
+                detail: reason.clone(),
+            });
+            return WhatIfResult {
+                final_verdict: PolicyVerdict::Ask {
+                    reason,
+                    action_kind: Some(cls.kind),
+                },
+                layers,
+                once_only: false,
+            };
+        }
+        layers.push(WhatIfLayerResult {
+            layer: "semantic_action_kind".to_string(),
+            outcome: "allow_via_grant".to_string(),
+            detail: format!("Granted for {}", cls.kind.label()),
+        });
+    }
+
+    // Layer 5: Extra Vigilant toggle.
+    let granted_here = state.conversation_grants.iter().any(|g| {
+        g.session_id == ctx.session_id
+            && g.bot_id == ctx.bot_id
+            && same_tool(&g.tool_name, &ctx.tool_name)
+            && (g.action_kind.is_none() || g.action_kind == classified.map(|c| c.kind))
+    });
+    if state.preferences.extra_vigilant && granted_here {
+        layers.push(WhatIfLayerResult {
+            layer: "extra_vigilant".to_string(),
+            outcome: "allow_via_grant".to_string(),
+            detail: "Allowed for this conversation".to_string(),
+        });
+    } else if state.preferences.extra_vigilant && !ctx.read_only_hint {
+        let reason = "Extra Vigilant mode asks before every state-changing action".to_string();
+        layers.push(WhatIfLayerResult {
+            layer: "extra_vigilant".to_string(),
+            outcome: "ask".to_string(),
+            detail: reason.clone(),
+        });
+        return WhatIfResult {
+            final_verdict: PolicyVerdict::Ask {
+                reason,
+                action_kind: None,
+            },
+            layers,
+            once_only: false,
+        };
+    }
+
+    WhatIfResult {
+        final_verdict: PolicyVerdict::Allow {
+            reason: "Permitted by policy".to_string(),
+            dry_run_forbid_rule,
+        },
+        layers,
+        once_only: false,
     }
 }
 

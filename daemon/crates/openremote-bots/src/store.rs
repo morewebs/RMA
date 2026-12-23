@@ -8,21 +8,28 @@
 //! - `connectors.json` - typed connector configs (keychain references only)
 //! - `acl.json` - per-connector allowlists and event filters
 //! - `workspace/` - default working directory isolated from user repositories
+//! - `memory-upkeep.json` - the `MEMORY.md` version the last Memory Upkeep left behind
 //! - `automations.json` - optional bot automations (created when populated)
 
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use chrono::Utc;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
 use uuid::Uuid;
 
 use crate::acl::BotAcl;
+use crate::hash::sha256_hex;
+use crate::memory_file::{
+    MemoryPage, UpkeepRefusal, memory_fingerprint, memory_page, parse_upkeep_reply,
+};
 use crate::model::{
-    BotAutomationSpec, BotConfig, BotError, BotGroup, ConnectorsConfig, MemorySnapshot,
+    BotAutomationSpec, BotConfig, BotError, BotGroup, ConnectorsConfig, MemoryMode, MemorySnapshot,
     normalize_handle, now_ms, validate_bot_id,
 };
 use crate::templates::find_template;
@@ -36,6 +43,45 @@ const ACL_JSON: &str = "acl.json";
 const AUTOMATIONS_JSON: &str = "automations.json";
 const GROUPS_JSON: &str = "groups.json";
 const WORKSPACE_DIR: &str = "workspace";
+const UPKEEP_JSON: &str = "memory-upkeep.json";
+const WEBHOOKS_DIR: &str = "webhooks";
+/// Saved webhook bodies kept per bot. Older ones are removed.
+const MAX_SAVED_WEBHOOKS: usize = 50;
+
+/// Held across every read-change-write of a `MEMORY.md`, so a fact added while
+/// the file is being replaced is not lost.
+static MEMORY_WRITE: Mutex<()> = Mutex::new(());
+
+fn lock_memory() -> MutexGuard<'static, ()> {
+    MEMORY_WRITE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+struct UpkeepState {
+    /// Fingerprint of `MEMORY.md` as the last upkeep left it.
+    #[serde(default)]
+    memory_sha256: String,
+}
+
+/// What came of a Memory Upkeep reply that was accepted.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum UpkeepOutcome {
+    /// Saved. The snapshot holds the file as it was, for Undo.
+    Saved(MemorySnapshot),
+    /// The reply left the file as it is.
+    Unchanged,
+}
+
+/// Why a Memory Upkeep reply was not saved.
+#[derive(Debug, Error)]
+pub enum UpkeepError {
+    #[error(transparent)]
+    Refused(#[from] UpkeepRefusal),
+    #[error("the App keeps this bot's memory itself")]
+    NativeMemory,
+    #[error(transparent)]
+    Bot(#[from] BotError),
+}
 
 /// Full in-memory snapshot of one bot directory.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -347,6 +393,113 @@ impl BotStore {
     /// Snapshots the existing `MEMORY.md` into `MEMORY.history/<timestamp>-<seq>.md`
     /// and then replaces `MEMORY.md` atomically with `content`.
     pub fn write_memory(&self, bot_id: &str, content: &str) -> Result<MemorySnapshot, BotError> {
+        let _guard = lock_memory();
+        self.write_memory_locked(bot_id, content)
+    }
+
+    /// [`Self::write_memory`], but only if the file is still the version with
+    /// this [`memory_fingerprint`]. `None` means it has changed and nothing was
+    /// written.
+    pub fn replace_memory_if_unchanged(
+        &self,
+        bot_id: &str,
+        content: &str,
+        fingerprint: &str,
+    ) -> Result<Option<MemorySnapshot>, BotError> {
+        let _guard = lock_memory();
+        if memory_fingerprint(&self.read_memory(bot_id)?) != fingerprint {
+            return Ok(None);
+        }
+        self.write_memory_locked(bot_id, content).map(Some)
+    }
+
+    /// Reads one page of `MEMORY.md` from byte `offset`.
+    pub fn read_memory_page(
+        &self,
+        bot_id: &str,
+        offset: usize,
+        max_bytes: usize,
+    ) -> Result<MemoryPage, BotError> {
+        Ok(memory_page(&self.read_memory(bot_id)?, offset, max_bytes))
+    }
+
+    /// Whether a Memory Upkeep turn has anything to do: RMA keeps the memory,
+    /// there is some, and it changed since the last upkeep.
+    pub fn memory_upkeep_due(&self, bot_id: &str) -> Result<bool, BotError> {
+        if self.get_bot(bot_id)?.memory_mode != MemoryMode::Openremote {
+            return Ok(false);
+        }
+        let memory = self.read_memory(bot_id)?;
+        if memory.trim().is_empty() {
+            return Ok(false);
+        }
+        // A missing or damaged record only costs one more upkeep.
+        let last: UpkeepState =
+            read_json(&self.bot_dir(bot_id)?.join(UPKEEP_JSON)).unwrap_or_default();
+        Ok(last.memory_sha256 != memory_fingerprint(&memory))
+    }
+
+    /// Saves the new `MEMORY.md` from a Memory Upkeep reply, if the reply is
+    /// sound and was made from the file as it is now.
+    pub fn apply_memory_upkeep(
+        &self,
+        bot_id: &str,
+        reply: &str,
+    ) -> Result<UpkeepOutcome, UpkeepError> {
+        if self.get_bot(bot_id)?.memory_mode != MemoryMode::Openremote {
+            return Err(UpkeepError::NativeMemory);
+        }
+        let _guard = lock_memory();
+        let current = self.read_memory(bot_id)?;
+        let next = parse_upkeep_reply(reply, &current)?;
+        let (outcome, kept) = if next.trim() == current.trim() {
+            (UpkeepOutcome::Unchanged, current)
+        } else {
+            let snapshot = self.write_memory_locked(bot_id, &next)?;
+            (UpkeepOutcome::Saved(snapshot), next)
+        };
+        write_json_atomic(
+            &self.bot_dir(bot_id)?.join(UPKEEP_JSON),
+            &UpkeepState {
+                memory_sha256: memory_fingerprint(&kept),
+            },
+        )?;
+        Ok(outcome)
+    }
+
+    /// Saves a webhook body in the bot's workspace, where its App can read it,
+    /// and returns the file. Only the newest [`MAX_SAVED_WEBHOOKS`] are kept.
+    pub fn save_webhook_body(
+        &self,
+        bot_id: &str,
+        delivery_id: &str,
+        body: &str,
+    ) -> Result<PathBuf, BotError> {
+        let dir = self
+            .existing_bot_dir(bot_id)?
+            .join(WORKSPACE_DIR)
+            .join(WEBHOOKS_DIR);
+        // The sender picks the delivery id, so only its hash goes in the name.
+        let path = dir.join(format!(
+            "webhook-{:013}-{}.json",
+            now_ms(),
+            &sha256_hex(delivery_id.as_bytes())[..12]
+        ));
+        write_atomic(&path, body.as_bytes())?;
+
+        let mut saved: Vec<String> = fs::read_dir(&dir)?
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| name.starts_with("webhook-") && name.ends_with(".json"))
+            .collect();
+        saved.sort_unstable();
+        for old in saved.iter().rev().skip(MAX_SAVED_WEBHOOKS) {
+            // A leftover is tidied by a later delivery. This one is saved.
+            let _ = fs::remove_file(dir.join(old));
+        }
+        Ok(path)
+    }
+
+    fn write_memory_locked(&self, bot_id: &str, content: &str) -> Result<MemorySnapshot, BotError> {
         let dir = self.existing_bot_dir(bot_id)?;
         let history_dir = dir.join(MEMORY_HISTORY_DIR);
         create_private_dir(&history_dir)?;
@@ -378,6 +531,7 @@ impl BotStore {
 
     /// Appends `entry` to `MEMORY.md`, taking a snapshot before writing.
     pub fn append_memory(&self, bot_id: &str, entry: &str) -> Result<MemorySnapshot, BotError> {
+        let _guard = lock_memory();
         let current = self.read_memory(bot_id)?;
         let addition = entry.trim_matches('\n');
         let next = if current.trim().is_empty() {
@@ -387,7 +541,7 @@ impl BotStore {
         } else {
             format!("{current}\n{addition}\n")
         };
-        self.write_memory(bot_id, &next)
+        self.write_memory_locked(bot_id, &next)
     }
 
     /// Lists all `MEMORY.history/` snapshots newest-first.
@@ -418,6 +572,7 @@ impl BotStore {
     /// snapshot in `MEMORY.history/` atomically before removing that snapshot so
     /// repeated undo calls step cleanly backwards through history.
     pub fn undo_memory(&self, bot_id: &str) -> Result<UndoMemoryResult, BotError> {
+        let _guard = lock_memory();
         let dir = self.existing_bot_dir(bot_id)?;
         let history_dir = dir.join(MEMORY_HISTORY_DIR);
         let history = if history_dir.exists() {
