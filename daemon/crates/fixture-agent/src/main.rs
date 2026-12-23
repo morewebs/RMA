@@ -96,6 +96,12 @@ pub const SCENARIOS: &[&str] = &[
     "wake",
     "moved",
     "signed-out",
+    "acp-crash",
+    "acp-hang",
+    "acp-signed-out",
+    "acp-lost-chat",
+    "acp-no-auto",
+    "acp-tools",
 ];
 
 /// Hold a scenario's turn open until the e2e creates `fixture-release` in
@@ -220,6 +226,11 @@ fn main() {
     }
     if argv.iter().any(|a| a == "serve") {
         opencode::main_opencode();
+        return;
+    }
+    // `agy acp`, one process per chat.
+    if argv.first().is_some_and(|a| a == "acp") {
+        agy::main_agy_acp(&argv);
         return;
     }
     // agy's print mode, whichever form names it: `--print <text>`, the
