@@ -402,7 +402,7 @@ export default function EndpointManager({ harness, deviceId = null, onChanged = 
             <input
               value={form.baseUrl}
               onChange={(e) => setForm((f) => ({ ...f, baseUrl: e.target.value }))}
-              placeholder="http://localhost:4000/v1"
+              placeholder="http://localhost:4000"
               spellCheck={false}
               autoComplete="off"
               aria-invalid={urlProblem ? 'true' : undefined}

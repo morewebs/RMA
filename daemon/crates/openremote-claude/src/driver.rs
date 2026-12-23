@@ -35,6 +35,42 @@ pub struct Driver {
     commands: Arc<AtomicU64>,
 }
 
+/// The bearer value sent to a server that takes no key. Without one, Claude
+/// Code falls back to the user's saved Claude login and sends that to the
+/// server instead.
+const NO_KEY_PLACEHOLDER: &str = "rma-no-key";
+
+/// The environment that points Claude Code at a custom endpoint. `None`
+/// removes the variable, so nothing inherited from the user's shell mixes in.
+fn endpoint_env(
+    endpoint: &openremote_harness::EndpointBinding,
+) -> Result<Vec<(&'static str, Option<String>)>, DriverError> {
+    use openremote_core::EndpointAuthKind;
+
+    // Claude Code appends /v1/messages itself, so an address that already
+    // ends in /v1 would ask for /v1/v1/messages.
+    let base = endpoint.base_url.trim_end_matches('/');
+    let base = base.strip_suffix("/v1").unwrap_or(base);
+    let key = || {
+        endpoint
+            .secret
+            .as_ref()
+            .filter(|secret| !secret.is_empty())
+            .map(|secret| secret.expose_secret().to_string())
+            .ok_or_else(|| DriverError::Harness("this custom endpoint needs a key".to_string()))
+    };
+    let (token, api_key) = match endpoint.auth_kind {
+        EndpointAuthKind::Bearer => (Some(key()?), None),
+        EndpointAuthKind::ApiKey => (None, Some(key()?)),
+        EndpointAuthKind::None => (Some(NO_KEY_PLACEHOLDER.to_string()), None),
+    };
+    Ok(vec![
+        ("ANTHROPIC_BASE_URL", Some(base.to_string())),
+        ("ANTHROPIC_AUTH_TOKEN", token),
+        ("ANTHROPIC_API_KEY", api_key),
+    ])
+}
+
 impl Driver {
     /// Spawn the harness process and start its reader loops. Returns the
     /// driver (for steering) and the event stream (for observing).
@@ -67,30 +103,11 @@ impl Driver {
                     "this custom endpoint belongs to another harness".to_string(),
                 ));
             }
-            command.env("ANTHROPIC_BASE_URL", &endpoint.base_url);
-            match endpoint.auth_kind {
-                openremote_core::EndpointAuthKind::Bearer => {
-                    let Some(secret) = endpoint.secret.as_ref() else {
-                        return Err(DriverError::Harness(
-                            "this custom endpoint needs a key".to_string(),
-                        ));
-                    };
-                    command.env("ANTHROPIC_AUTH_TOKEN", secret.expose_secret());
-                    command.env_remove("ANTHROPIC_API_KEY");
-                }
-                openremote_core::EndpointAuthKind::ApiKey => {
-                    let Some(secret) = endpoint.secret.as_ref() else {
-                        return Err(DriverError::Harness(
-                            "this custom endpoint needs a key".to_string(),
-                        ));
-                    };
-                    command.env("ANTHROPIC_API_KEY", secret.expose_secret());
-                    command.env_remove("ANTHROPIC_AUTH_TOKEN");
-                }
-                openremote_core::EndpointAuthKind::None => {
-                    command.env_remove("ANTHROPIC_AUTH_TOKEN");
-                    command.env_remove("ANTHROPIC_API_KEY");
-                }
+            for (name, value) in endpoint_env(endpoint)? {
+                match value {
+                    Some(value) => command.env(name, value),
+                    None => command.env_remove(name),
+                };
             }
         }
         command
@@ -1334,6 +1351,73 @@ mod tests {
     use super::*;
     use openremote_harness::McpServer;
     use serde_json::json;
+
+    fn binding(
+        base_url: &str,
+        auth_kind: openremote_core::EndpointAuthKind,
+        secret: Option<&str>,
+    ) -> openremote_harness::EndpointBinding {
+        openremote_harness::EndpointBinding {
+            endpoint_id: "e-1".into(),
+            harness: "claude".into(),
+            endpoint_name: "Office".into(),
+            base_url: base_url.into(),
+            auth_kind,
+            secret: secret.map(|s| openremote_core::EndpointSecret::new(s.into())),
+        }
+    }
+
+    #[test]
+    fn a_keyless_endpoint_sends_a_placeholder_never_the_saved_login() {
+        let env = endpoint_env(&binding(
+            "http://h:1",
+            openremote_core::EndpointAuthKind::None,
+            None,
+        ))
+        .unwrap();
+        assert_eq!(
+            env,
+            vec![
+                ("ANTHROPIC_BASE_URL", Some("http://h:1".to_string())),
+                ("ANTHROPIC_AUTH_TOKEN", Some("rma-no-key".to_string())),
+                ("ANTHROPIC_API_KEY", None),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_address_ending_in_v1_loses_it() {
+        for (typed, sent) in [
+            ("http://h:1/v1", "http://h:1"),
+            ("http://h:1/v1/", "http://h:1"),
+            ("http://h:1/api/v1", "http://h:1/api"),
+            ("http://h:1/api", "http://h:1/api"),
+            ("http://h:1", "http://h:1"),
+        ] {
+            let env = endpoint_env(&binding(
+                typed,
+                openremote_core::EndpointAuthKind::None,
+                None,
+            ))
+            .unwrap();
+            assert_eq!(env[0], ("ANTHROPIC_BASE_URL", Some(sent.to_string())));
+        }
+    }
+
+    #[test]
+    fn a_key_goes_out_the_way_the_endpoint_takes_it() {
+        use openremote_core::EndpointAuthKind::{ApiKey, Bearer};
+        let bearer = endpoint_env(&binding("http://h:1", Bearer, Some("fake"))).unwrap();
+        assert_eq!(bearer[1], ("ANTHROPIC_AUTH_TOKEN", Some("fake".into())));
+        assert_eq!(bearer[2], ("ANTHROPIC_API_KEY", None));
+        let api_key = endpoint_env(&binding("http://h:1", ApiKey, Some("fake"))).unwrap();
+        assert_eq!(api_key[1], ("ANTHROPIC_AUTH_TOKEN", None));
+        assert_eq!(api_key[2], ("ANTHROPIC_API_KEY", Some("fake".into())));
+        // A missing or empty key refuses the start: an empty value would
+        // bring the saved login back.
+        assert!(endpoint_env(&binding("http://h:1", Bearer, None)).is_err());
+        assert!(endpoint_env(&binding("http://h:1", ApiKey, Some(""))).is_err());
+    }
 
     #[test]
     fn argv_orders_flags_the_sdk_way_and_resume_is_equals_form() {
