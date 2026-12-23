@@ -152,6 +152,15 @@ signatures, and, for a `vX.Y.Z` tag, a `latest.json` entry for
 points at this release's own files. A gap fails the run while the release is
 still a draft, so nothing incomplete goes public.
 
+GitHub is often short of Macs, and a job no Mac picks up counts as a failure
+there. So the Mac work is in `.github/workflows/mac.yml`, and CI and the
+release wait up to 20 minutes for a Mac (`scripts/mac-gate.mjs`). A Mac build
+that fails still stops them. When no Mac comes, the nightly or the release goes
+out without it: a stable release then has no `darwin` entry in `latest.json`,
+carries the previous Mac downloads so the links keep working, and says so in its
+notes. It cannot gain a Mac version later, so Mac users get theirs with the next
+release.
+
 When a platform job fails, re-run it in the same run: the other platforms'
 artifacts are still there, and the publish job then builds the release from
 them. When the publish job fails after creating the draft, re-run it: it

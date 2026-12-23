@@ -187,15 +187,15 @@ jobs:
         run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
 
-  # Run all macOS checks (console, ssh-plugin, shell, daemon) on a single
-  # macos-latest runner. Requesting multiple concurrent macOS arm64 runners hits
-  # GitHub's hosted macOS capacity limits and queue timeouts, while one runner
-  # finishes all four checks faster than the Windows and Android nightly builds.
+  # Waits for the Mac checks in mac.yml, which the same push starts. A Mac that
+  # fails them fails this job; when GitHub has no Mac to give, they are skipped
+  # and the nightly goes out without them (scripts/mac-gate.mjs).
   macos:
     name: macos checks
-    runs-on: macos-latest
-    env:
-      CARGO_PROFILE_DEV_DEBUG: '0'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -203,44 +203,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: lts/*
-          cache: npm
-      - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
-        with:
-          components: clippy
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: |
-            daemon
-            examples/plugins/ssh/program
-            src-tauri
-      - run: npm ci
-      - run: npm test
-      - run: npm run build
-      - run: npm run build:web
-      - name: ssh plugin (macos)
-        working-directory: examples/plugins/ssh/program
-        run: |
-          cargo test --locked
-          cargo clippy --all-targets --locked -- -D warnings
-      - name: placeholder sidecar (macos)
-        working-directory: src-tauri
-        shell: bash
-        run: |
-          triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
-          mkdir -p binaries
-          touch "binaries/openremote-daemon-$triple"
-      - name: shell (macos)
-        working-directory: src-tauri
-        run: |
-          cargo clippy --all-targets --locked -- -D warnings
-          cargo test --locked
-      - name: daemon (macos)
-        working-directory: daemon
-        run: |
-          cargo clippy --all-targets --locked -- -D warnings
-          cargo build -p fixture-agent -p fixture-driver --locked
-          cargo test --locked
+      - run: node scripts/mac-gate.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAC_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          MAC_BRANCH: ${{ github.head_ref || github.ref_name }}
 
   nightly-plan:
     name: nightly plan
