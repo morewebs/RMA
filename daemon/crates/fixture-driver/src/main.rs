@@ -26,7 +26,12 @@
 //! plugin protocol (JSON-RPC lines) with two agent tools - `echo`, which
 //! names what it was handed, and `ask`, which asks OpenRemote for its chats
 //! and answers what came back, and `env`, which says whether a variable
-//! reached it - and one view request, `ping`.
+//! reached it - and one view request, `ping`. What its hooks were handed goes
+//! to `hooks.jsonl` in the plugin's data folder. `--accepts a,b` puts those
+//! words in its answer to `initialize`. While a file `fail` is in the data
+//! folder, `chat/turn_end`, `chat/deleted` and `chat/rewound` fail after they
+//! were kept: with an error, or, when the file says `exit`, by the program
+//! ending in the middle of the call.
 
 use std::io::{BufRead, Write};
 
@@ -38,7 +43,9 @@ const CATALOG: &str = r#"{"captured_at":1699999999000,"default":"fixture-model-b
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|argument| argument == "--plugin-rpc") {
-        plugin_rpc();
+        let accepts = args.iter().position(|argument| argument == "--accepts");
+        let accepts = accepts.and_then(|index| args.get(index + 1));
+        plugin_rpc(accepts.map(|words| words.split(',').collect()));
         return;
     }
     if args.iter().any(|argument| argument == "--probe") {
@@ -430,9 +437,15 @@ fn keep_hook(method: &str, params: &serde_json::Value) {
     }
 }
 
+/// How the test wants the calls that are kept until answered to fail.
+fn told_to_fail() -> Option<String> {
+    let data = std::path::PathBuf::from(std::env::var_os("OPENREMOTE_PLUGIN_DATA")?);
+    std::fs::read_to_string(data.join("fail")).ok()
+}
+
 /// A process plugin's program: answers `initialize`, `tools/call` and
 /// `ui/request`; `ask` makes its own call to OpenRemote and waits for it.
-fn plugin_rpc() {
+fn plugin_rpc(accepts: Option<Vec<&str>>) {
     use serde_json::{Value, json};
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -458,7 +471,10 @@ fn plugin_rpc() {
             "initialize" => {
                 settings = params["settings"].clone();
                 powers = params["powers"].clone();
-                json!({"protocol": 1})
+                match &accepts {
+                    Some(words) => json!({"protocol": 1, "accepts": words}),
+                    None => json!({"protocol": 1}),
+                }
             }
             "tools/call" if params["name"] == "ask" => {
                 emit(
@@ -500,17 +516,33 @@ fn plugin_rpc() {
             // Turn hooks: the context names the words it was asked about, a
             // message saying SLOWHOOK is held, and what each hook was handed
             // is kept in the plugin's own folder.
-            method @ ("chat/turn_start" | "chat/turn_end") => {
-                keep_hook(method, params);
+            "chat/turn_start" => {
+                keep_hook("chat/turn_start", params);
                 let text = params["text"].as_str().unwrap_or_default();
                 if text.contains("SLOWHOOK") {
                     std::thread::sleep(std::time::Duration::from_secs(3));
                 }
-                if method == "chat/turn_start" {
-                    json!({"context": format!("remembered about: {text}")})
-                } else {
-                    json!({})
+                json!({"context": format!("remembered about: {text}")})
+            }
+            method @ ("chat/turn_end" | "chat/deleted" | "chat/rewound") => {
+                // Read first: a test takes the file away once it sees the call.
+                let how = told_to_fail();
+                keep_hook(method, params);
+                match how {
+                    Some(how) if how.trim() == "exit" => return,
+                    Some(_) => {
+                        emit(
+                            &mut stdout,
+                            json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": "told to fail"}}),
+                        );
+                        continue;
+                    }
+                    None => json!({}),
                 }
+            }
+            "plugin/shutdown" => {
+                keep_hook("plugin/shutdown", params);
+                json!({})
             }
             // Tool hooks: FORBID in a command stops it, BIG in an output is
             // made small, and NOTE is answered with a note.

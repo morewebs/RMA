@@ -7,6 +7,9 @@
 //! begins, and again once the App has shortened it. `chat/tool_start` and
 //! `chat/tool_end` ask about each tool call: a plugin may stop it, or change
 //! what the agent reads of its result. No answer always means "go on".
+//!
+//! Nobody waits for `chat/turn_end`, `chat/deleted` and `chat/rewound`, and
+//! none of them may be lost: they go through the outbox (`outbox`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
@@ -14,21 +17,18 @@ use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, join_all};
-use openremote_core::{
-    EventPayload, MessageRole, Origin, PluginPower, PluginRuntime as Runtime, SessionId,
-    TurnOutcome,
-};
+use openremote_core::{EventPayload, MessageRole, Origin, Session, SessionId};
 use serde_json::{Value, json};
 
-use super::{Active, PluginRuntime, manifest};
+use super::outbox::{ChatFacts, Ended, TurnKind};
+use super::{Active, PluginRuntime, hears, manifest, scope};
 use crate::supervisor::{
-    HookRoom, Supervisor, ToolMoment, ToolPhase, TurnHooks, lock_recovering, tells_of_tools,
+    HookInput, HookKind, HookRoom, Supervisor, ToolMoment, ToolPhase, TurnEnd, TurnHooks,
+    TurnOpening, Undo, lock_recovering, tells_of_tools,
 };
 
 /// All plugins together have this long before a message goes without them.
 const START_TIME: Duration = Duration::from_secs(8);
-/// Nothing waits on a turn's end.
-const END_TIME: Duration = Duration::from_secs(60);
 /// All plugins together have this long over one tool call. Less than the App
 /// gives the program that asks.
 const TOOL_TIME: Duration = Duration::from_secs(6);
@@ -44,13 +44,85 @@ tokio::task_local! {
 }
 
 impl PluginRuntime {
-    /// Whether any plugin that is on declares `hook`, before anything costly
-    /// is looked at.
-    fn declares(&self, hook: &str) -> bool {
+    /// Whether any plugin that is on hears one of `hooks`, before anything
+    /// costly is looked at.
+    fn anyone_hears(&self, hooks: &[&str]) -> bool {
         lock_recovering(&self.store)
             .installed_plugins()
             .iter()
-            .any(|p| p.enabled && p.contributes.hooks.iter().any(|h| h == hook))
+            .any(|p| p.enabled && hooks.iter().any(|hook| hears(p, hook)))
+    }
+
+    /// The plugins to tell that a chat went, or a part of it, and the chat as
+    /// each knows it. On or off, and whatever the integration level: what they
+    /// kept of the chat is theirs to drop. Those told of it here count
+    /// although the chat has moved or its folder is gone; the rest, when it
+    /// runs here and they ride it.
+    fn kept_by(&self, id: &SessionId, hook: &str) -> Vec<(String, ChatFacts)> {
+        let (plugins, here) = {
+            let store = lock_recovering(&self.store);
+            let plugins: Vec<_> = store
+                .installed_plugins()
+                .into_iter()
+                .filter(|p| hears(p, hook))
+                .map(|p| (p.id(), p.scope, p.project))
+                .collect();
+            if plugins.is_empty() {
+                return Vec::new();
+            }
+            let session = store.session(id).ok().filter(|s| store.executes_here(s));
+            let here = session.map(|session| {
+                let workspace = session.workspace.as_deref();
+                let project = workspace.and_then(|w| scope::project_of(&store, w));
+                (facts(session), project)
+            });
+            (plugins, here)
+        };
+        let chat = id.to_string();
+        plugins
+            .into_iter()
+            .filter_map(|(plugin, scope, project)| {
+                let told = self.outbox.told_of(&plugin, &chat);
+                let rides = here
+                    .as_ref()
+                    .filter(|(_, chat_project)| scope::rides(scope, project, *chat_project));
+                let now = here.as_ref().filter(|_| told.is_some()).or(rides);
+                let facts = now.map(|(facts, _)| facts.clone()).or(told)?;
+                Some((plugin, facts))
+            })
+            .collect()
+    }
+}
+
+/// A chat of RMA's as plugins are told it.
+fn facts(session: &Session) -> ChatFacts {
+    ChatFacts {
+        id: session.id.to_string(),
+        workspace: session.workspace.clone(),
+        harness: session.harness.clone(),
+        model: session.model.clone(),
+        terminal: false,
+    }
+}
+
+impl HookKind {
+    /// The hook a plugin must declare to be told of this kind at all.
+    fn asked_for_by(&self) -> Option<&'static str> {
+        match self {
+            Self::Message => None,
+            Self::Command { .. } => Some(manifest::TURN_COMMAND),
+            Self::Steer => Some(manifest::TURN_STEER),
+            Self::Answer { .. } => Some(manifest::TURN_ANSWER),
+        }
+    }
+
+    fn word(&self) -> &'static str {
+        match self {
+            Self::Message => "message",
+            Self::Command { .. } => "command",
+            Self::Steer => "steer",
+            Self::Answer { .. } => "answer",
+        }
     }
 }
 
@@ -58,6 +130,14 @@ pub struct DaemonTurnHooks {
     runtime: Weak<PluginRuntime>,
     supervisor: Weak<Supervisor>,
     told: Arc<Mutex<HashMap<SessionId, ChatTold>>>,
+    /// The turn each chat has open.
+    open: Mutex<HashMap<SessionId, OpenTurn>>,
+}
+
+struct OpenTurn {
+    turn: u64,
+    kind: TurnKind,
+    continued: Option<String>,
 }
 
 /// What a chat's agent has been told as its conversation began.
@@ -150,6 +230,7 @@ impl DaemonTurnHooks {
             runtime,
             supervisor,
             told: Arc::default(),
+            open: Mutex::default(),
         }
     }
 
@@ -204,43 +285,50 @@ impl DaemonTurnHooks {
 
     /// The plugins that ride this chat and declared `hook`, and the chat as
     /// they are told it.
-    fn listening(&self, id: &SessionId, hook: &str) -> Option<(Vec<Active>, Value)> {
+    fn listening(&self, id: &SessionId, hook: &str) -> Option<(Vec<Active>, ChatFacts)> {
+        self.hearing(id, &[hook])
+    }
+
+    /// The same, for those that declared any of `hooks`.
+    fn hearing(&self, id: &SessionId, hooks: &[&str]) -> Option<(Vec<Active>, ChatFacts)> {
         let runtime = self.runtime.upgrade()?;
         let supervisor = self.supervisor.upgrade()?;
-        if !runtime.declares(hook) || supervisor.integration_level().is_direct() {
+        if !runtime.anyone_hears(hooks) || supervisor.integration_level().is_direct() {
             return None;
         }
         let session = supervisor.session(id).ok()?;
         // Words about tools are for an agent that has them.
-        let with_tools = matches!(
-            hook,
-            manifest::SESSION_START | manifest::TOOL_START | manifest::TOOL_END
-        );
-        if with_tools && !tells_of_tools(&session.harness, session.app_account_id.is_some()) {
+        let with_tools = |hook: &str| {
+            matches!(
+                hook,
+                manifest::SESSION_START | manifest::TOOL_START | manifest::TOOL_END
+            )
+        };
+        if hooks.iter().any(|hook| with_tools(hook))
+            && !tells_of_tools(&session.harness, session.app_account_id.is_some())
+        {
             return None;
         }
-        let workspace = session.workspace.as_deref().map(std::path::Path::new);
+        let asks = |hook: &str| matches!(hook, manifest::TURN_START | manifest::SESSION_START);
+        let asking = |a: &Active| ASKING.try_with(|id| *id == a.plugin.id()).unwrap_or(false);
         let active: Vec<Active> = runtime
-            .active(workspace)
+            .active(session.workspace.as_deref())
             .into_iter()
             .filter(|a| {
-                a.plugin.runtime == Runtime::Process
-                    && a.plugin.powers.contains(&PluginPower::ReadChats)
-                    && a.plugin.contributes.hooks.iter().any(|h| h == hook)
-                    && !(matches!(hook, manifest::TURN_START | manifest::SESSION_START)
-                        && ASKING.try_with(|id| *id == a.plugin.id()).unwrap_or(false))
+                let mut declared = hooks.iter().filter(|hook| hears(&a.plugin, hook));
+                declared.any(|hook| !(asks(hook) && asking(a)))
             })
             .collect();
-        if active.is_empty() {
-            return None;
+        (!active.is_empty()).then(|| (active, facts(&session)))
+    }
+
+    /// Those of `turn_start` that want input of this kind.
+    fn starting(&self, id: &SessionId, kind: &HookKind) -> Option<(Vec<Active>, ChatFacts)> {
+        let (mut active, chat) = self.listening(id, manifest::TURN_START)?;
+        if let Some(hook) = kind.asked_for_by() {
+            active.retain(|a| hears(&a.plugin, hook));
         }
-        let chat = json!({
-            "id": id,
-            "workspace": session.workspace,
-            "harness": session.harness,
-            "model": session.model,
-        });
-        Some((active, chat))
+        (!active.is_empty()).then_some((active, chat))
     }
 }
 
@@ -249,27 +337,21 @@ impl DaemonTurnHooks {
 async fn ask(
     runtime: &Arc<PluginRuntime>,
     plugin: &Active,
-    method: &'static str,
+    hook: &'static str,
     params: Value,
     limit: Duration,
 ) -> Option<Value> {
     let (runtime, id) = (runtime.clone(), plugin.plugin.id());
-    let task = tokio::spawn(async move {
-        let _use = runtime.using(&id).await;
-        let conn = runtime.process(&id).await?;
-        conn.call(method, params, limit)
-            .await
-            .map_err(|e| e.message)
-    });
+    let task = tokio::spawn(async move { runtime.hook(&id, hook, params, limit).await });
     let name = &plugin.plugin.name;
     match tokio::time::timeout(limit, task).await {
         Ok(Ok(Ok(reply))) => Some(reply),
         Ok(Ok(Err(why))) => {
-            eprintln!("plugin {name}: {method}: {why}");
+            eprintln!("plugin {name}: {hook}: {why}");
             None
         }
         _ => {
-            eprintln!("plugin {name}: {method} gave no answer in time");
+            eprintln!("plugin {name}: {hook} gave no answer in time");
             None
         }
     }
@@ -284,14 +366,14 @@ fn words(reply: &Value, key: &str) -> Option<String> {
 /// answer, which counts only once it has reached the agent.
 async fn open(
     runtime: &Arc<PluginRuntime>,
-    chat: &Value,
+    chat: &ChatFacts,
     openings: Vec<Opening>,
     limit: Duration,
 ) -> (Vec<(String, String)>, Vec<Offer>) {
     let asked = openings.into_iter().map(|opening| async move {
         let params = json!({"chat": chat, "source": opening.source});
-        let method = "chat/session_start";
-        let reply = ask(runtime, &opening.plugin, method, params, limit).await?;
+        let hook = manifest::SESSION_START;
+        let reply = ask(runtime, &opening.plugin, hook, params, limit).await?;
         let offer = Offer {
             plugin: opening.plugin.plugin.id(),
             compactions: opening.compactions,
@@ -304,8 +386,9 @@ async fn open(
 }
 
 impl TurnHooks for DaemonTurnHooks {
-    fn wants_start(&self, id: &SessionId) -> bool {
-        self.listening(id, manifest::TURN_START).is_some() || !self.openings(id).is_empty()
+    fn wants_start(&self, id: &SessionId, kind: &HookKind) -> bool {
+        self.starting(id, kind).is_some()
+            || (matches!(kind, HookKind::Message) && !self.openings(id).is_empty())
     }
 
     fn wants_tools(&self, id: &SessionId) -> bool {
@@ -391,7 +474,7 @@ impl TurnHooks for DaemonTurnHooks {
             if starting {
                 let asked = active
                     .iter()
-                    .map(|a| ask(&runtime, a, "chat/tool_start", params.clone(), TOOL_TIME));
+                    .map(|a| ask(&runtime, a, hook, params.clone(), TOOL_TIME));
                 let replies = join_all(asked).await;
                 let deny = replies
                     .iter()
@@ -410,8 +493,7 @@ impl TurnHooks for DaemonTurnHooks {
             let mut answer = json!({});
             // One after the other: each reads what the one before it left.
             for a in &active {
-                let Some(reply) = ask(&runtime, a, "chat/tool_end", params.clone(), left()).await
-                else {
+                let Some(reply) = ask(&runtime, a, hook, params.clone(), left()).await else {
                     continue;
                 };
                 if let Some(output) = words(&reply, "output").filter(|_| call.can_replace) {
@@ -441,11 +523,10 @@ impl TurnHooks for DaemonTurnHooks {
         &self,
         id: SessionId,
         turn: u64,
-        text: String,
-        origin: Option<Origin>,
+        input: HookInput,
         room: HookRoom,
     ) -> BoxFuture<'static, Option<String>> {
-        let (openings, opens) = if room.tools {
+        let (openings, opens) = if room.tools && matches!(input.kind, HookKind::Message) {
             (
                 self.openings(&id),
                 self.listening(&id, manifest::SESSION_START),
@@ -453,24 +534,35 @@ impl TurnHooks for DaemonTurnHooks {
         } else {
             (Vec::new(), None)
         };
-        let listening = self.listening(&id, manifest::TURN_START);
+        let listening = self.starting(&id, &input.kind);
         let runtime = self.runtime.upgrade();
         let told = self.told.clone();
         async move {
             let runtime = runtime?;
             let chat = listening.as_ref().or(opens.as_ref())?.1.clone();
             let active = listening.map(|(active, _)| active).unwrap_or_default();
-            let params = json!({
+            let mut params = json!({
                 "chat": chat,
                 "turn": turn,
-                "text": clip(&text, SIDE_CHARS),
-                "origin": origin,
+                "text": side(&input.text),
+                "origin": input.origin,
+                "kind": input.kind.word(),
+                "can_add_context": room.can_add_context,
             });
+            match input.kind {
+                HookKind::Command { name, args } => {
+                    params["command"] = json!({"name": name, "args": args});
+                }
+                HookKind::Answer { question } => params["question"] = question,
+                HookKind::Message | HookKind::Steer => {}
+            }
             let asked = active.iter().map(|a| {
                 let (runtime, params) = (&runtime, params.clone());
                 async move {
-                    let reply = ask(runtime, a, "chat/turn_start", params, START_TIME).await?;
-                    words(&reply, "context").map(|context| (a.plugin.name.clone(), context))
+                    let reply = ask(runtime, a, manifest::TURN_START, params, START_TIME).await?;
+                    words(&reply, "context")
+                        .filter(|_| room.can_add_context)
+                        .map(|context| (a.plugin.name.clone(), context))
                 }
             });
             let ((opened, offers), asked) =
@@ -482,77 +574,166 @@ impl TurnHooks for DaemonTurnHooks {
         .boxed()
     }
 
-    fn ended(&self, id: SessionId, turn: u64, outcome: TurnOutcome, continued: Option<String>) {
-        let Ok(tokio) = tokio::runtime::Handle::try_current() else {
+    fn started(&self, id: &SessionId, opening: TurnOpening<'_>) {
+        let text = opening.message.map(|message| message.text.as_str());
+        let text = text.or(opening.continued.as_deref()).unwrap_or_default();
+        let kind = if text.trim_start().starts_with('/') {
+            TurnKind::Command
+        } else {
+            TurnKind::Message
+        };
+        let turn = opening.turn;
+        let continued = opening.continued.map(|words| side(&words).to_string());
+        let open = OpenTurn {
+            turn,
+            kind,
+            continued: continued.clone(),
+        };
+        lock_recovering(&self.open).insert(*id, open);
+
+        let hooks = [
+            manifest::TURN_END,
+            manifest::CHAT_DELETED,
+            manifest::CHAT_REWOUND,
+        ];
+        let Some(runtime) = self.runtime.upgrade() else {
             return;
         };
-        let Some((active, chat)) = self.listening(&id, manifest::TURN_END) else {
+        let Some((active, chat)) = self.hearing(id, &hooks) else {
             return;
         };
+        for Active { plugin, .. } in active {
+            let id = plugin.id();
+            if hears_undoing(&plugin) {
+                runtime.outbox.heard(&id, &chat);
+            }
+            // A command's turn is the App's business, not a conversation.
+            if kind == TurnKind::Message && hears(&plugin, manifest::TURN_END) {
+                let continued = continued.clone();
+                runtime.outbox.opened(&id, &chat, turn, kind, continued);
+            }
+        }
+    }
+
+    fn ended(&self, id: &SessionId, end: TurnEnd) {
+        let open = lock_recovering(&self.open).remove(id);
+        let open = open.filter(|open| open.turn == end.turn);
+        let (kind, continued) = open.map_or_else(Default::default, |o| (o.kind, o.continued));
+        if kind == TurnKind::Command {
+            return;
+        }
         let (Some(runtime), Some(supervisor)) = (self.runtime.upgrade(), self.supervisor.upgrade())
         else {
             return;
         };
-        tokio.spawn(async move {
-            let (mut user, assistant, origin) = said(&supervisor.turn_events(&id), turn);
-            if user.is_empty() {
-                user = continued.unwrap_or_default();
+        let Ok(session) = supervisor.session(id) else {
+            return;
+        };
+        let chat = facts(&session);
+        // Those turned off since it opened hear of it once they are on again.
+        let mut plugins = runtime.outbox.opened_for(&chat.id, end.turn);
+        if supervisor.integration_level().is_direct() {
+            for plugin in plugins {
+                runtime.outbox.unopen(&plugin, &chat.id, end.turn);
             }
-            // A command's turn is the App's business, not a conversation.
-            if user.trim_start().starts_with('/') || (user.is_empty() && assistant.is_empty()) {
-                return;
+            return;
+        }
+        let listening = self.listening(id, manifest::TURN_END);
+        for Active { plugin, .. } in listening.map(|(active, _)| active).unwrap_or_default() {
+            if hears_undoing(&plugin) {
+                runtime.outbox.heard(&plugin.id(), &chat);
             }
-            let params = json!({
-                "chat": chat,
-                "turn": turn,
-                "outcome": outcome,
-                "origin": origin,
-                "user": clip(&user, SIDE_CHARS),
-                "assistant": clip(&assistant, SIDE_CHARS),
-            });
-            for a in active {
-                let (runtime, params) = (runtime.clone(), params.clone());
-                tokio::spawn(async move {
-                    let _use = runtime.using(&a.plugin.id()).await;
-                    let told = match runtime.process(&a.plugin.id()).await {
-                        Ok(conn) => conn
-                            .call("chat/turn_end", params, END_TIME)
-                            .await
-                            .map(drop)
-                            .map_err(|e| e.message),
-                        Err(why) => Err(why),
-                    };
-                    if let Err(why) = told {
-                        eprintln!("plugin {}: turn_end: {why}", a.plugin.name);
-                    }
-                });
-            }
-        });
+            plugins.push(plugin.id());
+        }
+        plugins.sort_unstable();
+        plugins.dedup();
+        for plugin in plugins {
+            let ended = Ended {
+                turn: end.turn,
+                outcome: end.outcome,
+                kind,
+                seq: Some(end.seq),
+                continued: continued.clone(),
+                inline: None,
+            };
+            runtime.outbox.ended(&plugin, &chat, end.at, ended);
+        }
+    }
+
+    fn undoing(&self, id: &SessionId, undo: Undo) {
+        let Some(runtime) = self.runtime.upgrade() else {
+            return;
+        };
+        let hook = match undo {
+            Undo::Chat { .. } => manifest::CHAT_DELETED,
+            Undo::Turns { .. } => manifest::CHAT_REWOUND,
+        };
+        for (plugin, chat) in runtime.kept_by(id, hook) {
+            runtime.outbox.undoing(&plugin, chat, undo);
+        }
+    }
+
+    fn undone(&self, id: &SessionId, undo: Undo) {
+        let Some(runtime) = self.runtime.upgrade() else {
+            return;
+        };
+        if runtime.settle_undo(id, undo) && matches!(undo, Undo::Chat { .. }) {
+            lock_recovering(&self.told).remove(id);
+            lock_recovering(&self.open).remove(id);
+        }
     }
 }
 
-/// What one turn was sent, what the agent replied, and the agent that sent
-/// it when none of it was the user's.
-fn said(events: &[openremote_core::Event], turn: u64) -> (String, String, Option<Origin>) {
+/// Whether a plugin is told when a chat it knows goes, or a part of it.
+fn hears_undoing(plugin: &openremote_core::InstalledPlugin) -> bool {
+    hears(plugin, manifest::CHAT_DELETED) || hears(plugin, manifest::CHAT_REWOUND)
+}
+
+/// What a turn was sent, what the agent replied, and the agent that sent it
+/// when none of it was the user's.
+pub(super) type Said = (String, String, Option<Origin>);
+
+/// The words of one turn. What was only streamed counts too: a reply cut off
+/// with the turn, and every reply of an App that sends no whole ones.
+pub(super) fn said(events: &[openremote_core::Event], turn: u64) -> Said {
     let (mut user, mut assistant) = (Vec::new(), Vec::new());
     let (mut origin, mut own) = (None, false);
+    let mut streamed = String::new();
     for event in events {
-        if let EventPayload::MessageAdded { message } = &event.payload {
-            if message.turn != turn {
-                continue;
-            }
-            match message.role {
+        match &event.payload {
+            EventPayload::MessageAdded { message } if message.turn == turn => match message.role {
                 MessageRole::User => {
                     own |= message.origin.is_none();
                     origin = origin.or_else(|| message.origin.clone());
                     user.push(message.text.as_str());
                 }
-                MessageRole::Assistant => assistant.push(message.text.as_str()),
+                MessageRole::Assistant => {
+                    streamed.clear();
+                    assistant.push(message.text.as_str());
+                }
+            },
+            EventPayload::MessageDelta { turn: of, text } if *of == turn => {
+                streamed.push_str(text);
             }
+            EventPayload::ToolStarted { turn: of, .. } if *of == turn => {
+                if !streamed.is_empty() && !streamed.ends_with("\n\n") {
+                    streamed.push_str("\n\n");
+                }
+            }
+            _ => {}
         }
+    }
+    let streamed = streamed.trim();
+    if !streamed.is_empty() {
+        assistant.push(streamed);
     }
     let origin = origin.filter(|_| !own);
     (user.join("\n\n"), assistant.join("\n\n"), origin)
+}
+
+/// One side of a turn, as long as a plugin is handed it.
+pub(super) fn side(text: &str) -> &str {
+    clip(text, SIDE_CHARS)
 }
 
 /// At most `max` characters, cut between them.
@@ -630,6 +811,64 @@ mod tests {
         };
         chat.settle(offer(0), Some("a"));
         assert_eq!(chat.source("p", Some("b"), false), None);
+    }
+
+    fn events(payloads: Vec<EventPayload>) -> Vec<openremote_core::Event> {
+        let session_id = SessionId::new();
+        let event = |(seq, payload)| openremote_core::Event {
+            seq: seq as u64,
+            session_id,
+            at: None,
+            actor_device_id: None,
+            payload,
+        };
+        payloads.into_iter().enumerate().map(event).collect()
+    }
+
+    fn message(turn: u64, role: MessageRole, text: &str) -> EventPayload {
+        EventPayload::MessageAdded {
+            message: openremote_core::ChatMessage {
+                id: format!("{turn}-{text}"),
+                turn,
+                role,
+                text: text.into(),
+                origin: None,
+                images: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_turn_s_words_count_streamed_ones_once() {
+        let delta = |turn, text: &str| EventPayload::MessageDelta {
+            turn,
+            text: text.into(),
+        };
+        let tool = || EventPayload::ToolStarted {
+            turn: 2,
+            name: "Bash".into(),
+            input: json!({}),
+            call_id: None,
+            parent_call_id: None,
+        };
+        let whole = events(vec![
+            message(1, MessageRole::User, "before"),
+            message(2, MessageRole::User, "look"),
+            delta(2, "I am loo"),
+            message(2, MessageRole::Assistant, "I am looking."),
+            tool(),
+            message(2, MessageRole::User, "here too"),
+            delta(2, "Found "),
+            delta(2, "it, and"),
+            delta(3, "after"),
+        ]);
+        let (user, assistant, _) = said(&whole, 2);
+        assert_eq!(user, "look\n\nhere too");
+        assert_eq!(assistant, "I am looking.\n\nFound it, and");
+
+        // An App that sends fragments alone.
+        let streamed = events(vec![delta(2, "One."), tool(), delta(2, "Two.")]);
+        assert_eq!(said(&streamed, 2).1, "One.\n\nTwo.");
     }
 
     #[test]

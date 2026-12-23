@@ -378,20 +378,27 @@ pub(crate) fn tells_of_tools(harness: &str, on_plan: bool) -> bool {
 
 /// The plugins that hear of a chat's turns (plugin_runtime/hooks.rs).
 pub trait TurnHooks: Send + Sync {
-    /// Whether any plugin wants to be asked before this chat's messages.
-    fn wants_start(&self, id: &SessionId) -> bool;
-    /// What those plugins add to the message.
+    /// Whether any plugin wants to be asked before input of this kind goes to
+    /// the chat's App.
+    fn wants_start(&self, id: &SessionId, kind: &HookKind) -> bool;
+    /// What those plugins add to it.
     fn start(
         &self,
         id: SessionId,
         turn: u64,
-        text: String,
-        origin: Option<Origin>,
+        input: HookInput,
         room: HookRoom,
     ) -> futures_util::future::BoxFuture<'static, Option<String>>;
-    /// A turn closed. Returns at once; the plugins are told on their own task.
-    /// `continued` is what a turn with no message of its own was sent.
-    fn ended(&self, id: SessionId, turn: u64, outcome: TurnOutcome, continued: Option<String>);
+    /// A turn opened. Told before its first word goes to the App, so a crash
+    /// leaves a note of it.
+    fn started(&self, id: &SessionId, opening: TurnOpening<'_>);
+    /// A turn closed. On disk when this returns; the plugins are told after.
+    fn ended(&self, id: &SessionId, end: TurnEnd);
+    /// The chat is about to be deleted or taken back. `undone` always follows,
+    /// here or at the daemon's next start.
+    fn undoing(&self, id: &SessionId, undo: Undo);
+    /// It was, or it failed: the store says which.
+    fn undone(&self, id: &SessionId, undo: Undo);
     /// Whether any plugin wants to know of this chat's tool calls.
     fn wants_tools(&self, id: &SessionId) -> bool;
     /// The tools plugins give this chat's agent and mark read-only.
@@ -413,6 +420,56 @@ pub trait TurnHooks: Send + Sync {
     /// The chat goes on in a new conversation of the App's: the agent there
     /// was told nothing.
     fn forget(&self, id: &SessionId);
+}
+
+/// What a chat's agent is sent, as plugins are told it.
+pub struct HookInput {
+    pub kind: HookKind,
+    /// The words as they were typed.
+    pub text: String,
+    pub origin: Option<Origin>,
+}
+
+/// How that input reaches the agent. A plugin asks for every kind but the
+/// first by name.
+pub enum HookKind {
+    /// It opens a turn.
+    Message,
+    Command {
+        name: String,
+        args: String,
+    },
+    /// It joins a turn that is running.
+    Steer,
+    /// It answers `question`: the tool that asked, and its items.
+    Answer {
+        question: Value,
+    },
+}
+
+/// How a turn opened: with a message, with words that are in the transcript
+/// already, or (neither) by the App itself.
+pub struct TurnOpening<'a> {
+    pub turn: u64,
+    pub message: Option<&'a openremote_core::ChatMessage>,
+    pub continued: Option<String>,
+}
+
+pub struct TurnEnd {
+    pub turn: u64,
+    pub outcome: TurnOutcome,
+    /// The transcript's event that closed it, and its time in ms.
+    pub seq: u64,
+    pub at: i64,
+}
+
+/// A part of a chat's history that goes, and when, in ms.
+#[derive(Clone, Copy, Debug)]
+pub enum Undo {
+    /// The whole chat, for good.
+    Chat { at: i64 },
+    /// The turns from this one on.
+    Turns { from: u64, at: i64 },
 }
 
 /// A tool call as the chat's App reports it, before it runs or after.
@@ -534,6 +591,8 @@ pub struct HookRoom {
     pub budget: usize,
     /// Whether the agent has plugins' tools, which `session_start` is about.
     pub tools: bool,
+    /// Whether the App takes context with this input at all.
+    pub can_add_context: bool,
 }
 
 enum HookContext {
@@ -996,10 +1055,32 @@ impl Supervisor {
         crate::features::recap::record(self, id, events);
         if let Some(hooks) = self.turn_hooks.get() {
             for event in events {
-                if let EventPayload::TurnCompleted { turn, coarse, .. } = &event.payload {
-                    let continued = lock_recovering(&self.continued).remove(&(*id, *turn));
-                    self.replaced.forget(id);
-                    hooks.ended(*id, *turn, *coarse, continued);
+                match &event.payload {
+                    EventPayload::TurnStarted { turn } => {
+                        let message = events.iter().find_map(|event| match &event.payload {
+                            EventPayload::MessageAdded { message } if message.turn == *turn => {
+                                Some(message)
+                            }
+                            _ => None,
+                        });
+                        let opening = TurnOpening {
+                            turn: *turn,
+                            message,
+                            continued: lock_recovering(&self.continued).remove(&(*id, *turn)),
+                        };
+                        hooks.started(id, opening);
+                    }
+                    EventPayload::TurnCompleted { turn, coarse, .. } => {
+                        self.replaced.forget(id);
+                        let end = TurnEnd {
+                            turn: *turn,
+                            outcome: *coarse,
+                            seq: event.seq,
+                            at: event.at.unwrap_or_else(now_ms),
+                        };
+                        hooks.ended(id, end);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -3435,6 +3516,20 @@ impl Supervisor {
         }
     }
 
+    /// The chat is about to be deleted or taken back. Call `undone` once the
+    /// store has had its say, unless what it said could not be saved.
+    pub(crate) fn undoing(&self, id: &SessionId, undo: Undo) {
+        if let Some(hooks) = self.turn_hooks.get() {
+            hooks.undoing(id, undo);
+        }
+    }
+
+    pub(crate) fn undone(&self, id: &SessionId, undo: Undo) {
+        if let Some(hooks) = self.turn_hooks.get() {
+            hooks.undone(id, undo);
+        }
+    }
+
     /// Whether the message that carried a note (`noted`) reached the harness.
     fn note_delivered(&self, id: &SessionId, noted: bool, delivered: bool) {
         if !noted {
@@ -3531,7 +3626,7 @@ impl Supervisor {
     ) -> Option<oneshot::Receiver<()>> {
         let hooks = self.turn_hooks.get()?;
         let said = text.trim_start();
-        if said.is_empty() || said.starts_with('/') || !hooks.wants_start(id) {
+        if said.is_empty() || said.starts_with('/') || !hooks.wants_start(id, &HookKind::Message) {
             return None;
         }
         let (cancel, cancelled) = oneshot::channel();
@@ -3593,13 +3688,19 @@ impl Supervisor {
                     HOOK_CONTEXT
                 },
                 tools: driver.rides_mcp() && !without,
+                can_add_context: true,
             }
         };
         let turn = self.current_turn(id);
+        let input = HookInput {
+            kind: HookKind::Message,
+            text: text.to_string(),
+            origin: origin.cloned(),
+        };
         let context = tokio::select! {
             biased;
             _ = cancelled => return HookContext::Dropped,
-            context = hooks.start(*id, turn, text.to_string(), origin.cloned(), room) => context,
+            context = hooks.start(*id, turn, input, room) => context,
         };
         // Whoever takes the mark wins: an interrupt that got there first has
         // already closed the turn.
@@ -5351,7 +5452,12 @@ impl Supervisor {
         let pictures = self.harness_images(entry, &pending.images).await?;
         self.bind_prompt_permission(id, entry).await?;
         let turn = self.begin_prompt_turn(id).await?;
-        self.emit_all(
+        // This turn adds no message of its own; the hooks are told, as it
+        // opens, the words it carries on with.
+        if self.turn_hooks.get().is_some() {
+            lock_recovering(&self.continued).insert((*id, turn), pending.text.clone());
+        }
+        let opened = self.emit_all(
             id,
             vec![
                 EventPayload::SessionStatusChanged {
@@ -5360,11 +5466,10 @@ impl Supervisor {
                 },
                 EventPayload::TurnStarted { turn },
             ],
-        )?;
-        // This turn adds no message of its own; the hooks are told the
-        // words it carries on with.
-        if self.turn_hooks.get().is_some() {
-            lock_recovering(&self.continued).insert((*id, turn), pending.text.clone());
+        );
+        if let Err(e) = opened {
+            lock_recovering(&self.continued).remove(&(*id, turn));
+            return Err(e);
         }
         let held = self.hold_for_hooks(id, entry, &pending.text);
         drop(order);
@@ -6191,9 +6296,14 @@ impl Supervisor {
                             Err(err) => return Err(err),
                         }
                     }
-                    let (rewound_session, removed_events) = self
-                        .with_store(|s| s.rewind_session_before_turn(id, turn))
-                        .map_err(store_error)?;
+                    let undo = Undo::Turns {
+                        from: turn,
+                        at: now_ms(),
+                    };
+                    self.undoing(id, undo);
+                    let rewound = self.with_store(|s| s.rewind_session_before_turn(id, turn));
+                    self.undone(id, undo);
+                    let (rewound_session, removed_events) = rewound.map_err(store_error)?;
                     self.conversation_lost(id);
                     forget_live_settings(id);
                     Ok(crate::snapshots::RevertOutcome::Reverted {

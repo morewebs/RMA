@@ -2162,11 +2162,17 @@ impl Store {
     }
 
     /// Deletes a synced chat for good: its record, decisions and log, and
-    /// remembers the deletion so no peer hands it back.
+    /// remembers the deletion so no peer hands it back. The deletion is saved
+    /// even when the log can't be removed now: behind the tombstone, what is
+    /// left of it never becomes a chat again.
     pub fn tombstone(&mut self, session_id: SessionId, stone: Tombstone) -> Result<(), StoreError> {
-        self.forget_session(&session_id)?;
+        let removed = self.forget_session(&session_id);
         self.state.tombstones.insert(session_id, stone);
-        self.persist()
+        self.persist()?;
+        if let Err(e) = removed {
+            eprintln!("warning: deleted chat {session_id}'s log wasn't all removed: {e}");
+        }
+        Ok(())
     }
 
     /// Guarded remote tombstone application: refuses to delete private chats,

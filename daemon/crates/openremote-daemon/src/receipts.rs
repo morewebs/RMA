@@ -528,7 +528,7 @@ fn is_expired(entry: &ReceiptEntry, now_ms: i64, ttl_ms: i64) -> bool {
     now_ms.saturating_sub(entry.receipt.updated_at) > ttl_ms
 }
 
-fn open_private_append(path: &Path) -> std::io::Result<File> {
+pub(crate) fn open_private_append(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.create(true).append(true);
     #[cfg(unix)]

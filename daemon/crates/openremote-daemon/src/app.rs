@@ -728,6 +728,7 @@ impl App {
                 Arc::downgrade(&app.supervisor),
             ),
         ));
+        app.plugin_runtime.recover_events();
         // A command plugin made again before a chat replaces its folder: the
         // runtime stops the program that ran the old copy.
         let runtime = Arc::downgrade(&app.plugin_runtime);
@@ -749,6 +750,7 @@ impl App {
             crate::sync::start_pusher(&app);
             crate::browser::start_sweeper(&app);
             crate::plugin_runtime::updates::start(&app);
+            app.plugin_runtime.start_courier();
             app.start_cloud();
         }
         app

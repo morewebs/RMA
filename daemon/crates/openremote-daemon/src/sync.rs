@@ -318,6 +318,8 @@ pub async fn apply_tombstone(app: &Arc<App>, id: SessionId, stone: Tombstone) {
             return;
         }
     }
+    let undo = crate::supervisor::Undo::Chat { at: stone.at };
+    app.supervisor.undoing(&id, undo);
     let applied = {
         let mut store = lock_recovering(&app.store);
         if running_here {
@@ -325,8 +327,19 @@ pub async fn apply_tombstone(app: &Arc<App>, id: SessionId, stone: Tombstone) {
         } else {
             store.tombstone_checked(id, stone)
         }
-    }
-    .unwrap_or(false);
+    };
+    let applied = match applied {
+        Ok(applied) => {
+            app.supervisor.undone(&id, undo);
+            applied
+        }
+        Err(e) => {
+            // Not saved: whether the chat is gone is known at the next start,
+            // and plugins hear of it then.
+            eprintln!("openremote-daemon: deleting {id} was not saved: {e}");
+            false
+        }
+    };
     if !applied {
         return;
     }

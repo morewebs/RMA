@@ -95,6 +95,15 @@ impl TestDaemon {
             _child: None,
         }
     }
+
+    /// Kill a daemon that is its own process, with no moment to tidy up, and
+    /// keep its data folder for the next one.
+    pub fn killed(self) -> tempfile::TempDir {
+        let mut child = self._child.expect("this daemon is its own process");
+        let _ = child.0.kill();
+        drop(child);
+        self._data_dir
+    }
 }
 
 /// A daemon spawned as its own process (the real binary, its own env).
@@ -134,9 +143,17 @@ pub fn daemon_binary() -> PathBuf {
 /// is pre-written into a fresh data dir; the address comes from the
 /// binary's own `READY` line.
 pub async fn spawn_daemon_process(extra_env: &[(&str, String)]) -> TestDaemon {
+    let data_dir = tempfile::tempdir().expect("temp data dir");
+    spawn_daemon_over(data_dir, extra_env).await
+}
+
+/// The same over a data dir an earlier daemon left (`TestDaemon::killed`).
+pub async fn spawn_daemon_over(
+    data_dir: tempfile::TempDir,
+    extra_env: &[(&str, String)],
+) -> TestDaemon {
     let bin = daemon_binary();
 
-    let data_dir = tempfile::tempdir().expect("temp data dir");
     let token = uuid::Uuid::new_v4().to_string();
     std::fs::create_dir_all(data_dir.path()).expect("data dir");
     std::fs::write(data_dir.path().join("token"), &token).expect("token file");

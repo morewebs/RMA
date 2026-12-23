@@ -1285,6 +1285,30 @@ fn a_tombstoned_chat_s_orphan_log_stays_dormant_at_open() {
 }
 
 #[test]
+fn a_deletion_is_saved_even_when_the_log_can_t_be_removed() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let s = session();
+    store
+        .append(s.id, EventPayload::SessionCreated { session: s.clone() })
+        .unwrap();
+    // A file where the chat's folder was: removing the folder fails.
+    let folder = dir.join("sessions").join(s.id.to_string());
+    fs::remove_dir_all(&folder).unwrap();
+    fs::write(&folder, "in the way").unwrap();
+    let stone = Tombstone {
+        at: 1,
+        by: DeviceId::new(),
+    };
+    store.tombstone(s.id, stone).unwrap();
+    drop(store);
+
+    let store = Store::open(dir).unwrap();
+    assert!(store.session(&s.id).is_err());
+    assert!(store.tombstoned(&s.id));
+}
+
+#[test]
 fn a_corrupt_state_is_quarantined_and_the_logs_re_derive_the_chats() {
     let dir = tempdir();
     let mut store = Store::open(dir.clone()).unwrap();

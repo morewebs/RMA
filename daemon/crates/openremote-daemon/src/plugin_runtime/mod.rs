@@ -5,7 +5,9 @@
 //! (`wasm`), the user's settings (`settings`), who each plugin is for
 //! (`scope`), placing and removing an approved plugin (`install`), the
 //! account's Global plugins (`global`) and the routes that reach them
-//! (`routes`), and the official plugins that update themselves (`updates`).
+//! (`routes`), the official plugins that update themselves (`updates`), what
+//! plugins hear of chats (`hooks`) and what of it is kept until they have
+//! (`outbox`).
 //!
 //! The trust boundary: nothing runs that the user didn't approve. What a
 //! plugin may do is read from its install record - the powers and
@@ -25,6 +27,7 @@ pub mod hooks;
 pub mod install;
 pub mod js;
 pub mod manifest;
+pub mod outbox;
 pub mod process;
 pub mod routes;
 pub mod scope;
@@ -82,6 +85,49 @@ pub struct PluginRuntime {
     /// Each plugin's gate: every call into it holds it shared, and an
     /// update takes it whole, so neither starts under the other.
     gates: StdMutex<std::collections::HashMap<String, Arc<tokio::sync::RwLock<()>>>>,
+    /// What plugins must hear of chats, kept until they have.
+    pub outbox: outbox::Outbox,
+}
+
+/// Whether a plugin is told of `hook`: it declares it, may read chats, and
+/// has a runtime `reach` knows a way to.
+pub(crate) fn hears(plugin: &InstalledPlugin, hook: &str) -> bool {
+    plugin.runtime == Runtime::Process
+        && plugin.powers.contains(&PluginPower::ReadChats)
+        && plugin.contributes.hooks.iter().any(|h| h == hook)
+}
+
+/// A plugin ready to answer one hook. Nothing is asked of it yet, and no
+/// update replaces it meanwhile.
+pub struct Reached {
+    hook: String,
+    by: Transport,
+    _use: tokio::sync::OwnedRwLockReadGuard<()>,
+}
+
+/// How a runtime is asked its hooks.
+enum Transport {
+    Process(Arc<process::Conn>),
+}
+
+impl Reached {
+    /// Whether an event may go again after it was already handed over once.
+    pub fn takes_repeats(&self) -> bool {
+        match &self.by {
+            Transport::Process(conn) => conn.accepts("redelivery"),
+        }
+    }
+
+    pub async fn ask(&self, params: Value, limit: Duration) -> Result<Value, RpcError> {
+        match &self.by {
+            Transport::Process(conn) => {
+                // `turn_end` is `chat/turn_end`, and `chat_deleted` is
+                // `chat/deleted`.
+                let moment = self.hook.strip_prefix("chat_").unwrap_or(&self.hook);
+                conn.call(&format!("chat/{moment}"), params, limit).await
+            }
+        }
+    }
 }
 
 /// At review: a WASM plugin's module compiles, exports what OpenRemote
@@ -167,6 +213,7 @@ impl PluginRuntime {
             settings: settings::SettingsStore::new(data_dir),
             archive: tokio::sync::Mutex::new(None),
             gates: Default::default(),
+            outbox: outbox::Outbox::new(data_dir),
         });
         let weak = Arc::downgrade(&runtime);
         runtime
@@ -352,6 +399,38 @@ impl PluginRuntime {
         self.processes.connection(id, || self.spec(id)).await
     }
 
+    /// A plugin, up and able to answer `hook`. An error means its code was not
+    /// asked anything: it is off, not set up, or does not start.
+    pub async fn reach(&self, id: &str, hook: &str) -> Result<Reached, String> {
+        let using = self.using(id).await;
+        let plugin = self
+            .plugin(id)
+            .filter(|plugin| plugin.enabled && hears(plugin, hook))
+            .ok_or_else(|| format!("{id} is off, removed or no longer hears it"))?;
+        let by = match plugin.runtime {
+            Runtime::Process => Transport::Process(self.process(id).await?),
+            _ => return Err(format!("{} has no hooks this RMA can ask", plugin.name)),
+        };
+        Ok(Reached {
+            hook: hook.to_string(),
+            by,
+            _use: using,
+        })
+    }
+
+    /// Ask a plugin one hook, whatever it runs on.
+    pub async fn hook(
+        &self,
+        id: &str,
+        hook: &str,
+        params: Value,
+        limit: Duration,
+    ) -> Result<Value, RpcError> {
+        let reached = self.reach(id, hook).await;
+        let reached = reached.map_err(|why| RpcError::new(-32000, why))?;
+        reached.ask(params, limit).await
+    }
+
     /// The agent tools a chat in `workspace` lists, as MCP shapes them:
     /// those of the enabled plugins it gets that the user approved to give
     /// agents tools. Two of one name would give two tools one name: the
@@ -528,11 +607,14 @@ impl PluginRuntime {
     /// Something about a plugin changed - installed, updated, turned on or
     /// off: its program stops, and the next need starts the new one.
     pub async fn changed(&self, id: &str) {
+        self.outbox.changed(id);
         self.processes.stop(id).await;
     }
 
-    /// A removed plugin's program stops and its values go - secrets too.
+    /// A removed plugin's program stops and its values go - secrets too - with
+    /// what it had not heard yet.
     pub async fn removed(&self, id: &str) {
+        self.outbox.forget(id);
         self.processes.stop(id).await;
         self.settings.forget(id);
     }
@@ -548,10 +630,13 @@ impl PluginRuntime {
                 )
                 .await;
         }
+        // A setting it was missing may be why it could not hear.
+        self.outbox.retry(&plugin.id());
     }
 
     /// The daemon is exiting: plugin programs go with it.
     pub async fn shutdown(&self) {
+        self.outbox.close();
         self.processes.stop_all().await;
     }
 

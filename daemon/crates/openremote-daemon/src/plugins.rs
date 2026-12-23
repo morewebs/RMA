@@ -580,7 +580,6 @@ struct OpenRemoteManifest {
 ///
 /// | Word | Promises | Joins with |
 /// |---|---|---|
-/// | `chat_deleted` | `chat_deleted` and `chat_rewound`, kept until answered | the outbox |
 /// | `plugin_setup` | `start`, `actions`, `show_when`, status, `shared_data`, `plugin/shutdown` | the plugin lifecycle |
 /// | `turn_kinds` | `turn_command`, `turn_steer`, `turn_answer` | turn kinds |
 /// | `wasm_hooks` | `or_hook` and storage in a wasm plugin | wasm hooks |
@@ -588,7 +587,7 @@ struct OpenRemoteManifest {
 /// | `js_hooks` | `openremote.hooks` and `openremote.storage` | js hooks |
 ///
 /// `terminal_chats` has no word: a host that lacks it only stays silent.
-const HOST_FEATURES: &[&str] = &["turn_hooks", "tool_hooks", "harness_icon"];
+const HOST_FEATURES: &[&str] = &["turn_hooks", "tool_hooks", "harness_icon", "chat_deleted"];
 
 /// Why a `requires` value (openremote.json's, or a catalog entry's
 /// `metadata.openremote.requires`) keeps a plugin off this host. None when
