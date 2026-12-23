@@ -5268,8 +5268,8 @@ impl Supervisor {
         // Workers' reports queued one after another are read in one turn.
         let reports = queue.iter().take_while(|m| team::joins_a_batch(m)).count();
         let next = if reports > 1 {
-            team::one_turn_of(queue.drain(..reports).collect(), &|worker| {
-                self.whole_report(worker)
+            team::one_turn_of(queue.drain(..reports).collect(), &|origin| {
+                self.whole_report(&origin.chat, origin.message)
             })
         } else {
             queue.remove(0)
@@ -5618,6 +5618,7 @@ impl Supervisor {
                 let images = crate::images::keep_tool_images(&self.blobs, *id, &images);
                 // The user reads what the tool really said.
                 let text = self.replaced.original((*id, tool_use_id.clone()), text);
+                let own = parent_call_id.is_none();
                 self.emit_all(
                     id,
                     vec![EventPayload::ToolResult {
@@ -5630,6 +5631,9 @@ impl Supervisor {
                         parent_call_id: parent_call_id.and_then(call_id_of),
                     }],
                 )?;
+                if own {
+                    self.steers_read(id);
+                }
             }
             DriverEvent::ApprovalRequested { approval } => {
                 // The driver built the spec with the harness's own words.
@@ -5709,6 +5713,7 @@ impl Supervisor {
                     payloads.extend(self.hold_payload(id));
                 }
                 self.emit_all(id, payloads)?;
+                self.steers_over(id);
                 self.spawn_post_turn_snapshot(*id, turn);
             }
             DriverEvent::ContextUsed { used, window } => {

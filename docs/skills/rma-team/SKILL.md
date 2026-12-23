@@ -15,7 +15,7 @@ When RMA spawns a session, `RMA_CHAT_ID` and `RMA_DATA_DIR` are already set in y
    `rma-cli team spawn --harness codex --workspace worktree --start-id task-1 --brief "Implement auth tests"`
    Use `--workspace inherit` only when workers must share the current directory. Pass `--wait 40` to run and wait in one call. The report also reaches your chat as a message, so you can end your turn instead of waiting.
    A worktree starts from your last commit in the same subfolder you work in; commit first if the worker needs your uncommitted changes (the spawn answer's `note` says when you have some).
-3. Wait for workers without polling (each wait is at most 240 seconds for a chat on Claude Code or Codex and 40 on other Apps, ends as soon as there is a report or a message for you, and names only workers that changed; `team list` has them all):
+3. Wait for workers without polling (each wait is at most 240 seconds for a chat on Codex, 110 on Claude Code and 40 on other Apps, ends as soon as there is a report or a message for you, and names only workers that changed; `team list` has them all):
    `rma-cli team wait --mode all --timeout 40` (or `--agent <id> --mode any`)
 4. Inspect diffs, transcripts, or steer active workers:
    `rma-cli team list`

@@ -3530,7 +3530,10 @@ async fn the_schema_lookup_gives_the_details_the_compact_team_tools_leave_out() 
     assert!(act.contains("agents_spawn"), "{act}");
     let (err, query) = lookup(3, "agents_query").await;
     assert!(!err, "{query}");
-    assert!(query.contains("240 on Claude Code and Codex"), "{query}");
+    assert!(
+        query.contains("240 on Codex, 110 on Claude Code"),
+        "{query}"
+    );
     let (err, spawn) = lookup(4, "agents_spawn").await;
     assert!(!err, "{spawn}");
     assert!(spawn.contains("Retry key"), "{spawn}");

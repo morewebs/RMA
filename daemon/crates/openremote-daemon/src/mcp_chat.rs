@@ -564,7 +564,7 @@ fn parse_gates(body: &Value) -> Gates {
 fn schema_tool() -> Value {
     json!({
         "name": SCHEMA_TOOL,
-        "description": "Inspect the full schema and parameter details of an OpenRemote browser or team tool before calling it. Browser tools also take tab.",
+        "description": "Inspect the full schema and parameter details of an OpenRemote browser or team tool before calling it. Browser tools that act on a page also take tab.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -932,10 +932,7 @@ async fn call(config: &Config, token: &str, params: &Value) -> Value {
     let asked: Vec<String> = ["tail", "before"]
         .iter()
         .filter_map(|key| {
-            let value = params.pointer(&format!("/arguments/{key}"))?;
-            let number = value
-                .as_u64()
-                .or_else(|| value.as_str()?.trim().parse().ok())?;
+            let number = crate::team::number_arg(params.get("arguments")?, key)?;
             Some(format!("{key}={number}"))
         })
         .collect();

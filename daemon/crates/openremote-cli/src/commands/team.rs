@@ -117,7 +117,7 @@ pub enum TeamCommand {
         #[arg(long, default_value = "any")]
         mode: String,
         /// Timeout in seconds (default 30). The longest is 240 for a chat on
-        /// Claude Code or Codex, and 40 on other Apps.
+        /// Codex, 110 on Claude Code and 40 on other Apps.
         #[arg(long, default_value_t = 30)]
         timeout: u64,
         #[arg(long)]

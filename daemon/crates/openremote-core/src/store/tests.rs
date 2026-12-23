@@ -772,6 +772,7 @@ fn a_workers_report_does_not_name_its_leads_chat() {
         title: "calc".into(),
         report: true,
         note: false,
+        message: None,
     });
     store
         .append_batch(

@@ -137,7 +137,7 @@ pub const TOOLS: &[Tool] = &[
         schema: || {
             object(
                 json!({
-                    "timeout_s": {"type": "integer", "description": "Default and most: 240 on Claude Code and Codex, 40 on other Apps."},
+                    "timeout_s": {"type": "integer", "description": "Default and most: 240 on Codex, 110 on Claude Code, 40 on other Apps."},
                     "agent": {"type": "string", "description": "Only this worker's id."},
                     "wait_mode": {"type": "string", "enum": ["any", "all"]},
                 }),
@@ -514,13 +514,17 @@ fn error_result(text: &str) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": true})
 }
 
-/// A whole number, also one an App sent as text.
-fn number_arg(args: &Value, key: &str) -> Option<usize> {
+/// A whole number, also one an App sent as text or as `10.0`.
+pub(crate) fn number_arg(args: &Value, key: &str) -> Option<usize> {
     let value = args.get(key)?;
-    value
-        .as_u64()
-        .or_else(|| value.as_str()?.trim().parse().ok())
-        .map(|n| n as usize)
+    if let Some(number) = value.as_u64() {
+        return Some(number as usize);
+    }
+    let number = match value.as_str() {
+        Some(text) => text.trim().parse().ok()?,
+        None => value.as_f64()?,
+    };
+    (number >= 0.0 && number.fract() == 0.0).then_some(number as usize)
 }
 
 fn page_arg(args: &Value) -> ReadPage {
@@ -576,7 +580,7 @@ pub async fn call(
                             caller,
                             Some(supervisor.wait_seconds(
                                 caller,
-                                args.get("timeout_s").and_then(Value::as_u64),
+                                number_arg(args, "timeout_s").map(|n| n as u64),
                                 holds_s,
                             )),
                             agent.as_deref(),
@@ -693,7 +697,7 @@ pub async fn call(
                     caller,
                     Some(supervisor.wait_seconds(
                         caller,
-                        args.get("timeout_s").and_then(Value::as_u64),
+                        number_arg(args, "timeout_s").map(|n| n as u64),
                         holds_s,
                     )),
                     agent.as_deref(),
@@ -1024,6 +1028,30 @@ pub(crate) mod tests {
             assert!(wait.get(key).is_some(), "agents_wait lists no {key}");
         }
         assert_eq!(wait["wait_mode"]["enum"], json!(["any", "all"]));
+    }
+
+    #[test]
+    fn a_number_is_read_however_an_app_sends_it() {
+        let read = |value: Value| number_arg(&json!({"timeout_s": value}), "timeout_s");
+        for value in [
+            json!(10),
+            json!(10.0),
+            json!("10"),
+            json!(" 10 "),
+            json!("10.0"),
+        ] {
+            assert_eq!(read(value.clone()), Some(10), "{value}");
+        }
+        for value in [
+            json!(10.5),
+            json!(-1),
+            json!("soon"),
+            json!("inf"),
+            json!(null),
+        ] {
+            assert_eq!(read(value.clone()), None, "{value}");
+        }
+        assert_eq!(number_arg(&json!({}), "timeout_s"), None);
     }
 
     #[test]

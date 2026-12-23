@@ -220,11 +220,14 @@ characters; explicit `agents_message` handoffs retain their separate limit.
 as a message, so the lead can end its turn. A wait that comes back empty names
 only the workers whose state changed since the lead was last told, failed, or
 wait for the user, then counts the team in one line; `list` has everyone. It
-lasts up to 240 seconds on Claude Code and Codex (Codex is given 670 seconds
-for RMA's server) and 40 on other Apps, by default as long as it may. A
-message queued for the lead or steered into its turn ends it, each message one
-wait only. The server says how long it keeps the request open (`holds_s`); a
-chat still running an older server gets the 40 seconds that one can take.
+lasts up to 240 seconds on Codex (which is given 670 seconds for RMA's server),
+110 on Claude Code (which moves an MCP call to the background after 120) and 40
+on other Apps, by default as long as it may. A message queued for the lead or
+steered into its turn ends it, each message one wait only; one steered in just
+before the wait counts until a tool result has carried it to the agent. The
+server says how long it keeps the request open (`holds_s`); a chat still running
+an older server gets the 40 seconds that one can take. A wait made through
+`rma-mcp` lasts at most 45, since its clients can give a call up after a minute.
 
 **Reading a chat starts at its newest message.** `agents_query` `read` (and
 `agents_read`) gives the newest message, with the ones before it only while

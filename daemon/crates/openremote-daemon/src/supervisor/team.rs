@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use openremote_core::{
-    Harness, Origin, ParentLink, QueuedMessage, Session, SessionId, SessionStatus, TurnOutcome,
-    now_ms, title_from,
+    EventPayload, Harness, Origin, ParentLink, QueuedMessage, Session, SessionId, SessionStatus,
+    TurnOutcome, now_ms, title_from,
 };
 use openremote_harness::{DriverEvent, ModelDescriptor};
 use serde::{Deserialize, Serialize};
@@ -46,9 +46,11 @@ const BRIEF_LIMIT: usize = 30_000;
 /// Mid-way notes closer than this are refused: each one can wake an idle lead.
 const NOTE_GAP: Duration = Duration::from_secs(15);
 /// The longest one wait may take, in seconds: `WAIT_LONG` where the App is
-/// known to hold a tool call that long, else `WAIT_SHORT`, since some Apps
-/// give a call up after 60.
+/// known to hold a tool call that long, `WAIT_CLAUDE` on Claude Code, which
+/// moves an MCP call to the background after 120, else `WAIT_SHORT`, since
+/// some Apps give a call up after 60.
 const WAIT_LONG: u64 = 240;
+const WAIT_CLAUDE: u64 = 110;
 const WAIT_SHORT: u64 = 40;
 /// What a caller's own limit on a request leaves for the answer to arrive.
 const WAIT_MARGIN: u64 = 15;
@@ -271,6 +273,8 @@ struct Pending {
     queueable: bool,
     /// A note the worker sent mid-way, not the report of a turn's end.
     note: bool,
+    /// The worker's message it was made from, as a read numbers it.
+    message: Option<usize>,
 }
 
 impl Pending {
@@ -303,10 +307,10 @@ pub(super) fn joins_a_batch(message: &QueuedMessage) -> bool {
 /// Reports queued one after another, sent to the lead as one message: one
 /// turn reads them all. Each keeps its own line saying whose it is, cut to
 /// its share of what a wait would hand over.
-/// `whole` gives the line that ends one cut short, for the worker it is from.
+/// `whole` gives the line that ends one cut short, for where it is from.
 pub(super) fn one_turn_of(
     reports: Vec<QueuedMessage>,
-    whole: &dyn Fn(&SessionId) -> String,
+    whole: &dyn Fn(&Origin) -> String,
 ) -> QueuedMessage {
     let count = reports.len();
     let mut workers: Vec<(SessionId, String)> = Vec::new();
@@ -330,10 +334,7 @@ pub(super) fn one_turn_of(
         .iter()
         .map(|m| {
             excerpt(&m.text, per_report, || {
-                m.origin
-                    .as_ref()
-                    .map(|o| whole(&o.chat))
-                    .unwrap_or_default()
+                m.origin.as_ref().map(whole).unwrap_or_default()
             })
         })
         .collect::<Vec<_>>()
@@ -351,9 +352,19 @@ pub(super) fn one_turn_of(
             note: reports
                 .iter()
                 .all(|m| m.origin.as_ref().is_some_and(|o| o.note)),
+            message: None,
         }),
         images: Vec::new(),
     }
+}
+
+/// The messages put into a lead's running turn, and how many of them its
+/// agent has read: an App hands them over when a tool call ends.
+#[derive(Clone, Copy, Default)]
+struct Steers {
+    turn: u64,
+    put: u64,
+    read: u64,
 }
 
 #[derive(Default)]
@@ -381,8 +392,8 @@ struct Book {
     told: HashMap<SessionId, HashMap<SessionId, &'static str>>,
     /// The messages in a lead's queue that a wait has already ended for.
     noticed: HashMap<SessionId, HashSet<String>>,
-    /// Messages put into the running turn of a lead with a wait in flight.
-    steered: HashMap<SessionId, u64>,
+    /// Messages put into a chat's running turn, whether or not it waits.
+    steered: HashMap<SessionId, Steers>,
 }
 
 /// What a harness said about its models, and when.
@@ -1301,6 +1312,7 @@ impl Supervisor {
             title: name_of(&lead),
             report: false,
             note: false,
+            message: None,
         };
         if let Err(e) = self.prompt_from(&worker.id, &words, &origin).await {
             // A worker with no brief is no worker.
@@ -1335,6 +1347,7 @@ impl Supervisor {
             ),
             queueable: true,
             note: false,
+            message: None,
         }
     }
 
@@ -1745,7 +1758,9 @@ impl Supervisor {
         // From here on a report for this lead comes to this wait, and what
         // the wait takes goes back to the lead if no answer carries it.
         let mut guard = WaitGuard::new(self, *caller);
-        let steered = self.steered_into(caller);
+        // One steered in just before this wait is as unread as one that
+        // comes during it.
+        let read = self.steers(caller, turn).read;
         // What already waits: reports queued behind this very turn, and
         // failures nobody queued.
         guard.hold(self.take_queued_reports(caller, &team).await);
@@ -1772,7 +1787,8 @@ impl Supervisor {
             // The lead's own turn ended meanwhile (the user interrupted or
             // stopped it): an answer would go nowhere, so nothing more is
             // taken for it. What this wait took goes back to the queue,
-            // held as an interrupt holds what is queued.
+            // held as an interrupt holds what is queued. A turn that simply
+            // finished (its App went on without the answer) holds nothing.
             let still_in_turn = self
                 .session(caller)
                 .map(|s| {
@@ -1790,8 +1806,9 @@ impl Supervisor {
                 let supervisor = Arc::clone(self);
                 let chat = *caller;
                 let held = guard.hand_over();
+                let hold = !self.turn_finished(caller, turn);
                 let _ = tokio::spawn(async move {
-                    supervisor.queue_reports_held(&chat, held).await;
+                    supervisor.queue_reports_as(&chat, held, hold).await;
                 })
                 .await;
                 return Ok("Your turn ended while you were waiting; your workers' reports reach you as messages.".into());
@@ -1818,7 +1835,8 @@ impl Supervisor {
             }
             // A message for the lead is not kept waiting behind its own wait.
             if in_a_turn {
-                let note = if self.steered_into(caller) != steered {
+                let note = if self.steers(caller, turn).put > read {
+                    self.steers_read(caller);
                     Some("This wait ended early: a new message for you follows this answer.")
                 } else if self.new_in_queue(caller) {
                     Some(
@@ -1931,6 +1949,7 @@ impl Supervisor {
                 text: format!("{head}\n\n{text}"),
                 queueable: true,
                 note: true,
+                message: None,
             },
         )
         .await;
@@ -2034,6 +2053,7 @@ impl Supervisor {
             title: name_of(&sender),
             report: false,
             note: false,
+            message: None,
         };
         let busy = self.turn_running(&target.id).unwrap_or(false);
         // With no turn running and the queue held, a steer is the message
@@ -3025,16 +3045,18 @@ impl Supervisor {
         lock_recovering(&self.team.book)
             .last_report
             .insert(*id, now_ms());
+        let message = last.as_ref().map(|(number, _)| *number);
         self.deliver(
             &parent.chat,
             Pending {
                 from: *id,
                 title: name_of(&worker),
                 text: excerpt(&format!("{head}\n\n{full_body}"), REPORT_EXCERPT, || {
-                    read_hint(compact, id, last.as_ref().map(|(number, _)| *number))
+                    read_hint(compact, id, message)
                 }),
                 queueable: true,
                 note: false,
+                message,
             },
         )
         .await;
@@ -3048,9 +3070,28 @@ impl Supervisor {
     }
 
     /// The line that ends a worker's report cut short after it was delivered.
-    pub(super) fn whole_report(&self, worker: &SessionId) -> String {
-        let message = self.last_reply(worker, None).map(|(number, _)| number);
+    /// `message` is the one it was made from: the worker may have said more
+    /// since.
+    pub(super) fn whole_report(&self, worker: &SessionId, message: Option<usize>) -> String {
         read_hint(self.team_settings().compact_tools, worker, message)
+    }
+
+    /// Whether a chat's turn came to its own end, not to an interrupt, a
+    /// stop or a failure.
+    fn turn_finished(&self, id: &SessionId, turn: u64) -> bool {
+        self.with_store(|s| s.events_after(id, None))
+            .is_ok_and(|events| {
+                events.iter().rev().any(|event| {
+                    matches!(
+                        &event.payload,
+                        EventPayload::TurnCompleted {
+                            turn: ended,
+                            coarse: TurnOutcome::Completed,
+                            ..
+                        } if *ended == turn
+                    )
+                })
+            })
     }
 
     /// Look again, now, at what the waits of a lead wait for.
@@ -3060,25 +3101,46 @@ impl Supervisor {
         }
     }
 
-    /// A message went into a lead's running turn: its waits end, so that the
-    /// lead reads it now and not once they run out.
+    /// A message went into a chat's running turn: its waits end, so that the
+    /// agent reads it now and not once they run out. A wait that begins
+    /// before the agent has read it ends at once.
     pub(super) fn end_waits_of(&self, lead: &SessionId) {
+        let turn = self.current_turn(lead);
         {
             let mut book = lock_recovering(&self.team.book);
-            if !book.waiting.contains_key(lead) {
-                return;
+            let steers = book.steered.entry(*lead).or_default();
+            if steers.turn != turn {
+                *steers = Steers {
+                    turn,
+                    ..Steers::default()
+                };
             }
-            *book.steered.entry(*lead).or_insert(0) += 1;
+            steers.put += 1;
         }
         self.wake_waits_of(lead);
     }
 
-    fn steered_into(&self, lead: &SessionId) -> u64 {
+    /// What was put into this turn of a chat's.
+    fn steers(&self, lead: &SessionId, turn: u64) -> Steers {
         lock_recovering(&self.team.book)
             .steered
             .get(lead)
             .copied()
-            .unwrap_or(0)
+            .filter(|steers| steers.turn == turn)
+            .unwrap_or_default()
+    }
+
+    /// A tool call of the chat's own agent ended: with its result the agent
+    /// reads what was put into the turn before.
+    pub(super) fn steers_read(&self, lead: &SessionId) {
+        if let Some(steers) = lock_recovering(&self.team.book).steered.get_mut(lead) {
+            steers.read = steers.put;
+        }
+    }
+
+    /// The chat's turn is over, and what was put into it with it.
+    pub(super) fn steers_over(&self, lead: &SessionId) {
+        lock_recovering(&self.team.book).steered.remove(lead);
     }
 
     /// Whether a message waits in a lead's queue that no wait has ended for
@@ -3178,12 +3240,8 @@ impl Supervisor {
         self.queue_reports_as(lead, reports, false).await;
     }
 
-    /// Queue reports and hold the queue: for reports the lead's turn had
-    /// already taken when the user interrupted it.
-    async fn queue_reports_held(&self, lead: &SessionId, reports: Vec<Pending>) {
-        self.queue_reports_as(lead, reports, true).await;
-    }
-
+    /// Queue reports, and with `hold` hold the queue: for reports the lead's
+    /// turn had already taken when the user interrupted it.
     async fn queue_reports_as(&self, lead: &SessionId, reports: Vec<Pending>, hold: bool) {
         if reports.is_empty() || self.session(lead).is_err() {
             return;
@@ -3228,6 +3286,7 @@ impl Supervisor {
                     title: pending.title,
                     report: true,
                     note: pending.note,
+                    message: pending.message,
                 }),
                 images: Vec::new(),
             });
@@ -3247,6 +3306,7 @@ impl Supervisor {
         book.closed.remove(id);
         book.told.remove(id);
         book.noticed.remove(id);
+        book.steered.remove(id);
         for states in book.told.values_mut() {
             states.remove(id);
         }
@@ -3322,6 +3382,7 @@ impl Supervisor {
                     text: m.text,
                     queueable: true,
                     note: origin.note,
+                    message: origin.message,
                 })
             })
             .collect()
@@ -3375,7 +3436,7 @@ impl Supervisor {
             out.push(format!("{} report(s):", got.len()));
             out.extend(got.iter().map(|pending| {
                 excerpt(&pending.text, per_report, || {
-                    self.whole_report(&pending.from)
+                    self.whole_report(&pending.from, pending.message)
                 })
             }));
         }
@@ -3751,7 +3812,6 @@ impl Drop for WaitGuard {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
                     book.waiting.remove(&self.lead);
-                    book.steered.remove(&self.lead);
                 }
             }
             if !held.is_empty() {
@@ -3784,11 +3844,14 @@ fn ago(ms: i64) -> String {
     }
 }
 
-/// How long one wait may take on an App. Claude Code sets no short limit on a
-/// tool call, and Codex is given 670 seconds for RMA's own server.
+/// How long one wait may take on an App. Claude Code moves an MCP call that
+/// runs longer than two minutes to the background and goes on without it
+/// (`CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS`), so a wait answers before that.
+/// Codex is given 670 seconds for RMA's own server.
 fn longest_wait(harness: &str) -> u64 {
     match harness {
-        "claude" | "codex" => WAIT_LONG,
+        "codex" => WAIT_LONG,
+        "claude" => WAIT_CLAUDE,
         _ => WAIT_SHORT,
     }
 }
@@ -4721,7 +4784,6 @@ async fn git_worktree_summary(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openremote_core::EventPayload;
 
     #[test]
     fn a_workers_brief_has_no_runs_of_spaces() {
@@ -5162,6 +5224,7 @@ Do the thing."
                     text: "r".into(),
                     queueable: false,
                     note: false,
+                    message: None,
                 }],
             );
             book.notifiers.insert(gone, Arc::new(Notify::new()));
@@ -5337,6 +5400,7 @@ Do the thing."
             text: format!("Report from your worker \"{title}\": finished its turn.\n\n{body}"),
             queueable: true,
             note: false,
+            message: None,
         }
     }
 
@@ -5606,6 +5670,7 @@ Do the thing."
                 title: title.into(),
                 report: true,
                 note: false,
+                message: None,
             }),
             images: Vec::new(),
         };
@@ -5823,7 +5888,98 @@ Do the thing."
             .expect("the wait ran")
             .expect("an answer");
         assert!(said.contains("follows this answer"), "{said}");
-        assert!(lock_recovering(&supervisor.team.book).steered.is_empty());
+        // The lead has read it with that answer.
+        let said = supervisor
+            .team_wait(&lead, Some(1), None, None, false)
+            .await
+            .expect("a wait");
+        assert!(said.starts_with("Nothing new"), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_message_steered_in_before_a_wait_ends_it_unless_it_was_read() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "working", None);
+        a_chat(&supervisor, "Busy", "working", Some(lead));
+        let wait = |seconds| {
+            let supervisor = Arc::clone(&supervisor);
+            async move {
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    supervisor.team_wait(&lead, Some(seconds), None, None, false),
+                )
+                .await
+                .expect("the wait ended early")
+                .expect("an answer")
+            }
+        };
+        let result_of = |parent_call_id: Option<&str>| DriverEvent::ToolResult {
+            tool_use_id: "call".into(),
+            name: "Bash".into(),
+            text: "done".into(),
+            is_error: false,
+            images: Vec::new(),
+            parent_call_id: parent_call_id.map(str::to_string),
+        };
+        // The agent is on its way to the wait when the user's words come in.
+        supervisor.end_waits_of(&lead);
+        let said = wait(200).await;
+        assert!(said.contains("follows this answer"), "{said}");
+        // A subagent's tool call hands the chat's own agent nothing.
+        supervisor.end_waits_of(&lead);
+        supervisor
+            .pump_one(&lead, result_of(Some("task")))
+            .await
+            .expect("a subagent's result");
+        let said = wait(200).await;
+        assert!(said.contains("follows this answer"), "{said}");
+        // Read with the result of an earlier call: nothing is left to end for.
+        supervisor.end_waits_of(&lead);
+        supervisor
+            .pump_one(&lead, result_of(None))
+            .await
+            .expect("a result");
+        let said = wait(1).await;
+        assert!(said.starts_with("Nothing new"), "{said}");
+        // A turn that ends takes its messages with it.
+        supervisor.end_waits_of(&lead);
+        supervisor.steers_over(&lead);
+        let said = wait(1).await;
+        assert!(said.starts_with("Nothing new"), "{said}");
+    }
+
+    /// An App can go on without the answer of a wait and finish its turn: the
+    /// queue is then not held, as an interrupt holds it.
+    #[tokio::test]
+    async fn a_finished_turn_is_told_from_one_cut_short() {
+        for (coarse, finished) in [
+            (TurnOutcome::Completed, true),
+            (TurnOutcome::Interrupted, false),
+            (TurnOutcome::Failed, false),
+        ] {
+            let supervisor = a_supervisor();
+            let lead = a_chat(&supervisor, "Lead", "working", None);
+            let turn = supervisor
+                .with_store(|s| s.bump_turn(&lead))
+                .expect("a turn");
+            assert!(!supervisor.turn_finished(&lead, turn));
+            supervisor
+                .emit_all(
+                    &lead,
+                    vec![EventPayload::TurnCompleted {
+                        turn,
+                        outcome: "over".into(),
+                        coarse,
+                    }],
+                )
+                .expect("a turn that ended");
+            assert_eq!(
+                supervisor.turn_finished(&lead, turn),
+                finished,
+                "{coarse:?}"
+            );
+            assert!(!supervisor.turn_finished(&lead, turn + 1));
+        }
     }
 
     #[tokio::test]
@@ -5846,10 +6002,13 @@ Do the thing."
         let supervisor = a_supervisor();
         let claude = a_chat(&supervisor, "Lead", "idle", None);
         let long = |asked, holds| supervisor.wait_seconds(&claude, asked, holds);
-        assert_eq!(long(None, Some(275)), 240);
-        assert_eq!(long(Some(900), Some(275)), 240);
+        // Claude Code moves a call to the background after 120 seconds.
+        assert_eq!(long(None, Some(275)), 110);
+        assert_eq!(long(Some(900), Some(275)), 110);
         assert_eq!(long(Some(5), Some(275)), 5);
         assert_eq!(long(Some(0), Some(275)), 1);
+        // What `rma-mcp` holds a request for.
+        assert_eq!(long(Some(240), Some(60)), 45);
         // An older client does not say, and gives up sooner.
         assert_eq!(long(None, None), 40);
         assert_eq!(long(Some(240), None), 40);
@@ -5902,7 +6061,8 @@ Do the thing."
                 ],
             )
             .expect("messages");
-        let hint = supervisor.whole_report(&worker);
+        let (number, _) = supervisor.last_reply(&worker, Some(1)).expect("a reply");
+        let hint = supervisor.whole_report(&worker, Some(number));
         assert!(hint.contains("before:3, tail:1"), "{hint}");
         let page = ReadPage {
             tail: Some(1),
@@ -5914,6 +6074,73 @@ Do the thing."
         assert!(whole.contains(&report));
         assert!(!whole.contains("the brief") && !whole.contains("one more thing"));
         assert!(whole.contains("For earlier ones, read again with before:2."));
+    }
+
+    /// A report short enough to be queued whole can be cut when it shares a
+    /// turn or an answer with others. By then its worker may have said more.
+    #[tokio::test]
+    async fn a_report_cut_later_still_names_the_message_it_was_made_from() {
+        let supervisor = a_supervisor();
+        let lead = a_chat(&supervisor, "Lead", "idle", None);
+        let worker = a_chat(&supervisor, "Worker", "idle", Some(lead));
+        let said = |turn: u64, text: &str| {
+            serde_json::from_value::<EventPayload>(json!({
+                "type": "message.added",
+                "message": {
+                    "id": uuid::Uuid::new_v4().to_string(),
+                    "role": "assistant",
+                    "text": text,
+                    "turn": turn,
+                },
+            }))
+            .expect("a message")
+        };
+        let findings = format!("OPENING {} CONCLUSION", "x".repeat(3_500));
+        supervisor
+            .emit_all(&worker, vec![said(1, "On it."), said(1, &findings)])
+            .expect("messages");
+        supervisor.report_due(&worker);
+        supervisor
+            .team_turn_ended(
+                &worker,
+                End::Turn {
+                    turn: 1,
+                    coarse: TurnOutcome::Completed,
+                    reason: None,
+                },
+            )
+            .await;
+        let now = queued(&supervisor, &lead);
+        assert!(now[0].contains("OPENING"), "queued whole: {now:?}");
+        supervisor
+            .emit_all(&worker, vec![said(2, "Let me check that.")])
+            .expect("a later message");
+        for name in ["Beta", "Gamma", "Delta"] {
+            let other = a_chat(&supervisor, name, "idle", Some(lead));
+            supervisor
+                .queue_reports(&lead, vec![report(other, name, &"y".repeat(3_500))])
+                .await;
+        }
+        let named = format!("agent:\"{worker}\", before:3, tail:1");
+        let batch = one_turn_of(
+            supervisor.session(&lead).expect("the lead").queue,
+            &|origin| supervisor.whole_report(&origin.chat, origin.message),
+        );
+        assert!(!batch.text.contains("OPENING"), "cut for its share");
+        assert!(batch.text.contains(&named), "{}", batch.text);
+        let answer = supervisor
+            .team_wait(&lead, Some(1), None, None, true)
+            .await
+            .expect("an answer");
+        assert!(answer.contains(&named), "{answer}");
+        let page = ReadPage {
+            tail: Some(1),
+            before: Some(3),
+        };
+        let whole = supervisor
+            .team_read(&lead, &worker.to_string(), page)
+            .expect("a read");
+        assert!(whole.contains(&findings), "{whole}");
     }
 
     /// A chat that may change nothing - plan mode, or a scheduled Look
