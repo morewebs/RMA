@@ -533,6 +533,7 @@ pub async fn island_set_auto_fold(app: AppHandle, seconds: i64) -> Result<(), St
     change(&app, patch).map(drop)
 }
 
+#[cfg(windows)]
 #[derive(Clone, serde::Serialize)]
 struct Dropped {
     paths: Vec<PathBuf>,
