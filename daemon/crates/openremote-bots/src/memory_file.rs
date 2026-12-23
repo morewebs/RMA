@@ -2,6 +2,7 @@
 //! the whole file, a record of which parts a chat has read, and the strict
 //! reading of a Memory Upkeep reply.
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::hash::sha256_hex;
@@ -118,7 +119,7 @@ pub fn memory_page(memory_md: &str, offset: usize, max_bytes: usize) -> MemoryPa
 
 /// Which parts of one version of `MEMORY.md` a chat has been shown. Replacing
 /// the file from a partial view would delete the parts never seen.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct MemoryView {
     fingerprint: String,
     seen: Vec<(usize, usize)>,
@@ -147,11 +148,19 @@ impl MemoryView {
 
     /// Adds a page the chat was given. A page of a changed file starts afresh.
     pub fn note_page(&mut self, page: &MemoryPage) {
-        if self.fingerprint != page.fingerprint {
-            self.fingerprint.clone_from(&page.fingerprint);
-            self.seen.clear();
+        self.join(&Self {
+            fingerprint: page.fingerprint.clone(),
+            seen: vec![(page.start, page.end)],
+        });
+    }
+
+    /// Adds what `other` shows. One of a changed file takes this one's place.
+    pub fn join(&mut self, other: &Self) {
+        if self.fingerprint != other.fingerprint {
+            self.clone_from(other);
+            return;
         }
-        self.seen.push((page.start, page.end));
+        self.seen.extend_from_slice(&other.seen);
         self.seen.sort_unstable();
         let mut merged: Vec<(usize, usize)> = Vec::with_capacity(self.seen.len());
         for (start, end) in self.seen.drain(..) {
@@ -163,10 +172,36 @@ impl MemoryView {
         self.seen = merged;
     }
 
+    /// The chat added to the end of the file, which was `before` and is now
+    /// `after`: it knows what it wrote beside what it had seen.
+    pub fn note_append(&mut self, before: &str, after: &str) {
+        if before.trim().is_empty() {
+            *self = Self::of_whole(after);
+        } else if self.fingerprint == memory_fingerprint(before) && after.starts_with(before) {
+            self.fingerprint = memory_fingerprint(after);
+            self.join(&Self {
+                fingerprint: self.fingerprint.clone(),
+                seen: vec![(before.len(), after.len())],
+            });
+        }
+    }
+
+    /// Where the first part of `memory_md` the chat has not been shown starts;
+    /// `None` when it has been shown all of it as it is now.
+    pub fn first_unseen(&self, memory_md: &str) -> Option<usize> {
+        if self.fingerprint != memory_fingerprint(memory_md) {
+            return Some(0);
+        }
+        match self.seen.first() {
+            Some((0, end)) if *end >= memory_md.trim_end().len() => None,
+            Some((0, end)) => Some(*end),
+            _ => Some(0),
+        }
+    }
+
     /// True when the chat has been shown all of `memory_md` as it is now.
     pub fn is_whole(&self, memory_md: &str) -> bool {
-        self.fingerprint == memory_fingerprint(memory_md)
-            && matches!(self.seen.as_slice(), [(0, end)] if *end >= memory_md.trim_end().len())
+        self.first_unseen(memory_md).is_none()
     }
 }
 
@@ -328,6 +363,35 @@ mod tests {
         let seen = MemoryView::of_brief("- small\n");
         assert!(may_replace_memory("- small\n", Some(&seen)));
         assert!(!may_replace_memory("- small\n- new\n", Some(&seen)));
+    }
+
+    #[test]
+    fn a_view_says_where_to_read_on_and_keeps_up_with_the_chats_own_facts() {
+        let text = long_memory();
+        let (opening, newest) = hidden_range(&text, MAX_MEMORY_BYTES).unwrap();
+        let mut view = MemoryView::of_brief(&text);
+        assert_eq!(view.first_unseen(&text), Some(opening));
+        // A fact of its own hides nothing it had seen, and shows nothing more.
+        let grown = format!("{text}- one more\n");
+        view.note_append(&text, &grown);
+        assert_eq!(view.first_unseen(&grown), Some(opening));
+        view.note_page(&memory_page(&grown, opening, newest - opening + 100));
+        assert!(view.is_whole(&grown));
+        // The same brief again does not take back what was read since.
+        view.join(&MemoryView::of_brief(&grown));
+        assert!(view.is_whole(&grown));
+
+        // Its own fact on top of one it never saw.
+        let theirs = format!("{grown}- theirs\n");
+        let both = format!("{theirs}- mine\n");
+        view.note_append(&theirs, &both);
+        assert_eq!(view.first_unseen(&both), Some(0));
+
+        // The first facts of an empty file are all its own.
+        let mut view = MemoryView::default();
+        assert_eq!(view.first_unseen("- a\n"), Some(0));
+        view.note_append("\n", "- a\n");
+        assert!(view.is_whole("- a\n"));
     }
 
     #[test]
