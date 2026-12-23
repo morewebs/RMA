@@ -102,7 +102,7 @@ export default function ModelsManager({
   }, [connectAtOnce, onConnectSeen])
 
   const codex = harnesses?.find((entry) => entry.id === 'codex')
-  const planHere = hasTauri && here && codexSignInChoices(codex?.sign_in_methods, {
+  const planHere = hasTauri && !isMobile && !web && here && codexSignInChoices(codex?.sign_in_methods, {
     browserHere: true, named: false, newAccount: true, allowNamedAccounts: codex?.app_accounts_supported === true,
   }).includes(CHATGPT_PLAN)
   const chatgpt = {

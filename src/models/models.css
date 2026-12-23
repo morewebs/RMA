@@ -490,6 +490,11 @@
   padding: 18px 20px 10px;
 }
 
+/* Signing in opens from the connect dialog, so it stands over it. */
+.dv-hm-stack ~ .si-backdrop {
+  z-index: 102;
+}
+
 .mdl-head h3:focus {
   outline: none;
 }
