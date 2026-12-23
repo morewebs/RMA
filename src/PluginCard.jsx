@@ -3,7 +3,7 @@
 import { useId } from 'react'
 import PluginIcon from './PluginIcon.jsx'
 import { useConsole } from './state/console.jsx'
-import { blockedUpdateNote, needsNewerApp } from './plugin-updates.js'
+import { blockedUpdateNote, needsNewerApp, unavailableNote } from './plugin-updates.js'
 import Toggle from './Toggle.jsx'
 import { entryState, installedAppId, notSandboxed, pluginTitle } from './plugins.js'
 
@@ -94,7 +94,7 @@ export function PluginCard({ entry, onInstall, onInspect, enablement, showSource
           <span className="pg-card-status pg-card-status--installed">Installed</span>
         )}
         {state === 'unavailable' && (
-          <span className="pg-card-status" title={entry.why_not || undefined}>
+          <span className="pg-card-status" title={unavailableNote(entry) ?? undefined}>
             {needsNewerApp(entry) ? 'Needs a newer RMA' : 'Can\u2019t install'}
           </span>
         )}

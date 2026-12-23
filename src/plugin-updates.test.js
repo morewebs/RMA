@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import {
   RETRY_MS, availableUpdates, blockedUpdateNote, marketplacesToCheck, needsNewerApp,
-  unavailableNote, updateBadgeLabel, updateOffered,
+  plainInstallError, unavailableNote, updateBadgeLabel, updateOffered,
 } from './plugin-updates.js'
 import { STALE_MS } from './plugins.js'
 
@@ -56,8 +56,8 @@ test('the count is of installed plugins with an update that can be installed', (
 test('an update that goes in by itself is not counted', () => {
   const quiet = { installed: { enabled: true }, update: true, installable: true, quiet: true }
   assert.equal(availableUpdates({ entries: [quiet, { ...quiet, quiet: false }] }), 1)
-  // The entry can still be updated by hand from where it is listed.
-  assert.equal(updateOffered(quiet), true)
+  // Nothing to press either: it has no Update button anywhere.
+  assert.equal(updateOffered(quiet), false)
 })
 
 test('a card says nothing about an update that waits for a newer RMA', () => {
@@ -75,15 +75,15 @@ test('an entry or update that needs a newer RMA says so', () => {
   assert.equal(needsNewerApp({ installable: false, why_not: 'its source is not supported' }), false)
   assert.equal(
     blockedUpdateNote(blocked),
-    `An update is available, but ${newer}. The installed copy keeps working.`,
+    'An update is available, but it needs a newer version of RMA. The installed copy keeps working.',
   )
   assert.equal(
     blockedUpdateNote({ ...blocked, why_not: "its 'requires' is not a list of feature words" }),
-    "An update is listed, but it cannot be installed: its 'requires' is not a list of feature words. The installed copy keeps working.",
+    'An update is listed, but it cannot be installed: its listing has a mistake. The installed copy keeps working.',
   )
   assert.equal(blockedUpdateNote({ ...blocked, update: false }), null)
   assert.equal(blockedUpdateNote({ ...blocked, installed: null }), null)
-  assert.equal(unavailableNote({ installable: false, why_not: newer }), `It needs a newer RMA: it requires 'sparkle', which this version does not have.`)
+  assert.equal(unavailableNote({ installable: false, why_not: newer }), 'It needs a newer version of RMA.')
   assert.equal(unavailableNote({ installable: true }), null)
 })
 
@@ -103,4 +103,37 @@ test('the badge is drawn on the navigation entry and both Plugins tabs, out of t
 test('both consoles check catalogs while they are open', () => {
   assert.match(source('App.jsx'), /usePluginUpdateChecks\(phonePluginMachine\)/)
   assert.match(source('web/WebShell.jsx'), /usePluginUpdateChecks\(\)/)
+})
+
+test('a reason from the daemon is said without its feature words', () => {
+  const why = "it needs a newer RMA: it requires 'turn_hooks', which this version does not have"
+  const entry = { installed: null, installable: false, why_not: why }
+  assert.equal(unavailableNote(entry), 'It needs a newer version of RMA.')
+  assert.equal(
+    blockedUpdateNote({ ...entry, installed: { enabled: true }, update: true }),
+    'An update is available, but it needs a newer version of RMA. The installed copy keeps working.',
+  )
+  assert.equal(
+    plainInstallError(`openremote.json: ${why}`),
+    'This plugin needs a newer version of RMA. Update RMA, then try again.',
+  )
+  assert.equal(plainInstallError('the folder is in use'), 'the folder is in use')
+  assert.equal(
+    unavailableNote({ why_not: "its 'requires' is not a list of feature words" }),
+    'Its listing has a mistake.',
+  )
+  assert.match(source('InstallPluginModal.jsx'), /setError\(plainInstallError\(errorCopy\(err\)\)\)/)
+  assert.match(source('PluginCard.jsx'), /title=\{unavailableNote\(entry\) \?\? undefined\}/)
+})
+
+test('an update keeps the plugin where it is, with no choice to make again', () => {
+  const modal = source('InstallPluginModal.jsx')
+  assert.match(modal, /const updatingEntry = Boolean\(entry\?\.installed\)/)
+  assert.match(modal, /`\$\{updatingEntry \? 'Update' : 'Install'\} \$\{name \?\? 'the plugin'\}`/)
+  assert.match(modal, /keepsPlace=\{keepsPlace\}/)
+  assert.match(source('PluginInstallReview.jsx'), /\{!keepsPlace && \(\s*<InstallScope/)
+})
+
+test('an open detail follows the plugin as it changes underneath', () => {
+  assert.match(source('PluginDiscover.jsx'), /all\.find\(\(e\) => e\.id === inspectedEntry\.id\)/)
 })

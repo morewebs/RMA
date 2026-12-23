@@ -21,14 +21,14 @@ export function marketplacesToCheck({ marketplaces, installed, now = Date.now(),
     .map((m) => m.name)
 }
 
+// Only the updates that need the user: the daemon marks the ones it takes by
+// itself `quiet`, and those get no button and no count.
 export function updateOffered(entry) {
-  return Boolean(entry?.installed && entry.update && entry.installable)
+  return Boolean(entry?.installed && entry.update && entry.installable && !entry.quiet)
 }
 
-// Only the updates that need the user: the daemon marks the ones it takes by
-// itself `quiet`.
 export function availableUpdates(catalog) {
-  return (catalog?.entries ?? []).filter((entry) => updateOffered(entry) && !entry.quiet).length
+  return (catalog?.entries ?? []).filter(updateOffered).length
 }
 
 export function updateBadgeLabel(count) {
@@ -41,10 +41,25 @@ export function needsNewerApp(entry) {
   return /^it needs a newer RMA\b/.test(entry?.why_not ?? '')
 }
 
+// The daemon's reasons name a plugin's feature words, which mean nothing to
+// the person reading them.
+function plainReason(why) {
+  if (/^it needs a newer RMA\b/.test(why)) return 'it needs a newer version of RMA'
+  if (why.startsWith("its 'requires'")) return 'its listing has a mistake'
+  return why
+}
+
+/** A failed read or install, as the dialog says it. */
+export function plainInstallError(message) {
+  return /\bit needs a newer RMA\b/i.test(message)
+    ? 'This plugin needs a newer version of RMA. Update RMA, then try again.'
+    : message
+}
+
 /** Why an installed plugin's newer copy is not offered; null when it is, or there is none. */
 export function blockedUpdateNote(entry) {
   if (!entry?.installed || !entry.update || entry.installable) return null
-  const why = entry.why_not ?? 'this version of RMA cannot install it'
+  const why = plainReason(entry.why_not ?? 'this version of RMA cannot install it')
   const lead = needsNewerApp(entry)
     ? `An update is available, but ${why}.`
     : `An update is listed, but it cannot be installed: ${why}.`
@@ -53,8 +68,8 @@ export function blockedUpdateNote(entry) {
 
 /** The daemon's reason an entry cannot be installed, as a sentence. */
 export function unavailableNote(entry) {
-  const why = entry?.why_not
-  if (!why) return null
+  if (!entry?.why_not) return null
+  const why = plainReason(entry.why_not)
   return `${why.charAt(0).toUpperCase()}${why.slice(1)}.`
 }
 

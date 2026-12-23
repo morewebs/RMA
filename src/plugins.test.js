@@ -124,6 +124,8 @@ test('an entry installs by its marketplace and name, a command only once approve
   assert.equal(entryState({ installable: true, installed: null }), 'available')
   assert.equal(entryState({ installable: true, installed: {}, update: false }), 'installed')
   assert.equal(entryState({ installable: true, installed: {}, update: true }), 'update')
+  // One that goes in by itself is just installed: no button for it.
+  assert.equal(entryState({ installable: true, installed: {}, update: true, quiet: true }), 'installed')
   assert.equal(entryState({ installable: false, installed: { enabled: false }, update: true }), 'installed')
 })
 

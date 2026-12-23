@@ -133,14 +133,14 @@ function InstallFacts({ manifest }) {
   )
 }
 
-export default function PluginInstallReview({ staged, choosingProject, scope, project, projects, onScope, onProject, busy, error }) {
+export default function PluginInstallReview({ staged, choosingProject, scope, project, projects, onScope, onProject, busy, error, keepsPlace = false }) {
   const { manifest } = staged
   if (choosingProject) {
     return <ProjectStep scope={scope} project={project} projects={projects ?? []} onProject={onProject} busy={busy} />
   }
   return (
     <div className="pg-detail-body pg-install-body">
-      {staged.replaces != null && (
+      {staged.replaces != null && !keepsPlace && (
         <p className="pg-note">
           {staged.replaces ? 'Replaces your installed version ' + staged.replaces + '.' : 'Replaces your installed copy.'}
         </p>
@@ -179,7 +179,9 @@ export default function PluginInstallReview({ staged, choosingProject, scope, pr
         </section>
       )}
 
-      <InstallScope scopes={staged.scopes ?? ['machine']} scope={scope} onScope={onScope} busy={busy} />
+      {!keepsPlace && (
+        <InstallScope scopes={staged.scopes ?? ['machine']} scope={scope} onScope={onScope} busy={busy} />
+      )}
       <InstallFacts manifest={manifest} />
       {error && <p className="pn-error" role="alert">{error}</p>}
     </div>

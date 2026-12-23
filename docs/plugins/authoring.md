@@ -478,6 +478,10 @@ with Claude Code parts) and tries again later. A failed update leaves the
 installed copy. The plugin stays on or off as it was, and keeps its settings,
 secrets and captured model catalog.
 
+A console that is open takes the new pages without going blank: a view
+switches once its new page has drawn and the user is not in the old one, and
+a composer button's page once the button is at rest (`idle`).
+
 ## Plugins written for a sibling layout
 
 Some apps use a plugin layout built from Claude Code's: the same skills,

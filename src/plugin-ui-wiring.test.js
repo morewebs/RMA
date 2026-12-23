@@ -220,7 +220,7 @@ test("a plugin's button shows whose it is, on the button", () => {
 test("a project's plugin view opened from somewhere else shows a note, not the view", () => {
   const view = read('PluginView.jsx')
   assert.match(view, /if \(!viewShown\(info\.plugin, openedFor\)\) \{/)
-  assert.ok(view.indexOf('viewShown(info.plugin') < view.indexOf('<PluginFrame'), 'checked before the frame')
+  assert.ok(view.indexOf('viewShown(info.plugin') < view.indexOf('<LivePluginFrame'), 'checked before the frame')
   const sidebar = read('Sidebar.jsx')
   assert.equal((sidebar.match(/pluginHost\.noteOpened\(item\.key, contextProject\)/g) ?? []).length, 2)
   // Nothing persists it: a reload or a stale hash starts with nothing opened.

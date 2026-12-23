@@ -371,7 +371,8 @@ export function entrySource(entry, approveCommand = null) {
 // or installed with something newer on offer.
 export function entryState(entry) {
   // An installed copy is still usable even if its catalog source broke.
-  if (entry.installed) return entry.installable && entry.update ? 'update' : 'installed'
+  // A `quiet` update goes in by itself: nothing to press.
+  if (entry.installed) return entry.installable && entry.update && !entry.quiet ? 'update' : 'installed'
   return entry.installable ? 'available' : 'unavailable'
 }
 

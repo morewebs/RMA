@@ -383,7 +383,8 @@ export default function PluginDiscover({ onInstall, toolbarHost, active, onMarke
 
       {inspectedEntry && (
         <PluginDetailModal
-          entry={inspectedEntry}
+          // As the catalog has it now: it can change while this is open.
+          entry={all.find((e) => e.id === inspectedEntry.id) ?? inspectedEntry}
           onClose={() => setInspectedEntry(null)}
           onInstall={onInstall}
         />
