@@ -101,12 +101,12 @@ pub async fn install(
 }
 
 /// Whose word an install is.
-#[derive(Clone, Copy, Debug)]
 pub(super) enum Word {
     /// The user approved it here.
     Users,
-    /// The daemon took an update by itself.
-    Automatic,
+    /// The daemon took an update by itself. Calls into the plugin are held
+    /// off until the new copy is in place, and no longer.
+    Automatic(tokio::sync::OwnedRwLockWriteGuard<()>),
 }
 
 /// `install` with `placing` already held.
@@ -276,8 +276,8 @@ pub(super) async fn place(
             // An update taken by itself is no newer word than the install
             // it replaces: a removal made elsewhere since that one still
             // applies. It still moves, so open pages of the plugin reload.
-            updated_at: match (word, &before) {
-                (Word::Automatic, Some(before)) => before.updated_at.saturating_add(1),
+            updated_at: match (&word, &before) {
+                (Word::Automatic(_), Some(before)) => before.updated_at.saturating_add(1),
                 _ => now,
             },
         };
@@ -306,10 +306,19 @@ pub(super) async fn place(
             forget_in_repo(app, before);
         }
     }
+    // Telling the other devices and reading the Apps again can be slow: a
+    // tool call must not wait on either.
+    let automatic = match word {
+        Word::Users => false,
+        Word::Automatic(claim) => {
+            drop(claim);
+            true
+        }
+    };
     match scope {
-        PluginScope::Global => match word {
-            Word::Users => super::global::publish(app, &plugin, hash, false).await,
-            Word::Automatic => {
+        PluginScope::Global => match automatic {
+            false => super::global::publish(app, &plugin, hash, false).await,
+            true => {
                 let replaced = before.as_ref().and_then(|b| b.version.as_deref());
                 super::global::publish_update(app, &plugin, hash, replaced).await
             }

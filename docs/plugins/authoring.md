@@ -483,6 +483,7 @@ what the user approved. It waits for the review if any of these is true:
 
 - it names a power or a turn hook the installed copy lacks, or changes its
   `runtime`;
+- it marks a tool `read_only` that was not before, or adds a composer button;
 - it adds a Claude Code part, or adds or changes a hook, an MCP or language
   server, a monitor, the plugin's `settings.json`, or an `allowed-tools`,
   `tools`, `hooks`, `mcpServers` or `permissionMode` line in the front matter
@@ -500,7 +501,8 @@ what the user approved. It waits for the review if any of these is true:
 - it is made by a command, or this computer requires SHA-256 pins and the
   entry names none.
 
-The daemon compares what a plugin declares, not what its code does. It waits
+An older version than the installed one is never put back. The daemon compares
+what a plugin declares, not what its code does. It waits
 while the plugin is in use (a chat on its App, a call into it, a program that
 has spoken in the last 15 minutes, or a Claude turn under way for a plugin
 with Claude Code parts) and tries again later. A failed update leaves the
