@@ -25,6 +25,7 @@ import {
   planAccountName,
   shortAddress,
   unfinishedPlanAccount,
+  voiceOnly,
 } from './connections.js'
 import {
   addressProblem,
@@ -142,11 +143,15 @@ export default function ConnectModels({
 
   // The control that was pressed is gone after a step changes, so the
   // keyboard goes to the first thing the new step asks for.
+  const [arrival, setArrival] = useState(null)
+  useEffect(() => {
+    if (arrival) (arrival.focus?.current ?? titleRef.current)?.focus({ preventScroll: true })
+  }, [arrival])
   const go = (next, focus = null) => {
     setView(next)
     setCloseHint(false)
     setPlanNote(null)
-    requestAnimationFrame(() => (focus?.current ?? titleRef.current)?.focus({ preventScroll: true }))
+    setArrival({ focus })
   }
 
   const openServer = (server = null) => {
@@ -183,14 +188,17 @@ export default function ConnectModels({
       if (!last) return
       if (!connection) setName((typed) => typed || suggestedName(last.draft, address))
       else onTested?.()
-      // Only when the keyboard is still where the check left it.
-      requestAnimationFrame(() => {
-        if (alive.current && document.activeElement === titleRef.current) primaryRef.current?.focus({ preventScroll: true })
-      })
     } catch (err) {
       if (!run.signal.aborted) setCheckError(errorCopy(err))
     }
   }
+
+  // The outcome brings its own button. The keyboard moves there only when it is
+  // still where the check left it.
+  const settled = view === 'check' && !checking
+  useEffect(() => {
+    if (settled && document.activeElement === titleRef.current) primaryRef.current?.focus({ preventScroll: true })
+  }, [settled])
 
   // After a new key the test is what the button promised, so it starts itself.
   const autoCheck = useRef(null)
@@ -282,7 +290,7 @@ export default function ConnectModels({
       : view === 'choose' ? null : () => go('choose')
   const title = connection
     ? `Test ${connection.name}`
-    : { choose: 'Connect models', server: 'Connect a server', chatgpt: 'Connect ChatGPT', check: checking ? 'Connecting' : outcome?.ok ? 'Connected' : 'Not connected yet' }[view]
+    : { choose: 'Connect models', server: 'Connect a server', chatgpt: 'Connect ChatGPT', check: checking ? 'Connecting' : outcome?.ok ? 'Ready to add' : 'Not connected yet' }[view]
   const chatModels = (answer?.draft?.models ?? connection?.models ?? []).filter((entry) => (entry.type ?? 'chat') === 'chat')
   const modelItems = chatModels.map((entry) => ({ id: entry.id, name: entry.name || entry.id }))
   const pickedModel = modelItems.find((entry) => entry.id === model) ?? modelItems[0] ?? null
@@ -607,7 +615,8 @@ function Steps({ answer, stopped }) {
 
 /** Each App by name: ready, ready through RMA, or why it is not. */
 function Results({ draft, apps }) {
-  const rows = appRows(draft, { apps })
+  const onlyVoice = voiceOnly(draft)
+  const rows = onlyVoice ? [] : appRows(draft, { apps })
   const voice = (draft.models ?? []).some((model) => model.type && model.type !== 'chat')
   return (
     <>
@@ -622,7 +631,7 @@ function Results({ draft, apps }) {
           ))}
         </ul>
       )}
-      {voice && <p className="mdl-quiet">It has voice models too. Choose them under Defaults.</p>}
+      {voice && <p className="mdl-quiet">{onlyVoice ? 'Its models are for voice.' : 'It has voice models too.'} Once it is added, choose them under Defaults.</p>}
     </>
   )
 }

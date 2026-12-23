@@ -90,15 +90,26 @@ export function worksInLabel(rows) {
   return count ? `Works in ${plural(count, 'App')}` : 'Not on in any App'
 }
 
+/** Whether it has models but none to chat with, so no App can pick one. */
+export function voiceOnly(connection) {
+  const models = connection?.models ?? []
+  return models.length > 0 && models.every((model) => model.type && model.type !== 'chat')
+}
+
 /** The right-hand words of a closed row. */
 export function connectionSummary(connection, options) {
   if (connection.enabled === false) return { text: 'Off', tone: 'quiet' }
   if (connection.last_check?.ok === false) return { text: 'Needs attention', tone: 'warn' }
   const rows = appRows(connection, options)
   if (isChatGpt(connection)) return { text: worksInLabel(rows), tone: 'ok' }
+  const models = connection.models ?? []
+  // Voice models serve plugins, so "0 Apps" beside them would read as broken.
+  if (voiceOnly(connection)) {
+    return { text: plural(models.length, 'voice model'), tone: 'ok' }
+  }
   const count = rows.filter((row) => row.enabled && row.works).length
   return {
-    text: `${plural(connection.models?.length ?? 0, 'model')}, ${plural(count, 'App')}`,
+    text: `${plural(models.length, 'model')}, ${plural(count, 'App')}`,
     tone: 'ok',
   }
 }
@@ -172,9 +183,12 @@ export function contextWords(tokens) {
   return String(tokens)
 }
 
-/** Whether Claude Code would run something other than Claude through this. */
+/**
+ * Whether Claude Code would run something other than Claude through this. It
+ * is said before the switch is on too, so turning it on adds no line.
+ */
 export function claudeIsBestEffort(connection) {
-  if (connection?.apps?.claude?.enabled !== true) return false
+  if (!connection?.apps?.claude || connection.apps.claude.state === 'unsupported') return false
   return (connection.models ?? []).some((model) =>
     (model.type ?? 'chat') === 'chat' && modelMaker(null, model.id, model.name) !== 'claude')
 }

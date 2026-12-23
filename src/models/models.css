@@ -757,6 +757,11 @@
     min-height: var(--control-touch);
   }
 
+  .mdl-connect-foot > div > .dv-act {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
   .mdl-search,
   .mdl-connect-body .dv-host > input {
     font-size: 16px;

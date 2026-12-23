@@ -46,6 +46,7 @@ export default function ModelsManager({
   const [rowError, setRowError] = useState(null)
   const [dialog, setDialog] = useState(null)
   const [said, setSaid] = useState('')
+  const [arrived, setArrived] = useState(null)
   // Dialogs open beside the manager's own panel, inside its layer.
   const [host, setHost] = useState(null)
   const place = useCallback((node) => {
@@ -181,16 +182,19 @@ export default function ModelsManager({
     applyConnection(deviceId, connection)
     setDialog(null)
     setExpanded(connection.id)
-    setSaid(`${connection.name} connected`)
+    setSaid(connection.last_check?.ok === false ? `${connection.name} saved for later` : `${connection.name} connected`)
     void reload()
     onConnected?.(connection)
-    // The new row is the answer to what was just done, so it takes the keyboard.
-    requestAnimationFrame(() => {
-      const row = listRef.current?.querySelector(`[data-connection="${CSS.escape(connection.id)}"]`)
-      row?.scrollIntoView({ block: 'nearest' })
-      row?.querySelector('.mdl-row-toggle')?.focus({ preventScroll: true })
-    })
+    setArrived({ id: connection.id })
   }
+  // The new row is the answer to what was just done, so it takes the keyboard,
+  // after the closing dialog has handed it back.
+  useEffect(() => {
+    if (!arrived) return
+    const row = listRef.current?.querySelector(`[data-connection="${CSS.escape(arrived.id)}"]`)
+    row?.scrollIntoView({ block: 'nearest' })
+    row?.querySelector('.mdl-row-toggle')?.focus({ preventScroll: true })
+  }, [arrived])
 
   // A test can end in another step: a new key, or signing in again.
   const tested = (next = null) => {

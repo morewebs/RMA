@@ -16,6 +16,7 @@ import {
   startChoices,
   unfinishedPlanAccount,
   voiceChoices,
+  voiceOnly,
   worksInLabel,
 } from './connections.js'
 
@@ -66,6 +67,7 @@ test('a closed row says how much works, or that something is wrong', () => {
   assert.equal(connectionSummary(server({ enabled: false })).text, 'Off')
   assert.deepEqual(connectionSummary(server({ last_check: { ok: false, failed_step: 'reach' } })), { text: 'Needs attention', tone: 'warn' })
   assert.equal(connectionSummary(chatgpt({ codex: { enabled: true, state: 'ready' } })).text, 'Works in 1 App')
+  assert.equal(connectionSummary(server({ models: [{ id: 'whisper-1', type: 'speech_to_text' }] })).text, '1 voice model')
 })
 
 test('an address is shown without its scheme or a credential', () => {
@@ -127,7 +129,9 @@ test('an unknown context size is said, never guessed', () => {
 test('Claude Code is best effort only when it would run another maker', () => {
   assert.equal(claudeIsBestEffort(server()), true)
   assert.equal(claudeIsBestEffort(server({ models: [{ id: 'claude-opus', type: 'chat' }] })), false)
-  assert.equal(claudeIsBestEffort(server({ apps: { claude: { enabled: false } } })), false)
+  // Said before the switch is on, so turning it on adds no line.
+  assert.equal(claudeIsBestEffort(server({ apps: { claude: { enabled: false } } })), true)
+  assert.equal(claudeIsBestEffort(server({ apps: { claude: { state: 'unsupported' } } })), false)
 })
 
 test('a voice choice that stopped working stays on screen and says so', () => {
@@ -170,4 +174,11 @@ test('new chats can start on a server that works, never on a ChatGPT plan', () =
   // A default that broke stays visible, so it can be changed.
   const broken = server({ enabled: false, apps: { claude: { enabled: true, state: 'failed', is_default: true } } })
   assert.equal(startChoices([broken], 'claude', 'Claude Code').selected.id, 's1')
+})
+
+test('a server with only voice models is told apart from one with none', () => {
+  const voice = { id: 'whisper-1', type: 'speech_to_text' }
+  assert.equal(voiceOnly({ models: [voice] }), true)
+  assert.equal(voiceOnly({ models: [voice, { id: 'm' }] }), false)
+  assert.equal(voiceOnly({ models: [] }), false)
 })

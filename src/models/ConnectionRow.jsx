@@ -22,6 +22,7 @@ import {
   isChatGpt,
   modelFacts,
   modelGroups,
+  voiceOnly,
 } from './connections.js'
 
 const SEARCH_FROM = 9
@@ -58,7 +59,11 @@ export default function ConnectionRow({
   const summary = connectionSummary(connection, options)
   const failure = connectionFailure(connection)
   const off = connection.enabled === false
-  const rows = appRows(connection, options)
+  // The notice above already says what is wrong; six Apps repeating it say less.
+  const rows = appRows(connection, options).map((row) => failure && row.text === failure.title
+    ? { ...row, text: 'Waits until the connection passes its test', tone: 'quiet' }
+    : row)
+  const voice = voiceOnly(connection)
   const fixable = failure && (failure.action === 'signin' ? canSignIn : canTest)
 
   const act = (kind) => {
@@ -125,9 +130,10 @@ export default function ConnectionRow({
 
           <section className="mdl-block" aria-label={`Apps that can use ${connection.name}`}>
             <h4>Apps</h4>
-            {rows.length === 0 && <p className="mdl-quiet">No App on this machine can use it yet.</p>}
+            {voice ? <p className="mdl-quiet">Its models are for voice, so Apps don&apos;t list them. Choose them under Defaults.</p>
+              : rows.length === 0 && <p className="mdl-quiet">No App on this machine can use it yet.</p>}
             <ul className="mdl-apps">
-              {rows.map((row) => (
+              {!voice && rows.map((row) => (
                 <li key={row.id}>
                   <HarnessMark harness={row.id} size={18} />
                   <span className="mdl-app-name">

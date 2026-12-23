@@ -105,6 +105,8 @@ export default function VoiceDefaults({ api, connections, apps, plugins = null, 
         {KINDS.map((kind) => voiceRow(kind))}
         {pluginRows}
       </div>
+      {/* A one-time offer about a voice default ("Move your Dictation server to
+          Models") belongs here, as a .mdl-notice under the rows it changes. */}
       {error && (
         <div className="mdl-notice" data-tone="warn" role="alert">
           <p>{error}</p>
