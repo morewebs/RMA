@@ -14,6 +14,7 @@ use super::lock;
 use super::tree::Tree;
 use crate::TaskView;
 use crate::output::{Sink, Taken};
+use crate::result::CallCtx;
 
 /// How long to look for the last output of a command that has ended. What it
 /// left running can keep the pipe open for ever.
@@ -73,8 +74,7 @@ struct Report {
 impl Task {
     pub fn new(
         id: String,
-        agent_id: String,
-        client_id: String,
+        ctx: &CallCtx,
         agent_name: String,
         command: String,
         cwd: PathBuf,
@@ -86,8 +86,8 @@ impl Task {
             .unwrap_or_default();
         Self {
             id,
-            agent_id,
-            client_id,
+            agent_id: ctx.agent_id.clone(),
+            client_id: ctx.client_id.clone(),
             agent_name,
             command,
             cwd,

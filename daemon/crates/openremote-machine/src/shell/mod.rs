@@ -223,8 +223,7 @@ impl Shell {
             let file = std::fs::File::create(&log).map_err(failed)?;
             let task = Arc::new(Task::new(
                 id.clone(),
-                ctx.agent_id.clone(),
-                ctx.client_id.clone(),
+                ctx,
                 agent_name.to_owned(),
                 request.command.clone(),
                 request.cwd.clone(),
