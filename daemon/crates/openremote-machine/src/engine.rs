@@ -732,11 +732,13 @@ mod tests {
         engine.call(&computer, Access::Read, call).await;
         engine.cancel("a", "never came").await;
         for _ in 0..1_000 {
-            let calls = lock(&engine.inner.calls);
-            if calls.entries.is_empty() && calls.early.is_empty() && !calls.cleaning {
+            let empty = {
+                let calls = lock(&engine.inner.calls);
+                calls.entries.is_empty() && calls.early.is_empty() && !calls.cleaning
+            };
+            if empty {
                 return;
             }
-            drop(calls);
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         panic!("the answer is still there");
