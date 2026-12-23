@@ -288,9 +288,10 @@ pub fn removal_here(store: &Store, record: &GlobalPluginRecord) -> Option<String
 /// Another device removed it: here it is turned off, keeping its files,
 /// settings and secrets until this device's user confirms the removal.
 async fn follow_removal(app: &Arc<App>, id: &str) {
+    let held = app.plugin_runtime.turning_off(id).await;
     let off = lock_recovering(&app.store).turn_off_installed_plugin_keeping_time(id);
+    drop(held);
     if off.is_ok() {
-        app.plugin_runtime.changed(id).await;
         app.supervisor.reprobe_harnesses().await;
         eprintln!("plugin {id}: turned off, as another of your devices removed it");
     }

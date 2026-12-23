@@ -635,11 +635,11 @@ async fn the_plugin_routes_enforce_peer_tiers_and_token_auth() {
 }
 
 /// An update stops the plugin's program before its folder is replaced and
-/// again once the new folder and record are in place, so a tool call that
-/// started the old program during the swap can't keep it running. The
-/// window can't be hit on demand, so the order is pinned in the source.
+/// keeps it stopped until the new folder and record are in place, so a tool
+/// call during the swap can't start the old program. The window can't be hit
+/// on demand, so the order is pinned in the source.
 #[test]
-fn an_update_stops_the_program_on_both_sides_of_the_swap() {
+fn an_update_keeps_the_program_stopped_across_the_swap() {
     let source = include_str!("../src/plugin_runtime/install.rs");
     let start = source.find("pub async fn install(").expect("install");
     let body = &source[start
@@ -647,15 +647,17 @@ fn an_update_stops_the_program_on_both_sides_of_the_swap() {
             + source[start..]
                 .find("pub async fn remove(")
                 .expect("the next fn")];
-    let first = body.find("plugin_runtime.changed").expect("a stop before");
+    let stopped = body
+        .find("let held = app.plugin_runtime.updating")
+        .expect("a stop before");
     let install = body
         .find("app.plugins.install(staged)")
         .expect("the install");
     let record = body.find("put_installed_plugin").expect("the record");
-    let second = body.rfind("plugin_runtime.changed").expect("a stop after");
-    assert!(first < install && install < record && record < second);
+    let free = body.find("drop(held)").expect("free again after");
+    assert!(stopped < install && install < record && record < free);
     // The 409 naming live chats still comes first.
-    assert!(body.find("plugin_chats").expect("the 409") < first);
+    assert!(body.find("plugin_chats").expect("the 409") < stopped);
 }
 
 /// A project's process plugin whose files in the repo change after its

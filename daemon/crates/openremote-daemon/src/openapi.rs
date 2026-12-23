@@ -1321,9 +1321,29 @@ fn extension_paths() -> Value {
             "parameters": [path_id_param("id", "Plugin id")],
             "post": {
                 "operationId": "removePlugin",
-                "summary": "Remove an installed plugin",
+                "summary": "Remove an installed plugin, and with delete_data what it kept on this computer",
                 "responses": {
                     "200": json_response("Removed", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/plugins/{id}/status": {
+            "parameters": [path_id_param("id", "Plugin id")],
+            "get": {
+                "operationId": "getPluginStatus",
+                "summary": "Read how a plugin's program stands and what it last said of itself, without starting it",
+                "responses": {
+                    "200": json_response("Process state, status and whether it keeps data", json!({ "type": "object" }))
+                }
+            }
+        },
+        "/plugins/{id}/action": {
+            "parameters": [path_id_param("id", "Plugin id")],
+            "post": {
+                "operationId": "runPluginAction",
+                "summary": "Run one of the actions a process plugin declares",
+                "responses": {
+                    "200": json_response("What the plugin answered", json!({ "type": "object" }))
                 }
             }
         },
@@ -1713,6 +1733,8 @@ mod tests {
             "/machines",
             "/plugins",
             "/plugins/stage",
+            "/plugins/{id}/status",
+            "/plugins/{id}/action",
             "/marketplaces",
             "/mcp-servers",
             "/projects",

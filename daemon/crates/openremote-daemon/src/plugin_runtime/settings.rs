@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use openremote_core::{SettingField, SettingKind};
 use serde_json::{Map, Value, json};
 
-use super::manifest::check_value;
+use super::manifest::{check_value, shown};
 
 pub struct SettingsStore {
     dir: PathBuf,
@@ -147,11 +147,11 @@ pub fn effective(schema: &[SettingField], stored: &Map<String, Value>) -> Map<St
 }
 
 /// The labels of required settings still unset: the plugin doesn't run
-/// until they are.
+/// until they are. One that is not shown now (`show_when`) is not asked for.
 pub fn missing_required(schema: &[SettingField], stored: &Map<String, Value>) -> Vec<String> {
     schema
         .iter()
-        .filter(|f| f.required)
+        .filter(|f| f.required && shown(f.show_when.as_ref(), schema, stored))
         .filter(|f| {
             let value = stored.get(&f.key).or(f.default.as_ref());
             match value {
@@ -215,6 +215,29 @@ mod tests {
         assert_eq!(stored["token"], "s3cret-value");
         let bad = json!({"region": "mars"});
         assert!(apply(&schema, &mut stored, bad.as_object().unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_required_setting_that_is_not_shown_is_not_missing_and_keeps_its_value() {
+        let server = field("server", SettingKind::Enum);
+        let mut address = field("address", SettingKind::String);
+        address.required = true;
+        address.show_when = Some(openremote_core::ShowWhen {
+            key: "server".into(),
+            values: vec![json!("existing"), json!("cloud")],
+        });
+        let schema = vec![server, address];
+        let stored = |values: Value| values.as_object().unwrap().clone();
+        for (values, missing) in [
+            (json!({}), vec![]),
+            (json!({"server": "local"}), vec![]),
+            (json!({"server": "cloud"}), vec!["ADDRESS"]),
+            (json!({"server": "cloud", "address": "a"}), vec![]),
+        ] {
+            assert_eq!(missing_required(&schema, &stored(values)), missing);
+        }
+        let hidden = stored(json!({"server": "local", "address": "a"}));
+        assert_eq!(effective(&schema, &hidden), hidden);
     }
 
     #[test]

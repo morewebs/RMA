@@ -1,8 +1,8 @@
 //! The plugin runtime's routes, for this device's console and its chats'
 //! MCP server only (token auth, merged beside the browser's routes and
 //! never into the API a peer reaches): a plugin's settings, its files for
-//! the console's sandboxed frames, its views' calls to its program, and the
-//! agent tools a chat gets. Settings are keyed writes - the same change
+//! the console's sandboxed frames, its views' calls to its program, how that
+//! program stands and the actions it offers, and the agent tools a chat gets. Settings are keyed writes - the same change
 //! applied twice lands the same way - so they need no receipts.
 
 use std::path::{Component, Path};
@@ -13,7 +13,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use openremote_core::SessionId;
+use openremote_core::{PluginRuntime, SessionId};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -33,6 +33,8 @@ pub fn routes() -> Router<Arc<App>> {
         )
         .route("/plugins/{id}/files/{*path}", get(file))
         .route("/plugins/{id}/request", post(view_request))
+        .route("/plugins/{id}/status", get(status))
+        .route("/plugins/{id}/action", post(action))
         .route("/sessions/{id}/plugins/tools", get(chat_tools))
         .route("/sessions/{id}/plugins/call", post(call_tool))
         .route(
@@ -216,6 +218,52 @@ async fn view_request(
         .await
     {
         Ok(result) => Json(json!({"result": result})).into_response(),
+        Err(why) => bad(StatusCode::BAD_GATEWAY, &why),
+    }
+}
+
+/// How a plugin stands: `process` (a program's own state), `status` (what the
+/// program last said of itself) and `has_data` (whether it keeps something a
+/// removal could delete). Asking never starts it.
+async fn status(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
+    let plugin = match installed(&app, &id) {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let runtime = &app.plugin_runtime;
+    let process = (plugin.runtime == PluginRuntime::Process).then(|| runtime.processes.status(&id));
+    Json(json!({
+        "process": process,
+        "status": runtime.processes.said(&id),
+        "has_data": runtime.has_data(&plugin),
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct ActionBody {
+    id: String,
+}
+
+/// The user pressed one of the plugin's actions: only one it declares is ever
+/// sent, and `{"message"}` or `{}` comes back.
+async fn action(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<ActionBody>,
+) -> Response {
+    let plugin = match installed(&app, &id) {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    if !plugin.contributes.actions.iter().any(|a| a.id == body.id) {
+        return bad(
+            StatusCode::BAD_REQUEST,
+            &format!("{} has no action {}", plugin.name, body.id),
+        );
+    }
+    match app.plugin_runtime.act(&id, &body.id).await {
+        Ok(answer) => Json(answer).into_response(),
         Err(why) => bad(StatusCode::BAD_GATEWAY, &why),
     }
 }

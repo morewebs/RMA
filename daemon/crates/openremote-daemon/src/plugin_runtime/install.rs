@@ -208,8 +208,9 @@ pub(super) async fn place(
         staged.command.clone(),
     );
     // Its program (if it runs one) holds the folder too: it stops before
-    // the folder is replaced, and the next need starts the new version.
-    app.plugin_runtime.changed(&id).await;
+    // the folder is replaced, and nothing starts it until the new folder and
+    // record are in place, so no call during the swap runs the old version.
+    let held = app.plugin_runtime.updating(&id).await;
     match (scope, &repo) {
         (PluginScope::Global | PluginScope::Machine, _) => {
             app.plugins.install(staged).map_err(failure)?
@@ -288,10 +289,13 @@ pub(super) async fn place(
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         plugin
     };
-    // Stopped again now the new folder and record are in place: a tool call
-    // during the swap may have started the old program, and it must not
-    // keep running the old version.
-    app.plugin_runtime.changed(&id).await;
+    app.plugin_runtime.outbox.changed(&id);
+    drop(held);
+    // What the old version looked after, the new one takes up. Nothing starts
+    // at a first install.
+    if before.is_some() {
+        app.plugin_runtime.start_early(&id);
+    }
     // The same id moved between a project's two scopes leaves its old
     // folder behind; it goes.
     if let (Some(before), Some(old)) = (&before, old_folder) {
@@ -420,8 +424,13 @@ fn forget_in_repo(app: &App, plugin: &InstalledPlugin) {
 /// Uninstall: its files go (from the project's folder too, for a Project
 /// plugin - the repo then shows the removal for the user to commit), its
 /// record and settings go, and with `tell_account` a Global plugin goes
-/// from every device.
-pub async fn remove(app: &Arc<App>, id: &str, tell_account: bool) -> Result<(), Failure> {
+/// from every device. What it kept here goes only with `delete_data`.
+pub async fn remove(
+    app: &Arc<App>,
+    id: &str,
+    tell_account: bool,
+    delete_data: bool,
+) -> Result<(), Failure> {
     let _placing = app.plugin_updates.placing.lock().await;
     let plugin = lock_recovering(&app.store)
         .installed_plugin(id)
@@ -451,8 +460,9 @@ pub async fn remove(app: &Arc<App>, id: &str, tell_account: bool) -> Result<(), 
         }
         _ => None,
     };
-    // Its program stops first: it holds the folder open too.
-    app.plugin_runtime.changed(id).await;
+    // Its program stops first: it holds the folder open too. It is told while
+    // it is still installed, and stays stopped until it is not.
+    let held = app.plugin_runtime.removing(&plugin, delete_data).await;
     if let Some(folder) = &repo {
         scope::delete_repo_copy(folder, &plugin.name).map_err(|e| (StatusCode::CONFLICT, e))?;
     }
@@ -480,13 +490,14 @@ pub async fn remove(app: &Arc<App>, id: &str, tell_account: bool) -> Result<(), 
     lock_recovering(&app.store)
         .remove_installed_plugin(id)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    drop(held);
     // Its settings go with it, secrets too.
-    app.plugin_runtime.removed(id).await;
+    let cleared = app.plugin_runtime.removed(&plugin, delete_data).await;
     if tell_account && plugin.scope == PluginScope::Global {
         super::global::publish(app, &plugin, String::new(), true).await;
     }
     app.supervisor.reprobe_harnesses().await;
-    Ok(())
+    cleared.map_err(|why| (StatusCode::INTERNAL_SERVER_ERROR, why))
 }
 
 /// A repo plugin read for this machine's approval: the folder the project

@@ -38,6 +38,10 @@ use crate::app::App;
 /// store's reconcile heals the record at the next start.
 const SWEEP_BOUND: Duration = Duration::from_secs(15);
 
+/// What the chats get of it before the plugins' programs are told: those have
+/// 5 seconds together, and the last one is for ending what did not leave.
+const CHATS_BOUND: Duration = Duration::from_secs(9);
+
 /// How often a sidecar on Unix checks that the app that started it is
 /// still its parent.
 #[cfg(unix)]
@@ -63,8 +67,13 @@ pub async fn leave(app: Arc<App>, why: &str, data_dir: PathBuf) {
     let my_port = app.port.get().copied();
     let sweep = tokio::spawn(async move {
         app.browser.disconnect();
-        app.supervisor.shutdown_all().await;
-        // Plugin programs go with the daemon.
+        // The chats first: a plugin that guards their tool calls can't once
+        // its program is gone. Those still closing go on beside the plugins.
+        let chats = {
+            let app = Arc::clone(&app);
+            tokio::spawn(async move { app.supervisor.shutdown_all().await })
+        };
+        let _ = tokio::time::timeout(CHATS_BOUND, chats).await;
         app.plugin_runtime.shutdown().await;
     });
     let _ = tokio::time::timeout(SWEEP_BOUND, sweep).await;

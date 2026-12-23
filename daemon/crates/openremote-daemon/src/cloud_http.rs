@@ -492,7 +492,8 @@ pub async fn remove_device(State(app): State<Arc<App>>, Path(id): Path<String>) 
     }
 }
 
-/// How long an answer may take: installing a harness runs a real installer.
+/// How long an answer may take: installing a harness runs a real installer,
+/// and a plugin's program has its own time to act, or to finish before it goes.
 fn timeout_for(method: &Method, rest: &str) -> std::time::Duration {
     let secs = if method == Method::POST
         && rest.starts_with("machines/")
@@ -501,6 +502,14 @@ fn timeout_for(method: &Method, rest: &str) -> std::time::Duration {
         900
     } else if method == Method::POST && matches!(rest, "sessions" | "sessions/with-app-account") {
         90
+    } else if method == Method::POST && rest.starts_with("plugins/") {
+        // As long as the console waits (src/api/daemon.js).
+        match rest.rsplit('/').next() {
+            Some("remove") => 180,
+            Some("action") => 100,
+            Some("enabled") => 60,
+            _ => 30,
+        }
     } else {
         30
     };

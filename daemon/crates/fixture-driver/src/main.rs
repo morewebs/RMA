@@ -31,7 +31,9 @@
 //! words in its answer to `initialize`. While a file `fail` is in the data
 //! folder, `chat/turn_end`, `chat/deleted` and `chat/rewound` fail after they
 //! were kept: with an error, or, when the file says `exit`, by the program
-//! ending in the middle of the call.
+//! ending in the middle of the call. An action answers with the plugin's shared
+//! folder, and says so in its status. While a file `hang` is in the data
+//! folder, `plugin/shutdown` is never answered.
 
 use std::io::{BufRead, Write};
 
@@ -452,6 +454,7 @@ fn plugin_rpc(accepts: Option<Vec<&str>>) {
     let mut lines = stdin.lock().lines();
     let mut settings = Value::Null;
     let mut powers = Value::Null;
+    let mut shared = Value::Null;
     while let Some(Ok(line)) = lines.next() {
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
             continue;
@@ -471,6 +474,7 @@ fn plugin_rpc(accepts: Option<Vec<&str>>) {
             "initialize" => {
                 settings = params["settings"].clone();
                 powers = params["powers"].clone();
+                shared = params["plugin"]["shared_data"].clone();
                 match &accepts {
                     Some(words) => json!({"protocol": 1, "accepts": words}),
                     None => json!({"protocol": 1}),
@@ -542,7 +546,21 @@ fn plugin_rpc(accepts: Option<Vec<&str>>) {
             }
             "plugin/shutdown" => {
                 keep_hook("plugin/shutdown", params);
+                let data = std::env::var_os("OPENREMOTE_PLUGIN_DATA").unwrap_or_default();
+                if std::path::Path::new(&data).join("hang").exists() {
+                    std::thread::sleep(std::time::Duration::from_secs(120));
+                }
                 json!({})
+            }
+            "action/run" => {
+                emit(
+                    &mut stdout,
+                    json!({"jsonrpc": "2.0", "method": "status", "params": {
+                        "state": "working", "title": format!("Running {}", params["id"].as_str().unwrap_or_default()),
+                        "progress": 0.5, "actions": ["cancel"]
+                    }}),
+                );
+                json!({"message": shared})
             }
             // Tool hooks: FORBID in a command stops it, BIG in an output is
             // made small, and NOTE is answered with a note.

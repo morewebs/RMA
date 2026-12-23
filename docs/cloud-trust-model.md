@@ -58,7 +58,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-242 rows: 5 Sync, 202 Machine, 34 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
+244 rows: 5 Sync, 204 Machine, 34 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -117,7 +117,7 @@ sessions.
 | `POST /plugins/stage/{id}/install` | Machine | install a staged plugin on this machine with approved powers and scope | install a stage ID that does not exist |
 | `POST /plugins/stage/{id}/cancel` | Machine | discard a staged plugin before installation | affect installed plugins |
 | `POST /plugins/{id}/enabled` | Machine | enable or disable an installed plugin on this machine | bypass power approval for an unapproved repo plugin |
-| `POST /plugins/{id}/remove` | Machine | uninstall a plugin from this machine | remove built-in harnesses |
+| `POST /plugins/{id}/remove` | Machine | uninstall a plugin from this machine, and with `delete_data` what it kept here | remove built-in harnesses |
 | `GET /marketplaces` | Machine | list configured plugin marketplaces on this machine | - |
 | `POST /marketplaces` | Machine | add a plugin marketplace source on this machine | install plugins automatically |
 | `GET /marketplaces/catalog` | Machine | read the cached marketplace plugin catalog on this machine | - |
@@ -128,6 +128,8 @@ sessions.
 | `POST /plugins/{id}/settings` | Machine | save plugin settings and write-only secrets on this machine | read secret values back |
 | `GET /plugins/{id}/files/{*path}` | Machine | fetch an enabled, approved plugin's own UI assets to run in a sandboxed iframe | climb outside the plugin's folder or read files of a disabled/unapproved plugin |
 | `POST /plugins/{id}/request` | Machine | invoke a process plugin's declared UI request handler (`ui/request`) on this machine | call a disabled plugin or bypass plugin runtime checks |
+| `GET /plugins/{id}/status` | Machine | read whether a plugin's program runs, what it last said of itself (a title, a detail, an https link), and whether it keeps data on this machine | start the program, or read what it keeps |
+| `POST /plugins/{id}/action` | Machine | run an action an enabled process plugin declares on this machine | send an action it does not declare, or run a disabled plugin |
 | `POST /plugins/{id}/fetch` | Machine | proxy an HTTP request through an enabled JS plugin on this machine with its declared secrets/hosts | exfiltrate secrets to undeclared hosts or bypass plugin powers |
 | `POST /plugins/{id}/call` | Machine | invoke a JS plugin's approved chat bridge call (`chats/list`, `chats/read`, `chats/start`, `chats/prompt`, `chats/stop`) | bypass the plugin's approved powers or project scope |
 | `GET /mcp-servers` | Machine | list configured MCP servers on this machine | - |

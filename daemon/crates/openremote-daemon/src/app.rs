@@ -751,6 +751,7 @@ impl App {
             crate::browser::start_sweeper(&app);
             crate::plugin_runtime::updates::start(&app);
             app.plugin_runtime.start_courier();
+            app.plugin_runtime.start_at_boot();
             app.start_cloud();
         }
         app

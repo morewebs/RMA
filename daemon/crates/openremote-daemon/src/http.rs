@@ -211,7 +211,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (199)
+    // Machine tier (204)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -287,6 +287,8 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/plugins/{id}/settings", Tier::Machine),
     ("GET", "/plugins/{id}/files/{*path}", Tier::Machine),
     ("POST", "/plugins/{id}/request", Tier::Machine),
+    ("GET", "/plugins/{id}/status", Tier::Machine),
+    ("POST", "/plugins/{id}/action", Tier::Machine),
     ("POST", "/plugins/{id}/fetch", Tier::Machine),
     ("POST", "/plugins/{id}/call", Tier::Machine),
     // MCP servers
@@ -2150,11 +2152,18 @@ async fn set_plugin_enabled(
                     .map_err(store_failure)?;
                 Ok(json!({"id": id, "enabled": body.enabled}))
             } else {
+                // Off, its program is told and stops while the plugin is still
+                // on. On, the next need starts it, unless it starts by itself.
+                let held = if body.enabled {
+                    app.plugin_runtime.updating(&id).await
+                } else {
+                    app.plugin_runtime.turning_off(&id).await
+                };
                 let plugin = crate::supervisor::lock_recovering(&app.store)
                     .set_installed_plugin_enabled(&id, body.enabled)
                     .map_err(store_failure)?;
-                // Off stops its program; on, the next need starts it.
-                app.plugin_runtime.changed(&id).await;
+                drop(held);
+                app.plugin_runtime.start_early(&id);
                 Ok(installed_json(&app, &plugin))
             }
         }
@@ -2166,11 +2175,19 @@ async fn set_plugin_enabled(
     response
 }
 
+#[derive(Deserialize)]
+struct PluginRemoveBody {
+    request_id: String,
+    /// What the plugin kept on this computer goes too.
+    #[serde(default)]
+    delete_data: bool,
+}
+
 /// Uninstall: its folder and its record go. A built-in can only be off.
 async fn remove_plugin(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
-    Json(body): Json<RequestBody>,
+    Json(body): Json<PluginRemoveBody>,
 ) -> Response {
     let builtin = is_builtin(&app, &id);
     let task = {
@@ -2183,9 +2200,15 @@ async fn remove_plugin(
                 ));
             }
             // Its files, record and settings go; a Global plugin goes from
-            // every device.
-            crate::plugin_runtime::install::remove(&app, &id, true).await?;
-            Ok(json!({"removed": id}))
+            // every device. A task of its own: once its program was told, the
+            // removal goes on though the console stops waiting.
+            let removed = json!({"removed": id});
+            tokio::spawn(async move {
+                crate::plugin_runtime::install::remove(&app, &id, true, body.delete_data).await
+            })
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+            Ok(removed)
         }
     };
     receipted_plain(&app, body.request_id, task).await

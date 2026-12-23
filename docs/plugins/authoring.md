@@ -401,7 +401,8 @@ it, refuses the plugin at review.
 ```
 
 Has the plugin's program start with RMA, about 5 seconds after it, and again
-when the user saves its settings, instead of at its first use. Process plugins
+when the user turns it on or saves its settings and after an update, instead of
+at its first use. A first install starts nothing. Process plugins
 only; `boot` is the one word. The plugin must be on and have its required
 settings. The review says it starts with RMA. Use it for a program that looks
 after something, such as a local server, or that has work left over.

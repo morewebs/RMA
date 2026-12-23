@@ -1,7 +1,8 @@
 //! Process plugins: one program per plugin per machine, speaking
 //! OpenRemote's plugin protocol (newline-delimited JSON-RPC 2.0 over its
 //! stdin and stdout). A plugin starts the first time something needs it -
-//! an agent's tool call, a view's request - and never before. (A harness
+//! an agent's tool call, a view's request - and before that only when it
+//! asked at install to start with the daemon. (A harness
 //! plugin's driver is main's `plugin_driver`, one child per chat; it is
 //! not this program.) A plugin that stops is started again
 //! on the next need; one that keeps stopping waits longer each time (1 s,
@@ -12,20 +13,24 @@
 //! own folder. Its settings, secrets included, reach it in the
 //! `initialize` call and nowhere else - never its command line or its
 //! environment, which other programs can read, and never a log.
+//!
+//! A program that is to stop is told so first, when it said it takes
+//! `plugin/shutdown`, and gets a moment to finish (`Ending`). Until whoever
+//! stopped it is done (`Held`), nothing starts it again.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, join_all};
 use openremote_core::{PluginPower, PluginScope};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
-use tokio::sync::{Mutex as AsyncMutex, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, oneshot, watch};
 
 /// The protocol version this daemon speaks.
 pub const PROTOCOL: u64 = 1;
@@ -42,6 +47,38 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const LOG_LINE: usize = 2000;
 /// The error code of a call the plugin did not answer in time.
 const TIMED_OUT: i64 = -32001;
+/// How long a program that does not take `plugin/shutdown` has to leave once
+/// its stdin is closed.
+const LINGER: Duration = Duration::from_secs(1);
+
+/// Why a plugin's program is stopped, as `plugin/shutdown` tells it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ending {
+    Exit,
+    Disabled,
+    Updated,
+    Removed { delete_data: bool },
+}
+
+impl Ending {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Exit => "exit",
+            Self::Disabled => "disabled",
+            Self::Updated => "updated",
+            Self::Removed { .. } => "removed",
+        }
+    }
+
+    /// All the time the program has, its exit included.
+    fn grace(self) -> Duration {
+        Duration::from_secs(match self {
+            Self::Exit => 5,
+            Self::Disabled | Self::Updated => 15,
+            Self::Removed { .. } => 60,
+        })
+    }
+}
 
 /// A JSON-RPC error: its code and its words.
 #[derive(Debug, Clone)]
@@ -73,6 +110,11 @@ pub struct StartSpec {
     pub root: PathBuf,
     /// A folder of its own for whatever it keeps.
     pub data: PathBuf,
+    /// One folder for every install of the plugin on this computer.
+    pub shared_data: PathBuf,
+    /// It looks after something of its own (`contributes.start`), and gets
+    /// `SETUP_ENV` too.
+    pub sets_up: bool,
     pub program: PathBuf,
     pub args: Vec<String>,
     /// The user's values, secrets included.
@@ -89,8 +131,14 @@ pub type Requests =
 /// One running plugin program.
 pub struct Conn {
     id: String,
-    stdin: AsyncMutex<ChildStdin>,
-    child: AsyncMutex<Child>,
+    /// None once it was closed, to let the program go.
+    stdin: AsyncMutex<Option<ChildStdin>>,
+    /// Ends the program at once; `reap` listens.
+    kill: Arc<Notify>,
+    /// How the program exited, once it has.
+    exit: watch::Receiver<Option<String>>,
+    /// What it last said of itself (its `status`).
+    status: StdMutex<Option<Value>>,
     pending: StdMutex<HashMap<u64, oneshot::Sender<Result<Value, RpcError>>>>,
     next_id: AtomicU64,
     alive: AtomicBool,
@@ -142,15 +190,14 @@ impl Conn {
         self.heard();
         let mut line = serde_json::to_string(frame).expect("a frame serializes");
         line.push('\n');
+        let stopped = || RpcError::new(-32000, "the plugin stopped");
         let mut stdin = self.stdin.lock().await;
+        let stdin = stdin.as_mut().ok_or_else(stopped)?;
         stdin
             .write_all(line.as_bytes())
             .await
-            .map_err(|_| RpcError::new(-32000, "the plugin stopped"))?;
-        stdin
-            .flush()
-            .await
-            .map_err(|_| RpcError::new(-32000, "the plugin stopped"))
+            .map_err(|_| stopped())?;
+        stdin.flush().await.map_err(|_| stopped())
     }
 
     /// Call one of the plugin's methods and wait for its answer.
@@ -236,12 +283,58 @@ impl Conn {
             .remove(&id);
     }
 
+    /// How the program exited; waits until it has.
+    async fn exited(&self) -> String {
+        let mut exit = self.exit.clone();
+        let status = exit.wait_for(Option::is_some).await;
+        let status = status.ok().and_then(|status| status.clone());
+        status.unwrap_or_else(|| "no exit status".into())
+    }
+
     async fn kill(&self) {
         self.stopping.store(true, Ordering::SeqCst);
-        let mut child = self.child.lock().await;
-        let _ = child.start_kill();
-        let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+        self.kill.notify_one();
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.exited()).await;
     }
+
+    /// Let the program finish, then end it: it is told, if it takes that, its
+    /// stdin is closed, and it is killed when its time is up.
+    async fn leave(&self, why: Ending) {
+        self.stopping.store(true, Ordering::SeqCst);
+        let grace = why.grace();
+        let mut until = tokio::time::Instant::now() + grace;
+        if self.accepts("shutdown") {
+            let params = json!({
+                "reason": why.reason(),
+                "grace_ms": grace.as_millis() as u64,
+                "delete_data": why == Ending::Removed { delete_data: true },
+            });
+            let told = self.call("plugin/shutdown", params, grace);
+            // The write waits too, when the program reads nothing.
+            let _ = tokio::time::timeout_at(until, told).await;
+        } else {
+            until = tokio::time::Instant::now() + LINGER;
+        }
+        if let Ok(mut stdin) = tokio::time::timeout_at(until, self.stdin.lock()).await {
+            *stdin = None;
+        }
+        if tokio::time::timeout_at(until, self.exited()).await.is_err() {
+            self.kill().await;
+        }
+    }
+}
+
+/// Wait for the program's end, and bring it about when told to.
+async fn reap(mut child: Child, kill: Arc<Notify>, exit: watch::Sender<Option<String>>) {
+    let status = tokio::select! {
+        status = child.wait() => status,
+        () = kill.notified() => {
+            let _ = child.start_kill();
+            child.wait().await
+        }
+    };
+    let status = status.map_or_else(|e| format!("no exit status: {e}"), |s| s.to_string());
+    exit.send_replace(Some(status));
 }
 
 /// A tool call whose answer has not come. Dropped, it says so to the plugin.
@@ -271,7 +364,33 @@ struct SlotState {
 
 #[derive(Default)]
 struct Slot {
-    state: AsyncMutex<SlotState>,
+    state: Arc<AsyncMutex<SlotState>>,
+    /// How many are turning the plugin off or removing it: a call is refused
+    /// then, where one during an update waits for the new version.
+    leaving: AtomicUsize,
+}
+
+/// A plugin whose program was stopped and stays so while this is kept: until
+/// the record says it is off or gone, or the new version is in place.
+#[must_use = "the program can start again once this is dropped"]
+pub struct Held {
+    _state: OwnedMutexGuard<SlotState>,
+    _leaving: Option<Leaving>,
+}
+
+struct Leaving(Arc<Slot>);
+
+impl Leaving {
+    fn new(slot: &Arc<Slot>) -> Self {
+        slot.leaving.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(slot))
+    }
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        self.0.leaving.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// How a plugin's program stands, for the Plugins page.
@@ -289,6 +408,8 @@ pub struct ProcessStatus {
 pub struct ProcessHost {
     slots: StdMutex<HashMap<String, Arc<Slot>>>,
     requests: OnceLock<Requests>,
+    /// The daemon is exiting: nothing starts any more.
+    closed: AtomicBool,
 }
 
 impl ProcessHost {
@@ -314,7 +435,13 @@ impl ProcessHost {
         spec: impl FnOnce() -> Result<StartSpec, String>,
     ) -> Result<Arc<Conn>, String> {
         let slot = self.slot(id);
+        if slot.leaving.load(Ordering::SeqCst) > 0 {
+            return Err("the plugin is being turned off or removed".into());
+        }
         let mut state = slot.state.lock().await;
+        if self.closed.load(Ordering::SeqCst) {
+            return Err("OpenRemote is stopping".into());
+        }
         if let Some(conn) = state.conn.as_ref().filter(|c| c.is_alive()) {
             return Ok(Arc::clone(conn));
         }
@@ -354,6 +481,9 @@ impl ProcessHost {
             .unwrap_or_else(|e| e.into_inner())
             .get(id)
             .cloned()?;
+        if slot.leaving.load(Ordering::SeqCst) > 0 {
+            return None;
+        }
         let state = slot.state.lock().await;
         state.conn.as_ref().filter(|c| c.is_alive()).cloned()
     }
@@ -364,33 +494,47 @@ impl ProcessHost {
         Some(self.running(id).await?.idle())
     }
 
-    /// Stop a plugin's program (turned off, updated, removed, or its
-    /// settings need a fresh start). Its next need starts it again, with
-    /// no pause: this was no crash.
-    pub async fn stop(&self, id: &str) {
-        let slot = self
-            .slots
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(id)
-            .cloned();
-        let Some(slot) = slot else {
-            return;
-        };
-        let conn = {
-            let mut state = slot.state.lock().await;
-            state.crashes = 0;
-            state.retry_at = None;
-            state.last_error = None;
-            state.conn.take()
-        };
+    /// Stop a plugin's program, and keep it stopped until the answer is
+    /// dropped. Its next need after that starts it again, with no pause: this
+    /// was no crash. `wake` starts one that is not running, only so that it
+    /// can be told.
+    pub async fn end(
+        &self,
+        id: &str,
+        why: Ending,
+        wake: impl FnOnce() -> Option<StartSpec> + Send,
+    ) -> Held {
+        let slot = self.slot(id);
+        let leaving =
+            matches!(why, Ending::Disabled | Ending::Removed { .. }).then(|| Leaving::new(&slot));
+        let mut state = Arc::clone(&slot.state).lock_owned().await;
+        let mut conn = state.conn.take().filter(|c| c.is_alive());
+        if conn.is_none() {
+            if let Some(spec) = wake() {
+                match start(spec, self.requests.get().cloned(), Arc::downgrade(&slot)).await {
+                    Ok(started) => conn = Some(started),
+                    Err(e) => {
+                        eprintln!("plugin {id}: could not be told it is {}: {e}", why.reason())
+                    }
+                }
+            }
+        }
+        *state = SlotState::default();
         if let Some(conn) = conn {
-            conn.kill().await;
+            // A task of its own: the program is let go to the end even when
+            // whoever asked for it stops waiting.
+            let _ = tokio::spawn(async move { conn.leave(why).await }).await;
+        }
+        Held {
+            _state: state,
+            _leaving: leaving,
         }
     }
 
-    /// The daemon is exiting: no plugin program outlives it.
+    /// The daemon is exiting: no plugin program outlives it. All at once, so
+    /// they share one `Ending::Exit`'s time.
     pub async fn stop_all(&self) {
+        self.closed.store(true, Ordering::SeqCst);
         let ids: Vec<String> = self
             .slots
             .lock()
@@ -398,9 +542,21 @@ impl ProcessHost {
             .keys()
             .cloned()
             .collect();
-        for id in ids {
-            self.stop(&id).await;
-        }
+        join_all(ids.iter().map(|id| self.end(id, Ending::Exit, || None))).await;
+    }
+
+    /// What a plugin's running program last said of itself; never starts one.
+    pub fn said(&self, id: &str) -> Option<Value> {
+        let slot = self
+            .slots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .cloned()?;
+        let state = slot.state.try_lock().ok()?;
+        let conn = state.conn.as_ref().filter(|c| c.is_alive())?;
+        let said = conn.status.lock().unwrap_or_else(|e| e.into_inner());
+        said.clone()
     }
 
     pub fn status(&self, id: &str) -> ProcessStatus {
@@ -450,13 +606,16 @@ async fn start(
     slot: Weak<Slot>,
 ) -> Result<Arc<Conn>, String> {
     let _ = openremote_core::fsx::create_private_dir(&spec.data);
+    let _ = openremote_core::fsx::create_private_dir(&spec.shared_data);
     let mut command = tokio::process::Command::new(&spec.program);
     // Not the daemon's environment: only what a program needs to start and
     // find its tools, so nothing else the daemon was handed (a token, a
     // key) reaches a plugin.
     command.env_clear();
-    for (key, value) in allowed_env() {
-        command.env(key, value);
+    for (key, value) in std::env::vars_os() {
+        if key.to_str().is_some_and(|key| allowed(key, spec.sets_up)) {
+            command.env(key, value);
+        }
     }
     command
         .args(&spec.args)
@@ -481,10 +640,14 @@ async fn start(
         let _ = child.start_kill();
         return Err("the plugin's pipes did not open".into());
     };
+    let (kill, (exited, exit)) = (Arc::new(Notify::new()), watch::channel(None));
+    tokio::spawn(reap(child, Arc::clone(&kill), exited));
     let conn = Arc::new(Conn {
         id: spec.id.clone(),
-        stdin: AsyncMutex::new(stdin),
-        child: AsyncMutex::new(child),
+        stdin: AsyncMutex::new(Some(stdin)),
+        kill,
+        exit,
+        status: StdMutex::new(None),
         pending: StdMutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
         alive: AtomicBool::new(true),
@@ -505,6 +668,7 @@ async fn start(
             "version": spec.version,
             "root": spec.root,
             "data": spec.data,
+            "shared_data": spec.shared_data,
             "scope": spec.scope,
         },
         "powers": spec.powers,
@@ -575,15 +739,24 @@ const ALLOWED_ENV: &[&str] = &[
     "OS",
 ];
 
-/// The allowed variables the daemon has, matched by name without regard to
-/// case (Windows names them either way).
-fn allowed_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    std::env::vars_os()
-        .filter(|(key, _)| {
-            key.to_str()
-                .is_some_and(|k| ALLOWED_ENV.iter().any(|a| a.eq_ignore_ascii_case(k)))
-        })
-        .collect()
+/// What a plugin that sets something up is handed as well: where the Apps keep
+/// their sign-ins, and the way to the network. A proxy's address can hold a
+/// password, so the review names these.
+const SETUP_ENV: &[&str] = &[
+    "CODEX_HOME",
+    "CLAUDE_CONFIG_DIR",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+];
+
+/// Whether a plugin is handed the daemon's variable of this name, matched
+/// without regard to case (Windows names them either way, and so do proxies).
+fn allowed(key: &str, sets_up: bool) -> bool {
+    let setup = if sets_up { SETUP_ENV } else { &[] };
+    let mut names = ALLOWED_ENV.iter().chain(setup);
+    names.any(|name| name.eq_ignore_ascii_case(key))
 }
 
 async fn read_stdout(
@@ -674,11 +847,15 @@ async fn gone(conn: Arc<Conn>, slot: Weak<Slot>) {
     for (_, waiter) in waiters {
         let _ = waiter.send(Err(RpcError::new(-32000, "the plugin stopped")));
     }
-    let status = {
-        let mut child = conn.child.lock().await;
-        match tokio::time::timeout(Duration::from_secs(5), child.wait()).await {
-            Ok(Ok(status)) => status.to_string(),
-            _ => "no exit status".into(),
+    let status = match tokio::time::timeout(Duration::from_secs(5), conn.exited()).await {
+        Ok(status) => status,
+        // It closed its stdout and stayed: nothing can reach it any more.
+        // One that is being stopped has its own time for that.
+        Err(_) => {
+            if !conn.stopping.load(Ordering::SeqCst) {
+                conn.kill.notify_one();
+            }
+            "no exit status".into()
         }
     };
     let on_purpose = conn.stopping.load(Ordering::SeqCst);
@@ -718,11 +895,57 @@ fn notification(conn: &Conn, method: &str, params: &Value) {
                 .unwrap_or_default();
             eprintln!("plugin {} [{level}]: {}", conn.id, cut(message));
         }
+        "status" => match read_status(params) {
+            Some(said) => *conn.status.lock().unwrap_or_else(|e| e.into_inner()) = Some(said),
+            None => eprintln!(
+                "plugin {}: a status without a known state and a title was ignored",
+                conn.id
+            ),
+        },
         other => eprintln!(
             "plugin {}: sent '{other}', which this OpenRemote doesn't know",
             conn.id
         ),
     }
+}
+
+/// A plugin's `status` as the console is given it: only what it may say, cut to
+/// size. None without a known state and a title.
+fn read_status(raw: &Value) -> Option<Value> {
+    const STATES: [&str; 5] = ["needs_setup", "working", "ready", "error", "off"];
+    let state = raw["state"].as_str().filter(|s| STATES.contains(s))?;
+    let mut out = json!({"state": state, "title": line(&raw["title"], 80)?});
+    if let Some(detail) = line(&raw["detail"], 300) {
+        out["detail"] = detail.into();
+    }
+    if let Some(progress) = raw["progress"].as_f64() {
+        out["progress"] = progress.clamp(0.0, 1.0).into();
+    }
+    let url = raw["link"]["url"].as_str().map(reqwest::Url::parse);
+    if let Some(Ok(url)) = url {
+        if url.scheme() == "https" {
+            let mut link = json!({"url": url.as_str()});
+            for (key, most) in [("label", 40), ("code", 80)] {
+                if let Some(text) = line(&raw["link"][key], most) {
+                    link[key] = text.into();
+                }
+            }
+            out["link"] = link;
+        }
+    }
+    // A plugin has at most eight.
+    let actions = raw["actions"].as_array().into_iter().flatten().take(8);
+    let actions: Vec<&str> = actions.filter_map(Value::as_str).collect();
+    if !actions.is_empty() {
+        out["actions"] = json!(actions);
+    }
+    Some(out)
+}
+
+/// Some words of a plugin's for the user, cut at `most` characters.
+pub(super) fn line(raw: &Value, most: usize) -> Option<String> {
+    let text = raw.as_str()?.trim();
+    (!text.is_empty()).then(|| text.chars().take(most).collect())
 }
 
 async fn read_stderr(id: String, stderr: tokio::process::ChildStderr) {
@@ -750,15 +973,70 @@ mod tests {
 
     #[test]
     fn only_the_allowed_variables_are_handed_on() {
-        let handed = allowed_env();
-        assert!(handed.iter().any(|(k, _)| k.eq_ignore_ascii_case("PATH")));
-        for (key, _) in &handed {
-            let key = key.to_string_lossy();
-            assert!(
-                ALLOWED_ENV.iter().any(|a| a.eq_ignore_ascii_case(&key)),
-                "{key}"
-            );
-            assert!(!key.contains("TOKEN") && !key.contains("SECRET"), "{key}");
+        for sets_up in [false, true] {
+            assert!(allowed("Path", sets_up));
+            for key in ["OPENREMOTE_TOKEN", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"] {
+                assert!(!allowed(key, sets_up), "{key}");
+            }
         }
+        for key in ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "https_proxy", "NO_PROXY"] {
+            assert!(allowed(key, true), "{key}");
+            assert!(!allowed(key, false), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_status_is_cut_to_what_the_console_shows() {
+        let said = read_status(&json!({
+            "state": "working", "title": "t".repeat(200), "detail": "d".repeat(900),
+            "progress": 7, "extra": true, "actions": ["cancel", 3],
+            "link": {"url": "https://example.com/device", "label": "Sign in", "code": "ABCD"}
+        }))
+        .unwrap();
+        assert_eq!(said["title"].as_str().unwrap().len(), 80);
+        assert_eq!(said["detail"].as_str().unwrap().len(), 300);
+        assert_eq!(said["progress"], 1.0);
+        assert_eq!(said["actions"], json!(["cancel"]));
+        assert_eq!(said["link"]["code"], "ABCD");
+        assert!(said.get("extra").is_none());
+        for url in ["http://example.com", "javascript:alert(1)", "nonsense"] {
+            let said = json!({"state": "ready", "title": "Up", "link": {"url": url}});
+            let said = read_status(&said).unwrap();
+            assert_eq!(said, json!({"state": "ready", "title": "Up"}), "{url}");
+        }
+        for bad in [
+            json!(null),
+            json!({"state": "ready"}),
+            json!({"state": "ready", "title": "  "}),
+            json!({"state": "fine", "title": "Up"}),
+        ] {
+            assert!(read_status(&bad).is_none(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_plugin_is_kept_stopped_until_whoever_stopped_it_is_done() {
+        let host = ProcessHost::default();
+        let refused = || Err::<StartSpec, _>("asked to start".to_string());
+        let why = async |id: &str| {
+            let asked =
+                tokio::time::timeout(Duration::from_millis(100), host.connection(id, refused));
+            asked.await.map(|answer| answer.err().unwrap())
+        };
+        assert_eq!(why("p@local").await.unwrap(), "asked to start");
+        // Turned off or removed: a call is refused at once.
+        let held = host.end("p@local", Ending::Disabled, || None).await;
+        assert!(why("p@local").await.unwrap().contains("turned off"));
+        drop(held);
+        assert_eq!(why("p@local").await.unwrap(), "asked to start");
+        // Updated: it waits for the new version.
+        let held = host.end("p@local", Ending::Updated, || None).await;
+        assert!(why("p@local").await.is_err());
+        assert_eq!(why("other@local").await.unwrap(), "asked to start");
+        drop(held);
+        assert_eq!(why("p@local").await.unwrap(), "asked to start");
+        // The daemon is exiting: nothing starts again.
+        host.stop_all().await;
+        assert!(why("p@local").await.unwrap().contains("stopping"));
     }
 }

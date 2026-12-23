@@ -13,7 +13,8 @@
 //! plugin may do is read from its install record - the powers and
 //! contributions the user approved on the install screen - never from the
 //! plugin's folder at call time. A program or module starts only for an
-//! approved, enabled plugin, only when a chat or a view needs it, only from
+//! approved, enabled plugin, only when a chat, a view or the user needs it
+//! (or with the daemon, when the user approved that), only from
 //! a file inside the plugin's own folder, and only with the powers approved
 //! at install: a process program needs `run_programs`, an agent tool needs
 //! `agent_tools`, a WASM module's network functions need `network`. Who a
@@ -47,12 +48,15 @@ use serde_json::{Map, Value, json};
 
 use crate::plugins::{Manifest, PluginError};
 use crate::supervisor::{Supervisor, lock_recovering};
-use process::{RpcError, StartSpec};
+use process::{Ending, Held, RpcError, StartSpec};
 
 /// A tool call waits this long by default; a tool may name its own.
 const TOOL_TIME: Duration = Duration::from_secs(120);
-/// A call from a plugin's view to its program.
+/// A call from a plugin's view to its program, or one of its actions.
 const REQUEST_TIME: Duration = Duration::from_secs(60);
+/// A plugin that starts with the daemon starts this long after it, or after
+/// its files changed.
+const EARLY_START: Duration = Duration::from_secs(5);
 
 /// The chat a tool call comes from, as a plugin is told it.
 #[derive(Clone, Debug)]
@@ -277,6 +281,36 @@ impl PluginRuntime {
         self.data_dir.join("plugin-data").join(id)
     }
 
+    /// One folder for every install of a plugin here, whatever its scope. Not
+    /// under `plugin-data`, where it would be the Machine install's own.
+    fn shared_folder(&self, plugin: &InstalledPlugin) -> PathBuf {
+        let (name, marketplace) = (&plugin.name, &plugin.marketplace);
+        let shared = self.data_dir.join("plugin-shared");
+        shared.join(format!("{name}@{marketplace}"))
+    }
+
+    /// The folders a plugin keeps things in that go when it is removed with
+    /// its data: its own, and the shared one unless another install has it.
+    fn kept_folders(&self, plugin: &InstalledPlugin) -> Vec<PathBuf> {
+        let id = plugin.id();
+        let shared = lock_recovering(&self.store)
+            .installed_plugins()
+            .iter()
+            .any(|p| p.name == plugin.name && p.marketplace == plugin.marketplace && p.id() != id);
+        let mut folders = vec![self.data_folder(&id)];
+        if !shared {
+            folders.push(self.shared_folder(plugin));
+        }
+        folders
+    }
+
+    /// Whether removing a plugin with its data would delete anything.
+    pub fn has_data(&self, plugin: &InstalledPlugin) -> bool {
+        let folders = self.kept_folders(plugin);
+        let mut read = folders.iter().filter_map(|f| std::fs::read_dir(f).ok());
+        read.any(|mut entries| entries.next().is_some())
+    }
+
     /// The plugin's settings as it is handed them: declared values, set or
     /// default, secrets included.
     pub fn effective_settings(&self, plugin: &InstalledPlugin) -> Map<String, Value> {
@@ -340,6 +374,11 @@ impl PluginRuntime {
         if !plugin.enabled {
             return Err(format!("{} is turned off", plugin.name));
         }
+        self.spec_of(&plugin)
+    }
+
+    /// `spec` but for whether the plugin is on.
+    fn spec_of(&self, plugin: &InstalledPlugin) -> Result<StartSpec, String> {
         if plugin.runtime != Runtime::Process {
             return Err(format!("{} does not run a program", plugin.name));
         }
@@ -349,29 +388,32 @@ impl PluginRuntime {
                 plugin.name
             ));
         }
-        self.ready(&plugin)?;
+        self.ready(plugin)?;
         let root = self
-            .folder(&plugin)
+            .folder(plugin)
             .ok_or_else(|| format!("{}'s project is gone", plugin.name))?;
-        if !self.approved(&plugin) {
+        if !self.approved(plugin) {
             return Err(format!(
                 "{}'s files in the project changed since you approved them; review it again under Plugins",
                 plugin.name
             ));
         }
-        let entry = Self::section(&plugin, &root)?
+        let entry = Self::section(plugin, &root)?
             .entry
             .ok_or_else(|| format!("{} names no program", plugin.name))?;
         let (program, args) = entry.resolve(&root)?;
+        let id = plugin.id();
         Ok(StartSpec {
-            id: id.to_string(),
             name: plugin.name.clone(),
             version: plugin.version.clone(),
-            data: self.data_folder(id),
+            data: self.data_folder(&id),
+            shared_data: self.shared_folder(plugin),
+            sets_up: plugin.contributes.start.is_some(),
+            id,
             root,
             program,
             args,
-            settings: self.effective_settings(&plugin),
+            settings: self.effective_settings(plugin),
             powers: plugin.powers.clone(),
             scope: plugin.scope,
         })
@@ -389,7 +431,8 @@ impl PluginRuntime {
     pub async fn process(&self, id: &str) -> Result<Arc<process::Conn>, String> {
         if let Some(plugin) = self.plugin(id) {
             if !self.approved(&plugin) {
-                self.processes.stop(id).await;
+                // It stays off until it is reviewed again.
+                drop(self.processes.end(id, Ending::Disabled, || None).await);
                 return Err(format!(
                     "{}'s files in the project changed since you approved them; review it again under Plugins",
                     plugin.name
@@ -604,34 +647,145 @@ impl PluginRuntime {
         .map_err(|e| e.message)
     }
 
-    /// Something about a plugin changed - installed, updated, turned on or
-    /// off: its program stops, and the next need starts the new one.
-    pub async fn changed(&self, id: &str) {
-        self.outbox.changed(id);
-        self.processes.stop(id).await;
+    /// Run one of the actions a plugin declares (the caller checked that it
+    /// does): `{}` or `{"message"}` for the user.
+    pub async fn act(&self, id: &str, action: &str) -> Result<Value, String> {
+        let _use = self.using(id).await;
+        let conn = self.process(id).await?;
+        let answer = conn
+            .call("action/run", json!({"id": action}), REQUEST_TIME)
+            .await
+            .map_err(|e| e.message)?;
+        Ok(match process::line(&answer["message"], 300) {
+            Some(message) => json!({"message": message}),
+            None => json!({}),
+        })
     }
 
-    /// A removed plugin's program stops and its values go - secrets too - with
-    /// what it had not heard yet.
-    pub async fn removed(&self, id: &str) {
-        self.outbox.forget(id);
-        self.processes.stop(id).await;
-        self.settings.forget(id);
+    /// Another copy of a plugin is being put in place, or the plugin turned
+    /// on: its program stops, and starts again only once the answer is
+    /// dropped.
+    pub async fn updating(&self, id: &str) -> Held {
+        self.outbox.changed(id);
+        self.processes.end(id, Ending::Updated, || None).await
+    }
+
+    /// A plugin's files change under it: its program stops, and the next need
+    /// starts the new one. Said both before and after they are replaced, so
+    /// one that starts by itself does so a moment later, once they are.
+    pub async fn changed(self: &Arc<Self>, id: &str) {
+        drop(self.updating(id).await);
+        let (runtime, id) = (Arc::clone(self), id.to_string());
+        tokio::spawn(async move {
+            tokio::time::sleep(EARLY_START).await;
+            runtime.start_early(&id);
+        });
+    }
+
+    /// A plugin is about to be turned off. It is told while its record still
+    /// says it is on, and started for that if what it looks after may be
+    /// running without it. Keep the answer until the record says it is off.
+    pub async fn turning_off(&self, id: &str) -> Held {
+        let wake = || self.to_be_told(&self.plugin(id).filter(|p| p.enabled)?);
+        self.processes.end(id, Ending::Disabled, wake).await
+    }
+
+    /// The same for one about to be removed. One that is off already was told
+    /// then, so it starts only to delete what it keeps elsewhere.
+    pub async fn removing(&self, plugin: &InstalledPlugin, delete_data: bool) -> Held {
+        let wake = plugin.enabled || delete_data;
+        self.processes
+            .end(&plugin.id(), Ending::Removed { delete_data }, || {
+                wake.then(|| self.to_be_told(plugin)).flatten()
+            })
+            .await
+    }
+
+    fn to_be_told(&self, plugin: &InstalledPlugin) -> Option<StartSpec> {
+        plugin.contributes.start.as_ref()?;
+        self.spec_of(plugin).ok()
+    }
+
+    /// A plugin is removed, and its record gone: what it had not heard yet
+    /// goes with it, and its values, secrets too. With `delete_data`, so does
+    /// what it kept; an error names what could not be deleted.
+    pub async fn removed(&self, plugin: &InstalledPlugin, delete_data: bool) -> Result<(), String> {
+        let id = plugin.id();
+        self.outbox.forget(&id);
+        self.settings.forget(&id);
+        if !delete_data {
+            return Ok(());
+        }
+        let mut left = Vec::new();
+        for folder in self.kept_folders(plugin) {
+            if let Err(e) = delete_folder(&folder).await {
+                left.push(format!("{} ({e})", folder.display()));
+            }
+        }
+        if left.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "{} was removed, but some of what it saved could not be deleted: {}",
+            plugin.name,
+            left.join(", ")
+        ))
     }
 
     /// New settings reach a running program at once; a stopped one gets
     /// them when it starts.
-    pub async fn settings_changed(&self, plugin: &InstalledPlugin) {
-        if let Some(conn) = self.processes.running(&plugin.id()).await {
+    pub async fn settings_changed(self: &Arc<Self>, plugin: &InstalledPlugin) {
+        let id = plugin.id();
+        if let Some(conn) = self.processes.running(&id).await {
             let _ = conn
                 .notify(
                     "settings/changed",
                     json!({"settings": self.effective_settings(plugin)}),
                 )
                 .await;
+        } else if plugin.contributes.start.is_some() {
+            // They may be what kept it from running: no pause is left over.
+            drop(self.processes.end(&id, Ending::Updated, || None).await);
+            self.start_early(&id);
         }
         // A setting it was missing may be why it could not hear.
-        self.outbox.retry(&plugin.id());
+        self.outbox.retry(&id);
+    }
+
+    /// Start a plugin that starts without a need (`contributes.start`), if it
+    /// is on and set up. Nothing for any other.
+    pub fn start_early(self: &Arc<Self>, id: &str) {
+        let starts = |plugin: &InstalledPlugin| {
+            plugin.enabled && plugin.contributes.start.is_some() && self.ready(plugin).is_ok()
+        };
+        if !self.plugin(id).is_some_and(|plugin| starts(&plugin)) {
+            return;
+        }
+        let (runtime, id) = (Arc::clone(self), id.to_string());
+        tokio::spawn(async move {
+            let _use = runtime.using(&id).await;
+            if let Err(why) = runtime.process(&id).await {
+                eprintln!("plugin {id}: not started: {why}");
+            }
+        });
+    }
+
+    /// The daemon is up: a moment later, the plugins that start with it do.
+    pub fn start_at_boot(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(EARLY_START).await;
+            let Some(runtime) = weak.upgrade() else {
+                return;
+            };
+            let ids: Vec<String> = {
+                let store = lock_recovering(&runtime.store);
+                store.installed_plugins().iter().map(|p| p.id()).collect()
+            };
+            for id in ids {
+                runtime.start_early(&id);
+            }
+        });
     }
 
     /// The daemon is exiting: plugin programs go with it.
@@ -826,6 +980,22 @@ impl PluginRuntime {
     }
 }
 
+/// Delete a folder and all in it. A program that just ended can hold its files
+/// a moment longer on Windows.
+async fn delete_folder(folder: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match tokio::fs::remove_dir_all(folder).await {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) if tries < 10 => {
+                tries += 1;
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            done => return done,
+        }
+    }
+}
+
 fn tool_definition(harness: &str, plugin: &str, tool: &ToolContribution) -> Value {
     json!({
         "name": manifest::tool_name_for(harness, plugin, &tool.name),
@@ -945,6 +1115,51 @@ mod tests {
         let (_data, runtime, id) = installed(all, PluginScope::Project, program());
         let err = runtime.spec(&id).err().expect("refused");
         assert!(err.contains("project is gone"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn the_shared_folder_goes_only_with_the_last_install() {
+        let (data, runtime, id) = installed(
+            vec![PluginPower::RunPrograms],
+            PluginScope::Machine,
+            program(),
+        );
+        let here = runtime.plugin(&id).unwrap();
+        assert!(!runtime.has_data(&here));
+        let mut there = here.clone();
+        there.scope = PluginScope::ProjectLocal;
+        there.project = Some(ProjectId::new());
+        lock_recovering(&runtime.store)
+            .put_installed_plugin(there.clone())
+            .unwrap();
+        // The Machine install's own folder is not the shared one.
+        let shared = data.path().join("plugin-shared/tools@local");
+        assert_eq!(runtime.spec(&id).unwrap().shared_data, shared);
+        for folder in [
+            runtime.data_folder(&id),
+            runtime.data_folder(&there.id()),
+            shared.clone(),
+        ] {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("kept"), "x").unwrap();
+        }
+        assert!(runtime.has_data(&here));
+
+        let remove = |id: &str| {
+            lock_recovering(&runtime.store)
+                .remove_installed_plugin(id)
+                .unwrap();
+        };
+        remove(&id);
+        runtime.removed(&here, true).await.unwrap();
+        assert!(!runtime.data_folder(&id).exists());
+        assert!(shared.join("kept").exists());
+        // Kept unless the user says otherwise.
+        remove(&there.id());
+        runtime.removed(&there, false).await.unwrap();
+        assert!(runtime.data_folder(&there.id()).exists() && shared.exists());
+        runtime.removed(&there, true).await.unwrap();
+        assert!(!runtime.data_folder(&there.id()).exists() && !shared.exists());
     }
 
     #[test]

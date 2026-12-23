@@ -66,8 +66,8 @@ you support.
   hook it declared, or one of its actions. Nothing starts at install. At
   boot only two things start a program: `"start": "boot"` in its
   `contributes`, about 5 seconds after the daemon (and again when the user
-  saves its settings), and an event that is still waiting for its answer
-  ([Delivery](#delivery)).
+  turns it on or saves its settings, and after an update), and an event that is
+  still waiting for its answer ([Delivery](#delivery)).
 - It is started only while the plugin is on, its install record holds
   `run_programs` (a process plugin always declares it), and every setting
   marked `required` is set. Otherwise the call fails and says which
@@ -187,7 +187,11 @@ Sent, to a plugin that accepts `shutdown`, before its program is stopped:
   when no other install of the plugin is left. Stop whatever still has files
   open there, and delete what you keep elsewhere.
 - For `disabled` and `removed`, a plugin that declares `contributes.start` and
-  is not running is started to be told, since what it started may be.
+  is not running is started to be told, since what it started may be. One that
+  was off already when it is removed was told then, and is started only when
+  `delete_data` is true.
+- `disabled` is also the reason when a project's copy of the plugin changed and
+  waits for a new review.
 - A plugin that does not accept `shutdown` has its stdin closed, then one
   second, then it is killed.
 - It is a courtesy, not a promise: a crash or a power cut sends nothing. Keep
