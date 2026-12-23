@@ -1146,11 +1146,18 @@ mod tests {
             false,
         );
         let mut bot_all = staged(all.clone(), Gates::default());
-        bot_all.extend(crate::bots::mcp::tool_schemas(
+        // What a bot's chat really lists, with a bot it may hand work to.
+        bot_all.extend(crate::bots::mcp::tool_schemas_for_bot(
             openremote_bots::BriefConstraints::for_mode(
                 openremote_bots::BriefMode::Interactive,
                 openremote_bots::MemoryMode::Openremote,
             ),
+            crate::bots::mcp::BotToolGates {
+                has_delegation: true,
+                enable_artifacts: true,
+                enable_routines: true,
+                enable_memory_v2: true,
+            },
         ));
         let bot_session = cost(bot_all, true);
         // Pi lists everything in full and shows the model only the entry
@@ -1190,7 +1197,7 @@ mod tests {
         assert!(lead <= 800, "{lead}");
         assert!(worker <= 500, "{worker}");
         assert!(worker_sideways <= 750, "{worker_sideways}");
-        assert!(bot_session <= 1_400, "{bot_session}");
+        assert!(bot_session <= 2_250, "{bot_session}");
         assert!(compact_plugins_32 <= 2_000, "{compact_plugins_32}");
         assert!(on_demand <= 2_000, "{on_demand}");
     }

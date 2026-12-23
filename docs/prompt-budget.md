@@ -56,8 +56,9 @@ input. A plugin App says so with
 ## One ledger for what a chat has been told
 
 `daemon/crates/openremote-daemon/src/ledger/` puts every message together and
-remembers what each chat's agent has. The order is: bot brief, carried history,
-the sender's line, the message, the tabs note, plugin context. The sender's
+remembers what each chat's agent has. The order is: bot brief, the owner's late
+answers to a bot, carried history, the sender's line, the message, the tabs
+note, plugin context. The sender's
 line sits directly on the message, so carried history is never credited to
 another agent.
 
@@ -215,9 +216,27 @@ truncation notice.
 `SOUL.md` at 6,000 bytes and `MEMORY.md` at 8,000 bytes. A longer memory keeps
 its opening and its newest end, and says how many bytes are hidden; a Memory
 Upkeep brief carries the whole file. What RMA adds around them stays under
-1,700 bytes. The brief the daemon sends today names no tool and promises
-nothing the daemon does not yet do: an upkeep turn is asked to reply with a
-proposed version, because its reply is not saved.
+1,700 bytes. Outside Memory Upkeep the brief the daemon sends names no tool.
+An upkeep turn has no tools: it is told how to mark its reply, and the daemon
+saves that reply as the new memory when it was made from the file as it still
+is. No upkeep runs when memory has not changed since the last one.
+
+**What a bot waits for comes once.** Each of these is one message in the chat
+that asked, queued when that chat is busy (`bots/loops.rs`, `bots/settle.rs`):
+the owner's answer to a question, with the question cut to 200 characters; the
+owner's decision on a call, a few sentences; and the result of work handed to
+another bot, its last message, capped at 4,000 characters like a worker's
+report. An answer whose chat is gone goes with the brief of the bot's next chat
+instead, in `<rma-owner-answers>`, to one chat only.
+
+**Bot tools answer briefly.** A question returns its id, a write to an artifact
+its id, kind, title and version. `artifact_read` gives at most 32,000 characters
+at a time, and lists versions and comments only with `history`. The old names
+`bot_ask_user` and `bot_handoff` still work but are not listed.
+
+**A webhook is a short form of its body**, about 8,000 bytes at most. The whole
+body is saved in the bot's workspace and named; if it cannot be saved the
+message is sent without that.
 
 **The tabs note is change-only.** A chat without the browser in play gets no
 note. A chat with it gets every tab the first time (at most 5, then "and N
@@ -256,7 +275,8 @@ so granting a call does not grant a gateway to other tools. Third-party MCP
 servers are not compressed by RMA.
 
 **Read-only tools run without asking.** The read-only RMA tools (browser reads,
-team reads, `read_chat`, and `plugin_tool_info`) reach Claude Code through
+team reads, `read_chat`, `plugin_tool_info`, and in a bot's chat the bot tools
+that only read) reach Claude Code through
 `--allowedTools`, Grok through `--allow` and Codex as
 `mcp_servers.<server>.tools.<tool>.approval_mode = "approve"`, except
 `agents_report`, which sends a note to the lead and so still asks on Codex.
@@ -285,8 +305,12 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 | Team lead (has workers, no browser) | 3,725 | 1,190 | 642 | 1,433 |
 | Worker (reports up, no browser) | - | 428 | 366 | - |
 | Worker with sibling messaging | - | 603 | 712 | - |
-| Bot session (interactive) | - | - | 1,271 | - |
+| Bot session (interactive, may hand work to another bot) | - | - | 2,114 | - |
 | 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
+
+The bot row is every tool such a chat lists: the 642 of a plain chat and 1,472
+for the bot's own 15. It used to say 1,271, which left out the memory,
+routine, artifact and delegation tools; the real figure then was about 2,346.
 
 On Pi 1.0.0 and later a plain chat that can start workers is shown 1,341
 tokens (its five entry tools, in full) out of the 2,941 its RMA server lists;

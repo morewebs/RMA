@@ -247,6 +247,10 @@ impl Supervisor {
                 "mcp__openremote__{}",
                 crate::plugin_runtime::catalog::INFO_TOOL
             ));
+            if self.session(id).is_ok_and(|s| s.bot_id.is_some()) {
+                let reading = crate::bots::mcp::READING_TOOLS;
+                names.extend(reading.map(|n| format!("mcp__openremote__{n}")));
+            }
             if let Some(hooks) = self.turn_hooks.get().filter(|_| harness == "grok") {
                 let reading = hooks.reading_tools(id);
                 names.extend(reading.iter().map(|n| format!("mcp__openremote__{n}")));
