@@ -78,7 +78,13 @@ boundary: an account that turns on Cloud features lets moreweb's server join it 
 one of its devices to carry out MCP calls, so the server can technically read and
 act on synced chats and machines while it is on.
 
-The full route-by-route model (236 rows, enforced by `peer_gate`) is in
+Machine MCP uses that same boundary and adds to what crosses it: assistants that
+sign in to the account can read files, edit them and run commands on a computer
+as its user, without a sandbox. It is off until somebody turns it on at that
+computer, for that computer only. Calls pass through moreweb's server, readable
+in transit and not stored. See [`docs/machine-mcp.md`](docs/machine-mcp.md).
+
+The full route-by-route model (246 rows, enforced by `peer_gate`) is in
 [`docs/cloud-trust-model.md`](docs/cloud-trust-model.md). A report that
 *exceeds* one of those limits - a peer answering an approval it should not, a
 plugin reading an inherited secret, a chat surviving where it should not - is

@@ -24,7 +24,7 @@ own "start this chat on my machine" flow sends exactly the same body over exactl
 (`cloud_http.rs`, `create_remote`), so the receiving daemon genuinely cannot tell the user's click
 from a peer's client. That is a property of the design, not an oversight to patch quietly.
 
-## The four tiers
+## The five tiers
 
 | tier | what the gate checks on top of the pinned link |
 |---|---|
@@ -32,6 +32,7 @@ from a peer's client. That is a property of the design, not an oversight to patc
 | Machine | this computer must be a machine (`mesh().kind() == "machine"`), and its local `/cloud/trust` policy must consent to the calling peer (`peer_may_drive`). A phone may drive a machine when consented. |
 | Chat | this computer must be a machine, its `/cloud/trust` policy must consent to the calling peer, and the chat must be synced and executing here. A private chat answers 404, the same answer as a chat that does not exist. |
 | Read | the chat must be synced and executing here (`synced_here`, checked in `peer_gate` before the handler runs), the same 404 as the Chat tier otherwise. This computer need not be a machine: any device that shows a synced chat may read its pictures, as any device may copy its events. |
+| Machine MCP | the caller must be the account's hosted gateway: the one device the registry lists with kind `web` and created by `enrollment`, a pair no sign-in and no install code produces. It must not be in `denied_remote_peers`, and the owner must have Machine MCP on here, in the account this computer is in now. A request with no device behind it, or one the registry says nothing about, is refused. Then the handler checks that the call came through this computer's own link. This computer need not be a machine, and none of the rows above open. `allow_remote_control` and `allowed_remote_peers` do not apply: this tier has a switch of its own, off by default. |
 
 ## Plugin updates this computer takes by itself
 
@@ -58,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-243 rows: 5 Sync, 202 Machine, 35 Chat, 1 Read. "Sessions" and "chats" are the same thing; the API calls them
+246 rows: 5 Sync, 202 Machine, 35 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -71,7 +72,7 @@ sessions.
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (201)
+### Machine tier (202)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
@@ -339,6 +340,39 @@ can touch a private chat or point a chat at a folder this machine has not regist
 |---|---|---|---|
 | `GET /sessions/{id}/blobs/{sha}` | Read | fetch one picture a synced chat that runs here carries (a pasted picture, a page's screenshot, a picked element's picture), by its sha256, with its type | read a private chat's pictures (404 at the gate), a picture another chat holds (`held_by`: the picture's record must name this chat, else 404), or any file that is not a stored picture: the name must be a sha256 (`Blobs::is_name`). The console's own `GET /blobs/{sha}` is not a peer route |
 
+### Machine MCP tier (3)
+
+| route | tier | what a peer can do | what it cannot |
+|---|---|---|---|
+| `POST /machine-mcp/describe` | Machine MCP | read this computer's name, system, shell, home, start folder and project folders, and the tools the owner's access level allows | learn anything while the switch is off (403 `machine_mcp_off`), or through another link (403 `wrong_endpoint`) |
+| `POST /machine-mcp/call` | Machine MCP | run one tool. At `read`: read any file this user account can, outside RMA's data folder. At `edit`: also create and overwrite them. At `full`, the default: also run any shell command, in the foreground or left running | raise the access level, switch anything on, or use a tool above the level. At `read` and `edit`, reach RMA's data folder. At `full` nothing here holds a command back, see below |
+| `POST /machine-mcp/cancel` | Machine MCP | stop a call that is running, with the command it runs, or keep one that has not arrived yet from starting, when the same agent made it | stop another agent's call |
+
+This tier is a shell for whoever holds the account's sign-in for that link. Read it that way:
+
+- With commands allowed, an agent can do what the user's own account on this computer can: read every
+  file it can read, use the sign-ins it finds there, change or delete anything, and send it anywhere.
+  That includes RMA's own data folder and its local token, which the file tools refuse and a command
+  does not. There is no sandbox and no question per command.
+- The link's address is not a secret and does not open it. Every agent signs in to the moreweb account
+  with OAuth first. Whoever can do that, or holds a token an agent was given, has the shell.
+- moreweb's gateway ends the encryption on this path. It holds the gateway device's key, so while the
+  switch is on moreweb could make these calls itself, and it sees what agents send and get back in
+  transit. It is not end-to-end encrypted from the agent to this computer.
+- The caller is authenticated by its key, as on every row. That it is the gateway is what the registry
+  says, over HTTPS and unsigned, so this trusts moreweb's server not to list another device that way.
+- The agent's name and id are the gateway's word. They label the owner's list and keep agents from
+  stepping on each other. They are not a boundary between agents: all of them act as the same user.
+
+What the owner keeps: the switch, the level, stopping commands, a new link, the list of what was done
+and its undo are console routes (`/machine-mcp` and the rest under it), which no peer reaches, the
+gateway included. Turning it off is local first: the switch is written, then every running call and
+command is ended, then the gateway is told. It holds with no connection. Leaving the account ends them
+as well: signing out, being removed from it, or signing in to another one. Disconnecting one app at the
+gateway from here ends the commands that app started. The list is a record for the
+owner, not evidence: a command can reach the folder it is kept in. Only edits made with the file tools
+can be undone; what a command changed is listed by its command alone.
+
 ## One-way notes, which are not rows
 
 Some of what a peer can do is not a route. The mesh also carries notes, handled by `on_note` in
@@ -428,7 +462,7 @@ So a prompt that appears to be the user's approval may be an approval by any dev
 and a chat may run with approvals off before the user ever sees it. A future contributor deciding
 what is safe to forward should assume a peer can do all of the above; the allowlist keeps them from
 the rest of the daemon's API (`api_routes` plus the Global plugin sync routes,
-of which these 230 method and path pairs are peer rows), not from driving a
+of which these 246 method and path pairs are peer rows), not from driving a
 chat.
 
 ## What actually protects the user in Cloud mode
@@ -441,7 +475,8 @@ chat.
   above, and the answer is 404 rather than 403 so a peer cannot even learn one exists. The note
   channel refuses them too (see One-way notes).
 - A chat runs where it was created, and only on machines. A desktop that is not a machine refuses to
-  be driven at all (409 `not_a_machine`). A phone cannot run chats.
+  be driven at all (409 `not_a_machine`), except by agents on its own Machine MCP link once its owner
+  turns that on. A phone cannot run chats.
 - Local trust controls (`GET`/`PUT /cloud/trust`, console-only, never in `PEER_ROUTES`): this computer can disable remote control globally (`allow_remote_control`), restrict driving to an explicit peer allowlist (`allowed_remote_peers`), block specific peers (`denied_remote_peers`), opt out of `sync.browser` (`accept_browser_sync`), keep command-plugin auto-reruns disabled by default (`auto_rerun_plugin_commands: false`), and require SHA-256 pinning for marketplace plugins (`require_plugin_sha256`).
 - Actor attribution on events: `Event` carries an optional `actor_device_id` (`openremote-core/src/events.rs`), stamped by default with the writing device on `Store::append_batch` and overrideable via `Store::append_batch_as` for remote callers.
 - Every action lands in the chat's own event stream: prompts, queueing, interrupts, settings
@@ -458,7 +493,7 @@ chat.
   or stops the chat, and no layer checks that the word is a cautious one.
 - Anything on this page being "not available to your other devices". The gate is a list; a route
   added to `PEER_ROUTES` is open to every device of the account from that commit onwards, with no
-  second check. The note channel is not in that list at all, so no "cannot" column above describes
+  second check (the Machine MCP tier, open to one device behind a switch, is the exception). The note channel is not in that list at all, so no "cannot" column above describes
   what a note can do (see One-way notes).
 - The pins file as a last line of defence: `pins()` treats an unreadable `peers.json` as no pins at
   all, so a corrupted file re-pins whatever the registry serves (`mesh.rs:335-340`). It is a detection
@@ -475,7 +510,7 @@ refused on every path, route and note alike, is touching a private chat.
 
 - Reading private chats or listing all chats (`GET /sessions`, `GET /sessions/{id}`,
   `GET /sessions/{id}/events`), and `POST /sessions/{id}/sync`.
-- Browser routes (`/browser/*`), daemon lifecycle routes (`/daemon/*`), `/openapi.json`, internal MCP tool routes (`/sessions/{id}/plugins/{tools,call}`, `/sessions/{id}/agents/{tools,call}`, `/sessions/{id}/bots/{tools,call}`), local secret/vault/callback/webhook/import routes (`/bots/secrets*`, `/vault/*`, `/bots/{id}/callback-token`, `/bots/callbacks/{id}`, `/bots/{id}/webhooks/*`, `/assistant-imports`), deleting a machine (`DELETE /machines/{id}`), and every Cloud route (`/cloud/...`, including `/cloud/trust`).
+- Browser routes (`/browser/*`), daemon lifecycle routes (`/daemon/*`), `/openapi.json`, internal MCP tool routes (`/sessions/{id}/plugins/{tools,call}`, `/sessions/{id}/agents/{tools,call}`, `/sessions/{id}/bots/{tools,call}`), local secret/vault/callback/webhook/import routes (`/bots/secrets*`, `/vault/*`, `/bots/{id}/callback-token`, `/bots/callbacks/{id}`, `/bots/{id}/webhooks/*`, `/assistant-imports`), deleting a machine (`DELETE /machines/{id}`), every Cloud route (`/cloud/...`, including `/cloud/trust`), and the owner's Machine MCP routes (`/machine-mcp`, `/machine-mcp/turn-on`, `/machine-mcp/turn-off`, `/machine-mcp/settings`, `/machine-mcp/new-link`, `/machine-mcp/stop-all`, `/machine-mcp/agents/*`, `/machine-mcp/tasks/*`, `/machine-mcp/activity/*`).
 
 ## Unverified on this page
 

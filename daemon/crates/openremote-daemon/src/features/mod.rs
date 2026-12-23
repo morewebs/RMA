@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use crate::app::App;
 
 mod context;
+pub(crate) mod machine_mcp;
 pub(crate) mod recap;
 
 pub use context::{
@@ -41,7 +42,7 @@ pub const FEATURES_DIR: &str = "features";
 /// Every feature on this daemon, one line each, in the order they mount.
 /// A track adds its module above (`mod pulse;`) and its line here
 /// (`pulse::REGISTRATION,`).
-const REGISTRY: &[Registration] = &[recap::REGISTRATION];
+const REGISTRY: &[Registration] = &[recap::REGISTRATION, machine_mcp::REGISTRATION];
 
 /// Features that exist only in the daemon's own tests.
 #[cfg(test)]

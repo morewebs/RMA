@@ -200,6 +200,10 @@ enum Tier {
     /// copying the chat's events, and only a synced chat that runs here -
     /// the device that keeps its pictures.
     Read,
+    /// Tool calls from an agent on this computer's own MCP link: only the
+    /// gateway's device, only while the owner has Machine MCP on here. It
+    /// opens none of the other rows, and this computer need not be a machine.
+    MachineMcp,
 }
 
 /// What another of the user's devices may ask of this one. Cloud, daemon
@@ -215,7 +219,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (199)
+    // Machine tier (202)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -505,6 +509,10 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // Read tier (1)
     // A synced chat's pictures, for the devices that show it.
     ("GET", "/sessions/{id}/blobs/{sha}", Tier::Read),
+    // Machine MCP tier (3)
+    ("POST", "/machine-mcp/describe", Tier::MachineMcp),
+    ("POST", "/machine-mcp/call", Tier::MachineMcp),
+    ("POST", "/machine-mcp/cancel", Tier::MachineMcp),
 ];
 
 async fn peer_gate(
@@ -523,6 +531,13 @@ async fn peer_gate(
     };
     if *tier == Tier::Sync {
         return next.run(request).await;
+    }
+    if *tier == Tier::MachineMcp {
+        let origin = request.extensions().get::<crate::host::PeerOrigin>();
+        return match crate::features::machine_mcp::peer::refusal(&app, origin) {
+            Some(refusal) => refusal.into_response(),
+            None => next.run(request).await,
+        };
     }
     if *tier == Tier::Read {
         if !synced_here(&app, request.uri().path(), path) {

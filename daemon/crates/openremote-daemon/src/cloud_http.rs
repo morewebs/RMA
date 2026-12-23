@@ -9,12 +9,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use openremote_cloud::registry::RegistryError;
-use openremote_cloud::{CloudError, MeshError};
+use openremote_cloud::{CloudError, MeshError, SignedIn};
 use openremote_core::DeviceId;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::app::App;
+use crate::features::machine_mcp::MachineMcp;
 
 pub async fn view(State(app): State<Arc<App>>) -> Response {
     Json(app.cloud.view()).into_response()
@@ -71,7 +72,7 @@ pub async fn email_start(State(app): State<Arc<App>>, Json(body): Json<EmailStar
 
 pub async fn email_verify(State(app): State<Arc<App>>, Json(body): Json<EmailVerify>) -> Response {
     match app.cloud.verify_email_signin(&body.id, &body.code).await {
-        Ok(signed_in) if after_sign_in(&app, signed_in.device_id) => (
+        Ok(signed_in) if after_sign_in(&app, &signed_in) => (
             [(header::CACHE_CONTROL, "no-store")],
             Json(app.cloud.view()),
         )
@@ -137,7 +138,10 @@ pub async fn cancel_sign_in(State(app): State<Arc<App>>) -> Response {
 /// syncing until it signs in again.
 pub async fn sign_out(State(app): State<Arc<App>>) -> Response {
     match app.cloud.signout().await {
-        Ok(()) => Json(app.cloud.view()).into_response(),
+        Ok(()) => {
+            MachineMcp::left_account(&app);
+            Json(app.cloud.view()).into_response()
+        }
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": e.to_string()})),
@@ -212,7 +216,7 @@ pub async fn callback(State(app): State<Arc<App>>, Query(q): Query<CallbackQuery
             // thing that knows what is on disk. A failure here stops the
             // announcement: the page below is the only place the person would
             // ever hear that another account's chats stayed behind.
-            if !after_sign_in(&app, signed_in.device_id) {
+            if !after_sign_in(&app, &signed_in) {
                 return page(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Signed in, but not cleaned up",
@@ -242,7 +246,11 @@ pub async fn callback(State(app): State<Arc<App>>, Query(q): Query<CallbackQuery
     }
 }
 
-fn after_sign_in(app: &Arc<App>, device_id: DeviceId) -> bool {
+fn after_sign_in(app: &Arc<App>, signed_in: &SignedIn) -> bool {
+    if signed_in.previous_account.is_some() {
+        MachineMcp::left_account(app);
+    }
+    MachineMcp::signed_in(app);
     {
         let mut store = crate::supervisor::lock_recovering(&app.store);
         if let Err(e) = store.purge_synced() {
@@ -251,7 +259,7 @@ fn after_sign_in(app: &Arc<App>, device_id: DeviceId) -> bool {
             );
             return false;
         }
-        let _ = store.set_this_device(Some(device_id));
+        let _ = store.set_this_device(Some(signed_in.device_id));
     }
     app.start_cloud();
     true
@@ -459,6 +467,7 @@ pub async fn remove_device(State(app): State<Arc<App>>, Path(id): Path<String>) 
         if let Err(e) = app.cloud.leave().await {
             return cloud_error(e);
         }
+        MachineMcp::left_account(&app);
         // Leaving Cloud means this device stops keeping the account's chats.
         // The console reports this call's answer as the sign-out, so a purge
         // that failed must not come back as one: it says so instead.
