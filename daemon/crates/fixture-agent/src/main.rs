@@ -89,6 +89,13 @@ pub const SCENARIOS: &[&str] = &[
     "hold-start",
     "noisy-start",
     "late-init",
+    "read-only",
+    "edit",
+    "plan-exit",
+    "subagent",
+    "wake",
+    "moved",
+    "signed-out",
 ];
 
 /// Hold a scenario's turn open until the e2e creates `fixture-release` in
@@ -144,13 +151,26 @@ pub fn spawn_grandchild() {
     }
 }
 
+/// The version in a `fixture-version` file next to this program. A test that
+/// needs an older App copies the fixture into a folder with one, as the
+/// environment is the whole test process's.
+fn version_beside() -> Option<String> {
+    let path = std::env::current_exe()
+        .ok()?
+        .with_file_name("fixture-version");
+    let version = std::fs::read_to_string(path).ok()?;
+    Some(version.trim().to_string())
+}
+
 fn main() {
     // Protocol inference from the real driver's argv. `--version` is the
     // registry's catalog probe - answered before any protocol dispatch.
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.iter().any(|a| a == "--version") {
-        let version =
-            std::env::var("FIXTURE_AGENT_VERSION").unwrap_or_else(|_| "9.9.9".to_string());
+        let version = std::env::var("FIXTURE_AGENT_VERSION")
+            .ok()
+            .or_else(version_beside)
+            .unwrap_or_else(|| "9.9.9".to_string());
         println!("fixture-agent {version}");
         return;
     }
@@ -181,6 +201,11 @@ fn main() {
     }
     if argv.iter().any(|a| a == "app-server") {
         codex::main_codex();
+        return;
+    }
+    // `grok agent … stdio`, one process per chat.
+    if argv.first().is_some_and(|a| a == "agent") && argv.last().is_some_and(|a| a == "stdio") {
+        grok::main_grok_acp(&argv);
         return;
     }
     // grok's single-turn forms: inline `--single <text>` and the prompt

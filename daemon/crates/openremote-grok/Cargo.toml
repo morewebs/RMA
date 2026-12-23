@@ -4,9 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Grok Build harness driver: the Anthropic-Messages streaming wire in print mode"
+description = "Grok Build harness driver: ACP over stdio, and print mode for older versions"
 
 [dependencies]
+openremote-acp = { path = "../openremote-acp" }
 openremote-core = { path = "../openremote-core" }
 openremote-harness = { path = "../openremote-harness" }
 serde = { workspace = true }

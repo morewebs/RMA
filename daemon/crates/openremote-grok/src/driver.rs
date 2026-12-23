@@ -287,7 +287,7 @@ fn encode_prompt_payload(prompt: &Prompt) -> Result<(String, bool), DriverError>
     Ok((payload, true))
 }
 
-fn validate_images(images: &[Image]) -> Result<(), DriverError> {
+pub(crate) fn validate_images(images: &[Image]) -> Result<(), DriverError> {
     if images.len() > MAX_PROMPT_IMAGES {
         return Err(DriverError::Harness(format!(
             "Grok Build accepts at most {MAX_PROMPT_IMAGES} pictures per message"
@@ -435,17 +435,7 @@ fn with_hook(
     if !plain {
         return None;
     }
-    let every_tool = json!([{"matcher": "*", "hooks": [{
-        "type": "command",
-        "command": hook.command,
-        "args": hook.args,
-        "timeout": openremote_harness::ToolHook::TIMEOUT_SECS,
-    }]}]);
-    let hooks = json!({
-        "PreToolUse": every_tool,
-        "PostToolUse": every_tool,
-        "PostToolUseFailure": every_tool,
-    });
+    let hooks = tool_hooks(hook);
     let servers: Vec<Value> = servers
         .iter()
         .map(|s| json!({s.id.as_str(): {"command": s.command, "args": s.args}}))
@@ -454,6 +444,21 @@ fn with_hook(
         "---\n{settings}\nhooks: {hooks}\nmcpServers: {}\n---\n{prompt}",
         Value::Array(servers)
     ))
+}
+
+/// The hook around every tool call, as Grok's settings write it.
+pub(crate) fn tool_hooks(hook: &openremote_harness::ToolHook) -> Value {
+    let every_tool = json!([{"matcher": "*", "hooks": [{
+        "type": "command",
+        "command": hook.command,
+        "args": hook.args,
+        "timeout": openremote_harness::ToolHook::TIMEOUT_SECS,
+    }]}]);
+    json!({
+        "PreToolUse": every_tool,
+        "PostToolUse": every_tool,
+        "PostToolUseFailure": every_tool,
+    })
 }
 
 /// Translate OpenRemote's canonical permission mode ids into Grok Build's
@@ -471,7 +476,7 @@ fn grok_permission_flag(mode: &str) -> &str {
 
 /// One flag and its value, refused when the value could be read as grammar
 /// instead of as a name.
-fn push_word(
+pub(crate) fn push_word(
     args: &mut Vec<std::ffi::OsString>,
     flag: &str,
     value: &str,

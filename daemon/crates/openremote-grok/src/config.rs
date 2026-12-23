@@ -289,8 +289,19 @@ pub fn default_model() -> Option<(String, Option<String>)> {
     default_model_in(&home)
 }
 
+/// The effort the user set for every model, in Grok's own word.
+pub(crate) fn default_effort() -> Option<String> {
+    models_table(&home()?)?.1
+}
+
 /// The same read against a given grok home.
 fn default_model_in(home: &std::path::Path) -> Option<(String, Option<String>)> {
+    let (default, effort) = models_table(home)?;
+    default.map(|model| (model, effort))
+}
+
+/// `default` and `default_reasoning_effort` of the config's `[models]` table.
+fn models_table(home: &std::path::Path) -> Option<(Option<String>, Option<String>)> {
     let text = std::fs::read_to_string(home.join("config.toml")).ok()?;
     // A hand-rolled read of the `[models]` table only - no toml dependency
     // for two keys.
@@ -316,7 +327,7 @@ fn default_model_in(home: &std::path::Path) -> Option<(String, Option<String>)> 
             }
         }
     }
-    default.map(|model| (model, effort))
+    Some((default, effort))
 }
 
 #[cfg(test)]
@@ -502,6 +513,21 @@ mod tests {
         let (model, effort) = default_model_in(home.path()).expect("default");
         assert_eq!(model, "grok-4.7");
         assert_eq!(effort.as_deref(), Some("xhigh"));
+    }
+
+    #[test]
+    fn an_effort_stands_without_a_model() {
+        let dir = tempfile::tempdir().expect("temp grok home");
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[models]\ndefault_reasoning_effort = \"low\"\n",
+        )
+        .expect("write config");
+        assert_eq!(
+            models_table(dir.path()),
+            Some((None, Some("low".to_string())))
+        );
+        assert!(default_model_in(dir.path()).is_none());
     }
 
     #[test]
