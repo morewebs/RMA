@@ -212,7 +212,16 @@ pub(super) async fn stop_task(
     Desktop(app): Desktop,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, Refusal> {
-    if !app.machine_mcp.engine().stop_task(&id).await {
+    let engine = app.machine_mcp.engine();
+    if !engine.stop_task(&id).await {
+        if engine.is_active(&id) {
+            app.machine_mcp.changed();
+            return Err(Refusal::new(
+                StatusCode::CONFLICT,
+                "still_running",
+                "Some of this command would not end.",
+            ));
+        }
         return Err(Refusal::new(
             StatusCode::NOT_FOUND,
             "not_running",
@@ -224,9 +233,9 @@ pub(super) async fn stop_task(
 }
 
 pub(super) async fn stop_all(Desktop(app): Desktop) -> Json<Value> {
-    app.machine_mcp.stop_work().await;
+    let stopped = app.machine_mcp.stop_work().await;
     app.machine_mcp.changed();
-    Json(json!({"stopped": true}))
+    Json(json!({"stopped": stopped}))
 }
 
 pub(super) async fn activity(

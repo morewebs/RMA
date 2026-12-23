@@ -494,6 +494,95 @@ async fn taking_commands_away_stops_the_ones_running() {
 }
 
 #[tokio::test]
+async fn a_start_folder_that_is_gone_stops_new_calls_and_no_repeats() {
+    let cloud = FakeCloud::start().await;
+    let (desk, _, gateway, endpoint) = switched_on(&cloud).await;
+    let work = tempfile::tempdir().unwrap();
+    let start = work.path().join("start");
+    std::fs::create_dir(&start).unwrap();
+    let chosen = call(
+        &desk,
+        "PUT",
+        "/machine-mcp/settings",
+        Some(json!({"start_in": start.to_str().unwrap()})),
+    )
+    .await;
+    assert_eq!(chosen.status, 200, "{}", chosen.raw);
+    let write = |id: &'static str, path: &str| {
+        let arguments = json!({"file_path": path, "content": "x"});
+        gateway.call(&endpoint, id, "Write", arguments)
+    };
+    let elsewhere = work.path().join("a.txt");
+    let (_, first) = write("w1", elsewhere.to_str().unwrap()).await;
+    assert_ne!(first["result"]["isError"], true, "{first}");
+
+    std::fs::remove_dir(&start).unwrap();
+    let (_, repeat) = write("w1", elsewhere.to_str().unwrap()).await;
+    assert_eq!(repeat, first, "the same call is not made twice");
+    let (status, refused) = write("w2", "b.txt").await;
+    assert_eq!(status, 200, "{refused}");
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert!(
+        text(&refused).starts_with("Nothing was done")
+            && text(&refused).contains("in RMA on that computer, under Settings, Machine MCP"),
+        "{refused}"
+    );
+
+    std::fs::create_dir(&start).unwrap();
+    assert_eq!(write("w2", "b.txt").await.1, refused, "a repeat of it");
+    assert!(!start.join("b.txt").exists());
+    let (_, again) = write("w3", "b.txt").await;
+    assert_ne!(again["result"]["isError"], true, "{again}");
+    assert!(start.join("b.txt").exists());
+}
+
+/// A process that is dead but that its parent, which got away, never collects
+/// counts as one that will not end.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_command_that_will_not_end_is_not_called_ended() {
+    let cloud = FakeCloud::start().await;
+    let (desk, _, gateway, endpoint) = switched_on(&cloud).await;
+    let shell = shell(&gateway.describe(&endpoint).await.1);
+    let work = tempfile::tempdir().unwrap();
+    let perl = "if (!fork) { sleep 300; exit } setsid(); open(F, '>', 'ready'); close F; \
+                select(undef, undef, undef, 0.1) until -e 'release'";
+    let command = format!("perl -MPOSIX -e \"{perl}\" > /dev/null 2>&1; true");
+    let (_, started) = gateway
+        .call(
+            &endpoint,
+            "c1",
+            &shell,
+            json!({"command": command, "cwd": work.path().to_str().unwrap(), "run_in_background": true}),
+        )
+        .await;
+    assert_ne!(started["result"]["isError"], true, "{started}");
+    until("the parent got away", || async {
+        work.path().join("ready").exists().then_some(())
+    })
+    .await;
+    let id = page(&desk).await["tasks"][0]["id"].clone();
+    let stop = format!("/machine-mcp/tasks/{}/stop", id.as_str().unwrap());
+
+    let stopped = call(&desk, "POST", &stop, None).await;
+    assert_eq!(
+        (stopped.status, &stopped.body["code"]),
+        (409, &json!("still_running")),
+        "{}",
+        stopped.raw
+    );
+    assert_eq!(page(&desk).await["tasks"][0]["running"], true);
+    let all = call(&desk, "POST", "/machine-mcp/stop-all", None).await;
+    assert_eq!(all.body["stopped"], false, "{}", all.raw);
+
+    std::fs::write(work.path().join("release"), "").unwrap();
+    idle(&desk).await;
+    assert_eq!(call(&desk, "POST", &stop, None).await.status, 404);
+    let all = call(&desk, "POST", "/machine-mcp/stop-all", None).await;
+    assert_eq!(all.body["stopped"], true, "{}", all.raw);
+}
+
+#[tokio::test]
 async fn the_owner_puts_a_file_back_unless_it_changed_since() {
     let cloud = FakeCloud::start().await;
     let (desk, _, gateway, endpoint) = switched_on(&cloud).await;

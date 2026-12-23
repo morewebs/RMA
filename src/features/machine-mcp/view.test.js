@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   agentsProblem, buttonName, connectionNotice, duration, entryView, epochMs, foldActivity, foldTasks, mergeEntry,
-  newLinkProblem, problem, readState, signInEnded, taskStatus,
+  newLinkProblem, problem, readState, signedInSince, signInEnded, taskStatus,
 } from './view.js'
 
 const NOW = Date.UTC(2026, 11, 23, 12)
@@ -138,8 +138,12 @@ test('an account sign-in that ended asks for a new one while the computer is sti
 })
 
 test('a refused action counts as an ended sign-in until the service has asked again', () => {
-  assert.equal(signInEnded(state(), NOW, NOW + 3000), true)
-  assert.equal(signInEnded(state(), NOW, NOW + 60_000), false)
+  const refused = { at: NOW, revision: 2 }
+  assert.equal(signInEnded(state(), refused, NOW + 3000, 2), true)
+  assert.equal(signInEnded(state(), refused, NOW + 60_000, 2), false)
+  assert.equal(signInEnded(state(), refused, NOW + 3000, 3), false, 'signing in again settles it at once')
+  assert.equal(signInEnded(state(), { at: NOW, revision: undefined }, NOW + 3000, undefined), true, 'a daemon that does not count')
+  assert.deepEqual([signedInSince(refused, 3), signedInSince(refused, 2), signedInSince(null, 3)], [true, false, false])
   assert.equal(signInEnded(state(), null, NOW), false)
   for (const code of ['unreachable', 'cloud_unreachable', 'gateway_too_old']) {
     assert.equal(signInEnded(state({ agents_error: { code, message: 'x' } }), null, NOW), false)
@@ -166,6 +170,9 @@ test('a refusal says what to do, in this page’s words', () => {
   const refused = (code, message = 'x') => Object.assign(new Error(message), { status: 409, code })
   assert.match(problem(refused('changed_since')), /changed after/)
   assert.match(problem(refused('cannot_undo')), /not kept/)
+  assert.match(problem(refused('not_running')), /already ended/)
+  assert.match(problem(refused('still_running')), /Some of this command.*task manager/)
+  assert.match(problem(refused('some_still_running')), /Some commands.*task manager/)
   const why = Object.assign(refused('cannot_undo', 'The file was too large to keep.'), { body: { not_undoable: 'too_large' } })
   assert.equal(problem(why), 'The file was too large to keep.')
   assert.match(problem(refused('gateway_too_old')), /not available from moreweb yet/)

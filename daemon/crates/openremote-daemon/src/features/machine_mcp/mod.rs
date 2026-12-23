@@ -224,10 +224,12 @@ impl MachineMcp {
     }
 
     /// Stops every command and call, those let in but not started included.
-    /// Returns when they are gone. No engine means nothing was ever let in.
-    async fn stop_work(&self) {
-        if let Some(engine) = self.engine.get() {
-            engine.stop_all().await;
+    /// Returns when they are gone. False when something would not end. No
+    /// engine means nothing was ever let in.
+    async fn stop_work(&self) -> bool {
+        match self.engine.get() {
+            Some(engine) => engine.stop_all().await,
+            None => true,
         }
     }
 
@@ -288,8 +290,9 @@ impl MachineMcp {
     }
 
     /// Where commands start and relative paths begin. `Err` is the folder the
-    /// owner chose, when its drive does not answer: working somewhere else
-    /// instead would put files where nobody expects them.
+    /// owner chose, when it is not there right now, whatever the reason:
+    /// working somewhere else instead would put files where nobody expects
+    /// them.
     async fn start_in(&self) -> Result<PathBuf, PathBuf> {
         let Some(chosen) = self.settings().start_in else {
             return Ok(self.default_start_in());
@@ -297,8 +300,7 @@ impl MachineMcp {
         let folder = chosen.clone();
         match in_time(START_IN_TIME, move || folder.is_dir()).await {
             Some(true) => Ok(chosen),
-            Some(false) => Ok(self.default_start_in()),
-            None => Err(chosen),
+            _ => Err(chosen),
         }
     }
 

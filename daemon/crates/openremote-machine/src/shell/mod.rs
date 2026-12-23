@@ -37,7 +37,7 @@ const EARLY: Duration = Duration::from_millis(500);
 /// busy build is not read line by line.
 const QUIET: Duration = Duration::from_millis(1_500);
 const MAX_RUNNING: usize = 16;
-/// How long finished tasks can be read.
+/// How long a task can be read once nothing of it runs any more.
 const KEEP_TASK: Duration = Duration::from_secs(60 * 60);
 /// How long logs stay on disk.
 const KEEP_LOG: Duration = Duration::from_secs(24 * 60 * 60);
@@ -452,7 +452,7 @@ impl Shell {
     }
 
     pub fn tasks(&self) -> Vec<TaskView> {
-        self.expire();
+        self.expire(KEEP_TASK);
         let mut tasks: Vec<TaskView> = lock(&self.inner.table)
             .tasks
             .values()
@@ -471,14 +471,24 @@ impl Shell {
         }
     }
 
-    /// Stops every command and everything commands left behind.
-    pub async fn stop_all(&self) {
+    /// Whether a task or something it left behind still runs.
+    pub fn is_active(&self, id: &str) -> bool {
+        self.task(id).is_some_and(|task| task.active())
+    }
+
+    /// Stops every command and everything commands left behind. False when
+    /// something would not end.
+    pub async fn stop_all(&self) -> bool {
         let tasks: Vec<_> = lock(&self.inner.table).tasks.values().cloned().collect();
         let mut ending = tokio::task::JoinSet::new();
         for task in tasks {
-            ending.spawn(async move { task.end_all().await });
+            ending.spawn(async move { task.end_all().await || !task.active() });
         }
-        while ending.join_next().await.is_some() {}
+        let mut gone = true;
+        while let Some(ended) = ending.join_next().await {
+            gone &= ended.unwrap_or(false);
+        }
+        gone
     }
 
     /// The call that handed this task over has been reported, so its end may
@@ -500,7 +510,7 @@ impl Shell {
     }
 
     fn task(&self, id: &str) -> Option<Arc<Task>> {
-        self.expire();
+        self.expire(KEEP_TASK);
         lock(&self.inner.table).tasks.get(id).cloned()
     }
 
@@ -538,10 +548,10 @@ impl Shell {
         });
     }
 
-    fn expire(&self) {
-        lock(&self.inner.table).tasks.retain(|_, task| {
-            task.ended_for().is_none_or(|age| age < KEEP_TASK) || task.has_strays()
-        });
+    fn expire(&self, keep: Duration) {
+        lock(&self.inner.table)
+            .tasks
+            .retain(|_, task| task.over_for().is_none_or(|age| age < keep));
     }
 
     /// Removes old logs, now and then.
@@ -709,6 +719,47 @@ fn no_folder(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::NoObserver;
+
+    #[test]
+    fn a_task_is_kept_from_the_end_of_all_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = Shell::new(dir.path().into(), Arc::new(NoObserver));
+        let log = dir.path().join("b1.log");
+        let file = std::fs::File::create(&log).unwrap();
+        let ctx = CallCtx {
+            agent_id: "a".into(),
+            client_id: "a".into(),
+            start_in: dir.path().into(),
+        };
+        let task = Arc::new(Task::new(
+            "b1".into(),
+            &ctx,
+            "a".into(),
+            "serve &".into(),
+            dir.path().into(),
+            log,
+            file,
+        ));
+        let kept = || lock(&shell.inner.table).tasks.contains_key("b1");
+        lock(&shell.inner.table)
+            .tasks
+            .insert("b1".into(), task.clone());
+        // The command is done, and its server is not known to be gone.
+        task.finish(true);
+        std::thread::sleep(Duration::from_millis(20));
+        shell.expire(Duration::ZERO);
+        assert!(kept());
+
+        let gone = Instant::now();
+        task.finish_strays();
+        let over = task.over_for().unwrap();
+        assert!(over <= gone.elapsed(), "counted from the end of the server");
+        shell.expire(KEEP_TASK);
+        assert!(kept());
+        shell.expire(Duration::ZERO);
+        assert!(!kept());
+    }
 
     #[test]
     fn only_old_files_of_ours_are_removed() {

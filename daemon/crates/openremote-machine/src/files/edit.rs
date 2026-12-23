@@ -62,8 +62,16 @@ fn change(args: &Args) -> Result<Change, String> {
 /// Applies every change in order, or none.
 pub(super) fn apply(text: &str, changes: &[Change]) -> Result<String, String> {
     let mut now = text.to_string();
+    let mut places: Vec<Option<usize>> = {
+        let file = Lf::new(text);
+        let place = |change: &Change| {
+            let (number, _) = strip_numbers(&change.old.replace("\r\n", "\n"))?;
+            line_start(&file.text, number)
+        };
+        changes.iter().map(place).collect()
+    };
     for (at, change) in changes.iter().enumerate() {
-        now = apply_one(&now, change).map_err(|why| {
+        let done = apply_one(&now, change, places[at]).map_err(|why| {
             if changes.len() == 1 {
                 why
             } else {
@@ -74,11 +82,45 @@ pub(super) fn apply(text: &str, changes: &[Change]) -> Result<String, String> {
                 )
             }
         })?;
+        for place in &mut places[at + 1..] {
+            *place = place.and_then(|place| done.moved(place));
+        }
+        now = done.text;
     }
     Ok(now)
 }
 
-fn apply_one(text: &str, change: &Change) -> Result<String, String> {
+/// A text after one change, and what was replaced where.
+struct Done {
+    text: String,
+    hits: Vec<usize>,
+    old: String,
+    new: String,
+}
+
+impl Done {
+    /// Where a place in the text before the change is now. `None` when it was
+    /// inside what changed.
+    fn moved(&self, place: usize) -> Option<usize> {
+        let (old, new) = (self.old.as_bytes(), self.new.as_bytes());
+        let same = |(a, b): &(&u8, &u8)| a == b;
+        // What both have at their start and end did not change.
+        let lead = old.iter().zip(new).take_while(same).count();
+        let ends = old[lead..].iter().rev().zip(new[lead..].iter().rev());
+        let tail = ends.take_while(same).count();
+        let passed = self
+            .hits
+            .iter()
+            .take_while(|hit| **hit + old.len() - tail <= place)
+            .count();
+        let inside = self.hits.get(passed).is_some_and(|hit| hit + lead < place);
+        (!inside).then(|| place + passed * new.len() - passed * old.len())
+    }
+}
+
+/// `place` is where the line is whose number `old_string` begins with, if it
+/// begins with one.
+fn apply_one(text: &str, change: &Change, place: Option<usize>) -> Result<Done, String> {
     let file = Lf::new(text);
     let mut old = change.old.replace("\r\n", "\n");
     let mut new = change.new.replace("\r\n", "\n");
@@ -91,21 +133,25 @@ fn apply_one(text: &str, change: &Change) -> Result<String, String> {
         if !file.text.is_empty() {
             return Err("`old_string` is empty. Give the text to replace, or use Write to replace the whole file.".into());
         }
-        return Ok(new);
+        return Ok(Done {
+            text: new.clone(),
+            hits: Vec::new(),
+            old,
+            new,
+        });
     }
     let find =
         |old: &str| -> Vec<usize> { file.text.match_indices(old).map(|(at, _)| at).collect() };
     let mut hits = find(&old);
     if hits.is_empty() {
-        if let Some((number, bare_old, bare_new)) = without_numbers(&old, &new) {
+        if let Some((bare_old, bare_new)) = without_numbers(&old, &new) {
             // The number has to fit, or it is not one that Read gave: rows of
             // data can begin with a number and a tab as well. It names one
-            // place, so it cannot stand for every one.
-            if !change.all {
-                hits.extend(
-                    line_start(&file.text, number)
-                        .filter(|at| file.text[*at..].starts_with(&bare_old)),
-                );
+            // place, so it cannot stand for every one. It may also be out of
+            // date, so it does not choose between several either.
+            let fits = |at: usize| file.text.as_bytes()[at..].starts_with(bare_old.as_bytes());
+            if !change.all && place.is_some_and(fits) {
+                hits = find(&bare_old);
             }
             old = bare_old;
             if !hits.is_empty() {
@@ -121,7 +167,7 @@ fn apply_one(text: &str, change: &Change) -> Result<String, String> {
     }
     let mut out = String::with_capacity(text.len() + new.len());
     let mut from = 0;
-    for at in hits {
+    for &at in &hits {
         let range = at..at + old.len();
         out.push_str(&text[from..file.original(range.start)]);
         from = file.original(range.end);
@@ -134,7 +180,12 @@ fn apply_one(text: &str, change: &Change) -> Result<String, String> {
     if out == text {
         return Err("The file already reads that way, so there is nothing to change.".into());
     }
-    Ok(out)
+    Ok(Done {
+        text: out,
+        hits,
+        old,
+        new,
+    })
 }
 
 /// Where a line begins, counted from 1.
@@ -145,11 +196,10 @@ fn line_start(text: &str, number: usize) -> Option<usize> {
     }
 }
 
-/// The same change without line numbers copied from Read, and the first of
-/// them. Only when every old line has one and they count up, so real text is
-/// not taken for numbers.
-fn without_numbers(old: &str, new: &str) -> Option<(usize, String, String)> {
-    let (number, old) = strip_numbers(old)?;
+/// The same change without line numbers copied from Read. Only when every old
+/// line has one and they count up, so real text is not taken for numbers.
+fn without_numbers(old: &str, new: &str) -> Option<(String, String)> {
+    let (_, old) = strip_numbers(old)?;
     // New text may be written with or without them, but not half and half.
     let rows = |text: &str| {
         text.lines()
@@ -164,9 +214,10 @@ fn without_numbers(old: &str, new: &str) -> Option<(usize, String, String)> {
             .collect(),
         _ => return None,
     };
-    Some((number, old, new))
+    Some((old, new))
 }
 
+/// A text without its line numbers, and the first of them.
 fn strip_numbers(text: &str) -> Option<(usize, String)> {
     let mut out = String::with_capacity(text.len());
     let first = split_number(text)?.0;
@@ -363,11 +414,9 @@ mod tests {
         assert!(apply(rows, &[all("42\tactive")]).is_err());
         assert!(apply("a\nb\n", &[all("1\ta")]).is_err());
 
-        // The number picks the right one of several.
-        assert_eq!(
-            one("go()\nx\ngo()\n", "3\tgo()", "stop()").unwrap(),
-            "go()\nx\nstop()\n"
-        );
+        // It may be out of date, so it does not choose between several.
+        let several = one("go()\nx\ngo()\n", "3\tgo()", "stop()").unwrap_err();
+        assert!(several.contains("2 times, at lines 1, 3."), "{several}");
         assert_eq!(one("a\r\nb\r\n", "2\tb", "2\tc").unwrap(), "a\r\nc\r\n");
         // Not at the start of the line, past the end, and no line at all.
         for old in [
@@ -382,6 +431,83 @@ mod tests {
         assert!(
             moved.contains("closest lines") && moved.contains("     2\tgo()"),
             "{moved}"
+        );
+    }
+
+    fn list(text: &str, edits: &[(&str, &str)]) -> Result<String, String> {
+        let change = |(old, new): &(&str, &str)| Change {
+            old: (*old).into(),
+            new: (*new).into(),
+            all: false,
+        };
+        apply(text, &edits.iter().map(change).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn line_numbers_in_a_list_are_those_of_the_file_before_it() {
+        // Line 3 is another line by the time the second edit is made.
+        let error = list(
+            "a\ngo()\ngo()\n",
+            &[("1\ta", "a\nb"), ("3\tgo()", "stop()")],
+        );
+        let error = error.unwrap_err();
+        assert!(
+            error.starts_with("Edit 2 of 2: `old_string` is in the file 2 times"),
+            "{error}"
+        );
+        for (text, first, second, wanted) in [
+            // Lines added above, below and in front, and lines taken away.
+            (
+                "a\nb\ngo()\n",
+                ("1\ta", "a\nnew"),
+                ("3\tgo()", "stop()"),
+                "a\nnew\nb\nstop()\n",
+            ),
+            (
+                "a\nb\ngo()\n",
+                ("3\tgo()", "go()\nnew"),
+                ("1\ta", "A"),
+                "A\nb\ngo()\nnew\n",
+            ),
+            ("a\nb\n", ("a", "new\na"), ("1\ta", "A"), "new\nA\nb\n"),
+            (
+                "a\nb\ngo()\n",
+                ("a\nb\n", ""),
+                ("3\tgo()", "stop()"),
+                "stop()\n",
+            ),
+            (
+                "a\r\nb\r\ngo()\r\n",
+                ("a", "a\nnew"),
+                ("3\tgo()", "stop()"),
+                "a\r\nnew\r\nb\r\nstop()\r\n",
+            ),
+            (
+                "\u{e9}\n\u{fc}\ngo()\n",
+                ("\u{e9}", "\u{e8}\u{20ac}\n"),
+                ("2\t\u{fc}", "u"),
+                "\u{e8}\u{20ac}\n\nu\ngo()\n",
+            ),
+        ] {
+            assert_eq!(list(text, &[first, second]).unwrap(), wanted, "{text:?}");
+        }
+        // The line itself is gone, and another one like it is not meant.
+        let gone = list("go()\nx go()\n", &[("go()\nx", "x"), ("1\tgo()", "y")]);
+        assert!(gone.is_err());
+
+        let every = Change {
+            old: "a\n".into(),
+            new: String::new(),
+            all: true,
+        };
+        let numbered = Change {
+            old: "4\tb".into(),
+            new: "c".into(),
+            all: false,
+        };
+        assert_eq!(
+            apply("a\nx\na\nb\na\n", &[every, numbered]).unwrap(),
+            "x\nc\n"
         );
     }
 

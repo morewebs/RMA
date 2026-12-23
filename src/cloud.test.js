@@ -193,3 +193,11 @@ test('signing in again while connected is under way until it is counted or fails
   assert.equal(signingInFrom({ ...online, state: 'signed_out' }, 2), false)
   assert.equal(signingInFrom(null, 2), false)
 })
+
+test('a daemon that says whether a sign-in is pending is believed over the count', () => {
+  const online = { state: 'online', sign_in_revision: 2, error: null }
+  assert.equal(signingInFrom({ ...online, sign_in_pending: false }, 2), false, 'declined in the browser, or expired')
+  const dropped = { ...online, state: 'offline', error: 'Could not reach RMA Cloud', sign_in_pending: true }
+  assert.equal(signingInFrom(dropped, 2), true, 'a lost connection does not end it')
+  assert.equal(signingInFrom({ ...online, state: 'signed_out', sign_in_pending: true }), false)
+})

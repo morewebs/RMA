@@ -179,9 +179,17 @@ export const buttonName = (label, subject) => (subject ? `${label} ${subject}` :
 // ten seconds, and what it says after that is newer.
 const REFUSAL_COUNTS = 15_000
 
-/** Whether moreweb no longer accepts this computer's account sign-in, though it is still connected. */
-export function signInEnded(state, refusedAt, now) {
-  return state?.agentsError === 'signed_out' || (refusedAt != null && now - refusedAt < REFUSAL_COUNTS)
+/** Whether a sign-in finished since a refusal, going by the daemon's count of them. */
+export const signedInSince = (refused, revision) => refused != null && refused.revision !== revision
+
+/**
+ * Whether moreweb no longer accepts this computer's account sign-in, though
+ * it is still connected. `refused` is the last refusal: when it came, and the
+ * count of finished sign-ins then.
+ */
+export function signInEnded(state, refused, now, revision) {
+  return state?.agentsError === 'signed_out'
+    || (refused != null && !signedInSince(refused, revision) && now - refused.at < REFUSAL_COUNTS)
 }
 
 /** Why the page is off after a new link was asked for, or null while it is still on. */
@@ -255,6 +263,8 @@ const REASONS = {
   device_revoked: 'This computer was removed from your account. Sign in again.',
   bad_folder: 'That folder no longer exists on this computer. Choose another one.',
   not_running: 'That command had already ended.',
+  still_running: 'Some of this command would not end. Try again, or end it in your system’s task manager.',
+  some_still_running: 'Some commands would not end. Try again, or end them in your system’s task manager.',
   turned_off: 'This was turned off while the link was being made.',
 }
 

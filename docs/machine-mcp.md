@@ -33,7 +33,7 @@ You choose one of three levels, and it applies to every assistant on the link:
 - **Read and edit files**: also create and change files.
 - **Everything, including commands**: also run commands. This is what you get when you first turn it on.
 
-The start folder is where assistants begin. It is a starting point, not a fence: they can open other folders too.
+The start folder is where assistants begin. It is a starting point, not a fence: they can open other folders too. If the folder you chose is not there, for example because its drive is not connected, assistants are told so and nothing runs until it is back or you choose another.
 
 ## Safety, in plain words
 
@@ -78,6 +78,8 @@ You can also pause or delete the link from the [RMA web app](https://rma.sh/app/
 | "This computer cannot reach moreweb right now" | Check the internet connection. RMA keeps trying by itself. |
 | "The link was paused from another device" | Choose **Resume** on the page. |
 | "Your account is back to end-to-end encryption only" | Choose **Review and allow** on the page, or leave it off. |
+| The assistant says the start folder is not there | Connect its drive or put the folder back, or choose another start folder on the page. |
+| "Not everything could be ended" | Try again. If the command stays in the list, end it in your system's task manager. |
 | A command keeps running after the assistant moved on | Stop it under **Running commands**. |
 
 ## Limits

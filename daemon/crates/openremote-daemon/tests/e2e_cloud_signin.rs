@@ -335,8 +335,17 @@ async fn the_console_can_detect_reauthentication_while_already_online() {
     let waiting = call(&daemon, "GET", "/cloud", None).await;
     assert_eq!(waiting.body["state"], "online");
     assert_eq!(waiting.body["sign_in_revision"], revision);
+    assert_eq!(waiting.body["sign_in_pending"], true);
     let cancelled = call(&daemon, "POST", "/cloud/signin/cancel", None).await;
     assert_eq!(cancelled.body["sign_in_revision"], revision);
+    assert_eq!(cancelled.body["sign_in_pending"], false);
+
+    // Declined in the browser, which is all the page can learn it from.
+    call(&daemon, "POST", "/cloud/signin", None).await;
+    let declined = call(&daemon, "GET", "/cloud/callback?error=access_denied", None).await;
+    assert_eq!(declined.status, 200);
+    let after = call(&daemon, "GET", "/cloud", None).await;
+    assert_eq!(after.body["sign_in_pending"], false);
 
     let started = call(&daemon, "POST", "/cloud/signin", None).await;
     assert_eq!(started.body["sign_in_revision"], revision);
@@ -346,6 +355,7 @@ async fn the_console_can_detect_reauthentication_while_already_online() {
     let renewed = call(&daemon, "GET", "/cloud", None).await;
     assert_eq!(renewed.body["device"]["id"], online["device"]["id"]);
     assert_eq!(renewed.body["sign_in_revision"], revision + 1);
+    assert_eq!(renewed.body["sign_in_pending"], false);
     assert_eq!(
         call(&daemon, "POST", "/cloud/enrollments", None)
             .await

@@ -20,7 +20,7 @@ pub mod rpc;
 pub mod teleport;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use openremote_core::DeviceId;
@@ -127,6 +127,9 @@ struct Inner {
     identity: Option<Identity>,
     credentials: Credentials,
     pending: Vec<Pending>,
+    /// Alive while a sign-in that came back from the browser joins the
+    /// account.
+    joining: Weak<()>,
     sign_in_revision: u64,
     phase: Phase,
     error: Option<String>,
@@ -226,6 +229,7 @@ impl Cloud {
                 identity: identity.value(),
                 credentials: credentials.value().unwrap_or_default(),
                 pending: pending.into_iter().collect(),
+                joining: Weak::new(),
                 sign_in_revision: 0,
                 phase,
                 error: error.map(str::to_string),
@@ -261,8 +265,14 @@ impl Cloud {
             .identity
             .as_ref()
             .filter(|_| inner.credentials.device_credential.is_some());
+        let sign_in_pending = inner.joining.strong_count() > 0
+            || inner
+                .pending
+                .iter()
+                .any(|p| p.started.elapsed() < SIGN_IN_WINDOW);
         json!({
             "state": inner.phase,
+            "sign_in_pending": sign_in_pending,
             "sign_in_revision": inner.sign_in_revision,
             "error": inner.error,
             "account": inner.credentials.account,
@@ -483,6 +493,7 @@ impl Cloud {
     pub fn cancel_signin(&self) {
         let mut inner = self.inner();
         inner.pending.clear();
+        inner.joining = Weak::new();
         ios_signin::clear(&self.config, &self.data_dir);
         if inner.phase == Phase::SigningIn {
             inner.phase = if inner.credentials.device_credential.is_some() {
@@ -496,6 +507,8 @@ impl Cloud {
     /// The browser came back with a code: trade it for the account's
     /// tokens, then join (or re-join) the account as this device.
     pub async fn finish_signin(&self, code: &str, state: &str) -> Result<SignedIn, CloudError> {
+        // Gone with this call, also when nobody waits for it any more.
+        let joining = Arc::new(());
         let pending = {
             let mut inner = self.inner();
             // A state that came back from an older tab is not a reason to
@@ -510,6 +523,7 @@ impl Cloud {
                     {
                         ios_signin::clear(&self.config, &self.data_dir);
                     }
+                    inner.joining = Arc::downgrade(&joining);
                     inner.pending.remove(i)
                 }
                 None => return Err(CloudError::StaleSignIn),
@@ -517,6 +531,8 @@ impl Cloud {
         };
         let result = self.join_with_code(code, &pending).await;
         let mut inner = self.inner();
+        // Under the lock, so the view never lacks both this and the outcome.
+        drop(joining);
         match &result {
             Ok(_) => {
                 // The account is in; every other tab's flow is spent.
@@ -1569,6 +1585,51 @@ mod tests {
             1,
             "only the flow that came back is spent"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_is_pending_until_it_ends_one_way_or_another() {
+        let dir = scratch_dir();
+        // Takes the code and never answers.
+        let server = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        let cloud = Cloud::open(test_config(&base), &dir);
+        let pending = |cloud: &Cloud| cloud.view()["sign_in_pending"].clone();
+        assert_eq!(pending(&cloud), false);
+
+        cloud.begin_signin(52882);
+        assert_eq!(pending(&cloud), true);
+        cloud.cancel_signin();
+        assert_eq!(pending(&cloud), false);
+
+        // Whatever the phase: signing in again while online.
+        cloud.begin_signin(52882);
+        cloud.inner().phase = Phase::Online;
+        assert_eq!(pending(&cloud), true);
+
+        // Still pending while the code is traded, though it is spent.
+        let state = cloud.inner().pending[0].state.clone();
+        let joining = tokio::spawn({
+            let cloud = Arc::clone(&cloud);
+            async move { cloud.finish_signin("code", &state).await.is_ok() }
+        });
+        let _connection = server.accept().await.unwrap();
+        assert!(cloud.inner().pending.is_empty());
+        assert_eq!(pending(&cloud), true);
+        joining.abort();
+        let _ = joining.await;
+        assert_eq!(pending(&cloud), false);
+
+        // A tab nobody came back from. A computer that just started has no
+        // instant that long ago.
+        cloud.begin_signin(52882);
+        if let Some(long_ago) = Instant::now().checked_sub(SIGN_IN_WINDOW) {
+            cloud.inner().pending[0].started = long_ago;
+            assert_eq!(pending(&cloud), false);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

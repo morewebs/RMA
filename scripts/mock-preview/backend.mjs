@@ -352,7 +352,7 @@ export function createMockBackend() {
         harnesses, sessions: [], presence: [], installable: [],
       }])
       if (path === '/cloud') return reply(res, scenario === 'cloud'
-        ? { state: 'online', device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' }, account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' } }
+        ? { state: 'online', error: null, sign_in_revision: 0, sign_in_pending: false, device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' }, account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' } }
         : { state: 'signed-out' })
       if (scenario === 'cloud' && path.startsWith('/cloud/teams')) {
         const [first, second, third] = path.slice('/cloud/teams'.length).split('/').filter(Boolean).map(decodeURIComponent)

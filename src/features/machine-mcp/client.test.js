@@ -24,6 +24,11 @@ test('requests follow the daemon contract, with ids kept inside their segment', 
   assert.throws(() => client.stop(''), /needs an id/)
 })
 
+test('stopping everything fails when something is left running', async () => {
+  await assert.rejects(fake({ stopped: false }).client.stopAll(), (error) => error.code === 'some_still_running')
+  await fake({ stopped: true }).client.stopAll()
+})
+
 test('an answer that is not Machine MCP settings is refused, not shown as off', async () => {
   await assert.rejects(fake({ ok: true }).client.read({ limit: 30 }), /cannot read/)
   await assert.rejects(fake({}).client.entry('a'), /cannot read/)

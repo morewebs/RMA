@@ -38,7 +38,6 @@ pub(super) struct Ended {
     pub exit_code: Option<i32>,
     /// Something it started still holds its output.
     pub open: bool,
-    at: Instant,
 }
 
 pub(super) struct Task {
@@ -55,8 +54,8 @@ pub(super) struct Task {
     reads: Mutex<watch::Receiver<u64>>,
     stop: watch::Sender<bool>,
     end: watch::Sender<Option<Ended>>,
-    /// True once the command and everything it left running are gone.
-    over: watch::Sender<bool>,
+    /// When the command and everything it left running were gone.
+    over: watch::Sender<Option<Instant>>,
     /// The result, between the end of the processes and `finish`.
     result: Mutex<Option<Ended>>,
     /// What a finished command left running.
@@ -97,7 +96,7 @@ impl Task {
             reads: Mutex::new(watch::channel(0).1),
             stop: watch::channel(false).0,
             end: watch::channel(None).0,
-            over: watch::channel(false).0,
+            over: watch::channel(None).0,
             result: Mutex::default(),
             strays: Mutex::default(),
             handed_over: AtomicBool::new(false),
@@ -152,7 +151,6 @@ impl Task {
             why,
             exit_code: status.and_then(exit_code),
             open,
-            at: Instant::now(),
         });
         left
     }
@@ -180,7 +178,7 @@ impl Task {
         let ended = lock(&self.result).take();
         self.end.send_replace(ended);
         if !left {
-            self.over.send_replace(true);
+            self.over.send_replace(Some(Instant::now()));
         }
     }
 
@@ -190,7 +188,6 @@ impl Task {
             why: Why::Stopped,
             exit_code: None,
             open: false,
-            at: Instant::now(),
         });
         self.finish(false);
     }
@@ -239,8 +236,9 @@ impl Task {
         self.running() || self.has_strays()
     }
 
-    pub fn ended_for(&self) -> Option<Duration> {
-        self.end.borrow().as_ref().map(|ended| ended.at.elapsed())
+    /// How long the command and everything it left running have been gone.
+    pub fn over_for(&self) -> Option<Duration> {
+        self.over.borrow().map(|at| at.elapsed())
     }
 
     /// Returns when the task ends, or has printed something this reader has not
@@ -254,7 +252,7 @@ impl Task {
                 self.ended().await;
             } else {
                 // The sender is part of self, so this cannot fail.
-                let _ = over.wait_for(|over| *over).await;
+                let _ = over.wait_for(Option::is_some).await;
             }
         };
         let mut reads = lock(&self.reads).clone();
@@ -333,7 +331,7 @@ impl Task {
     /// What the command left running is gone too.
     pub fn finish_strays(&self) {
         *lock(&self.strays) = None;
-        self.over.send_replace(true);
+        self.over.send_replace(Some(Instant::now()));
     }
 
     pub fn view(&self) -> TaskView {

@@ -122,13 +122,14 @@ pub(super) fn part() -> OpenApiPart {
                 "Stop one running command and everything it started.",
                 json!({
                     "200": answer("Stopped", reference("MachineMcpStopped")),
-                    "404": refusal("Not running")
+                    "404": refusal("Not running"),
+                    "409": refusal("still_running: some of it would not end")
                 }),
             ) },
             "/machine-mcp/stop-all": { "post": operation(
                 "stopAllMachineMcpWork",
                 "Stop every running command and call, and what finished commands left running. Machine MCP stays on.",
-                json!({ "200": answer("Stopped", reference("MachineMcpStopped")) }),
+                json!({ "200": answer("Whether all of it ended", reference("MachineMcpStopped")) }),
             ) },
             "/machine-mcp/activity/{id}": { "parameters": id("Activity entry id"), "get": operation(
                 "getMachineMcpActivity",

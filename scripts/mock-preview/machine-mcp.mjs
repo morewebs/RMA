@@ -57,13 +57,13 @@ const TEST_OUTPUT = `> calendar@2.4.0 test
 ℹ duration_ms 84.1
 `
 
-export const MACHINE_MCP_STATES = ['off', 'e2ee', 'on', 'empty', 'offline', 'agents_error', 'gateway_too_old', 'expired', 'signed_out', 'paused', 'gone']
+export const MACHINE_MCP_STATES = ['off', 'e2ee', 'on', 'empty', 'offline', 'agents_error', 'gateway_too_old', 'expired', 'signed_out', 'paused', 'gone', 'stuck']
 
 // How long somebody takes to sign in again in the preview.
 const SIGN_IN = 4000
 
-const account = (signIns) => ({
-  state: 'online', error: null, sign_in_revision: signIns,
+const account = (signIns, pending) => ({
+  state: 'online', error: null, sign_in_revision: signIns, sign_in_pending: pending,
   device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' },
   account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' },
 })
@@ -122,7 +122,7 @@ export function createMachineMcpMock() {
   }
   const agentsError = () => ({
     offline: { code: 'cloud_unreachable', message: 'moreweb could not be reached' },
-    agents_error: { code: 'unreachable', message: 'moreweb could not be reached' },
+    agents_error: { code: 'cloud_unreachable', message: 'moreweb could not be reached' },
     expired: { code: 'signed_out', message: 'the account sign-in ended' },
   })[mode]
   const view = (limit) => ({
@@ -137,7 +137,9 @@ export function createMachineMcpMock() {
     ...(agentsError() ? { agents_error: agentsError() } : {}),
     tasks: state.tasks.filter(({ running }) => running), activity: state.activity.slice(0, limit).map(row),
   })
+  // What an assistant left behind does not end while the mode is stuck.
   const stop = (task) => {
+    if (mode === 'stuck' && task.id === 'task-left') return
     task.running = false
     for (const entry of state.activity) {
       if (entry.task_id === task.id && entry.status === 'running') Object.assign(entry, { status: 'stopped', output: live(entry), duration_ms: Date.now() - entry.at })
@@ -163,9 +165,9 @@ export function createMachineMcpMock() {
       }
       if (at === 'POST /cloud/signin/cancel') {
         signingInSince = null
-        return { status: 200, body: account(signIns) }
+        return { status: 200, body: account(signIns, false) }
       }
-      if (at === 'GET /cloud') return { status: 200, body: account(signIns) }
+      if (at === 'GET /cloud') return { status: 200, body: account(signIns, signingInSince != null) }
     }
     if (at === 'GET /machine-mcp') {
       return { status: 200, body: view(Math.min(200, Math.max(1, Number(query.get('activity_limit')) || 50))) }
@@ -215,14 +217,15 @@ export function createMachineMcpMock() {
     }
     if (at === 'POST /machine-mcp/stop-all') {
       state.tasks.forEach(stop)
-      return now()
+      return { status: 200, body: { stopped: !state.tasks.some(({ running }) => running) } }
     }
     const task = path.match(/^\/machine-mcp\/tasks\/([^/]+)\/stop$/)
     if (task && method === 'POST') {
       const found = state.tasks.find(({ id }) => id === decodeURIComponent(task[1]))
       if (!found?.running) return refuse(404, 'not_running', 'That command is no longer running.')
       stop(found)
-      return now()
+      if (found.running) return refuse(409, 'still_running', 'Some of this command would not end.')
+      return { status: 200, body: { stopped: true } }
     }
     const entry = path.match(/^\/machine-mcp\/activity\/([^/]+)(\/undo)?$/)
     if (entry && method === (entry[2] ? 'POST' : 'GET')) {

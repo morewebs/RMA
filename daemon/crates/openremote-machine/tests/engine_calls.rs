@@ -31,6 +31,47 @@ async fn a_repeated_call_runs_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_repeat_is_answered_without_starting_anything() {
+    let s = patient();
+    let call = s.request(
+        "a",
+        "Bash",
+        json!({ "command": "echo x >> ran; until [ -f go ]; do sleep 0.1; done; echo answer" }),
+    );
+    let id = call.call_id.clone();
+    assert_eq!(s.engine.join("a", &id).await, None, "it has not been made");
+    let repeat = async {
+        until("the command", || s.path("ran").exists()).await;
+        assert_eq!(s.engine.join("b", &id).await, None, "not b's call");
+        let go = async { std::fs::write(s.path("go"), "").unwrap() };
+        // It runs, so it is too late to say that it cannot start.
+        let (joined, refused, ()) = tokio::join!(
+            s.engine.join("a", &id),
+            s.engine.refuse("a", &id, "No folder."),
+            go
+        );
+        (joined.unwrap(), refused)
+    };
+    let (first, (joined, refused)) =
+        tokio::join!(s.engine.call(&s.computer, Access::Full, call), repeat);
+    assert_eq!(text(&first), "answer");
+    assert_eq!((&joined, &refused), (&first, &first));
+    assert_eq!(std::fs::read_to_string(s.path("ran")).unwrap(), "x\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_call_does_not_run_after_all() {
+    let s = patient();
+    let call = s.request("a", "Bash", json!({ "command": "echo x >> ran" }));
+    let refused = s.engine.refuse("a", &call.call_id, "No folder.").await;
+    assert!(failed(&refused));
+    assert_eq!(text(&refused), "No folder.");
+    let late = s.engine.call(&s.computer, Access::Full, call).await;
+    assert_eq!(late, refused);
+    assert!(!s.path("ran").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_call_outlives_whoever_waits_for_it() {
     let s = patient();
     let call = s.request(
@@ -142,7 +183,7 @@ async fn stop_all_ends_calls_tasks_and_what_they_left_behind() {
         }
         let tasks = s.engine.tasks();
         assert_eq!(tasks.iter().filter(|task| task.running).count(), 3);
-        s.engine.stop_all().await;
+        assert!(s.engine.stop_all().await);
         for name in ["left", "task", "call"] {
             assert!(still(&s.path(name)).await, "{name} still runs");
         }

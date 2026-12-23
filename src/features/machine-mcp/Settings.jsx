@@ -47,7 +47,12 @@ function Connection({ notice, signIn, busy, onAllow, onCreate }) {
     <div className="mm-connection">
       <p>{notice.text}</p>
       {notice.need === 'sign-in' && (signIn.signingIn
-        ? <button type="button" className="pn-btn" onClick={signIn.cancel}>Cancel sign-in</button>
+        ? (
+          <div className="pn-actions">
+            <button type="button" className="pn-btn" onClick={signIn.start} disabled={!signIn.ready} aria-disabled={signIn.busy || undefined}>Open the page again</button>
+            <button type="button" className="pn-btn" onClick={signIn.cancel}>Cancel sign-in</button>
+          </div>
+        )
         : <button type="button" className="pn-btn mm-primary" onClick={signIn.start} disabled={!signIn.ready} aria-disabled={signIn.busy || undefined}>{signIn.again || notice.again ? 'Sign in again' : 'Sign in'}</button>)}
       {notice.need === 'allow' && <button type="button" className="pn-btn mm-primary" onClick={onAllow}>Review and allow</button>}
       {notice.need === 'link' && <button type="button" className="pn-btn mm-primary" onClick={onCreate} aria-disabled={busy || undefined}>{notice.action}</button>}
@@ -62,7 +67,7 @@ function MachineMcp() {
   const signIn = useCloudSignIn()
   const root = useRef(null)
   const activity = useRef(null)
-  const live = useMachineMcp(api, root, activity)
+  const live = useMachineMcp(api, root, activity, cloud?.sign_in_revision)
   const { state, tasks, now, busy, note, error, act } = live
   const menus = useAnchoredPicker('machine-mcp')
   const [asking, setAsking] = useState(false)

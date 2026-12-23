@@ -92,8 +92,7 @@ async fn describe(
     let (start_in, projects) = tokio::join!(feature.start_in(), projects(&app));
     let computer = Computer {
         name: computer_name(&app),
-        // A folder that does not answer is still where work starts once it
-        // does.
+        // A folder that is away is still where work starts once it is back.
         start_in: start_in.unwrap_or_else(|chosen| chosen),
         projects,
     };
@@ -143,11 +142,19 @@ async fn call(
     let feature = &app.machine_mcp;
     let admission = feature.engine().admit();
     MachineMcp::allowed(&app, &body.endpoint_id)?;
+    // A repeat gets the answer of the first run, also when the folder has gone
+    // away since.
+    let (agent_id, call_id) = (&body.agent.id, &body.call_id);
+    if let Some(result) = feature.engine().join(agent_id, call_id).await {
+        feature.activity().forget_command(call_id);
+        return Ok(answered(call_id, &result));
+    }
     let start_in = match feature.start_in().await {
         Ok(folder) => folder,
         Err(chosen) => {
-            let result = no_start_folder(&chosen);
-            return Ok(answered(&body.call_id, &result));
+            let why = no_start_folder(&chosen);
+            let result = feature.engine().refuse(agent_id, call_id, &why).await;
+            return Ok(answered(call_id, &result));
         }
     };
     // Asked last, because the answer may have changed while the folder was
@@ -196,16 +203,16 @@ fn answered(call_id: &str, result: &Value) -> Response {
     Json(json!({"call_id": call_id, "result": result})).into_response()
 }
 
-/// The tool result of a call that did not start for want of a folder to
+/// What an agent is told when a call cannot start for want of a folder to
 /// start in.
-fn no_start_folder(folder: &Path) -> Value {
-    let text = format!(
-        "Nothing was done, because the folder work starts in does not answer: {}. It may be on a \
-         drive that is not connected right now. Ask the user to connect it, or to choose another \
-         start folder in the settings of this connection, then try again.",
+fn no_start_folder(folder: &Path) -> String {
+    format!(
+        "Nothing was done, because the folder work starts in is not there right now: {}. It may \
+         have been moved, or be on a drive that is not connected. Ask the user to bring it back, \
+         or to choose another start folder in RMA on that computer, under Settings, Machine MCP, \
+         then try again.",
         folder.display()
-    );
-    json!({"content": [{"type": "text", "text": text}], "isError": true})
+    )
 }
 
 #[derive(Deserialize)]

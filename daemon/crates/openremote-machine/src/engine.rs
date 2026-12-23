@@ -78,7 +78,7 @@ pub struct Admission {
     stops: u64,
 }
 
-/// A command that still runs something, or finished within the last hour.
+/// A command that still runs something, or did within the last hour.
 #[derive(Clone, Debug, Serialize)]
 pub struct TaskView {
     pub id: String,
@@ -357,11 +357,40 @@ impl Engine {
             }
         };
         clean_later(&self.inner);
-        let done = answer.wait_for(Option::is_some).await;
-        match done.as_deref() {
-            Ok(Some(answer)) => (*answer.result).clone(),
-            _ => broken().to_mcp(),
-        }
+        given(&mut answer).await
+    }
+
+    /// The answer of a call that was made before under this id, once there is
+    /// one. `None` when there was no such call.
+    pub async fn join(&self, agent_id: &str, call_id: &str) -> Option<Value> {
+        let key = (agent_id.to_owned(), call_id.to_owned());
+        let mut answer = {
+            let calls = lock(&self.inner.calls);
+            calls.entries.get(&key)?.answer.clone()
+        };
+        Some(given(&mut answer).await)
+    }
+
+    /// Answers a call that cannot start with `why`, and any repeat of it too.
+    /// If it was started before, the answer is that of the first run.
+    pub async fn refuse(&self, agent_id: &str, call_id: &str, why: &str) -> Value {
+        let key = (agent_id.to_owned(), call_id.to_owned());
+        let mut answer = {
+            let mut calls = lock(&self.inner.calls);
+            calls.make_room();
+            calls.early.remove(&key);
+            let refused = || {
+                let done = Answer::new(Outcome::fail(why).to_mcp(), false);
+                Entry {
+                    cancel: watch::channel(false).0,
+                    answer: watch::channel(Some(done)).1,
+                }
+            };
+            let entry = calls.entries.entry(key).or_insert_with(refused);
+            entry.answer.clone()
+        };
+        clean_later(&self.inner);
+        given(&mut answer).await
     }
 
     /// Stops a running call, if this agent made it, and the command it runs.
@@ -412,10 +441,15 @@ impl Engine {
         self.inner.shell.stop_task(task_id).await
     }
 
+    /// Whether a task or something it left running still runs.
+    pub fn is_active(&self, task_id: &str) -> bool {
+        self.inner.shell.is_active(task_id)
+    }
+
     /// Stops every task and every running call, and returns when their
     /// processes are gone. Calls let in before this are refused, later ones are
-    /// accepted.
-    pub async fn stop_all(&self) {
+    /// accepted. False when something would not end.
+    pub async fn stop_all(&self) -> bool {
         let running: Vec<_> = {
             let mut calls = lock(&self.inner.calls);
             calls.stops += 1;
@@ -430,14 +464,14 @@ impl Engine {
                 .collect()
         };
         self.inner.shell.stop_all().await;
-        let _ = tokio::time::timeout(STOP_WAIT, async {
+        let answered = tokio::time::timeout(STOP_WAIT, async {
             for mut answer in running {
                 let _ = answer.wait_for(Option::is_some).await;
             }
         })
         .await;
         // A call that was just handing its command over has done so by now.
-        self.inner.shell.stop_all().await;
+        self.inner.shell.stop_all().await && answered.is_ok()
     }
 
     /// Puts a file back to `before` if it still holds `after`, under the same
@@ -593,6 +627,14 @@ impl Engine {
                 outcome
             }
         }
+    }
+}
+
+/// The result of a call, once there is one.
+async fn given(answer: &mut watch::Receiver<Option<Answer>>) -> Value {
+    match answer.wait_for(Option::is_some).await.as_deref() {
+        Ok(Some(answer)) => (*answer.result).clone(),
+        _ => broken().to_mcp(),
     }
 }
 

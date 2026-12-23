@@ -375,6 +375,8 @@ pub(super) struct Grep {
     before: usize,
     after: usize,
     multiline: bool,
+    /// The pattern asks for line ends and nothing else, so a CRLF is not an LF.
+    line_ends: bool,
     limit: usize,
     types: Option<Types>,
     globs: Vec<String>,
@@ -438,7 +440,8 @@ impl Grep {
         let asked_multiline = args.flag(&["multiline", "-U"])?.unwrap_or(false);
         // A pattern that spells out a line break can only mean this.
         let multiline = asked_multiline || pattern.contains('\n') || pattern.contains(r"\n");
-        let pattern = if multiline {
+        let line_ends = only_line_ends(&pattern);
+        let pattern = if multiline && !line_ends {
             plain_breaks(&pattern)
         } else {
             pattern
@@ -472,6 +475,7 @@ impl Grep {
             before: number(&["-B", "B"])?.or(around).unwrap_or(0).min(1_000),
             after: number(&["-A", "A"])?.or(around).unwrap_or(0).min(1_000),
             multiline,
+            line_ends,
             limit,
             types,
             globs: args
@@ -563,7 +567,8 @@ impl Grep {
         let mut searcher = self.searcher();
         let file = Watched { file, walk };
         let _ = if self.multiline {
-            whole_text(file).and_then(|text| searcher.search_slice(&self.matcher, &text, &mut sink))
+            whole_text(file, self.line_ends)
+                .and_then(|text| searcher.search_slice(&self.matcher, &text, &mut sink))
         } else {
             searcher.search_reader(&self.matcher, file, &mut sink)
         };
@@ -808,8 +813,8 @@ impl Read for Watched<'_> {
 }
 
 /// A file for a pattern that spans lines, with plain line ends as Read shows
-/// them.
-fn whole_text(file: Watched) -> io::Result<Vec<u8>> {
+/// them, or with its own.
+fn whole_text(file: Watched, own_ends: bool) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(MOST_HELD as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > MOST_HELD {
@@ -818,8 +823,15 @@ fn whole_text(file: Watched) -> io::Result<Vec<u8>> {
     if let Some((encoding, _)) = encoding_rs::Encoding::for_bom(&bytes) {
         if encoding != encoding_rs::UTF_8 {
             let (text, _) = encoding.decode_with_bom_removal(&bytes);
-            return Ok(text.replace("\r\n", "\n").into_bytes());
+            return Ok(if own_ends {
+                text.into_owned().into_bytes()
+            } else {
+                text.replace("\r\n", "\n").into_bytes()
+            });
         }
+    }
+    if own_ends {
+        return Ok(bytes);
     }
     let mut at = 0;
     for from in 0..bytes.len() {
@@ -830,6 +842,12 @@ fn whole_text(file: Watched) -> io::Result<Vec<u8>> {
     }
     bytes.truncate(at);
     Ok(bytes)
+}
+
+/// Whether a pattern is made of line breaks alone, such as `\r\n`.
+fn only_line_ends(pattern: &str) -> bool {
+    let rest = pattern.replace(r"\r", "").replace(r"\n", "");
+    rest.chars().all(|c| matches!(c, '\r' | '\n' | '?'))
 }
 
 /// A pattern in which a CR right before an LF is left out, as it is in the
@@ -920,6 +938,12 @@ mod tests {
             (r"end\", r"end\"),
         ] {
             assert_eq!(plain_breaks(given), wanted);
+        }
+        for pattern in [r"\r\n", "\r\n", r"\r?\n", r"\n\n"] {
+            assert!(only_line_ends(pattern), "{pattern:?}");
+        }
+        for pattern in [r"a\r\n", r"\\r\n", r"\s\n", r"[^\r]\n"] {
+            assert!(!only_line_ends(pattern), "{pattern:?}");
         }
     }
 }

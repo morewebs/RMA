@@ -819,6 +819,29 @@ async fn grep_spans_lines_whatever_ends_them() {
 }
 
 #[tokio::test]
+async fn grep_for_line_ends_tells_them_apart() {
+    let desk = Desk::new();
+    desk.put("dos.txt", "a\r\nb\r\n");
+    desk.put("unix.txt", "a\nb\n");
+    let wide = "\u{feff}a\r\nb\r\n".encode_utf16();
+    desk.put(
+        "wide.txt",
+        wide.flat_map(u16::to_le_bytes).collect::<Vec<u8>>(),
+    );
+    for pattern in [r"\r\n", "\r\n"] {
+        let found = desk.good("Grep", json!({ "pattern": pattern })).await;
+        assert!(
+            found.contains("dos.txt") && found.contains("wide.txt") && !found.contains("unix.txt"),
+            "{pattern:?}: {found}"
+        );
+    }
+    let found = desk.good("Grep", json!({ "pattern": r"\n" })).await;
+    assert!(found.contains("Found 3 files"), "{found}");
+    let args = json!({ "pattern": r"\r\n", "path": "dos.txt", "output_mode": "content" });
+    assert_eq!(desk.good("Grep", args).await, "1:a\n2:b\n");
+}
+
+#[tokio::test]
 async fn grep_stays_within_its_budget() {
     let desk = Desk::new();
     desk.put(

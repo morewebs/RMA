@@ -1,4 +1,5 @@
 import { seg } from '../../shape.js'
+import { consoleError } from '../../error-copy.js'
 import { readState, readEntry } from './view.js'
 
 // Creating or replacing the link waits for the Cloud, so it gets longer than
@@ -21,7 +22,10 @@ export function createMachineMcpClient(api) {
     newLink: () => post('new-link', {}, { timeoutMs: CLOUD_WAIT }),
     disconnect: (clientId) => post('agents/disconnect', { client_id: clientId }, { timeoutMs: CLOUD_WAIT }),
     stop: (taskId) => post(`tasks/${seg(taskId)}/stop`, {}, { timeoutMs: STOP_WAIT }),
-    stopAll: () => post('stop-all', {}, { timeoutMs: STOP_WAIT }),
+    stopAll: async () => {
+      const answer = await post('stop-all', {}, { timeoutMs: STOP_WAIT })
+      if (answer?.stopped === false) throw Object.assign(consoleError('some commands are still running'), { code: 'some_still_running' })
+    },
     undo: async (id) => readEntry(await post(`activity/${seg(id)}/undo`)),
   }
 }

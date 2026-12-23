@@ -5,21 +5,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { consoleError } from '../../error-copy.js'
 import { createMachineMcpClient } from './client.js'
 import { useKeepPlace } from './keep-place.js'
-import { ACTIVITY_PAGE, foldActivity, foldTasks, mergeEntry, problem, signInEnded } from './view.js'
+import { ACTIVITY_PAGE, foldActivity, foldTasks, mergeEntry, problem, signedInSince, signInEnded } from './view.js'
 
 const BEAT = 3000
 
-export function useMachineMcp(api, rootRef, listRef) {
+/** `signIns` is the daemon's count of finished account sign-ins. */
+export function useMachineMcp(api, rootRef, listRef, signIns) {
   const client = useMemo(() => createMachineMcpClient(api), [api])
   const hold = useKeepPlace(rootRef)
   const [page, setPage] = useState({ state: null, tasks: [], activity: [], waiting: 0, now: Date.now(), error: null })
   const [busy, setBusy] = useState(null)
   const [note, setNote] = useState(null)
-  const [refusedAt, setRefusedAt] = useState(null)
+  const [refused, setRefused] = useState(null)
   const limit = useRef(ACTIVITY_PAGE)
   const open = useRef(new Set())
   const latest = useRef(null)
   const lock = useRef(false)
+  const revision = useRef(signIns)
+  useEffect(() => { revision.current = signIns }, [signIns])
   const settled = useRef(false)
   // Only the newest read may draw, so an answer from before an action never
   // puts the old state back.
@@ -98,13 +101,16 @@ export function useMachineMcp(api, rootRef, listRef) {
     setBusy(key)
     setNote(null)
     let failure = null
+    // A sign-in that finishes while this runs is newer than its refusal.
+    const before = revision.current
     try {
       await work(client)
       if (done) setNote({ at, text: done })
     } catch (error) {
       failure = error
-      if (error?.code === 'signed_out') setRefusedAt(Date.now())
-      if (at) setNote({ at, text: problem(error), bad: true })
+      const refusal = error?.code === 'signed_out' ? { at: Date.now(), revision: before } : null
+      if (refusal) setRefused(refusal)
+      if (at) setNote({ at, text: problem(error), bad: true, refusal })
     }
     await refresh()
     lock.current = false
@@ -117,8 +123,11 @@ export function useMachineMcp(api, rootRef, listRef) {
   }, [])
 
   return {
-    ...page, busy, note, client, act, refresh, settled,
-    signInEnded: signInEnded(page.state, refusedAt, page.now),
+    ...page, busy, client,
+    // Asking for a sign-in is out of date once there was one.
+    note: signedInSince(note?.refusal, signIns) ? null : note,
+    act, refresh, settled,
+    signInEnded: signInEnded(page.state, refused, page.now, signIns),
     latest: () => latest.current,
     say: (at, text) => setNote({ at, text, bad: true }),
     clearNote: () => setNote(null),
