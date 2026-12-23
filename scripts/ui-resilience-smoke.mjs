@@ -327,7 +327,12 @@ try {
   const check = async (label, run) => {
     if (process.env.OPENREMOTE_UI_SMOKE_FILTER && !label.includes(process.env.OPENREMOTE_UI_SMOKE_FILTER)) return
     try { await run(); console.log('PASS', label) }
-    catch (error) { console.error('FAIL', label, error.message); process.exitCode = 1 }
+    catch (error) {
+      // Which line gave up: many checks in one ask the same kind of question.
+      const lines = [...(error.stack ?? '').matchAll(/ui-resilience-smoke\.mjs:(\d+)/g)].map(([, line]) => line)
+      console.error('FAIL', label, `(lines ${lines.join(', ')})`, error.message)
+      process.exitCode = 1
+    }
   }
 
   await check('desktop sidebar stays put on window restore', async () => {
